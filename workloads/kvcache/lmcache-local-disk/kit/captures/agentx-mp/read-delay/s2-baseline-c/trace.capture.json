@@ -1,0 +1,244 @@
+{
+  "aeiou_capture": 1,
+  "aio": null,
+  "anchors": [],
+  "barrier": {
+    "arrived": 1795906543.1302588,
+    "released": 1795906543.1302593
+  },
+  "cache": "not dropped",
+  "cache_drop": null,
+  "capture_id": null,
+  "captures_on_host": 1,
+  "changes_at_end": [],
+  "checks": [
+    {
+      "detail": "strace 6.8 (--source strace)",
+      "name": "source",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3 on ext4 /dev/sdd at /; /home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4 on ext4 /dev/sdd at /",
+      "name": "root",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "synchronized, estimated error 100629 µs, at most 148759 µs",
+      "name": "clock",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/cap on ext4",
+      "name": "output-local",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/cap is under no --root",
+      "name": "output-outside-roots",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "16.92 GiB free",
+      "name": "space",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "no other capture on this host",
+      "name": "alone",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not asked: the page cache is as the host left it",
+      "name": "cold",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not asked: no library preloaded (--requests none)",
+      "name": "requests",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not needed: strace traces no faults",
+      "name": "fault-around",
+      "node": null,
+      "ok": true,
+      "waived": false
+    }
+  ],
+  "clock": {
+    "end": {
+      "esterror_us": 0,
+      "maxerror_us": 500,
+      "state": 0,
+      "synchronized": true
+    },
+    "start": "synchronized, estimated error 100629 µs, at most 148759 µs"
+  },
+  "command": {
+    "argv": [
+      "env",
+      "READ_DELAY_ROOTS=/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3:/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4",
+      "READ_DELAY_MS=0",
+      "READ_DELAY_LOG=/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/out/s2-baseline-c/read_delay.log",
+      "LD_PRELOAD=/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/read_delay.so",
+      "sh",
+      "kit/serve_mp.sh",
+      "server",
+      "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3",
+      "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4"
+    ],
+    "argv_kept": "recorded",
+    "as_root": false,
+    "cwd": "/home/curtis/MLPerfStorage/aeiou/workloads/kvcache/lmcache-local-disk",
+    "gid": 106,
+    "redacted": [],
+    "uid": 1000
+  },
+  "complete": true,
+  "conversion": null,
+  "coordinator": null,
+  "end": {
+    "realtime": 1795907126.7758772,
+    "realtime_minus_monotonic": 1795610014.385131
+  },
+  "endpoints": [],
+  "environment": {},
+  "exit": {
+    "signal": "SIGTERM"
+  },
+  "faults": null,
+  "host": {
+    "cgroup_memory_max": null,
+    "cpus": 20,
+    "cpus_online": 20,
+    "distribution": "Ubuntu 24.04.1 LTS",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "memory": 33449410560,
+    "name": "DESKTOP-JS4EFLH"
+  },
+  "inherited_descriptors": [
+    {
+      "fd": 0,
+      "target": "/dev/null"
+    },
+    {
+      "fd": 1,
+      "target": "/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/out/s2-baseline-c/server.log"
+    },
+    {
+      "fd": 2,
+      "target": "/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/out/s2-baseline-c/server.log"
+    }
+  ],
+  "interrupted": null,
+  "losses": {
+    "events": 0,
+    "note": "strace loses no call: it stops the traced thread instead, and the application is slower"
+  },
+  "mountstats": "not taken: a traced run's wire counts are not the application's (strace -yy adds a GETATTR to each READ); take them from an untraced run",
+  "not_seen": [
+    "loads and stores to mapped memory (mmap): the page faults they cause are not system calls",
+    "io_uring operations: io_uring_enter is traced, the submission queue's entries are not",
+    "when a libaio request completed: io_getevents shows when its result was collected, and a result read from the context's ring in user space, with no call, is not seen at all",
+    "which thread issued a POSIX AIO request (aio_read, lio_listio), when, and when its result was collected: glibc's helper threads make its calls, traced as their own",
+    "object-store requests: the sockets' calls are traced, the HTTP heads are not (the capture's library, --requests shim, or the store's own log)",
+    "which reads the page cache served"
+  ],
+  "paths_not_copied": 0,
+  "posix_aio": null,
+  "processes_traced_at_end": null,
+  "rank": null,
+  "ranks": null,
+  "reader": null,
+  "requests": {
+    "source": "none",
+    "why": "not asked (--requests none, the default without an --endpoint)"
+  },
+  "roots": [
+    {
+      "fs_type": "ext4",
+      "mount_point": "/",
+      "options": "rw,relatime",
+      "path": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3",
+      "resolved": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3",
+      "source": "/dev/sdd",
+      "super_options": "rw,discard,errors=remount-ro,data=ordered"
+    },
+    {
+      "fs_type": "ext4",
+      "mount_point": "/",
+      "options": "rw,relatime",
+      "path": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4",
+      "resolved": "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4",
+      "source": "/dev/sdd",
+      "super_options": "rw,discard,errors=remount-ro,data=ordered"
+    }
+  ],
+  "source": {
+    "line": [
+      "strace",
+      "-f",
+      "--seccomp-bpf",
+      "-ttt",
+      "-T",
+      "-yy",
+      "-v",
+      "-e",
+      "verbose=!execve,execveat",
+      "-s",
+      "0",
+      "-e",
+      "trace=%file,%desc,%process,%network,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy",
+      "-o",
+      "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/cap/trace.txt",
+      "--",
+      "env",
+      "READ_DELAY_ROOTS=/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3:/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4",
+      "READ_DELAY_MS=0",
+      "READ_DELAY_LOG=/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/out/s2-baseline-c/read_delay.log",
+      "LD_PRELOAD=/tmp/claude-1000/-home-curtis-MLPerfStorage-aeiou/6a40c8f4-b7d1-4943-ac27-a5c33d8bd16a/scratchpad/read_delay.so",
+      "sh",
+      "kit/serve_mp.sh",
+      "server",
+      "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d3",
+      "/home/curtis/MLPerfStorage/throttle/s2-baseline-c/d4"
+    ],
+    "name": "strace",
+    "privilege": null,
+    "version": "6.8",
+    "why": "--source strace"
+  },
+  "start": {
+    "realtime": 1795906543.1302614,
+    "realtime_minus_monotonic": 1795610050.109781
+  },
+  "tool": {
+    "name": "aeiou-trace",
+    "version": "0.5.0"
+  },
+  "trace": {
+    "bytes": 90289851,
+    "file": "trace.txt",
+    "sha256": "abd3467bb93aae2fe9757293e8b25e222028964b138ea6aaade10108fcacc1f8"
+  },
+  "uring": null,
+  "waivers": []
+}

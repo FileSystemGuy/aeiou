@@ -2068,8 +2068,13 @@ numbers; the order is this note's.
     (i) *Task scheduling that follows KV residency* (raised by the user 2026-11-25, recorded
         2026-11-27; `DESIGN_REVIEW.md` §3.100, the note "Task scheduling that follows KV
         residency"; ~~under debate, nothing decided~~ **decided 2026-11-27**, §5's row "Comparability of
-        a workload whose application reacts to storage timing"; nothing built, nothing measured on
-        a system). A task runs only when
+        a workload whose application reacts to storage timing"; ~~nothing built, nothing measured on
+        a system~~ measured on the lab's rig 2026-11-27 to 28 (the note "The throttled capture":
+        at two sessions the calls and the order repeat run to run and change with the latency
+        of a load, at eight they do not repeat) and the generator's pool narrowed to the agent's
+        own prompts 2026-11-29 (the note of that name), so no lane's demand follows another's
+        timing; the planner's change, the log, the replay, and the demand's fingerprint not
+        built). A task runs only when
         its KV is in HBM, so the order in which loads complete sets the order of tasks and the
         later I/O; a fixed op stream cannot carry that. Proposed: the rule "never learn from the
         run" weakened by one input, the order in which requests become ready, the demand

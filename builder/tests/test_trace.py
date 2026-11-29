@@ -990,6 +990,28 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
         assert all(sub.get("join") for sub in walk(s["body"], "submit"))
 
 
+def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
+    """A prompt is never built from a lane running beside it (2026-11-29, DESIGN_REVIEW.md §3.100,
+    the note "The generator's pool narrowed to the agent's own prompts"): the main agent and
+    each sub-agent publish to a timeline group of their own; a lane counts its own group, and
+    the main agent's group is counted only on the main agent's lane (once for its own fresh
+    prompt, once at a spawn, for the sub-agents' first prompts), never at a sub-agent's time."""
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        main = {"mul": [{"index": "sess"}, 1 << 32]}
+        sub = {"add": [{"add": [main, {"mul": [{"add": [{"index": "b"}, 1]}, 1 << 12]}]}, {"index": "k"}]}
+        groups = lambda kind: [n.get("group") for n in walk(ast, kind)]
+        assert sorted(map(json.dumps, groups("publish"))) == sorted(map(json.dumps, [main, sub, sub]))   # a batch is written twice, joined or not
+        assert all(g in (main, sub) for g in groups("entry"))
+        counted = [l for l in walk(ast, "let") if isinstance(l.get("value"), dict) and "published" in l["value"]]
+        assert len(counted) == len(groups("published"))                    # every count is a `let` of its own
+        assert sorted((l["name"], l["value"]["published"]["group"] == main) for l in counted) == [
+            ("m_fpub", True), ("mpub", True), ("s_fpub", False), ("s_fpub", False)]
+        sess = next(p for p in walk(ast, "parallel") if p.get("index") == "sess")
+        subs = [p for p in walk(sess["body"], "parallel") if p.get("index") == "k"]
+        assert len(subs) == 2 and not any("mpub" == l["name"] for p in subs for l in walk(p["body"], "let"))
+
+
 def walk(x, kind):
     """Every node of `kind` under `x`, a document's JSON."""
     if isinstance(x, dict):

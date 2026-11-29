@@ -1320,3 +1320,33 @@ def test_prefix_source_credits_a_shared_prefix_to_own_ancestor_finished_and_conc
     assert "sub first-of-group n 1 blocks added 1 " in out.stdout and "sub later n 2 blocks added 3 " in out.stdout
     assert "main later n 1 blocks added 1 " in out.stdout
     assert _run(KV / "prefix_source.py").returncode == 2
+
+
+def test_read_delay_sleeps_once_before_the_first_read_of_a_file_under_a_root(tmp_path):
+    """kit/read_delay.c: one sleep a file opened under a root, before its first read; none
+    for a file elsewhere, for a second read, or with no delay set; the count logged at exit."""
+    so = tmp_path / "read_delay.so"
+    subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-shared", "-fPIC", "-o", str(so), str(KV / "read_delay.c")], check=True)
+    root, other = tmp_path / "g3", tmp_path / "g3x"       # a root is a directory, not a prefix of a name
+    for d in (root, other):
+        d.mkdir()
+        (d / "a").write_bytes(b"chunk")
+    code = ("import os, sys, time\n"
+            "for p in sys.argv[1:]:\n"
+            "    t = time.monotonic(); fd = os.open(p, os.O_RDONLY); a = os.read(fd, 2); m = time.monotonic()\n"
+            "    b = os.read(fd, 9); os.close(fd); print(a + b, round(m - t, 3), round(time.monotonic() - m, 3))\n")
+
+    def run(ms, *paths):
+        env = {**os.environ, "LD_PRELOAD": str(so), "READ_DELAY_ROOTS": f"/nowhere:{root}", "READ_DELAY_LOG": str(tmp_path / "log")}
+        if ms is not None:
+            env["READ_DELAY_MS"] = str(ms)
+        out = subprocess.run([sys.executable, "-c", code, *map(str, paths)], capture_output=True, text=True, env=env)
+        assert out.returncode == 0, out.stderr
+        return [(l.split()[0], float(l.split()[1]), float(l.split()[2])) for l in out.stdout.splitlines()]
+
+    (d1, first, second), (d2, f2, _), (d3, f3, _) = run(200, root / "a", root / "a", other / "a")
+    assert d1 == d2 == d3 == "b'chunk'"
+    assert first >= 0.2 and f2 >= 0.2 and second < 0.1 and f3 < 0.1
+    assert re.fullmatch(r"pid \d+ files 2 slept_ns 400000000\n", (tmp_path / "log").read_text())
+    assert all(f < 0.1 for _, f, _ in run(None, root / "a") + run(0, root / "a"))
+    assert (tmp_path / "log").read_text().count("\n") == 1      # nothing delayed, nothing logged

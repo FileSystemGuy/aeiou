@@ -1,0 +1,333 @@
+{
+  "aeiou_metrics": 2,
+  "block": 3145728,
+  "chain_gap_us": null,
+  "contexts": 44,
+  "instances": 1,
+  "notes": {
+    "aio_contexts_without_io_submit": 1,
+    "not_counted:io_uring_setup": 3,
+    "relative_paths_skipped": 4
+  },
+  "order": "completion",
+  "roots": [
+    "/home/curtis/MLPerfStorage/throttle/s2-ms150-c/d4"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 4265607168,
+    "bytes_written": 2843738112,
+    "counts": {
+      "close": 2260,
+      "open": 2260,
+      "read": 1356,
+      "rename": 904,
+      "stat": 8536,
+      "write": 904
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 16220,
+    "popularity_blocks": {
+      "accesses": 2260,
+      "counts": [
+        [
+          15,
+          26
+        ],
+        [
+          14,
+          62
+        ],
+        [
+          4,
+          62
+        ],
+        [
+          1,
+          754
+        ]
+      ],
+      "distinct": 904,
+      "max": 15,
+      "top_0_1_pct": 0.006,
+      "top_10_pct": 0.5608849557522123,
+      "top_1_pct": 0.06000000000000001
+    },
+    "popularity_bytes": {
+      "accesses": 7109345280,
+      "counts": [
+        [
+          15,
+          81788928
+        ],
+        [
+          14,
+          195035136
+        ],
+        [
+          4,
+          195035136
+        ],
+        [
+          1,
+          2371878912
+        ]
+      ],
+      "distinct": 2843738112,
+      "max": 15,
+      "top_0_1_pct": 0.006,
+      "top_10_pct": 0.5608849557522124,
+      "top_1_pct": 0.060000000000000005
+    },
+    "popularity_objects": {
+      "accesses": 2260,
+      "counts": [
+        [
+          15,
+          26
+        ],
+        [
+          14,
+          62
+        ],
+        [
+          4,
+          62
+        ],
+        [
+          1,
+          754
+        ]
+      ],
+      "distinct": 904,
+      "max": 15,
+      "top_0_1_pct": 0.006,
+      "top_10_pct": 0.5608849557522123,
+      "top_1_pct": 0.06000000000000001
+    },
+    "request_size": {
+      "read": {
+        "buckets": [
+          [
+            3145728,
+            1356
+          ]
+        ],
+        "max": 3145728,
+        "mean": 3145728.0,
+        "n": 1356
+      },
+      "write": {
+        "buckets": [
+          [
+            3145728,
+            904
+          ]
+        ],
+        "max": 3145728,
+        "mean": 3145728.0,
+        "n": 904
+      }
+    },
+    "reuse_distance_bytes": {
+      "first_touch": {
+        "read": 0,
+        "write": 904
+      },
+      "read_after_read": {
+        "buckets": [
+          [
+            234881024,
+            21
+          ],
+          [
+            268435456,
+            683
+          ],
+          [
+            335544320,
+            88
+          ],
+          [
+            402653184,
+            186
+          ],
+          [
+            469762048,
+            212
+          ],
+          [
+            536870912,
+            15
+          ],
+          [
+            671088640,
+            1
+          ]
+        ],
+        "max": 679477248,
+        "mean": 360146730.0298507,
+        "n": 1206
+      },
+      "read_after_write": {
+        "buckets": [
+          [
+            1342177280,
+            8
+          ],
+          [
+            1610612736,
+            80
+          ],
+          [
+            1879048192,
+            62
+          ]
+        ],
+        "max": 2063597568,
+        "mean": 1802040770.56,
+        "n": 150
+      },
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 0,
+        "write": 2843738112
+      },
+      "partial": 0,
+      "read_after_read": {
+        "buckets": [
+          [
+            234881024,
+            66060288
+          ],
+          [
+            268435456,
+            2148532224
+          ],
+          [
+            335544320,
+            276824064
+          ],
+          [
+            402653184,
+            585105408
+          ],
+          [
+            469762048,
+            666894336
+          ],
+          [
+            536870912,
+            47185920
+          ],
+          [
+            671088640,
+            3145728
+          ]
+        ],
+        "max": 679477248,
+        "mean": 360146730.0298507,
+        "n": 3793747968
+      },
+      "read_after_write": {
+        "buckets": [
+          [
+            1342177280,
+            25165824
+          ],
+          [
+            1610612736,
+            251658240
+          ],
+          [
+            1879048192,
+            195035136
+          ]
+        ],
+        "max": 2063597568,
+        "mean": 1802040770.56,
+        "n": 471859200
+      },
+      "whole": 4265607168,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [
+            [
+              3145728,
+              1356
+            ]
+          ],
+          "max": 3145728,
+          "mean": 3145728.0,
+          "n": 1356
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              1356
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 1356
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3145728,
+              904
+            ]
+          ],
+          "max": 3145728,
+          "mean": 3145728.0,
+          "n": 904
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              904
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 904
+        }
+      }
+    }
+  },
+  "trace": "/home/curtis/MLPerfStorage/throttle/s2-ms150-c/cap/trace.txt"
+}

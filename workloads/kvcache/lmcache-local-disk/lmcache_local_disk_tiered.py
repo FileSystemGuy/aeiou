@@ -62,6 +62,7 @@ S = 1_000_000                                   # fixed point
 BL = 64                                         # the corpus's block of tokens
 FR = 1 << 16                                    # the uniform point inside a segment
 widths = [G['grid'][i + 1] - G['grid'][i] for i in range(NG - 1)]
+LANES, MEMBERS = 1 << 32, 1 << 12                 # a lane's timeline group: session, then batch + 1, then member
 E, O, F, T, Dk, C, M, FS, FB, NONE = range(10)  # step kinds (agentx.py sessions), then after a fresh prompt (smaller, bigger)
 KC = dict(E=E, O=O, F=F, T=T, D=Dk, C=C, M=M)
 
@@ -162,10 +163,15 @@ def shape(name, doc, g4):
         return draw(when(last == FS, getattr(P, "k_%sfs" % who), when(last == FB, getattr(P, "k_%sfb" % who), ks)))
 
 
-    def reused(c, tl, tag, n, nw):
-        """A fresh prompt of n blocks writing nw: the longest of 8 prompts drawn from the session's pool
-        (the prompts already sent, the timeline group's entries), its start re-sent. Returns (len, seq)."""
-        pub = c.let(tag + 'pub', tl.published)
+    def reused(c, tl, tag, n, nw, pub=None):
+        """A fresh prompt of n blocks writing nw: the longest of 8 prompts drawn from one agent's own
+        pool (the prompts that agent already sent, the entries of its timeline group `tl`), its start
+        re-sent. `pub`: the pool's first entries to draw from, when the pool is another lane's (a
+        sub-agent's first prompt, from its main agent's as they stood when it was spawned); the
+        pool's own count when absent. A prompt is never built from a lane running beside it, so
+        what a session asks for does not follow the order its lanes ran in (DESIGN_REVIEW.md §3.100,
+        the note "The generator's pool narrowed to the agent's own prompts"). Returns (len, seq)."""
+        pub = c.let(tag + 'pub', tl.published if pub is None else pub)
         nn = c.let(tag + 'nn', max_(n, nw))
         best_len, best_i = None, None
         for t in range(8):
@@ -236,7 +242,7 @@ def shape(name, doc, g4):
         c.let(N('plen'), when(adv, ln, plen))
         c.let(N('pseq'), when(adv, sq, pseq))
         c.let(N('rm'), max_(rm, ln * BL) if W == 'main' else rm)
-        # sent: the pool holds every prompt but a context's first, at its planned time
+        # sent: the agent's own pool holds every prompt of it but the first
         with c.when(i >= 1):
             c.publish(tl, len=ln, seq=sq)
         # times: the long-gap state, then out, api, idle
@@ -348,20 +354,22 @@ def shape(name, doc, g4):
         a.rename(t, final(ns, key))
 
 
-    def sub_agents(bt, tl, s, cls, spl, psub, join):
-        """A batch's members, each a lane: its start offset, first prompt, and chain."""
+    def sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, join):
+        """A batch's members, each a lane: its start offset, first prompt, and chain. A member's pool
+        is its own group; its first prompt is drawn from the main agent's first `mpub` (`tl`)."""
         with bt.parallel("k", s.bsize[bt.index], join=join) as sa:
             st = sa.let("st", sa.draw("stu", uniform(0, 1_000_000)))       # the main request's end + U(0, 1) s, in us
             sa.compute(st * 1000)
             hsp = sa.let("hsp", chance(sa, P.p_has_sp))
             spf = sa.let("spf", blocks(inv(sa, 'g.sub_past')))
-            rlen, rseq = reused(sa, tl, 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')))
+            rlen, rseq = reused(sa, tl, 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
+            own = tl_all.group(s.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
             first = (sa.let("fl", when(hsp, spl + max_(1, spf), rlen)),
                      sa.let("fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)))
             ns = sa.let("ns", max_(1, (inv(sa, 'sub.turns', cls) + S // 2) // S))
             rate_s = sa.let("rate_s", inv(sa, 'sub.rate', cls))
             with sa.loop("j", ns) as j:
-                ln2, out2, api2, idle2, sq2 = chain(sa, tl, j, 'sub', ns, first, cls, dict(rate=rate_s, atsz0=1 << 62, pl=psub))
+                ln2, out2, api2, idle2, sq2 = chain(sa, own, j, 'sub', ns, first, cls, dict(rate=rate_s, atsz0=1 << 62, pl=psub))
                 gh2 = admit(sa, "s_", sq2, out2)
                 chunk_ops(sa, "s_", sq2, gh2)
                 sa.compute(api2 * 1_000_000)
@@ -417,20 +425,21 @@ def shape(name, doc, g4):
                 s.bsize = s.array("bsize", nb, "bb", lambda bb: max_(1, (inv_at(A("bz_s")[bb], A("bz_f")[bb], 'g.batch') + S // 2) // S))
                 s.bsync = s.array("bsync", nb, "bb", lambda bb: A("bsy_u")[bb] < P.p_sync)
                 f0s = s.let("f0s", cat(shared(0, min_(f0, P.mb)), fresh(f0 - min_(f0, P.mb))))
-                tl = tl_all.group(s.index)
+                tl = tl_all.group(s.index * LANES)                     # the main agent's own pool
                 with s.loop("i", nm) as i:
                     ln, out, api, idle, sq = chain(s, tl, i, 'main', nm, (f0, f0s), cls, dict(rate=rate_m, atsz0=atsz0, pl=pmain))
                     gh = admit(s, "m_", sq, out)
                     chunk_ops(s, "m_", sq, gh)
                     s.compute(api * 1_000_000)
                     finish(s, sq)
+                    mpub = s.let("mpub", tl.published)                 # what the main agent had sent when it spawned
                     # the batches spawned after main's request i: a synchronous one holds main until its members end
                     with s.parallel("b", nb) as bt:
                         pos = bt.let("pos", min_(nm - 1, s.bspawn[bt.index] * nm // S))
                         with bt.when((pos == i) & s.bsync[bt.index]):
-                            sub_agents(bt, tl, s, cls, spl, psub, True)
+                            sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, True)
                         with bt.when((pos == i) & ~s.bsync[bt.index]):
-                            sub_agents(bt, tl, s, cls, spl, psub, False)
+                            sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, False)
                     s.compute(idle * 1_000_000)
     return w
 

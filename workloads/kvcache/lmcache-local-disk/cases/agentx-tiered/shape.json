@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "lmcache_local_disk_tiered",
-      "ast_sha256": "24c7dda329cbf659c5460b6ff29d01eb1a0f2aa8e70f7e51bc748f02097ae7da",
+      "ast_sha256": "c775a4d800836a1990babd793a9bee69a5fac50f725dcb312e380aa73640cfdd",
       "params": "case.lock.json",
-      "params_sha256": "5367ac165f9920945b82aac13a17de3c3f72e2f54ec080921a17ad49462d8f38",
+      "params_sha256": "c5f42ec9cc01352443aa951e918976f5ac59a950bc51d8c00780003edadbf8e1",
       "gpus": 1,
       "seeds": [
         1,
@@ -20,17 +20,17 @@
         "metadata",
         "skew"
       ],
-      "ops": 5637102,
+      "ops": 5354791,
       "counts": {
-        "close": 1138062,
-        "open": 1138062,
-        "read": 1048256,
-        "rename": 89806,
-        "stat": 2133110,
-        "write": 89806
+        "close": 1058801,
+        "open": 1058801,
+        "read": 969633,
+        "rename": 89168,
+        "stat": 2089220,
+        "write": 89168
       },
-      "bytes_read": 35173634670592,
-      "bytes_written": 3013389320192,
+      "bytes_read": 32535484563456,
+      "bytes_written": 2991981592576,
       "datasets": [],
       "attributes": {
         "run_length_read": {
@@ -54,13 +54,13 @@
           "class": "large"
         },
         "read_share": {
-          "value": 0.944746,
-          "spread": 0.0241479,
+          "value": 0.93869,
+          "spread": 0.030128,
           "class": "read-mostly"
         },
         "metadata": {
-          "value": 3.95325,
-          "spread": 0.593171,
+          "value": 4.05741,
+          "spread": 0.639859,
           "class": "high"
         },
         "reads_own_writes": {
@@ -69,13 +69,13 @@
           "class": "yes"
         },
         "reread": {
-          "value": 0.98773,
-          "spread": 0.00441162,
+          "value": 0.986534,
+          "spread": 0.00722131,
           "class": "repeated"
         },
         "skew": {
-          "value": 0.230244,
-          "spread": 0.124449,
+          "value": 0.248424,
+          "spread": 0.0971745,
           "class": "skewed"
         }
       }

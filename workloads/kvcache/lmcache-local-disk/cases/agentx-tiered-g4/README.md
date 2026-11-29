@@ -42,6 +42,10 @@ given the same number of statements, plans the same ops to the last one (fingerp
 `8edc49c45a97b621` both ways). At seed 1: 89,958 files written to each tier, 984,977 chunks
 read from the two, 69,000 files unlinked in G3, 2,161,935 stats in each tier, 30.1 TiB read
 over the plan's 51.9 hours.
+Since 2026-11-29 a prompt is built from its own agent's earlier prompts alone (the mechanism's
+README, "An agent's own pool"), another sample: at seed 1, 86,238 files written to each tier,
+934,691 chunks read from the two, 64,534 files unlinked in G3, 2,163,730 stats in each tier,
+28.5 TiB read, fingerprint `ef9bcaca0667209f`.
 Since contract 0.29 (2026-11-23, the same day; the same sample, the statement count kept) each
 of G1 to G4 is a cache of its own, one layer, and G2's room the expression `used: g2`: the
 same ops, fingerprint `8edc49c45a97b621` at seed 1 and `4d31e3cf229c2f0d` at seed 2 before and

@@ -16,6 +16,11 @@ abstract's with G4 left out (captured with two adapters; one alone read from the
 traced). At these sizes G3 never reaches its watermark within the run, so no file is
 unlinked; G1 and G2 hold far less than the sessions' contexts, so most reuse is read from G3.
 
+Since 2026-11-29 a prompt is built from its own agent's earlier prompts alone (the mechanism's
+README, "An agent's own pool"), and the sample changed again: at seed 1, 89,168 files written,
+969,633 chunks read (29.6 TiB), 2,089,220 stats, fingerprint `386f680859e89969`. The counts in
+the next paragraph are the sample before it.
+
 Its sample and its counts changed with that. At seed 1 and one GPU, over the plan's 51.9 hours
 (the sessions arrive in the first): 89,806 files written, 1,048,256 chunks read (32.0 TiB), and
 2,133,110 stats, where the in-process form had 87,868 written and 186,137 read. The reads are

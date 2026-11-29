@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 GPU. Not traced yet. It writes the objects of `kv`, each 32 MiB. The one `gpu` actor: lanes planned together: 40 in parallel, each: compute for `arrive × 1000000`; for each `i` below `nm`: when `i ≥ 1`, nothing; for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: stat; when `m_fits`, for each `m_r3` below `min(store_lanes, m_n3)`: on a worker lane, for each `m_r3i` below `⌈(m_n3 − m_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `m_cg3` below `len(m_t2)`: on a worker lane, stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_api × 1000000`; `nb` in parallel, each: when `pos = i and bsync[b]`, `bsize[b]` in parallel, each: compute for `st × 1000`; for each `j` below `ns`: when `j ≥ 1`, nothing; for each `s_q3` below `min(store_lanes, s_nch − run(s_h2 from 0))`: on a worker lane, for each `s_q3i` below `⌈(s_nch − run(s_h2 from 0) − s_q3) / store_lanes⌉`: stat; when `s_fits`, for each `s_r3` below `min(store_lanes, s_n3)`: on a worker lane, for each `s_r3i` below `⌈(s_n3 − s_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `s_cg3` below `len(s_t2)`: on a worker lane, stat; for each `s_wg3` below `len(s_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `s_api × 1000000`; compute for `s_idle × 1000000`; when `pos = i and not bsync[b]`, `bsize[b]` in parallel, each: compute for `st × 1000`; for each `j` below `ns`: when `j ≥ 1`, nothing; for each `s_q3` below `min(store_lanes, s_nch − run(s_h2 from 0))`: on a worker lane, for each `s_q3i` below `⌈(s_nch − run(s_h2 from 0) − s_q3) / store_lanes⌉`: stat; when `s_fits`, for each `s_r3` below `min(store_lanes, s_n3)`: on a worker lane, for each `s_r3i` below `⌈(s_n3 − s_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `s_cg3` below `len(s_t2)`: on a worker lane, stat; for each `s_wg3` below `len(s_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `s_api × 1000000`; compute for `s_idle × 1000000`; compute for `m_idle × 1000000`. Measured by dry run at 1 GPU (5,637,102 ops: 2,133,110 stat, 1,138,062 close, 1,138,062 open, 1,048,256 read, 89,806 rename, 89,806 write; 32.0 TiB read, 2.7 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: read-mostly (94.5%); metadata ops per data op: high (3.95); reads its own writes: yes; share of bytes read that are re-reads: repeated (98.8%); share of accessed bytes on the most accessed 1% of bytes: skewed (23%).
+One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 GPU. Not traced yet. It writes the objects of `kv`, each 32 MiB. The one `gpu` actor: lanes planned together: 40 in parallel, each: compute for `arrive × 1000000`; for each `i` below `nm`: when `i ≥ 1`, nothing; for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: stat; when `m_fits`, for each `m_r3` below `min(store_lanes, m_n3)`: on a worker lane, for each `m_r3i` below `⌈(m_n3 − m_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `m_cg3` below `len(m_t2)`: on a worker lane, stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_api × 1000000`; `nb` in parallel, each: when `pos = i and bsync[b]`, `bsize[b]` in parallel, each: compute for `st × 1000`; for each `j` below `ns`: when `j ≥ 1`, nothing; for each `s_q3` below `min(store_lanes, s_nch − run(s_h2 from 0))`: on a worker lane, for each `s_q3i` below `⌈(s_nch − run(s_h2 from 0) − s_q3) / store_lanes⌉`: stat; when `s_fits`, for each `s_r3` below `min(store_lanes, s_n3)`: on a worker lane, for each `s_r3i` below `⌈(s_n3 − s_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `s_cg3` below `len(s_t2)`: on a worker lane, stat; for each `s_wg3` below `len(s_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `s_api × 1000000`; compute for `s_idle × 1000000`; when `pos = i and not bsync[b]`, `bsize[b]` in parallel, each: compute for `st × 1000`; for each `j` below `ns`: when `j ≥ 1`, nothing; for each `s_q3` below `min(store_lanes, s_nch − run(s_h2 from 0))`: on a worker lane, for each `s_q3i` below `⌈(s_nch − run(s_h2 from 0) − s_q3) / store_lanes⌉`: stat; when `s_fits`, for each `s_r3` below `min(store_lanes, s_n3)`: on a worker lane, for each `s_r3i` below `⌈(s_n3 − s_r3) / store_lanes⌉`: on an object of `kv`, open, read 32 MiB, close; for each `s_cg3` below `len(s_t2)`: on a worker lane, stat; for each `s_wg3` below `len(s_tg3)`: on a worker lane, on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `s_api × 1000000`; compute for `s_idle × 1000000`; compute for `m_idle × 1000000`. Measured by dry run at 1 GPU (5,354,791 ops: 2,089,220 stat, 1,058,801 close, 1,058,801 open, 969,633 read, 89,168 rename, 89,168 write; 29.6 TiB read, 2.7 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: read-mostly (93.9%); metadata ops per data op: high (4.06); reads its own writes: yes; share of bytes read that are re-reads: repeated (98.7%); share of accessed bytes on the most accessed 1% of bytes: skewed (24.8%).
 
 ## The account
 
@@ -145,42 +145,42 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `q17_f` is drawn from uniform over 0 to 65,535.
       - `q17` = `tab[87 + q17_s] + ((tab[87 + q17_s + 1] − tab[87 + q17_s]) × q17_f div 65536)`.
       - `m_nw` = `q17 div 64000000`.
-      - `m_fpub` = `published(tl, group sess)`.
+      - `m_fpub` = `published(tl, group sess × 4294967296)`.
       - `m_fnn` = `max(q16 div 64000000, m_nw)`.
       - `m_fpu0` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl0` = `(if m_fpub > 0 then tl[m_fpu0 of group sess].len else 0)`.
+      - `m_fpl0` = `(if m_fpub > 0 then tl[m_fpu0 of group sess × 4294967296].len else 0)`.
       - `m_fpu1` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl1` = `(if m_fpub > 0 then tl[m_fpu1 of group sess].len else 0)`.
+      - `m_fpl1` = `(if m_fpub > 0 then tl[m_fpu1 of group sess × 4294967296].len else 0)`.
       - `m_fbl1` = `(if m_fpl1 > m_fpl0 then m_fpl1 else m_fpl0)`.
       - `m_fbi1` = `(if m_fpl1 > m_fpl0 then m_fpu1 else m_fpu0)`.
       - `m_fpu2` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl2` = `(if m_fpub > 0 then tl[m_fpu2 of group sess].len else 0)`.
+      - `m_fpl2` = `(if m_fpub > 0 then tl[m_fpu2 of group sess × 4294967296].len else 0)`.
       - `m_fbl2` = `(if m_fpl2 > m_fbl1 then m_fpl2 else m_fbl1)`.
       - `m_fbi2` = `(if m_fpl2 > m_fbl1 then m_fpu2 else m_fbi1)`.
       - `m_fpu3` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl3` = `(if m_fpub > 0 then tl[m_fpu3 of group sess].len else 0)`.
+      - `m_fpl3` = `(if m_fpub > 0 then tl[m_fpu3 of group sess × 4294967296].len else 0)`.
       - `m_fbl3` = `(if m_fpl3 > m_fbl2 then m_fpl3 else m_fbl2)`.
       - `m_fbi3` = `(if m_fpl3 > m_fbl2 then m_fpu3 else m_fbi2)`.
       - `m_fpu4` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl4` = `(if m_fpub > 0 then tl[m_fpu4 of group sess].len else 0)`.
+      - `m_fpl4` = `(if m_fpub > 0 then tl[m_fpu4 of group sess × 4294967296].len else 0)`.
       - `m_fbl4` = `(if m_fpl4 > m_fbl3 then m_fpl4 else m_fbl3)`.
       - `m_fbi4` = `(if m_fpl4 > m_fbl3 then m_fpu4 else m_fbi3)`.
       - `m_fpu5` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl5` = `(if m_fpub > 0 then tl[m_fpu5 of group sess].len else 0)`.
+      - `m_fpl5` = `(if m_fpub > 0 then tl[m_fpu5 of group sess × 4294967296].len else 0)`.
       - `m_fbl5` = `(if m_fpl5 > m_fbl4 then m_fpl5 else m_fbl4)`.
       - `m_fbi5` = `(if m_fpl5 > m_fbl4 then m_fpu5 else m_fbi4)`.
       - `m_fpu6` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl6` = `(if m_fpub > 0 then tl[m_fpu6 of group sess].len else 0)`.
+      - `m_fpl6` = `(if m_fpub > 0 then tl[m_fpu6 of group sess × 4294967296].len else 0)`.
       - `m_fbl6` = `(if m_fpl6 > m_fbl5 then m_fpl6 else m_fbl5)`.
       - `m_fbi6` = `(if m_fpl6 > m_fbl5 then m_fpu6 else m_fbi5)`.
       - `m_fpu7` is drawn from uniform over [0, `max(m_fpub, 1)`).
-      - `m_fpl7` = `(if m_fpub > 0 then tl[m_fpu7 of group sess].len else 0)`.
+      - `m_fpl7` = `(if m_fpub > 0 then tl[m_fpu7 of group sess × 4294967296].len else 0)`.
       - `m_fbl7` = `(if m_fpl7 > m_fbl6 then m_fpl7 else m_fbl6)`.
       - `m_fbi7` = `(if m_fpl7 > m_fbl6 then m_fpu7 else m_fbi6)`.
       - `m_fhit` = `m_fnn − m_nw > 0 and m_fpub > 0`.
       - `m_fkeep` = `(if m_fhit then min(m_fnn − m_nw, m_fbl7) else 0)`.
       - `m_flen` = `(if m_fhit then m_fkeep + max(1, m_nw) else max(1, (if m_fpub > 0 then m_nw else m_fnn)))`.
-      - `m_fseq` = `(if m_fhit then cat(prefix(tl[m_fbi7 of group sess].seq, m_fkeep), fresh(m_flen − m_fkeep)) else fresh(m_flen))`.
+      - `m_fseq` = `(if m_fhit then cat(prefix(tl[m_fbi7 of group sess × 4294967296].seq, m_fkeep), fresh(m_flen − m_fkeep)) else fresh(m_flen))`.
       - `q18_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
       - `q18_f` is drawn from uniform over 0 to 65,535.
       - `q18` = `tab[290 + q18_s] + ((tab[290 + q18_s + 1] − tab[290 + q18_s]) × q18_f div 65536)`.
@@ -218,7 +218,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_pseq` = `(if i ≤ 1 or m_k = 0 or m_k = 1 or m_k = 3 or m_k = 5 or m_len × 2 ≥ prev(m_plen, 0) then m_seq else prev(m_pseq, shared(9, 0)))`.
       - `m_rm` = `max(prev(m_rm, f0 × 64), m_len × 64)`.
       - If `i ≥ 1`:
-        - Publishes to `tl`, group `sess`: len = `m_len`, seq = `m_seq`.
+        - Publishes to `tl`, group `sess × 4294967296`: len = `m_len`, seq = `m_seq`.
       - `u28` is drawn from uniform over 0 to 999,999.
       - `m_lg0` = `u28 < pmain`.
       - `u29` is drawn from uniform over 0 to 999,999.
@@ -283,6 +283,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - Touches those of the `seq_len(m_seq) div per` keys `chunk_key(m_seq, j, per)`, `j` from `0`, that are held in cache `g2`, as one event.
       - Releases `kv`.
       - Releases `slot`.
+      - `mpub` = `published(tl, group sess × 4294967296)`.
       - `nb` in parallel, `b` = 0 onward, joined at the end:
         - `pos` = `min(nm − 1, bspawn[b] × nm div 1000000)`.
         - If `pos = i and bsync[b]`:
@@ -302,42 +303,42 @@ The API the traced application used: `posix` sync (none declared); a run under a
             - `q37_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
             - `q37_f` is drawn from uniform over 0 to 65,535.
             - `q37` = `tab[551 + q37_s] + ((tab[551 + q37_s + 1] − tab[551 + q37_s]) × q37_f div 65536)`.
-            - `sf_pub` = `published(tl, group sess)`.
+            - `sf_pub` = `mpub`.
             - `sf_nn` = `max(q36 div 64000000, q37 div 64000000)`.
             - `sf_pu0` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl0` = `(if sf_pub > 0 then tl[sf_pu0 of group sess].len else 0)`.
+            - `sf_pl0` = `(if sf_pub > 0 then tl[sf_pu0 of group sess × 4294967296].len else 0)`.
             - `sf_pu1` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl1` = `(if sf_pub > 0 then tl[sf_pu1 of group sess].len else 0)`.
+            - `sf_pl1` = `(if sf_pub > 0 then tl[sf_pu1 of group sess × 4294967296].len else 0)`.
             - `sf_bl1` = `(if sf_pl1 > sf_pl0 then sf_pl1 else sf_pl0)`.
             - `sf_bi1` = `(if sf_pl1 > sf_pl0 then sf_pu1 else sf_pu0)`.
             - `sf_pu2` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl2` = `(if sf_pub > 0 then tl[sf_pu2 of group sess].len else 0)`.
+            - `sf_pl2` = `(if sf_pub > 0 then tl[sf_pu2 of group sess × 4294967296].len else 0)`.
             - `sf_bl2` = `(if sf_pl2 > sf_bl1 then sf_pl2 else sf_bl1)`.
             - `sf_bi2` = `(if sf_pl2 > sf_bl1 then sf_pu2 else sf_bi1)`.
             - `sf_pu3` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl3` = `(if sf_pub > 0 then tl[sf_pu3 of group sess].len else 0)`.
+            - `sf_pl3` = `(if sf_pub > 0 then tl[sf_pu3 of group sess × 4294967296].len else 0)`.
             - `sf_bl3` = `(if sf_pl3 > sf_bl2 then sf_pl3 else sf_bl2)`.
             - `sf_bi3` = `(if sf_pl3 > sf_bl2 then sf_pu3 else sf_bi2)`.
             - `sf_pu4` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl4` = `(if sf_pub > 0 then tl[sf_pu4 of group sess].len else 0)`.
+            - `sf_pl4` = `(if sf_pub > 0 then tl[sf_pu4 of group sess × 4294967296].len else 0)`.
             - `sf_bl4` = `(if sf_pl4 > sf_bl3 then sf_pl4 else sf_bl3)`.
             - `sf_bi4` = `(if sf_pl4 > sf_bl3 then sf_pu4 else sf_bi3)`.
             - `sf_pu5` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl5` = `(if sf_pub > 0 then tl[sf_pu5 of group sess].len else 0)`.
+            - `sf_pl5` = `(if sf_pub > 0 then tl[sf_pu5 of group sess × 4294967296].len else 0)`.
             - `sf_bl5` = `(if sf_pl5 > sf_bl4 then sf_pl5 else sf_bl4)`.
             - `sf_bi5` = `(if sf_pl5 > sf_bl4 then sf_pu5 else sf_bi4)`.
             - `sf_pu6` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl6` = `(if sf_pub > 0 then tl[sf_pu6 of group sess].len else 0)`.
+            - `sf_pl6` = `(if sf_pub > 0 then tl[sf_pu6 of group sess × 4294967296].len else 0)`.
             - `sf_bl6` = `(if sf_pl6 > sf_bl5 then sf_pl6 else sf_bl5)`.
             - `sf_bi6` = `(if sf_pl6 > sf_bl5 then sf_pu6 else sf_bi5)`.
             - `sf_pu7` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl7` = `(if sf_pub > 0 then tl[sf_pu7 of group sess].len else 0)`.
+            - `sf_pl7` = `(if sf_pub > 0 then tl[sf_pu7 of group sess × 4294967296].len else 0)`.
             - `sf_bl7` = `(if sf_pl7 > sf_bl6 then sf_pl7 else sf_bl6)`.
             - `sf_bi7` = `(if sf_pl7 > sf_bl6 then sf_pu7 else sf_bi6)`.
             - `sf_hit` = `sf_nn − (q37 div 64000000) > 0 and sf_pub > 0`.
             - `sf_keep` = `(if sf_hit then min(sf_nn − (q37 div 64000000), sf_bl7) else 0)`.
             - `sf_len` = `(if sf_hit then sf_keep + max(1, q37 div 64000000) else max(1, (if sf_pub > 0 then q37 div 64000000 else sf_nn)))`.
-            - `sf_seq` = `(if sf_hit then cat(prefix(tl[sf_bi7 of group sess].seq, sf_keep), fresh(sf_len − sf_keep)) else fresh(sf_len))`.
+            - `sf_seq` = `(if sf_hit then cat(prefix(tl[sf_bi7 of group sess × 4294967296].seq, sf_keep), fresh(sf_len − sf_keep)) else fresh(sf_len))`.
             - `fl` = `(if hsp then spl + max(1, spf) else sf_len)`.
             - `fsq` = `(if hsp then cat(shared(1, spl), fresh(max(1, spf))) else sf_seq)`.
             - `q38_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
@@ -364,42 +365,42 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `q42_f` is drawn from uniform over 0 to 65,535.
               - `q42` = `tab[609 + q42_s] + ((tab[609 + q42_s + 1] − tab[609 + q42_s]) × q42_f div 65536)`.
               - `s_nw` = `q42 div 64000000`.
-              - `s_fpub` = `published(tl, group sess)`.
+              - `s_fpub` = `published(tl, group sess × 4294967296 + (b + 1) × 4096 + k)`.
               - `s_fnn` = `max(q41 div 64000000, s_nw)`.
               - `s_fpu0` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl0` = `(if s_fpub > 0 then tl[s_fpu0 of group sess].len else 0)`.
+              - `s_fpl0` = `(if s_fpub > 0 then tl[s_fpu0 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fpu1` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl1` = `(if s_fpub > 0 then tl[s_fpu1 of group sess].len else 0)`.
+              - `s_fpl1` = `(if s_fpub > 0 then tl[s_fpu1 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl1` = `(if s_fpl1 > s_fpl0 then s_fpl1 else s_fpl0)`.
               - `s_fbi1` = `(if s_fpl1 > s_fpl0 then s_fpu1 else s_fpu0)`.
               - `s_fpu2` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl2` = `(if s_fpub > 0 then tl[s_fpu2 of group sess].len else 0)`.
+              - `s_fpl2` = `(if s_fpub > 0 then tl[s_fpu2 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl2` = `(if s_fpl2 > s_fbl1 then s_fpl2 else s_fbl1)`.
               - `s_fbi2` = `(if s_fpl2 > s_fbl1 then s_fpu2 else s_fbi1)`.
               - `s_fpu3` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl3` = `(if s_fpub > 0 then tl[s_fpu3 of group sess].len else 0)`.
+              - `s_fpl3` = `(if s_fpub > 0 then tl[s_fpu3 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl3` = `(if s_fpl3 > s_fbl2 then s_fpl3 else s_fbl2)`.
               - `s_fbi3` = `(if s_fpl3 > s_fbl2 then s_fpu3 else s_fbi2)`.
               - `s_fpu4` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl4` = `(if s_fpub > 0 then tl[s_fpu4 of group sess].len else 0)`.
+              - `s_fpl4` = `(if s_fpub > 0 then tl[s_fpu4 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl4` = `(if s_fpl4 > s_fbl3 then s_fpl4 else s_fbl3)`.
               - `s_fbi4` = `(if s_fpl4 > s_fbl3 then s_fpu4 else s_fbi3)`.
               - `s_fpu5` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl5` = `(if s_fpub > 0 then tl[s_fpu5 of group sess].len else 0)`.
+              - `s_fpl5` = `(if s_fpub > 0 then tl[s_fpu5 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl5` = `(if s_fpl5 > s_fbl4 then s_fpl5 else s_fbl4)`.
               - `s_fbi5` = `(if s_fpl5 > s_fbl4 then s_fpu5 else s_fbi4)`.
               - `s_fpu6` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl6` = `(if s_fpub > 0 then tl[s_fpu6 of group sess].len else 0)`.
+              - `s_fpl6` = `(if s_fpub > 0 then tl[s_fpu6 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl6` = `(if s_fpl6 > s_fbl5 then s_fpl6 else s_fbl5)`.
               - `s_fbi6` = `(if s_fpl6 > s_fbl5 then s_fpu6 else s_fbi5)`.
               - `s_fpu7` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl7` = `(if s_fpub > 0 then tl[s_fpu7 of group sess].len else 0)`.
+              - `s_fpl7` = `(if s_fpub > 0 then tl[s_fpu7 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl7` = `(if s_fpl7 > s_fbl6 then s_fpl7 else s_fbl6)`.
               - `s_fbi7` = `(if s_fpl7 > s_fbl6 then s_fpu7 else s_fbi6)`.
               - `s_fhit` = `s_fnn − s_nw > 0 and s_fpub > 0`.
               - `s_fkeep` = `(if s_fhit then min(s_fnn − s_nw, s_fbl7) else 0)`.
               - `s_flen` = `(if s_fhit then s_fkeep + max(1, s_nw) else max(1, (if s_fpub > 0 then s_nw else s_fnn)))`.
-              - `s_fseq` = `(if s_fhit then cat(prefix(tl[s_fbi7 of group sess].seq, s_fkeep), fresh(s_flen − s_fkeep)) else fresh(s_flen))`.
+              - `s_fseq` = `(if s_fhit then cat(prefix(tl[s_fbi7 of group sess × 4294967296 + (b + 1) × 4096 + k].seq, s_fkeep), fresh(s_flen − s_fkeep)) else fresh(s_flen))`.
               - `q43_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
               - `q43_f` is drawn from uniform over 0 to 65,535.
               - `q43` = `tab[319 + q43_s] + ((tab[319 + q43_s + 1] − tab[319 + q43_s]) × q43_f div 65536)`.
@@ -424,7 +425,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `s_pseq` = `(if j ≤ 1 or s_k = 0 or s_k = 1 or s_k = 3 or s_k = 5 or s_len × 2 ≥ prev(s_plen, 0) then s_seq else prev(s_pseq, shared(9, 0)))`.
               - `s_rm` = `prev(s_rm, fl × 64)`.
               - If `j ≥ 1`:
-                - Publishes to `tl`, group `sess`: len = `s_len`, seq = `s_seq`.
+                - Publishes to `tl`, group `sess × 4294967296 + (b + 1) × 4096 + k`: len = `s_len`, seq = `s_seq`.
               - `u49` is drawn from uniform over 0 to 999,999.
               - `s_lg0` = `u49 < psub`.
               - `u50` is drawn from uniform over 0 to 999,999.
@@ -507,42 +508,42 @@ The API the traced application used: `posix` sync (none declared); a run under a
             - `q58_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
             - `q58_f` is drawn from uniform over 0 to 65,535.
             - `q58` = `tab[551 + q58_s] + ((tab[551 + q58_s + 1] − tab[551 + q58_s]) × q58_f div 65536)`.
-            - `sf_pub` = `published(tl, group sess)`.
+            - `sf_pub` = `mpub`.
             - `sf_nn` = `max(q57 div 64000000, q58 div 64000000)`.
             - `sf_pu0` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl0` = `(if sf_pub > 0 then tl[sf_pu0 of group sess].len else 0)`.
+            - `sf_pl0` = `(if sf_pub > 0 then tl[sf_pu0 of group sess × 4294967296].len else 0)`.
             - `sf_pu1` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl1` = `(if sf_pub > 0 then tl[sf_pu1 of group sess].len else 0)`.
+            - `sf_pl1` = `(if sf_pub > 0 then tl[sf_pu1 of group sess × 4294967296].len else 0)`.
             - `sf_bl1` = `(if sf_pl1 > sf_pl0 then sf_pl1 else sf_pl0)`.
             - `sf_bi1` = `(if sf_pl1 > sf_pl0 then sf_pu1 else sf_pu0)`.
             - `sf_pu2` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl2` = `(if sf_pub > 0 then tl[sf_pu2 of group sess].len else 0)`.
+            - `sf_pl2` = `(if sf_pub > 0 then tl[sf_pu2 of group sess × 4294967296].len else 0)`.
             - `sf_bl2` = `(if sf_pl2 > sf_bl1 then sf_pl2 else sf_bl1)`.
             - `sf_bi2` = `(if sf_pl2 > sf_bl1 then sf_pu2 else sf_bi1)`.
             - `sf_pu3` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl3` = `(if sf_pub > 0 then tl[sf_pu3 of group sess].len else 0)`.
+            - `sf_pl3` = `(if sf_pub > 0 then tl[sf_pu3 of group sess × 4294967296].len else 0)`.
             - `sf_bl3` = `(if sf_pl3 > sf_bl2 then sf_pl3 else sf_bl2)`.
             - `sf_bi3` = `(if sf_pl3 > sf_bl2 then sf_pu3 else sf_bi2)`.
             - `sf_pu4` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl4` = `(if sf_pub > 0 then tl[sf_pu4 of group sess].len else 0)`.
+            - `sf_pl4` = `(if sf_pub > 0 then tl[sf_pu4 of group sess × 4294967296].len else 0)`.
             - `sf_bl4` = `(if sf_pl4 > sf_bl3 then sf_pl4 else sf_bl3)`.
             - `sf_bi4` = `(if sf_pl4 > sf_bl3 then sf_pu4 else sf_bi3)`.
             - `sf_pu5` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl5` = `(if sf_pub > 0 then tl[sf_pu5 of group sess].len else 0)`.
+            - `sf_pl5` = `(if sf_pub > 0 then tl[sf_pu5 of group sess × 4294967296].len else 0)`.
             - `sf_bl5` = `(if sf_pl5 > sf_bl4 then sf_pl5 else sf_bl4)`.
             - `sf_bi5` = `(if sf_pl5 > sf_bl4 then sf_pu5 else sf_bi4)`.
             - `sf_pu6` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl6` = `(if sf_pub > 0 then tl[sf_pu6 of group sess].len else 0)`.
+            - `sf_pl6` = `(if sf_pub > 0 then tl[sf_pu6 of group sess × 4294967296].len else 0)`.
             - `sf_bl6` = `(if sf_pl6 > sf_bl5 then sf_pl6 else sf_bl5)`.
             - `sf_bi6` = `(if sf_pl6 > sf_bl5 then sf_pu6 else sf_bi5)`.
             - `sf_pu7` is drawn from uniform over [0, `max(sf_pub, 1)`).
-            - `sf_pl7` = `(if sf_pub > 0 then tl[sf_pu7 of group sess].len else 0)`.
+            - `sf_pl7` = `(if sf_pub > 0 then tl[sf_pu7 of group sess × 4294967296].len else 0)`.
             - `sf_bl7` = `(if sf_pl7 > sf_bl6 then sf_pl7 else sf_bl6)`.
             - `sf_bi7` = `(if sf_pl7 > sf_bl6 then sf_pu7 else sf_bi6)`.
             - `sf_hit` = `sf_nn − (q58 div 64000000) > 0 and sf_pub > 0`.
             - `sf_keep` = `(if sf_hit then min(sf_nn − (q58 div 64000000), sf_bl7) else 0)`.
             - `sf_len` = `(if sf_hit then sf_keep + max(1, q58 div 64000000) else max(1, (if sf_pub > 0 then q58 div 64000000 else sf_nn)))`.
-            - `sf_seq` = `(if sf_hit then cat(prefix(tl[sf_bi7 of group sess].seq, sf_keep), fresh(sf_len − sf_keep)) else fresh(sf_len))`.
+            - `sf_seq` = `(if sf_hit then cat(prefix(tl[sf_bi7 of group sess × 4294967296].seq, sf_keep), fresh(sf_len − sf_keep)) else fresh(sf_len))`.
             - `fl` = `(if hsp then spl + max(1, spf) else sf_len)`.
             - `fsq` = `(if hsp then cat(shared(1, spl), fresh(max(1, spf))) else sf_seq)`.
             - `q59_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
@@ -569,42 +570,42 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `q63_f` is drawn from uniform over 0 to 65,535.
               - `q63` = `tab[609 + q63_s] + ((tab[609 + q63_s + 1] − tab[609 + q63_s]) × q63_f div 65536)`.
               - `s_nw` = `q63 div 64000000`.
-              - `s_fpub` = `published(tl, group sess)`.
+              - `s_fpub` = `published(tl, group sess × 4294967296 + (b + 1) × 4096 + k)`.
               - `s_fnn` = `max(q62 div 64000000, s_nw)`.
               - `s_fpu0` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl0` = `(if s_fpub > 0 then tl[s_fpu0 of group sess].len else 0)`.
+              - `s_fpl0` = `(if s_fpub > 0 then tl[s_fpu0 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fpu1` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl1` = `(if s_fpub > 0 then tl[s_fpu1 of group sess].len else 0)`.
+              - `s_fpl1` = `(if s_fpub > 0 then tl[s_fpu1 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl1` = `(if s_fpl1 > s_fpl0 then s_fpl1 else s_fpl0)`.
               - `s_fbi1` = `(if s_fpl1 > s_fpl0 then s_fpu1 else s_fpu0)`.
               - `s_fpu2` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl2` = `(if s_fpub > 0 then tl[s_fpu2 of group sess].len else 0)`.
+              - `s_fpl2` = `(if s_fpub > 0 then tl[s_fpu2 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl2` = `(if s_fpl2 > s_fbl1 then s_fpl2 else s_fbl1)`.
               - `s_fbi2` = `(if s_fpl2 > s_fbl1 then s_fpu2 else s_fbi1)`.
               - `s_fpu3` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl3` = `(if s_fpub > 0 then tl[s_fpu3 of group sess].len else 0)`.
+              - `s_fpl3` = `(if s_fpub > 0 then tl[s_fpu3 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl3` = `(if s_fpl3 > s_fbl2 then s_fpl3 else s_fbl2)`.
               - `s_fbi3` = `(if s_fpl3 > s_fbl2 then s_fpu3 else s_fbi2)`.
               - `s_fpu4` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl4` = `(if s_fpub > 0 then tl[s_fpu4 of group sess].len else 0)`.
+              - `s_fpl4` = `(if s_fpub > 0 then tl[s_fpu4 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl4` = `(if s_fpl4 > s_fbl3 then s_fpl4 else s_fbl3)`.
               - `s_fbi4` = `(if s_fpl4 > s_fbl3 then s_fpu4 else s_fbi3)`.
               - `s_fpu5` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl5` = `(if s_fpub > 0 then tl[s_fpu5 of group sess].len else 0)`.
+              - `s_fpl5` = `(if s_fpub > 0 then tl[s_fpu5 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl5` = `(if s_fpl5 > s_fbl4 then s_fpl5 else s_fbl4)`.
               - `s_fbi5` = `(if s_fpl5 > s_fbl4 then s_fpu5 else s_fbi4)`.
               - `s_fpu6` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl6` = `(if s_fpub > 0 then tl[s_fpu6 of group sess].len else 0)`.
+              - `s_fpl6` = `(if s_fpub > 0 then tl[s_fpu6 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl6` = `(if s_fpl6 > s_fbl5 then s_fpl6 else s_fbl5)`.
               - `s_fbi6` = `(if s_fpl6 > s_fbl5 then s_fpu6 else s_fbi5)`.
               - `s_fpu7` is drawn from uniform over [0, `max(s_fpub, 1)`).
-              - `s_fpl7` = `(if s_fpub > 0 then tl[s_fpu7 of group sess].len else 0)`.
+              - `s_fpl7` = `(if s_fpub > 0 then tl[s_fpu7 of group sess × 4294967296 + (b + 1) × 4096 + k].len else 0)`.
               - `s_fbl7` = `(if s_fpl7 > s_fbl6 then s_fpl7 else s_fbl6)`.
               - `s_fbi7` = `(if s_fpl7 > s_fbl6 then s_fpu7 else s_fbi6)`.
               - `s_fhit` = `s_fnn − s_nw > 0 and s_fpub > 0`.
               - `s_fkeep` = `(if s_fhit then min(s_fnn − s_nw, s_fbl7) else 0)`.
               - `s_flen` = `(if s_fhit then s_fkeep + max(1, s_nw) else max(1, (if s_fpub > 0 then s_nw else s_fnn)))`.
-              - `s_fseq` = `(if s_fhit then cat(prefix(tl[s_fbi7 of group sess].seq, s_fkeep), fresh(s_flen − s_fkeep)) else fresh(s_flen))`.
+              - `s_fseq` = `(if s_fhit then cat(prefix(tl[s_fbi7 of group sess × 4294967296 + (b + 1) × 4096 + k].seq, s_fkeep), fresh(s_flen − s_fkeep)) else fresh(s_flen))`.
               - `q64_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
               - `q64_f` is drawn from uniform over 0 to 65,535.
               - `q64` = `tab[319 + q64_s] + ((tab[319 + q64_s + 1] − tab[319 + q64_s]) × q64_f div 65536)`.
@@ -629,7 +630,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `s_pseq` = `(if j ≤ 1 or s_k = 0 or s_k = 1 or s_k = 3 or s_k = 5 or s_len × 2 ≥ prev(s_plen, 0) then s_seq else prev(s_pseq, shared(9, 0)))`.
               - `s_rm` = `prev(s_rm, fl × 64)`.
               - If `j ≥ 1`:
-                - Publishes to `tl`, group `sess`: len = `s_len`, seq = `s_seq`.
+                - Publishes to `tl`, group `sess × 4294967296 + (b + 1) × 4096 + k`: len = `s_len`, seq = `s_seq`.
               - `u70` is drawn from uniform over 0 to 999,999.
               - `s_lg0` = `u70 < psub`.
               - `u71` is drawn from uniform over 0 to 999,999.
@@ -701,7 +702,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3; the seeds differ on read_share, metadata, skew.
 
-Ops in all (seed 1): 5,637,102: 2,133,110 `stat`, 1,138,062 `close`, 1,138,062 `open`, 1,048,256 `read`, 89,806 `rename`, 89,806 `write`; 32.0 TiB read, 2.7 TiB written.
+Ops in all (seed 1): 5,354,791: 2,089,220 `stat`, 1,058,801 `close`, 1,058,801 `open`, 969,633 `read`, 89,168 `rename`, 89,168 `write`; 29.6 TiB read, 2.7 TiB written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -709,8 +710,8 @@ Ops in all (seed 1): 5,637,102: 2,133,110 `stat`, 1,138,062 `close`, 1,138,062 `
 | `run_length_write` (write runs) | large | 32 MiB |
 | `request_size_read` (read requests) | large | 32 MiB |
 | `request_size_write` (write requests) | large | 32 MiB |
-| `read_share` (share of bytes read) | read-mostly | 94.5% |
-| `metadata` (metadata ops per data op) | high | 3.95 |
+| `read_share` (share of bytes read) | read-mostly | 93.9% |
+| `metadata` (metadata ops per data op) | high | 4.06 |
 | `reads_own_writes` (reads its own writes) | yes | yes |
-| `reread` (share of bytes read that are re-reads) | repeated | 98.8% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 23% |
+| `reread` (share of bytes read that are re-reads) | repeated | 98.7% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 24.8% |

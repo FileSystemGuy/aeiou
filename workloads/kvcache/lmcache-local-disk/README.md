@@ -315,6 +315,16 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   objects (`LAYER["g2"].used`). Nothing in the plan changed: both cases' fingerprints at seeds
   1 and 2 are what they were (`f5eb1fc05c198957` and `8edc49c45a97b621` at seed 1); their
   locks and workload ids changed with the contract's version.
+- *An agent's own pool* (2026-11-29, brief item 83; `DESIGN_REVIEW.md` §3.100, the note "The
+  generator's pool narrowed to the agent's own prompts"): a fresh prompt re-sends the start of
+  one of its own agent's earlier prompts, and a sub-agent's first prompt the start of one the
+  main agent had sent when it spawned the batch; until then both drew from every prompt the
+  session had sent, a sub-agent's beside it included. Each agent's prompts are a timeline group
+  of their own (the session, the batch, the member), and the main agent's count is taken on its
+  own lane at the spawn, so nothing a lane asks for depends on when a lane beside it ran. The
+  corpus (`kit/prefix_source.py`): a sub-agent's blocks are 93.94% its own and 0.12% an
+  ancestor's; the 1.28% from a sub-agent already finished and the 0.76% from one running are
+  not modelled. Both abstracts drew another sample (the cases' READMEs); no contract change.
 - *One adapter* (2026-11-23, brief item 70): `lmcache_local_disk_tiered` is the same code path
   with G3 alone, in place of the in-process connector's calls it had (their captures stay in
   `kit/captures/` as evidence, and `kit/lmcache.agentx.odirect.yaml`'s `O_DIRECT` run with

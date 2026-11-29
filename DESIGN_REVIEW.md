@@ -14351,6 +14351,108 @@ built, any of it:* the opt-in in the contract, the planner fed by the run, the l
 replay, the demand's fingerprint, the gate and the count, load points; and nothing is measured
 on a system (the throttled capture). `README.md`'s Status not touched, nothing built.
 
+**The throttled capture (2026-11-27 and 28; the user's "Let's start with the throttled capture"
+and "Yes, the plan is fine, proceed"; measured, one rig).** The first measurement on a system of
+what the decision above rests on. The rig of the 2026-11-22 capture (LMCache 0.5.5's
+multi-process server, two `fs_native` adapters, vLLM 0.30.0, Qwen2.5-0.5B, an 8 GB GPU, the
+AgentX replay) with the loads made slow. *The method:* a block-level throttle would not do it,
+the machine's page cache (31 GB) holding both tiers (8 GB), and needs root; `kit/read_delay.c`
+is an `LD_PRELOAD` library on the server that sleeps before the first `read` of every file
+opened under G3's or G4's directory, one sleep a chunk loaded (the trace shows the 150 ms
+between a chunk's `open` and its `read`). Stats and writes are not delayed. Seven runs, the
+metrics kept in `kit/captures/agentx-mp/read-delay/`:
+
+| | baseline | baseline 2 | 30 ms | 150 ms | 1,000 ms |
+|---|---|---|---|---|---|
+| requests answered (8 sessions, 233 sent) | 233 | 233 | 233 | 233 | 187, then hung |
+| answered by 2,694 s | 185 | 187 | 189 | 187 | 186 |
+| chunks loaded, G3 / G4 | 1,683 / 3,186 | 1,935 / 6,804 | 2,037 / 6,487 | 1,968 / 4,902 | 1,441 / 1,531 |
+| chunks stored, G3 / G4 | 5,788 / 5,610 | 7,324 / 6,817 | 4,999 / 4,558 | 5,156 / 4,997 | 4,288 / 3,945 |
+| unlinks, G3 / G4 | 5,263 / 4,013 | 6,742 / 5,303 | 4,521 / 2,956 | 4,612 / 3,624 | 3,764 / 2,317 |
+| mean requests deferred (vLLM's gauge, each second) | 2.77 | 2.98 | 2.86 | 2.87 | 4.32 |
+| seconds with a load in progress | 3 | 15 | 60 | 206 | about 600 |
+
+*What the eight-session runs show.* (1) Throughput did not follow the latency of a load: every
+run had answered 185 to 189 requests at 2,694 s, the 1,000 ms run with them. The GPU is the
+bottleneck (eight sessions back to back, 128k-token prompts on a small card), and the engine
+spent a deferred request's wait on the others. (2) Two runs with no delay differ more than a
+delayed run differs from either: baseline 2 loaded 6,804 chunks from G4 where the baseline
+loaded 3,186, stored 27% more to G3, and answered 207 of the 233 requests at another place in
+the order (median four places). The differences of the 30 ms and 150 ms runs are inside that.
+The real system's operations are not a function of the demand, at one storage speed; the cause
+was not looked for (the timing of the replay's eight threads is the first candidate). (3) At
+1,000 ms the system hung: 45 minutes in, three prefetch requests began and never ended, no
+chunk file was opened for the next hour, LMCache's L1 at 98% just before; the replay's own
+one-hour timeout ended it, and the engine then failed the waiting requests ("KV load failure",
+HTTP 500). Seen once, the cause not found. (4) Requests are deferred in 90% of the seconds of
+every run, the baselines included: on this rig it is not the loads that defer them.
+
+*Two sessions, G2 2 GB* (so that the GPU is not saturated and G2 still evicts; 76 requests
+asked, 53 sent), no delay against 150 ms: the replay took 510 s and 554 s, the sum of the
+requests' times 937 s and 962 s, with a load in progress for 7 s and 114 s. So of 107 s more
+loading about 44 s reached the wall clock and 25 s the requests' times, the rest spent on the
+other session's work. The order of answers moved by one place for eight requests. The loads
+still differ, G4's 812 and 1,356.
+
+*The pair repeated twice more (2026-11-28; the user's "please do the noise figure runs").* At two
+sessions the rig repeats itself. The three runs with no delay took 510, 510, and 513 s, with
+the same counts of every call on both tiers (3,283 and 812 chunks loaded, 823 stored to each,
+327 unlinked in G3) and the same order of answers. The three at 150 ms took 554, 552, and 551 s,
+the same order of answers in all three, the same counts in two (2,992 and 1,356 loaded, 895
+stored) and 3,110 loaded from G3 and 904 stored in the third. So the difference between the two
+cases is the delay's and not noise: 41 s more of wall clock (8%) for about 105 s more of
+loading, 72 more chunks stored to each tier, 544 more loaded from G4, 291 fewer from G3, and
+eight requests answered one place away. This corrects the reading of the eight-session runs:
+the system's operations are not beyond repeating, they stopped repeating with eight sessions
+contending, and with two they follow the demand and the storage's speed.
+
+*What follows, and what does not.* The measurement supports comparing such a workload by its
+demand and checking a run by the replay of its own logged order: the operations cannot be
+compared between two runs of the real system at eight sessions even on the same storage, and
+at two sessions they change with the storage's speed alone. It does not single out
+a scheduler rule that earns a place in the abstract: on this rig the latency of a load changes
+little that can be told from noise, and the rig is the case where it should matter least. That
+slow storage can stall the application, not only slow it, is one observation. *Not done:* the
+cause of the variation between equal runs; a rig whose GPU is fast for its prompts (the case
+the user's "golden hour" is about); a test of
+`kit/read_delay.c`, which is not yet in the kit's tests. Nothing in the runner or the abstracts
+was changed.
+
+**The generator's pool narrowed to the agent's own prompts (2026-11-29; proposed that day, the
+user's "Yes, proceed with step 2 on that basis"; built).** `reused` in
+`lmcache_local_disk_tiered.py` drew a fresh prompt's start from the longest of 8 prompts of one
+pool a session's lanes all published to, read at the lane's planned instant: what a lane asked
+for depended on when the lanes beside it had sent theirs. Planned times being fixed it was
+reproducible, and it is the first thing that would stop being so once the order of events
+follows the run (the decision of 2026-11-27): the demand must not. It also was not what the
+corpus shows ("The corpus measured": a sub-agent's blocks 93.94% its own). *Now:* each agent has
+its own pool, a timeline group of its own (`session × 2^32` the main agent's, `+ (batch + 1) ×
+2^12 + member` a sub-agent's); a fresh prompt draws from its agent's; a sub-agent's first prompt
+draws from the main agent's first `mpub` entries, `mpub` the main agent's count bound on its own
+lane after the request that spawns the batch, so entries a lane reads were all sent before it
+began. *The form proposed was `x @ i`* and it cannot be used: a lane's prompt is carried by
+`prev`, and `@` may not reach a binding that reads `prev` (V31). Groups (contract 0.17) do it
+with no change to the contract or the runner. *Dropped, with the numbers:* a sub-agent's blocks
+from a sub-agent already finished (1.28% in the corpus) and from one running beside it (0.76%);
+the shared tools-and-system prefix is kept. *What moved,* old to new, one GPU:
+
+| case, seed | files written | chunks read | fingerprint |
+|---|---|---|---|
+| agentx-tiered, 1 | 89,806 to 89,168 | 1,048,256 to 969,633 | `386f680859e89969` |
+| agentx-tiered, 2 | 131,848 to 123,496 | 2,254,373 to 2,159,745 | `2cd0d1962744ee24` |
+| agentx-tiered, 3 | 146,083 to 135,575 | 2,521,445 to 2,075,722 | `8009279f65e810cc` |
+| agentx-tiered-g4, 1 (both tiers) | 179,916 to 172,476 | 984,977 to 934,691 | `ef9bcaca0667209f` |
+| agentx-tiered-g4, 2 | 268,532 to 272,648 | 2,484,011 to 2,483,218 | `551a2c0147986f59` |
+| agentx-tiered-g4, 3 | 290,479 to 293,190 | 2,230,326 to 2,242,874 | `1eb2d299c18e8c40` |
+
+Writes move by −7.2% to +1.5% and reads by −17.7% to +0.6%, against a spread between seeds of
+more than two to one. *Not done:* the fit judged again against the corpus (brief item 71's
+claims, writes within ±7% of the pool model, were made with the scratch's generator and are not
+re-measured here; the tables the generator draws from were fitted with the session's pool and
+were not refitted); `publish`, `published`, and `entry` without a group stay in the contract.
+Test: `test_trace.py`'s `test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts`. ASTs
+rebuilt, both cases re-locked, their shapes, descriptions, and the catalog regenerated.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
