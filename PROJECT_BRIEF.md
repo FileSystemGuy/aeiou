@@ -2071,9 +2071,13 @@ numbers; the order is this note's.
         a workload whose application reacts to storage timing"; ~~nothing built, nothing measured on
         a system~~ measured on the lab's rig 2026-11-27 to 28 (the note "The throttled capture":
         at two sessions the calls and the order repeat run to run and change with the latency
-        of a load, at eight they do not repeat) and the generator's pool narrowed to the agent's
+        of a load, at four the order and the stores repeat and the loads and evictions do not, at
+        eight nothing does) and the generator's pool narrowed to the agent's
         own prompts 2026-11-29 (the note of that name), so no lane's demand follows another's
-        timing; the planner's change, the log, the replay, and the demand's fingerprint not
+        timing; the planner's change, the log, the replay, and the demand's fingerprint designed
+        and approved 2026-11-29 (the note "The planner fed by the run: designed and approved":
+        a lane's clock after an op is the op's completion, `order: "run"` on the timeline, a
+        `demand` statement, contract 0.30, a log the run must write), not
         built). A task runs only when
         its KV is in HBM, so the order in which loads complete sets the order of tasks and the
         later I/O; a fixed op stream cannot carry that. Proposed: the rule "never learn from the

@@ -1,13 +1,15 @@
-# Evidence of the kit, outside the catalog: no pair is judged. Eleven captures of LMCache 0.5.5's
+# Evidence of the kit, outside the catalog: no pair is judged. Fourteen captures of LMCache 0.5.5's
 # multi-process server (two `fs_native` L2 adapters, the traced process) under the AgentX replay of
 # vLLM 0.30.0 (Qwen/Qwen2.5-0.5B-Instruct, 131,072 context), as replay-two-adapters-strace beside
 # this directory, with the first `read` of every chunk file delayed by kit/read_delay.c
 # (LD_PRELOAD on the server): strace (aeiou-trace capture --source strace), 2026-11-27 23:10 to
-# 2026-11-28 15:16. DESIGN_REVIEW.md §3.100, the note "The throttled capture".
+# 2026-11-28 15:16, and 2026-11-29 13:09 to 14:34. DESIGN_REVIEW.md §3.100, the note "The throttled capture".
 #   baseline, baseline2   no delay                 8 sessions, 300 requests asked, 233 sent, G2 4 GB
 #   ms30, ms150, ms1000   30, 150, 1,000 ms        the same; ms1000 hung after 187 requests (replay.err)
 #   s2-baseline, s2-ms150 no delay, 150 ms         2 sessions, 76 asked, 53 sent, G2 2 GB;
 #                         each repeated twice (-b, -c)
+#   s4-baseline, s4-baseline-b, s4-ms150   no delay twice, 150 ms: 4 sessions, 150 asked, 99 sent,
+#                         G2 4 GB
 #   G3 2 GB, G4 6 GB, two directories of one local ext4 file system; the KV through shared memory
 #   (engine-driven transfer, WSL2). replay.log's first column is the time a request's answer came
 #   (epoch seconds); trace.metrics.json is both directories, trace.g3 and trace.g4 each alone

@@ -1,0 +1,334 @@
+{
+  "aeiou_metrics": 2,
+  "block": 3145728,
+  "chain_gap_us": null,
+  "contexts": 44,
+  "instances": 1,
+  "notes": {
+    "aio_contexts_without_io_submit": 1,
+    "not_counted:io_uring_setup": 3,
+    "relative_paths_skipped": 4
+  },
+  "order": "completion",
+  "roots": [
+    "/home/curtis/MLPerfStorage/throttle/s4-baseline-b/d3"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 7272923136,
+    "bytes_written": 4853858304,
+    "counts": {
+      "close": 3855,
+      "open": 3855,
+      "read": 2312,
+      "rename": 1543,
+      "stat": 16334,
+      "unlink": 1105,
+      "write": 1543
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 30547,
+    "popularity_blocks": {
+      "accesses": 3855,
+      "counts": [
+        [
+          12,
+          96
+        ],
+        [
+          6,
+          232
+        ],
+        [
+          3,
+          48
+        ],
+        [
+          1,
+          1167
+        ]
+      ],
+      "distinct": 1543,
+      "max": 12,
+      "top_0_1_pct": 0.004803112840466925,
+      "top_10_pct": 0.3895719844357977,
+      "top_1_pct": 0.04803112840466926
+    },
+    "popularity_bytes": {
+      "accesses": 12126781440,
+      "counts": [
+        [
+          12,
+          301989888
+        ],
+        [
+          6,
+          729808896
+        ],
+        [
+          3,
+          150994944
+        ],
+        [
+          1,
+          3671064576
+        ]
+      ],
+      "distinct": 4853858304,
+      "max": 12,
+      "top_0_1_pct": 0.004803112840466926,
+      "top_10_pct": 0.38957198443579766,
+      "top_1_pct": 0.04803112840466926
+    },
+    "popularity_objects": {
+      "accesses": 3855,
+      "counts": [
+        [
+          12,
+          96
+        ],
+        [
+          6,
+          232
+        ],
+        [
+          3,
+          48
+        ],
+        [
+          1,
+          1167
+        ]
+      ],
+      "distinct": 1543,
+      "max": 12,
+      "top_0_1_pct": 0.004803112840466925,
+      "top_10_pct": 0.3895719844357977,
+      "top_1_pct": 0.04803112840466926
+    },
+    "request_size": {
+      "read": {
+        "buckets": [
+          [
+            3145728,
+            2312
+          ]
+        ],
+        "max": 3145728,
+        "mean": 3145728.0,
+        "n": 2312
+      },
+      "write": {
+        "buckets": [
+          [
+            3145728,
+            1543
+          ]
+        ],
+        "max": 3145728,
+        "mean": 3145728.0,
+        "n": 1543
+      }
+    },
+    "reuse_distance_bytes": {
+      "first_touch": {
+        "read": 0,
+        "write": 1543
+      },
+      "read_after_read": {
+        "buckets": [
+          [
+            268435456,
+            480
+          ],
+          [
+            939524096,
+            762
+          ],
+          [
+            1073741824,
+            694
+          ]
+        ],
+        "max": 1182793728,
+        "mean": 894174808.8595041,
+        "n": 1936
+      },
+      "read_after_write": {
+        "buckets": [
+          [
+            469762048,
+            4
+          ],
+          [
+            536870912,
+            14
+          ],
+          [
+            671088640,
+            35
+          ],
+          [
+            805306368,
+            59
+          ],
+          [
+            939524096,
+            120
+          ],
+          [
+            1073741824,
+            67
+          ],
+          [
+            1342177280,
+            77
+          ]
+        ],
+        "max": 1528823808,
+        "mean": 1078415795.744681,
+        "n": 376
+      },
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 0,
+        "write": 4853858304
+      },
+      "partial": 0,
+      "read_after_read": {
+        "buckets": [
+          [
+            268435456,
+            1509949440
+          ],
+          [
+            939524096,
+            2397044736
+          ],
+          [
+            1073741824,
+            2183135232
+          ]
+        ],
+        "max": 1182793728,
+        "mean": 894174808.8595041,
+        "n": 6090129408
+      },
+      "read_after_write": {
+        "buckets": [
+          [
+            469762048,
+            12582912
+          ],
+          [
+            536870912,
+            44040192
+          ],
+          [
+            671088640,
+            110100480
+          ],
+          [
+            805306368,
+            185597952
+          ],
+          [
+            939524096,
+            377487360
+          ],
+          [
+            1073741824,
+            210763776
+          ],
+          [
+            1342177280,
+            242221056
+          ]
+        ],
+        "max": 1528823808,
+        "mean": 1078415795.744681,
+        "n": 1182793728
+      },
+      "whole": 7272923136,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [
+            [
+              3145728,
+              2312
+            ]
+          ],
+          "max": 3145728,
+          "mean": 3145728.0,
+          "n": 2312
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              2312
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 2312
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3145728,
+              1543
+            ]
+          ],
+          "max": 3145728,
+          "mean": 3145728.0,
+          "n": 1543
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              1543
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 1543
+        }
+      }
+    }
+  },
+  "trace": "/home/curtis/MLPerfStorage/throttle/s4-baseline-b/cap/trace.txt"
+}

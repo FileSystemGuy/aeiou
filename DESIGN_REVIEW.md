@@ -14406,16 +14406,35 @@ eight requests answered one place away. This corrects the reading of the eight-s
 the system's operations are not beyond repeating, they stopped repeating with eight sessions
 contending, and with two they follow the demand and the storage's speed.
 
+*Four sessions (2026-11-29; the user's "then proceed to step 4").* Three runs between the two
+cases, to find where the repeating stops: four sessions, 150 requests asked and 99 sent, G2 at
+4 GB as in the eight-session runs, two with no delay and one at 150 ms a chunk. The order of
+answers was the same in all three, and so were the stores, 1,543 chunks to each tier. The loads
+and the evictions were not, between the two runs with no delay: 2,043 and 2,312 chunks loaded
+from G3, 2,801 and 2,793 from G4, 1,006 and 1,105 unlinked in G3, 16,106 and 16,334 `stat`
+calls on each tier, in 1,621 and 1,632 s. The run at 150 ms took 1,640 s, with 1,822 loaded
+from G3, 2,868 from G4, 1,002 unlinked, and 16,260 `stat` calls: its G3 loads are 221 below
+the lower of the two and its G4 loads 67 above the higher, its time 8 s past the slower, and
+with two runs to set the noise by none of that can be called the delay's. vLLM's count of
+requests deferred for their KV averaged 1.45 in all three. So the repeating goes in two steps:
+at two sessions every count and the order repeat; at four the order and the stores repeat and
+the loads and evictions vary by about a tenth; at eight the order varies too (207 of 233
+answers moved). What a prompt asks for and stores followed the demand here, and which tier
+answers a lookup, and what is evicted for it, did not.
+
 *What follows, and what does not.* The measurement supports comparing such a workload by its
 demand and checking a run by the replay of its own logged order: the operations cannot be
-compared between two runs of the real system at eight sessions even on the same storage, and
+compared between two runs of the real system at eight sessions even on the same storage, nor
+its loads and evictions at four, and
 at two sessions they change with the storage's speed alone. It does not single out
 a scheduler rule that earns a place in the abstract: on this rig the latency of a load changes
 little that can be told from noise, and the rig is the case where it should matter least. That
 slow storage can stall the application, not only slow it, is one observation. *Not done:* the
 cause of the variation between equal runs; a rig whose GPU is fast for its prompts (the case
-the user's "golden hour" is about); a test of
-`kit/read_delay.c`, which is not yet in the kit's tests. Nothing in the runner or the abstracts
+the user's "golden hour" is about); ~~a test of
+`kit/read_delay.c`, which is not yet in the kit's tests~~ (written, `builder/tests/test_kits.py`,
+commit a2c0b0e); more than two runs with no delay at four sessions, which a reading of the
+150 ms run there needs. Nothing in the runner or the abstracts
 was changed.
 
 **The generator's pool narrowed to the agent's own prompts (2026-11-29; proposed that day, the
@@ -14452,6 +14471,44 @@ re-measured here; the tables the generator draws from were fitted with the sessi
 were not refitted); `publish`, `published`, and `entry` without a group stay in the contract.
 Test: `test_trace.py`'s `test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts`. ASTs
 rebuilt, both cases re-locked, their shapes, descriptions, and the catalog regenerated.
+
+**The planner fed by the run: designed and approved (2026-11-29; the user's "I agree with all
+your recommendations for Decisions. proceed with the build order"; not built).** The design of
+what the decision of 2026-11-27 left unbuilt. Today a timeline's walk (`tl_step` in `vm.rs`)
+steps the lane of least planned clock, an op taking no time, and what the run observes never
+reaches it. *The one change:* in a timeline that opts in, a lane's clock after an op is the
+time the op completed in the run. Arrivals stay planned instants and think and tool times stay
+planned durations after a completion, so the demand is the plan's alone; a lane whose loads are
+slow steps later and the other lanes' lookups, stores, and evictions go ahead of it; no rule of
+vLLM's scheduler is modelled, which is what the throttled capture supports. A walk nobody feeds
+is the walk of today, so a dry run of such an abstract with no log is the plan ideal storage
+would be asked for, with the fingerprints the cases have. *Decided, each on the
+recommendation:* (1) every op of every lane of the timeline is fed, the lanes of its body, its
+worker lanes, and its eviction lanes, not span ends alone (at four sessions the order of
+answers repeated and the loads and evictions did not, so what varies is finer than a request);
+(2) the demand is named by a statement of its own, `demand {values}`, its hashes summed into a
+fingerprint a dry run gives before the run and the run computes again, a validator rule
+refusing one whose values depend on what the run feeds (passed over: the fingerprint of the
+unfed plan as the demand's name, which no run can be compared with); (3) the log is not
+optional: a run of such a timeline writes it or fails; (4) the opt-in is `order: "run"` on the
+timeline, the default `"plan"`, contract 0.30, the floor unmoved. *The order made
+reproducible:* the planner assigns the clock it feeds, never at or below a clock the walk has
+already stepped at, and steps a lane only once the wall clock has reached its clock; the walk's
+order is then the order of its lanes' (clock, kind, key), so a dry run given the logged clocks,
+each fed as its op is planned, makes the same walk. The log is one number an op, in planned
+order: the fed clock less the clock the op was planned at. *What changes with it:* a lane of
+such a timeline carries no lag (its plan already holds what the run did; lag would be added to
+every op as a think time), and the bodies submitted to one worker lane, and the victims of one
+eviction lane, are walked one after another, each starting at the later of its own instant and
+the end of the one before, since the executor issues them so. *Build order:* (1) the walk, the
+planner, and the executor's rule under a simulated clock and storage, no I/O, with the log and
+its replay; (2) the run and its log; (3) `dry-run --order`, the demand's statement and
+fingerprint, the report; (4) the two KV abstracts opted in. *Not in it:* the gate on a stored
+chunk found missing and the count of "G2 has no room"; load points and the SLA; the arbiter of
+a cache shared across hosts (a timeline is one engine's, and nothing of it is expected to
+cross hosts; to be confirmed in the runner). *Costs expected:* the planner's time an op
+(about 9 µs, 3.2 million ops walked in 28 s) is on the path of the lane's next op; the log is
+about a number an op.
 
 ## 4. Plan changes
 
