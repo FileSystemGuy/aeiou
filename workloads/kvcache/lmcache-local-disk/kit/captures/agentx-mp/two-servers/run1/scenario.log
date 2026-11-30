@@ -1,0 +1,34 @@
+1796016000.416 STEP 1 P1 to A
+1796016002.177 store P1 -> 8000 prompt 2453 cached None 0.90s
+1796016003.074 STEP 2 P2 to A and B at once
+1796016007.075 both P2 -> 8000 prompt 2438 cached None 0.72s
+1796016007.076 both P2 -> 8001 prompt 2438 cached None 0.72s
+1796016007.795 STEP 3 P1 to B (a chunk A stored)
+1796016011.797 foreign P1 -> 8001 prompt 2453 cached None 0.29s
+1796016012.089 STEP 4 fillers to A
+1796016016.090 fill FA0 -> 8000 prompt 2463 cached None 0.52s
+1796016016.608 fill FA1 -> 8000 prompt 2443 cached None 0.17s
+1796016016.773 fill FA2 -> 8000 prompt 2433 cached None 0.15s
+1796016016.925 fill FA3 -> 8000 prompt 2442 cached None 0.16s
+1796016017.086 fill FA4 -> 8000 prompt 2445 cached None 0.15s
+1796016017.238 fill FA5 -> 8000 prompt 2443 cached None 0.16s
+1796016017.396 fill FA6 -> 8000 prompt 2436 cached None 0.15s
+1796016017.549 fill FA7 -> 8000 prompt 2445 cached None 0.15s
+1796016023.708 STEP 5 fillers to B
+1796016027.731 fill FB0 -> 8001 prompt 2442 cached None 0.54s
+1796016028.272 fill FB1 -> 8001 prompt 2445 cached None 0.17s
+1796016028.445 fill FB2 -> 8001 prompt 2441 cached None 0.16s
+1796016028.610 fill FB3 -> 8001 prompt 2455 cached None 0.15s
+1796016028.761 fill FB4 -> 8001 prompt 2454 cached None 0.16s
+1796016028.923 fill FB5 -> 8001 prompt 2445 cached None 0.15s
+1796016029.077 fill FB6 -> 8001 prompt 2442 cached None 0.15s
+1796016029.226 fill FB7 -> 8001 prompt 2453 cached None 0.16s
+1796016029.383 fill FB8 -> 8001 prompt 2445 cached None 0.15s
+1796016029.536 fill FB9 -> 8001 prompt 2442 cached None 0.16s
+1796016033.443 STEP 6 P1 to B again
+1796016037.446 again P1 -> 8001 prompt 2453 cached None 0.15s
+1796016037.597 STEP 7 P2 to B again
+1796016041.598 again P2 -> 8001 prompt 2438 cached None 0.15s
+1796016041.751 STEP 8 P1 to A again
+1796016045.752 again P1 -> 8000 prompt 2453 cached None 0.15s
+1796016051.903 STEP end

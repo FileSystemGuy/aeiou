@@ -122,5 +122,9 @@ is proposed, or is open. Nothing below is built.
     round's. *(Decided 2026-11-29, not built; brief item 85.)*
 37. One simulated node a physical benchmark host for a workload whose nodes share a cache
     through the storage, GPUs a node fixed per system. *(Proposed 2026-11-29.)*
+38. LMCache 0.5.5 on a directory several servers share keeps counting a chunk another server
+    unlinked and retries its unlink about once a second while above its watermark (captured
+    2026-11-29). Whether the workload issues those failed unlinks, which ties it to that
+    version's behaviour, or leaves them out and says so. *(Open.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

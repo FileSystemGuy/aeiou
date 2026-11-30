@@ -1,0 +1,38 @@
+1796016590.765 STEP 1 P1 to A
+1796016594.766 store P1 -> 8000 prompt 2453 cached None 0.45s
+1796016595.216 STEP 2 P2 to A and B at once
+1796016599.218 both P2 -> 8000 prompt 2438 cached None 0.67s
+1796016599.219 both P2 -> 8001 prompt 2438 cached None 0.67s
+1796016599.887 STEP 3 P1 to B (a chunk A stored)
+1796016601.674 foreign P1 -> 8001 prompt 2453 cached None 0.26s
+1796016601.938 STEP 4 fillers to B
+1796016605.940 fill FB0 -> 8001 prompt 2442 cached None 0.40s
+1796016606.840 fill FB1 -> 8001 prompt 2445 cached None 0.14s
+1796016607.479 fill FB2 -> 8001 prompt 2441 cached None 0.14s
+1796016608.123 fill FB3 -> 8001 prompt 2455 cached None 0.14s
+1796016608.761 fill FB4 -> 8001 prompt 2454 cached None 0.14s
+1796016609.407 fill FB5 -> 8001 prompt 2445 cached None 0.14s
+1796016610.050 fill FB6 -> 8001 prompt 2442 cached None 0.14s
+1796016610.696 fill FB7 -> 8001 prompt 2453 cached None 0.15s
+1796016611.350 fill FB8 -> 8001 prompt 2445 cached None 0.16s
+1796016612.009 fill FB9 -> 8001 prompt 2442 cached None 0.14s
+1796016618.651 STEP 5 P2 to B again
+1796016622.653 again P2 -> 8001 prompt 2438 cached None 0.31s
+1796016626.964 STEP 6 fillers to A
+1796016630.966 fill FA0 -> 8000 prompt 2463 cached None -1.77s
+1796016629.699 fill FA1 -> 8000 prompt 2443 cached None 0.15s
+1796016630.347 fill FA2 -> 8000 prompt 2433 cached None 0.14s
+1796016630.993 fill FA3 -> 8000 prompt 2442 cached None 0.14s
+1796016631.637 fill FA4 -> 8000 prompt 2445 cached None 0.15s
+1796016632.287 fill FA5 -> 8000 prompt 2443 cached None 0.15s
+1796016632.937 fill FA6 -> 8000 prompt 2436 cached None 0.15s
+1796016633.603 fill FA7 -> 8000 prompt 2445 cached None 0.15s
+1796016634.290 fill FA8 -> 8000 prompt 2444 cached None 0.15s
+1796016634.943 fill FA9 -> 8000 prompt 2438 cached None 0.14s
+1796016635.585 fill FA10 -> 8000 prompt 2445 cached None 0.16s
+1796016636.246 fill FA11 -> 8000 prompt 2454 cached None 0.16s
+1796016642.905 STEP 7 P1 to B again
+1796016646.907 again P1 -> 8001 prompt 2453 cached None 0.40s
+1796016651.311 STEP 8 P2 to A again
+1796016655.312 again P2 -> 8000 prompt 2438 cached None 0.38s
+1796016661.351 STEP end

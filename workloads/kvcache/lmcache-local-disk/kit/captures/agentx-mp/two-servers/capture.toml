@@ -1,0 +1,19 @@
+# Evidence of the kit, outside the catalog: no pair is judged. Two captures of two LMCache 0.5.5
+# multi-process servers on one shared directory, each server traced from its start (aeiou-trace
+# capture --source strace, the `alone` check accepted for the second) with an engine of its own
+# (vLLM 0.30.0, Qwen/Qwen2.5-0.5B-Instruct, 4,096 context), kit/serve_two.sh and
+# kit/two_servers.py, 2026-11-29 21:19 to 21:31. DESIGN_REVIEW.md §3.100, the note "Two servers
+# on one directory"; brief item 84.
+#   run1   the shared directory each server's only fs_native adapter (A 0.1 GB of it, B 0.15 GB),
+#          L1 0.15 GB; scenario 1. Its engines were those of a first launch that failed its
+#          preflight and outlived their kill, the same commands.
+#   run2   a private directory (1 GB) before the shared one (A 0.3 GB, B 0.1 GB), L1 0.15 GB, the
+#          engines' KV pool 80 MB; scenario 2.
+#   scenario.log  the requests as sent (epoch seconds, the step lines when a step began)
+#   merged.txt    both servers' calls on the directories, in time order (`two_servers.py merge`):
+#                 A or B, the call, DIRECTORY/kNN a chunk file by first appearance, the result
+#   counts.txt    the same counted by directory, step, server, call, and outcome
+# One host, one local ext4 file system; the KV through shared memory (engine-driven transfer,
+# WSL2). What it is evidence of: what LMCache does when two servers share a directory. Not a
+# network client's caching, not timing, and no delete racing a load.
+raw_trace = "not retained"

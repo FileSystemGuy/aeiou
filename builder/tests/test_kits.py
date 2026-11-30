@@ -1350,3 +1350,46 @@ def test_read_delay_sleeps_once_before_the_first_read_of_a_file_under_a_root(tmp
     assert re.fullmatch(r"pid \d+ files 2 slept_ns 400000000\n", (tmp_path / "log").read_text())
     assert all(f < 0.1 for _, f, _ in run(None, root / "a") + run(0, root / "a"))
     assert (tmp_path / "log").read_text().count("\n") == 1      # nothing delayed, nothing logged
+
+
+def test_two_servers_merge_joins_the_servers_calls_on_their_directories_into_one_timeline(monkeypatch, tmp_path):
+    """`two_servers.py merge`: the calls of two traced LMCache servers on the directories under test,
+    in time order, each file a short key by first appearance and each directory by its name, strace's
+    split lines (`<unfinished ...>`, `resumed`) joined at the time the call began, the scenario's
+    steps between them, and the counts by directory, step, server, call, and outcome."""
+    ts = _kit(monkeypatch, "two_servers")
+    k1, k2 = "m@0x01@0@" + "a" * 8, "m@0x01@0@" + "b" * 8
+    (tmp_path / "cap-a").mkdir(), (tmp_path / "cap-b").mkdir()
+    (tmp_path / "cap-a" / "trace.txt").write_text(
+        f'7 10.100000 stat("/x/d4/{k1}.data",  <unfinished ...>\n'
+        '8 10.150000 mmap(NULL, 8192) = 0x7 <0.000001>\n'
+        '7 10.200000 <... stat resumed>0x7ffd) = -1 ENOENT (No such file or directory) <0.1>\n'
+        f'7 10.300000 openat(AT_FDCWD, "/x/d4/{k1}.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 5</x/d4/{k1}.tmp> <0.1>\n'
+        f'7 10.400000 write(5</x/d4/{k1}.tmp>, ""..., 4096) = 4096 <0.1>\n'
+        f'7 10.450000 close(5</x/d4/{k1}.tmp>) = 0 <0.1>\n'
+        f'7 10.500000 rename("/x/d4/{k1}.tmp", "/x/d4/{k1}.data") = 0 <0.1>\n'
+        f'7 13.000000 unlink("/x/d4/{k1}.data") = 0 <0.1>\n')
+    (tmp_path / "cap-b" / "trace.txt").write_text(
+        f'9 12.000000 stat("/x/d3b/{k2}.data", 0x7) = -1 ENOENT (No such file or directory) <0.1>\n'
+        f'9 12.100000 stat("/x/d4/{k1}.data", {{st_mode=S_IFREG|0644, st_size=4096, ...}}) = 0 <0.1>\n'
+        f'9 12.200000 openat(AT_FDCWD, "/x/d4/{k1}.data", O_RDONLY) = 6</x/d4/{k1}.data> <0.1>\n'
+        f'9 12.300000 read(6</x/d4/{k1}.data>, ""..., 4096) = 4096 <0.1>\n'
+        f'9 14.000000 unlink("/x/d4/{k1}.data") = -1 ENOENT (No such file or directory) <0.1>\n')
+    (tmp_path / "scenario.log").write_text("10.000 STEP 1 P1 to A\n10.050 store P1 -> 8000 prompt 9 cached None 0.1s\n11.500 STEP 2 P1 to B\n")
+    counts = ts.merge(tmp_path, ["d4", "d3b"])
+    assert (tmp_path / "merged.txt").read_text().splitlines() == [
+        "10.000 ---- 1 P1 to A",
+        "10.100 A stat       d4/k00 = ENOENT",
+        "10.300 A openat     d4/k00.tmp O_WRONLY|O_CREAT|O_TRUNC = 5",
+        "10.400 A write      d4/k00.tmp = 4096",
+        "10.500 A rename     d4/k00.tmp d4/k00 = 0",
+        "11.500 ---- 2 P1 to B",
+        "12.000 B stat       d3b/k01 = ENOENT",
+        "12.100 B stat       d4/k00 = 0",
+        "12.200 B openat     d4/k00 O_RDONLY = 6",
+        "12.300 B read       d4/k00 = 4096",
+        "13.000 A unlink     d4/k00 = 0",
+        "14.000 B unlink     d4/k00 = ENOENT"]
+    assert counts[("d4", "1", "A", "stat", "ENOENT")] == 1 and counts[("d4", "2", "B", "openat:r", "ok")] == 1
+    assert counts[("d4", "2", "B", "unlink", "ENOENT")] == 1 and counts[("d3b", "2", "B", "stat", "ENOENT")] == 1
+    assert sum(counts.values()) == 10

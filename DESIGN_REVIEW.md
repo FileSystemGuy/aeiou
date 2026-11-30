@@ -14667,6 +14667,65 @@ an input.
 rig (each its own G2 and G3 directory, one G4 directory): the foreign hit by `stat`, the
 skipped store, the writer's eviction, the race, an own chunk found gone.
 
+**Two servers on one directory: the source read and two captures (2026-11-29; the user's
+"proceed with the source reading and the two-server capture" and "Yes to 1 and 2, proceed";
+brief item 84; nothing in the contract or the runner changed).**
+*The source* (LMCache 0.5.5 as installed, Python; read, not traced; the `fs_native`
+connector is a compiled library and was not read). One server serves several engines:
+`multiprocess/engine_context.py`'s registry is keyed by model and world size and counted,
+"multiple worker instances can share the same `(model_name, world_size)` entry"; what was
+from memory in the note above is confirmed. A chunk's key is the model's name, the KV rank,
+the object group, the chunk's hash, and a per-user salt when one is set
+(`native_connector_l2_adapter.py`, `_object_key_to_string`): no engine and no server in it, so
+servers on one directory use the same names. A lookup is the storage's answer and nothing
+else (`submit_lookup_and_lock_task` sends `submit_batch_exists` and builds the result from
+its booleans; the adapter's books are not asked), for a chunk the server stored as for
+another's. A load that finds a chunk gone is a failed key: its buffer deleted, an event
+`L2_PREFETCH_FAILED` with reason `not_found`, the hit trimmed to the leading run that loaded
+(`prefetch_controller.py`); the hit is reported to the engine when the load is submitted,
+not when it ends. The books: a key is counted at its first completed store (`_key_sizes`), a
+second store of it adds nothing, and a delete takes a key off only when the connector
+reports it deleted.
+*The captures* (`kit/captures/agentx-mp/two-servers/`, `kit/serve_two.sh`,
+`kit/two_servers.py`; two servers A and B, each traced from its start with an engine of its
+own, one host, one local ext4 directory shared; prompts of nine chunks). Run 1, the shared
+directory each server's only adapter; run 2, a private directory before it. Seen:
+- *A foreign hit.* B's `stat` of the nine chunks A stored answers present; B opens and reads
+  each and writes nothing, not to the shared directory and (run 2) not to its private one. B
+  does not count them: it never unlinks them.
+- *Both miss at once.* Both lookups answer `ENOENT`; A writes; B's `stat` before its store
+  finds the files and B does not write (in run 2 it writes its private directory's). **B
+  counts the nine all the same**: its eviction later unlinks them.
+- *The writer's order.* A evicts the first prompt's chunks before the second's, though B
+  read the first after the second was stored: another server's reads do not reorder it.
+- *A counted chunk another server unlinked.* Run 1: A unlinks the nine first; B's unlinks of
+  them get `ENOENT` and B tries again at every eviction pass, about one a second a key, 414
+  failed unlinks of 9 keys in 55 s, to the end of the run. Run 2, the other way round: B
+  unlinks the nine files A wrote; A's unlinks of them fail in four passes a second apart and
+  stop when its fillers stop (read as: a pass runs only above the watermark; not verified).
+  The connector reports a missing file as not deleted, so the key stays counted.
+- *A chunk found gone.* A lookup of an evicted chunk, the server's own or not, answers
+  `ENOENT` and is a miss; nothing else follows. Run 2, the first prompt asked of B again when
+  no tier held it: both directories answer `ENOENT` and B writes the nine to each, the
+  computation and the stores of a prompt never seen.
+- *A chunk the private directory holds* is read from there; its `stat` in the shared
+  directory answers `ENOENT` and it is not written there again.
+*Not seen:* a network client's caching (one kernel); a delete racing a load; the default
+transfer mode (shared memory here, WSL2); more than two servers. Unexplained: a server wrote
+65 to 100 of every 90 to 108 filler chunks it was sent (the fillers came 0.15 to 0.5 s
+apart; a store dropped at a full L1 is the reading, not checked). Run 1's engines were those
+of a first launch that failed its preflight and outlived their kill, the same commands.
+*What follows.* The hole of the note above is the application's own behaviour, both ways
+round. The bound proposed there ("only the answer for a chunk the server did not store
+steers") is not LMCache's: every lookup is the storage's answer, so an own chunk found
+absent is a miss and never a gate by itself; what a gate can still judge is an answer
+against the merged logs. A server's books must hold a chunk it found present at its store
+and did not write, and keep a chunk whose unlink failed. The failed unlinks are a metadata
+load on the storage, one a second for each such key while the server is above its
+watermark, and look like a defect of this version on a shared directory: whether the
+workload issues them is the WG's to decide (`WGRulesToDo.md` item 38). *Tests:*
+`test_kits.py`, the merge of two traces, seen red.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

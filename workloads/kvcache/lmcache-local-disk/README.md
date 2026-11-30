@@ -274,6 +274,11 @@ engine_driven --shm-name aeiou_kv"` and `LMCACHE_MP_TRANSFER_MODE=engine_driven`
 filesystem calls come after that hand-off, but the capture cannot show the default mode's to be
 the same. Both programs' usage reports were off (`serve_mp.sh` sets the three variables).
 
+Two such servers on one shared directory, each with an engine, were captured 2026-11-29
+(`kit/serve_two.sh`, `kit/two_servers.py`, `kit/captures/agentx-mp/two-servers/`): what each does
+with a chunk the other stored, counts, and unlinks is in `DESIGN_REVIEW.md` §3.100, the note "Two
+servers on one directory" (brief item 84). No abstract models it yet.
+
 What the trace shows (234 requests, 63,422 chunks of prompt, 4,134 distinct chunks stored, a
 chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
 

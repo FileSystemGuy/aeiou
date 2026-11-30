@@ -2141,6 +2141,14 @@ numbers; the order is this note's.
     LMCache's source whether one server serves a node's engines and what follows a `stat`
     or an `open` that finds a chunk gone, and capture two servers on the rig sharing one
     G4 directory.
+    *Read and captured 2026-11-29 (the note "Two servers on one directory";
+    `kit/captures/agentx-mp/two-servers/`):* one server serves a node's engines; keys name
+    no server; every lookup is the storage's answer, own chunks included; a foreign chunk is
+    read and not counted; of two servers missing at once one writes and both count; a counted
+    chunk another server unlinked has its unlink retried at every eviction pass (a question
+    for the WG, `WGRulesToDo.md` item 38). Not captured: a network client, a delete racing a
+    load. Next: the design's rules for the books and the gate written against these, for the
+    user's decision, before any contract change.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
     "replicas is closed, queue it and record the decisions"; queued, not started;
