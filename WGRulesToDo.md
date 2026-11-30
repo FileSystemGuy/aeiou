@@ -111,7 +111,16 @@ is proposed, or is open. Nothing below is built.
 
 ## 10. Undecided in the design, to be added when decided
 
-34. For a cache shared by engines on several hosts: whether the benchmark's coordinator orders
-    its events or the storage's own answer to `stat` decides a hit.
+34. ~~For a cache shared by engines on several hosts: whether the benchmark's coordinator orders
+    its events or the storage's own answer to `stat` decides a hit.~~ *(Decided 2026-11-29:
+    the storage's answer to `stat` decides, as in the application. To write: a second thing
+    that may follow the run beside item 4's; which answers are a gate, a stale answer among
+    them; the limit on the hosts' clock skew. Not built.)*
+36. The size of a run is given in replicas (a data-parallel replica in training, an engine in
+    inference); TP and PP are fixed per case by the WG; every result states GPUs, the shape,
+    and the accelerator; a count of GPUs at TP × PP above 1 is not comparable with an earlier
+    round's. *(Decided 2026-11-29, not built; brief item 85.)*
+37. One simulated node a physical benchmark host for a workload whose nodes share a cache
+    through the storage, GPUs a node fixed per system. *(Proposed 2026-11-29.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

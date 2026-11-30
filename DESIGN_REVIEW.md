@@ -14597,6 +14597,76 @@ abstract under a simulated run, the run on every backend, the dry run given a lo
 demand), `order.rs` (two), the shared refusal cases, `test_builder.py`, `test_describe.py`,
 `test_trace.py`; those of the option and the statement seen red before the code.
 
+**Item 84: from one engine to several nodes (2026-11-29; the user's "proceed with item 84 now"
+and the debate that followed; decisions marked as the user's, the rest proposed; nothing
+built; brief items 84 and 85).**
+*What stands, corrected.* Both KV abstracts declare their actor `count=1`: one engine whatever
+`--gpus` and the hosts are (a dry run at `--gpus 2`: "actor gpu: 1 instance(s)"); brief item
+84 said otherwise. A `shared` prefix's keys carry no seed and no instance (511 blocks, about
+127 chunks, in the fit), so by the script's definitions two engines on one directory write
+the same names, each after a `stat` that expects `ENOENT`; not run.
+*What LMCache does* (0.5.5's source, read 2026-11-10, not traced): no shared index; a
+server's bytes and LRU hold only the keys it stored; another server's chunk is found by
+`stat`; a store finding the file there is skipped; the writer unlinks by an LRU its own
+accesses order; a delete racing a load turns it into a miss. Not read and not captured: that
+one multi-process server serves a node's several engines (from memory, medium confidence).
+*Decided by the user: the storage under test arbitrates* ("Let's use the SUT to arbitrate
+storage, the real application is responsive to the return values of the stat() functions it
+calls, so it's not unreasonable that we would be too"), with the cascade (a GPU's
+recomputation after an unexpected `ENOENT`) to be kept out. This replaces the suggestion of
+2026-11-27 (the coordinator's books): under run order a coordinator would need every op's
+completion from every host as the run goes, a message on every request's path. It is a second
+observed input, so "never learn from the run" is weakened again; the evidence is that the
+application has no other mechanism. *Proposed for the cascade, not confirmed:* a `stat` that
+binds its answer, in a run-ordered timeline only, tainted for `demand` as `holds` is; the
+order log holds the answers and the replay is fed them; only the answer for a chunk the
+server did not store steers (present, a load; absent, the store already issued on a miss);
+an `open` finding a chunk gone after "present" is a miss, counted, legal where the merged
+logs show an unlink beside it; recomputation stays unmodelled, a stated limit. A check after
+the run merges the hosts' logs and judges each answer against the completions of that key's
+stores and unlinks, ambiguous only where they overlap (the hosts' clock skew widens that);
+a stale answer is a gate and not a count, since a miss costs no GPU time and storage
+answering "absent" would be asked for less. *A hole found the same day (the user's question
+on 64 replicas):* every node writes the shared prefix's chunks under the same names, each
+counts them its own, and the first to evict unlinks what the others' books hold; so an own
+chunk found absent is legal where the logs show another server's unlink of the name, and
+what LMCache does then is to be read and captured before the rule is fixed.
+*Proposed, not confirmed:* a cache's scope is where it is declared (an engine's G1 and slots,
+a server's G2 and G3 and its own count of G4), the timeline a node's, which needs caches and
+resources indexed by engine in the contract and no coordinator; several nodes an actor
+instance each; sessions routed by affinity, a formula over the session id, nothing routed on
+queue depth or on where the KV lies; with affinity the model's cross-node traffic is the
+shared prefixes alone, a session resumed on another node needing the returns the generator
+does not have (item 72 (1)), a stated limit; the coordinator carries nothing on an op's path
+and merges the demand at the end.
+*Hosts.* Simulated nodes packed on one host share one storage client (page cache, attribute
+and name caches, connections), so a `stat` by one of a file another wrote can be answered
+without reaching the server, which with `stat` the arbiter changes the workload (the user:
+"an important catch"). The user proposed one engine a physical host; refined, not confirmed
+in so many words: one simulated node a host, since a real node's engines share its kernel
+client whether it runs one LMCache server or one an engine; hosts are then GPUs over GPUs a
+node, the real cluster's count without the GPUs, enough for a first version (the user). GPUs a
+node a parameter (8 for HGX; the NVL72 not known here); a node-local G3 under test needs a
+drive on each host; the case can require hosts equal to nodes before the gate. In the design
+64 replicas on 64 nodes and on 32 are both faithful for client caching; in the code there is
+no confidence, none of this built and the coordinator having met only `localhost`.
+*Decided by the user: replicas* ("replicas is closed"; brief item 85). TP × PP in inference
+sets an engine's HBM and so G1; in training DP is the readers and the batch a replica is the
+job's, TP × PP only dividing GPUs into replicas, so `--gpus` taken as DP is right only at
+TP × PP = 1. Storage load follows replicas; no replica count is invalid, where a GPU count
+must divide; N accelerators of earlier rounds were N replicas; whole engines are the KV
+headline already (2026-11-09). The values are per model class and so per case, not one modern
+setting: one-GPU models train data-parallel, sharded weights still read a batch a GPU, model
+parallelism is for large models (general knowledge, medium confidence; the WG's data
+scientists to confirm). The reader of results thinks in GPUs, so every result prints GPUs and
+the shape. Checkpointing (the user's correction of "checkpointing still needs GPUs"): the
+writers and their pieces follow the scheme, one rank, every GPU, or one replica's TP × PP,
+about one copy in all, so an abstract declares its writers and nothing takes the GPU count as
+an input.
+*First, before any contract change:* the source reading and the capture of two servers on the
+rig (each its own G2 and G3 directory, one G4 directory): the foreign hit by `stat`, the
+skipped store, the writer's eviction, the race, an own chunk found gone.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

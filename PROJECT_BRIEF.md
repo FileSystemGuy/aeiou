@@ -2127,6 +2127,41 @@ numbers; the order is this note's.
     item 15); what of this the coordinator must carry between hosts; and what a capture of a
     multi-node deployment would have to show. The answer is a design note with a
     recommendation, for the user's decision.
+    *Answered in part 2026-11-29 (`DESIGN_REVIEW.md` §3.100, the note "Item 84: from one
+    engine to several nodes"; nothing built).* ~~`--gpus` and several hosts give more such
+    engines side by side~~ Wrong: both KV abstracts declare their actor `count=1`, so there
+    is one engine whatever `--gpus` and the host count are, and lifting the count alone
+    would have every engine write the shared prefix's chunks under the same names. Decided
+    by the user: the storage under test arbitrates a cache shared across nodes, by the
+    answer to the `stat` the application issues; the size of a run is given in replicas
+    (item 85). Proposed, not confirmed: a cache's scope is where it is declared, the
+    timeline a node's (one LMCache server, its engines); one simulated node a physical
+    host, GPUs a node a parameter; session affinity by formula; which answers may steer
+    the workload and which are a gate. First, before any contract change: read in
+    LMCache's source whether one server serves a node's engines and what follows a `stat`
+    or an `open` that finds a chunk gone, and capture two servers on the rig sharing one
+    G4 directory.
+
+85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
+    "replicas is closed, queue it and record the decisions"; queued, not started;
+    `DESIGN_REVIEW.md` §3.100, the note "Item 84: from one engine to several nodes").**
+    A replica is the unit that does I/O in both domains: a data-parallel replica of a
+    training job, which reads its own batch, and an inference engine. `--replicas` in
+    place of `--gpus`, which is dropped outright (no aliases); TP and PP parameters of the
+    case's job and accelerator fragments, pinned by the lock and so part of the workload
+    id, per case and never one setting for the suite; the GPU count derived, replicas ×
+    TP × PP, readable in an abstract's expressions and printed with the shape and the
+    accelerator in every result. An actor's instance count defaults to the replicas. A
+    checkpoint abstract declares its writers as an expression, since the scheme and not
+    the counts sets them: one rank (every replica holds the whole model), every GPU
+    (weights sharded over all ranks), or the TP × PP GPUs of one replica (model parallel),
+    the total about one copy of the state in each. GPUs a node a parameter of the system's
+    fragment (8 for HGX; the NVL72's layout to be read from a primary source). To do: a
+    contract version (the reserved `gpus`), every lock's `run` table, the positional key's
+    name, the documents; first, read what `dcp-save` and `dcp-load` do today and verify
+    that no committed fingerprint moves (every committed case has TP × PP = 1 and the ids
+    are the same numbers; not verified). WG process (`WGRulesToDo.md`): a result's count
+    of GPUs at TP × PP above 1 is not comparable with an earlier round's.
 
 ## 7. Environment
 
