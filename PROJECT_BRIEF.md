@@ -2147,8 +2147,17 @@ numbers; the order is this note's.
     read and not counted; of two servers missing at once one writes and both count; a counted
     chunk another server unlinked has its unlink retried at every eviction pass (a question
     for the WG, `WGRulesToDo.md` item 38). Not captured: a network client, a delete racing a
-    load. Next: the design's rules for the books and the gate written against these, for the
-    user's decision, before any contract change.
+    load. ~~Next: the design's rules for the books and the gate written against these, for the
+    user's decision, before any contract change.~~ *Decided by the user 2026-11-29 (the note
+    "The books and the gate of a shared cache: the rules"):* a private adapter by the books,
+    its `stat` calls issued; a shared one by the storage's four answers (the lookup's `stat`,
+    the `stat` before a store, a load's `open`, an eviction's `unlink`); the books as
+    captured, the failed unlinks issued; each node planned alone with no run; the gate an
+    after-run check of every answer against the merged logs, a stale answer legal within a
+    WG-fixed window (60 s proposed). Still proposed, not confirmed: the timeline a node's,
+    one simulated node a host, session affinity. Next: the contract's design (an op that
+    binds its outcome, caches and resources indexed by engine, the log's entries), for the
+    user's decision, then item 85.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
     "replicas is closed, queue it and record the decisions"; queued, not started;

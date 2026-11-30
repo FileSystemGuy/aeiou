@@ -68,7 +68,9 @@ is proposed, or is open. Nothing below is built.
 
 20. The storage does not return a chunk the benchmark's books hold. *(As now.)*
 21. A request finds missing a chunk the run stored earlier: the case's lowest tier is sized to
-    hold the run, so this is a mis-sized case. *(Agreed 2026-11-27.)*
+    hold the run, so this is a mis-sized case. *(Agreed 2026-11-27.)* On a directory several
+    servers share this holds no longer, another server's eviction being legitimate; it stands
+    for a server's own directory. *(Decided 2026-11-29.)*
 22. A would-be drop (staging past its size). *(Decided 2026-11-14.)*
 23. The benchmark host's own lateness past its limit, and, once caches are shared across hosts,
     the coordination's latency past its limit. **The limits are to be set again**, the host's
@@ -125,6 +127,13 @@ is proposed, or is open. Nothing below is built.
 38. LMCache 0.5.5 on a directory several servers share keeps counting a chunk another server
     unlinked and retries its unlink about once a second while above its watermark (captured
     2026-11-29). Whether the workload issues those failed unlinks, which ties it to that
-    version's behaviour, or leaves them out and says so. *(Open.)*
+    version's behaviour, or leaves them out and says so. *(Decided 2026-11-29 for now: issued,
+    as the application does, behind a case parameter; the WG may revisit.)*
+39. On a shared directory an answer of the storage is judged after the run against the merged
+    logs of every host: legal when some order of the calls explains it, the hosts' clock skew
+    allowed for. A stale answer is legal within a window the WG fixes, counted and reported,
+    and beyond it the run is invalid; 60 s proposed (the Linux NFS client's default `acdirmax`),
+    so that no mount without caching is forced. The space a shared directory needs is the sum
+    of its servers' capacities. *(Decided 2026-11-29 in form; the window's value the WG's.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

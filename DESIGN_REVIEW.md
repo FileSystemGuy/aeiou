@@ -14726,6 +14726,65 @@ watermark, and look like a defect of this version on a shared directory: whether
 workload issues them is the WG's to decide (`WGRulesToDo.md` item 38). *Tests:*
 `test_kits.py`, the merge of two traces, seen red.
 
+**The books and the gate of a shared cache: the rules (2026-11-29; decided by the user,
+"I agree that we should match the application's unlink behavior for now" and "Yes to all
+three, record the decisions"; nothing built; brief item 84; `WGRulesToDo.md` items 21, 34,
+38, 39).** Written against the note "Two servers on one directory".
+*An adapter is the model's, whatever its G number.* The user asked whether `fs_native` is
+valid at all, remembering a move to another adapter for the scheduling by KV residency. The
+scheduling is vLLM's, read in its scheduler and `LMCacheMPConnector` (the note "Verified in
+the source: vLLM reorders by KV readiness"), whatever adapter the LMCache server stores to;
+what was left was the in-process connector and its local-disk backend, for the multi-process
+server, and in it `fs_native` was chosen over `fs` on 2026-11-10 as the one with a capacity.
+The throttled captures ran on two `fs_native` adapters. So it stands for G3 and G4. Not
+read: whether the in-process connector parks a request.
+*Which answers arbitrate.* A private adapter (one server's own directory) goes by the
+server's books as today; its `stat` of every key, at a lookup and before a store, is issued
+all the same (the user: the metadata load belongs to the workload whatever is done with the
+answer), the answer checked against the books and never steering, a disagreement an invalid
+run. A shared adapter goes by the storage's answers, the books never asked at a lookup, as
+LMCache has it. Four answers steer there: the lookup's `stat` (present, part of the hit and
+loaded; absent, a miss); the `stat` before a store (absent, the file is written; present, it
+is not); the `open` of a load (`ENOENT` after "present": the hit trimmed to the leading run
+that loaded, the rest the miss path, counted and reported); an eviction's `unlink` (done,
+off the books; `ENOENT`, it stays). In the contract, to be designed: an op of a run-ordered
+timeline may bind its outcome, tainted for `demand` as `holds` is; the order log holds an
+entry an answer and the replay is fed them.
+*The books, as captured.* A chunk is counted when its store completes, written or found
+present; a chunk loaded from another server's file is not counted, and a load reorders only
+what is counted; a second store of a counted chunk adds no bytes and makes it the most recent
+(the source, not captured); a chunk whose `unlink` failed stays counted in its place, so
+every later eviction pass takes it again; what is used is the counted bytes. The failed
+unlinks are issued, the application's behaviour matched for now (the user), behind a case
+parameter for a version that mends it. The user's frame: processes that share a directory
+and do not talk to each other need robust and not always optimal algorithms, which neither
+overfill it nor rest on a file being where it is expected; so the model follows the
+application as it is. From it: each server caps what it counts, so the directory never holds
+more than the sum of the servers' capacities, which is what the space check before the run
+requires; and a stored chunk found missing is a mis-sized case (`WGRulesToDo.md` item 21) on
+a private directory only, another server's eviction being legitimate on a shared one.
+*With no run.* A dry run with no log has no answers: each node is planned alone, another
+node's chunk taken as absent. It overstates the stores of the shared prefix, which is small,
+and is safe for the space check; a walk of the pod in planned order may replace it.
+*The gate, after the run.* The hosts' logs are merged by file name; a rename, an unlink, a
+`stat`, an `open` each has the interval from its issue to its completion, widened by the
+bound on the hosts' clock skew. An answer is legal when some order of the calls explains it:
+"present" is illegal when no rename can have come before it or a done unlink surely came
+between; "absent" when a rename had completed before the call was issued and no done unlink
+can have come between; an unlink's result and an `open`'s `ENOENT` the same way.
+*Stale answers: a window the WG fixes.* A client that caches lookups answers "absent" for a
+while after another node's store, in production too, and LMCache bears it; a miss costs no
+GPU time in the model, so staleness is the storage's gain. The user found forcing a mount
+with no caching "unfair overkill". Decided: an answer stale by no more than a window is
+legal, counted, and reported, one stale by more makes the run invalid; 60 s proposed, the
+default ceiling of the Linux NFS client's cache of a directory's attributes (`acdirmax`,
+nfs(5), checked), so a default mount passes. The gain is small: the cross-node reads that
+matter are a session resumed on another node minutes or hours later, and today's model has
+only the shared prefix, where staleness shows in the first minute.
+*Not covered:* LMCache's lock on a key found at a lookup, and whether an eviction passes over
+a locked chunk (not read); the filler stores not made in the captures; a delete racing a
+load, not captured.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
