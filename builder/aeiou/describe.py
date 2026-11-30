@@ -32,7 +32,7 @@ from .pattern import Pattern
 OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "stat", "fsync", "fdatasync",
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
-              "phase", "trace", "timeline", "publish", "array", "acquire", "release", "holds",
+              "phase", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
               "set", "touch", "store", "submit", "span") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
@@ -676,8 +676,12 @@ class Describer:
             res = "".join(f" Its resource `{r['name']}` of {self.value(r['capacity'], 'count')} units." for r in a.get("resources", []))
             res += "".join(f" Its workers `{w['name']}`: {self.value(w['lanes'], 'count')} worker lanes, staging "
                            f"{self.value(w['staging'], 'bytes')}." for w in a.get("workers", []))
-            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, "
-                   "planned together and taken in planned order." + caches + res]
+            order = ("planned together and taken in planned order." if a.get("order", "plan") == "plan" else
+                     "planned together and taken in the order of the run: a lane's clock after an op is the time the op "
+                     "completed, the bodies of one worker lane and the victims of one eviction lane go one after another, "
+                     "and a lane leaving a span waits for the bodies the span joined, so what its caches hold when a lane "
+                     "asks follows the storage under test. A dry run with no log of a run takes them in planned order.")
+            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, " + order + caches + res]
             for t in a.get("caches", []):
                 if "on_evict" in t:
                     out.append("  " * (depth + 1) + f"- Each victim of cache `{t['name']}`, on "
@@ -727,6 +731,9 @@ class Describer:
             vals = ", ".join(f"{n} = `{self.sym(v)}`" for n, v in a["values"].items())
             g = f", group `{self.sym(a['group'])}`" if "group" in a else ""
             return [pad + f"Publishes to `{a['timeline']}`{g}: {vals}."]
+        if k == "demand":
+            vals = ", ".join(f"{n} = `{self.sym(v)}`" for n, v in a["values"].items())
+            return [pad + f"States its demand, the same whatever the run does: {vals}."]
         if k == "array":
             return [pad + f"An array `{a['name']}` of {self.value(a['count'], 'count')} values, "
                     f"each `{self.sym(a['value'])}` at its `{a['index']}`."]
@@ -921,6 +928,8 @@ class Describer:
             return f"put an item on `{a['channel']}`"
         if k == "compute":
             return "" if self.const(a["ns"]) == 0 else f"compute for {self.bare(a['ns'], 'ns')}"
+        if k == "demand":
+            return ""
         if k == "barrier":
             return {"global": "a barrier with every GPU", "host": "a barrier with its host's GPUs"}.get(a["scope"], f"barrier `{a['scope']}`")
         if k == "trace":

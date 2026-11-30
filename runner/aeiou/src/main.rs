@@ -603,6 +603,11 @@ struct RunCmd {
     /// Fail unless the run's fingerprint is this (hex, from `aeiou dry-run`).
     #[arg(long, value_name = "HEX", help_heading = "Checks")]
     expect_fingerprint: Option<String>,
+    /// Fail unless the demand the run's timelines state is this (hex, the `demand` line of
+    /// `aeiou dry-run`): what a run of a timeline of `order: run` is held to, its
+    /// operations following the storage under test.
+    #[arg(long, value_name = "HEX", help_heading = "Checks")]
+    expect_demand: Option<String>,
     /// Fail unless every dataset id is among these.
     #[arg(long = "expect-dataset-id", value_name = "SHA256", help_heading = "Checks")]
     expect_dataset_ids: Vec<String>,
@@ -654,6 +659,13 @@ struct RunCmd {
     /// time eviction batches (runner/REFERENCE.md §2). Each host writes its own.
     #[arg(long, value_name = "FILE", help_heading = "Report")]
     series: Option<PathBuf>,
+    /// The order of a run whose abstract has a timeline of `order: run`, to DIR: for each actor
+    /// instance a file, one number an op of such a timeline in planned order, the clock the
+    /// op's completion was fed to the walk as less the clock the op was planned at, in
+    /// nanoseconds (runner/REFERENCE.md §2). Required for such an abstract: a run that leaves
+    /// no log of its order cannot be checked. Each host writes its own instances'.
+    #[arg(long, value_name = "DIR", help_heading = "Report")]
+    order_log: Option<PathBuf>,
     /// With --report-json: every take of every instance (stall and compute), not only the sums.
     #[arg(long = "[no-]report-takes", alias = "report-takes", overrides_with_all = ["report_takes", "no_report_takes"], help_heading = "Report")]
     report_takes: bool,
@@ -692,6 +704,7 @@ struct RunOptions {
     rank_rotate: i64,
     subset: bool,
     expect_fingerprint: Option<String>,
+    expect_demand: Option<String>,
     expect_dataset_ids: Vec<String>,
     max_gap: Option<f64>,
     require_cold: bool,
@@ -703,6 +716,7 @@ struct RunOptions {
     on_certain_failure: String,
     lag_ceiling: Option<f64>,
     series: Option<PathBuf>,
+    order_log: Option<PathBuf>,
     /// The use case's lock, when the run names one (`--case`, `--case-file`).
     case: Option<Case>,
 }
@@ -742,6 +756,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     l.fixed("s3", &a.s3.clone().unwrap_or_else(|| "the abstract's".into()), a.s3.is_some())?;
     l.fixed("subset", &a.subset, a.subset || a.no_subset)?;
     l.fixed("expect-fingerprint", &a.expect_fingerprint, a.expect_fingerprint.is_some())?;
+    l.fixed("expect-demand", &a.expect_demand, a.expect_demand.is_some())?;
     l.fixed("expect-dataset-id", &a.expect_dataset_ids, !a.expect_dataset_ids.is_empty())?;
     l.fixed("clean-namespaces", &a.clean_namespaces, a.clean_namespaces || a.no_clean_namespaces)?;
     l.fixed("ignore-limits", &a.ignore_limits, a.ignore_limits || a.no_ignore_limits)?;
@@ -788,12 +803,14 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         on_certain_failure: l.layered("on-certain-failure", a.on_certain_failure, Some("stop".to_string()))?.unwrap_or_else(|| "stop".into()),
         lag_ceiling: l.layered("lag-ceiling", a.lag_ceiling, None)?,
         series: l.layered("series", a.series, None)?,
+        order_log: l.layered("order-log", a.order_log, None)?,
         run: a.run,
         posix: a.posix,
         cache: a.cache,
         s3: a.s3,
         subset: a.subset,
         expect_fingerprint: a.expect_fingerprint,
+        expect_demand: a.expect_demand,
         expect_dataset_ids: a.expect_dataset_ids,
         clean_namespaces: a.clean_namespaces,
         ignore_limits: a.ignore_limits,
@@ -892,6 +909,12 @@ struct DryRunArgs {
     /// Write the op stream to FILE as the runner's trace file (aeiou_trace: 1), for aeiou-trace digest and compare: a lane per context of each instance, the instances interleaved, one microsecond per line.
     #[arg(long, value_name = "FILE", help_heading = "Output")]
     emit_trace: Option<PathBuf>,
+    /// Walk the timelines of `order: run` as the run whose log is in DIR walked them (aeiou run
+    /// --order-log DIR): the ops and the fingerprint of that run, where a dry run with no log
+    /// gives those of the plan. A log that ends before the walk or goes on past it is not
+    /// this workload's run. Not with --metrics or --emit-trace.
+    #[arg(long, value_name = "DIR", help_heading = "Output")]
+    order: Option<PathBuf>,
 }
 
 fn main() {
@@ -1655,6 +1678,19 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             aeiou::usage!("--series {}: cannot write the series there: {e}{}", p.display(), layers.from(&["series"]));
         }
     }
+    // a timeline of run order (contract 0.30): its run writes the log of its order, or does
+    // not start
+    pass_over(layers, "order-log", &mut a.order_log, loaded.ast.has_run_order(), "the abstract has no timeline whose order follows the run");
+    match (&a.order_log, loaded.ast.has_run_order()) {
+        (Some(_), false) => aeiou::usage!("--order-log writes the order of a run; the abstract has no timeline whose order follows the run{}", layers.from(&["order-log"])),
+        (None, true) => aeiou::usage!("{}: a timeline whose order follows the run (`order: run`) is run with --order-log DIR: a run that leaves no log of its order cannot be checked", a.abstract_path.display()),
+        (Some(p), true) => {
+            if let Err(e) = std::fs::create_dir_all(p) {
+                aeiou::usage!("--order-log {}: cannot write the log there: {e}{}", p.display(), layers.from(&["order-log"]));
+            }
+        }
+        (None, false) => {}
+    }
     if loaded.ast.has_timeline() {
         if used.s3 {
             bail!("{}: a `timeline` with an object namespace is not run yet (brief item 72 (7))", a.abstract_path.display());
@@ -1704,6 +1740,13 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         None => None,
         Some(h) => Some(u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| usage::err(format!("--expect-fingerprint {h}: not hex")))?),
     };
+    let expect_demand = match &a.expect_demand {
+        None => None,
+        Some(h) => Some(u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| usage::err(format!("--expect-demand {h}: not hex")))?),
+    };
+    if expect_demand.is_some() && !loaded.ast.has_demand() {
+        aeiou::usage!("--expect-demand checks the demand a timeline states; the abstract has no `demand`");
+    }
     if let Some(x) = a.expect_dataset_ids.iter().find(|x| x.len() != 64 || !x.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
         aeiou::usage!("--expect-dataset-id {x}: not a dataset id (64 lowercase hex digits, as the manifest and the run's dataset line print it)");
     }
@@ -1921,6 +1964,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         aio_depth: a.aio_depth.unwrap_or(0),
         clean_namespaces: a.clean_namespaces,
         expect_fingerprint,
+        expect_demand,
         expect_dataset_ids: a.expect_dataset_ids.clone(),
         rank: a.rank,
         ranks: a.ranks,
@@ -1934,6 +1978,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             watches: a.case.as_ref().map(|c| aeiou::case::watches(&c.lock)).unwrap_or_default(),
             series: a.series.is_some(),
             series_file: a.series.clone(),
+            order_log: a.order_log.clone(),
         },
     };
     let (lo, hi) = run::gpu_range(cfg.gpus, opts.ranks, opts.rank, opts.rank_rotate);
@@ -2201,6 +2246,12 @@ fn run_connected(
             }
             writeln!(out, "fingerprint matches")?;
         }
+        if let Some(d) = opts.expect_demand {
+            if report.stats.demand != d {
+                bail!("demand {:016x} does not match the expected {:016x}: the run did not ask what the abstract's dry run does", report.stats.demand, d);
+            }
+            writeln!(out, "demand matches")?;
+        }
         // a timeline whose staging overflowed: a store would have been dropped (an invalid run)
         if let Some(why) = run::staging_failure(&report.stats) {
             bail!("{why}");
@@ -2414,6 +2465,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     l.fixed("metrics-block", &a.metrics_block, a.metrics_block.is_some())?;
     l.fixed("metrics-json", &a.metrics_json, a.metrics_json.is_some())?;
     l.fixed("emit-trace", &a.emit_trace, a.emit_trace.is_some())?;
+    l.fixed("order", &a.order, a.order.is_some())?;
     let ranks = l.layered::<i64>("ranks", a.ranks, None)?;
     let threads = l.layered::<usize>("threads", a.threads, None)?;
     // an option that only narrows another is never ignored in silence: what it needs joins
@@ -2486,7 +2538,15 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
 
     let started = std::time::Instant::now();
     let metrics = (a.metrics || a.metrics_json.is_some()).then_some(aeiou::metrics::Opts { block: a.metrics_block });
-    let mut report = dryrun::run_with(&model, threads, filter, metrics)?;
+    if a.order.is_some() {
+        if !model.ast.has_run_order() {
+            aeiou::usage!("--order walks a timeline as a run's log says; the abstract has no timeline whose order follows the run");
+        }
+        if metrics.is_some() || a.emit_trace.is_some() {
+            aeiou::usage!("--order is not combined with --metrics or --emit-trace yet: their walks are their own (brief item 83 (i))");
+        }
+    }
+    let mut report = dryrun::run_ordered(&model, threads, filter, metrics, a.order.as_deref())?;
     let projections = aeiou::project::project_all(&model, threads)?;
     let elapsed = started.elapsed();
     if let Some(path) = &a.metrics_json {

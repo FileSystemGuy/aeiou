@@ -318,6 +318,9 @@ pub struct TimelineOpts {
     /// keeps its rows and needs none).
     pub series: bool,
     pub series_file: Option<std::path::PathBuf>,
+    /// Where a run writes the fed clocks of its timelines of run order (`--order-log DIR`,
+    /// `order.rs`), a file an actor instance.
+    pub order_log: Option<std::path::PathBuf>,
 }
 
 pub struct Exec {
@@ -659,14 +662,17 @@ impl Exec {
                         }
                         return;
                     }
-                    let own = (r.plan + if lane.queue { 0 } else { lane.l }).max(lane.last);
+                    // a fed op's plan holds what the run did before it: no lag is added to it
+                    let own = (r.plan + if lane.queue || r.fed { 0 } else { lane.l }).max(lane.last);
                     let ready = own.max(lane.edge_t);
                     if now < ready {
                         self.wake_at(l, ready);
                         return;
                     }
                     let Some(Item::Op(r)) = lane.q.pop_front() else { unreachable!() };
-                    lane.l = lane.l.max(ready - r.plan);
+                    if !r.fed {
+                        lane.l = lane.l.max(ready - r.plan);
+                    }
                     self.stats.lateness.add((now - ready).max(0) as u64);
                     if let (false, Some(c), None) = (lane.queue, self.ceiling_ns, self.stats.ceiling) {
                         if lane.l > c {
@@ -1281,6 +1287,96 @@ pub fn simulate_with(plan: &mut Plan, horizon: i64, opts: &TimelineOpts, mut lat
     Ok((out, st))
 }
 
+/// Run `plan`, a timeline whose order follows the run (`Plan::order_from_run`), through an
+/// executor on a simulated clock: each op completes `latency(record, issued)` ns after it is
+/// issued and its completion is fed to the plan, which is pulled no further than the clock.
+/// An op of no latency is completed and fed before the plan is pulled again, so storage that
+/// answers at once gives the planned walk. Returns the ops in the order issued, the
+/// executor's stats, and the run's log: for each op in planned order, the clock fed less its
+/// planned time.
+pub fn simulate_fed(plan: &mut Plan, opts: &TimelineOpts, mut latency: impl FnMut(&Record, i64) -> i64) -> Result<(Vec<Simulated>, Stats, Vec<i64>)> {
+    plan.order_from_run();
+    let mut ex = Exec::new();
+    ex.configure(opts);
+    let mut now = 0i64;
+    let mut flight: BinaryHeap<Reverse<(i64, u64)>> = BinaryHeap::new();
+    let mut issued: HashMap<u64, usize> = HashMap::new();
+    let mut out: Vec<Simulated> = Vec::new();
+    let mut log: Vec<i64> = Vec::new();
+    let mut keep = RETIRE_FLOOR;
+    let mut peak = 0;
+    fn fed(plan: &mut Plan, log: &mut Vec<i64>, r: &Record, at: i64) -> Result<()> {
+        if let Some((ord, delta)) = plan.completed(r.seq, at)? {
+            let i = ord as usize;
+            if log.len() <= i {
+                log.resize(i + 1, 0);
+            }
+            log[i] = delta;
+        }
+        Ok(())
+    }
+    loop {
+        // what is due completes, in the order of its times; then whatever can issue issues,
+        // and an op of no latency completes where it stands
+        loop {
+            let mut moved = false;
+            while let Some(Reverse((t, seq))) = flight.peek().copied() {
+                if t > now {
+                    break;
+                }
+                flight.pop();
+                ex.complete(seq, now);
+                let i = issued.remove(&seq).expect("an op in flight was issued");
+                out[i].completed = now;
+                let r = out[i].record.clone();
+                fed(plan, &mut log, &r, now)?;
+                moved = true;
+            }
+            for r in ex.poll(now) {
+                let lat = latency(&r, now).max(0);
+                if lat == 0 {
+                    ex.complete(r.seq, now);
+                    fed(plan, &mut log, &r, now)?;
+                    out.push(Simulated { record: r, issued: now, completed: now });
+                } else {
+                    flight.push(Reverse((now + lat, r.seq)));
+                    issued.insert(r.seq, out.len());
+                    out.push(Simulated { record: r, issued: now, completed: -1 });
+                }
+                moved = true;
+            }
+            if moved {
+                continue;
+            }
+            // one event of the plan at a time, so an op is issued, and fed if it completes at
+            // once, before the walk steps again
+            plan.set_bound(now);
+            match plan.next()? {
+                Some(p) => ex.push(p),
+                None => break,
+            }
+        }
+        let ended = plan.waiting().is_none();
+        if ended && ex.idle() && flight.is_empty() {
+            break;
+        }
+        let next = [flight.peek().map(|Reverse((t, _))| *t), ex.next_wake(), plan.waiting().flatten()].into_iter().flatten().min();
+        let Some(t) = next else {
+            anyhow::bail!("the executor stopped: {}", ex.stuck().unwrap_or_else(|| "no lane able to go on".into()));
+        };
+        now = t.max(now);
+        if plan.paths() >= keep {
+            peak = peak.max(plan.paths());
+            plan.retire(|s| ex.done(s));
+            keep = (2 * plan.paths()).max(RETIRE_FLOOR);
+        }
+    }
+    ex.certain_failure(&opts.watches, true);
+    let mut st = ex.finish();
+    st.paths_peak = peak.max(plan.paths());
+    Ok((out, st, log))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,7 +1385,7 @@ mod tests {
 
     fn rec(seq: u64, lane: usize, plan: i64, kind: OpKind, edges: &[u64]) -> Planned {
         Planned::Op(Record {
-            seq, lane, plan, outside: false, kind, path: Arc::from(format!("p{seq}")), path2: None, offset: 0, len: 4096, bytes: 4096, aux: 0,
+            seq, lane, plan, outside: false, fed: false, kind, path: Arc::from(format!("p{seq}")), path2: None, offset: 0, len: 4096, bytes: 4096, aux: 0,
             expect: vec![], positioned: true, seed: 0, capped: false,
             ctx: OwnedCtx { template: "gpu".into(), actor: 0, indices: vec![], phase: None }, edges: edges.to_vec(),
         })

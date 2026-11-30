@@ -42,6 +42,13 @@ given the same number of statements, plans the same ops to the last one (fingerp
 `8edc49c45a97b621` both ways). At seed 1: 89,958 files written to each tier, 984,977 chunks
 read from the two, 69,000 files unlinked in G3, 2,161,935 stats in each tier, 30.1 TiB read
 over the plan's 51.9 hours.
+Since 2026-11-29 the abstract's timeline follows the run (`order: run`, contract 0.30; the
+mechanism's README, "The order follows the run, and the demand is stated"): `aeiou run` needs
+`--order-log DIR`, its operations follow the storage under test, and what a result is compared
+by is the demand, at seed 1 and one GPU `cb36dd3efba6fb76` over 5,434 statements (`aeiou dry-run`'s
+`demand` line; `aeiou run --expect-demand`). The plan below, what storage that answers at once
+would be asked, is unchanged, its fingerprint `ef9bcaca0667209f`.
+
 Since 2026-11-29 a prompt is built from its own agent's earlier prompts alone (the mechanism's
 README, "An agent's own pool"), another sample: at seed 1, 86,238 files written to each tier,
 934,691 chunks read from the two, 64,534 files unlinked in G3, 2,163,730 stats in each tier,

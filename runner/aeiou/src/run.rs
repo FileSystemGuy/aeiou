@@ -264,6 +264,8 @@ pub struct RunOpts {
     pub aio_depth: u32,
     pub clean_namespaces: bool,
     pub expect_fingerprint: Option<u64>,
+    /// `--expect-demand`: the demand the run's timelines are to state (contract 0.30).
+    pub expect_demand: Option<u64>,
     /// Refuse to start unless every dataset id is in this list (when given).
     pub expect_dataset_ids: Vec<String>,
     /// This host's index and the host count; the GPU ids this host runs are
@@ -602,6 +604,12 @@ pub struct Stats {
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub fingerprint: u64,
+    /// The demand its timelines stated (contract 0.30, `Vm::demand`): the sum of the
+    /// statements' hashes, and how many.
+    #[serde(default)]
+    pub demand: u64,
+    #[serde(default)]
+    pub demands: u64,
     pub lat: BTreeMap<OpKind, LatHist>,
     pub io_ns: u64,
     pub expected_errors: u64,
@@ -784,6 +792,8 @@ impl Stats {
         self.bytes_read += o.bytes_read;
         self.bytes_written += o.bytes_written;
         self.fingerprint = self.fingerprint.wrapping_add(o.fingerprint);
+        self.demand = self.demand.wrapping_add(o.demand);
+        self.demands += o.demands;
         for (k, h) in &o.lat {
             self.lat.entry(*k).or_default().merge(h);
         }
@@ -3643,6 +3653,9 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         }
     }
     writeln!(out, "fingerprint {:016x}", s.fingerprint)?;
+    if s.demands > 0 {
+        writeln!(out, "demand {:016x} ({} statements)", s.demand, s.demands)?;
+    }
     Ok(())
 }
 
@@ -4106,7 +4119,11 @@ impl Runner {
         use crate::exec::{planned_at, HORIZON_NS, RETIRE_FLOOR};
         use crate::plan::{Plan, Planned};
         let mut plan = Plan::new(model, template, actor, count);
-        let mut ahead = plan.next()?;
+        // a timeline of run order (contract 0.30) is fed each op's completion, and the clocks
+        // fed are the run's log; any other is pulled a horizon ahead, as before
+        plan.order_from_run();
+        let mut feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
+        let mut ahead: Option<Planned> = None;
         let mut keep = RETIRE_FLOOR;
         // each executor lane's thread, and the threads no lane holds
         let mut held: Vec<Option<usize>> = Vec::new();
@@ -4126,6 +4143,9 @@ impl Runner {
                 return Err(self.sh.abort_error());
             }
             let now = start.map_or(0, |t0| t0.elapsed().as_nanos() as i64);
+            if ahead.is_none() && !plan.ended() && !stopping {
+                ahead = plan.pull(now)?;
+            }
             while let Some(p) = ahead.take() {
                 if planned_at(&p) > now.saturating_add(HORIZON_NS) {
                     ahead = Some(p);
@@ -4150,8 +4170,9 @@ impl Runner {
                     _ => {}
                 }
                 ex.push(p);
-                ahead = plan.next()?;
+                ahead = plan.pull(now)?;
             }
+            let ended = plan.ended() || stopping;
             if plan.paths() >= keep {
                 plan.retire(|s| ex.done(s));
                 keep = (2 * plan.paths()).max(RETIRE_FLOOR);
@@ -4197,7 +4218,7 @@ impl Runner {
                 let w = held[r.lane].expect("a lane has its thread from when its first op was planned");
                 threads[w].0.send(LaneJob::Op(r)).map_err(|_| anyhow!("a timeline lane's thread ended"))?;
             }
-            if !stopping && ex.certain_failure(&topts.watches, ahead.is_none()).is_some() && !topts.keep_going {
+            if !stopping && ex.certain_failure(&topts.watches, ended).is_some() && !topts.keep_going {
                 stopping = true;
                 ex.stats.stopped = true;
                 ahead = None;
@@ -4210,13 +4231,19 @@ impl Runner {
                     self.sh.put_series(&label, ex.series_rows(now, None, true))?;
                     return Ok(());
                 }
-            } else if ahead.is_none() && ex.idle() {
+            } else if ended && ex.idle() {
                 // the last windows close with the plan
                 ex.certain_failure(&topts.watches, true);
                 self.sh.put_series(&label, ex.series_rows(now, None, true))?;
-                return Ok(());
+                let (sum, n) = plan.demand();
+                self.a.st.demand = self.a.st.demand.wrapping_add(sum);
+                self.a.st.demands += n;
+                return feed.finish(&plan);
             }
-            let wake = [ex.next_wake(), ahead.as_ref().map(|p| planned_at(p).saturating_sub(HORIZON_NS)), pending.first().map(|(at, _)| at.saturating_sub(BIND_LEAD_NS))].into_iter().flatten().min();
+            // a walk waiting on a lane's clock is pulled again then; one waiting to be fed, at
+            // the completion that feeds it
+            let walk = if ahead.is_none() && !ended { plan.waiting().flatten() } else { None };
+            let wake = [ex.next_wake(), walk, ahead.as_ref().map(|p| planned_at(p).saturating_sub(HORIZON_NS)), pending.first().map(|(at, _)| at.saturating_sub(BIND_LEAD_NS))].into_iter().flatten().min();
             if wake.is_none() && ex.in_flight() == 0 {
                 bail!("timeline stopped: {}", ex.stuck().unwrap_or_else(|| "no lane able to go on".into()));
             }
@@ -4231,7 +4258,11 @@ impl Runner {
             for m in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
                 match m {
                     LaneMsg::Ready => {}
-                    LaneMsg::Done { seq, at } => ex.complete(seq, at.saturating_duration_since(t0).as_nanos() as i64),
+                    LaneMsg::Done { seq, at } => {
+                        let at = at.saturating_duration_since(t0).as_nanos() as i64;
+                        ex.complete(seq, at);
+                        feed.completed(&mut plan, seq, at)?;
+                    }
                     LaneMsg::Failed(e) => return Err(e),
                 }
             }

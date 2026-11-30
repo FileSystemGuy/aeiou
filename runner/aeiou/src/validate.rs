@@ -46,9 +46,16 @@ pub struct Since {
     pub used: fn(&Ast) -> bool,
 }
 
-/// Empty since the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until
+/// Emptied when the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until
 /// then, 0.24 to 0.28, is below it.
-pub const SINCE: &[Since] = &[];
+pub const SINCE: &[Since] = &[
+    Since { version: "0.30", what: "a timeline whose `order` is `run`", used: run_ordered },
+    Since { version: "0.30", what: "a `demand`", used: Ast::has_demand },
+];
+
+fn run_ordered(ast: &Ast) -> bool {
+    ast.has_run_order()
+}
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
 /// needs that version (`None` at the floor).
@@ -260,6 +267,9 @@ struct ActorState<'a> {
     sites: HashMap<&'a str, Vec<(P, bool)>>,
     /// V30: the enclosing timeline's name and the keys its `publish`es give.
     timeline: Option<(&'a str, BTreeSet<&'a str>)>,
+    /// V37: the names of the enclosing timeline's body that hold what a cache held when a lane
+    /// asked, or a value computed from one.
+    fed: BTreeSet<&'a str>,
     /// V32: the loops enclosing the node being checked.
     loops: usize,
     /// V33: the enclosing timeline's caches, each with its unit and what it does when full.
@@ -490,6 +500,68 @@ fn unpositional(v: &ExprLike) -> Option<&'static str> {
     }
 }
 
+/// V37: what in `e` follows the run, in the document's words: a cache's fill, the lane's
+/// clock, or a name of `fed` (`fed_names`). `published`, `entry`, and `prev` are not looked
+/// into: a run's demand fingerprint is compared with the dry run's.
+fn fed_read(e: &Expr, fed: &BTreeSet<&str>) -> Option<String> {
+    let Expr::Node(n) = e else { return None };
+    let name = |s: &String| fed.contains(s.as_str()).then(|| format!("`{s}`"));
+    let both = |a: &Expr, b: &Expr| fed_read(a, fed).or_else(|| fed_read(b, fed));
+    match n.as_ref() {
+        ExprNode::Used(_) => Some("`used`".into()),
+        ExprNode::Entries(_) => Some("`entries`".into()),
+        ExprNode::Now(_) => Some("`now`".into()),
+        ExprNode::Ref(s) | ExprNode::Len(s) | ExprNode::Sum(s) => name(s),
+        ExprNode::At { name: s, index } | ExprNode::Elem { array: s, index } | ExprNode::Run { array: s, from: index } | ExprNode::Below { array: s, bound: index } => name(s).or_else(|| fed_read(index, fed)),
+        ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
+        | ExprNode::Max(a) | ExprNode::Eq(a) | ExprNode::Ne(a) | ExprNode::Lt(a) | ExprNode::Le(a) | ExprNode::Gt(a) | ExprNode::Ge(a) => a.iter().find_map(|x| fed_read(x, fed)),
+        ExprNode::And(a) | ExprNode::Or(a) => a.iter().find_map(|x| fed_read(x, fed)),
+        ExprNode::Neg(e) | ExprNode::Not(e) | ExprNode::SeqLen(e) => fed_read(e, fed),
+        ExprNode::Fresh(f) => fed_read(&f.n, fed),
+        ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => both(a, b),
+        ExprNode::ChunkKey { seq, chunk, per } => both(seq, chunk).or_else(|| fed_read(per, fed)),
+        ExprNode::Cond(c) => fed_read(&c.test, fed).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
+            ExprLike::Expr(e) => fed_read(e, fed),
+            _ => None,
+        })),
+        _ => None,
+    }
+}
+
+/// V37: the names in a timeline's body that follow the run: what a `holds`, a `set`, and a
+/// store's `found` and `taken` bind, and every `let` whose value reads one of them, a
+/// cache's fill, or the lane's clock, to a fixed point. By name, whatever the scope.
+fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
+    fn walk<'a>(nodes: &'a [Node], fed: &mut BTreeSet<&'a str>, lets: &mut Vec<(&'a str, &'a Expr)>) {
+        for n in nodes {
+            match n {
+                Node::Holds { bind, .. } | Node::Set { bind, .. } => {
+                    fed.insert(bind.as_str());
+                }
+                Node::Store { found, taken, .. } => fed.extend(found.iter().chain(taken.iter()).map(String::as_str)),
+                Node::Let { name, value: ExprLike::Expr(e) } => lets.push((name.as_str(), e)),
+                Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } | Node::Submit { body, .. } => walk(body, fed, lets),
+                Node::Cond { then, otherwise, .. } => {
+                    walk(then, fed, lets);
+                    if let Some(b) = otherwise {
+                        walk(b, fed, lets);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut fed, mut lets) = (BTreeSet::new(), Vec::new());
+    walk(nodes, &mut fed, &mut lets);
+    loop {
+        let more: Vec<&str> = lets.iter().filter(|(n, e)| !fed.contains(n) && fed_read(e, &fed).is_some()).map(|(n, _)| *n).collect();
+        if more.is_empty() {
+            return fed;
+        }
+        fed.extend(more);
+    }
+}
+
 /// V35: the statements an `on_evict` body may not hold, with their paths: anything that plans
 /// time, holds, or changes a cache or a timeline (a body issues its victim's ops at its tick).
 fn evict_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
@@ -497,7 +569,7 @@ fn evict_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
         let np = p(pp, &[&i.to_string()]);
         match n {
             Node::Compute { .. } | Node::Holds { .. } | Node::Touch { .. } | Node::Store { .. } | Node::Acquire { .. }
-            | Node::Release { .. } | Node::Publish { .. } | Node::Parallel { .. } | Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. }
+            | Node::Release { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Parallel { .. } | Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. }
             | Node::Take { .. } | Node::Barrier { .. } | Node::Timeline { .. } | Node::Trace { .. } | Node::Submit { .. } | Node::Span { .. } => out.push((np, n.kind())),
             Node::Loop { body, .. } | Node::Phase { body, .. } => evict_bans(body, &p(&np, &[n.kind(), "body"]), out),
             Node::Cond { then, otherwise, .. } => {
@@ -1426,7 +1498,7 @@ impl<'a> Checker<'a> {
                     self.err(&p(pp, &["sha256"]), "not a lowercase hex sha256");
                 }
             }
-            Node::Timeline { name, caches, resources, workers, body } => {
+            Node::Timeline { name, caches, resources, workers, body, .. } => {
                 if !is_ident(name) {
                     self.err(&p(pp, &["name"]), "not an identifier");
                 }
@@ -1558,6 +1630,7 @@ impl<'a> Checker<'a> {
                 publishes(body, name, &mut keys);
                 st.holds.clear();
                 holds(body, &mut st.holds);
+                st.fed = fed_names(body);
                 st.timeline = Some((name.as_str(), keys));
                 // an eviction body sees what the timeline sees where it stands, and `victim`
                 for (b, bp) in on_evict {
@@ -1570,6 +1643,7 @@ impl<'a> Checker<'a> {
                 }
                 self.body(body, &p(pp, &["body"]), scope, st);
                 st.timeline = None;
+                st.fed.clear();
                 st.caches.clear();
                 st.resources.clear();
                 st.holds.clear();
@@ -1676,6 +1750,25 @@ impl<'a> Checker<'a> {
                         self.err(&vp, "not an identifier");
                     }
                     self.expr(e, &vp, scope, st, None);
+                }
+            }
+            Node::Demand { values } => {
+                if st.timeline.is_none() {
+                    self.err(pp, "demand: outside a timeline, where no order follows the run (V37)");
+                }
+                if values.is_empty() {
+                    self.err(pp, "demand: no values (V37)");
+                }
+                for (k, e) in values {
+                    let vp = p(pp, &["values", k]);
+                    if !is_ident(k) {
+                        self.err(&vp, "not an identifier");
+                    }
+                    self.expr(e, &vp, scope, st, None);
+                    self.int(e, &vp, scope);
+                    if let Some(what) = fed_read(e, &st.fed) {
+                        self.err(&vp, format!("reads {what}, which follows the run: a `demand` is the same for every system under test (V37)"));
+                    }
                 }
             }
             Node::Array { name, count, index, value } => {

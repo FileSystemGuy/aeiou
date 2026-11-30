@@ -427,6 +427,8 @@ struct TlDrive {
     /// At a certain failure (unless told to keep going): nothing more issues, what is in
     /// flight completes, and the timeline ends.
     stopping: bool,
+    /// A timeline of run order's completions, fed to the plan and logged (`order.rs`).
+    feed: crate::order::Feed,
 }
 
 struct Task {
@@ -1231,10 +1233,11 @@ impl<E: Engine> Loop<E> {
             let body = &model.ast.actors[template].body;
             if crate::ast::body_has_timeline(body) {
                 let mut plan = crate::plan::Plan::new(model, template, actor, count);
-                let ahead = plan.next()?;
+                plan.order_from_run();
+                let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
                 let mut ex = crate::exec::Exec::new();
                 ex.configure(&self.sh.opts.timeline);
-                let d = TlDrive { plan, ex, ahead, t0: Instant::now(), lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false };
+                let d = TlDrive { plan, ex, ahead: None, t0: Instant::now(), lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed };
                 self.add_task(Prog::Tl(Box::new(d)), a, None, Role::Main, true);
                 continue;
             }
@@ -1388,8 +1391,10 @@ impl<E: Engine> Loop<E> {
                 t.prog = Prog::XLane { coord, rec: None };
                 t.wait = Wait::None;
                 if let Prog::Tl(d) = &mut self.tasks[coord].prog {
+                    let d = &mut **d;
                     let now = d.t0.elapsed().as_nanos() as i64;
                     d.ex.complete(seq, now);
+                    d.feed.completed(&mut d.plan, seq, now)?;
                 }
                 self.ready(coord);
             }
@@ -1409,6 +1414,9 @@ impl<E: Engine> Loop<E> {
             if d.timer.is_some_and(|w| w <= Instant::now()) {
                 d.timer = None;
             }
+            if d.ahead.is_none() && !d.plan.ended() && !d.stopping {
+                d.ahead = d.plan.pull(now)?;
+            }
             while let Some(p) = d.ahead.take() {
                 if crate::exec::planned_at(&p) > now.saturating_add(HORIZON_NS) {
                     d.ahead = Some(p);
@@ -1422,7 +1430,7 @@ impl<E: Engine> Loop<E> {
                     _ => {}
                 }
                 d.ex.push(p);
-                d.ahead = d.plan.next()?;
+                d.ahead = d.plan.pull(now)?;
             }
             if d.plan.paths() >= d.keep {
                 let (plan, ex) = (&mut d.plan, &d.ex);
@@ -1439,7 +1447,10 @@ impl<E: Engine> Loop<E> {
             let Prog::Tl(d) = &mut t.prog else { unreachable!() };
             let d = &mut **d;
             let topts = &self.sh.opts.timeline;
-            if !d.stopping && d.ex.certain_failure(&topts.watches, d.ahead.is_none()).is_some() && !topts.keep_going {
+            let ended = d.plan.ended() || d.stopping;
+            // a walk waiting on a lane's clock is pulled again then
+            let walk = if d.ahead.is_none() && !ended { d.plan.waiting().flatten() } else { None };
+            if !d.stopping && d.ex.certain_failure(&topts.watches, ended).is_some() && !topts.keep_going {
                 d.stopping = true;
                 d.ex.stats.stopped = true;
                 d.ahead = None;
@@ -1451,12 +1462,17 @@ impl<E: Engine> Loop<E> {
                 return self.end_tl(id);
             }
             if recs.is_empty() {
-                if d.ahead.is_none() && d.ex.idle() {
+                if ended && d.ex.idle() {
                     // the last windows close with the plan
                     d.ex.certain_failure(&topts.watches, true);
+                    let (feed, plan) = (&mut d.feed, &d.plan);
+                    feed.finish(plan)?;
+                    let (sum, n) = plan.demand();
+                    t.io.a.st.demand = t.io.a.st.demand.wrapping_add(sum);
+                    t.io.a.st.demands += n;
                     return self.end_tl(id);
                 }
-                let wake = [d.ex.next_wake(), d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min();
+                let wake = [d.ex.next_wake(), walk, d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min();
                 match wake {
                     Some(w) => {
                         let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
@@ -1478,7 +1494,8 @@ impl<E: Engine> Loop<E> {
                 // the next completion steps this task again; a timer may be due before it
                 let t = &mut self.tasks[id];
                 let Prog::Tl(d) = &mut t.prog else { unreachable!() };
-                if let Some(w) = [d.ex.next_wake(), d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min() {
+                let walk = if d.ahead.is_none() && !d.plan.ended() && !d.stopping { d.plan.waiting().flatten() } else { None };
+                if let Some(w) = [d.ex.next_wake(), walk, d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min() {
                     let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
                     if d.timer.is_none_or(|x| at < x) {
                         d.timer = Some(at);
@@ -1524,8 +1541,10 @@ impl<E: Engine> Loop<E> {
                 let seq = r.seq;
                 *prog = Prog::XLane { coord, rec: None };
                 let Prog::Tl(d) = &mut self.tasks[coord].prog else { unreachable!() };
+                let d = &mut **d;
                 let now = d.t0.elapsed().as_nanos() as i64;
                 d.ex.complete(seq, now);
+                d.feed.completed(&mut d.plan, seq, now)?;
                 Ok(true)
             }
             Issued::Pending => {

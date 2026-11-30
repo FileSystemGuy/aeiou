@@ -256,6 +256,15 @@ def shape(name, doc, g4):
         return ln, out, api, idle, sq
 
 
+    def demand(c, ln, out, api, idle, sq):
+        """The demand of one prompt (contract 0.30): what its agent asks, whatever order the run takes the
+        lanes in. The key of the prompt's last whole chunk is the chained hash of every block to its end, so
+        it names them. Stated last in its loop's body: a draw's site is its place in the document, and a
+        statement before one would move it."""
+        c.demand(len=ln, out=out, api=api, idle=idle,
+                 last=when(ln >= P.per, chunk_key(sq, ln // P.per - 1, P.per), 0))
+
+
     def admit(c, tag, sq, out):
         """A slot, then the prompt and its reply's blocks held in G1; the blocks G1 already held."""
         c.acquire("slots", 1, "slot")
@@ -375,6 +384,7 @@ def shape(name, doc, g4):
                 sa.compute(api2 * 1_000_000)
                 finish(sa, sq2)
                 sa.compute(idle2 * 1_000_000)
+                demand(sa, ln2, out2, api2, idle2, sq2)
 
 
     with w.actor("gpu", count=1) as gpu:
@@ -395,7 +405,11 @@ def shape(name, doc, g4):
                           resources={"slots": P.slots},
                           # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
                           # what a run's unfinished stores may hold before one would have been dropped
-                          workers=workers) as tl_all:
+                          workers=workers,
+                          # the order of the lanes follows the run (contract 0.30, brief item 83 (i)): vLLM runs a
+                          # request when its KV is loaded, so which tier holds a chunk when it is asked for follows
+                          # the storage under test; the demand below never does
+                          order="run") as tl_all:
             with gpu.parallel("sess", P.sessions) as s:
                 s.compute(s.draw("arrive", uniform(0, P.window_s * 1000)) * 1_000_000)
                 cls = s.let("cls", draw(P.cls))
@@ -441,6 +455,8 @@ def shape(name, doc, g4):
                         with bt.when((pos == i) & ~s.bsync[bt.index]):
                             sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, False)
                     s.compute(idle * 1_000_000)
+                    demand(s, ln, out, api, idle, sq)
+                s.demand(cls=cls)                                      # the session's class, last for the same reason
     return w
 
 

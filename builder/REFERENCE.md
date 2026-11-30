@@ -214,6 +214,21 @@ list, an `evict` that is no `timed(...)`. Refused at `build()` by the checker: a
 where no timeline declares the cache, in another cache's rule, in an `order`, or in a
 `submit`'s or an eviction's body. The contract's floor rose to 0.29 with this, so every
 abstract carries 0.29 until the next addition.
+
+Since contract 0.30 (2026-11-29; brief item 83 (i); `DESIGN_REVIEW.md` §3.100, the note "The
+planner fed by the run: designed and approved"): `c.timeline(name, ..., order="run")` is a
+timeline whose lanes are stepped in the order of the run, a lane's clock after an op the time
+the op completed, so what its caches hold when a lane asks follows the storage under test;
+`order="plan"`, the default, is every timeline until now and is not written, so an abstract
+without `order="run"` keeps its document and carries 0.29, and one with it carries 0.30. A
+dry run with no log of a run steps either as the plan. The runner's side is built under a
+run (`aeiou run --order-log DIR`) and its replay (`aeiou dry-run --order DIR`;
+`runner/REFERENCE.md` §2). `c.demand(name=value, ...)` (contract 0.30, V37) states what a lane
+of a timeline asks at that point, integers by name, emitted in the order of the names; it
+issues nothing, and its hashes sum to the demand fingerprint the dry run prints and `aeiou run
+--expect-demand` checks. Outside a timeline, or with no values, it is refused when called; a
+value that reads what follows the run (a cache's `used` or `entries`, `now`, what a `holds`,
+a `set`, or a store's `found` or `taken` bound, a `let` computed from one) by the checker.
 Since contract 0.24 (2026-11-22, the note "Suggestion 4 built"): `with c.span(name):` outside a
 timeline, the elapsed time of its body each time it is entered (a model's load, a checkpoint's
 write, one query), around ops and a joined `parallel`; the builder refuses a `staging` there and a

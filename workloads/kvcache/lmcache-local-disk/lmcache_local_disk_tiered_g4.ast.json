@@ -1,5 +1,5 @@
 {
-  "ast": "0.29",
+  "ast": "0.30",
   "name": "lmcache_local_disk_tiered_g4",
   "doc": "One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2, and two L2 adapters, G3 and G4, each a directory under test.",
   "params": {
@@ -6583,6 +6583,7 @@
                 }
               }
             ],
+            "order": "run",
             "body": [
               {
                 "parallel": {
@@ -25546,6 +25547,64 @@
                                                         ]
                                                       }
                                                     }
+                                                  },
+                                                  {
+                                                    "demand": {
+                                                      "values": {
+                                                        "api": {
+                                                          "ref": "s_api"
+                                                        },
+                                                        "idle": {
+                                                          "ref": "s_idle"
+                                                        },
+                                                        "last": {
+                                                          "cond": {
+                                                            "if": {
+                                                              "ge": [
+                                                                {
+                                                                  "ref": "s_len"
+                                                                },
+                                                                {
+                                                                  "param": "per"
+                                                                }
+                                                              ]
+                                                            },
+                                                            "then": {
+                                                              "chunk_key": {
+                                                                "seq": {
+                                                                  "ref": "s_seq"
+                                                                },
+                                                                "chunk": {
+                                                                  "sub": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "ref": "s_len"
+                                                                        },
+                                                                        {
+                                                                          "param": "per"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    1
+                                                                  ]
+                                                                },
+                                                                "per": {
+                                                                  "param": "per"
+                                                                }
+                                                              }
+                                                            },
+                                                            "else": 0
+                                                          }
+                                                        },
+                                                        "len": {
+                                                          "ref": "s_len"
+                                                        },
+                                                        "out": {
+                                                          "ref": "s_out"
+                                                        }
+                                                      }
+                                                    }
                                                   }
                                                 ]
                                               }
@@ -34269,6 +34328,64 @@
                                                         ]
                                                       }
                                                     }
+                                                  },
+                                                  {
+                                                    "demand": {
+                                                      "values": {
+                                                        "api": {
+                                                          "ref": "s_api"
+                                                        },
+                                                        "idle": {
+                                                          "ref": "s_idle"
+                                                        },
+                                                        "last": {
+                                                          "cond": {
+                                                            "if": {
+                                                              "ge": [
+                                                                {
+                                                                  "ref": "s_len"
+                                                                },
+                                                                {
+                                                                  "param": "per"
+                                                                }
+                                                              ]
+                                                            },
+                                                            "then": {
+                                                              "chunk_key": {
+                                                                "seq": {
+                                                                  "ref": "s_seq"
+                                                                },
+                                                                "chunk": {
+                                                                  "sub": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "ref": "s_len"
+                                                                        },
+                                                                        {
+                                                                          "param": "per"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    1
+                                                                  ]
+                                                                },
+                                                                "per": {
+                                                                  "param": "per"
+                                                                }
+                                                              }
+                                                            },
+                                                            "else": 0
+                                                          }
+                                                        },
+                                                        "len": {
+                                                          "ref": "s_len"
+                                                        },
+                                                        "out": {
+                                                          "ref": "s_out"
+                                                        }
+                                                      }
+                                                    }
                                                   }
                                                 ]
                                               }
@@ -34293,8 +34410,75 @@
                                 ]
                               }
                             }
+                          },
+                          {
+                            "demand": {
+                              "values": {
+                                "api": {
+                                  "ref": "m_api"
+                                },
+                                "idle": {
+                                  "ref": "m_idle"
+                                },
+                                "last": {
+                                  "cond": {
+                                    "if": {
+                                      "ge": [
+                                        {
+                                          "ref": "m_len"
+                                        },
+                                        {
+                                          "param": "per"
+                                        }
+                                      ]
+                                    },
+                                    "then": {
+                                      "chunk_key": {
+                                        "seq": {
+                                          "ref": "m_seq"
+                                        },
+                                        "chunk": {
+                                          "sub": [
+                                            {
+                                              "div": [
+                                                {
+                                                  "ref": "m_len"
+                                                },
+                                                {
+                                                  "param": "per"
+                                                }
+                                              ]
+                                            },
+                                            1
+                                          ]
+                                        },
+                                        "per": {
+                                          "param": "per"
+                                        }
+                                      }
+                                    },
+                                    "else": 0
+                                  }
+                                },
+                                "len": {
+                                  "ref": "m_len"
+                                },
+                                "out": {
+                                  "ref": "m_out"
+                                }
+                              }
+                            }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "demand": {
+                        "values": {
+                          "cls": {
+                            "ref": "cls"
+                          }
+                        }
                       }
                     }
                   ]
@@ -34309,12 +34493,12 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "0ddd331caf29ed76fc345e2f8757f713e9e27d131efe07d3c7068ca073e1e42e",
+      "sha256": "912af2e0a6e792c1d07093e096f9ec6c5d6507a908e6a9c1405a8f2aa8de8f41",
       "builder_version": "0.5.0",
-      "git": "9f264cf2f3b4-dirty"
+      "git": "8d8b5b1e9eef-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "d391a9053a45fb474a199d24b2f27f062d3de1daa2c8cef1a7f1aaeee2990748"
+    "ast_sha256": "2614c0b7fc4ac61685651fc1b055605f3c34bf124d6f1f8683c478a79afc5775"
   }
 }

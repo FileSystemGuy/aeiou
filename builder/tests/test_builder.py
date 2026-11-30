@@ -2382,8 +2382,10 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     assert check.VERSIONS == schema["properties"]["ast"]["enum"] and check.FLOOR == check.VERSIONS[0] == "0.29"
     assert sorted(check.VERSIONS, key=check.version_key) == check.VERSIONS
     assert all(v in check.VERSIONS[1:] for v, _, _ in check.SINCE)       # nothing is "added" at the floor
-    # the floor rose to 0.29 (2026-11-23, a cache one layer): a change that is no addition empties the table
-    assert check.SINCE == [] and check.VERSIONS == ["0.29"]
+    # the floor rose to 0.29 (2026-11-23, a cache one layer): a change that is no addition empties the table;
+    # 0.30 (2026-11-29) is the first addition since, a timeline whose order follows the run
+    assert [(v, w) for v, w, _ in check.SINCE] == [("0.30", "a timeline whose `order` is `run`"), ("0.30", "a `demand`")]
+    assert check.VERSIONS == ["0.29", "0.30"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2432,6 +2434,68 @@ def _span_outside(body=None, **kw):
             with a.span("load", **kw):
                 (body or (lambda a: a.stat(ds.file(1))))(a)
     return w
+
+
+def test_a_timeline_of_run_order_serializes_validates_and_is_contract_0_30():
+    """Contract 0.30 (`DESIGN_REVIEW.md` §3.100, the note "The planner fed by the run: designed
+    and approved"): a timeline says whose order its lanes are stepped in, `order="run"` for
+    the run's, where a lane's clock after an op is the op's completion. The default, the
+    plan's, is not written, so every abstract without it keeps its document and its version."""
+    def build(**kw):
+        w, P, ds = _wl()
+        with w.actor("gpu") as a:
+            with a.timeline("tl", **kw):
+                a.stat(ds.file(1))
+        return w.build()
+    plain = build()
+    assert plain["ast"] == "0.29" and "order" not in plain["actors"]["gpu"]["body"][0]["timeline"]
+    assert build(order="plan") == plain
+    ast = build(order="run")
+    assert ast["ast"] == "0.30" and ast["actors"]["gpu"]["body"][0]["timeline"]["order"] == "run"
+    validate(ast)
+    with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
+        build(order="clock")
+    with pytest.raises(BuildError, match=r"ast: version `0.29`, but the document holds a timeline whose `order` is `run`, "
+                                         r"which contract `0.30` added"):
+        validate({**ast, "ast": "0.29"})
+    bad = json.loads(json.dumps(ast))
+    bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
+    with pytest.raises(BuildError, match="order"):
+        validate(bad)
+
+
+def test_a_demand_serializes_validates_and_is_contract_0_30():
+    """Contract 0.30, rule V37: `c.demand(name=value, ...)` states what a lane of a timeline
+    asks, integers by name, in the order of the names; the builder refuses one outside a
+    timeline or with no values, and the checker one whose value reads what follows the run."""
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with a.timeline("tl", order="run"):
+            with a.loop("i", 3) as i:
+                a.demand(turn=i, len=7)
+                a.stat(ds.file(1))
+    ast = w.build()
+    assert ast["ast"] == "0.30"
+    d = ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"][0]
+    assert d == {"demand": {"values": {"len": 7, "turn": {"index": "i"}}}}
+    validate(ast)
+    # a demand in a timeline of planned order is still 0.30's
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with a.timeline("tl"):
+            a.demand(n=1)
+    assert w.build()["ast"] == "0.30"
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with pytest.raises(BuildError, match=r"demand: outside a timeline, where no order follows the run \(V37\)"):
+            a.demand(n=1)
+        with a.timeline("tl"):
+            with pytest.raises(BuildError, match=r"demand: no values \(V37\)"):
+                a.demand()
+    bad = json.loads(json.dumps(ast))
+    bad["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"][0]["demand"]["values"]["len"] = {"now": {}}
+    with pytest.raises(BuildError, match=r"reads `now`, which follows the run: a `demand` is the same for every system under test \(V37\)"):
+        validate(bad)
 
 
 def test_a_span_outside_a_timeline_serializes_validates_and_is_contract_0_24():

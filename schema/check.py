@@ -29,9 +29,40 @@ FLOOR = VERSIONS[0]
 # An addition to the contract is a row here and in the runner's validate.rs, with the version
 # in the schema's list; a change that is not an addition (a removal, another meaning) raises
 # the floor to its version and empties the table, and every abstract is regenerated.
-# Empty since the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until then,
+# Emptied when the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until then,
 # 0.24 to 0.28, is below it.
-SINCE: list = []
+def _run_ordered(ast: dict) -> bool:
+    def walk(nodes):
+        for node in nodes:
+            kind, a = next(iter(node.items()))
+            if kind == "timeline" and a.get("order") == "run":
+                return True
+            if kind in ("loop", "parallel", "loader", "phase", "span") and walk(a["body"]):
+                return True
+            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
+                return True
+        return False
+    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
+
+
+def _has_demand(ast: dict) -> bool:
+    def walk(nodes):
+        for node in nodes:
+            kind, a = next(iter(node.items()))
+            if kind == "demand":
+                return True
+            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "span") and walk(a["body"]):
+                return True
+            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
+                return True
+        return False
+    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
+
+
+SINCE: list = [
+    ("0.30", "a timeline whose `order` is `run`", _run_ordered),
+    ("0.30", "a `demand`", _has_demand),
+]
 
 
 def version_key(v: str):
@@ -61,7 +92,7 @@ def version_error(ast: dict):
             f"version that holds what it uses, `{need}`")
 
 CONTROL = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier",
-           "compute", "cond", "phase", "trace", "timeline", "publish", "array",
+           "compute", "cond", "phase", "trace", "timeline", "publish", "demand", "array",
            "acquire", "release", "holds", "set", "touch", "store", "submit", "span"}
 # V30: what a timeline's lanes may not hold: they are planned, never waiting on one another
 NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
@@ -324,6 +355,66 @@ def unpositional(v):
     return None
 
 
+def fed_read(v, fed):
+    """V37: what in `v` follows the run, in the document's words: a cache's fill, the lane's
+    clock, or a name of `fed` (`fed_names`). `published`, `entry`, and `prev` are not looked
+    into: a run's demand fingerprint is compared with the dry run's. As the runner's
+    `fed_read`."""
+    if isinstance(v, list):
+        return next((r for r in (fed_read(x, fed) for x in v) if r), None)
+    if not isinstance(v, dict) or len(v) != 1:
+        return None
+    k, a = next(iter(v.items()))
+    if k in ("used", "entries", "now"):
+        return f"`{k}`"
+    if k in ("ref", "len", "sum"):
+        return f"`{a}`" if a in fed else None
+    if k in ("at", "elem", "run", "below"):
+        name = a["ref"] if k == "at" else a["array"]
+        index = a["index"] if k in ("at", "elem") else a["from"] if k == "run" else a["bound"]
+        return f"`{name}`" if name in fed else fed_read(index, fed)
+    if k == "cond":
+        return fed_read(a["if"], fed) or fed_read(a["then"], fed) or fed_read(a["else"], fed)
+    if k in ("add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "eq", "ne", "lt", "le",
+             "gt", "ge", "and", "or", "neg", "not", "prefix", "cat", "seq_len"):
+        return fed_read(a, fed)
+    if k == "fresh":
+        return fed_read(a["n"], fed) if isinstance(a, dict) and "n" in a else fed_read(a, fed)
+    if k == "shared":
+        return fed_read(a["id"], fed) or fed_read(a["n"], fed)
+    if k == "chunk_key":
+        return fed_read(a["seq"], fed) or fed_read(a["chunk"], fed) or fed_read(a["per"], fed)
+    return None
+
+
+def fed_names(nodes):
+    """V37: the names in a timeline's body that follow the run: what a `holds`, a `set`, and a
+    store's `found` and `taken` bind, and every `let` whose value reads one of them, a cache's
+    fill, or the lane's clock, to a fixed point. By name, whatever the scope."""
+    fed, lets = set(), []
+
+    def walk(nodes):
+        for node in nodes:
+            kind, a = next(iter(node.items()))
+            if kind in ("holds", "set"):
+                fed.add(a["bind"])
+            elif kind == "store":
+                fed.update(a[k] for k in ("found", "taken") if k in a)
+            elif kind == "let":
+                lets.append((a["name"], a["value"]))
+            elif kind in ("loop", "parallel", "phase", "span", "submit"):
+                walk(a["body"])
+            elif kind == "cond":
+                walk(a["then"])
+                walk(a.get("else", []))
+    walk(nodes)
+    while True:
+        more = [n for n, e in lets if n not in fed and fed_read(e, fed)]
+        if not more:
+            return fed
+        fed.update(more)
+
+
 def publishes(nodes, name, out):
     """V30: the keys the `publish`es of timeline `name` give, anywhere in its body."""
     for node in nodes:
@@ -382,7 +473,7 @@ def plan_reads(e, also):
 
 # V35: what an `on_evict` body may not hold: anything that plans time, holds, or changes a cache
 # or a timeline (a body issues its victim's ops at its tick)
-EVICT_BANS = {"compute", "holds", "touch", "store", "acquire", "release", "publish", "parallel",
+EVICT_BANS = {"compute", "holds", "touch", "store", "acquire", "release", "publish", "demand", "parallel",
               "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "span"}
 
 
@@ -484,6 +575,7 @@ class Check:
         self.drawing = set()
         # V30: the enclosing timeline's name and the keys its `publish`es give
         self.timeline = None
+        self.fed = set()                # V37: the enclosing timeline's names that follow the run
         # V33: the enclosing timeline's caches, each with its unit and what it does when full
         self.caches = {}
         # V33: checking a cache's `order`, where `cached` may be read
@@ -1262,6 +1354,7 @@ class Check:
         publishes(a["body"], a["name"], keys)
         self.holds = set()
         holds(a["body"], self.holds)
+        self.fed = fed_names(a["body"])
         self.timeline = (a["name"], keys)
         # an eviction body sees what the timeline sees where it stands, and `victim`
         for b, bp in on_evict:
@@ -1270,6 +1363,7 @@ class Check:
             self.in_on_evict, self.op_body = False, None
         self.body(a["body"], p + ["body"], scope)
         self.timeline = None
+        self.fed = set()
         self.caches = {}
         self.resources = set()
         self.holds = set()
@@ -1385,6 +1479,16 @@ class Check:
             self.typed(a["group"], p + ["group"], scope)
         for k, e in a["values"].items():
             self.expr(e, p + ["values", k], scope)
+
+    def n_demand(self, a, p, scope):
+        if self.timeline is None:
+            self.err(p, "demand: outside a timeline, where no order follows the run (V37)")
+        for k, e in sorted(a["values"].items()):
+            self.expr(e, p + ["values", k], scope)
+            self.typed(e, p + ["values", k], scope)
+            what = fed_read(e, self.fed)
+            if what:
+                self.err(p + ["values", k], f"reads {what}, which follows the run: a `demand` is the same for every system under test (V37)")
 
     def n_array(self, a, p, scope):
         name = a["name"]

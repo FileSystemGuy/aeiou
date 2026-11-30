@@ -177,7 +177,7 @@ in it.
 | `time` | Moves the lane's clock (planned, in a timeline; a real delay outside one) | `compute` |
 | `wait` | May wait in planned time for another lane | `acquire`; a store of `present: touch` (on a `full: wait` tier; ~~`lookup`~~, a builder function over it since contract 0.23) |
 | `read` | Reads timeline state | `holds`; the expressions `published`, `entry`, `used`, and `entries` |
-| `write` | Changes timeline state | `publish`, `touch`, `store`, `release` |
+| `write` | Changes timeline state | `publish`, `demand` (contract 0.30: the timeline's demand, a sum no lane reads), `touch`, `store`, `release` |
 | `fork` | Starts lanes that plan their own time | `parallel` (joined, or with `join: false`) |
 | `hand` | Hands ops to a worker lane | `submit` |
 | `measure` | Marks a measured region | `span` |
@@ -414,6 +414,7 @@ needed them.
 | 0.26 | A `submit` its span waits for (`join`) | 3 | A key on an existing helper; no context changed (a `submit` was already allowed in a span, which did not wait for it); run side only, nothing in the plan; under 7.5's range |
 | 0.27 | `used`, a tier's fill read by a lane | 3 | A helper beside `probe`, with its context (it reads timeline state and changes nothing, on a lane only); plan side only, nothing in the run; under 7.5's range |
 | 0.29 | A cache one layer (`tiers` gone); its fill the expressions `used` and `entries`; `probe` (both forms), the statement `used`, a store's `bind`, and `present: renew` removed | none | A provisional piece reshaped (7.4), the second after 0.23: the user's proposal of 2026-11-23, one cache a G-layer and math functions over what each holds. What the removed statements did is written from 0.28's functions, and one of them, the one-tier `probe`, is a library function now (7.1), as `lookup` became in 0.23. Not an addition, so the first raising of 7.5's floor (0.23 to 0.29): every AST, lock, workload id, and shape hash moved, no fingerprint (the two abstracts with a cache plan the same ops) |
+| 0.30 | A timeline's `order`, `plan` or `run` | 3 | A key on an existing structure; the first thing to cross the wall of section 15 from run to plan, one input, by the decision of 2026-11-27; under 7.5's range, the floor unmoved |
 | 0.28 | `holds`, `set`, and the expressions `run` and `below`: what a tier holds of a key range as a set, and sets combined and measured | 3 | A lookup's rules (which run is the hit, which tier serves a key) moved from the instruction (`probe` over `tiers`) into the abstract's own statements, the user's proposal of 2026-11-23; `holds` reads timeline state as `probe` does, `set` is computation with no effect; plan side only; under 7.5's range |
 | 0.25 | A `probe` over several tiers (`tiers`, `held`) | 3 | Keys on an existing helper; no context changed (section 5: `probe` reads timeline state and changes nothing, as before); under 7.5's range, so no committed lock or workload id moved |
 | 0.24 | A `span` outside a timeline | 3 | A helper allowed in a second context (section 5); the first version under 7.5's range, so no committed AST, lock, or workload id moved |
@@ -526,8 +527,11 @@ behaviour is outside the model, and a system that cannot keep up with the plan g
 or failing run rather than a gentler one (revisited and kept by the user on 2026-11-14 for the
 would-be drop).
 
-**One input will cross (decided 2026-11-27, not built; `DESIGN_REVIEW.md` §3.100, the note
-"Decided: the rule weakened by one input").** Everything above describes the runner as it is.
+**One input will cross (decided 2026-11-27, ~~not built~~ built in part 2026-11-29: the
+contract's key, `order: "run"`, contract 0.30, and the walk, the planner, and the executor's
+rule under a simulated run, with the log and its replay; not `aeiou run`, not the dry run's
+option, not the demand's statement; `DESIGN_REVIEW.md` §3.100, the notes
+"Decided: the rule weakened by one input" and "The planner fed by the run").** Everything above describes the runner as it is.
 For a timeline that opts in, the KV abstracts on vLLM with LMCache, the order of the events that
 touch shared cache state is to cross from run to plan, and nothing else: which tier holds a
 chunk when it is asked for then follows the run, the demand (sessions, arrivals, prompts, keys,

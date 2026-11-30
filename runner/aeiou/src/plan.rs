@@ -44,6 +44,10 @@ pub struct Record {
     pub plan: i64,
     /// Issued outside a timeline.
     pub outside: bool,
+    /// An op of a timeline whose order follows the run (contract 0.30): its completion is fed
+    /// to the plan (`Plan::feed`), its planned time holds what the run did before it, and its
+    /// lane carries no lag.
+    pub fed: bool,
     pub kind: OpKind,
     pub path: Arc<str>,
     pub path2: Option<Arc<str>>,
@@ -147,6 +151,7 @@ impl Planner {
             lane,
             plan,
             outside: at.is_none(),
+            fed: at.is_some_and(|a| a.fed),
             kind: op.kind,
             path,
             path2,
@@ -236,6 +241,13 @@ pub struct Plan<'m, 'a> {
     /// Lane events and the event after them, not yet given.
     ahead: std::collections::VecDeque<Planned>,
     notes: Notes,
+    /// The fed ops in the run, by `seq`: the lane of the timeline each is of, its planned
+    /// time, and its place among the fed ops in planned order.
+    flight: HashMap<u64, (usize, i64, u64)>,
+    /// The fed ops planned so far.
+    fed: u64,
+    /// The walk has ended: `next` gave `None` and waits for nothing.
+    ended: bool,
 }
 
 impl<'m, 'a: 'm> Plan<'m, 'a> {
@@ -245,7 +257,48 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
         let notes = Notes::default();
         vm.note_lanes(notes.clone());
         vm.start(body);
-        Plan { vm, planner: Planner::default(), ahead: Default::default(), notes }
+        Plan { vm, planner: Planner::default(), ahead: Default::default(), notes, flight: HashMap::new(), fed: 0, ended: false }
+    }
+
+    /// The run feeds the timelines of `order: "run"` (`Vm::order_from_run`): `next` gives
+    /// `None` while the walk waits (`waiting`), and `feed` takes each such op's completion.
+    pub fn order_from_run(&mut self) {
+        self.vm.order_from_run()
+    }
+
+    /// A run's log feeds them (`Vm::order_from_log`).
+    pub fn order_from_log(&mut self, next: crate::vm::OrderLog) {
+        self.vm.order_from_log(next)
+    }
+
+    /// See `Vm::set_bound`.
+    pub fn set_bound(&mut self, now: i64) {
+        self.vm.set_bound(now)
+    }
+
+    /// After `next` gave `None`: what the walk waits for (`Vm::waiting`), `None` when it ended.
+    pub fn waiting(&self) -> Option<Option<i64>> {
+        self.vm.waiting()
+    }
+
+    /// Record `seq`, a fed op, completed at `at` (ns from the timeline's start): the clock
+    /// its lane has for it.
+    pub fn feed(&mut self, seq: u64, at: i64) -> Result<i64> {
+        let Some((lane, ..)) = self.flight.remove(&seq) else { bail!("op {seq} fed, which is not a fed op in the run") };
+        self.vm.feed(lane, at)
+    }
+
+    /// Record `seq` completed at `at`: when it is a fed op its lane is fed, and its place among
+    /// the fed ops in planned order and the log's number for it, the clock fed less its
+    /// planned time, are given; `None` for any other op.
+    pub fn completed(&mut self, seq: u64, at: i64) -> Result<Option<(u64, i64)>> {
+        let Some((lane, plan, ord)) = self.flight.remove(&seq) else { return Ok(None) };
+        Ok(Some((ord, self.vm.feed(lane, at)? - plan)))
+    }
+
+    /// The fed ops planned so far: what a whole log holds when the walk has ended.
+    pub fn fed(&self) -> u64 {
+        self.fed
     }
 
     /// The next planned event, `None` once the walk has ended.
@@ -255,7 +308,26 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
         }
         let ev = self.step()?;
         self.ahead.extend(ev);
-        Ok(self.ahead.pop_front())
+        let p = self.ahead.pop_front();
+        self.ended = p.is_none() && self.vm.waiting().is_none();
+        Ok(p)
+    }
+
+    /// `next`, no lane of a timeline of run order stepped past `now` (`Vm::set_bound`): `None`
+    /// is the walk's end when `ended`, and otherwise a wait (`waiting`).
+    pub fn pull(&mut self, now: i64) -> Result<Option<Planned>> {
+        self.vm.set_bound(now);
+        self.next()
+    }
+
+    /// See `Vm::demand`.
+    pub fn demand(&self) -> (u64, u64) {
+        self.vm.demand()
+    }
+
+    /// The walk has ended: the last `next` gave `None` and it waits for nothing.
+    pub fn ended(&self) -> bool {
+        self.ended
     }
 
     fn note(p: &mut Planner, n: TlNote) -> Planned {
@@ -296,7 +368,14 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
             }
             return Ok(Some(match ev {
                 None => return Ok(None),
-                Some(Event::Op(op, ctx)) => Planned::Op(self.planner.record(at, &op, &ctx)),
+                Some(Event::Op(op, ctx)) => {
+                    let r = self.planner.record(at, &op, &ctx);
+                    if let Some(a) = at.filter(|a| a.fed) {
+                        self.flight.insert(r.seq, (a.lane, a.plan, self.fed));
+                        self.fed += 1;
+                    }
+                    Planned::Op(r)
+                }
                 Some(Event::Control(Control::Compute { ns }, _)) => {
                     let (exec, plan) = at.map_or((LINE, 0), |a| (a.exec, a.plan - ns));
                     Planned::Compute { lane: self.planner.lane(exec), plan, ns }

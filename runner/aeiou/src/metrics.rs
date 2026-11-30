@@ -1181,6 +1181,8 @@ pub fn walk<'m, 'a: 'm>(model: &'m Model<'a>, template: &'a str, actor: i64, cou
         m.end_instance()
     })()
     .with_context(|| format!("actor `{template}` instance {actor}"))?;
+    let (sum, n) = main.vm.demand();
+    crate::vm::Sink::demand(&mut sink, sum, n);
     sink.metrics = Some(m);
     Ok(sink)
 }

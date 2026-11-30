@@ -61,6 +61,7 @@ fn opts(root: &PathBuf, rank: i64, ranks: i64) -> RunOpts {
         aio_depth: 0,
         clean_namespaces: false,
         expect_fingerprint: None,
+        expect_demand: None,
         expect_dataset_ids: vec![],
         rank,
         ranks,

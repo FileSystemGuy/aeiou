@@ -279,6 +279,10 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     m.insert("templates".into(), Value::Object(templates));
     m.insert("elapsed_ns".into(), json!(r.elapsed.as_nanos() as u64));
     m.insert("fingerprint".into(), json!(format!("{:016x}", r.stats.fingerprint)));
+    if r.stats.demands > 0 {
+        m.insert("demand".into(), json!(format!("{:016x}", r.stats.demand)));
+        m.insert("demand_statements".into(), json!(r.stats.demands));
+    }
     m.extend(stats(&r.stats, secs));
     m.insert("threads_peak".into(), json!(r.threads_peak));
     m.insert("counters".into(), serde_json::to_value(&r.counters)?);

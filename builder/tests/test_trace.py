@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.29"
+    assert "direct" not in ast["params"] and ast["ast"] == "0.30"       # 0.30 since the timeline follows the run (2026-11-29)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -942,7 +942,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.29"
+    assert "direct" not in ast["params"] and ast["ast"] == "0.30"       # 0.30 since the timeline follows the run (2026-11-29)
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -1010,6 +1010,24 @@ def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
         sess = next(p for p in walk(ast, "parallel") if p.get("index") == "sess")
         subs = [p for p in walk(sess["body"], "parallel") if p.get("index") == "k"]
         assert len(subs) == 2 and not any("mpub" == l["name"] for p in subs for l in walk(p["body"], "let"))
+
+
+def test_kv_tiered_follows_the_run_and_states_its_demand():
+    """Brief item 83 (i), stage 4 (2026-11-29, DESIGN_REVIEW.md §3.100, the note "The planner fed
+    by the run"): both KV abstracts' timeline is of run order, so they carry contract 0.30, and
+    every prompt an agent sends is stated as demand, the main agent's and a sub-agent's (the
+    batch written twice): its length, its reply, tool, and idle times, and the key of its
+    last whole chunk, which names its blocks; a session states its class."""
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        assert ast["ast"] == "0.30", name
+        tls = list(walk(ast, "timeline"))
+        assert [t.get("order") for t in tls if "body" in t] == ["run"], name
+        demands = [d["values"] for d in walk(ast, "demand")]
+        assert sorted(sorted(d) for d in demands) == [["api", "idle", "last", "len", "out"]] * 3 + [["cls"]], name
+        turn = next(d for d in demands if "len" in d)
+        assert turn["len"] == {"ref": "m_len"} or turn["len"] == {"ref": "s_len"}, turn
+        assert "chunk_key" in json.dumps(turn["last"])
 
 
 def walk(x, kind):

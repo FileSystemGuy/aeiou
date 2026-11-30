@@ -61,6 +61,7 @@ fn opts(root: &Path, backend: BackendKind, clean: bool) -> RunOpts {
         aio_depth: 0,
         clean_namespaces: clean,
         expect_fingerprint: None,
+        expect_demand: None,
         expect_dataset_ids: vec![],
         rank: 0,
         ranks: 1,

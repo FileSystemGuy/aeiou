@@ -2077,8 +2077,12 @@ numbers; the order is this note's.
         timing; the planner's change, the log, the replay, and the demand's fingerprint designed
         and approved 2026-11-29 (the note "The planner fed by the run: designed and approved":
         a lane's clock after an op is the op's completion, `order: "run"` on the timeline, a
-        `demand` statement, contract 0.30, a log the run must write), not
-        built). A task runs only when
+        `demand` statement, contract 0.30, a log the run must write), ~~not
+        built~~ built the same day in four stages (the notes "The planner fed by the run,
+        stage 1" and "stages 2 to 4"): the walk fed, `aeiou run --order-log`, `aeiou dry-run
+        --order`, the `demand` statement and `--expect-demand`, both KV abstracts opted in
+        with their plans unmoved; not done: a run at a case's size on a system, the demand
+        merged over hosts, the missing-chunk gate, load points and the SLA). A task runs only when
         its KV is in HBM, so the order in which loads complete sets the order of tasks and the
         later I/O; a fixed op stream cannot carry that. Proposed: the rule "never learn from the
         run" weakened by one input, the order in which requests become ready, the demand
@@ -2104,6 +2108,25 @@ numbers; the order is this note's.
     application shares across nodes is another case; which engines see a cache (an engine, a node,
     a pod) a parameter of each cache, as its API is; a domain a scope per cache, nested, in place
     of item 72 (5)'s one storage tier; a node-private namespace's root emptied by its own host.
+
+84. **From the KV-cache workload as it stands to one that scales out over several nodes
+    (queued by the user 2026-11-29, "queue the very next work item to be answering the
+    question of how we get from what we currently support for KVCache to a multi-node
+    scale-out supporting version of KVCache"; not started, a question to answer before
+    anything is built).** The very next item after the work in hand (item 83 (i)'s build
+    order, the planner fed by the run). What stands: one engine's timeline an actor instance,
+    its caches its own, G4 a namespace every instance writes under its own names; `--gpus`
+    and several hosts give more such engines side by side, with nothing shared between them.
+    What the answer has to cover, as far as is known now: which caches are shared across
+    engines and across hosts, and at what scope (the visibility of a cache is a per-cache
+    parameter, not the G number); the arbiter of a cache shared across hosts, left undecided
+    on 2026-11-27, and what its order means once the order follows the run (item 83 (i): a
+    log an instance today); how sessions reach engines (a router, and what of its behaviour is
+    demand and what is the application's reaction); what N session roots means over several
+    engines, and whether the application side is fixed or scales with N (`WGRulesToDo.md`
+    item 15); what of this the coordinator must carry between hosts; and what a capture of a
+    multi-node deployment would have to show. The answer is a design note with a
+    recommendation, for the user's decision.
 
 ## 7. Environment
 

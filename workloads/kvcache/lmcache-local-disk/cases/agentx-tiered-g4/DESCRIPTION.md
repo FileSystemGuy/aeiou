@@ -69,7 +69,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### The `gpu` actor (1 instances)
 
-- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in planned order. Its caches: cache `g2`, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 28,610 entries; a store past it is dropped; cache `g4`, evicting, every 1 s of planned time, when `g4.used × 10 ≥ (g4_bytes div chunk_bytes) × 8`, `max(1, g4.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its workers `store4`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`).
+- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in the order of the run: a lane's clock after an op is the time the op completed, the bodies of one worker lane and the victims of one eviction lane go one after another, and a lane leaving a span waits for the bodies the span joined, so what its caches hold when a lane asks follows the storage under test. A dry run with no log of a run takes them in planned order. Its caches: cache `g2`, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 28,610 entries; a store past it is dropped; cache `g4`, evicting, every 1 s of planned time, when `g4.used × 10 ≥ (g4_bytes div chunk_bytes) × 8`, `max(1, g4.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its workers `store4`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`).
   - Each victim of cache `g3`, on 4 (`evict_lanes`) eviction lanes at its eviction's planned time:
     - `unlink` the object of `kv` named by key = `victim`, ext = `data`.
   - Each victim of cache `g4`, on 4 (`evict_lanes`) eviction lanes at its eviction's planned time:
@@ -548,6 +548,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - Releases `kv`.
               - Releases `slot`.
               - Computes for `s_idle × 1000000`, no I/O.
+              - States its demand, the same whatever the run does: api = `s_api`, idle = `s_idle`, last = `(if s_len ≥ per then chunk_key(s_seq, (s_len div per) − 1, per) else 0)`, len = `s_len`, out = `s_out`.
         - If `pos = i and not bsync[b]`:
           - `bsize[b]` in parallel, `k` = 0 onward, not joined: the lane goes on at once:
             - `stu` is drawn from uniform over 0 to 999,999.
@@ -779,7 +780,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - Releases `kv`.
               - Releases `slot`.
               - Computes for `s_idle × 1000000`, no I/O.
+              - States its demand, the same whatever the run does: api = `s_api`, idle = `s_idle`, last = `(if s_len ≥ per then chunk_key(s_seq, (s_len div per) − 1, per) else 0)`, len = `s_len`, out = `s_out`.
       - Computes for `m_idle × 1000000`, no I/O.
+      - States its demand, the same whatever the run does: api = `m_api`, idle = `m_idle`, last = `(if m_len ≥ per then chunk_key(m_seq, (m_len div per) − 1, per) else 0)`, len = `m_len`, out = `m_out`.
+    - States its demand, the same whatever the run does: cls = `cls`.
 
 ### Measured shape
 

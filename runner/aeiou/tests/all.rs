@@ -35,5 +35,6 @@ mod spans;
 mod tiers;
 mod evict;
 mod exec;
+mod fed;
 mod plan;
 mod workers;

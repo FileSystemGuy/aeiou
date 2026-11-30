@@ -16,6 +16,13 @@ abstract's with G4 left out (captured with two adapters; one alone read from the
 traced). At these sizes G3 never reaches its watermark within the run, so no file is
 unlinked; G1 and G2 hold far less than the sessions' contexts, so most reuse is read from G3.
 
+Since 2026-11-29 the abstract's timeline follows the run (`order: run`, contract 0.30; the
+mechanism's README, "The order follows the run, and the demand is stated"): `aeiou run` needs
+`--order-log DIR`, its operations follow the storage under test, and what a result is compared
+by is the demand, at seed 1 and one GPU `d801c1f5e4d28cd1` over 5,666 statements (`aeiou dry-run`'s
+`demand` line; `aeiou run --expect-demand`). The plan below, what storage that answers at once
+would be asked, is unchanged, its fingerprint `386f680859e89969`.
+
 Since 2026-11-29 a prompt is built from its own agent's earlier prompts alone (the mechanism's
 README, "An agent's own pool"), and the sample changed again: at seed 1, 89,168 files written,
 969,633 chunks read (29.6 TiB), 2,089,220 stats, fingerprint `386f680859e89969`. The counts in

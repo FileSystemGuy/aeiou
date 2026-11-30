@@ -14510,6 +14510,93 @@ cross hosts; to be confirmed in the runner). *Costs expected:* the planner's tim
 (about 9 µs, 3.2 million ops walked in 28 s) is on the path of the lane's next op; the log is
 about a number an op.
 
+**The planner fed by the run, stage 1: the walk, under a simulated run (2026-11-29; built).**
+Contract 0.30 is the timeline's `order`, `plan` (the default, not written) or `run`, an
+addition: a row of `SINCE` in both checkers, the floor unmoved, no committed document changed.
+`vm.rs`: an op of a run-ordered timeline leaves its lane out of the heap until the driver
+feeds its completion (`Vm::feed`); the clock fed is the completion's or one nanosecond past
+the latest clock stepped at, whichever is later; a lane fed its own clock before another step
+goes on where it stands; no lane is stepped past the driver's bound. `plan.rs` maps an op's
+number to its lane; `exec.rs` adds no lag to a fed op and has `simulate_fed`, the executor on
+a simulated clock that feeds every completion and returns the log, one number an op in
+planned order. A walk given a log (`order_from_log`) feeds each op as it is planned.
+*Three things the design did not have, found by walking the KV abstract.* (1) A request's own
+lane issues no op, all its I/O being on worker lanes, so its clock never learned when its
+loads completed and no latency changed anything: under run order a lane leaving a span waits
+in the walk for the bodies the span joined and goes on at the latest of their ends, what the
+executor alone did for the plan. (2) A timed cache's tick was taken when the next lane
+stepped, so with every lane in the run its unlinks went out late, by up to 131 s of planned
+time in the first walk: under run order a tick is taken when the bound reaches it. (3) A
+submitted body holds no cache statement (V36), so the reason given in the design for walking
+one worker lane's bodies one after another does not exist; the reason that does is the
+executor's, which takes a lane's bodies whole and in order. *Measured, the two-adapter
+abstract's case at two sessions, G1, G2, and G3 made 64, 8, and 16 GiB so that it loads and
+evicts (584,449 ops planned):* fed by storage that answers at once, every op of the plan and
+no other, every logged number zero; a read taking 500 ms and every other op 100 µs, 589,600
+ops, 4,078 reads for the plan's 4,843, 8,178 writes for 8,418, 5,048 unlinks for 5,194; that
+run's log given to a fresh walk, the same ops in the same order at the same planned times.
+The fed walk of those ops took 7 s. *Tests* (`runner/aeiou/tests/fed.rs`, twelve;
+`test_builder.py`, `test_describe.py`): written before the code; the runner's could not be
+seen red apart from the code, since they call functions that did not exist, and one was
+corrected after (a cache statement in a submitted body); the builder's and the checker's
+were seen red. *Not done:* `aeiou run` and its log's file (stage 2); `aeiou dry-run --order`,
+the `demand` statement, the report (stage 3); the abstracts' opt-in (stage 4); the executor's
+count of an eviction batch's overage under run order, whose ops are assigned to a batch by
+planned time and may now be planned after the next batch's start.
+
+**The planner fed by the run, stages 2 to 4: the run, its log, the replay, the demand, and the
+abstracts (2026-11-29; built).** *Stage 2, the run.* Both drivers of a timeline, the blocking
+backends' (`run.rs`, `timeline_loop`) and the event loops' (`uring.rs`, `step_tl`), tell the
+plan the run feeds it, pull it no further than the run's clock (`Plan::pull`), give it every
+completion, and wake at the clock of the lane next to step; a timeline of planned order goes
+through the same code and is pulled a horizon ahead as before. The clocks fed are written to
+`--order-log DIR` (`order.rs`), a file an actor instance, `TEMPLATE.ACTOR.order`: a first
+line naming it, then a decimal an op in planned order, completions that came early held until
+their turn. A run of an abstract with such a timeline is a usage error without the option or
+where the directory cannot be made, before anything is issued; a timeline that ends with an
+op never fed fails. *Stage 3, the replay and the demand.* `aeiou dry-run --order DIR` walks
+each instance from its file and gives the run's ops and fingerprint; a log that ends before
+the walk or goes on past it, or another instance's, is refused; it is not combined with
+`--metrics` or `--emit-trace`, whose walks are their own. `demand {values}` (rule V37, the
+second thing contract 0.30 adds) is integers by name on a lane of a timeline; each statement
+is hashed with its actor instance, the indices of its loops, and its values, and the hashes
+are summed (`vm.rs`, `demand_hash`); the dry run and the run print `demand HEX (N statements)`,
+the run's JSON report carries it, and `aeiou run --expect-demand HEX` fails a run whose demand
+is another. V37 refuses a value that reads a cache's fill, the lane's clock, what a `holds`,
+a `set`, or a store's `found` or `taken` bound, or a `let` computed from one, in both
+checkers in the same words (seven shared cases); it does not look into `published`, `entry`,
+or `prev`, so it is a net and not a proof, and what holds a run to its demand is the
+comparison. *Stage 4, the abstracts.* `lmcache_local_disk_tiered.py` declares its timeline
+`order="run"` and states a demand where each prompt's turn ends (its length, its reply, tool,
+and idle times, and the key of its last whole chunk, the chained hash of all its blocks) and
+where each session ends (its class). *A draw's site is its place in the document:* stated
+where the prompt is computed, the statements moved every later draw and both abstracts drew
+another sample (`1e96fce852a474a9` and `fd68cdf9ef69478d` at seed 1); stated last in their
+bodies they move none, and the cases keep their plans: `386f680859e89969` and
+`2cd0d1962744ee24` (agentx-tiered, seeds 1 and 2), `ef9bcaca0667209f` and `551a2c0147986f59`
+(agentx-tiered-g4), the shapes' measured numbers every one as it was. Their demand at seed 1:
+`d801c1f5e4d28cd1` over 5,666 statements and `cb36dd3efba6fb76` over 5,434. Both documents
+carry 0.30, both locks are re-locked, descriptions and shapes regenerated (hashes only).
+*Measured on the lab's disk, a small abstract of three sessions whose spans wait for a
+store:* on `io_uring`, `libaio`, `sync`, `posix-aio`, and `mmap` the run issues the plan's
+ops, writes eighteen numbers, every one above zero, and the dry run given that log gives the
+run's fingerprint; the dry run, the run, and the replay print one demand. *A fault found on
+the way, not fixed, in timelines of planned order:* a lane that reads a file after a span
+that joined the body writing it (`submit` with `join`) is planned to read before the body
+writes, since the planned walk goes past the span without waiting; the read's path-order edge
+then waits for the write and the write for the span, and the executor stops, saying so. No
+committed abstract has it (a request's lane in the KV abstracts issues nothing). Under run
+order the walk waits at the span's end and it cannot happen. Fixing it for planned order
+would change the order ops are planned in and is a decision. *Not done:* a run of either KV
+case at its size on a system, and so no measured cost of the planner on the path of an op;
+the demand merged over several hosts (each prints its own, and `--expect-demand` is applied to
+each host's); `--order` with the metrics and the emitted trace; the gate on a stored chunk
+found missing and the count of "G2 has no room"; load points and the SLA; what a submission
+keeps of the log (`WGRulesToDo.md`). *Tests:* `fed.rs` (eighteen: the walk, the log, the KV
+abstract under a simulated run, the run on every backend, the dry run given a log, the
+demand), `order.rs` (two), the shared refusal cases, `test_builder.py`, `test_describe.py`,
+`test_trace.py`; those of the option and the statement seen red before the code.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

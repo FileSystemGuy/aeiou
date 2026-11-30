@@ -567,6 +567,21 @@ in the series: the tiers' capacity held. `agentx-tiered` ran on a local disk at 
 `lmcache_local_disk` retired~~ then `lmcache_local_disk`, the slot model, and its four cases
 retired (2026-11-14), the mechanism's captures kept in its kit, outside the catalog.
 
+A timeline whose order follows the run (brief item 83 (i); decided 2026-11-27, `DESIGN_REVIEW.md`
+§3.100): contract 0.30's `order: "run"`, and, first under a simulated run, the walk fed with
+each op's completion, its log, and the log's replay (2026-11-29, `runner/REFERENCE.md` §2). On
+the two-adapter KV abstract with its tiers made small, storage that answers at once is asked
+the plan's ops, a read of 500 ms changes the loads, stores, and unlinks, and the log replays
+to the same ops at the same planned times. The same day: `aeiou run` feeds such a timeline
+under every POSIX backend and writes the clocks it fed (`--order-log DIR`, required for one);
+`aeiou dry-run --order DIR` walks the run from that log, to the run's fingerprint; the
+`demand` statement (rule V37) states what a lane asks, its hashes summed to a demand
+fingerprint that the dry run and the run print and `aeiou run --expect-demand` checks; and
+both KV abstracts are opted in, their timeline of run order and every prompt and session
+stated as demand, carrying contract 0.30, their plans and fingerprints as they were. Not done:
+a run of the case's size on a system, the demand merged over several hosts, a gate on a
+stored chunk found missing, load points and the SLA.
+
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
 system's), uv (0.13.5, `required-version` in `builder/pyproject.toml`, installed in CI by
@@ -579,6 +594,11 @@ SHA-256, for x86_64 and, since 2026-10-25, aarch64); a tool run from a checkout 
 that is not the lock's. Submitters run the release.
 
 Not built, in rough order of interest:
+
+- The rest of the KV workload's comparability by demand (brief item 83 (i)): the demand
+  merged over several hosts, `--order` with `--metrics` and `--emit-trace`, the gate on a
+  stored chunk found missing and the count of "G2 has no room", load points and the SLA, and
+  the multi-node question (brief item 84).
 
 - The capture's other sources (brief item 54): ~~the HTTP-head shim for object requests (phase
   2),~~ (built 2026-11-03) ~~eBPF system calls that do not slow the application (phase 3),~~

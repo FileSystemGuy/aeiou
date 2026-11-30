@@ -164,6 +164,8 @@ pub enum ForkKind<'a> {
 /// that multiplexes actors (the `io_uring` event loop) consumes `Vm::next` directly instead.
 pub trait Sink<'m, 'a>: Sized {
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()>;
+    /// The walk's demand when it has ended (`Vm::demand`): the sum and the statements.
+    fn demand(&mut self, _sum: u64, _n: u64) {}
     fn control(&mut self, _c: Control<'a>, _ctx: &OpCtx) -> Result<()> {
         Ok(())
     }
@@ -192,6 +194,23 @@ pub trait Sink<'m, 'a>: Sized {
 
 /// The per-op hash whose sum over the run is the workload fingerprint. Order-independent by
 /// construction (`NAPKIN_MATH.md` §8.D); `phase`, `expect`, and results are not hashed.
+/// A `demand`'s hash (contract 0.30): the actor instance, the indices of the loops it stands
+/// in, outermost first, and its values by name. A walk's demand fingerprint is their sum.
+pub fn demand_hash(actor: i64, indices: &[i64], values: &[(&str, i64)]) -> u64 {
+    let mut buf = Vec::with_capacity(64);
+    buf.extend_from_slice(&(actor as u64).to_le_bytes());
+    buf.extend_from_slice(&(indices.len() as u32).to_le_bytes());
+    for i in indices {
+        buf.extend_from_slice(&i.to_le_bytes());
+    }
+    for (k, v) in values {
+        buf.extend_from_slice(k.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    xxhash_rust::xxh3::xxh3_64_with_seed(&buf, 0x0f1e_6e12_de3a_0000)
+}
+
 pub fn op_hash(op: &Op, ctx: &OpCtx) -> u64 {
     let mut buf = Vec::with_capacity(64 + op.path.len());
     buf.push(op.kind as u8);
@@ -487,6 +506,25 @@ pub struct TlAt {
     pub exec: (u8, i64, i64),
     /// The lane's planned time, in ns from the timeline's start.
     pub plan: i64,
+    /// The lane's index in its timeline, what `Vm::feed` takes.
+    pub lane: usize,
+    /// An op the driver is to feed the completion of (`Vm::order_from_run`, in a timeline
+    /// whose `order` is `run`).
+    pub fed: bool,
+}
+
+/// Where a walk's fed clocks come from, for its timelines of `order: "run"` (contract 0.30).
+pub type OrderLog = Box<dyn FnMut() -> Result<i64> + Send>;
+
+#[derive(Default)]
+enum OrderSrc {
+    /// Nobody feeds: such a timeline is walked as the plan.
+    #[default]
+    None,
+    /// The driver feeds each op's completion (`Vm::feed`).
+    Run,
+    /// A run's log: for each op in planned order, the fed clock less the op's planned time.
+    Log(OrderLog),
 }
 
 /// An executor lane's key (`Lane::exec`).
@@ -622,6 +660,9 @@ struct TlShared<'a> {
     /// Victims a store evicted from a tier with an `on_evict` body, with the planned time
     /// (contract 0.19): the driver gives each its eviction lane.
     evicted: Vec<(Waitable<'a>, i64, Vec<i64>)>,
+    /// The sum of the hashes of the `demand`s its lanes have walked, and how many (contract
+    /// 0.30).
+    demand: (u64, u64),
 }
 
 /// A tier's eviction, as the driver of its timeline keeps it (contract 0.19): its timed rule
@@ -647,6 +688,15 @@ struct Lane<'m, 'a> {
     until: i64,
     /// Waiting on a tier or a resource (contract 0.18), out of the heap until woken.
     parked: bool,
+    /// Its op is in the run and its completion not yet fed (contract 0.30): out of the heap.
+    flight: bool,
+    /// Under run order: a body submitted with `join`, the lane whose span waits for it; and,
+    /// on that lane, such bodies not yet ended, the latest clock one ended at, and whether
+    /// the lane stands at its span's end waiting for them.
+    span_parent: Option<usize>,
+    bodies: usize,
+    bodies_until: i64,
+    span_wait: bool,
     /// At the same planned time, the order of the lane's kind: 0 an eviction lane (contract
     /// 0.19), before the others; 1 a lane of the timeline's body; 2 a worker lane (contract
     /// 0.20), after them.
@@ -679,9 +729,69 @@ struct TlRun<'m, 'a> {
     /// Its workers (contract 0.20), in declaration order: name, lanes, staging bytes, and the
     /// submissions so far.
     workers: Vec<(&'a str, i64, i64, i64)>,
+    /// Its order follows the run (contract 0.30, `order: "run"`, in a walk that is fed): a
+    /// lane's clock after an op is what the op's completion is fed as.
+    fed: bool,
+    /// The latest clock a lane was stepped at: a clock fed is past it, so the order of the
+    /// steps is the order of the lanes' (clock, kind, key) whenever each was fed.
+    w: i64,
+    /// The lane whose op was given last and is neither fed nor in flight yet: fed before the
+    /// next step, at its own clock, it goes on where it stands.
+    await_feed: Option<usize>,
+    /// Lanes in flight.
+    flights: usize,
+    /// Why the last step gave nothing though lanes remain: the clock of the lane next to step,
+    /// past the bound, or `None` when every lane left waits to be fed.
+    waiting: Option<Option<i64>>,
+    /// Under run order, the lanes of each worker or eviction executor lane not yet ended, in
+    /// the order started: the executor issues them one after another, so the first alone is
+    /// walked, the next from the later of its own clock and the first's end.
+    chains: HashMap<Exec, std::collections::VecDeque<usize>>,
 }
 
 impl<'m, 'a> TlRun<'m, 'a> {
+    /// A new worker or eviction lane is ready, or under run order waits its turn on its
+    /// executor lane.
+    fn begin(&mut self, l: usize) {
+        if self.fed {
+            let q = self.chains.entry(self.lanes[l].exec).or_default();
+            q.push_back(l);
+            if q.len() > 1 {
+                return;
+            }
+        }
+        self.ready(l);
+    }
+
+    /// Lane `l`'s op completed at `at`: its clock is `at`, or just past the clock the walk
+    /// has reached when that is later. Fed its own clock before another step, it goes on
+    /// where it stands, as a walk nobody feeds. The clock given.
+    fn feed(&mut self, l: usize, at: i64) -> Result<i64> {
+        let w = self.w;
+        let Some(vm) = self.lanes.get_mut(l).and_then(|x| x.vm.as_mut()) else { bail!("lane {l} fed, which is not a lane of the timeline or has ended") };
+        if self.await_feed == Some(l) {
+            self.await_feed = None;
+            if at <= vm.clock {
+                return Ok(vm.clock);
+            }
+            vm.clock = at.max(w.saturating_add(1));
+            let c = vm.clock;
+            self.cur = None;
+            self.ready(l);
+            return Ok(c);
+        }
+        if !self.lanes[l].flight {
+            bail!("lane {l} fed, which has no op in the run");
+        }
+        let vm = self.lanes[l].vm.as_mut().unwrap();
+        vm.clock = at.max(w.saturating_add(1)).max(vm.clock);
+        let c = vm.clock;
+        self.lanes[l].flight = false;
+        self.flights -= 1;
+        self.ready(l);
+        Ok(c)
+    }
+
     fn ready(&mut self, l: usize) {
         let lane = &self.lanes[l];
         let t = lane.vm.as_ref().map_or(0, |v| v.clock);
@@ -708,10 +818,15 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.lane = self.lanes.len();
             kid.victim = Some(k);
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(kid), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, class: 0, exec: (0, idx, i % lanes), joined: None });
+            self.lanes.push(Lane { vm: Some(kid), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
-            self.ready(l);
+            self.begin(l);
         }
+    }
+
+    /// The next tick of a timed cache, if it has one.
+    fn next_tick(&self) -> Option<i64> {
+        self.evict.iter().filter_map(|(_, e)| e.timed.map(|(_, _, next)| next)).min()
     }
 
     /// The ticks due at or before `upto`, in planned order (a tie to the tier declared first):
@@ -769,6 +884,14 @@ enum TlOut<'a> {
     Control(Control<'a>),
 }
 
+/// What a timeline's step gave: a lane's event, its end, or, under run order, nothing yet
+/// (`TlRun::waiting` says what it waits for).
+enum TlStep<'a> {
+    Out(usize, TlOut<'a>),
+    End,
+    Wait,
+}
+
 /// A `let` that a `prev` reads: its value in the latest iteration evaluated and in the one
 /// before, by loop index, under the outer indices they were evaluated at.
 #[derive(Clone)]
@@ -818,6 +941,12 @@ pub struct Vm<'m, 'a> {
     clock: i64,
     /// A timeline this walk has entered and not finished.
     tlrun: Option<Box<TlRun<'m, 'a>>>,
+    /// Who feeds its timelines of run order (contract 0.30), and the clock no lane of one is
+    /// stepped past (`set_bound`).
+    order_src: OrderSrc,
+    bound: i64,
+    /// The demand of the timelines this walk has finished (`demand`).
+    demand: (u64, u64),
     /// The values of the `let`s a `prev` reads, by definition.
     prev_slots: HashMap<usize, PrevSlot<'a>>,
     /// The chunk keys of the sequences this walk asked of last, by sequence and `per`.
@@ -875,6 +1004,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             clock: 0,
             tlrun: None,
+            order_src: OrderSrc::None,
+            bound: i64::MAX,
+            demand: (0, 0),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -913,6 +1045,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             clock: 0,
             tlrun: None,
+            order_src: OrderSrc::None,
+            bound: i64::MAX,
+            demand: (0, 0),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -1009,10 +1144,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         loop {
             if self.tlrun.is_some() {
                 match self.tl_step()? {
-                    Some((l, out)) => {
+                    TlStep::Wait => return Ok(None),
+                    TlStep::Out(l, out) => {
+                        let fed = matches!(self.order_src, OrderSrc::Run);
                         let tl = self.tlrun.as_ref().unwrap();
                         let lane = tl.lanes[l].vm.as_ref().unwrap();
-                        let at = Some(TlAt { exec: tl.lanes[l].exec, plan: lane.clock });
+                        let at = Some(TlAt { exec: tl.lanes[l].exec, plan: lane.clock, lane: l, fed: fed && tl.fed });
                         return Ok(Some((match out {
                             TlOut::Op => {
                                 let (op, ctx) = lane.current();
@@ -1021,7 +1158,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             TlOut::Control(c) => Event::Control(c, lane.ctx()),
                         }, at)));
                     }
-                    None => self.tlrun = None,
+                    TlStep::End => {
+                        let d = self.tlrun.take().map_or((0, 0), |r| r.shared.lock().unwrap().demand);
+                        self.demand = (self.demand.0.wrapping_add(d.0), self.demand.1 + d.1);
+                    }
                 }
             }
             let n = match self.step() {
@@ -1071,20 +1211,56 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// `compute` (which moves its clock and puts it back), forks (its sub-actors become lanes
     /// at its clock; a joined fork holds it until they end), or ends. `None` when every lane
     /// has ended.
-    fn tl_step(&mut self) -> Result<Option<(usize, TlOut<'a>)>> {
+    fn tl_step(&mut self) -> Result<TlStep<'a>> {
         type S<'a> = LaneEv<'a>;
+        let bound = self.bound;
         let run = self.tlrun.as_mut().unwrap();
+        run.waiting = None;
+        // the op given last: a log feeds it here, in planned order; a run that has not fed
+        // it has it in flight
+        if let Some(l) = run.await_feed {
+            match &mut self.order_src {
+                OrderSrc::Log(next) => {
+                    let d = next()?;
+                    let at = run.lanes[l].vm.as_ref().map_or(0, |v| v.clock).saturating_add(d.max(0));
+                    run.feed(l, at)?;
+                }
+                _ => {
+                    run.await_feed = None;
+                    run.lanes[l].flight = true;
+                    run.flights += 1;
+                    run.cur = None;
+                }
+            }
+        }
         loop {
             let cur = match run.cur {
                 Some(c) => c,
                 None => match {
+                    if run.fed && (run.flights > 0 || !run.heap.is_empty()) {
+                        // a tick is due at its own time, not at the next lane's step: those
+                        // up to the bound, and no later than the lane next to step
+                        let top = run.heap.peek().map_or(i64::MAX, |Reverse((t, ..))| *t);
+                        let upto = top.min(bound);
+                        if let Some(at) = run.next_tick().filter(|at| *at <= upto && upto < i64::MAX) {
+                            run.w = run.w.max(at);
+                            run.ticks(at)?;
+                            continue;
+                        }
+                        if top > bound || run.heap.is_empty() {
+                            let next = [run.heap.peek().map(|Reverse((t, ..))| *t), run.next_tick()].into_iter().flatten().min();
+                            run.waiting = Some(next);
+                            return Ok(TlStep::Wait);
+                        }
+                    }
                     if let Some(Reverse((t, ..))) = run.heap.peek() {
                         let t = *t;
                         run.ticks(t)?;
                     }
                     run.heap.pop()
                 } {
-                    Some(Reverse((_, _, _, _, l))) => {
+                    Some(Reverse((t, _, _, _, l))) => {
+                        run.w = run.w.max(t);
                         run.cur = Some(l);
                         l
                     }
@@ -1094,7 +1270,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             let what = if c.is_empty() { format!("resource `{t}`") } else { format!("cache `{c}`") };
                             bail!("timeline `{}`: lanes wait on {what}, and no lane that could release it is left (V34)", g.name);
                         }
-                        return Ok(None);
+                        return Ok(TlStep::End);
                     }
                 },
             };
@@ -1128,7 +1304,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     run.lanes[cur].parked = true;
                     run.cur = None;
                 }
-                S::Op => return Ok(Some((cur, TlOut::Op))),
+                S::Op => {
+                    if run.fed {
+                        run.await_feed = Some(cur);
+                    }
+                    return Ok(TlStep::Out(cur, TlOut::Op));
+                }
                 S::Ctl(Control::Compute { ns }) => {
                     let vm = run.lanes[cur].vm.as_mut().unwrap();
                     if ns < 0 {
@@ -1137,7 +1318,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     vm.clock = vm.clock.checked_add(ns).ok_or_else(|| anyhow!("a planned time past 2^63-1 ns"))?;
                     run.cur = None;
                     run.ready(cur);
-                    return Ok(Some((cur, TlOut::Control(Control::Compute { ns }))));
+                    return Ok(TlStep::Out(cur, TlOut::Control(Control::Compute { ns })));
                 }
                 S::Ctl(c) => {
                     let what = match c {
@@ -1179,7 +1360,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(kid), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, parked: false, class: 1, exec, joined: None });
+                        run.lanes.push(Lane { vm: Some(kid), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1216,9 +1397,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(kid), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, class: 2, exec, joined });
+                    run.lanes.push(Lane { vm: Some(kid), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
                     let l = run.lanes.len() - 1;
-                    run.ready(l);
+                    if run.fed && join {
+                        run.lanes[l].span_parent = Some(cur);
+                        run.lanes[cur].bodies += 1;
+                    }
+                    run.begin(l);
                 }
                 S::SpanBegin(name, staging) => {
                     if let Some(n) = &run.notes {
@@ -1232,6 +1417,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
                         n.lock().unwrap().push(TlNote::SpanEnd { lane: lane.exec, plan: lane.vm.as_ref().unwrap().clock });
+                    }
+                    // under run order the lane goes on when the bodies its span joined have
+                    // ended, as the run does
+                    if run.lanes[cur].bodies > 0 {
+                        run.lanes[cur].span_wait = true;
+                        run.cur = None;
                     }
                 }
                 S::End => {
@@ -1250,7 +1441,33 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::BodyEnd { parent: lane.joined, worker: lane.exec, plan: end });
                     }
                     run.cur = None;
-                    if let Some(p) = lane.parent {
+                    let (parent, exec, span_parent) = (lane.parent, lane.exec, lane.span_parent);
+                    if let Some(p) = span_parent {
+                        let waits = &mut run.lanes[p];
+                        waits.bodies -= 1;
+                        waits.bodies_until = waits.bodies_until.max(end);
+                        if waits.bodies == 0 && waits.span_wait {
+                            waits.span_wait = false;
+                            let v = waits.vm.as_mut().expect("a lane waiting for its span's bodies has not ended");
+                            v.clock = v.clock.max(waits.bodies_until);
+                            waits.bodies_until = 0;
+                            run.ready(p);
+                        }
+                    }
+                    if let Some(q) = run.chains.get_mut(&exec) {
+                        q.pop_front();
+                        match q.front().copied() {
+                            Some(n) => {
+                                let v = run.lanes[n].vm.as_mut().expect("a lane waiting its turn has not ended");
+                                v.clock = v.clock.max(end);
+                                run.ready(n);
+                            }
+                            None => {
+                                run.chains.remove(&exec);
+                            }
+                        }
+                    }
+                    if let Some(p) = parent {
                         let parent = &mut run.lanes[p];
                         parent.wait -= 1;
                         parent.until = parent.until.max(end);
@@ -1261,6 +1478,50 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// The demand this walk has stated so far (contract 0.30, `demand`): the sum of its
+    /// statements' hashes (`demand_hash`) and how many there were. Of the abstract, its
+    /// parameters, and the seeds alone: no run changes it.
+    pub fn demand(&self) -> (u64, u64) {
+        let live = self.tlrun.as_ref().map_or((0, 0), |r| r.shared.lock().unwrap().demand);
+        (self.demand.0.wrapping_add(live.0), self.demand.1 + live.1)
+    }
+
+    /// Have the driver feed this walk's timelines of `order: "run"` (contract 0.30): each op of
+    /// one comes with `TlAt::fed`, and its lane steps again once `feed` gave its completion.
+    /// Call before the walk enters one. A walk told neither this nor `order_from_log` walks
+    /// such a timeline as the plan.
+    pub fn order_from_run(&mut self) {
+        self.order_src = OrderSrc::Run;
+    }
+
+    /// Feed this walk's timelines of `order: "run"` from a run's log: `next` gives, for each op
+    /// in planned order, the clock it was fed less its planned time.
+    pub fn order_from_log(&mut self, next: OrderLog) {
+        self.order_src = OrderSrc::Log(next);
+    }
+
+    /// Step no lane of a timeline of run order whose clock is past `now` (the run's clock, ns
+    /// from the timeline's start): `next` gives `None` instead, and `waiting` says why.
+    pub fn set_bound(&mut self, now: i64) {
+        self.bound = now;
+    }
+
+    /// After `next` gave `None` with a timeline unfinished: the clock of the lane next to step
+    /// (past the bound), or `Some(None)` when every lane left waits to be fed. `None`: the
+    /// walk ended.
+    pub fn waiting(&self) -> Option<Option<i64>> {
+        self.tlrun.as_ref().and_then(|r| r.waiting)
+    }
+
+    /// The op lane `lane` of the timeline issued completed at `at`; the clock the lane has
+    /// for it, which a log of the run records.
+    pub fn feed(&mut self, lane: usize, at: i64) -> Result<i64> {
+        match self.tlrun.as_mut() {
+            Some(run) if run.fed => run.feed(lane, at),
+            _ => bail!("a lane fed outside a timeline whose order is the run's"),
         }
     }
 
@@ -2538,7 +2799,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 level.bindings.insert(name.as_str(), Binding { value: v, body: level.body, def: value, walked: false });
                 Ok(None)
             }
-            Node::Timeline { name, caches, resources, workers, body } => {
+            Node::Timeline { name, caches, resources, workers, order, body } => {
                 if self.tl.is_some() {
                     return other(format!("timeline `{name}` inside a timeline (V30)"));
                 }
@@ -2616,16 +2877,29 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
-                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new() }));
+                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0) }));
                 let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());
                 main.push_body(body);
-                let mut run = TlRun { shared, lanes: vec![Lane { vm: Some(main), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk };
+                let mut run = TlRun { shared, lanes: vec![Lane { vm: Some(main), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: 0, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
                 Ok(Some(Next::Timeline))
+            }
+            Node::Demand { values } => {
+                let Some(tl) = self.tl.clone() else { return other("demand: outside a timeline, where no order follows the run (V37)") };
+                let mut got = Vec::with_capacity(values.len());
+                for (k, e) in values {
+                    got.push((k.as_str(), self.expr(e)?.as_int()?));
+                }
+                let indices: Vec<i64> = self.frames.iter().map(|f| f.idx).collect();
+                let h = demand_hash(self.actor, &indices, &got);
+                let mut g = tl.lock().unwrap();
+                g.demand = (g.demand.0.wrapping_add(h), g.demand.1 + 1);
+                Ok(None)
             }
             Node::Publish { timeline, group, values } => {
                 let tl = self.timeline(timeline, "publish")?;
@@ -3422,6 +3696,26 @@ pub fn run_actor<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, template: &'
     let mut vm = Vm::new(model, template, actor, count);
     vm.start(&a.body);
     drive(&mut vm, &mut sink).and_then(|_| sink.finish()).with_context(|| format!("actor `{template}` instance {actor}"))?;
+    let (sum, n) = vm.demand();
+    sink.demand(sum, n);
+    Ok(sink)
+}
+
+/// `run_actor`, its timelines of run order (contract 0.30) fed from the log of a run in
+/// `order` (`order.rs`): the walk of that run. The log must end where the walk does.
+pub fn run_actor_ordered<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, template: &'a str, actor: i64, count: i64, mut sink: S, order: &std::path::Path) -> Result<S> {
+    let a = model.ast.actors.get(template).ok_or_else(|| anyhow!("no actor `{template}`"))?;
+    if !crate::ast::body_has_run_order(&a.body) {
+        return run_actor(model, template, actor, count, sink);
+    }
+    let log = Arc::new(Mutex::new(crate::order::Reader::open(order, template, actor)?));
+    let mut vm = Vm::new(model, template, actor, count);
+    let next = log.clone();
+    vm.order_from_log(Box::new(move || next.lock().unwrap().next()));
+    vm.start(&a.body);
+    drive(&mut vm, &mut sink).and_then(|_| sink.finish()).and_then(|_| log.lock().unwrap().finish()).with_context(|| format!("actor `{template}` instance {actor}"))?;
+    let (sum, n) = vm.demand();
+    sink.demand(sum, n);
     Ok(sink)
 }
 

@@ -1,0 +1,601 @@
+//! A timeline whose order follows the run (contract 0.30, `order: "run"`; `DESIGN_REVIEW.md`
+//! §3.100, the note "The planner fed by the run: designed and approved"; brief item 83 (i)),
+//! under a simulated clock and storage: a lane's clock after an op is the op's completion, so
+//! what a cache holds when a lane asks follows the storage's latency; the log of the fed
+//! clocks, replayed, makes the same walk; a walk nobody feeds is the planned walk.
+
+use aeiou::eval::{build_model, Config, Model, Params};
+use aeiou::exec::{simulate, simulate_fed, Simulated, TimelineOpts};
+use aeiou::plan::{Plan, Planned, Record};
+use serde_json::{json, Value};
+
+fn model_of(doc: String) -> &'static Model<'static> {
+    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
+    let ast = Box::leak(Box::new(loaded.ast));
+    let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
+    Box::leak(Box::new(build_model(ast, cfg, params).unwrap()))
+}
+
+fn doc(order: Option<&str>, body: Value) -> String {
+    let mut tl = json!({"name": "tl",
+        "caches": [{"name": "t", "order": [{"cached": "stored"}], "capacity": 8, "full": "skip"}],
+        "workers": [{"name": "w", "lanes": 1, "staging": 8192}], "body": body});
+    if let Some(o) = order {
+        tl["order"] = json!(o);
+    }
+    json!({"ast": if order == Some("run") { "0.30" } else { "0.29" }, "name": "t",
+           "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
+           "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
+}
+
+fn stat(id: Value) -> Value {
+    json!({"stat": {"file": {"file": {"dataset": "d", "id": id}}}})
+}
+
+fn compute(ns: Value) -> Value {
+    json!({"compute": {"ns": ns}})
+}
+
+/// A store of three keys in cache `t`, binding how many it found there.
+fn lk(bind: &str) -> Value {
+    json!({"store": {"cache": "t", "present": "touch", "found": bind,
+        "keys": {"index": "j", "from": 0, "count": 3, "key": {"chunk_key": {"seq": {"shared": {"id": 1, "n": 3}}, "chunk": {"index": "j"}, "per": 1}}}}})
+}
+
+/// Two lanes, the second starting 10 ns after the first: each issues a `stat` of its index,
+/// stores the same three keys, and issues a `stat` of 100 times its index, plus 100, plus what
+/// its store found: `d/100` and `d/203` when lane 0 stores first, `d/103` and `d/200` when lane
+/// 1 does.
+fn two_lanes() -> Value {
+    json!([{"parallel": {"index": "w", "width": 2, "body": [
+        compute(json!({"mul": [{"index": "w"}, 10]})),
+        stat(json!({"index": "w"})),
+        lk("h"),
+        stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]})),
+    ]}}])
+}
+
+/// A `stat` of `d/0` takes 100 ns, every other op 1.
+fn slow_first(r: &Record, _now: i64) -> i64 {
+    if &*r.path == "d/0" { 100 } else { 1 }
+}
+
+fn paths(ops: &[Simulated]) -> Vec<String> {
+    let mut v: Vec<String> = ops.iter().map(|o| o.record.path.to_string()).collect();
+    v.sort();
+    v
+}
+
+fn fed(body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Vec<i64>) {
+    let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
+    let (ops, _, log) = simulate_fed(&mut p, &TimelineOpts { keep_going: true, ..Default::default() }, latency).unwrap_or_else(|e| panic!("{e:#}"));
+    (ops, log)
+}
+
+/// The ops of the walk given the log, in planned order: (path, planned time).
+fn replay(body: Value, log: &[i64]) -> Vec<(String, i64)> {
+    let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
+    let mut it = log.to_vec().into_iter();
+    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    let mut out = Vec::new();
+    while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
+        if let Planned::Op(r) = x {
+            out.push((r.path.to_string(), r.plan));
+        }
+    }
+    out
+}
+
+/// Planned order keeps the plan's cache state whatever the storage's latency: lane 0 stores
+/// first, at its planned instant, though its `stat` has not completed.
+#[test]
+fn a_planned_timeline_ignores_the_runs_latency() {
+    for order in [None, Some("plan")] {
+        let mut p = Plan::new(model_of(doc(order, two_lanes())), "gpu", 0, 1);
+        let (ops, _) = simulate(&mut p, 1_000_000_000, slow_first).unwrap();
+        assert_eq!(paths(&ops), ["d/0", "d/1", "d/100", "d/203"], "{order:?}");
+    }
+}
+
+/// A timeline of run order nobody feeds is walked as the plan: the dry run of today.
+#[test]
+fn an_unfed_walk_of_a_run_ordered_timeline_is_the_planned_walk() {
+    let mut p = Plan::new(model_of(doc(Some("run"), two_lanes())), "gpu", 0, 1);
+    let (ops, _) = simulate(&mut p, 1_000_000_000, slow_first).unwrap();
+    assert_eq!(paths(&ops), ["d/0", "d/1", "d/100", "d/203"]);
+}
+
+/// Fed by the run, lane 0's store waits for its slow `stat`, so lane 1 stores first and lane 0
+/// finds the keys there; the demand, each lane's first `stat`, is the same.
+#[test]
+fn a_fed_lane_steps_at_its_ops_completion() {
+    let (ops, _) = fed(two_lanes(), slow_first);
+    assert_eq!(paths(&ops), ["d/0", "d/1", "d/103", "d/200"]);
+    let at = |p: &str| ops.iter().find(|o| &*o.record.path == p).map(|o| (o.record.plan, o.issued, o.completed)).unwrap();
+    assert_eq!(at("d/0"), (0, 0, 100));
+    assert_eq!(at("d/1"), (10, 10, 11));
+    assert_eq!(at("d/200"), (11, 11, 12));
+    // lane 0's next op is planned at its `stat`'s completion and issued then: no lag is added
+    assert_eq!(at("d/103"), (100, 100, 101));
+}
+
+/// On storage that answers at once the fed walk is the planned walk.
+#[test]
+fn a_fed_walk_on_storage_of_no_latency_is_the_planned_walk() {
+    let (ops, log) = fed(two_lanes(), |_, _| 0);
+    assert_eq!(paths(&ops), ["d/0", "d/1", "d/100", "d/203"]);
+    assert_eq!(log, [0, 0, 0, 0]);
+}
+
+/// The log is one number an op in planned order, the fed clock less the op's planned time;
+/// a walk given it plans the same ops at the same times as the run it came from.
+#[test]
+fn the_log_replays_the_run() {
+    let (ops, log) = fed(two_lanes(), slow_first);
+    assert_eq!(log.len(), 4);
+    let mut ran: Vec<(u64, String, i64)> = ops.iter().map(|o| (o.record.seq, o.record.path.to_string(), o.record.plan)).collect();
+    ran.sort();
+    let ran: Vec<(String, i64)> = ran.into_iter().map(|(_, p, t)| (p, t)).collect();
+    assert_eq!(replay(two_lanes(), &log), ran);
+    assert_eq!(ran, [("d/0".to_string(), 0), ("d/1".to_string(), 10), ("d/200".to_string(), 11), ("d/103".to_string(), 100)]);
+}
+
+/// A log shorter than the walk is refused, not padded.
+#[test]
+fn a_log_shorter_than_the_walk_is_refused() {
+    let (_, log) = fed(two_lanes(), slow_first);
+    let mut p = Plan::new(model_of(doc(Some("run"), two_lanes())), "gpu", 0, 1);
+    let mut it = log[..2].to_vec().into_iter();
+    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    let e = loop {
+        match p.next() {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("walked"),
+            Err(e) => break format!("{e:#}"),
+        }
+    };
+    assert!(e.contains("the order log ended before the walk"), "{e}");
+}
+
+/// Two completions fed at one instant keep the order they were fed in on replay: the planner
+/// never feeds a clock at or below one the walk has stepped at.
+#[test]
+fn equal_completions_replay_in_the_order_they_ran() {
+    // both lanes start at 0 (no compute apart), every op takes 5: completions tie throughout
+    let body = json!([{"parallel": {"index": "w", "width": 3, "body": [
+        stat(json!({"index": "w"})), lk("h"), stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]})),
+        lk("g"), stat(json!({"add": [{"add": [500, {"mul": [{"index": "w"}, 100]}]}, {"ref": "g"}]}))]}}]);
+    let (ops, log) = fed(body.clone(), |_, _| 5);
+    let mut ran: Vec<(u64, String, i64)> = ops.iter().map(|o| (o.record.seq, o.record.path.to_string(), o.record.plan)).collect();
+    ran.sort();
+    let ran: Vec<(String, i64)> = ran.into_iter().map(|(_, p, t)| (p, t)).collect();
+    assert_eq!(replay(body, &log), ran);
+}
+
+/// Bodies submitted to one worker lane are walked one after another under run order, each
+/// from the later of its submission and the end of the one before, as the executor issues
+/// them: the second body is planned when the first, which a slow op holds back, has ended.
+#[test]
+fn a_worker_lanes_bodies_are_walked_one_after_another() {
+    let body = json!([{"parallel": {"index": "w", "width": 2, "join": false, "body": [
+        compute(json!({"mul": [{"index": "w"}, 10]})),
+        {"submit": {"workers": "w", "body": [
+            stat(json!({"index": "w"})), stat(json!({"add": [100, {"mul": [{"index": "w"}, 100]}]}))]}},
+    ]}}]);
+    let (ops, log) = fed(body.clone(), slow_first);
+    assert_eq!(paths(&ops), ["d/0", "d/1", "d/100", "d/200"]);
+    let at = |p: &str| ops.iter().find(|o| &*o.record.path == p).map(|o| (o.record.plan, o.issued)).unwrap();
+    assert_eq!(at("d/100"), (100, 100));
+    // lane 0's body holds the one worker lane until 101; lane 1's starts then, not at 10
+    assert_eq!(at("d/1"), (101, 101));
+    assert_eq!(at("d/200"), (102, 102));
+    assert_eq!(replay(body, &log), [("d/0".to_string(), 0), ("d/100".to_string(), 100), ("d/1".to_string(), 101), ("d/200".to_string(), 102)]);
+}
+
+/// The validator knows the key: a timeline's `order` is `plan` or `run`, and a document that
+/// says `run` carries contract 0.30.
+#[test]
+fn the_order_key_is_checked() {
+    let bad = doc(Some("run"), json!([])).replace("\"run\"", "\"clock\"");
+    assert!(aeiou::load_str(&bad).is_err());
+    let low = doc(Some("run"), json!([])).replace("\"0.30\"", "\"0.29\"");
+    let e = format!("{:#}", aeiou::load_str(&low).err().expect("refused"));
+    assert!(e.contains("0.30"), "{e}");
+    // `order: "plan"` is the default spelled out, which the floor's documents may carry
+    let plan = doc(Some("plan"), json!([]));
+    aeiou::load_str(&plan).unwrap_or_else(|e| panic!("{e:#}"));
+}
+
+/// A completion the planner sees late is fed past the clock the walk has reached, so the walk
+/// that follows is the one a replay of the fed clocks makes.
+#[test]
+fn a_completion_seen_late_is_fed_past_the_walks_clock() {
+    let body = json!([{"parallel": {"index": "w", "width": 3, "body": [
+        compute(json!({"mul": [{"index": "w"}, 10]})), stat(json!({"index": "w"})), lk("h"),
+        stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]}))]}}]);
+    let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
+    p.order_from_run();
+    p.set_bound(50);
+    let mut seqs = Vec::new();
+    while let Some(x) = p.next().unwrap() {
+        if let Planned::Op(r) = x {
+            seqs.push((r.seq, r.plan));
+        }
+    }
+    // the three lanes' first ops are out, at 0, 10, and 20; the walk waits on them
+    assert_eq!(seqs, [(0, 0), (1, 10), (2, 20)]);
+    assert_eq!(p.waiting(), Some(None));
+    // lane 1's completed at 15 and lane 0's at 12, both seen after the walk stepped at 20
+    assert_eq!(p.feed(1, 15).unwrap(), 21);
+    assert_eq!(p.feed(0, 12).unwrap(), 21);
+    let mut next = Vec::new();
+    while let Some(x) = p.next().unwrap() {
+        if let Planned::Op(r) = x {
+            next.push((r.path.to_string(), r.plan));
+        }
+    }
+    // at one clock the lanes go by their keys, lane 0 first, whichever was fed first
+    assert_eq!(next, [("d/100".to_string(), 21), ("d/203".to_string(), 21)]);
+    // a lane is not stepped before the wall clock reaches its clock
+    assert_eq!(p.feed(2, 60).unwrap(), 60);
+    assert!(p.next().unwrap().is_none());
+    assert_eq!(p.waiting(), Some(Some(60)));
+}
+
+/// The two-adapter KV abstract's case with its timeline's order set to `run`, at
+/// `AEIOU_TEST_SESSIONS` sessions (2 unless set), its tiers made small.
+fn kv_model(order_run: bool) -> &'static Model<'static> {
+    fn set(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                if let Some(t) = m.get_mut("timeline").filter(|t| t.get("body").is_some()) {
+                    t["order"] = json!("run");
+                }
+                m.values_mut().for_each(set);
+            }
+            Value::Array(a) => a.iter_mut().for_each(set),
+            _ => {}
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workloads/kvcache/lmcache-local-disk");
+    let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join("cases/agentx-tiered-g4/case.lock.json")).unwrap()).unwrap();
+    let sessions = std::env::var("AEIOU_TEST_SESSIONS").unwrap_or_else(|_| "2".into());
+    let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
+        .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
+    overrides.push(("sessions".into(), sessions));
+    // tiers small enough that two sessions load and evict: 8, 12, and 16 GiB
+    for (k, v) in [("g1_bytes", 64i64 << 30), ("g2_bytes", 8 << 30), ("g3_bytes", 16 << 30)] {
+        overrides.retain(|(n, _)| n != k);
+        overrides.push((k.into(), v.to_string()));
+    }
+    let cfg = Box::leak(Box::new(Config { seed: 0, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
+    if order_run {
+        set(&mut doc);
+        doc["ast"] = json!("0.30");
+    }
+    let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
+    let ast = Box::leak(Box::new(loaded.ast));
+    let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
+    Box::leak(Box::new(build_model(ast, cfg, params).unwrap()))
+}
+
+/// How many ops of each (kind, path, offset, length).
+fn multiset<'x>(ops: impl Iterator<Item = &'x Record>) -> std::collections::BTreeMap<(String, String, i64, i64), usize> {
+    let mut m = std::collections::BTreeMap::new();
+    for r in ops {
+        *m.entry((r.kind.name().to_string(), r.path.to_string(), r.offset, r.len)).or_default() += 1;
+    }
+    m
+}
+
+fn by_kind(m: &std::collections::BTreeMap<(String, String, i64, i64), usize>) -> std::collections::BTreeMap<String, usize> {
+    let mut k = std::collections::BTreeMap::new();
+    for ((kind, ..), n) in m {
+        *k.entry(kind.clone()).or_default() += n;
+    }
+    k
+}
+
+/// The KV abstract under run order. On storage that answers at once it is asked the ops of
+/// the plan. On storage with latency its loads, stores, and unlinks differ, and a walk given
+/// the run's log plans the ops the run issued, each at the time the run planned it.
+#[test]
+fn the_kv_abstract_under_run_order() {
+    let mut planned = Vec::new();
+    let mut p = Plan::new(kv_model(false), "gpu", 0, 1);
+    while let Some(x) = p.next().unwrap() {
+        if let Planned::Op(r) = x {
+            planned.push(r);
+        }
+    }
+    let planned = multiset(planned.iter());
+    let opts = TimelineOpts { keep_going: true, ..Default::default() };
+
+    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let (ops, _, log) = simulate_fed(&mut p, &opts, |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(log.iter().all(|d| *d == 0));
+    assert_eq!(by_kind(&multiset(ops.iter().map(|o| &o.record))), by_kind(&planned));
+    assert!(multiset(ops.iter().map(|o| &o.record)) == planned, "storage of no latency is asked the plan's ops");
+
+    // a read of a chunk takes 500 ms, every other op 100 µs
+    let slow = |r: &Record, _: i64| if r.kind == aeiou::vm::OpKind::Read { 500_000_000 } else { 100_000 };
+    let t0 = std::time::Instant::now();
+    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let (ops, st, log) = simulate_fed(&mut p, &opts, slow).unwrap_or_else(|e| panic!("{e:#}"));
+    let ran = multiset(ops.iter().map(|o| &o.record));
+    eprintln!("{} ops fed in {:.1} s; planned {:?}; run {:?}; lateness max {} ns", ops.len(), t0.elapsed().as_secs_f64(), by_kind(&planned), by_kind(&ran), st.late_max_ns);
+    assert_eq!(log.len(), ops.len());
+    assert!(ops.iter().all(|o| o.completed >= o.issued && o.issued >= o.record.plan));
+    assert!(ran != planned, "with latency the cache-dependent ops differ from the plan's");
+
+    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let mut it = log.clone().into_iter();
+    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    let mut again = Vec::new();
+    while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
+        if let Planned::Op(r) = x {
+            again.push(r);
+        }
+    }
+    let mut by_seq: Vec<&Record> = ops.iter().map(|o| &o.record).collect();
+    by_seq.sort_by_key(|r| r.seq);
+    assert_eq!(again.len(), by_seq.len());
+    for (a, b) in again.iter().zip(&by_seq) {
+        assert_eq!((a.seq, a.kind, &a.path, a.offset, a.len, a.plan), (b.seq, b.kind, &b.path, b.offset, b.len, b.plan));
+    }
+}
+
+/// Under run order a lane leaving a span goes on when the bodies the span joined have ended:
+/// a request whose own lane issues nothing still learns when its loads completed.
+#[test]
+fn a_lane_waits_for_the_bodies_its_span_joined() {
+    let body = json!([{"parallel": {"index": "w", "width": 2, "join": false, "body": [
+        compute(json!({"mul": [{"index": "w"}, 10]})),
+        {"span": {"name": "load", "body": [{"submit": {"workers": "w", "join": true, "body": [stat(json!({"index": "w"}))]}}]}},
+        lk("h"),
+        stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]})),
+    ]}}]);
+    // lane 0's body takes 100 ns, so lane 1, whose body follows it on the one worker lane and
+    // ends at 101, stores at 101 and lane 0 at 100: lane 0 first, as planned, but at the run's times
+    let (ops, log) = fed(body.clone(), slow_first);
+    assert_eq!(paths(&ops), ["d/0", "d/1", "d/100", "d/203"]);
+    let at = |p: &str| ops.iter().find(|o| &*o.record.path == p).map(|o| o.record.plan).unwrap();
+    assert_eq!((at("d/100"), at("d/203")), (100, 101));
+    assert_eq!(replay(body.clone(), &log).len(), 4);
+    // and with lane 1's body the slow one, lane 0 has stored long before lane 1 goes on
+    let (ops, _) = fed(body, |r, _| if &*r.path == "d/1" { 100 } else { 1 });
+    let at = |p: &str| ops.iter().find(|o| &*o.record.path == p).map(|o| o.record.plan).unwrap();
+    assert_eq!((at("d/100"), at("d/203")), (1, 110));
+}
+
+// ---------------------------------------------------------------- the run side
+
+/// Three sessions 100 ms apart, each storing a chunk through a worker lane its span waits for
+/// and reading it back on its own lane: 18 ops, none depending on what a cache holds.
+fn sessions_doc(order: Option<&str>) -> String {
+    let rf = |n: &str| json!({"ref": n});
+    let write = json!([{"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]);
+    let session = json!([
+        {"compute": {"ns": {"mul": [{"index": "k"}, 100_000_000]}}},
+        {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
+        {"span": {"name": "store", "body": [{"submit": {"workers": "w", "join": true, "body": write}}]}},
+        {"open": {"file": rf("f"), "flags": ["RDONLY"]}}, {"read": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]);
+    let mut tl = json!({"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
+        "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]});
+    if let Some(o) = order {
+        tl["order"] = json!(o);
+    }
+    json!({"ast": if order == Some("run") { "0.30" } else { "0.29" }, "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
+}
+
+/// `aeiou run` feeds a timeline of run order with each op's completion and writes the clocks
+/// it fed to `--order-log DIR`, a file an actor instance: on every backend the run's ops are
+/// the plan's here (nothing in this abstract depends on a cache), issued no sooner than the
+/// sessions' arrivals, and the log holds a number an op.
+#[test]
+fn run_feeds_a_timeline_of_run_order_on_every_backend() {
+    let dir = crate::common::tmpdir("fed", "run");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, sessions_doc(Some("run"))).unwrap();
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
+    let a = ast.to_str().unwrap();
+    let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    let dry = out(&["dry-run", a, "--gpus", "1"]);
+    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
+    assert!(fp(&dry).is_some());
+    for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
+        let root = dir.join(posix);
+        let log = dir.join(format!("{posix}.order"));
+        std::fs::create_dir_all(&root).unwrap();
+        let t0 = std::time::Instant::now();
+        let r = out(&["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let took = t0.elapsed();
+        assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(fp(&r), fp(&dry), "{posix}: the run's ops are the plan's");
+        assert!(String::from_utf8_lossy(&r.stdout).contains("by kind: open=6 close=6 read=3 write=3"), "{posix}");
+        assert!(took >= std::time::Duration::from_millis(200), "{posix}: {took:?}");
+        let text = std::fs::read_to_string(log.join("gpu.0.order")).unwrap_or_else(|e| panic!("{posix}: {e}"));
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("aeiou-order 1 gpu 0"), "{posix}");
+        let fed: Vec<i64> = lines.map(|l| l.parse().unwrap_or_else(|_| panic!("{posix}: `{l}`"))).collect();
+        assert_eq!(fed.len(), 18, "{posix}: {fed:?}");
+        assert!(fed.iter().all(|d| *d > 0), "{posix}: a real op takes time: {fed:?}");
+        // the dry run given the run's log walks what the run issued
+        let again = out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+        assert!(again.status.success(), "{posix}: {}", String::from_utf8_lossy(&again.stderr));
+        assert_eq!(fp(&again), fp(&r), "{posix}");
+    }
+}
+
+/// A run of a timeline of run order writes its log or does not start; the option on an
+/// abstract with no such timeline is refused from the command line.
+#[test]
+fn a_run_of_run_order_needs_its_log() {
+    let dir = crate::common::tmpdir("fed", "needs");
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, sessions_doc(Some("run"))).unwrap();
+    let r = out(&["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.status.code(), Some(2), "{err}");
+    assert!(err.contains("--order-log") && err.contains("order follows the run"), "{err}");
+    // a place the log cannot be written is found before the run
+    let file = dir.join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let r = out(&["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--order-log", file.join("under").to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.status.code(), Some(2), "{err}");
+    assert!(err.contains("--order-log") && err.contains("cannot write"), "{err}");
+    assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "nothing was issued");
+    let plain = dir.join("p.ast.json");
+    std::fs::write(&plain, sessions_doc(None)).unwrap();
+    let r = out(&["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--order-log", dir.join("log").to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.status.code(), Some(2), "{err}");
+    assert!(err.contains("--order-log") && err.contains("no timeline whose order follows the run"), "{err}");
+}
+
+/// `aeiou dry-run --order DIR` walks a timeline of run order as the run that wrote the log
+/// did: its ops and fingerprint are the run's, not the plan's. A log that ends before the walk
+/// or goes on past it is not this workload's run, and neither is one of another instance.
+#[test]
+fn a_dry_run_given_a_log_walks_the_run() {
+    let dir = crate::common::tmpdir("fed", "dry");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, doc(Some("run"), two_lanes())).unwrap();
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
+    let a = ast.to_str().unwrap();
+    let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    let plan = out(&["dry-run", a, "--gpus", "1"]);
+    assert!(plan.status.success(), "{}", String::from_utf8_lossy(&plan.stderr));
+    // the log of `the_log_replays_the_run`: lane 0's `stat` completed 100 ns after it was planned
+    let log = dir.join("log");
+    std::fs::create_dir_all(&log).unwrap();
+    let write = |lines: &str| std::fs::write(log.join("gpu.0.order"), format!("aeiou-order 1 gpu 0\n{lines}")).unwrap();
+    let with = || out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+    write("100\n1\n1\n1\n");
+    let run = with();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(fp(&run).is_some() && fp(&run) != fp(&plan), "the run stored in another order, and issued other ops");
+    // a log of no latency is the plan
+    write("0\n0\n0\n0\n");
+    assert_eq!(fp(&with()), fp(&plan));
+    for (lines, needle) in [("100\n1\n", "the log ends after 2 ops, before the walk does"), ("100\n1\n1\n1\n7\n", "the log goes on past the walk's 4 ops")] {
+        write(lines);
+        let r = with();
+        let err = String::from_utf8_lossy(&r.stderr);
+        assert!(!r.status.success() && err.contains(needle), "{needle}: {err}");
+    }
+    std::fs::remove_file(log.join("gpu.0.order")).unwrap();
+    let r = with();
+    assert!(!r.status.success() && String::from_utf8_lossy(&r.stderr).contains("gpu.0.order"));
+    // on an abstract with no such timeline the option is refused
+    let plain = dir.join("p.ast.json");
+    std::fs::write(&plain, doc(None, two_lanes())).unwrap();
+    let r = out(&["dry-run", plain.to_str().unwrap(), "--gpus", "1", "--order", log.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.status.code(), Some(2), "{err}");
+    assert!(err.contains("--order") && err.contains("no timeline whose order follows the run"), "{err}");
+}
+
+// ---------------------------------------------------------------- the demand
+
+/// `two_lanes` with each lane's demand stated before its store: its lane and a length.
+fn two_lanes_demanding(len: i64) -> Value {
+    json!([{"parallel": {"index": "w", "width": 2, "body": [
+        compute(json!({"mul": [{"index": "w"}, 10]})),
+        {"demand": {"values": {"lane": {"index": "w"}, "len": len}}},
+        stat(json!({"index": "w"})),
+        lk("h"),
+        stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]})),
+    ]}}])
+}
+
+/// The demand's fingerprint is the sum of its statements' hashes, each of the actor, the loop
+/// indices it stands at, and its values: the same whatever the run does to the order, and
+/// another when a value is.
+#[test]
+fn the_demand_is_the_same_whatever_the_run_does() {
+    let walk = |body: Value, latency: Option<fn(&Record, i64) -> i64>| {
+        let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
+        let ops = match latency {
+            Some(l) => paths(&simulate_fed(&mut p, &TimelineOpts { keep_going: true, ..Default::default() }, l).unwrap_or_else(|e| panic!("{e:#}")).0),
+            None => paths(&simulate(&mut p, 1_000_000_000, |_, _| 0).unwrap().0),
+        };
+        (ops, p.demand())
+    };
+    let (plan_ops, plan) = walk(two_lanes_demanding(7), None);
+    let (run_ops, run) = walk(two_lanes_demanding(7), Some(slow_first));
+    assert_ne!(plan_ops, run_ops, "the run's ops are not the plan's");
+    assert_eq!(plan, run, "its demand is");
+    assert_eq!(plan.1, 2, "two statements");
+    assert_ne!(plan.0, 0);
+    assert_ne!(walk(two_lanes_demanding(8), None).1, plan);
+    // a walk with no `demand` has none
+    assert_eq!(walk(two_lanes(), None).1, (0, 0));
+}
+
+/// The dry run and the run print the demand's fingerprint, one line, equal; the dry run given
+/// the run's log prints it again.
+#[test]
+fn the_dry_run_and_the_run_state_the_demand() {
+    let dir = crate::common::tmpdir("fed", "demand");
+    let ast = dir.join("t.ast.json");
+    let mut d: Value = serde_json::from_str(&sessions_doc(Some("run"))).unwrap();
+    let body = d["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["parallel"]["body"].as_array_mut().unwrap();
+    body.insert(1, json!({"demand": {"values": {"session": {"index": "k"}, "bytes": 4096}}}));
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
+    let a = ast.to_str().unwrap();
+    let line = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("demand ")).map(str::to_string);
+    let dry = out(&["dry-run", a, "--gpus", "1"]);
+    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
+    let want = line(&dry).expect("the dry run states the demand");
+    assert!(want.ends_with(" (3 statements)"), "{want}");
+    for posix in ["io_uring", "sync"] {
+        let (root, log) = (dir.join(posix), dir.join(format!("{posix}.order")));
+        std::fs::create_dir_all(&root).unwrap();
+        let r = out(&["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(line(&r).as_deref(), Some(want.as_str()), "{posix}");
+        let again = out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+        assert_eq!(line(&again).as_deref(), Some(want.as_str()), "{posix}");
+        // a run told the demand it is to carry checks it
+        let hex = want.split(' ').nth(1).unwrap();
+        let root2 = dir.join(format!("{posix}-2"));
+        std::fs::create_dir_all(&root2).unwrap();
+        let ok = out(&["run", a, "--gpus", "1", "--root", root2.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", hex]);
+        assert!(ok.status.success() && String::from_utf8_lossy(&ok.stdout).contains("demand matches"), "{posix}: {}", String::from_utf8_lossy(&ok.stderr));
+        let root3 = dir.join(format!("{posix}-3"));
+        std::fs::create_dir_all(&root3).unwrap();
+        let bad = out(&["run", a, "--gpus", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
+        assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("does not match the expected 0123456789abcdef"), "{posix}");
+    }
+    // an abstract with no `demand` prints no such line
+    let plain = dir.join("p.ast.json");
+    std::fs::write(&plain, sessions_doc(Some("run"))).unwrap();
+    assert!(line(&out(&["dry-run", plain.to_str().unwrap(), "--gpus", "1"])).is_none());
+}
+
+/// A document with a `demand` carries contract 0.30.
+#[test]
+fn a_demand_is_contract_0_30() {
+    let with = json!({"ast": "0.30", "name": "t",
+        "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"demand": {"values": {"n": 1}}}]}}]}}});
+    aeiou::load_str(&with.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
+    let mut low = with.clone();
+    low["ast"] = json!("0.29");
+    let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
+    assert!(e.contains("the document holds a `demand`, which contract `0.30` added"), "{e}");
+}

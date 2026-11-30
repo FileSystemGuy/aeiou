@@ -36,6 +36,7 @@ pub mod metrics;
 pub mod object;
 pub mod objectlog;
 pub mod options;
+pub mod order;
 pub mod pattern;
 pub mod plan;
 pub mod project;

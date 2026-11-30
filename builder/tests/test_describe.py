@@ -148,3 +148,23 @@ def test_a_span_outside_a_timeline_is_described_as_elapsed_time():
     lines = d.body([{"timeline": {"name": "tl", "body": [sp]}}], 0)
     assert any("Measured as span `load`, a request's own storage wait:" in l for l in lines), lines
     assert d.body([sp], 0)[0].endswith("each time it is entered:")           # and outside one again after
+
+
+def test_a_timeline_of_run_order_says_so():
+    """Contract 0.30: a timeline whose order follows the run is described as one; one of
+    planned order reads as before."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    st = {"stat": {"file": {"file": {"dataset": "d", "id": 1}}}}
+    plan = d.body([{"timeline": {"name": "tl", "body": [st]}}], 0)[0]
+    assert plan.endswith("planned together and taken in planned order."), plan
+    run = d.body([{"timeline": {"name": "tl", "order": "run", "body": [st]}}], 0)[0]
+    assert "planned together and taken in the order of the run:" in run, run
+    assert "a lane's clock after an op is the time the op completed" in run, run
+    assert "A dry run with no log of a run takes them in planned order." in run, run
+
+
+def test_a_demand_is_described():
+    """Contract 0.30: a `demand` reads as what the lane states, whatever the run does."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    lines = d.body([{"timeline": {"name": "tl", "body": [{"demand": {"values": {"len": 7, "turn": {"index": "i"}}}}]}}], 0)
+    assert lines[-1].strip() == "- States its demand, the same whatever the run does: len = `7`, turn = `i`.", lines

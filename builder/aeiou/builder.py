@@ -912,7 +912,7 @@ class Cursor:
 
     @contextlib.contextmanager
     def timeline(self, name: str, caches: list | None = None, resources: dict | None = None,
-                 workers: dict | None = None):
+                 workers: dict | None = None, order: str = "plan"):
         """Lanes planned together (contract 0.15, rule V30): this body's main line and every
         sub-actor of a `parallel` in it, each with a planned clock that `compute` moves; the
         lane planned soonest takes the next step. Yields the timeline, whose `published` and
@@ -922,8 +922,14 @@ class Cursor:
         `store`, `probe`, and `lookup`; `resources` (contract 0.18, rule V34)
         a counted resource's name to its capacity, held by `acquire`; `workers` (contract 0.20,
         rule V36) a workers' name to `(lanes, staging)`, the worker lanes `submit` puts bodies
-        on and the bytes a run may hold staged for them, both of parameters and literals."""
+        on and the bytes a run may hold staged for them, both of parameters and literals.
+        `order` (contract 0.30) is whose order the lanes are stepped in: `"plan"`, the default,
+        by planned clock, an op taking no time; `"run"`, a lane's clock after an op the time the
+        op completed in the run, so what the caches hold when a lane asks follows the run. A
+        dry run with no log of a run steps either as the plan."""
         check_ident(name, "timeline")
+        if order not in ("plan", "run"):
+            raise BuildError(f"timeline {name!r}: order {order!r}, not 'plan' or 'run'")
         if any(f.kind == "timeline" for f in self._frames):
             raise BuildError(f"timeline {name!r} inside a timeline (V30)")
         body: list = []
@@ -943,6 +949,8 @@ class Cursor:
         if workers:
             node["workers"] = [{"name": check_ident(n, "workers"), "lanes": ast_of(lift(ls, f"workers {n} lanes")),
                                 "staging": ast_of(lift(st, f"workers {n} staging"))} for n, (ls, st) in workers.items()]
+        if order == "run":
+            node["order"] = order
         node["body"] = body
         self._emit({"timeline": node})
         # an eviction body (contract 0.19): its statements written where the timeline stands
@@ -954,6 +962,20 @@ class Cursor:
                     fn(self)
         with self._push(body, "timeline", label=(name, set(workers or ()), tuple(caches))):
             yield Timeline(name)
+
+    def demand(self, **values):
+        """What this lane of a timeline asks at this point, integers by name (contract 0.30,
+        rule V37): `c.demand(session=s.index, turn=i, len=n)`. Issues nothing. Each statement
+        is hashed with its loop position into the walk's demand fingerprint, which the dry
+        run prints and a run computes again: under `order="run"` the ops follow the storage
+        under test and the demand does not. A value may not read what follows the run: a
+        cache's `used` or `entries`, `now`, what a `holds`, a `set`, or a store's `found` or
+        `taken` bound, or a `let` computed from one."""
+        if self._timeline_frame() is None:
+            raise BuildError("demand: outside a timeline, where no order follows the run (V37)")
+        if not values:
+            raise BuildError("demand: no values (V37)")
+        self._emit({"demand": {"values": {check_ident(k, "demand value"): ast_of(lift(v, f"demand {k}")) for k, v in sorted(values.items())}}})
 
     def _timeline_frame(self):
         return next((f for f in reversed(self._frames) if f.kind == "timeline"), None)

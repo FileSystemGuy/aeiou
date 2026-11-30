@@ -65,6 +65,7 @@ INSTANCES = {
     "trace": {"file": "t.jsonl", "sha256": "0" * 64},
     "timeline": {"name": "t2", "body": []},
     "publish": {"timeline": "tl", "values": {"a": 1}},
+    "demand": {"values": {"a": 1}},
     "holds": {**CACHE, "bind": "b"},
     "set": {"bind": "x", "op": "union", "of": ["s0", "s0"]},
     "touch": {**CACHE},

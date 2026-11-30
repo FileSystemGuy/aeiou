@@ -352,6 +352,11 @@ fn node(n: &Node, p: &mut Path) {
                 p.with(&[k, "values", name], |p| expr(e, p));
             }
         }
+        Node::Demand { values } => {
+            for (name, e) in values {
+                p.with(&[k, "values", name], |p| expr(e, p));
+            }
+        }
         Node::Array { count, value, .. } => {
             p.with(&[k, "count"], |p| expr(count, p));
             p.with(&[k, "value"], |p| expr(value, p));

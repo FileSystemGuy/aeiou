@@ -333,6 +333,15 @@ turns it off, and the last one on the line wins.
 
   With `--gpu`: stop printing after *N* operations. `--steps` or `--limit` without `--gpu`
   is a usage error.
+- **--order** *DIR*
+
+  Walk the timelines of `order: run` (contract 0.30) as the run whose log is in *DIR* walked
+  them (`aeiou run --order-log` *DIR*): the operations and the fingerprint of that run,
+  where a dry run with no log gives those of the plan, what storage that answers at once
+  would be asked. The log of each actor instance must end where its walk does: one that ends
+  sooner or goes on is not this workload's run, and neither is another instance's file. A
+  usage error for an abstract with no such timeline; not combined with `--metrics` or
+  `--emit-trace` yet. Command line only.
 - **--emit-trace** *FILE*
 
   Write the operation stream to *FILE* as the runner's trace file (`aeiou_trace: 1`, the
@@ -709,6 +718,13 @@ turns it off, and the last one on the line wins.
 
   Fail unless the run's fingerprint is this (hex, from `aeiou dry-run`). On several hosts
   it is applied to the merged fingerprint.
+- **--expect-demand** *HEX*
+
+  Fail unless the demand the run's timelines state is this (hex, the `demand` line of
+  `aeiou dry-run`): the sum of the hashes of the abstract's `demand` statements. What a run
+  of a timeline of `order: run` is held to, its operations following the storage under
+  test; a usage error for an abstract with no `demand`. On several hosts it is applied to
+  each host's own. Command line only.
 - **--expect-dataset-id** *SHA256*
 
   Fail unless every dataset id is among these. Repeatable.
@@ -768,6 +784,16 @@ turns it off, and the last one on the line wins.
 
   With `--report-json`: every take of every instance (stall and compute), not only the
   sums. *Layered.*
+- **--order-log** *DIR*
+
+  The order of a run whose abstract has a timeline of `order: run` (contract 0.30), to
+  *DIR*: for each actor instance a file `TEMPLATE.ACTOR.order`, a first line naming it and
+  then one number for each operation of such a timeline in planned order, the clock the
+  operation's completion was fed to the walk as less the clock it was planned at, in
+  nanoseconds. Required for such an abstract: a run that leaves no log of its order cannot
+  be checked, so it does not start without one, nor where *DIR* cannot be written. For an
+  abstract with no such timeline, a usage error from the command line and passed over from a
+  lower layer. Each host writes its own instances' files. *Layered.*
 - **--series** *FILE*
 
   A timeline's run, a second at a time, as JSON lines to *FILE*: for each instance, each

@@ -27,7 +27,7 @@ cargo test --release
 | `aeiou check FILES…` | Loads each AST, validates it (structure plus rules ~~V1–V27~~ V1–V29, V28 2026-10-22, V29 2026-11-02), prints its canonical SHA-256 and op-kind counts in the same format as `schema/check.py`. CI diffs the two outputs. |
 | `aeiou dry-run AST --gpus G [--seed S] [--params-file FILE]… [--param k=v]…` | Walks every actor instance without I/O: op counts by kind and phase, bytes read and written, emulated compute, barriers, and the **workload fingerprint**. `--ranks R` adds bytes per host against this host's DRAM. Then each dataset's projection: samples, files, directories, mean file, and total bytes, what `datagen` writes (`project.rs`, 2026-10-13). `--gpu g [--steps a..b] [--limit n]` prints one instance's op stream. `--[no-]metrics [--metrics-block BYTES] [--metrics-sample N] [--metrics-json FILE]` adds the locality metrics of the stream (§10). An option given without the one it narrows (`--steps`, `--limit` without `--gpu`; `--metrics-block`, `--metrics-sample` without `--metrics` or `--metrics-json`) is a usage error that lists what it needs (§15), never ignored. |
 | `aeiou datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--dedupe D] [--compress C] [--writers N] [--dataset NAME]… [--progress-secs S] [--[no-]ignore-space] [--ranks R --rank r --coordinator HOST:PORT]` | Writes every dataset the abstract declares under `DIR`, names, sizes, and chunks from the definition and the dataset seed, content per §5, in parallel by id with `O_DIRECT`, the manifest `.aeiou-dataset.json` at each dataset root first `writing`, rewritten every `--progress-secs` with what is not yet written, and `complete` at the end. On several hosts each rank claims runs of the ids from rank 0's queue and reports its progress, and rank 0 writes the manifests, `complete` once every rank has reported (§5). `--resume ROOT`, `--grow N ROOT`, `--shrink N ROOT`, `--settle ROOT` in place of the abstract finish, change, or settle the dataset at ROOT from its manifest (§5); Ctrl-C or `SIGTERM` stops every host, exit 130 (143). Refuses a non-empty root (datasets are read-only, V12), and, on rank 0 before anything is written, bytes to write beyond the free space `statvfs` reports at a directory root (`--ignore-space` writes anyway; §5, *Space*). Prints each dataset's id. |
-| `aeiou run AST --gpus G --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--series FILE] [--report-json FILE [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--report-json FILE` writes the same as JSON (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
+| `aeiou run AST --gpus G --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--series FILE] [--order-log DIR] [--expect-demand HEX] [--report-json FILE [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--report-json FILE` writes the same as JSON (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
 | `aeiou-launch [-p PORT] HOST… -- aeiou run ARGS…` | Starts rank *i* on the *i*-th host over ssh with `--ranks`, `--rank`, and `--coordinator HOST0:PORT` appended (§6). |
 
 Not yet: the other asynchronous backends (~~`libaio`, `posix-aio`, `mmap`,~~ **built
@@ -297,6 +297,54 @@ each is a recorded decision and the golden tests pin them.
   flight. The planner marks the end of every submitted body on its worker lane; the executor
   queues a body behind the gate of its own submission alone, and stages a submission's writes
   when its gate opens, wherever its worker lane then is.
+- **A timeline whose order follows the run** (contract 0.30, `order: "run"`; brief item 83
+  (i); `DESIGN_REVIEW.md` §3.100, the note "The planner fed by the run: designed and
+  approved"; `vm.rs`'s `TlRun::feed` and `tl_step`, `plan.rs`'s `Plan::feed`, `exec.rs`'s
+  `simulate_fed`; in `aeiou run` since stage 2, the same day, under every POSIX backend:
+  `run.rs`'s `timeline_loop` and `uring.rs`'s `step_tl` pull the plan no further than the
+  run's clock (`Plan::pull`), give it every completion (`order.rs`'s `Feed`), and write the
+  clocks fed to `--order-log DIR`, a file an actor instance, which such a run must be given
+  and must be able to write; in `aeiou dry-run` by `--order DIR` (stage 3, the same day:
+  `vm.rs`'s `run_actor_ordered`), which walks each instance from its file there and refuses a
+  log that ends before the walk or goes on past it, and without the option steps every
+  timeline as the plan; not with `--metrics` or `--emit-trace`, whose walks are their own). The walk steps the lane of least (clock, kind, key) as before; what changes is
+  the clock. An op of such a timeline is given to the driver, and its lane steps again only
+  once the driver has fed the op's completion (`Vm::feed`, by the lane's index in
+  `TlAt::lane`): the lane's clock is then the completion's time, or one nanosecond past the
+  latest clock the walk has stepped at when that is later, so a clock fed is never at or below
+  one already stepped at and the order of the steps is the order of the lanes' (clock, kind,
+  key) whenever each was fed. A lane fed its own clock before another step goes on where it
+  stands, which is the planned walk: storage that answers at once is asked the plan's ops. No
+  lane is stepped past the bound the driver sets (`Vm::set_bound`, the run's clock), and when
+  `next` gives nothing `Vm::waiting` says what the walk waits for: a clock, or a feed. Three
+  things the plan's walk leaves to the executor are in this walk, since they move clocks: the
+  bodies submitted to one worker lane, and the victims of one eviction lane, are stepped one
+  after another, each from the later of its own instant and the end of the one before; a lane
+  leaving a span waits for the bodies the span joined (`submit` with `join`) and goes on at
+  the latest of their ends; a timed cache's tick is taken when the bound reaches it, not at
+  the next lane's step. The executor adds no lag to a fed op (`Record::fed`): its plan already
+  holds what the run did. **The log** is one number an op of such a timeline, in planned
+  order: the clock fed less the clock the op was planned at. A walk given it
+  (`Vm::order_from_log`) feeds each op as it is planned and makes the walk of the run: the
+  same ops at the same planned times, in the same order. The log's file (`order.rs`) is text,
+  `TEMPLATE.ACTOR.order` in the directory given: a first line `aeiou-order 1 TEMPLATE ACTOR`,
+  then a decimal a line; completions arrive out of planned order and the writer holds those
+  that came early, as many as the ops in the run at once; a timeline that ends with an op
+  never fed fails the run, and a run stopped at a certain failure leaves the log it had. A
+  lane of such a timeline takes its thread, under a blocking backend, when its first op is
+  planned, which is when it is due. A walk told neither
+  (`Vm::order_from_run`, `order_from_log`) steps the timeline as `plan`.
+- **The demand fingerprint** (contract 0.30, V37; `vm.rs`'s `demand_hash` and `Vm::demand`).
+  A `demand`'s hash is XXH3-64, seed `0x0f1e6e12de3a0000`, of: the actor instance (u64), the
+  number of enclosing loops (u32) and each one's index (i64), outermost first, a `parallel`'s
+  and a fork's among them, then for each value in the order of the names its name's bytes, a
+  zero byte, and the value (i64); all little-endian. A walk's demand fingerprint is the
+  wrapping sum of its statements' hashes, and a run's the sum over its instances. It holds no
+  time and no op, so no order of the run changes it. `aeiou dry-run` and `aeiou run` print
+  `demand HEX (N statements)` after the fingerprint when the abstract has a statement, the
+  run's JSON report carries `demand` and `demand_statements`, and `aeiou run --expect-demand
+  HEX` fails a run whose demand is another. Changing this definition changes every demand
+  fingerprint and is a recorded decision.
 - **A cache is one layer** (contract 0.29, V33; brief item 82 stage 2; `vm.rs`'s `Tier`, which
   keeps its name, and the `Node::Timeline` arm). What the entries of this list say of a tier,
   from contract 0.16 on, is said of a cache: a timeline's `caches` are made when it starts,

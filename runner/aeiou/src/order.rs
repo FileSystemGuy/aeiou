@@ -1,0 +1,190 @@
+//! The log of a run-ordered timeline's fed clocks (contract 0.30, `order: "run"`;
+//! `DESIGN_REVIEW.md` §3.100, the note "The planner fed by the run: designed and approved";
+//! brief item 83 (i)): for an actor instance, one number an op of such a timeline in planned
+//! order, the clock the op's completion was fed as less the clock the op was planned at, in
+//! nanoseconds. A run writes it (`--order-log DIR`, a file an instance); a walk given it
+//! (`Vm::order_from_log`) makes the walk of the run.
+//!
+//! The file is text: a first line `aeiou-order 1 TEMPLATE ACTOR`, then a decimal a line.
+//! Completions arrive out of planned order, so the writer holds those that came early: as
+//! many as the ops planned and not yet completed, never the run's.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, bail, Context, Result};
+
+const MAGIC: &str = "aeiou-order 1";
+
+/// The log's file for an actor instance, in the directory `--order-log` names.
+pub fn path(dir: &Path, template: &str, actor: i64) -> PathBuf {
+    dir.join(format!("{template}.{actor}.order"))
+}
+
+pub struct Writer {
+    out: std::io::BufWriter<std::fs::File>,
+    file: PathBuf,
+    next: u64,
+    held: BTreeMap<u64, i64>,
+}
+
+impl Writer {
+    pub fn create(dir: &Path, template: &str, actor: i64) -> Result<Writer> {
+        std::fs::create_dir_all(dir).with_context(|| format!("--order-log {}", dir.display()))?;
+        let file = path(dir, template, actor);
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).with_context(|| format!("--order-log: {}", file.display()))?);
+        writeln!(out, "{MAGIC} {template} {actor}").with_context(|| format!("--order-log: {}", file.display()))?;
+        Ok(Writer { out, file, next: 0, held: BTreeMap::new() })
+    }
+
+    /// Op `ord` (its place among the instance's fed ops, in planned order) was fed `delta` ns
+    /// past its planned time.
+    pub fn put(&mut self, ord: u64, delta: i64) -> Result<()> {
+        self.held.insert(ord, delta);
+        while let Some(d) = self.held.remove(&self.next) {
+            writeln!(self.out, "{d}").with_context(|| format!("--order-log: {}", self.file.display()))?;
+            self.next += 1;
+        }
+        Ok(())
+    }
+
+    /// The log is whole: every op planned was fed. `planned`: how many were.
+    pub fn finish(mut self, planned: u64) -> Result<()> {
+        if !self.held.is_empty() || self.next != planned {
+            bail!("--order-log: {}: {} of {planned} fed ops are in the log, and {} wait behind one never fed", self.file.display(), self.next, self.held.len());
+        }
+        self.out.flush().with_context(|| format!("--order-log: {}", self.file.display()))
+    }
+}
+
+/// A run's side of the log for one actor instance: each completion given to the plan, and
+/// the fed ones written. The file is made at the first fed completion, so an instance with
+/// no timeline of run order leaves none.
+pub struct Feed {
+    dir: Option<PathBuf>,
+    template: String,
+    actor: i64,
+    writer: Option<Writer>,
+}
+
+impl Feed {
+    pub fn new(dir: Option<&Path>, template: &str, actor: i64) -> Feed {
+        Feed { dir: dir.map(Path::to_path_buf), template: template.to_string(), actor, writer: None }
+    }
+
+    /// Record `seq` completed at `at` ns from the timeline's start.
+    pub fn completed(&mut self, plan: &mut crate::plan::Plan, seq: u64, at: i64) -> Result<()> {
+        let Some((ord, delta)) = plan.completed(seq, at)? else { return Ok(()) };
+        if self.writer.is_none() {
+            let Some(dir) = &self.dir else { bail!("a timeline whose order follows the run is run with --order-log DIR: a run that leaves no log of the order cannot be checked") };
+            self.writer = Some(Writer::create(dir, &self.template, self.actor)?);
+        }
+        self.writer.as_mut().unwrap().put(ord, delta)
+    }
+
+    /// The timeline ended with every op issued: the log is whole, or the run failed.
+    pub fn finish(&mut self, plan: &crate::plan::Plan) -> Result<()> {
+        match self.writer.take() {
+            Some(w) => w.finish(plan.fed()),
+            None if plan.fed() > 0 => bail!("--order-log: {} fed ops planned and none completed", plan.fed()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The log of an actor instance as a walk reads it. A file that is no log of this instance
+/// is refused when opened.
+pub struct Reader {
+    lines: std::io::Lines<std::io::BufReader<std::fs::File>>,
+    file: PathBuf,
+    read: u64,
+}
+
+impl Reader {
+    pub fn open(dir: &Path, template: &str, actor: i64) -> Result<Reader> {
+        let file = path(dir, template, actor);
+        let mut lines = std::io::BufReader::new(std::fs::File::open(&file).with_context(|| format!("--order: {}", file.display()))?).lines();
+        let head = lines.next().transpose().with_context(|| format!("--order: {}", file.display()))?.unwrap_or_default();
+        if head != format!("{MAGIC} {template} {actor}") {
+            bail!("--order: {}: not the order log of `{template}` instance {actor}: its first line is `{head}`", file.display());
+        }
+        Ok(Reader { lines, file, read: 0 })
+    }
+
+    /// The next op's number; an error once the log has ended.
+    pub fn next(&mut self) -> Result<i64> {
+        match self.lines.next() {
+            None => Err(anyhow!("--order: {}: the log ends after {} ops, before the walk does: not the log of this workload's run", self.file.display(), self.read)),
+            Some(Err(e)) => Err(anyhow!("--order: {}: {e}", self.file.display())),
+            Some(Ok(l)) => {
+                self.read += 1;
+                l.trim().parse::<i64>().map_err(|_| anyhow!("--order: {}: line {}: `{l}` is not a number", self.file.display(), self.read + 1))
+            }
+        }
+    }
+
+    /// The walk has ended: so has the log, or it is not this workload's run.
+    pub fn finish(&mut self) -> Result<()> {
+        match self.lines.next() {
+            None => Ok(()),
+            Some(_) => bail!("--order: {}: the log goes on past the walk's {} ops: not the log of this workload's run", self.file.display(), self.read),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("aeiou-order-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// Completions out of planned order are written in planned order, and read back so.
+    #[test]
+    fn the_log_is_in_planned_order_whatever_order_it_was_put_in() {
+        let d = dir("order");
+        let mut w = Writer::create(&d, "gpu", 3).unwrap();
+        for (ord, delta) in [(2, 20), (0, 5), (3, 30), (1, 10)] {
+            w.put(ord, delta).unwrap();
+        }
+        w.finish(4).unwrap();
+        assert_eq!(std::fs::read_to_string(path(&d, "gpu", 3)).unwrap(), "aeiou-order 1 gpu 3\n5\n10\n20\n30\n");
+        let mut r = Reader::open(&d, "gpu", 3).unwrap();
+        assert_eq!((0..3).map(|_| r.next().unwrap()).collect::<Vec<_>>(), [5, 10, 20]);
+        assert!(format!("{:#}", r.finish().unwrap_err()).contains("the log goes on past the walk's 3 ops"));
+        let mut r = Reader::open(&d, "gpu", 3).unwrap();
+        assert_eq!((0..4).map(|_| r.next().unwrap()).collect::<Vec<_>>(), [5, 10, 20, 30]);
+        r.finish().unwrap();
+        let e = format!("{:#}", r.next().unwrap_err());
+        assert!(e.contains("the log ends after 4 ops"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A log with an op never fed is not whole; another instance's file, or one that is no
+    /// log, is refused; so is a line that is no number.
+    #[test]
+    fn a_log_not_whole_or_not_this_instances_is_refused() {
+        let d = dir("refused");
+        let mut w = Writer::create(&d, "gpu", 0).unwrap();
+        w.put(1, 7).unwrap();
+        let e = format!("{:#}", w.finish(2).unwrap_err());
+        assert!(e.contains("0 of 2 fed ops are in the log, and 1 wait behind one never fed"), "{e}");
+        let mut w = Writer::create(&d, "gpu", 0).unwrap();
+        w.put(0, 7).unwrap();
+        assert!(w.finish(2).is_err());
+        assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("gpu.1.order"));
+        std::fs::write(path(&d, "gpu", 1), "something else\n").unwrap();
+        assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("not the order log of `gpu` instance 1"));
+        std::fs::write(path(&d, "gpu", 1), "aeiou-order 1 gpu 1\nx\n").unwrap();
+        let mut r = Reader::open(&d, "gpu", 1).unwrap();
+        assert!(format!("{:#}", r.next().unwrap_err()).contains("line 2: `x` is not a number"));
+        let file = d.join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(format!("{:#}", Writer::create(&file.join("under"), "gpu", 0).err().unwrap()).contains("--order-log"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

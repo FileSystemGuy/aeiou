@@ -59,6 +59,9 @@ pub struct DryRun {
     pub total: Stats,
     pub phases: BTreeMap<String, Stats>,
     pub fingerprint: u64,
+    /// The demand's fingerprint and its statements (contract 0.30, `Vm::demand`).
+    pub demand: u64,
+    pub demands: u64,
     pub compute_ns: i128,
     pub barriers: u64,
     pub takes: u64,
@@ -99,6 +102,8 @@ impl DryRun {
             self.phases.entry(k.clone()).or_default().merge(v);
         }
         self.fingerprint = self.fingerprint.wrapping_add(o.fingerprint);
+        self.demand = self.demand.wrapping_add(o.demand);
+        self.demands += o.demands;
         self.compute_ns += o.compute_ns;
         self.barriers += o.barriers;
         self.takes += o.takes;
@@ -151,6 +156,11 @@ impl DryRun {
 }
 
 impl<'m, 'a> Sink<'m, 'a> for DryRun {
+    fn demand(&mut self, sum: u64, n: u64) {
+        self.demand = self.demand.wrapping_add(sum);
+        self.demands += n;
+    }
+
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()> {
         self.total.add(op);
         if let Some(e) = &mut self.emitted {
@@ -235,6 +245,13 @@ pub fn run(model: &Model<'_>, threads: usize, filter: Option<Filter>) -> Result<
 /// `run`, with the locality metrics when `metrics` is given: each instance is then walked in
 /// the round-robin order of its sub-actors (`metrics.rs`); counts and fingerprint are the same.
 pub fn run_with(model: &Model<'_>, threads: usize, filter: Option<Filter>, metrics: Option<crate::metrics::Opts>) -> Result<Report> {
+    run_ordered(model, threads, filter, metrics, None)
+}
+
+/// `run_with`, the timelines of run order (contract 0.30) walked as the run whose log is in
+/// `order` walked them (`--order DIR`, `order.rs`); without one, as the plan. Not with the
+/// metrics, whose walk is its own.
+pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, metrics: Option<crate::metrics::Opts>, order: Option<&std::path::Path>) -> Result<Report> {
     let counts = actor_counts(model)?;
     let mut jobs: Vec<(usize, i64, i64)> = Vec::new();
     for (t, (_, count)) in counts.iter().enumerate() {
@@ -259,9 +276,10 @@ pub fn run_with(model: &Model<'_>, threads: usize, filter: Option<Filter>, metri
                     let (t, actor, count) = jobs[j];
                     let (name, _) = counts[t];
                     let sink = DryRun::new(filter.clone()).with_metrics(metrics);
-                    let walked = match metrics {
-                        Some(_) => crate::metrics::walk(model, name, actor, count, sink),
-                        None => run_actor(model, name, actor, count, sink),
+                    let walked = match (metrics, order) {
+                        (Some(_), _) => crate::metrics::walk(model, name, actor, count, sink),
+                        (None, Some(dir)) => crate::vm::run_actor_ordered(model, name, actor, count, sink, dir),
+                        (None, None) => run_actor(model, name, actor, count, sink),
                     };
                     match walked {
                         Ok(mut r) => {
@@ -361,6 +379,9 @@ pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>, gpus: 
         crate::metrics::write_text(out, &r.total, "  ")?;
     }
     writeln!(out, "fingerprint {:016x}", r.total.fingerprint)?;
+    if r.total.demands > 0 {
+        writeln!(out, "demand {:016x} ({} statements)", r.total.demand, r.total.demands)?;
+    }
     if let Some(ranks) = ranks.map(|r| r.max(1)) {
         let per_host = (gpus + ranks - 1) / ranks;
         // instances are assigned to hosts by contiguous id range: host h owns [h·per_host, (h+1)·per_host)

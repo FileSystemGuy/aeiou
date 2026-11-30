@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.29";
-pub const AST_VERSION: &str = "0.29";
+pub const AST_VERSION: &str = "0.30";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -68,6 +68,26 @@ impl Ast {
         self.actors.values().any(|a| body_has_timeline(&a.body))
     }
 
+    /// Whether a `demand` (contract 0.30) is anywhere in the document.
+    pub fn has_demand(&self) -> bool {
+        fn walk(nodes: &[Node]) -> bool {
+            nodes.iter().any(|n| match n {
+                Node::Demand { .. } => true,
+                Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. }
+                | Node::Span { body, .. } => walk(body),
+                Node::Cond { then, otherwise, .. } => walk(then) || otherwise.as_deref().is_some_and(walk),
+                _ => false,
+            })
+        }
+        self.actors.values().any(|a| walk(&a.body))
+    }
+
+    /// Whether a timeline whose order follows the run (contract 0.30, `order: "run"`) is
+    /// anywhere in the document.
+    pub fn has_run_order(&self) -> bool {
+        self.actors.values().any(|a| body_has_run_order(&a.body))
+    }
+
     /// The names of the `span`s anywhere in the document (contract 0.20).
     pub fn span_names(&self) -> std::collections::BTreeSet<String> {
         fn walk(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
@@ -94,6 +114,16 @@ impl Ast {
         }
         out
     }
+}
+
+/// Whether a timeline whose order follows the run is anywhere in `nodes`.
+pub fn body_has_run_order(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::Timeline { order, .. } => *order == TlOrder::Run,
+        Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } => body_has_run_order(body),
+        Node::Cond { then, otherwise, .. } => body_has_run_order(then) || otherwise.as_deref().is_some_and(body_has_run_order),
+        _ => false,
+    })
 }
 
 /// Whether a `timeline` is anywhere in `nodes`.
@@ -1036,6 +1066,9 @@ pub enum Node {
         /// Its store workers (contract 0.20, rule V36).
         #[serde(default)]
         workers: Vec<WorkersDecl>,
+        /// Whose order its lanes are stepped in (contract 0.30): the plan's, or the run's.
+        #[serde(default)]
+        order: TlOrder,
         body: Body,
     },
     /// `body` run on a worker lane of `workers` at this lane's planned instant: lane (submission
@@ -1061,6 +1094,10 @@ pub enum Node {
     /// An entry of the named timeline: these values at this lane's planned time (rule V30).
     /// In `group` (contract 0.17; 0 when none is given).
     Publish { timeline: String, #[serde(default)] group: Option<Expr>, values: std::collections::BTreeMap<String, Expr> },
+    /// What this lane asks at this point, by name (contract 0.30, rule V37): integers hashed
+    /// with the actor and the loop indices into the walk's demand fingerprint, which no run
+    /// changes. Issues nothing and changes nothing.
+    Demand { values: std::collections::BTreeMap<String, Expr> },
     /// `count` values computed once, each with `index` bound as a loop's (rule V32).
     Array { name: String, count: Expr, index: String, value: Expr },
     /// `n` units of a resource of the enclosing timeline, held by this lane under `hold` until a
@@ -1138,6 +1175,7 @@ impl Node {
             Node::Submit { .. } => "submit",
             Node::Span { .. } => "span",
             Node::Publish { .. } => "publish",
+            Node::Demand { .. } => "demand",
             Node::Array { .. } => "array",
             Node::Acquire { .. } => "acquire",
             Node::Release { .. } => "release",
@@ -1173,7 +1211,7 @@ impl Node {
             Node::Let { .. } | Node::Loop { .. } | Node::Parallel { .. } | Node::Channel { .. } | Node::Put { .. }
                 | Node::Take { .. } | Node::Loader { .. } | Node::Barrier { .. } | Node::Compute { .. }
                 | Node::Cond { .. } | Node::Phase { .. } | Node::Trace { .. }
-                | Node::Timeline { .. } | Node::Publish { .. } | Node::Array { .. }
+                | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Array { .. }
                 | Node::Acquire { .. } | Node::Release { .. } | Node::Holds { .. } | Node::Set { .. } | Node::Touch { .. } | Node::Store { .. }
                 | Node::Submit { .. } | Node::Span { .. }
         )
@@ -1300,4 +1338,23 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
     }
     Ok(ast)
+}
+
+/// The order a timeline's lanes are stepped in (contract 0.30; `DESIGN_REVIEW.md` §3.100, the
+/// note "The planner fed by the run: designed and approved"). `Plan`: by planned clock, an op
+/// taking no time, as every timeline until 0.30. `Run`: a lane's clock after an op is the time
+/// the op completed in the run, so the order of the events that touch the timeline's shared
+/// state follows the run; a walk nobody feeds is the planned walk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TlOrder {
+    #[default]
+    Plan,
+    Run,
+}
+
+impl TlOrder {
+    pub fn is_plan(&self) -> bool {
+        *self == TlOrder::Plan
+    }
 }

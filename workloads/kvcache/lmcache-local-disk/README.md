@@ -315,6 +315,22 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   objects (`LAYER["g2"].used`). Nothing in the plan changed: both cases' fingerprints at seeds
   1 and 2 are what they were (`f5eb1fc05c198957` and `8edc49c45a97b621` at seed 1); their
   locks and workload ids changed with the contract's version.
+- *The order follows the run, and the demand is stated* (2026-11-29, brief item 83 (i);
+  `DESIGN_REVIEW.md` §3.100, the notes "Decided: the rule weakened by one input" and "The
+  planner fed by the run"): the timeline is `order="run"`, contract 0.30. In `aeiou run` a
+  lane's clock after an op is the time the op completed, so a request whose loads are slow
+  goes on later and the lookups, stores, and evictions of the lanes beside it go ahead of it:
+  which tier holds a chunk when it is asked for, and with it the loads, the repeated stores,
+  and the unlinks, follow the storage under test, as vLLM's scheduler makes them (a request
+  runs when its KV is loaded). What every system under test is asked is the demand, stated
+  where each prompt's turn ends (`demand`: its length, its reply, tool, and idle times, and
+  the key of its last whole chunk, which names its blocks) and where each session ends (its
+  class). A run is given `--order-log DIR` and writes the clocks it fed; `aeiou dry-run
+  --order DIR` walks that run and gives its fingerprint; `aeiou run --expect-demand HEX` holds
+  a run to the demand the dry run prints. A dry run with no log is the plan as before, the
+  cases' fingerprints unmoved: the statements stand last in their bodies, since a draw's site
+  is its place in the document. Results of two systems are compared by what they carried of
+  the same demand, never by their operations' counts.
 - *An agent's own pool* (2026-11-29, brief item 83; `DESIGN_REVIEW.md` §3.100, the note "The
   generator's pool narrowed to the agent's own prompts"): a fresh prompt re-sends the start of
   one of its own agent's earlier prompts, and a sub-agent's first prompt the start of one the
