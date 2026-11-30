@@ -1399,7 +1399,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let joined = join.then_some(run.lanes[cur].exec);
                     run.lanes.push(Lane { vm: Some(kid), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
                     let l = run.lanes.len() - 1;
-                    if run.fed && join {
+                    if join {
                         run.lanes[l].span_parent = Some(cur);
                         run.lanes[cur].bodies += 1;
                     }
@@ -1418,8 +1418,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let lane = &run.lanes[cur];
                         n.lock().unwrap().push(TlNote::SpanEnd { lane: lane.exec, plan: lane.vm.as_ref().unwrap().clock });
                     }
-                    // under run order the lane goes on when the bodies its span joined have
-                    // ended, as the run does
+                    // the lane goes on when the bodies its span joined have ended, as the run
+                    // does; under planned order too (2026-11-29), or an op the lane plans next on
+                    // a path a body writes is planned before the write
                     if run.lanes[cur].bodies > 0 {
                         run.lanes[cur].span_wait = true;
                         run.cur = None;

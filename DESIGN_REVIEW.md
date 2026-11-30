@@ -14581,13 +14581,13 @@ carry 0.30, both locks are re-locked, descriptions and shapes regenerated (hashe
 store:* on `io_uring`, `libaio`, `sync`, `posix-aio`, and `mmap` the run issues the plan's
 ops, writes eighteen numbers, every one above zero, and the dry run given that log gives the
 run's fingerprint; the dry run, the run, and the replay print one demand. *A fault found on
-the way, not fixed, in timelines of planned order:* a lane that reads a file after a span
+the way, ~~not fixed~~ fixed 2026-11-29 at the user's "Lets fix the read-after-join deadlock" (the walk waits at the span's end under planned order too, `vm.rs`; `fed.rs`'s `a_planned_lane_reads_what_a_joined_body_wrote`, seen red; `runner/REFERENCE.md` §2), in timelines of planned order:* a lane that reads a file after a span
 that joined the body writing it (`submit` with `join`) is planned to read before the body
 writes, since the planned walk goes past the span without waiting; the read's path-order edge
 then waits for the write and the write for the span, and the executor stops, saying so. No
 committed abstract has it (a request's lane in the KV abstracts issues nothing). Under run
-order the walk waits at the span's end and it cannot happen. Fixing it for planned order
-would change the order ops are planned in and is a decision. *Not done:* a run of either KV
+order the walk waits at the span's end and it cannot happen. ~~Fixing it for planned order
+would change the order ops are planned in and is a decision.~~ *Not done:* a run of either KV
 case at its size on a system, and so no measured cost of the planner on the path of an op;
 the demand merged over several hosts (each prints its own, and `--expect-demand` is applied to
 each host's); `--order` with the metrics and the emitted trace; the gate on a stored chunk

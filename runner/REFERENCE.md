@@ -288,9 +288,16 @@ each is a recorded decision and the golden tests pin them.
   body runs for it) and stores it as if absent, in the same event; with `taken`, it binds in its
   scope level an array of the indices of the chunks it stored, renewed ones included, in the
   order acted on. Bindings of a probe and a store are refused under `x @ i` (V33).
-- **A submit its span waits for** (contract 0.26, V36; `exec.rs`). The plan is as without
+- **A submit its span waits for** (contract 0.26, V36; `exec.rs`). ~~The plan is as without
   `join`: the body's ops at the submission's planned instant on its worker lane, the
-  submitting lane's planned clock not moved. In a run the span's end is a join of the bodies
+  submitting lane's planned clock not moved.~~ The body's ops are planned at the
+  submission's instant on its worker lane, and the submitting lane is stepped past the
+  span's end only when the bodies the span joined have been walked, at the later of its own
+  clock and their planned ends (since 2026-11-29, under planned order as under run order;
+  until then the walk went past the span, so a read the lane planned next of a file a body
+  writes was planned before the write, and the executor stopped on its path-order edge;
+  a body of ops alone takes no planned time, so the clocks of every committed abstract are
+  as they were). In a run the span's end is a join of the bodies
   submitted in it with `join`: its lane goes on at the latest of its plan plus L, its own
   previous completion, and those bodies' last completions, and D runs to there; the lane's L
   grows by the wait. A body's reads hold their bytes in the staging the span names while in

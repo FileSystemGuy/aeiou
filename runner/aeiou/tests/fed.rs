@@ -392,6 +392,25 @@ fn sessions_doc(order: Option<&str>) -> String {
         "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
 }
 
+/// Planned order too: a lane goes past a span only when the bodies the span joined have been
+/// walked, so a read planned after a joined write is planned after it and the executor's
+/// path-order edge has something to wait for (found 2026-11-29, fixed the same day; until
+/// then the walk went past the span, the read was planned before the write, and the executor
+/// stopped).
+#[test]
+fn a_planned_lane_reads_what_a_joined_body_wrote() {
+    for order in [None, Some("run")] {
+        let mut p = Plan::new(model_of(sessions_doc(order)), "gpu", 0, 1);
+        let (ops, _) = simulate(&mut p, 1_000_000_000, |_, _| 1000).unwrap_or_else(|e| panic!("{order:?}: {e:#}"));
+        assert_eq!(ops.len(), 18, "{order:?}");
+        for k in 0..3 {
+            let path = format!("kv/{k}");
+            let at = |kind: &str| ops.iter().position(|o| *o.record.path == *path && format!("{:?}", o.record.kind).to_lowercase() == kind).unwrap_or_else(|| panic!("{kind} {path}"));
+            assert!(at("write") < at("read"), "{order:?}: {path} read before it was written");
+        }
+    }
+}
+
 /// `aeiou run` feeds a timeline of run order with each op's completion and writes the clocks
 /// it fed to `--order-log DIR`, a file an actor instance: on every backend the run's ops are
 /// the plan's here (nothing in this abstract depends on a cache), issued no sooner than the
