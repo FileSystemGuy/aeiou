@@ -15008,6 +15008,96 @@ sessions (`agentx-tiered`, seeds 1 to 8: 3.9 to 18.5 M ops), so a moved site mov
 numbers by as much.
 
 
+**The case's model: a 1M-context engine, Llama-4-Scout proposed (2026-12-01; the user's questions
+"What are the implications if instead of simulating a model with a 128KT max prompt we simulate
+one with a 1MT max prompt?", "we conflated the GPU we have in this laptop with the GPU(s) actually
+required to run the AgentX workload?", and "write up the Llama-4 design note"; its five
+proposals decided by the user the same day, "I agree with all 5 of your recommendations";
+nothing built; brief items 84 and 85).** Written against the note "Stage 1 built", whose
+found fault it follows from.
+*What was conflated.* The sessions are the AgentX corpus's, 393 Claude Code sessions (SemiAnalysis,
+`semianalysisai/cc-traces-weka-062126`), whose longest prompt, 989,824 tokens, is the generator's
+`cap`: a 1M-context Claude, which Claude Code compacts "at about 967K tokens" (its docs,
+`code.claude.com/docs/en/model-config`, read through a research agent 2026-12-01, medium
+confidence). The case names Llama 3.1 8B (128 KiB of KV a token, 32 MiB a chunk), whose context is
+131,072 tokens, and one GPU's HBM (G1 165 GiB, about 1.35M tokens of its KV). So the sessions are
+one model's and the sizes another's; the laptop's GPU came in only through the captures (Qwen2.5
+0.5B, replays clamped at 131,072). The committed cases are consistent in size (G1 holds the longest
+prompt; both ran to the end at seeds 1 to 8) but not in kind: no 8B model serves those sessions.
+*Compaction is not a way to serve them on a smaller model.* It is the agent's: near the limit it
+has the model summarize and starts again from the summary, so a 128K model's sessions are other
+sessions, more summaries and shorter contexts, none of which the corpus shows. It is lossy:
+"detailed instructions from early in the conversation may be lost" (Claude Code's docs,
+`how-claude-code-works`); "overly aggressive compaction can result in the loss of subtle but
+critical context" (Anthropic Engineering, "Effective context engineering for AI agents",
+2025-09-29); and on SWE-bench Verified, dropping old tool output did as well as summarizing at half
+the cost (Lindenbauer et al., arXiv 2508.21433). Agents compact late for that reason. A 128K case
+would need a compaction model fitted to nothing; a separate case if the WG wants it.
+*What serving a 1M request takes.* In vLLM every block of a running request's KV is in the
+engine's pool (G1) through its prefill and decode, and it refuses to start when one request of
+`max_model_len` does not fit (`_check_enough_kv_cache_memory`, `v1/core/kv_cache_utils.py`, 0.30.0
+read); the pool is the engine's GPUs' HBM less the weights, the KV split over its TP ranks by
+head. Open models documented at 1M (their `config.json` and cards, through the research agent;
+KV at bf16):
+- Llama-4-Scout-17B-16E: MoE, 109B, 48 layers, 8 KV heads of 128; 12 global layers and 36 of
+  chunked local attention (`attention_chunk_size` 8192); 196,608 B a token over every layer,
+  49,152 over the global ones; 10M documented; 1M on stock vLLM at TP 8 on 8×H100 (vLLM's blog,
+  2025-04-05). Maverick (400B) the same layers, 1M on 8×H200.
+- Qwen3-30B-A3B-2507 (98,304 B) and Qwen3-235B-A22B-2507 (192,512 B), MoE, 1M through Dual Chunk
+  Attention, whose recipes set `VLLM_USE_V1=0`: vLLM's old engine, which LMCache's
+  multi-process connector (a V1 connector) is not expected to serve (inference, not read).
+- Qwen3-Next-80B-A3B (24,576 B, 3 of 4 layers linear, a state a request) and MiniMax-M1 (40,960
+  B, 7 of 8 linear): MoE, hybrid; the state's size not verified.
+- Qwen2.5-7B-1M (dense, 57,344 B): Qwen's own vLLM branch at TP 4.
+Every one is a multi-GPU engine and all but one an MoE; none is the one GPU of the case.
+*Read in the installed sources (2026-12-01).* vLLM 0.30.0: a chunked-local layer holds at most
+`attention_chunk_size` plus the tokens in flight of a request (`ChunkedLocalAttentionSpec`,
+`v1/kv_cache_interface.py`), and the startup check sizes by it, so Scout's 1M request is about 49
+GB of HBM for its global layers and a window for the rest. LMCache 0.5.5's multi-process server
+takes vLLM's full, sliding-window, chunked-local, and Mamba groups
+(`integration/vllm/kv_cache_group_edits.py`); a chunk's key carries its `kv_rank` (one object a
+rank: TP 8, eight files a chunk, an eighth each) and its object group; with
+`separate_object_groups` (off by default) a chunk is one object a kind of window, and a hit needs
+of a windowed group only its trailing chunks (`AttnWindowDesc`, `v1/distributed/api.py`); a
+`full_sw_kv` option, off, "no window cutting". Not read: what the default writes of the local
+layers for a chunk past the window; not run: LMCache with Llama-4 at all (109B does not fit the
+laptop).
+*Decided by the user (proposed for the user's decision, agreed the same day).*
+1. The cases name a 1M-context model, Llama-4-Scout first (stock vLLM at 1M, documented TP 8 on
+   8×H100, open, MoE): the corpus's sessions used as fitted, `cap` within the model's context.
+2. A `max_model_len` a case parameter, the model's, fixed by the WG, and vLLM's startup check made
+   a check before the gate: a G1 that cannot hold one such request is refused, so no seed fails on
+   G1's size. Under the engine's HBM less its weights, sized for its local layers' window.
+3. The engine is 8 GPUs at TP 8, so item 85 moves ahead of item 84's stages 2 and 3: replicas,
+   TP and PP in the case, and a chunk written as one file a KV rank (eight at TP 8); the engine
+   a node, `copies_node` 1 on an 8-GPU node.
+4. LMCache's object groups a case parameter the WG fixes, default as LMCache's (one group, off);
+   with separate groups, a local group's objects stored and loaded for the window alone, which
+   needs the window in the abstract's lookup.
+5. `model-architecture` `moe` on these cases (decision (c)); chunk_bytes and the KV a token
+   derived from the model's layers, heads, and the groups kept.
+Still to read, before the case is built: what LMCache's default writes for a local layer past the window (the write
+path, `kv_layer_groups.py` and the serde), and whether vLLM's hybrid allocator gives LMCache the
+local group at all under the default; the fallback, if LMCache cannot serve Scout, Qwen3-Next read
+the same way. A capture of LMCache with Scout is the lab rig's, not the laptop's.
+*The reading the note left open, done the same day (the user, "then do the source reading").*
+LMCache 0.5.5 by default puts every kernel group in one object group (`_detect_object_groups`,
+`v1/kv_layer_groups.py`, unless `separate_object_groups`), whose window is full attention
+(`get_attn_desc`), and its default windowing keeps "only each chunk's last sub-chunk window",
+which cuts only a window smaller than a chunk (`get_subchunk_sw_size_tokens`). It takes a layer
+as windowed only when vLLM's spec is a `SlidingWindowSpec` by class name, or a Mamba or linear
+spec (`_is_sliding_window_spec`, `integration/vllm/kv_cache_groups.py`); vLLM's
+`ChunkedLocalAttentionSpec` derives from `AttentionSpec`, not from it (`v1/kv_cache_interface.py`).
+So LMCache treats Scout's 36 chunked-local layers as full attention, under either setting of
+object groups: a chunk is one object a KV rank holding all 48 layers, 6 MiB at TP 8 (256 tokens ×
+48 layers × one KV head of 128 × K and V × 2 bytes), eight a chunk, 48 MiB, 196,608 bytes a
+token; and a hit needs the whole prefix. vLLM's G1 holds only the window of those layers, so
+storage carries about four times the KV G1 holds of a long request, which is the application's
+own behaviour and what the model follows. vLLM hands LMCache the chunked-local group
+(`CHUNKED_LOCAL_ATTENTION` among the kinds `kv_cache_group_edits.py` serves). So decision 4 is
+moot for Scout under LMCache 0.5.5 (it stays a case parameter for a model with sliding windows),
+and the case's chunk is a file a rank of 6 MiB. Still unverified: the pair run together (no
+capture; the lab rig's).
 
 ## 4. Plan changes
 

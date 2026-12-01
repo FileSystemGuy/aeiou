@@ -2192,6 +2192,12 @@ numbers; the order is this note's.
     abstracts a node's timeline (`nodes`, `copies_node`, `servers_node`, G3 a directory a
     server), by dry run. Next: stage 2 (the answers that steer, `answered`, an unlink's `keep`,
     the answers in the order log), then stage 3 (several hosts), then item 85.
+    *Decided by the user 2026-12-01 ("I agree with all 5 of your recommendations"; the note
+    "The case's model: a 1M-context engine, Llama-4-Scout proposed"):* the cases' sessions are a 1M-context Claude's and their sizes Llama
+    3.1 8B's on one GPU; a 1M-context model named (Llama-4-Scout, TP 8 on 8×H100), its
+    `max_model_len` with vLLM's startup check before the gate, item 85 ahead of stages 2 and 3,
+    LMCache's object groups a WG-fixed case parameter, the cases `moe`. Not built; first, the
+    source reading the note leaves open.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
     "replicas is closed, queue it and record the decisions"; queued, not started;
