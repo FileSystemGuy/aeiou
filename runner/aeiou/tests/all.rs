@@ -38,3 +38,4 @@ mod exec;
 mod fed;
 mod plan;
 mod workers;
+mod indexed;

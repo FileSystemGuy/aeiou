@@ -59,9 +59,35 @@ def _has_demand(ast: dict) -> bool:
     return any(walk(a["body"]) for a in ast.get("actors", {}).values())
 
 
+def _any_node(ast: dict, test) -> bool:
+    """Whether `test` holds of a statement anywhere in the document, the bodies of a timeline's
+    caches' `on_evict` included. As the runner's `ast::any_node`."""
+    def walk(nodes):
+        for node in nodes:
+            kind, a = next(iter(node.items()))
+            if test(kind, a):
+                return True
+            if kind == "timeline" and any(walk(c["on_evict"]["body"]) for c in a.get("caches", []) if "on_evict" in c):
+                return True
+            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "span") and walk(a["body"]):
+                return True
+            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
+                return True
+        return False
+    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
+
+
 SINCE: list = [
     ("0.30", "a timeline whose `order` is `run`", _run_ordered),
     ("0.30", "a `demand`", _has_demand),
+    ("0.31", "a cache or a resource declared `count` times",
+     lambda ast: _any_node(ast, lambda k, a: k == "timeline" and any("count" in c for c in a.get("caches", []) + a.get("resources", [])))),
+    ("0.31", "a statement naming a member by `index`",
+     lambda ast: _any_node(ast, lambda k, a: k in ("holds", "touch", "store", "acquire") and "index" in a)),
+    ("0.31", "a `parallel` with `from` or `step`",
+     lambda ast: _any_node(ast, lambda k, a: k == "parallel" and ("from" in a or "step" in a))),
+    ("0.31", "a timeline `keyed` by its lanes",
+     lambda ast: _any_node(ast, lambda k, a: k == "timeline" and a.get("keyed") == "lanes")),
 ]
 
 
@@ -923,7 +949,7 @@ class Check:
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
             return kinds.pop() if len(kinds) == 1 else None
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
-                 "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim"):
+                 "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim", "member"):
             return "int"
         if k in ("fresh", "shared", "prefix", "cat"):
             return "seq"
@@ -1074,6 +1100,10 @@ class Check:
     def n_parallel(self, a, p, scope):
         if a.get("join") is False and self.timeline is None:
             self.err(p + ["join"], "a `parallel` not joined outside a timeline: only a timeline's lanes may run on without their parent waiting (V30)")
+        for k in ("from", "step"):              # the index's values, `from + step × k` (contract 0.31)
+            if k in a:
+                self.expr(a[k], p + [k], scope)
+                self.typed(a[k], p + [k], scope)
         self.expr(a["width"], p + ["width"], scope)
         self.typed(a["width"], p + ["width"], scope)
         varies = self.varies(a["width"], scope)
@@ -1140,7 +1170,7 @@ class Check:
         if not isinstance(e, dict):
             return False
         k, a = next(iter(e.items()))
-        if k in ("index", "at", "published", "entry", "prev", "now", "cached", "used", "entries", "victim"):
+        if k in ("index", "at", "published", "entry", "prev", "now", "cached", "used", "entries", "victim", "member"):
             return True
         if k == "fresh":                     # new blocks at every position, as a draw
             return bool(scope.indices) or self.varies(a, scope)
@@ -1283,6 +1313,13 @@ class Check:
             if "capacity" in t:
                 self.expr(t["capacity"], tp + ["capacity"], scope)
                 self.typed(t["capacity"], tp + ["capacity"], scope)
+            if "count" in t:
+                bad = plan_reads(t["count"], None)
+                if bad:
+                    self.err(tp + ["count"], f"cache `{t['name']}`: its `count` reads `{bad}`; a count reads only parameters and literals (V33)")
+                else:
+                    self.expr(t["count"], tp + ["count"], scope)
+                    self.typed(t["count"], tp + ["count"], scope)
             for o, e in enumerate(t.get("order", [])):
                 op = tp + ["order", o]
                 bad = order_reads(e)
@@ -1337,6 +1374,13 @@ class Check:
             self.resources.add(r["name"])
             self.expr(r["capacity"], rp + ["capacity"], scope)
             self.typed(r["capacity"], rp + ["capacity"], scope)
+            if "count" in r:
+                bad = plan_reads(r["count"], None)
+                if bad:
+                    self.err(rp + ["count"], f"resource `{r['name']}`: its `count` reads `{bad}`; a count reads only parameters and literals (V34)")
+                else:
+                    self.expr(r["count"], rp + ["count"], scope)
+                    self.typed(r["count"], rp + ["count"], scope)
         self.workers = set()
         for i, w in enumerate(a.get("workers", [])):
             wp = p + ["workers", i]
@@ -1375,6 +1419,7 @@ class Check:
             self.err(p, "acquire: outside a timeline, where nothing is planned (V34)")
         elif a["resource"] not in self.resources:
             self.err(p, f"acquire: no timeline declares resource `{a['resource']}` around it (V34)")
+        self.member_index(a, p, scope)
         self.expr(a["n"], p + ["n"], scope)
         self.typed(a["n"], p + ["n"], scope)
 
@@ -1385,6 +1430,12 @@ class Check:
         elif a["hold"] not in self.holds:
             self.err(p, f"release: no `acquire` or `store` of timeline `{self.timeline[0]}` holds `{a['hold']}` (V34)")
 
+    def member_index(self, a, p, scope):
+        """A statement's member `index` (contract 0.31): an integer. As the runner's `member_index`."""
+        if "index" in a:
+            self.expr(a["index"], p + ["index"], scope)
+            self.typed(a["index"], p + ["index"], scope)
+
     def keys_stmt(self, what, a, p, scope):
         """V33 (contract 0.23): a `holds`, `touch`, or `store` names a cache of its timeline (one
         layer since contract 0.29) and acts on a key range: `from` and `count` integers, `key`
@@ -1394,6 +1445,7 @@ class Check:
         found = self.caches.get(cache)
         if found is None:
             self.err(p, f"{what}: no timeline declares cache `{cache}` around it (V33)")
+        self.member_index(a, p, scope)
         keys, kp = a["keys"], p + ["keys"]
         for k in ("from", "count"):
             if k in keys:
@@ -1724,17 +1776,28 @@ class Check:
                 self.err(p, f"cached `{a}`: outside a cache's `order` (V33)")
         elif k in ("used", "entries"):
             # a cache's fill (contract 0.29): on a lane of the timeline that declares it, at the
-            # lane's planned instant, or in the cache's own `evict`; as the runner's
+            # lane's planned instant, or in the cache's own `evict`; as the runner's; by name and
+            # member since contract 0.31
+            index = a.get("index") if isinstance(a, dict) else None
+            a = a["cache"] if isinstance(a, dict) else a
             if self.in_evict is not None:
                 if a != self.in_evict:
                     self.err(p, f"{k}: cache `{a}` in the `evict` of cache `{self.in_evict}`, which reads its own alone (V33)")
+                elif index is not None:
+                    self.err(p, f"{k}: an `index` in the `evict` of cache `{a}`, which reads the member it ticks (V33)")
             else:
+                if index is not None:
+                    self.expr(index, p + [k, "index"], scope)
+                    self.typed(index, p + [k, "index"], scope)
                 if a not in self.caches:
                     self.err(p, f"{k}: no timeline declares cache `{a}` around it (V33)")
                 self.reads_state(k, p)
         elif k == "victim":
             if not self.in_on_evict:
                 self.err(p, "victim: outside a cache's `on_evict` body (V35)")
+        elif k == "member":
+            if not self.in_on_evict:
+                self.err(p, "member: outside a cache's `on_evict` body (V35)")
         elif k == "published":
             self.reads_state("published", p)
             if isinstance(a, dict):              # a timeline and a group (contract 0.17)

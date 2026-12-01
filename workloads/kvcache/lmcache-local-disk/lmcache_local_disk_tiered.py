@@ -90,9 +90,18 @@ def shape(name, doc, g4):
     # A case gives the values with no default (DESIGN_REVIEW.md §3.78): the model's (chunk_bytes), the
     # WG's tier sizes (g1_bytes, g2_bytes, g3_bytes; §3.99 note "Tier names"), and the load's (sessions,
     # window_s, slots). The fit's tables are the generator's defaults (agentx.py sessions on the AgentX corpus).
-    w.param("sessions", kind=int, unit="count", doc="sessions served by the engine [load]")
+    w.param("sessions", kind=int, unit="count", doc="sessions served by every node's engines together, session s by copy s mod "
+            "(nodes × copies_node), so node s mod nodes [load]")
+    # a node's timeline (brief item 84, DESIGN_REVIEW.md §3.100, the notes "A node's timeline, the tiers' scope
+    # by naming, and what an engine is" and "Item 84's contract: designed and approved"): an instance of the actor
+    # is a node, its engines (copies of the model) and its LMCache servers; until brief item 85 the node count is
+    # a parameter, the copies `nodes × copies_node`
+    w.param("nodes", 1, unit="count", doc="nodes, each an instance of the actor and a timeline of its own [run]")
+    w.param("copies_node", 1, unit="count", doc="engines (copies of the model) a node, each with its G1 and its slots [WG]")
+    w.param("servers_node", 1, unit="count", doc="LMCache servers a node, each with its G2, its G3 directory, and its books of "
+            "G4; engine e on server e mod servers_node [WG]")
     w.param("window_s", kind=int, unit="count", doc="seconds: sessions arrive uniformly over this window [load]")
-    w.param("slots", kind=int, unit="count", doc="the engine's request slots (vLLM's max_num_seqs) [config: engine]")
+    w.param("slots", kind=int, unit="count", doc="an engine's request slots (vLLM's max_num_seqs) [config: engine]")
     w.param("chunk_bytes", kind=int, unit="bytes",
             doc="the model's KV bytes per token × 256, LMCache's chunk; a file is exactly this, no header (traced)")
     w.param("per", 4, unit="count", doc="the corpus's 64-token blocks a chunk (LMCache's chunk_size 256)")
@@ -126,9 +135,18 @@ def shape(name, doc, g4):
     G2_CHUNKS = P.g2_bytes // P.chunk_bytes
     G3_CHUNKS = P.g3_bytes // P.chunk_bytes
 
-    # fs_native: `NAME.tmp` renamed to `NAME.data`, one flat directory an adapter (traced 2026-11-22)
-    kv = w.namespace("kv", pattern="kv/{key:016x}.{ext}", fields={"key": int, "ext": str}, size=P.chunk_bytes, seed=0x5eed_da85)
-    final = lambda ns, key: ns.object(key=key, ext="data")             # noqa: E731
+    # fs_native: `NAME.tmp` renamed to `NAME.data`, one flat directory an adapter (traced 2026-11-22); G3's a
+    # directory of its server's, `kv/SERVER`, made at the node's start (the operator's `base_path` a server, as
+    # kit/serve_two.sh makes them; fs_native only `stat`s it at its start, traced 2026-11-29), so a G3 is private
+    # by its names on every system under test; G4's names the same on every server (decided 2026-12-01)
+    kv = w.namespace("kv", pattern="kv/{srv}/{key:016x}.{ext}", fields={"srv": int, "key": int, "ext": str}, size=P.chunk_bytes, seed=0x5eed_da85)
+    kvdir = w.namespace("kvdir", pattern="kv/{srv}", fields={"srv": int}, size=0, seed=0x5eed_da87)
+    def chunk_file(ns, key, ext, srv):
+        """A chunk's file: in its server's directory in G3, by its key alone in G4."""
+        return ns.object(srv=srv, key=key, ext=ext) if ns is kv else ns.object(key=key, ext=ext)
+    gsrv = lambda m: gpu_id * P.servers_node + m                       # noqa: E731  server m of this node, by its global index
+    final = lambda ns, key, srv=None: chunk_file(ns, key, "data", gsrv(IX["srv"]) if srv is None else srv)   # noqa: E731
+    IX = {}                                           # the session's engine and its server on the node, expressions of its index
     LAYER = {}                                        # the timeline's caches by name, one a layer: g1, g2, g3, and g4 when it is on
     ADAPTERS = [("g3", kv, "store")]                # each L2 adapter: its cache, its namespace, its workers
     if g4:                                          # G4's directory a namespace of its own, so `--endpoint kv4=DIR` places it on the shared system
@@ -267,16 +285,18 @@ def shape(name, doc, g4):
 
     def admit(c, tag, sq, out):
         """A slot, then the prompt and its reply's blocks held in G1; the blocks G1 already held."""
-        c.acquire("slots", 1, "slot")
+        c.acquire("slots", 1, "slot", index=IX["eng"])
         gs = c.let(tag + "gs", cat(sq, fresh(ceil_div(out, BL))))
-        return c.lookup(LAYER["g1"], chunk_keys(gs, 1), tag + "gh", hold="kv")
+        return c.lookup(LAYER["g1"][IX["eng"]], chunk_keys(gs, 1), tag + "gh", hold="kv")
 
 
     def finish(c, sq):
-        c.touch(LAYER["g2"], chunk_keys(sq, P.per))                      # LMCache touches every chunk at a request's end
+        c.touch(LAYER["g2"][IX["srv"]], chunk_keys(sq, P.per))           # LMCache touches every chunk at a request's end
         c.release("kv")
         c.release("slot")
 
+
+    L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
 
     def chunk_ops(c, tag, sq, gh):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
@@ -289,7 +309,7 @@ def shape(name, doc, g4):
         on its own workers. The calls on a chunk file are `fs_native`'s, traced 2026-11-22 with two
         adapters (brief item 74); with one, the same adapter's code, read and not traced (item 70)."""
         n = c.let(tag + "nch", seq_len(sq) // P.per)
-        h2 = c.probe(LAYER["g2"], chunk_keys(sq, P.per), tag + "h2")
+        h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         # every chunk of that run is loaded, the ones the GPU holds too: the connector's lookup is the
         # whole prompt and carries no GPU hit, and the server's prefetch loads the run before the
         # connector frees what vLLM had computed (source read 2026-11-23, not traced:
@@ -300,8 +320,8 @@ def shape(name, doc, g4):
         # the hit past it is the leading run of what any holds; G3 loads those of the run G2
         # lacks, and G4 those neither G2 nor G3 has (the lowest adapter that holds a key loads it)
         past = chunk_keys(sq, P.per, h2)
-        s2 = c.holds(LAYER["g2"], past, tag + "s2")
-        held = [c.holds(LAYER[t], past, tag + "s" + t[1]) for t, _, _ in ADAPTERS]
+        s2 = c.holds(L("g2"), past, tag + "s2")
+        held = [c.holds(L(t), past, tag + "s" + t[1]) for t, _, _ in ADAPTERS]
         h3 = c.let(tag + "h3", c.union(tag + "any", s2, *held).run(h2))
         loads = [c.minus(tag + "a" + t[1], s, s2, *held[:k]) for k, ((t, _, _), s) in enumerate(zip(ADAPTERS, held))]
         counts = [c.let(tag + "n" + t[1], a.below(h2 + h3)) for (t, _, _), a in zip(ADAPTERS, loads)]
@@ -309,7 +329,7 @@ def shape(name, doc, g4):
         # read 2026-11-23): the server takes a G2 buffer for every chunk it would load, and when G2
         # has not the room nothing is loaded, the hit is G2's own, and the engine computes and
         # stores the rest again; G2's room is its planned one at the request's instant
-        fits = c.let(tag + "fits", functools.reduce(lambda x, y: x + y, counts) <= G2_CHUNKS - c.let(tag + "u2", LAYER["g2"].used))
+        fits = c.let(tag + "fits", functools.reduce(lambda x, y: x + y, counts) <= G2_CHUNKS - c.let(tag + "u2", L("g2").used))
         hit = c.let(tag + "hit", h2 + when(fits, h3, 0))
         # the request waits for its lookup and its loads, which each adapter's workers carry (contract
         # 0.26; traced 2026-11-22: an adapter's four threads issue all its calls): worker q of an
@@ -335,13 +355,13 @@ def shape(name, doc, g4):
                             with c.loop(tag + tg + "i", ceil_div(cnt - q, P.store_lanes)) as i:
                                 native_read(c, c.let(tag + tg + "f", final(ns, chunk_key(sq, arr[q + i * P.store_lanes], P.per))))
             for (t, _, _), arr, cnt in zip(ADAPTERS, loads, counts):
-                c.touch(LAYER[t], chunk_keys(sq, P.per, chunks=arr, count=cnt))
-        t2 = c.store(LAYER["g2"], chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
+                c.touch(L(t), chunk_keys(sq, P.per, chunks=arr, count=cnt))
+        t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
         for tr, ns, wk in ADAPTERS:
             with c.loop(tag + "c" + tr, t2.len) as j:                   # a store's check: each chunk statted first, on the adapter's workers
                 with c.submit(wk):
                     c.stat(final(ns, chunk_key(sq, t2[j], P.per)), expect=["ENOENT"])
-            tk = c.store(LAYER[tr], chunk_keys(sq, P.per, chunks=t2), taken=tag + "t" + tr)   # indices into t2; a chunk the adapter holds is left, never rewritten (traced)
+            tk = c.store(L(tr), chunk_keys(sq, P.per, chunks=t2), taken=tag + "t" + tr)   # indices into t2; a chunk the adapter holds is left, never rewritten (traced)
             with c.loop(tag + "w" + tr, tk.len) as j:
                 with c.submit(wk):
                     native_write(c, tag + "wf" + tr, ns, chunk_key(sq, t2[tk[j]], P.per))
@@ -356,7 +376,7 @@ def shape(name, doc, g4):
 
     def native_write(a, tag, ns, key):
         """One chunk stored by `fs_native`: written whole to `NAME.tmp`, renamed into place (traced 2026-11-22)."""
-        t = a.let(tag, ns.object(key=key, ext="tmp"))
+        t = a.let(tag, chunk_file(ns, key, "tmp", gsrv(IX["srv"])))
         a.open(t, "WRONLY|CREAT|TRUNC", mode=0o644)
         a.write(t, P.chunk_bytes)
         a.close(t)
@@ -387,30 +407,38 @@ def shape(name, doc, g4):
                 demand(sa, ln2, out2, api2, idle2, sq2)
 
 
-    with w.actor("gpu", count=1) as gpu:
+    with w.actor("node", count=P.nodes) as gpu:
         vllm = [cached("freed"), -cached("pos")]                       # vLLM's free queue: freed least recently first, a tail first
         lmc_order = [cached("touched"), -cached("pos")]                # LMCache's LRU, a batch inserted in reverse
         def lmc_rule(cap):                                             # every second, at 0.8 of the capacity, 20 % of the keys
             return lambda me: timed(1_000_000_000, me.used * 10 >= cap * 8, max_(1, me.entries * 2 // 10))
-        LAYER["g2"] = cache("g2", lmc_order, capacity=G2_CHUNKS, evict=lmc_rule(G2_CHUNKS))
-        LAYER["g3"] = cache("g3", lmc_order, capacity=G3_CHUNKS, evict=lmc_rule(G3_CHUNKS),
-                        on_evict=(P.evict_lanes, lambda b: b.unlink(final(kv, victim()))))
+        LAYER["g2"] = cache("g2", lmc_order, capacity=G2_CHUNKS, evict=lmc_rule(G2_CHUNKS), count=P.servers_node)
+        LAYER["g3"] = cache("g3", lmc_order, capacity=G3_CHUNKS, evict=lmc_rule(G3_CHUNKS), count=P.servers_node,
+                        on_evict=(P.evict_lanes, lambda b: b.unlink(final(kv, victim(), gsrv(member())))))
         workers = {"store": (P.store_lanes, P.g2_bytes)}
         if g4:                                                         # each adapter evicts by its own rule and has its own workers
-            LAYER["g4"] = cache("g4", lmc_order, capacity=G4_CHUNKS, evict=lmc_rule(G4_CHUNKS),
-                            on_evict=(P.evict_lanes, lambda b: b.unlink(final(kv4, victim()))))
+            LAYER["g4"] = cache("g4", lmc_order, capacity=G4_CHUNKS, evict=lmc_rule(G4_CHUNKS), count=P.servers_node,
+                            on_evict=(P.evict_lanes, lambda b: b.unlink(final(kv4, victim(), 0))))
             workers["store4"] = (P.store_lanes, P.g2_bytes)
-        LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait")   # the GPU's own blocks, declared last as it always was
+        LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=P.copies_node)   # each engine's own blocks, declared last as it always was
+        with gpu.loop("srv", P.servers_node) as m:                     # each server's G3 directory, at the node's start
+            gpu.mkdir(kvdir.object(srv=gsrv(m)))
         with gpu.timeline("tl", caches=list(LAYER.values()),
-                          resources={"slots": P.slots},
+                          resources={"slots": (P.slots, P.copies_node)},
                           # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
                           # what a run's unfinished stores may hold before one would have been dropped
                           workers=workers,
                           # the order of the lanes follows the run (contract 0.30, brief item 83 (i)): vLLM runs a
                           # request when its KV is loaded, so which tier holds a chunk when it is asked for follows
                           # the storage under test; the demand below never does
-                          order="run") as tl_all:
-            with gpu.parallel("sess", P.sessions) as s:
+                          order="run",
+                          # a session's draws keyed by its global id, not the node, so its demand is the same
+                          # however many nodes and engines serve the sessions (contract 0.31)
+                          keyed="lanes") as tl_all:
+            # this node's sessions: s mod nodes == the node, so copy s mod (nodes × copies_node) is on it
+            with gpu.parallel("sess", max_(0, ceil_div(P.sessions - gpu_id, P.nodes)), start=gpu_id, step=P.nodes) as s:
+                IX["eng"] = (s.index // P.nodes) % P.copies_node      # copy s mod copies: on this node, engine (s div nodes) mod copies_node
+                IX["srv"] = IX["eng"] % P.servers_node
                 s.compute(s.draw("arrive", uniform(0, P.window_s * 1000)) * 1_000_000)
                 cls = s.let("cls", draw(P.cls))
                 nm = s.let("nm", max_(1, (inv(s, 'c.n_main', cls) + S // 2) // S))

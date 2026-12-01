@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.29";
-pub const AST_VERSION: &str = "0.30";
+pub const AST_VERSION: &str = "0.31";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -113,6 +113,26 @@ impl Ast {
             walk(&a.body, &mut out);
         }
         out
+    }
+}
+
+/// Whether `f` holds of a statement anywhere in `nodes`, the bodies of a timeline's caches'
+/// `on_evict` included.
+pub fn any_node(nodes: &[Node], f: &dyn Fn(&Node) -> bool) -> bool {
+    nodes.iter().any(|n| {
+        f(n) || match n {
+            Node::Timeline { caches, body, .. } => caches.iter().any(|c| c.on_evict.as_ref().is_some_and(|o| any_node(&o.body, f))) || any_node(body, f),
+            Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => any_node(body, f),
+            Node::Cond { then, otherwise, .. } => any_node(then, f) || otherwise.as_deref().is_some_and(|o| any_node(o, f)),
+            _ => false,
+        }
+    })
+}
+
+impl Ast {
+    /// Whether a statement anywhere in the document is one `f` holds of.
+    pub fn any_node(&self, f: &dyn Fn(&Node) -> bool) -> bool {
+        self.actors.values().any(|a| any_node(&a.body, f))
     }
 }
 
@@ -428,11 +448,16 @@ pub enum ExprNode {
     /// What a cache of the enclosing timeline holds at the lane's planned instant, in the
     /// cache's unit; in a cache's timed eviction's `when` and `count`, of that cache at the tick
     /// (contract 0.29, rule V33; until then a statement `used` and, in the rule, `tier: used`).
-    Used(String),
+    /// Member `index` of a cache declared `count` times (contract 0.31): `{"used": {"cache":
+    /// NAME, "index": EXPR}}`; a name alone is member 0.
+    Used(CacheRef),
     /// How many entries a cache holds; as `used` (contract 0.29, rule V33).
-    Entries(String),
+    Entries(CacheRef),
     /// The key of the entry an `on_evict` body runs for (contract 0.19, rule V35).
     Victim(NowArg),
+    /// In an `on_evict` body, the member of the cache its victim was evicted from (contract
+    /// 0.31; 0 for a cache declared without `count`).
+    Member(NowArg),
 }
 
 /// `now` and `victim` take no argument: `{"now": {}}`.
@@ -1046,7 +1071,9 @@ pub struct Keys {
 pub enum Node {
     Let { name: String, value: ExprLike },
     Loop { index: String, #[serde(default)] from: Option<Expr>, to: Expr, #[serde(default)] step: Option<Expr>, body: Body },
-    Parallel { index: String, width: Expr, #[serde(default)] join: Option<bool>, body: Body },
+    /// Its index takes `from + step × k` for k in `0..width` (`from` and `step` contract 0.31;
+    /// 0 and 1 when absent).
+    Parallel { index: String, width: Expr, #[serde(default)] from: Option<Expr>, #[serde(default)] step: Option<Expr>, #[serde(default)] join: Option<bool>, body: Body },
     Channel { name: String, capacity: Expr, #[serde(default)] ordered: Option<bool> },
     Put { channel: String, seq: Expr },
     Take { channel: String },
@@ -1069,6 +1096,10 @@ pub enum Node {
         /// Whose order its lanes are stepped in (contract 0.30): the plan's, or the run's.
         #[serde(default)]
         order: TlOrder,
+        /// What its lanes' draws are keyed by (contract 0.31): the actor instance, as everywhere,
+        /// or, `lanes`, the seed, the site, and the loop indices alone.
+        #[serde(default)]
+        keyed: TlKeyed,
         body: Body,
     },
     /// `body` run on a worker lane of `workers` at this lane's planned instant: lane (submission
@@ -1102,18 +1133,19 @@ pub enum Node {
     Array { name: String, count: Expr, index: String, value: Expr },
     /// `n` units of a resource of the enclosing timeline, held by this lane under `hold` until a
     /// `release`; the lane waits while they are not free (contract 0.18, rule V34).
-    Acquire { resource: String, n: Expr, hold: String },
+    /// Member `index` of a resource declared `count` times (contract 0.31; 0 when absent).
+    Acquire { resource: String, #[serde(default)] index: Option<Expr>, n: Expr, hold: String },
     /// What this lane holds under `hold`, given back (contract 0.18, rule V34).
     Release { hold: String },
     /// The indices of `keys` whose keys a cache of the enclosing timeline holds, every one,
     /// ascending, bound to `bind` as an array; nothing changed (contract 0.28, rule V33; a
     /// cache one layer, with no tier, since 0.29).
-    Holds { cache: String, keys: Keys, bind: String },
+    Holds { cache: String, #[serde(default)] index: Option<Expr>, keys: Keys, bind: String },
     /// Arrays a `holds` or a `set` bound, combined: `union`, `intersect`, or `minus` (the first
     /// less all the rest), bound to `bind`, ascending (contract 0.28, rule V33).
     Set { bind: String, op: String, of: Vec<String> },
     /// Those of `keys` a cache holds, touched, as one event (contract 0.19; keys 0.23; rule V33).
-    Touch { cache: String, keys: Keys },
+    Touch { cache: String, #[serde(default)] index: Option<Expr>, keys: Keys },
     /// Those of `keys` a cache lacks, stored, as one event; those it holds left (`present:
     /// keep`) or touched (`touch`, contract 0.23). With `hold` (contract 0.23, rule V34; only
     /// with `present: touch`), what it touched and stored is this lane's until a `release`. With
@@ -1121,6 +1153,9 @@ pub enum Node {
     /// array of the indices it stored (contract 0.19; keys 0.23; rule V33).
     Store {
         cache: String,
+        /// Member `index` of a cache declared `count` times (contract 0.31; 0 when absent).
+        #[serde(default)]
+        index: Option<Expr>,
         keys: Keys,
         #[serde(default)]
         size: Option<Expr>,
@@ -1230,6 +1265,10 @@ pub static LOOKUP_DEF: ExprLike = ExprLike::Expr(Expr::Lit(Literal::Int(0)));
 #[serde(deny_unknown_fields)]
 pub struct CacheDecl {
     pub name: String,
+    /// How many members (contract 0.31): each a cache of its own, named by `index`; 1 when
+    /// absent. Parameters and literals.
+    #[serde(default)]
+    pub count: Option<Expr>,
     /// The victim order: the entry whose values are least, compared in turn, is evicted first,
     /// a tie to the entry stored first. Absent, nothing is evicted.
     #[serde(default)]
@@ -1310,6 +1349,48 @@ impl Full {
 pub struct ResourceDecl {
     pub name: String,
     pub capacity: Expr,
+    /// How many members (contract 0.31), each a queue of its own; 1 when absent.
+    #[serde(default)]
+    pub count: Option<Expr>,
+}
+
+/// A cache named in an expression (`used`, `entries`): by name, member 0, or by name and
+/// member (contract 0.31).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum CacheRef {
+    Name(String),
+    Member {
+        cache: String,
+        index: Box<Expr>,
+    },
+}
+
+impl CacheRef {
+    pub fn name(&self) -> &str {
+        match self {
+            CacheRef::Name(n) => n,
+            CacheRef::Member { cache, .. } => cache,
+        }
+    }
+    pub fn index(&self) -> Option<&Expr> {
+        match self {
+            CacheRef::Name(_) => None,
+            CacheRef::Member { index, .. } => Some(index),
+        }
+    }
+}
+
+/// What a timeline's lanes' draws are keyed by (contract 0.31; `DESIGN_REVIEW.md` §3.100, the
+/// note "Item 84's contract: designed and approved", D2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TlKeyed {
+    /// The actor instance with the site and the loop indices, as every draw outside.
+    #[default]
+    Actor,
+    /// The site and the loop indices alone: a lane's draws the same on every instance.
+    Lanes,
 }
 
 /// A timeline's store workers (contract 0.20, rule V36): `lanes` worker lanes the `submit`s

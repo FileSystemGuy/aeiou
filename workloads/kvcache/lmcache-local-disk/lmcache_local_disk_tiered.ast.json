@@ -1,12 +1,27 @@
 {
-  "ast": "0.30",
+  "ast": "0.31",
   "name": "lmcache_local_disk_tiered",
   "doc": "One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
   "params": {
     "sessions": {
       "unit": "count",
-      "doc": "sessions served by the engine [load]",
+      "doc": "sessions served by every node's engines together, session s by copy s mod (nodes × copies_node), so node s mod nodes [load]",
       "kind": "int"
+    },
+    "nodes": {
+      "default": 1,
+      "unit": "count",
+      "doc": "nodes, each an instance of the actor and a timeline of its own [run]"
+    },
+    "copies_node": {
+      "default": 1,
+      "unit": "count",
+      "doc": "engines (copies of the model) a node, each with its G1 and its slots [WG]"
+    },
+    "servers_node": {
+      "default": 1,
+      "unit": "count",
+      "doc": "LMCache servers a node, each with its G2, its G3 directory, and its books of G4; engine e on server e mod servers_node [WG]"
     },
     "window_s": {
       "unit": "count",
@@ -15,7 +30,7 @@
     },
     "slots": {
       "unit": "count",
-      "doc": "the engine's request slots (vLLM's max_num_seqs) [config: engine]",
+      "doc": "an engine's request slots (vLLM's max_num_seqs) [config: engine]",
       "kind": "int"
     },
     "chunk_bytes": {
@@ -6231,8 +6246,9 @@
   },
   "namespaces": {
     "kv": {
-      "pattern": "kv/{key:016x}.{ext}",
+      "pattern": "kv/{srv}/{key:016x}.{ext}",
       "fields": {
+        "srv": "int",
         "key": "int",
         "ext": "str"
       },
@@ -6240,12 +6256,60 @@
         "param": "chunk_bytes"
       },
       "seed": 1592646277
+    },
+    "kvdir": {
+      "pattern": "kv/{srv}",
+      "fields": {
+        "srv": "int"
+      },
+      "size": 0,
+      "seed": 1592646279
     }
   },
   "actors": {
-    "gpu": {
-      "count": 1,
+    "node": {
+      "count": {
+        "param": "nodes"
+      },
       "body": [
+        {
+          "loop": {
+            "index": "srv",
+            "to": {
+              "param": "servers_node"
+            },
+            "body": [
+              {
+                "mkdir": {
+                  "dir": {
+                    "object": {
+                      "namespace": "kvdir",
+                      "fields": {
+                        "srv": {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "actor": "id"
+                                },
+                                {
+                                  "param": "servers_node"
+                                }
+                              ]
+                            },
+                            {
+                              "index": "srv"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
         {
           "timeline": {
             "name": "tl",
@@ -6271,6 +6335,9 @@
                       "param": "chunk_bytes"
                     }
                   ]
+                },
+                "count": {
+                  "param": "servers_node"
                 },
                 "evict": {
                   "every": 1000000000,
@@ -6343,6 +6410,9 @@
                     }
                   ]
                 },
+                "count": {
+                  "param": "servers_node"
+                },
                 "evict": {
                   "every": 1000000000,
                   "when": {
@@ -6402,6 +6472,23 @@
                           "object": {
                             "namespace": "kv",
                             "fields": {
+                              "srv": {
+                                "add": [
+                                  {
+                                    "mul": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "param": "servers_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "member": {}
+                                  }
+                                ]
+                              },
                               "key": {
                                 "victim": {}
                               },
@@ -6443,6 +6530,9 @@
                     }
                   ]
                 },
+                "count": {
+                  "param": "copies_node"
+                },
                 "full": "wait"
               }
             ],
@@ -6451,6 +6541,9 @@
                 "name": "slots",
                 "capacity": {
                   "param": "slots"
+                },
+                "count": {
+                  "param": "copies_node"
                 }
               }
             ],
@@ -6466,12 +6559,38 @@
               }
             ],
             "order": "run",
+            "keyed": "lanes",
             "body": [
               {
                 "parallel": {
                   "index": "sess",
                   "width": {
-                    "param": "sessions"
+                    "max": [
+                      0,
+                      {
+                        "ceil_div": [
+                          {
+                            "sub": [
+                              {
+                                "param": "sessions"
+                              },
+                              {
+                                "actor": "id"
+                              }
+                            ]
+                          },
+                          {
+                            "param": "nodes"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "from": {
+                    "actor": "id"
+                  },
+                  "step": {
+                    "param": "nodes"
                   },
                   "body": [
                     {
@@ -15005,6 +15124,23 @@
                           {
                             "acquire": {
                               "resource": "slots",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "div": [
+                                      {
+                                        "index": "sess"
+                                      },
+                                      {
+                                        "param": "nodes"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "copies_node"
+                                  }
+                                ]
+                              },
                               "n": 1,
                               "hold": "slot"
                             }
@@ -15034,6 +15170,23 @@
                           {
                             "store": {
                               "cache": "g1",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "div": [
+                                      {
+                                        "index": "sess"
+                                      },
+                                      {
+                                        "param": "nodes"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "copies_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "count": {
@@ -15083,6 +15236,30 @@
                           {
                             "holds": {
                               "cache": "g2",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "count": {
@@ -15117,6 +15294,30 @@
                           {
                             "holds": {
                               "cache": "g2",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "from": {
@@ -15204,6 +15405,30 @@
                           {
                             "holds": {
                               "cache": "g3",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "from": {
@@ -15351,7 +15576,33 @@
                             "let": {
                               "name": "m_u2",
                               "value": {
-                                "used": "g2"
+                                "used": {
+                                  "cache": "g2",
+                                  "index": {
+                                    "mod": [
+                                      {
+                                        "mod": [
+                                          {
+                                            "div": [
+                                              {
+                                                "index": "sess"
+                                              },
+                                              {
+                                                "param": "nodes"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "param": "copies_node"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "servers_node"
+                                      }
+                                    ]
+                                  }
+                                }
                               }
                             }
                           },
@@ -15480,6 +15731,44 @@
                                                         "object": {
                                                           "namespace": "kv",
                                                           "fields": {
+                                                            "srv": {
+                                                              "add": [
+                                                                {
+                                                                  "mul": [
+                                                                    {
+                                                                      "actor": "id"
+                                                                    },
+                                                                    {
+                                                                      "param": "servers_node"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "mod": [
+                                                                        {
+                                                                          "div": [
+                                                                            {
+                                                                              "index": "sess"
+                                                                            },
+                                                                            {
+                                                                              "param": "nodes"
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "param": "copies_node"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "param": "servers_node"
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            },
                                                             "key": {
                                                               "chunk_key": {
                                                                 "seq": {
@@ -15596,6 +15885,44 @@
                                                               "object": {
                                                                 "namespace": "kv",
                                                                 "fields": {
+                                                                  "srv": {
+                                                                    "add": [
+                                                                      {
+                                                                        "mul": [
+                                                                          {
+                                                                            "actor": "id"
+                                                                          },
+                                                                          {
+                                                                            "param": "servers_node"
+                                                                          }
+                                                                        ]
+                                                                      },
+                                                                      {
+                                                                        "mod": [
+                                                                          {
+                                                                            "mod": [
+                                                                              {
+                                                                                "div": [
+                                                                                  {
+                                                                                    "index": "sess"
+                                                                                  },
+                                                                                  {
+                                                                                    "param": "nodes"
+                                                                                  }
+                                                                                ]
+                                                                              },
+                                                                              {
+                                                                                "param": "copies_node"
+                                                                              }
+                                                                            ]
+                                                                          },
+                                                                          {
+                                                                            "param": "servers_node"
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  },
                                                                   "key": {
                                                                     "chunk_key": {
                                                                       "seq": {
@@ -15676,6 +16003,30 @@
                                 {
                                   "touch": {
                                     "cache": "g3",
+                                    "index": {
+                                      "mod": [
+                                        {
+                                          "mod": [
+                                            {
+                                              "div": [
+                                                {
+                                                  "index": "sess"
+                                                },
+                                                {
+                                                  "param": "nodes"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "param": "copies_node"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "param": "servers_node"
+                                        }
+                                      ]
+                                    },
                                     "keys": {
                                       "index": "j",
                                       "count": {
@@ -15708,6 +16059,30 @@
                           {
                             "store": {
                               "cache": "g2",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "from": {
@@ -15817,6 +16192,44 @@
                                             "object": {
                                               "namespace": "kv",
                                               "fields": {
+                                                "srv": {
+                                                  "add": [
+                                                    {
+                                                      "mul": [
+                                                        {
+                                                          "actor": "id"
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "index": "sess"
+                                                                },
+                                                                {
+                                                                  "param": "nodes"
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "param": "copies_node"
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
                                                 "key": {
                                                   "chunk_key": {
                                                     "seq": {
@@ -15853,6 +16266,30 @@
                           {
                             "store": {
                               "cache": "g3",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "count": {
@@ -15898,6 +16335,44 @@
                                             "object": {
                                               "namespace": "kv",
                                               "fields": {
+                                                "srv": {
+                                                  "add": [
+                                                    {
+                                                      "mul": [
+                                                        {
+                                                          "actor": "id"
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "index": "sess"
+                                                                },
+                                                                {
+                                                                  "param": "nodes"
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "param": "copies_node"
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
                                                 "key": {
                                                   "chunk_key": {
                                                     "seq": {
@@ -15966,6 +16441,44 @@
                                             "object": {
                                               "namespace": "kv",
                                               "fields": {
+                                                "srv": {
+                                                  "add": [
+                                                    {
+                                                      "mul": [
+                                                        {
+                                                          "actor": "id"
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "index": "sess"
+                                                                },
+                                                                {
+                                                                  "param": "nodes"
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "param": "copies_node"
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "param": "servers_node"
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
                                                 "key": {
                                                   "chunk_key": {
                                                     "seq": {
@@ -16016,6 +16529,30 @@
                           {
                             "touch": {
                               "cache": "g2",
+                              "index": {
+                                "mod": [
+                                  {
+                                    "mod": [
+                                      {
+                                        "div": [
+                                          {
+                                            "index": "sess"
+                                          },
+                                          {
+                                            "param": "nodes"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "copies_node"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "servers_node"
+                                  }
+                                ]
+                              },
                               "keys": {
                                 "index": "j",
                                 "count": {
@@ -23165,6 +23702,23 @@
                                                   {
                                                     "acquire": {
                                                       "resource": "slots",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "div": [
+                                                              {
+                                                                "index": "sess"
+                                                              },
+                                                              {
+                                                                "param": "nodes"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "copies_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "n": 1,
                                                       "hold": "slot"
                                                     }
@@ -23194,6 +23748,23 @@
                                                   {
                                                     "store": {
                                                       "cache": "g1",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "div": [
+                                                              {
+                                                                "index": "sess"
+                                                              },
+                                                              {
+                                                                "param": "nodes"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "copies_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -23243,6 +23814,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -23277,6 +23872,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -23364,6 +23983,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g3",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -23511,7 +24154,33 @@
                                                     "let": {
                                                       "name": "s_u2",
                                                       "value": {
-                                                        "used": "g2"
+                                                        "used": {
+                                                          "cache": "g2",
+                                                          "index": {
+                                                            "mod": [
+                                                              {
+                                                                "mod": [
+                                                                  {
+                                                                    "div": [
+                                                                      {
+                                                                        "index": "sess"
+                                                                      },
+                                                                      {
+                                                                        "param": "nodes"
+                                                                      }
+                                                                    ]
+                                                                  },
+                                                                  {
+                                                                    "param": "copies_node"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "servers_node"
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
                                                       }
                                                     }
                                                   },
@@ -23640,6 +24309,44 @@
                                                                                 "object": {
                                                                                   "namespace": "kv",
                                                                                   "fields": {
+                                                                                    "srv": {
+                                                                                      "add": [
+                                                                                        {
+                                                                                          "mul": [
+                                                                                            {
+                                                                                              "actor": "id"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "servers_node"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "index": "sess"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "nodes"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "copies_node"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "servers_node"
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    },
                                                                                     "key": {
                                                                                       "chunk_key": {
                                                                                         "seq": {
@@ -23756,6 +24463,44 @@
                                                                                       "object": {
                                                                                         "namespace": "kv",
                                                                                         "fields": {
+                                                                                          "srv": {
+                                                                                            "add": [
+                                                                                              {
+                                                                                                "mul": [
+                                                                                                  {
+                                                                                                    "actor": "id"
+                                                                                                  },
+                                                                                                  {
+                                                                                                    "param": "servers_node"
+                                                                                                  }
+                                                                                                ]
+                                                                                              },
+                                                                                              {
+                                                                                                "mod": [
+                                                                                                  {
+                                                                                                    "mod": [
+                                                                                                      {
+                                                                                                        "div": [
+                                                                                                          {
+                                                                                                            "index": "sess"
+                                                                                                          },
+                                                                                                          {
+                                                                                                            "param": "nodes"
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      },
+                                                                                                      {
+                                                                                                        "param": "copies_node"
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  },
+                                                                                                  {
+                                                                                                    "param": "servers_node"
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          },
                                                                                           "key": {
                                                                                             "chunk_key": {
                                                                                               "seq": {
@@ -23836,6 +24581,30 @@
                                                         {
                                                           "touch": {
                                                             "cache": "g3",
+                                                            "index": {
+                                                              "mod": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "index": "sess"
+                                                                        },
+                                                                        {
+                                                                          "param": "nodes"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "param": "copies_node"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "param": "servers_node"
+                                                                }
+                                                              ]
+                                                            },
                                                             "keys": {
                                                               "index": "j",
                                                               "count": {
@@ -23868,6 +24637,30 @@
                                                   {
                                                     "store": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -23977,6 +24770,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -24013,6 +24844,30 @@
                                                   {
                                                     "store": {
                                                       "cache": "g3",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -24058,6 +24913,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -24126,6 +25019,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -24176,6 +25107,30 @@
                                                   {
                                                     "touch": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -31345,6 +32300,23 @@
                                                   {
                                                     "acquire": {
                                                       "resource": "slots",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "div": [
+                                                              {
+                                                                "index": "sess"
+                                                              },
+                                                              {
+                                                                "param": "nodes"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "copies_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "n": 1,
                                                       "hold": "slot"
                                                     }
@@ -31374,6 +32346,23 @@
                                                   {
                                                     "store": {
                                                       "cache": "g1",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "div": [
+                                                              {
+                                                                "index": "sess"
+                                                              },
+                                                              {
+                                                                "param": "nodes"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "copies_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -31423,6 +32412,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -31457,6 +32470,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -31544,6 +32581,30 @@
                                                   {
                                                     "holds": {
                                                       "cache": "g3",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -31691,7 +32752,33 @@
                                                     "let": {
                                                       "name": "s_u2",
                                                       "value": {
-                                                        "used": "g2"
+                                                        "used": {
+                                                          "cache": "g2",
+                                                          "index": {
+                                                            "mod": [
+                                                              {
+                                                                "mod": [
+                                                                  {
+                                                                    "div": [
+                                                                      {
+                                                                        "index": "sess"
+                                                                      },
+                                                                      {
+                                                                        "param": "nodes"
+                                                                      }
+                                                                    ]
+                                                                  },
+                                                                  {
+                                                                    "param": "copies_node"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "servers_node"
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
                                                       }
                                                     }
                                                   },
@@ -31820,6 +32907,44 @@
                                                                                 "object": {
                                                                                   "namespace": "kv",
                                                                                   "fields": {
+                                                                                    "srv": {
+                                                                                      "add": [
+                                                                                        {
+                                                                                          "mul": [
+                                                                                            {
+                                                                                              "actor": "id"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "servers_node"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "index": "sess"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "nodes"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "copies_node"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "servers_node"
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    },
                                                                                     "key": {
                                                                                       "chunk_key": {
                                                                                         "seq": {
@@ -31936,6 +33061,44 @@
                                                                                       "object": {
                                                                                         "namespace": "kv",
                                                                                         "fields": {
+                                                                                          "srv": {
+                                                                                            "add": [
+                                                                                              {
+                                                                                                "mul": [
+                                                                                                  {
+                                                                                                    "actor": "id"
+                                                                                                  },
+                                                                                                  {
+                                                                                                    "param": "servers_node"
+                                                                                                  }
+                                                                                                ]
+                                                                                              },
+                                                                                              {
+                                                                                                "mod": [
+                                                                                                  {
+                                                                                                    "mod": [
+                                                                                                      {
+                                                                                                        "div": [
+                                                                                                          {
+                                                                                                            "index": "sess"
+                                                                                                          },
+                                                                                                          {
+                                                                                                            "param": "nodes"
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      },
+                                                                                                      {
+                                                                                                        "param": "copies_node"
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  },
+                                                                                                  {
+                                                                                                    "param": "servers_node"
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          },
                                                                                           "key": {
                                                                                             "chunk_key": {
                                                                                               "seq": {
@@ -32016,6 +33179,30 @@
                                                         {
                                                           "touch": {
                                                             "cache": "g3",
+                                                            "index": {
+                                                              "mod": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "index": "sess"
+                                                                        },
+                                                                        {
+                                                                          "param": "nodes"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "param": "copies_node"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "param": "servers_node"
+                                                                }
+                                                              ]
+                                                            },
                                                             "keys": {
                                                               "index": "j",
                                                               "count": {
@@ -32048,6 +33235,30 @@
                                                   {
                                                     "store": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "from": {
@@ -32157,6 +33368,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -32193,6 +33442,30 @@
                                                   {
                                                     "store": {
                                                       "cache": "g3",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -32238,6 +33511,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -32306,6 +33617,44 @@
                                                                     "object": {
                                                                       "namespace": "kv",
                                                                       "fields": {
+                                                                        "srv": {
+                                                                          "add": [
+                                                                            {
+                                                                              "mul": [
+                                                                                {
+                                                                                  "actor": "id"
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "sess"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "nodes"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "copies_node"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "param": "servers_node"
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
                                                                         "key": {
                                                                           "chunk_key": {
                                                                             "seq": {
@@ -32356,6 +33705,30 @@
                                                   {
                                                     "touch": {
                                                       "cache": "g2",
+                                                      "index": {
+                                                        "mod": [
+                                                          {
+                                                            "mod": [
+                                                              {
+                                                                "div": [
+                                                                  {
+                                                                    "index": "sess"
+                                                                  },
+                                                                  {
+                                                                    "param": "nodes"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "copies_node"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "param": "servers_node"
+                                                          }
+                                                        ]
+                                                      },
                                                       "keys": {
                                                         "index": "j",
                                                         "count": {
@@ -32572,12 +33945,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "912af2e0a6e792c1d07093e096f9ec6c5d6507a908e6a9c1405a8f2aa8de8f41",
+      "sha256": "c25cf0d62e19fd310e92ba43a18f086f7476f99c9e5391231bf61bb563203977",
       "builder_version": "0.5.0",
-      "git": "8d8b5b1e9eef-dirty"
+      "git": "e342ef5cdca8-dirty"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "b6da9c2b1f7d713b63e48d3024397b5cfe69cc82971c9e3816c763cf75490210"
+    "ast_sha256": "d597a0a4c1b603db4a0e3294aa4a17416dc47212b1810422dab2fae82b4ca15b"
   }
 }

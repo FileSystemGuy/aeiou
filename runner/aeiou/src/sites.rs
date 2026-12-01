@@ -148,7 +148,13 @@ fn expr(e: &Expr, p: &mut Path) {
     };
     match node {
         ExprNode::Param(_) | ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) => {}
+        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
+        ExprNode::Used(c) | ExprNode::Entries(c) => {
+            if let Some(i) = c.index() {
+                let what = if matches!(node, ExprNode::Used(_)) { "used" } else { "entries" };
+                p.with(&[what, "index"], |p| expr(i, p));
+            }
+        }
         ExprNode::Published(arg) => {
             if let Some(g) = arg.group() {
                 p.with(&["published", "group"], |p| expr(g, p));
@@ -293,8 +299,13 @@ fn node(n: &Node, p: &mut Path) {
             }
             p.with(&[k, "body"], |p| body(b, p));
         }
-        Node::Parallel { width, body: b, .. } => {
+        Node::Parallel { width, from, step, body: b, .. } => {
             p.with(&[k, "width"], |p| expr(width, p));
+            for (f, e) in [("from", from), ("step", step)] {
+                if let Some(e) = e {
+                    p.with(&[k, f], |p| expr(e, p));
+                }
+            }
             p.with(&[k, "body"], |p| body(b, p));
         }
         Node::Channel { capacity, .. } => p.with(&[k, "capacity"], |p| expr(capacity, p)),
@@ -312,6 +323,9 @@ fn node(n: &Node, p: &mut Path) {
                 if let Some(e) = &t.capacity {
                     p.with(&[k, "caches", &i.to_string(), "capacity"], |p| expr(e, p));
                 }
+                if let Some(e) = &t.count {
+                    p.with(&[k, "caches", &i.to_string(), "count"], |p| expr(e, p));
+                }
                 for (o, e) in t.order.iter().flatten().enumerate() {
                     p.with(&[k, "caches", &i.to_string(), "order", &o.to_string()], |p| expr(e, p));
                 }
@@ -327,6 +341,9 @@ fn node(n: &Node, p: &mut Path) {
             }
             for (i, r) in resources.iter().enumerate() {
                 p.with(&[k, "resources", &i.to_string(), "capacity"], |p| expr(&r.capacity, p));
+                if let Some(e) = &r.count {
+                    p.with(&[k, "resources", &i.to_string(), "count"], |p| expr(e, p));
+                }
             }
             for (i, w) in workers.iter().enumerate() {
                 p.with(&[k, "workers", &i.to_string(), "lanes"], |p| expr(&w.lanes, p));
@@ -335,10 +352,23 @@ fn node(n: &Node, p: &mut Path) {
             p.with(&[k, "body"], |p| body(b, p))
         }
         Node::Submit { body: b, .. } | Node::Span { body: b, .. } => p.with(&[k, "body"], |p| body(b, p)),
-        Node::Acquire { n, .. } => p.with(&[k, "n"], |p| expr(n, p)),
+        Node::Acquire { n, index, .. } => {
+            if let Some(e) = index {
+                p.with(&[k, "index"], |p| expr(e, p));
+            }
+            p.with(&[k, "n"], |p| expr(n, p))
+        }
         Node::Release { .. } | Node::Set { .. } => {}
-        Node::Touch { keys, .. } | Node::Holds { keys, .. } => keys_of(keys, k, p),
-        Node::Store { keys, size, .. } => {
+        Node::Touch { keys, index, .. } | Node::Holds { keys, index, .. } => {
+            if let Some(e) = index {
+                p.with(&[k, "index"], |p| expr(e, p));
+            }
+            keys_of(keys, k, p)
+        }
+        Node::Store { keys, size, index, .. } => {
+            if let Some(e) = index {
+                p.with(&[k, "index"], |p| expr(e, p));
+            }
             keys_of(keys, k, p);
             if let Some(e) = size {
                 p.with(&[k, "size"], |p| expr(e, p));

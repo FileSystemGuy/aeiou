@@ -190,6 +190,14 @@ def victim() -> Expr:
     return Plain({"victim": {}})
 
 
+def member() -> Expr:
+    """In an `on_evict` body, the member of the cache its victim was evicted from (contract
+    0.31, rule V35; 0 for a cache declared without `count`): a server's files named by the
+    server."""
+    from .nodes import Plain
+    return Plain({"member": {}})
+
+
 def timed(every, when, count) -> dict:
     """A cache's timed eviction (contract 0.19, rule V33), for `cache(evict=...)`: at every
     planned instant k × `every` ns, if `when` holds, the `count` entries least in the cache's
@@ -260,9 +268,37 @@ class Cache:
         from .nodes import Plain
         return Plain({"entries": self.name})
 
+    def __getitem__(self, index) -> "Member":
+        """Member `index` of a cache declared `count` times (contract 0.31): a cache of its own,
+        named so by `holds`, `touch`, `store`, `probe`, and `lookup`, its fill `.used` and
+        `.entries`. The cache itself names member 0."""
+        return Member(self, index)
+
+
+class Member:
+    """Member `index` of a cache declared `count` times (contract 0.31): `cache[index]`."""
+
+    def __init__(self, cache: Cache, index):
+        from .nodes import ast_of, lift
+        self.cache = cache
+        self.name = cache.name
+        self.index = ast_of(lift(index, f"cache {cache.name} index"))
+
+    @property
+    def used(self) -> Expr:
+        """The member's fill, as `Cache.used` (contract 0.31: `used: {cache, index}`)."""
+        from .nodes import Plain
+        return Plain({"used": {"cache": self.name, "index": self.index}})
+
+    @property
+    def entries(self) -> Expr:
+        """How many entries the member holds (contract 0.31)."""
+        from .nodes import Plain
+        return Plain({"entries": {"cache": self.name, "index": self.index}})
+
 
 def cache(name: str, order=None, capacity=None, unit: str = "entries", full: str = "skip", evict=None,
-          on_evict=None) -> Cache:
+          on_evict=None, count=None) -> Cache:
     """A cache of a timeline (contracts 0.16 and 0.18, rule V33; one layer since 0.29, where
     `tier(...)` made a tier of one): at most `capacity` (in entries or bytes) of entries no
     lane holds evicted least `order` first (a list of integer expressions over `cached` and
@@ -274,7 +310,11 @@ def cache(name: str, order=None, capacity=None, unit: str = "entries", full: str
     ticks instead of at store. `on_evict` (contract 0.19, rule V35), `(lanes, fn)`: each victim
     runs the statements `fn(b)` writes on the builder `b` it is given, with `victim()` its key,
     victim i of a batch on eviction lane i mod `lanes`. Two layers of an application are two
-    caches; what a lookup over both finds is written from `holds` and the set functions."""
+    caches; what a lookup over both finds is written from `holds` and the set functions.
+    `count` (contract 0.31, parameters and literals): so many members, each a cache of its own
+    with this declaration's capacity, order, and rules, named `cache[index]` (one engine's pool
+    of a node's several, one server's tier); a timed member ticks by its own fill, its victims on
+    eviction lanes of its own."""
     from .nodes import check_ident
     check_ident(name, "cache")
     if unit not in ("entries", "bytes"):
@@ -290,6 +330,8 @@ def cache(name: str, order=None, capacity=None, unit: str = "entries", full: str
         t["order"] = [ast_of(lift(e, f"cache {name} order")) for e in order]
     if capacity is not None:
         t["capacity"] = ast_of(lift(capacity, f"cache {name} capacity"))
+    if count is not None:
+        t["count"] = ast_of(lift(count, f"cache {name} count"))
     if unit != "entries":
         t["unit"] = unit
     if full != "skip":

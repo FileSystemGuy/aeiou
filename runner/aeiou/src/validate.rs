@@ -51,7 +51,30 @@ pub struct Since {
 pub const SINCE: &[Since] = &[
     Since { version: "0.30", what: "a timeline whose `order` is `run`", used: run_ordered },
     Since { version: "0.30", what: "a `demand`", used: Ast::has_demand },
+    Since { version: "0.31", what: "a cache or a resource declared `count` times", used: has_members },
+    Since { version: "0.31", what: "a statement naming a member by `index`", used: has_index },
+    Since { version: "0.31", what: "a `parallel` with `from` or `step`", used: has_strided },
+    Since { version: "0.31", what: "a timeline `keyed` by its lanes", used: has_lane_keys },
 ];
+
+fn has_members(ast: &Ast) -> bool {
+    ast.any_node(&|n| matches!(n, Node::Timeline { caches, resources, .. } if caches.iter().any(|c| c.count.is_some()) || resources.iter().any(|r| r.count.is_some())))
+}
+
+fn has_index(ast: &Ast) -> bool {
+    ast.any_node(&|n| match n {
+        Node::Holds { index, .. } | Node::Touch { index, .. } | Node::Store { index, .. } | Node::Acquire { index, .. } => index.is_some(),
+        _ => false,
+    })
+}
+
+fn has_strided(ast: &Ast) -> bool {
+    ast.any_node(&|n| matches!(n, Node::Parallel { from, step, .. } if from.is_some() || step.is_some()))
+}
+
+fn has_lane_keys(ast: &Ast) -> bool {
+    ast.any_node(&|n| matches!(n, Node::Timeline { keyed: crate::ast::TlKeyed::Lanes, .. }))
+}
 
 fn run_ordered(ast: &Ast) -> bool {
     ast.has_run_order()
@@ -403,7 +426,7 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
             out.insert(name.as_str());
         }
         ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) => {}
+        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
         ExprNode::Published(arg) => arg.group().into_iter().for_each(|g| expr_refs(g, out)),
         ExprNode::Entry { group, index, .. } => {
             group.iter().for_each(|g| expr_refs(g, out));
@@ -665,6 +688,7 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::Used(_) => if also == Some("used") { None } else { Some("used") },
         ExprNode::Entries(_) => if also == Some("used") { None } else { Some("entries") },
         ExprNode::Victim(_) => Some("victim"),
+        ExprNode::Member(_) => Some("member"),
         ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
         | ExprNode::Max(a) | ExprNode::Eq(a) | ExprNode::Ne(a) | ExprNode::Lt(a) | ExprNode::Le(a) | ExprNode::Gt(a) | ExprNode::Ge(a) => a.iter().find_map(r),
         ExprNode::And(a) | ExprNode::Or(a) => a.iter().find_map(r),
@@ -1150,7 +1174,7 @@ impl<'a> Checker<'a> {
         };
         match &**n {
             ExprNode::Index(_) | ExprNode::At { .. } | ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } | ExprNode::Now(_)
-            | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) => true,
+            | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => true,
             ExprNode::Ref(name) => scope.is_varying(name),
             ExprNode::Draw(_) => !scope.indices.is_empty(),
             ExprNode::Len(a) => scope.taken.contains(a.as_str()),
@@ -1356,9 +1380,16 @@ impl<'a> Checker<'a> {
                 self.body(body, &p(pp, &["body"]), &inner, st);
                 st.loops -= 1;
             }
-            Node::Parallel { index, width, join, body } => {
+            Node::Parallel { index, width, from, step, join, body } => {
                 if !is_ident(index) {
                     self.err(&p(pp, &["index"]), "not an identifier");
+                }
+                // the index's values, `from + step × k` (contract 0.31)
+                for (k, e) in [("from", from), ("step", step)] {
+                    if let Some(e) = e {
+                        self.expr(e, &p(pp, &[k]), scope, st, None);
+                        self.int(e, &p(pp, &[k]), scope);
+                    }
                 }
                 if *join == Some(false) && st.timeline.is_none() {
                     self.err(&p(pp, &["join"]), "a `parallel` not joined outside a timeline: only a timeline's lanes may run on without their parent waiting (V30)");
@@ -1535,6 +1566,15 @@ impl<'a> Checker<'a> {
                         self.expr(e, &p(&tp, &["capacity"]), scope, st, None);
                         self.int(e, &p(&tp, &["capacity"]), scope);
                     }
+                    if let Some(e) = &t.count {
+                        let cp = p(&tp, &["count"]);
+                        if let Some(r) = plan_reads(e, None) {
+                            self.err(&cp, format!("cache `{}`: its `count` reads `{r}`; a count reads only parameters and literals (V33)", t.name));
+                        } else {
+                            self.expr(e, &cp, scope, st, None);
+                            self.int(e, &cp, scope);
+                        }
+                    }
                     for (o, e) in t.order.iter().flatten().enumerate() {
                         let op = p(&tp, &["order", &o.to_string()]);
                         if let Some(k) = order_reads(e) {
@@ -1606,6 +1646,15 @@ impl<'a> Checker<'a> {
                     }
                     self.expr(&r.capacity, &p(&rp, &["capacity"]), scope, st, None);
                     self.int(&r.capacity, &p(&rp, &["capacity"]), scope);
+                    if let Some(e) = &r.count {
+                        let cp = p(&rp, &["count"]);
+                        if let Some(x) = plan_reads(e, None) {
+                            self.err(&cp, format!("resource `{}`: its `count` reads `{x}`; a count reads only parameters and literals (V34)", r.name));
+                        } else {
+                            self.expr(e, &cp, scope, st, None);
+                            self.int(e, &cp, scope);
+                        }
+                    }
                 }
                 st.workers.clear();
                 for (i, w) in workers.iter().enumerate() {
@@ -1649,9 +1698,10 @@ impl<'a> Checker<'a> {
                 st.holds.clear();
                 st.workers.clear();
             }
-            Node::Holds { cache, keys, bind } => {
+            Node::Holds { cache, index, keys, bind } => {
                 // every index of a key range a cache holds (contract 0.28); as check.py's `n_holds`
                 self.keys_stmt("holds", cache, keys, pp, scope, st);
+                self.member_index(index, pp, scope, st);
                 self.set_bind("holds", bind, pp, scope);
             }
             Node::Set { bind, op, of } => {
@@ -1671,10 +1721,12 @@ impl<'a> Checker<'a> {
                 }
                 self.set_bind("set", bind, pp, scope);
             }
-            Node::Touch { cache, keys } => {
+            Node::Touch { cache, index, keys } => {
                 self.keys_stmt("touch", cache, keys, pp, scope, st);
+                self.member_index(index, pp, scope, st);
             }
-            Node::Store { cache, keys, size, present, hold, found, taken } => {
+            Node::Store { cache, index, keys, size, present, hold, found, taken } => {
+                self.member_index(index, pp, scope, st);
                 if let Some(a) = taken {
                     if !is_ident(a) {
                         self.err(&p(pp, &["taken"]), "not an identifier");
@@ -1717,7 +1769,8 @@ impl<'a> Checker<'a> {
                     scope.taken.insert(a.as_str());
                 }
             }
-            Node::Acquire { resource, n, hold } => {
+            Node::Acquire { resource, index, n, hold } => {
+                self.member_index(index, pp, scope, st);
                 if !is_ident(hold) {
                     self.err(&p(pp, &["hold"]), "not an identifier");
                 }
@@ -2202,7 +2255,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             },
             ExprNode::Index(_) | ExprNode::Actor(_) | ExprNode::Count(_) | ExprNode::Dirs(_) | ExprNode::Len(_) | ExprNode::Run { .. } | ExprNode::Below { .. } | ExprNode::Published(_) | ExprNode::Size(_)
-            | ExprNode::Offset(_) | ExprNode::UnitIndex(_) | ExprNode::Units(_) | ExprNode::Chunks(_) | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) => Some("int"),
+            | ExprNode::Offset(_) | ExprNode::UnitIndex(_) | ExprNode::Units(_) | ExprNode::Chunks(_) | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => Some("int"),
             ExprNode::Eq(_) | ExprNode::Ne(_) | ExprNode::Lt(_) | ExprNode::Le(_) | ExprNode::Gt(_) | ExprNode::Ge(_) | ExprNode::And(_)
             | ExprNode::Or(_) | ExprNode::Not(_) => Some("bool"),
             ExprNode::Cond(c) => {
@@ -2359,6 +2412,14 @@ impl<'a> Checker<'a> {
         scope.arrays.insert(bind);
         scope.taken.insert(bind);
         scope.sets.insert(bind);
+    }
+
+    /// A statement's member `index` (contract 0.31): an integer.
+    fn member_index(&mut self, index: &'a Option<Expr>, pp: &P, scope: &Scope<'a>, st: &mut ActorState<'a>) {
+        if let Some(e) = index {
+            self.expr(e, &p(pp, &["index"]), scope, st, None);
+            self.int(e, &p(pp, &["index"]), scope);
+        }
     }
 
     fn keys_stmt(&mut self, what: &str, cache: &str, keys: &'a Keys, pp: &P, scope: &Scope<'a>, st: &mut ActorState<'a>) -> Option<(CacheUnit, Full)> {
@@ -2548,13 +2609,20 @@ impl<'a> Checker<'a> {
             }
             // a cache's fill (contract 0.29): on a lane of the timeline that declares it, at the
             // lane's planned instant, or in the cache's own `evict`; as check.py's
-            ExprNode::Used(c) | ExprNode::Entries(c) => {
+            ExprNode::Used(cr) | ExprNode::Entries(cr) => {
                 let what = if matches!(node, ExprNode::Used(_)) { "used" } else { "entries" };
+                let c = cr.name();
                 match st.in_evict {
                     Some(own) if own != c => self.err(path, format!("{what}: cache `{c}` in the `evict` of cache `{own}`, which reads its own alone (V33)")),
+                    Some(_) if cr.index().is_some() => self.err(path, format!("{what}: an `index` in the `evict` of cache `{c}`, which reads the member it ticks (V33)")),
                     Some(_) => {}
                     None => {
-                        if !st.caches.contains_key(c.as_str()) {
+                        if let Some(e) = cr.index() {
+                            let ip = p(path, &[what, "index"]);
+                            self.expr(e, &ip, scope, st, None);
+                            self.int(e, &ip, scope);
+                        }
+                        if !st.caches.contains_key(c) {
                             self.err(path, format!("{what}: no timeline declares cache `{c}` around it (V33)"));
                         }
                         self.reads_state(what, path, st);
@@ -2564,6 +2632,11 @@ impl<'a> Checker<'a> {
             ExprNode::Victim(_) => {
                 if !st.in_on_evict {
                     self.err(path, "victim: outside a cache's `on_evict` body (V35)");
+                }
+            }
+            ExprNode::Member(_) => {
+                if !st.in_on_evict {
+                    self.err(path, "member: outside a cache's `on_evict` body (V35)");
                 }
             }
             ExprNode::Published(arg) => {

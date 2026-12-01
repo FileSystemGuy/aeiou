@@ -2183,9 +2183,15 @@ numbers; the order is this note's.
     one copy for life, the copy `session id mod copies`, nothing routed on load or on the
     KV's place; limits stated (only the shared prefix crosses nodes, copies' work unequal);
     each request routed alone, or a fixed share of turns moving, another case if the WG wants
-    it. ~~Next: that, then the contract's~~ Next: the contract's
+    it. ~~Next: that, then the contract's~~ ~~Next: the contract's
     design (an op that binds its outcome, caches and resources indexed by engine, the log's
-    entries), for the user's decision, then item 85.
+    entries), for the user's decision, then item 85.~~
+    *Contract designed and approved 2026-12-01 (the note "Item 84's contract: designed and
+    approved", D1 to D6); stage 1 built the same day:* contract 0.31 (caches and resources
+    `count`, `index`, `member`, a `parallel`'s `from` and `step`, `keyed: "lanes"`), both KV
+    abstracts a node's timeline (`nodes`, `copies_node`, `servers_node`, G3 a directory a
+    server), by dry run. Next: stage 2 (the answers that steer, `answered`, an unlink's `keep`,
+    the answers in the order log), then stage 3 (several hosts), then item 85.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
     "replicas is closed, queue it and record the decisions"; queued, not started;

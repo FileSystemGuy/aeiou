@@ -31,7 +31,8 @@
     "ast": {
       "enum": [
         "0.29",
-        "0.30"
+        "0.30",
+        "0.31"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.29 since 2026-11-23 (a cache one layer, brief item 82 stage 2): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -813,12 +814,17 @@
               "description": "An attribute of the entry a cache's `order` is computed for (contract 0.18, rule V33), only there: `stored`, `touched`, `freed` the cache's event counts when it was stored, last looked up, and last released (`stored` until then); `hits` the lookups that found it; `pos` its index in the sequence of the lookup that last found or stored it; `size` its size in the cache's unit."
             },
             "used": {
-              "$ref": "#/$defs/ident",
+              "$ref": "#/$defs/cacheref",
               "description": "What a cache of the enclosing timeline holds, its entries' size in the cache's unit, at this lane's planned instant (contract 0.29, rule V33; a statement `used` with a `bind` in 0.27 and 0.28). Read where it stands and changing nothing; not positional: a `let` of it is not reached by `@`, and `prev` carries it. Never in a body that only issues ops (an `on_evict`'s, a `submit`'s). In a cache's timed eviction's `when` and `count` it names that cache alone and is its fill at the tick (`tier: used` until 0.29). What a lane decides by as an application's admission does: LMCache's server loads a hit's chunks into its L1 only when all of them fit in what L1 has free."
             },
             "entries": {
-              "$ref": "#/$defs/ident",
+              "$ref": "#/$defs/cacheref",
               "description": "How many entries a cache of the enclosing timeline holds; where and how `used` is read (contract 0.29, rule V33; `tier: entries` in a rule until then)."
+            },
+            "member": {
+              "type": "object",
+              "maxProperties": 0,
+              "description": "In a cache's `on_evict` body, the member of the cache its victim was evicted from (contract 0.31; 0 for a cache declared without `count`), as `victim` is its key: a server's files named by the server (rule V35)."
             },
             "victim": {
               "type": "object",
@@ -1491,6 +1497,14 @@
             "width": {
               "$ref": "#/$defs/expr"
             },
+            "from": {
+              "$ref": "#/$defs/expr",
+              "description": "The index's first value (contract 0.31; 0 when absent): the index takes `from + step × k` for k in 0..width, and a draw in the body is keyed by that value."
+            },
+            "step": {
+              "$ref": "#/$defs/expr",
+              "description": "The index's step, positive (contract 0.31; 1 when absent)."
+            },
             "body": {
               "$ref": "#/$defs/body"
             },
@@ -2082,6 +2096,14 @@
               ],
               "description": "Whose order its lanes are stepped in (contract 0.30, DESIGN_REVIEW.md \u00a73.100, the note \"The planner fed by the run: designed and approved\"). `plan`, the default, not written: by planned clock, an op taking no time. `run`: in `aeiou run` a lane's clock after an op is the time the op completed, so the order of the events that touch the timeline's caches, resources, and published entries follows the run, and with it which ops those events lead to; the bodies of one worker lane and the victims of one eviction lane are stepped one after another, and a lane leaving a span waits for the bodies the span joined. A walk nobody feeds (`aeiou dry-run` with no log of a run) steps it as `plan`."
             },
+            "keyed": {
+              "enum": [
+                "actor",
+                "lanes"
+              ],
+              "default": "actor",
+              "description": "What its lanes' draws, and their `demand`s' hashes, are keyed by (contract 0.31): the actor instance with the site and the loop indices, as everywhere, or, `lanes`, the site and the loop indices alone, so a lane's draws are the same on every instance (a session's demand the same whatever node serves it)."
+            },
             "body": {
               "$ref": "#/$defs/body"
             }
@@ -2171,6 +2193,10 @@
             "resource": {
               "$ref": "#/$defs/ident"
             },
+            "index": {
+              "$ref": "#/$defs/expr",
+              "description": "The member of a resource declared `count` times (contract 0.31; 0 when absent), below its `count`."
+            },
             "n": {
               "$ref": "#/$defs/expr"
             },
@@ -2247,6 +2273,10 @@
             "cache": {
               "$ref": "#/$defs/ident"
             },
+            "index": {
+              "$ref": "#/$defs/expr",
+              "description": "The member of a cache declared `count` times (contract 0.31; 0 when absent), below its `count`."
+            },
             "keys": {
               "$ref": "#/$defs/keys"
             },
@@ -2295,6 +2325,10 @@
             "cache": {
               "$ref": "#/$defs/ident"
             },
+            "index": {
+              "$ref": "#/$defs/expr",
+              "description": "The member of a cache declared `count` times (contract 0.31; 0 when absent), below its `count`."
+            },
             "keys": {
               "$ref": "#/$defs/keys"
             }
@@ -2311,6 +2345,10 @@
           "properties": {
             "cache": {
               "$ref": "#/$defs/ident"
+            },
+            "index": {
+              "$ref": "#/$defs/expr",
+              "description": "The member of a cache declared `count` times (contract 0.31; 0 when absent), below its `count`."
             },
             "keys": {
               "$ref": "#/$defs/keys"
@@ -2439,6 +2477,10 @@
         "name": {
           "$ref": "#/$defs/ident"
         },
+        "count": {
+          "$ref": "#/$defs/expr",
+          "description": "How many members (contract 0.31; 1 when absent), each a cache of its own named by a statement's `index`; parameters and literals."
+        },
         "order": {
           "type": "array",
           "items": {
@@ -2504,6 +2546,30 @@
       },
       "description": "A cache of a timeline (contracts 0.16, 0.18, and 0.19, rule V33), one layer (contract 0.29; from 0.16 to 0.28 a cache held `tiers` and a statement named a cache and a tier of it): at most `capacity` (counted in entries, the default, or bytes) of entries no lane holds evicted by `order`, at store or, with `evict`, at planned ticks; held entries are never victims; an entry larger than the cache is not stored. Two layers of one application are two caches, and what a lookup over both finds is the abstract's own lines, from `holds`, `set`, `run`, and `below`."
     },
+    "cacheref": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ident"
+        },
+        {
+          "type": "object",
+          "required": [
+            "cache",
+            "index"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cache": {
+              "$ref": "#/$defs/ident"
+            },
+            "index": {
+              "$ref": "#/$defs/expr"
+            }
+          }
+        }
+      ],
+      "description": "A cache of the enclosing timeline named in an expression: by name, member 0, or by name and member `index` of one declared `count` times (contract 0.31)."
+    },
     "resource": {
       "type": "object",
       "required": [
@@ -2514,6 +2580,10 @@
       "properties": {
         "name": {
           "$ref": "#/$defs/ident"
+        },
+        "count": {
+          "$ref": "#/$defs/expr",
+          "description": "How many members (contract 0.31; 1 when absent), each a queue of its own named by a statement's `index`; parameters and literals."
         },
         "capacity": {
           "$ref": "#/$defs/expr"

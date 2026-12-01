@@ -797,7 +797,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
             elif o["op"] == "unlink":
                 unlinked.add(o["path"])
     assert paths == {"kv"}
-    assert set(ops) == {"stat", "open", "read", "write", "close", "rename", "unlink"}
+    assert set(ops) == {"mkdir", "stat", "open", "read", "write", "close", "rename", "unlink"} and ops["mkdir"] == 1   # the server's G3 directory (item 84)
     assert ops["read"] > 0 and ops["write"] > 0 and ops["unlink"] > 0
     assert ops["open"] == ops["close"] == ops["read"] + ops["write"] and ops["rename"] == ops["write"]
     assert unlinked <= written
@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.30"       # 0.30 since the timeline follows the run (2026-11-29)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.31"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -904,11 +904,12 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert r.returncode == 0, r.stderr
     ops = [json.loads(line) for line in out.read_text().splitlines()[1:]]
     kinds = {o["op"] for o in ops}
-    assert kinds == {"stat", "open", "write", "read", "close", "rename", "unlink"}, kinds
+    assert kinds == {"mkdir", "stat", "open", "write", "read", "close", "rename", "unlink"}, kinds
+    assert [o["path"] for o in ops if o["op"] == "mkdir"] == ["kv/0"]     # G3's directory of its server (item 84)
     stats = {"kv": {}, "kv4": {}}
     for o in ops:
         if o["op"] == "stat":
-            ns, name = o["path"].split("/")
+            ns, name = o["path"].split("/")[0], o["path"].rsplit("/", 1)[1]
             assert name.endswith(".data"), o
             stats[ns][name] = stats[ns].get(name, 0) + 1
     assert stats["kv"] == stats["kv4"] and stats["kv"]
@@ -916,7 +917,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     for o in ops:
         if o["op"] == "rename":
             written[o["to"]] = written.get(o["to"], 0) + 1
-    assert all(stats[path.split("/")[0]][path.split("/")[1]] >= n for path, n in written.items())
+    assert all(stats[path.split("/")[0]][path.rsplit("/", 1)[1]] >= n for path, n in written.items())
     assert sum(stats["kv"].values()) > 2 * sum(o["op"] == "rename" and o["to"].startswith("kv/") for o in ops)
     opens = [o for o in ops if o["op"] == "open"]
     stores = [o for o in opens if "WRONLY" in o["flags"]]
@@ -942,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.30"       # 0.30 since the timeline follows the run (2026-11-29)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.31"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -977,7 +978,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert "_first" not in json.dumps(ast)
     # and the load is decided by G2's fill, read before the span (an expression since contract 0.29)
     fills = [l for l in walk(ast, "let") if l["name"].endswith("_u2")]
-    assert fills and all(l["value"] == {"used": "g2"} for l in fills)
+    assert fills and all(l["value"]["used"]["cache"] == "g2" and "index" in l["value"]["used"] for l in fills)   # the session's server's G2 (item 84)
     # the loads are submitted only once every adapter's lookup has answered (the server's load
     # phase, its source read 2026-11-23): two spans in turn, `lookup` holding every stat a span
     # waits for and `load` every read, the second reached only when the first has ended
@@ -1020,7 +1021,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.30", name
+        assert ast["ast"] == "0.31", name
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1711,3 +1712,50 @@ def test_aeiou_trace_has_a_version_as_every_tool_does():
     assert _trace_tool("-V").stdout == r.stdout
     lines = _trace_tool("--help").stdout.decode().rstrip().splitlines()
     assert lines[-2].startswith("  -h, --help") and lines[-1].startswith("  -V, --version") and lines[-1].endswith("Print version")
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+def test_kv_tiered_is_a_nodes_timeline(tmp_path):
+    """Brief item 84, stage 1 (2026-12-01, DESIGN_REVIEW.md §3.100, the notes "A node's timeline,
+    the tiers' scope by naming, and what an engine is" and "Item 84's contract: designed and
+    approved"): an instance of the actor is a node, `nodes` of them; a node's timeline holds its
+    `copies_node` engines, each with its G1 and its slots, and its `servers_node` LMCache
+    servers, each with its G2, G3, and books of G4; session s is on copy s mod copies, so node s
+    mod nodes; its draws are keyed by its global id, so the demand is the same however the
+    sessions are spread; G3's files are in a directory of their server's, made at the node's
+    start, and G4's names are the same on every node."""
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        assert ast["ast"] == "0.31" and list(ast["actors"]) == ["node"]
+        assert ast["actors"]["node"]["count"] == {"param": "nodes"}
+        tl = next(walk(ast, "timeline"))
+        assert tl["keyed"] == "lanes"
+        counts = {c["name"]: c.get("count") for c in tl["caches"]}
+        assert counts["g1"] == {"param": "copies_node"} and tl["resources"][0]["count"] == {"param": "copies_node"}
+        assert all(counts[t] == {"param": "servers_node"} for t in counts if t != "g1")
+        case = case_dir(name, "agentx-tiered-g4" if name.endswith("g4") else "agentx-tiered")
+
+        def dry(nodes, copies, servers=1, trace=None):
+            args = [str(RUNNER), "dry-run", str(ast_path(name)), "--gpus", "1", "--seed", "1",
+                    "--params-file", str(case / "params.json"), "--param", "sessions=4", "--param", "slots=4",
+                    "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
+                    "--param", "g3_bytes=12288000", "--param", f"nodes={nodes}", "--param", f"copies_node={copies}",
+                    "--param", f"servers_node={servers}"]
+            if name.endswith("g4"):
+                args += ["--param", "g4_bytes=12288000"]
+            if trace:
+                args += ["--emit-trace", str(trace)]
+            r = subprocess.run(args, capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return next(l for l in r.stdout.splitlines() if l.startswith("demand "))
+
+        # the demand: the same at one node of one engine, two nodes, and two nodes of two engines
+        out = tmp_path / f"{name}.jsonl"
+        assert dry(1, 1) == dry(2, 1) == dry(2, 2, 2, out)
+        recs = [json.loads(line) for line in out.read_text().splitlines()[1:]]
+        g3 = {o["path"] for o in recs if o.get("path", "").startswith("kv/") and o["op"] != "mkdir"}
+        dirs = {p.split("/")[1] for p in g3}
+        assert dirs == {"0", "1", "2", "3"} and all(p.count("/") == 2 for p in g3)    # two servers a node, two nodes
+        assert sorted(o["path"] for o in recs if o["op"] == "mkdir") == ["kv/0", "kv/1", "kv/2", "kv/3"]
+        if name.endswith("g4"):
+            assert all(o["path"].count("/") == 1 for o in recs if o.get("path", "").startswith("kv4/"))

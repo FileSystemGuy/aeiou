@@ -2384,8 +2384,10 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     assert all(v in check.VERSIONS[1:] for v, _, _ in check.SINCE)       # nothing is "added" at the floor
     # the floor rose to 0.29 (2026-11-23, a cache one layer): a change that is no addition empties the table;
     # 0.30 (2026-11-29) is the first addition since, a timeline whose order follows the run
-    assert [(v, w) for v, w, _ in check.SINCE] == [("0.30", "a timeline whose `order` is `run`"), ("0.30", "a `demand`")]
-    assert check.VERSIONS == ["0.29", "0.30"]
+    assert [(v, w) for v, w, _ in check.SINCE] == [("0.30", "a timeline whose `order` is `run`"), ("0.30", "a `demand`"),
+        ("0.31", "a cache or a resource declared `count` times"), ("0.31", "a statement naming a member by `index`"),
+        ("0.31", "a `parallel` with `from` or `step`"), ("0.31", "a timeline `keyed` by its lanes")]
+    assert check.VERSIONS == ["0.29", "0.30", "0.31"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2646,3 +2648,49 @@ def test_two_committed_abstracts_time_a_region_with_a_span_outside_a_timeline():
         assert [n for n, _ in found] == [span], name
         assert doc["ast"] == "0.29", name
         assert '"compute"' not in found[0][1] and '"barrier"' not in found[0][1] and '"timeline"' not in json.dumps(doc), name
+
+
+# ---- contract 0.31: members, a strided parallel, lane keys (DESIGN_REVIEW.md §3.100, the note
+# "Item 84's contract: designed and approved", D1 and D2; brief item 84) ----
+
+def test_members_a_strided_parallel_and_lane_keys_serialize_validate_and_are_contract_0_31():
+    w, P, ds = _wl()
+    g1 = cache("g1", lru(), capacity=4, count=P.n,
+               on_evict=(1, lambda b: b.stat(ds.file(member() + victim() % 7))))
+    with w.actor("gpu") as a:
+        with a.timeline("tl", caches=[g1], resources={"slots": (2, P.n)}, keyed="lanes"):
+            with a.parallel("s", 3, join=False, start=gpu_id, step=P.n) as s:
+                eng = s.let("eng", s.index % P.n)
+                s.acquire("slots", 1, "h", index=eng)
+                s.store(g1[eng], keys("j", 2, s.index), present="touch", found="f")
+                h = s.holds(g1[1], keys("j", 2, s.index), "h1")
+                s.stat(ds.file(g1[eng].used + h.len))
+                s.release("h")
+    ast = w.build()
+    assert ast["ast"] == "0.31"
+    tl = ast["actors"]["gpu"]["body"][0]["timeline"]
+    assert tl["keyed"] == "lanes"
+    assert tl["caches"][0]["count"] == {"param": "n"}
+    assert {"member": {}} in tl["caches"][0]["on_evict"]["body"][0]["stat"]["file"]["file"]["id"]["add"]
+    assert tl["resources"] == [{"name": "slots", "capacity": 2, "count": {"param": "n"}}]
+    par = tl["body"][0]["parallel"]
+    assert par["step"] == {"param": "n"} and par["from"] == {"actor": "id"}
+    body = par["body"]
+    assert body[1]["acquire"]["index"] == {"ref": "eng"}
+    assert body[2]["store"]["index"] == {"ref": "eng"} and body[3]["holds"]["index"] == 1
+    assert {"used": {"cache": "g1", "index": {"ref": "eng"}}} in body[4]["stat"]["file"]["file"]["id"]["add"]
+    # without any of them, the floor
+    w2, P2, ds2 = _wl()
+    with w2.actor("gpu") as a:
+        with a.timeline("tl", caches=[cache("g1", lru(), capacity=4)]):
+            with a.parallel("s", 3, join=False) as s:
+                s.stat(ds2.file(s.index))
+    assert w2.build()["ast"] == "0.29"
+
+
+def test_the_builder_refuses_a_key_that_is_neither_the_actors_nor_the_lanes():
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with pytest.raises(BuildError, match="keyed 'host', not 'actor' or 'lanes'"):
+            with a.timeline("tl", keyed="host"):
+                pass

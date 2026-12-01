@@ -146,6 +146,12 @@ each is a recorded decision and the golden tests pin them.
   little-endian 64-bit words, where `site = xxh3_64(JSON pointer of the node)` and `i₁…iₙ`
   are the enclosing loop, `parallel`, and `loader` indices, outermost first, and the index of a key range (contract 0.23) or an `array` a draw stands in. ~~A `choose` uses
   the statement's pointer;~~ (the `choose` node left the contract in 0.23) A `pick` uses the handle's.
+  A `parallel`'s index is its value, `from + step × k` (contract 0.31; `k` until then, when
+  `from` was 0 and `step` 1, so no key moved). On a lane of a timeline `keyed: "lanes"`
+  (contract 0.31, 2026-12-01, `DESIGN_REVIEW.md` §3.100, the note "Item 84's contract: designed
+  and approved", D2) `actor` is `LANE_KEYED`, 0, on every instance, and so is the actor a
+  `demand`'s hash takes: a session's draws are those of its global id whatever node walks it,
+  and a single node's plan and demand are those of instance 0 of an actor-keyed timeline.
 - **Words of a key.** The SplitMix64 sequence started at the key. A draw takes as many words
   as it needs, in order (a mixture arm then its value; two for Box–Muller).
 - **Distributions.** `uniform`: `lo + word mod (hi − lo)`. `uniform64`: the word. `normal`

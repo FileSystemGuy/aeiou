@@ -14913,6 +14913,102 @@ demand before the run, so allowed, but every host computing every session's dema
 submitter's switch. With this, item 84's three proposals are decided; next, the contract's
 design.
 
+**Item 84's contract: designed and approved (2026-12-01; the user, "I accept D1 to D6 as
+recommended, proceed"; contract 0.31, an addition, the floor still 0.29; brief item 84).** Six
+decisions, written against the three notes above.
+*D1, caches and resources indexed.* A cache or a resource of a timeline may declare `count`, an
+expression over parameters (1 when absent); every statement and expression naming one (`holds`,
+`store`, `touch`, `acquire`, `used:`, `entries:`) takes `index`, 0 when absent, below `count`
+(a run-time error otherwise). Each member is a cache or a resource of its own: its entries, its
+fill, its `order`, its ticks (a timed cache ticks each member at the same instants, member 0
+first), its eviction lanes' victims. A node's timeline: `g1` and `slots` `count` the engines a
+node, indexed by the session's engine; `g2`, `g3`, and the books of `g4` `count` its servers,
+indexed by the session's server. Set aside: a timeline an engine (decision (a)); the builder
+writing E caches (E is a parameter).
+*D2, a session's demand where it lands.* Draws are keyed on the actor instance (schema §5), so
+with nodes as instances a session's prompts would follow the node count and the copies a node.
+A `parallel` may declare `from` and `step` (expressions; 0 and 1 when absent): its index takes
+`from + step × k` for k in `0..width`, its sub-actors keyed by that value. A timeline may declare
+`keyed: "lanes"`: in it a draw is keyed with the actor instance left out, so the session lanes'
+draws are a function of the seed, the site, and the loop indices, the session's global id among
+them. The sessions' `parallel` runs over the global ids a node serves (from its first copy, by
+the number of copies), so session s is on copy s mod copies and its demand the same whatever
+the node count, the copies a node, and the hosts. Only a timeline that declares it is affected.
+*D3, an answer that steers.* A statement `answered {keys, workers, body, bind, plan}`: `body`
+run once a key on the timeline's `workers` (as a `submit` of `join: true`, in a `span`), `bind`
+the ascending indices of `keys` whose body's first op succeeded, the kind of array `holds` binds
+(`set`, `run`, `below`); a key whose first op answered ENOENT has the rest of its body skipped;
+`plan` the array taken when no run feeds the walk (the node's own `holds`, so another node's
+chunk is absent). Tainted for `demand` (V37) as `holds` is. It serves three of the four answers
+on a shared adapter: the lookup's `stat`, the `stat` before a store, a load's `open`. A private
+adapter keeps `expect`, a disagreement an invalid run. Set aside: a per-op binding, which needs a
+worker body to hand values to its lane (V36 forbids it).
+*D4, an unlink that fails.* `on_evict` may declare `keep: ["ENOENT"]`: a victim whose unlink so
+answers stays in the cache in its place and is taken again at the next pass (LMCache 0.5.5 on a
+shared directory), behind the case parameter decided on 2026-11-29; in a walk nobody feeds every
+unlink succeeds.
+*D5, the logs.* The order log gains, for each bound op, its answer; `dry-run --order DIR` feeds
+them back, each node's log its own. For shared namespaces a run writes an answer log, name, op,
+issue and completion, result, one a host; rank 0 merges them after the run and judges each
+answer by the rules of 2026-11-29. The coordinator measures each host's clock offset at start by
+an exchange of pings and reports the bound, which widens every interval. The demand
+fingerprints of the hosts are summed by the coordinator.
+*D6, the order.* Stage 1, the plan side on one host: D1, D2, G3's names carrying the server's
+index, both KV abstracts a node's timeline of E engines, by dry run. Stage 2: D3, D4, the
+answers in the order log and their replay. Stage 3: several hosts, the merged demand and answer
+logs, the skew, the gate after the run. Then item 85 (replicas, TP and PP, a file a KV rank,
+engines larger than a node).
+*Stage 1 built (2026-12-01).* Contract 0.31 as D1 and D2 say, in both checkers with the same
+wording (four `SINCE` rows; shared refusal cases), the schema, the builder (`cache(count=)`,
+`g1[i]`, `(capacity, count)` resources, `acquire(index=)`, `parallel(start=, step=)`,
+`timeline(keyed=)`), and the runner (members keyed `(name, index)`; a timed member ticks by its
+own fill, member 0 first at one instant; eviction lanes a member). Three choices made on the way,
+for the user to see: (1) *`member`*, an expression only in an `on_evict` body, the member its
+victim was evicted from: the body is written once for every member, and a G3 victim's file is
+in its server's directory, so it needs it; within D1, an addition the design had not listed.
+(2) *`LANE_KEYED` is 0*, instance 0's id, not a value no instance has: a single node then draws
+what the single engine drew, and its demand is a function of the seed and the session alone
+either way. (3) *Sessions by node `s mod nodes`*: copy s mod copies with the copies numbered
+round the nodes (copy c on node c mod nodes, engine c div nodes), so a node's sessions are one
+progression, `from` the node, `step` the node count, and draws keyed by the global id; the
+decided formula, copies counted that way, which needs the copies a multiple of the nodes (a
+node of fewer engines comes with item 85). Both KV abstracts: an actor `node`, `nodes`
+instances (default 1), each a timeline of `copies_node` engines and `servers_node` servers
+(default 1 each), engine `(s div nodes) mod copies_node`, server engine mod `servers_node`; G3
+`kv/SERVER/KEY.data`, its directory made by one `mkdir` a server at the node's start, setup
+the operator does for LMCache (`kit/serve_two.sh`; `fs_native` only `stat`s its `base_path`,
+traced 2026-11-29), issued so that a G3 on a fresh root exists; G4 `kv4/KEY.data` on every
+node. Held by `tests/indexed.rs` (nine, red before), the shared refusals, the builder's two, and
+`test_trace.py`'s node test (red before): the demand at seed 1 the same at one node of one
+engine, two nodes, and two nodes of two engines and two servers each, G3 in four directories.
+The KV abstracts' sites moved (the actor's name, the `mkdir` before the timeline), so their plans
+and fingerprints changed: cases re-locked, shapes and descriptions regenerated.
+*Found on the way, and fixed (the user: "I don't think we can live with a 40% failure rate if the
+user chooses a different seed value, we should find and fix that bug before continuing").* Under
+`fed.rs`'s small tiers (G1 64 GiB, G2 8, G3 16, two sessions) the G4 abstract's walk stopped at
+some seeds with lanes waiting on G1 and none left to release it: before item 84 at seeds 3, 6, 8,
+and 12 of 3 to 12, after it at 0, 2, 6, and 10. The fault: a lookup that waits when its cache is
+full (`full: wait`) was judged never to fit by its new entries alone (`need > capacity`), but it
+touches and holds every entry it finds as well, and never evicts them, so all of them are in the
+cache at once: the waiter at seed 3 asked for 8,237 entries of G1's 8,192, 8,180 found and 57 new,
+and no release could make the room. Now the whole lookup is counted, and such a store is refused
+("store: 8237 entries in cache `g1` at once, 57 of them new, past its capacity 8192: it can never
+fit"); the stalls are those refusals. Test first, seen red: `tiers.rs`, `held_entries_are_not_victims`.
+Behind it, a model's question: the generator's longest prompt is the corpus's, `cap`, 989,824
+tokens (Claude Code compacts a 1M-context model at about 967K, its docs), and a G1 of 64 GiB holds
+about 524K tokens; the committed cases' G1, about 1.35M tokens, holds it, and both ran to the end
+at seeds 1 to 8. vLLM refuses to start when one request of `max_model_len` does not fit its KV
+pool (`v1/core/kv_cache_utils.py`, `_check_enough_kv_cache_memory`, 0.30.0 read 2026-12-01); the
+case's model, Llama 3.1 8B, has a 131,072-token context, so it could not serve the corpus's
+sessions: the corpus's model and the case's were conflated. Under discussion: a 1M-context model
+named for the cases (every documented 1M deployment is a TP 4 to 8 engine of an MoE model), a
+`max_model_len` and the startup check before the gate. `fed.rs`'s KV test moved to seed 1, a seed
+its small tiers serve. A case's single-seed totals swing sevenfold with its 40 heavy-tailed
+sessions (`agentx-tiered`, seeds 1 to 8: 3.9 to 18.5 M ops), so a moved site moves the shape's
+numbers by as much.
+
+
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

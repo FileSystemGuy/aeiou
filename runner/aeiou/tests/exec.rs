@@ -222,12 +222,12 @@ fn agentx_tiered_through_the_executor() {
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
     let m = Box::leak(Box::new(build_model(ast, cfg, params).unwrap()));
     let mut planned = 0;
-    let mut p = Plan::new(m, "gpu", 0, 1);
+    let mut p = Plan::new(m, "node", 0, 1);
     while let Some(x) = p.next().unwrap() {
         planned += matches!(x, aeiou::plan::Planned::Op(_)) as usize;
     }
     let t0 = std::time::Instant::now();
-    let mut p = Plan::new(m, "gpu", 0, 1);
+    let mut p = Plan::new(m, "node", 0, 1);
     let (ops, st) = simulate(&mut p, 10_000_000_000, |_, _| 1_000_000).unwrap();
     let mut lag = st.lag.clone();
     lag.sort();
@@ -260,13 +260,13 @@ fn agentx_tiered_g4_through_the_executor() {
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
     let m = Box::leak(Box::new(build_model(ast, cfg, params).unwrap()));
     let (mut planned, mut spans, mut joined) = (0, 0, 0);
-    let mut p = Plan::new(m, "gpu", 0, 1);
+    let mut p = Plan::new(m, "node", 0, 1);
     while let Some(x) = p.next().unwrap() {
         planned += matches!(x, aeiou::plan::Planned::Op(_)) as usize;
         spans += matches!(x, aeiou::plan::Planned::SpanEnd { .. }) as usize;
         joined += matches!(x, aeiou::plan::Planned::BodyEnd { parent: Some(_), .. }) as usize;
     }
-    let mut p = Plan::new(m, "gpu", 0, 1);
+    let mut p = Plan::new(m, "node", 0, 1);
     let (ops, st) = simulate(&mut p, 10_000_000_000, |_, _| 1_000_000).unwrap();
     assert!(planned > 0 && joined > 0);
     assert_eq!(ops.len(), planned);

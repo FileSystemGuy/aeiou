@@ -893,14 +893,24 @@ class Cursor:
             yield idx
 
     @contextlib.contextmanager
-    def parallel(self, index: str, width, *, join: bool = True):
+    def parallel(self, index: str, width, *, join: bool = True, start=None, step=None):
         """`width` concurrent sub-actors, index 0..width, joined on exit. Yields a sub-cursor
         whose `.index` is the sub-actor index. `join=False`, only inside a `timeline`: the
-        parent goes on at once (contract 0.15, rule V30)."""
+        parent goes on at once (contract 0.15, rule V30). `start` and `step` (contract 0.31;
+        the document's `from` and `step`): the index takes `start + step × k` for k in
+        0..width, a draw in the body keyed by that value (a node's sessions by their global
+        ids)."""
         idx = self._new_index(index)
-        self._nonneg_indices.add(index)
+        self._nonneg_indices.discard(index)
         body: list = []
         node = {"index": index, "width": ast_of(lift(width, "width"))}
+        if start is not None:
+            start = lift(start, "parallel start")
+            node["from"] = ast_of(start)
+        if start is None or self._at_least(start, 0):
+            self._nonneg_indices.add(index)
+        if step is not None:
+            node["step"] = ast_of(lift(step, "parallel step"))
         if not join:
             if not any(f.kind == "timeline" for f in self._frames):
                 raise BuildError(f"parallel {index!r}: join=False only inside a timeline (V30)")
@@ -912,7 +922,7 @@ class Cursor:
 
     @contextlib.contextmanager
     def timeline(self, name: str, caches: list | None = None, resources: dict | None = None,
-                 workers: dict | None = None, order: str = "plan"):
+                 workers: dict | None = None, order: str = "plan", keyed: str = "actor"):
         """Lanes planned together (contract 0.15, rule V30): this body's main line and every
         sub-actor of a `parallel` in it, each with a planned clock that `compute` moves; the
         lane planned soonest takes the next step. Yields the timeline, whose `published` and
@@ -926,10 +936,17 @@ class Cursor:
         `order` (contract 0.30) is whose order the lanes are stepped in: `"plan"`, the default,
         by planned clock, an op taking no time; `"run"`, a lane's clock after an op the time the
         op completed in the run, so what the caches hold when a lane asks follows the run. A
-        dry run with no log of a run steps either as the plan."""
+        dry run with no log of a run steps either as the plan. A resource's value may be
+        `(capacity, count)` (contract 0.31): so many members, each a queue of its own, named by
+        `acquire(..., index=)`. `keyed` (contract 0.31) is what its lanes' draws are keyed by:
+        `"actor"`, the default, the actor instance with the site and the loop indices;
+        `"lanes"`, the site and the loop indices alone, so a lane's draws, and its demand, are
+        the same on every instance."""
         check_ident(name, "timeline")
         if order not in ("plan", "run"):
             raise BuildError(f"timeline {name!r}: order {order!r}, not 'plan' or 'run'")
+        if keyed not in ("actor", "lanes"):
+            raise BuildError(f"timeline {name!r}: keyed {keyed!r}, not 'actor' or 'lanes'")
         if any(f.kind == "timeline" for f in self._frames):
             raise BuildError(f"timeline {name!r} inside a timeline (V30)")
         body: list = []
@@ -944,13 +961,20 @@ class Cursor:
         if caches:
             node["caches"] = [dict(c.node) for c in caches]
         if resources:
-            node["resources"] = [{"name": check_ident(r, "resource"), "capacity": ast_of(lift(n, f"resource {r} capacity"))}
-                                 for r, n in resources.items()]
+            node["resources"] = []
+            for r, n in resources.items():
+                cap, count = n if isinstance(n, tuple) else (n, None)
+                rd = {"name": check_ident(r, "resource"), "capacity": ast_of(lift(cap, f"resource {r} capacity"))}
+                if count is not None:
+                    rd["count"] = ast_of(lift(count, f"resource {r} count"))
+                node["resources"].append(rd)
         if workers:
             node["workers"] = [{"name": check_ident(n, "workers"), "lanes": ast_of(lift(ls, f"workers {n} lanes")),
                                 "staging": ast_of(lift(st, f"workers {n} staging"))} for n, (ls, st) in workers.items()]
         if order == "run":
             node["order"] = order
+        if keyed == "lanes":
+            node["keyed"] = keyed
         node["body"] = body
         self._emit({"timeline": node})
         # an eviction body (contract 0.19): its statements written where the timeline stands
@@ -1041,7 +1065,10 @@ class Cursor:
         self._emit({"publish": node})
 
     def _keys(self, what: str, cache, keys) -> dict:
-        from .dists import Cache
+        from .dists import Cache, Member
+        index = None
+        if isinstance(cache, Member):
+            cache, index = cache.cache, cache.index
         if not isinstance(cache, Cache):
             raise BuildError(f"{what}: its cache is one cache(...) made, as its timeline declares it, not {type(cache).__name__} (V33)")
         tl = self._timeline_frame()
@@ -1051,7 +1078,11 @@ class Cursor:
             raise BuildError(f"{what}: cache {cache.name!r} is not one timeline `{tl.label[0]}` declares (V33)")
         if not isinstance(keys, Keys):
             raise BuildError(f"{what}: its keys are a key range, keys(...) or chunk_keys(...), not {type(keys).__name__} (V33)")
-        return {"cache": cache.name, "keys": keys.node}
+        node = {"cache": cache.name}
+        if index is not None:
+            node["index"] = index
+        node["keys"] = keys.node
+        return node
 
     def probe(self, cache, keys, bind: str) -> Expr:
         """The longest leading run of `keys` (a key range, `keys(...)` or `chunk_keys(...)`) that
@@ -1153,14 +1184,19 @@ class Cursor:
         `present="touch"` with `found`."""
         return self.store(cache, keys, size, present="touch", hold=hold, found=bind)
 
-    def acquire(self, resource: str, n, hold: str):
+    def acquire(self, resource: str, n, hold: str, *, index=None):
         """`n` units of a resource of the enclosing timeline, this lane's under `hold` until
         `release(hold)`; the lane waits in planned time while they are not free, first come
-        first (contract 0.18, rule V34)."""
+        first (contract 0.18, rule V34). `index` (contract 0.31): the member of a resource
+        declared with a count."""
         if not any(f.kind == "timeline" for f in self._frames):
             raise BuildError(f"acquire: no timeline declares resource {resource!r} around it (V34)")
-        self._emit({"acquire": {"resource": check_ident(resource, "resource"), "n": ast_of(lift(n, "acquire n")),
-                                "hold": check_ident(hold, "hold")}})
+        node = {"resource": check_ident(resource, "resource")}
+        if index is not None:
+            node["index"] = ast_of(lift(index, "acquire index"))
+        node["n"] = ast_of(lift(n, "acquire n"))
+        node["hold"] = check_ident(hold, "hold")
+        self._emit({"acquire": node})
 
     def release(self, hold: str):
         """What this lane holds under `hold`, given back (contract 0.18, rule V34)."""

@@ -195,7 +195,13 @@ fn held_entries_are_not_victims() {
         "store: cache `t` is full: 1 more past its capacity 2 (full: fail)");
     // a lookup larger than the tier can never fit, whether it would wait or fail
     fails(json!([tl(tier(json!([cached("touched")]), 2, "wait"), json!([lk(shared(1, 3), "a")]))]),
-        "store: 3 of new entries in cache `t`, past its capacity 2, can never fit");
+        "store: 3 entries in cache `t` at once, 3 of them new, past its capacity 2: it can never fit");
+    // nor can one whose entries the cache holds already, with the new ones, pass it: the lookup
+    // touches and holds all of them at once, so no eviction makes the room (it waited forever,
+    // 2026-12-01, the KV abstract at a G1 smaller than its longest prompt)
+    fails(json!([tl(tier(json!([{"cached": "freed"}]), 3, "wait"), json!([
+        lk(shared(1, 2), "a"), lk(shared(1, 4), "b")]))]),
+        "store: 4 entries in cache `t` at once, 2 of them new, past its capacity 3: it can never fit");
     // a tier with no order evicts nothing: full past its capacity
     fails(json!([tl(json!([{"name": "t", "capacity": 2, "full": "fail"}]), json!([lk(shared(1, 2), "a"), lk(shared(2, 1), "b")]))]),
         "is full: 1 more past its capacity 2 (full: fail)");

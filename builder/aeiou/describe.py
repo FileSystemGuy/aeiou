@@ -38,7 +38,7 @@ DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "z
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
          "le", "gt", "ge", "and", "or", "not", "cond", "published", "entry", "prev", "fresh", "shared", "prefix", "cat",
-         "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim")
+         "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim", "member")
 HANDLES = ("ref", "file", "dir", "object", "inventory", "consume", "pick", "unit", "column")
 
 # The measured attributes in a few words each (the dictionary has their meanings in full).
@@ -322,9 +322,13 @@ class Describer:
         if k == "cached":
             return f"cached.{a}"
         if k in ("used", "entries"):
+            if isinstance(a, dict):                 # a member of a cache declared `count` times (contract 0.31)
+                return f"{a['cache']}[{self.sym(a['index'])}].{k}"
             return f"{a}.{k}"
         if k == "victim":
             return "victim"
+        if k == "member":
+            return "member"
         if k == "chunk_key":
             return f"chunk_key({self.sym(a['seq'])}, {self.sym(a['chunk'])}, {self.sym(a['per'])})"
         if k == "entry":
@@ -658,7 +662,12 @@ class Describer:
         full = {"skip": "", "wait": "; a store that finds no room waits for a release", "fail": "; a store that finds no room fails"}[t.get("full", "skip")]
         if "evict" in t and t.get("full", "skip") == "skip":
             full = "; a store past it is dropped"
-        return f"cache `{t['name']}`, {keep}{full}"
+        each = f", {self.value(t['count'], 'count')} of them, each its own" if "count" in t else ""
+        return f"cache `{t['name']}`{each}, {keep}{full}"
+
+    def member(self, a: dict) -> str:
+        """The member a statement names, in words (contract 0.31)."""
+        return f" member `{self.sym(a['index'])}`" if "index" in a else ""
 
     def statement(self, node: dict, depth: int) -> list[str]:
         k, a = _only(node)
@@ -670,10 +679,14 @@ class Describer:
         if k == "parallel":
             w = self.value(a["width"], "count")
             end = "joined at the end" if a.get("join", True) else "not joined: the lane goes on at once"
-            return [pad + f"{w} in parallel, `{a['index']}` = 0 onward, {end}:"] + self.body(a["body"], depth + 1)
+            first = f"`{self.sym(a['from'])}`" if "from" in a else "0"
+            step = f" by `{self.sym(a['step'])}`" if "step" in a else ""
+            return [pad + f"{w} in parallel, `{a['index']}` = {first} onward{step}, {end}:"] + self.body(a["body"], depth + 1)
         if k == "timeline":
             caches = (" Its caches: " + "; ".join(self.cache(t) for t in a["caches"]) + ".") if a.get("caches") else ""
-            res = "".join(f" Its resource `{r['name']}` of {self.value(r['capacity'], 'count')} units." for r in a.get("resources", []))
+            res = "".join(f" Its resource `{r['name']}` of {self.value(r['capacity'], 'count')} units"
+                          + (f", {self.value(r['count'], 'count')} of them, each its own" if "count" in r else "") + "."
+                          for r in a.get("resources", []))
             res += "".join(f" Its workers `{w['name']}`: {self.value(w['lanes'], 'count')} worker lanes, staging "
                            f"{self.value(w['staging'], 'bytes')}." for w in a.get("workers", []))
             order = ("planned together and taken in planned order." if a.get("order", "plan") == "plan" else
@@ -681,7 +694,9 @@ class Describer:
                      "completed, the bodies of one worker lane and the victims of one eviction lane go one after another, "
                      "and a lane leaving a span waits for the bodies the span joined, so what its caches hold when a lane "
                      "asks follows the storage under test. A dry run with no log of a run takes them in planned order.")
-            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, " + order + caches + res]
+            keyed = (" Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws "
+                     "the same on every instance." if a.get("keyed") == "lanes" else "")
+            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, " + order + caches + res + keyed]
             for t in a.get("caches", []):
                 if "on_evict" in t:
                     out.append("  " * (depth + 1) + f"- Each victim of cache `{t['name']}`, on "
@@ -695,7 +710,7 @@ class Describer:
         if k == "holds":
             ks = a["keys"]
             return [pad + f"`{a['bind']}` is the indices, of the {self.value(ks['count'], 'count')} keys `{self.sym(ks['key'])}`, `{ks['index']}` from "
-                    f"`{self.sym(ks.get('from', 0))}`, whose keys cache `{a['cache']}` holds now, every one, ascending; nothing changed."]
+                    f"`{self.sym(ks.get('from', 0))}`, whose keys cache `{a['cache']}`{self.member(a)} holds now, every one, ascending; nothing changed."]
         if k == "set":
             of = [f"`{x}`" for x in a["of"]]
             what = {"union": f"any of {', '.join(of)} holds", "intersect": f"all of {', '.join(of)} hold",
@@ -705,7 +720,7 @@ class Describer:
             ks = a["keys"]
             rng = (f"the {self.value(ks['count'], 'count')} keys `{self.sym(ks['key'])}`, `{ks['index']}` from "
                    f"`{self.sym(ks.get('from', 0))}`,")
-            where = f"in cache `{a['cache']}`"
+            where = f"in cache `{a['cache']}`{self.member(a)}"
             if k == "touch":
                 return [pad + f"Touches those of {rng} that are held {where}, as one event."]
             tail = {"keep": "those it lacks, as one event",
@@ -716,7 +731,7 @@ class Describer:
                 tail += f" The lane holds them under `{a['hold']}` until it releases it, so none is evicted meanwhile."
             return [pad + f"Stores, of {rng} {where}, {tail}"]
         if k == "acquire":
-            return [pad + f"Takes {self.value(a['n'], 'count')} units of `{a['resource']}` as `{a['hold']}`, "
+            return [pad + f"Takes {self.value(a['n'], 'count')} units of `{a['resource']}`{self.member(a)} as `{a['hold']}`, "
                     "waiting in planned time while they are not free, first come first."]
         if k == "release":
             return [pad + f"Releases `{a['hold']}`."]

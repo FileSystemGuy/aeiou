@@ -269,11 +269,15 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
         overrides.retain(|(n, _)| n != k);
         overrides.push((k.into(), v.to_string()));
     }
-    let cfg = Box::leak(Box::new(Config { seed: 0, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    // seed 1: these small tiers' G1, about 524K tokens, cannot hold the longest prompt the
+    // generator may draw (989,824 tokens), and at some seeds a session's lookup is refused as one
+    // that can never fit (2026-12-01, DESIGN_REVIEW.md §3.100, "Stage 1 built"); seed 0 is one of
+    // them since item 84 moved the abstract's sites, and this test is of run order, not of that
+    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
     if order_run {
         set(&mut doc);
-        doc["ast"] = json!("0.30");
+        doc["ast"] = json!("0.31");
     }
     let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
@@ -304,7 +308,7 @@ fn by_kind(m: &std::collections::BTreeMap<(String, String, i64, i64), usize>) ->
 #[test]
 fn the_kv_abstract_under_run_order() {
     let mut planned = Vec::new();
-    let mut p = Plan::new(kv_model(false), "gpu", 0, 1);
+    let mut p = Plan::new(kv_model(false), "node", 0, 1);
     while let Some(x) = p.next().unwrap() {
         if let Planned::Op(r) = x {
             planned.push(r);
@@ -313,7 +317,7 @@ fn the_kv_abstract_under_run_order() {
     let planned = multiset(planned.iter());
     let opts = TimelineOpts { keep_going: true, ..Default::default() };
 
-    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let mut p = Plan::new(kv_model(true), "node", 0, 1);
     let (ops, _, log) = simulate_fed(&mut p, &opts, |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
     assert!(log.iter().all(|d| *d == 0));
     assert_eq!(by_kind(&multiset(ops.iter().map(|o| &o.record))), by_kind(&planned));
@@ -322,15 +326,18 @@ fn the_kv_abstract_under_run_order() {
     // a read of a chunk takes 500 ms, every other op 100 µs
     let slow = |r: &Record, _: i64| if r.kind == aeiou::vm::OpKind::Read { 500_000_000 } else { 100_000 };
     let t0 = std::time::Instant::now();
-    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let mut p = Plan::new(kv_model(true), "node", 0, 1);
     let (ops, st, log) = simulate_fed(&mut p, &opts, slow).unwrap_or_else(|e| panic!("{e:#}"));
     let ran = multiset(ops.iter().map(|o| &o.record));
     eprintln!("{} ops fed in {:.1} s; planned {:?}; run {:?}; lateness max {} ns", ops.len(), t0.elapsed().as_secs_f64(), by_kind(&planned), by_kind(&ran), st.late_max_ns);
-    assert_eq!(log.len(), ops.len());
+    // the log holds the timeline's ops: all but the node's `mkdir` of its G3 directory, before it
+    let outside = ops.iter().filter(|o| o.record.kind == aeiou::vm::OpKind::Mkdir).count();
+    assert_eq!(outside, 1);
+    assert_eq!(log.len(), ops.len() - outside);
     assert!(ops.iter().all(|o| o.completed >= o.issued && o.issued >= o.record.plan));
     assert!(ran != planned, "with latency the cache-dependent ops differ from the plan's");
 
-    let mut p = Plan::new(kv_model(true), "gpu", 0, 1);
+    let mut p = Plan::new(kv_model(true), "node", 0, 1);
     let mut it = log.clone().into_iter();
     p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
     let mut again = Vec::new();

@@ -196,6 +196,12 @@ pub trait Sink<'m, 'a>: Sized {
 /// construction (`NAPKIN_MATH.md` §8.D); `phase`, `expect`, and results are not hashed.
 /// A `demand`'s hash (contract 0.30): the actor instance, the indices of the loops it stands
 /// in, outermost first, and its values by name. A walk's demand fingerprint is their sum.
+/// What stands for the actor instance in the keys of a lane of a timeline keyed by its lanes
+/// (contract 0.31): instance 0's id on every instance, so one instance's walk draws what an
+/// actor-keyed timeline's instance 0 draws, and a single node's plan and demand are those of
+/// the single engine before.
+pub const LANE_KEYED: i64 = 0;
+
 pub fn demand_hash(actor: i64, indices: &[i64], values: &[(&str, i64)]) -> u64 {
     let mut buf = Vec::with_capacity(64);
     buf.extend_from_slice(&(actor as u64).to_le_bytes());
@@ -332,15 +338,16 @@ struct Res {
     used: i64,
 }
 
-/// What a lane waits on: a cache, as (name, ""), or a resource, as ("", name) (a name is an
-/// identifier, never empty). Until contract 0.29 the first was a cache and one of its tiers.
-type Waitable<'a> = (&'a str, &'a str);
+/// What a lane waits on: member m of a cache, as (name, "", m), or of a resource, as ("", name,
+/// m) (a name is an identifier, never empty; m 0 for one declared without `count`, contract
+/// 0.31). Until contract 0.29 the first was a cache and one of its tiers.
+type Waitable<'a> = (&'a str, &'a str, i64);
 
 /// What a lane holds under a name (contract 0.18): a tier's entries, or a resource's units.
 #[derive(Clone)]
 enum Hold<'a> {
-    Tier { cache: &'a str, keys: Vec<i64> },
-    Resource { name: &'a str, n: i64 },
+    Tier { cache: &'a str, member: i64, keys: Vec<i64> },
+    Resource { name: &'a str, member: i64, n: i64 },
 }
 
 #[derive(Clone)]
@@ -636,6 +643,9 @@ enum Cont<'a> {
 struct PendingFork<'a> {
     index: &'a str,
     width: i64,
+    /// The index's first value and its step (contract 0.31; 0 and 1 for a loader).
+    from: i64,
+    step: i64,
     loader: bool,
     /// A `parallel` whose parent waits for its sub-actors (all but `join: false`, contract 0.15).
     join: bool,
@@ -650,8 +660,10 @@ struct TlShared<'a> {
     entries: HashMap<i64, Vec<(i64, Vec<(&'a str, Value<'a>)>)>>,
     /// Its caches, each by (name, "") (contract 0.16; one layer each since 0.29).
     tiers: HashMap<Waitable<'a>, Tier<'a>>,
-    /// Its resources, by name (contract 0.18).
-    resources: HashMap<&'a str, Res>,
+    /// Its resources, by name and member (contract 0.18; members 0.31).
+    resources: HashMap<(&'a str, i64), Res>,
+    /// How many members each cache and each resource has (contract 0.31), by name.
+    members: HashMap<Waitable<'a>, i64>,
     /// The lanes waiting on each tier or resource, first come first.
     waiters: HashMap<Waitable<'a>, std::collections::VecDeque<usize>>,
     /// Tiers and resources a step gave room in, with the planned time: their first waiter
@@ -715,6 +727,8 @@ struct Lane<'m, 'a> {
 /// for those ready, and the lane running now.
 struct TlRun<'m, 'a> {
     shared: Arc<Mutex<TlShared<'a>>>,
+    /// Its lanes' draws keyed with the actor instance left out (`keyed: "lanes"`, contract 0.31).
+    lane_keys: bool,
     lanes: Vec<Lane<'m, 'a>>,
     /// (planned time, 0 for an eviction lane and 1 for the others, lane key, order put, lane)
     heap: BinaryHeap<Reverse<(i64, u8, Vec<i64>, u64, usize)>>,
@@ -814,9 +828,11 @@ impl<'m, 'a> TlRun<'m, 'a> {
             let i = i as i64;
             let mut kid = Vm::resume(snap.clone());
             kid.tl = Some(self.shared.clone());
+            kid.lane_keys = self.lane_keys;
             kid.clock = at;
             kid.lane = self.lanes.len();
             kid.victim = Some(k);
+            kid.victim_member = w.2;
             kid.start(snap.body);
             self.lanes.push(Lane { vm: Some(kid), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
@@ -938,6 +954,9 @@ pub struct Vm<'m, 'a> {
     /// In a lane of a timeline: what the timeline's lanes have published, and this lane's
     /// planned clock in nanoseconds.
     tl: Option<Arc<Mutex<TlShared<'a>>>>,
+    /// A lane of a timeline `keyed` by its lanes (contract 0.31): its draws, and its `demand`s'
+    /// hashes, with the actor instance left out.
+    lane_keys: bool,
     clock: i64,
     /// A timeline this walk has entered and not finished.
     tlrun: Option<Box<TlRun<'m, 'a>>>,
@@ -956,8 +975,10 @@ pub struct Vm<'m, 'a> {
     /// While a timed cache's `when` and `count` are computed: the cache, and what `used` and
     /// `entries` read of it at the tick (contract 0.19; by those names since 0.29).
     tier_state: Option<(&'a str, [i64; 2])>,
-    /// In an eviction lane: its victim's key, which `victim` reads (contract 0.19).
+    /// In an eviction lane: its victim's key, which `victim` reads (contract 0.19), and the
+    /// member it was evicted from, which `member` reads (contract 0.31).
     victim: Option<i64>,
+    victim_member: i64,
     /// Where its timelines note what they do to their lanes (`note_lanes`).
     notes: Option<Notes>,
     /// What this lane holds, by name (contract 0.18).
@@ -1002,6 +1023,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             pending: Pending::empty(),
             pending_fork: None,
             tl: None,
+            lane_keys: false,
             clock: 0,
             tlrun: None,
             order_src: OrderSrc::None,
@@ -1012,6 +1034,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             cached: None,
             tier_state: None,
             victim: None,
+            victim_member: 0,
             notes: None,
             holds: Vec::new(),
             lane: 0,
@@ -1043,6 +1066,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             pending: Pending::empty(),
             pending_fork: None,
             tl: None,
+            lane_keys: false,
             clock: 0,
             tlrun: None,
             order_src: OrderSrc::None,
@@ -1053,6 +1077,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             cached: None,
             tier_state: None,
             victim: None,
+            victim_member: 0,
             notes: None,
             holds: Vec::new(),
             lane: 0,
@@ -1266,7 +1291,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     None => {
                         let g = run.shared.lock().unwrap();
-                        if let Some(((c, t), _)) = g.waiters.iter().filter(|(_, q)| !q.is_empty()).min_by_key(|(w, _)| **w) {
+                        if let Some(((c, t, _), _)) = g.waiters.iter().filter(|(_, q)| !q.is_empty()).min_by_key(|(w, _)| **w) {
                             let what = if c.is_empty() { format!("resource `{t}`") } else { format!("cache `{c}`") };
                             bail!("timeline `{}`: lanes wait on {what}, and no lane that could release it is left (V34)", g.name);
                         }
@@ -1354,6 +1379,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     for k in 0..width {
                         let mut kid = Vm::resume(snap.clone());
                         kid.tl = Some(run.shared.clone());
+                        kid.lane_keys = run.lane_keys;
                         kid.clock = clock;
                         kid.lane = run.lanes.len();
                         kid.start_sub(k);
@@ -1387,6 +1413,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let (clock, prevs) = (vm.clock, vm.prev_slots.clone());
                     let mut kid = Vm::resume(snap);
                     kid.tl = Some(run.shared.clone());
+                    kid.lane_keys = run.lane_keys;
                     kid.clock = clock;
                     kid.lane = run.lanes.len();
                     // and the values a `prev` reads, as the lane holds them here
@@ -1547,6 +1574,23 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         (Op { kind: p.kind, path, path2: p.path2.as_deref(), offset: p.offset, len: p.len, bytes: p.bytes, aux: p.aux, expect: p.expect, positioned: p.positioned, seed: p.seed, capped: p.capped }, self.ctx())
     }
 
+    /// The member a statement names (contract 0.31): its `index`, 0 when it gives none.
+    fn member(&mut self, index: &'a Option<Expr>) -> ER<i64> {
+        match index {
+            Some(e) => Ok(self.expr(e)?.as_int()?),
+            None => Ok(0),
+        }
+    }
+
+    /// Member `w.2` of a cache or a resource is one its timeline declared, `0..count`.
+    fn in_members(g: &TlShared<'a>, w: Waitable<'a>, kind: &str, name: &str) -> ER<()> {
+        let count = g.members.get(&(w.0, w.1, 0)).copied().unwrap_or(1);
+        if w.2 < 0 || w.2 >= count {
+            return other(format!("{kind} `{name}`: index {}, outside its {count} members", w.2));
+        }
+        Ok(())
+    }
+
     fn ctx(&self) -> OpCtx<'_> {
         OpCtx { template: self.template, actor: self.actor, indices: &self.indices_buf, phase: self.phases.last().map(|p| &**p) }
     }
@@ -1556,7 +1600,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     pub fn snapshot(&self) -> Snapshot<'m, 'a> {
         let pf = self.pending_fork.as_ref().expect("snapshot without a pending fork");
         let mut fr = self.frames.clone();
-        fr.push(Frame { name: pf.index, idx: 0, from: 0, step: 1, iters: pf.width, loader: pf.loader });
+        fr.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader });
         Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, pf.body)
     }
 
@@ -1571,7 +1615,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// parent's is restored after the last: what `snapshot`/`resume` give the drivers of `run`.
     pub fn inline_fork(&mut self) {
         let pf = self.pending_fork.take().expect("inline_fork without a pending fork");
-        self.frames.push(Frame { name: pf.index, idx: 0, from: 0, step: 1, iters: pf.width, loader: pf.loader });
+        self.frames.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader });
         self.depth = self.frames.len();
         let (open, written) = (self.open.clone(), self.written.clone());
         self.stack.push(Cont::Fork { body: pf.body, iters: pf.width, k: 0, open, written });
@@ -1621,9 +1665,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         (0..depth).map(|f| self.frame_index(f)).collect()
     }
 
+    /// The actor instance a draw or a `demand` is keyed with: the instance's id, or, on a lane
+    /// of a timeline keyed by its lanes (contract 0.31), `LANE_KEYED` in its place on every
+    /// instance.
+    fn key_actor(&self) -> i64 {
+        if self.lane_keys { LANE_KEYED } else { self.actor }
+    }
+
     fn draw_key(&self, site: u64) -> u64 {
         let idx = self.indices(self.depth);
-        position_key(self.model.cfg.seed, self.actor as u64, site, &idx)
+        position_key(self.model.cfg.seed, self.key_actor() as u64, site, &idx)
     }
 
     // ---- public evaluation entry points (used by the model builder) ----
@@ -1703,10 +1754,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 Some(v) => Value::Int(v[*a as usize]),
                 None => return other(format!("cached `{}`: outside a cache's `order` (V33)", a.name())),
             },
-            ExprNode::Used(c) | ExprNode::Entries(c) => {
+            ExprNode::Used(cr) | ExprNode::Entries(cr) => {
                 let (what, i) = if matches!(node, ExprNode::Used(_)) { ("used", 0) } else { ("entries", 1) };
+                let c = cr.name();
+                // the member, before the timeline is looked at: its index may read anything a
+                // lane may (contract 0.31); in a cache's own `evict` it is the member ticked
+                let m = match (self.tier_state, cr.index()) {
+                    (None, Some(e)) => self.expr(e)?.as_int()?,
+                    _ => 0,
+                };
                 match (self.tier_state, &self.tl) {
-                    (Some((own, v)), _) if own == c.as_str() => Value::Int(v[i]),
+                    (Some((own, v)), _) if own == c => Value::Int(v[i]),
                     (Some((own, _)), _) => return other(format!("{what}: cache `{c}` in the `evict` of cache `{own}`, which reads its own alone (V33)")),
                     (None, Some(tl)) => {
                         // never under the timeline's lock: the validator keeps these out of an
@@ -1714,7 +1772,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let Ok(g) = tl.try_lock() else {
                             return other(format!("{what}: cache `{c}` read while the timeline's state is being changed (V33)"));
                         };
-                        match g.tiers.get(&(c.as_str(), "")) {
+                        Self::in_members(&g, (c, "", m), "cache", c)?;
+                        match g.tiers.get(&(c, "", m)) {
                             Some(t) => Value::Int(if i == 0 { t.used } else { t.entries.len() as i64 }),
                             None => return other(format!("{what}: no timeline declares cache `{c}` around it (V33)")),
                         }
@@ -1722,6 +1781,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     (None, None) => return other(format!("{what}: no timeline declares cache `{c}` around it (V33)")),
                 }
             }
+            ExprNode::Member(_) => match self.victim {
+                Some(_) => Value::Int(self.victim_member),
+                None => return other("member: outside a cache's `on_evict` body (V35)"),
+            },
             ExprNode::Victim(_) => match self.victim {
                 Some(k) => Value::Int(k),
                 None => return other("victim: outside a cache's `on_evict` body (V35)"),
@@ -2762,7 +2825,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             self.written.clone_from(written);
                         }
                         *k += 1;
-                        self.frames.last_mut().unwrap().idx = idx;
+                        let f = self.frames.last_mut().unwrap();
+                        // wrapping is exact, as in `start_sub`
+                        f.idx = f.from.wrapping_add(idx.wrapping_mul(f.step));
                         self.push_body(body);
                     } else {
                         let Some(Cont::Fork { open, written, .. }) = self.stack.pop() else { unreachable!() };
@@ -2800,14 +2865,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 level.bindings.insert(name.as_str(), Binding { value: v, body: level.body, def: value, walked: false });
                 Ok(None)
             }
-            Node::Timeline { name, caches, resources, workers, order, body } => {
+            Node::Timeline { name, caches, resources, workers, order, keyed, body } => {
                 if self.tl.is_some() {
                     return other(format!("timeline `{name}` inside a timeline (V30)"));
                 }
                 let mut tiers = HashMap::new();
                 let mut evict = Vec::new();
+                let mut members = HashMap::new();
                 let mut idx = 0i64;
                 for t in caches {
+                    let count = match &t.count {
+                        Some(e) => self.expr(e)?.as_int()?,
+                        None => 1,
+                    };
+                    if count < 0 {
+                        return other(format!("cache `{}`: count {count}", t.name));
+                    }
+                    members.insert((t.name.as_str(), "", 0), count);
+                    for m in 0..count {
                     let capacity = match &t.capacity {
                         Some(e) => {
                             let n = self.expr(e)?.as_int()?;
@@ -2840,7 +2915,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         None => None,
                     };
                     if timed.is_some() || body.is_some() {
-                        evict.push(((t.name.as_str(), ""), EvictLanes { idx, timed, body, batches: 0 }));
+                        evict.push(((t.name.as_str(), "", m), EvictLanes { idx, timed, body, batches: 0 }));
                     }
                     idx += 1;
                     let tier = Tier {
@@ -2856,7 +2931,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         entries: HashMap::new(),
                         victims: Default::default(),
                     };
-                    tiers.insert((t.name.as_str(), ""), tier);
+                    tiers.insert((t.name.as_str(), "", m), tier);
+                    }
                 }
                 let mut res = HashMap::new();
                 for r in resources {
@@ -2864,7 +2940,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if n < 0 {
                         return other(format!("resource `{}`: capacity {n}", r.name));
                     }
-                    res.insert(r.name.as_str(), Res { capacity: n, used: 0 });
+                    let count = match &r.count {
+                        Some(e) => self.expr(e)?.as_int()?,
+                        None => 1,
+                    };
+                    if count < 0 {
+                        return other(format!("resource `{}`: count {count}", r.name));
+                    }
+                    members.insert(("", r.name.as_str(), 0), count);
+                    for m in 0..count {
+                        res.insert((r.name.as_str(), m), Res { capacity: n, used: 0 });
+                    }
                 }
                 let mut wk = Vec::with_capacity(workers.len());
                 for w in workers {
@@ -2878,13 +2964,15 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
-                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0) }));
+                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0) }));
                 let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());
+                let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
+                main.lane_keys = lane_keys;
                 main.push_body(body);
-                let mut run = TlRun { shared, lanes: vec![Lane { vm: Some(main), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(main), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
                     fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: 0, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
@@ -2897,7 +2985,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     got.push((k.as_str(), self.expr(e)?.as_int()?));
                 }
                 let indices: Vec<i64> = self.frames.iter().map(|f| f.idx).collect();
-                let h = demand_hash(self.actor, &indices, &got);
+                let h = demand_hash(self.key_actor(), &indices, &got);
                 let mut g = tl.lock().unwrap();
                 g.demand = (g.demand.0.wrapping_add(h), g.demand.1 + 1);
                 Ok(None)
@@ -2912,11 +3000,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 tl.lock().unwrap().entries.entry(group).or_default().push((self.clock, got));
                 Ok(None)
             }
-            Node::Holds { cache, keys, bind } => {
+            Node::Holds { cache, index, keys, bind } => {
                 let ks = self.keys(keys, "holds")?;
+                let m = self.member(index)?;
                 let tl = self.cache_of(cache, "holds")?;
                 let g = tl.lock().unwrap();
-                let Some(t) = g.tiers.get(&(cache.as_str(), "")) else {
+                Self::in_members(&g, (cache.as_str(), "", m), "cache", cache)?;
+                let Some(t) = g.tiers.get(&(cache.as_str(), "", m)) else {
                     return other(format!("holds: no timeline declares cache `{cache}` around it (V33)"));
                 };
                 // the range's indices ascend, so the array does
@@ -2947,11 +3037,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 self.scopes.last_mut().unwrap().arrays.insert(bind.as_str(), got.into_iter().map(Value::Int).collect::<Vec<_>>().into());
                 Ok(None)
             }
-            Node::Touch { cache, keys } => {
+            Node::Touch { cache, index, keys } => {
                 let ks = self.keys(keys, "touch")?;
+                let m = self.member(index)?;
                 let tl = self.cache_of(cache, "touch")?;
                 let mut guard = tl.lock().unwrap();
-                let Some(t) = guard.tiers.get_mut(&(cache.as_str(), "")) else {
+                Self::in_members(&guard, (cache.as_str(), "", m), "cache", cache)?;
+                let Some(t) = guard.tiers.get_mut(&(cache.as_str(), "", m)) else {
                     return other(format!("touch: no timeline declares cache `{cache}` around it (V33)"));
                 };
                 // one event for the statement: `pos` orders the keys it touches
@@ -2977,8 +3069,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Ok(None)
             }
-            Node::Store { cache, keys, size, present, hold, found, taken } => {
+            Node::Store { cache, index, keys, size, present, hold, found, taken } => {
                 let ks = self.keys(keys, "store")?;
+                let m = self.member(index)?;
                 let size = match size {
                     Some(e) => self.expr(e)?.as_int()?,
                     None => 1,
@@ -2989,7 +3082,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 let mut guard = tl.lock().unwrap();
                 let g = &mut *guard;
-                let w: Waitable<'a> = (cache.as_str(), "");
+                let w: Waitable<'a> = (cache.as_str(), "", m);
+                Self::in_members(g, w, "cache", cache)?;
                 let Some(t) = g.tiers.get_mut(&w) else {
                     return other(format!("store: no timeline declares cache `{cache}` around it (V33)"));
                 };
@@ -3004,17 +3098,25 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         // the whole store fits, or it waits (or fails) before it changes anything
                         let mut need = 0i64;
                         let mut found_unheld = 0i64;
+                        let mut found = 0i64;
                         for (k, _) in &uniq {
                             match t.entries.get(k) {
                                 None => need += unit,
-                                Some(e) if e.holds == 0 && t.order.is_some() => found_unheld += e.size,
-                                Some(_) => {}
+                                Some(e) => {
+                                    found += e.size;
+                                    if e.holds == 0 && t.order.is_some() {
+                                        found_unheld += e.size;
+                                    }
+                                }
                             }
                         }
                         let free = cap - t.used + if t.order.is_some() && !t.timed { t.unheld - found_unheld } else { 0 };
                         let waiting = g.waiters.get(&w).is_some_and(|q| q.front().is_some_and(|&l| l != self.lane));
-                        if need > cap {
-                            return other(format!("store: {need} of new entries in cache `{cache}`, past its capacity {cap}, can never fit"));
+                        // the lookup touches every entry it finds and stores the rest in one event, and
+                        // never evicts what it found, so all of it is in the cache at once: past the
+                        // capacity, no release makes the room (counting the new alone, it waited forever)
+                        if need + found > cap {
+                            return other(format!("store: {} entries in cache `{cache}` at once, {need} of them new, past its capacity {cap}: it can never fit", need + found));
                         }
                         if need > free || (waiting && t.full == Full::Wait) {
                             if t.full == Full::Fail {
@@ -3106,7 +3208,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 drop(guard);
                 if let Some(h) = hold {
-                    self.holds.push((h.as_str(), Hold::Tier { cache: cache.as_str(), keys: held }));
+                    self.holds.push((h.as_str(), Hold::Tier { cache: cache.as_str(), member: m, keys: held }));
                 }
                 let level = self.scopes.last_mut().unwrap();
                 if let Some(b) = found {
@@ -3117,7 +3219,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Ok(None)
             }
-            Node::Acquire { resource, n, hold } => {
+            Node::Acquire { resource, index, n, hold } => {
+                let m = self.member(index)?;
                 let n = self.expr(n)?.as_int()?;
                 if n < 0 {
                     return other(format!("acquire: {n} units of resource `{resource}`"));
@@ -3127,9 +3230,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     return other(format!("acquire: no timeline declares resource `{resource}` around it (V34)"));
                 };
                 let mut g = tl.lock().unwrap();
-                let w: Waitable<'a> = ("", resource.as_str());
+                let w: Waitable<'a> = ("", resource.as_str(), m);
+                Self::in_members(&g, w, "resource", resource)?;
                 let waiting = g.waiters.get(&w).is_some_and(|q| q.front().is_some_and(|&l| l != self.lane));
-                let Some(r) = g.resources.get_mut(resource.as_str()) else {
+                let Some(r) = g.resources.get_mut(&(resource.as_str(), m)) else {
                     return other(format!("acquire: no timeline declares resource `{resource}` around it (V34)"));
                 };
                 if n > r.capacity {
@@ -3151,7 +3255,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                 }
                 drop(g);
-                self.holds.push((hold.as_str(), Hold::Resource { name: resource.as_str(), n }));
+                self.holds.push((hold.as_str(), Hold::Resource { name: resource.as_str(), member: m, n }));
                 Ok(None)
             }
             Node::Release { hold } => {
@@ -3162,12 +3266,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let tl = self.tl.clone().expect("a lane holds only in a timeline");
                 let mut g = tl.lock().unwrap();
                 match h {
-                    Hold::Resource { name, n } => {
-                        g.resources.get_mut(name).expect("a held resource is declared").used -= n;
-                        g.wake.push((("", name), self.clock));
+                    Hold::Resource { name, member, n } => {
+                        g.resources.get_mut(&(name, member)).expect("a held resource is declared").used -= n;
+                        g.wake.push((("", name, member), self.clock));
                     }
-                    Hold::Tier { cache, keys } => {
-                        let t = g.tiers.get_mut(&(cache, "")).expect("a held cache is declared");
+                    Hold::Tier { cache, member, keys } => {
+                        let t = g.tiers.get_mut(&(cache, "", member)).expect("a held cache is declared");
                         t.stamp += 1;
                         let now = t.stamp;
                         for k in keys {
@@ -3183,7 +3287,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                                 }
                             }
                         }
-                        g.wake.push(((cache, ""), self.clock));
+                        g.wake.push(((cache, "", member), self.clock));
                     }
                 }
                 Ok(None)
@@ -3238,16 +3342,28 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 self.push_loop(index, from, step, iters, false, body);
                 Ok(None)
             }
-            Node::Parallel { index, width, join, body } => {
+            Node::Parallel { index, width, from, step, join, body } => {
                 let width = self.expr(width)?.as_int()?;
                 if width < 0 {
                     return other(format!("parallel `{index}`: width {width}"));
+                }
+                // its index's values, `from + step × k` (contract 0.31)
+                let from = match from {
+                    Some(e) => self.expr(e)?.as_int()?,
+                    None => 0,
+                };
+                let step = match step {
+                    Some(e) => self.expr(e)?.as_int()?,
+                    None => 1,
+                };
+                if step <= 0 {
+                    return other(format!("parallel `{index}`: step {step}, not positive"));
                 }
                 let join = join.unwrap_or(true);
                 if !join && self.tl.is_none() {
                     return other(format!("parallel `{index}`: not joined outside a timeline (V30)"));
                 }
-                self.pending_fork = Some(PendingFork { index, width, loader: false, join, body });
+                self.pending_fork = Some(PendingFork { index, width, from, step, loader: false, join, body });
                 Ok(Some(Next::Fork(ForkKind::Parallel { index, width })))
             }
             Node::Loader { name, index, workers, prefetch, batches, ordered, body } => {
@@ -3257,7 +3373,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if workers < 1 || prefetch < 0 || batches < 0 {
                     return other(format!("loader: workers {workers}, prefetch {prefetch}, batches {batches}"));
                 }
-                self.pending_fork = Some(PendingFork { index, width: batches, loader: true, join: true, body });
+                self.pending_fork = Some(PendingFork { index, width: batches, from: 0, step: 1, loader: true, join: true, body });
                 Ok(Some(Next::Fork(ForkKind::Loader { name, index, workers, prefetch, batches, ordered: ordered.unwrap_or(true) })))
             }
             Node::Channel { name, capacity, ordered } => {

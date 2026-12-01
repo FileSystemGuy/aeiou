@@ -582,6 +582,16 @@ stated as demand, carrying contract 0.30, their plans and fingerprints as they w
 a run of the case's size on a system, the demand merged over several hosts, a gate on a
 stored chunk found missing, load points and the SLA.
 
+The KV workload as a node's (brief item 84, stage 1, 2026-12-01; `DESIGN_REVIEW.md` §3.100, the
+note "Item 84's contract: designed and approved"): contract 0.31's caches and resources declared
+`count` times and named by `index`, `member` in an eviction body, a `parallel` over `from` and
+`step`, and a timeline keyed by its lanes; both KV abstracts an actor `node` of `nodes`
+instances, each with `copies_node` engines (their G1 and slots) and `servers_node` LMCache
+servers (their G2, a G3 directory of their own, made at the node's start, and their books of
+G4), session s on node s mod nodes, its demand the same however the sessions are spread, by
+dry run. Not done: the answers that steer on a shared adapter (stage 2), several hosts (stage
+3), and the run's size in replicas (item 85).
+
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
 system's), uv (0.13.5, `required-version` in `builder/pyproject.toml`, installed in CI by

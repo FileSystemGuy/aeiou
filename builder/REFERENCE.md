@@ -192,6 +192,18 @@ at the lane's planned instant, and returns the `Ref`; nothing is changed. It is 
 decides by as an application's allocator does (`with c.when(n <= capacity - f):`), and an
 abstract with one carries 0.27.~~ (An expression of the cache object since contract 0.29: `g2.used`.)
 
+**A node's timeline** (contract 0.31, 2026-12-01, brief item 84; `DESIGN_REVIEW.md` §3.100,
+the note "Item 84's contract: designed and approved"). `cache(..., count=N)` declares N members,
+each a cache of its own named `g1[i]` by `holds`, `touch`, `store`, `probe`, and `lookup`, its
+fill `g1[i].used` and `g1[i].entries` (the cache itself names member 0); a resource's value in
+`timeline(resources=...)` may be `(capacity, count)`, its member named by `acquire(..., index=i)`;
+in an `on_evict` body `member()` is the member its victim was evicted from, beside `victim()`.
+`parallel(index, width, start=, step=)` runs its index over `start + step × k` (the document's
+`from` and `step`); `timeline(..., keyed="lanes")` keys its lanes' draws and demand with
+instance 0's id on every instance. The KV abstracts: `actor("node", count=P.nodes)`, sessions
+`parallel("sess", ..., start=gpu_id, step=P.nodes)`, a session's engine `(s.index // nodes) %
+copies_node` and its server that mod `servers_node`, both expressions of its index.
+
 Since contract 0.29 (2026-11-23, brief item 82 stage 2; `DESIGN_REVIEW.md` §3.100, the note
 "Contract 0.29"): **a cache is an object, and one layer.** `g2 = cache(name, order=None,
 capacity=None, unit="entries", full="skip", evict=None, on_evict=None)` makes it (what
