@@ -1639,7 +1639,12 @@ numbers; the order is this note's.
     to the system under test; a run whose messaging p99 is a meaningful share of the latency budget
     is invalid. A wait times out into a failed run, never a hang. General primitives (a checkpoint's
     manifest after its shards). The coordinator stays in rank 0's process; a standalone one, or a
-    launcher that stays alive to host it, on evidence from that measurement.
+    launcher that stays alive to host it, on evidence from that measurement. *Delivery between
+    hosts withdrawn for the KV workload (decided by the user 2026-12-01, item 84,
+    `DESIGN_REVIEW.md` §3.100, the note "A node's timeline, the tiers' scope by naming, and what
+    an engine is"):* LMCache servers never signal each other, so races between nodes go to the
+    storage's answers and the gate after the run; delivery within a host stands, and between
+    hosts stays a general mechanism, queued until a workload needs it.
     (7) *The runner*: `launch = plan + L`, L a lane's inherited lag, never shrinking; D, a request's
     own storage wait, judged at p99 per 5-minute window assigned by planned time, the ramp's
     included, with a single-response ceiling (30 s as the example); a store unfinished at its
@@ -2154,10 +2159,33 @@ numbers; the order is this note's.
     the `stat` before a store, a load's `open`, an eviction's `unlink`); the books as
     captured, the failed unlinks issued; each node planned alone with no run; the gate an
     after-run check of every answer against the merged logs, a stale answer legal within a
-    WG-fixed window (60 s proposed). Still proposed, not confirmed: the timeline a node's,
-    one simulated node a host, session affinity. Next: the contract's design (an op that
-    binds its outcome, caches and resources indexed by engine, the log's entries), for the
-    user's decision, then item 85.
+    WG-fixed window (60 s proposed). ~~Still proposed, not confirmed: the timeline a node's,
+    one simulated node a host, session affinity.~~ *Decided by the user 2026-12-01 (the
+    note "A node's timeline, the tiers' scope by naming, and what an engine is"):* the
+    timeline a node's, servers a node a parameter (default one), caches and resources
+    indexed by engine; G3's names carry the server's index (private by naming on every
+    product), G4's the same on every server (shared); the submitter chooses only where each
+    tier lives, reported; another tier configuration a WG-published case; ~~the visibility
+    of a cache a per-cache parameter~~ replaced by the naming; item 72 (6)'s events between
+    hosts withdrawn for KV; a replica a DP engine with its own KV in every deployment (vLLM
+    0.30.0 read), a case attribute `model-architecture` (`dense` or `moe`) printed with
+    every result, MoE lockstep a stated limit. ~~Still proposed, not confirmed: one simulated
+    node a host,~~ *Decided by the user 2026-12-01 (the note "What a benchmark host plays,
+    measured"):* a host plays at least one node or one copy, whichever is larger, how many
+    the submitter's choice, reported with the client count, the host's lateness the guard;
+    the submitter asked only the case, a count of copies, and the hosts; a node split across
+    hosts not in the first version; measured, one 1-GPU engine's busiest hour 2.1 GB/s at the
+    case's 40 sessions and 8.9 GB/s at 160. For item 85: KV files a chunk follow the KV world
+    size (TP × PP, PP alone under MLA), and a case states its attention kind. ~~Still proposed,
+    not confirmed: session affinity (by formula; vLLM routes by the header
+    `X-data-parallel-rank` when a router sets it).~~ *Decided by the user 2026-12-01 (the
+    note "How sessions reach copies: affinity by formula"):* a session and its sub-agents on
+    one copy for life, the copy `session id mod copies`, nothing routed on load or on the
+    KV's place; limits stated (only the shared prefix crosses nodes, copies' work unequal);
+    each request routed alone, or a fixed share of turns moving, another case if the WG wants
+    it. ~~Next: that, then the contract's~~ Next: the contract's
+    design (an op that binds its outcome, caches and resources indexed by engine, the log's
+    entries), for the user's decision, then item 85.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
     "replicas is closed, queue it and record the decisions"; queued, not started;

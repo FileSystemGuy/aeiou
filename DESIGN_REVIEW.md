@@ -14785,6 +14785,134 @@ only the shared prefix, where staleness shows in the first minute.
 a locked chunk (not read); the filler stores not made in the captures; a delete racing a
 load, not captured.
 
+**A node's timeline, the tiers' scope by naming, and what an engine is (2026-12-01; decided by
+the user, "Yes, I accept all 3, proceed"; nothing built; brief items 72 (6), 84, 85;
+`WGRulesToDo.md` items 37, 40, 41).** The first of item 84's three proposals, taken one at a
+time; the other two (one simulated node a host, session affinity) still proposed.
+*(a) The timeline is a node's.* One LMCache server serves a node's engines
+(`engine_context.py`, read 2026-11-29), so a timeline is a node's: its engines, each with its
+own G1 and slots, and the server's G2, G3, and its books of G4. Nodes are an actor's
+instances and do not talk while the run goes; the coordinator carries nothing on an op's
+path, merging the demand and the logs at the end; an order log a node. The contract needs
+caches and resources indexed by engine within a timeline. The alternatives set aside: a
+timeline an engine with a server each (misses a node's hits in G2 and G3 on another engine's
+chunks, and sizes their eviction wrongly); one timeline for the pod (every completion through
+the coordinator, rejected with the coordinator's books on 2026-11-29). *Servers a node* is a
+parameter, default one: the source shows one server *can* serve several engines, not that
+deployments do, and both captures ran one server an engine.
+*The tiers' scope, by naming.* The user asked whether separate servers on a node make
+directories of their own: they do not. `fs_native`'s `base_path` is taken as configured
+(`_create_fs_native_l2_adapter`), and a chunk's name holds no engine and no server
+(`_object_key_to_string`); run 1 of the two-server capture, one `base_path` for both, had B
+read A's files. Separation is the operator's, by a `base_path` a server. The user's proposal:
+G3 always a directory of each node's own, so it is never shared whatever the product, and
+vendors whose node-local flash is visible across nodes may use it as G4, "letting the
+submitter decide if node-local storage is G3 or G4 rather than having it implicitly
+assumed". Refined and agreed: **G3's names carry the server's index**, so G3 is private by
+naming on every product, and a pod-visible store gives it no collision, only the added load
+the system under test should carry; **G4's names are the same on every server**, shared by
+naming. The workload fixes each tier's meaning; **the submitter chooses only where each tier's
+directory lives** (`--root`, `--endpoint`: solution, by the interposition test), so a vendor
+shows aggregated node-local flash by placing G4 on it, and the op stream and both
+fingerprints are those of every other placement. Placement is reported with the result.
+A configuration with other tiers (one shared flash adapter and no private G3, as such a
+vendor's customer might run) changes the op set and is a case the WG publishes, never a
+submitter's switch. A cache's scope (server or pod) is stated where it is declared; the G
+number is a label (as `fs_native` stands for G3 and G4, the note above). This replaces the
+per-cache "visibility" parameter of brief item 84: what the model needs is how many servers
+write a directory, and the naming fixes it.
+*(b) Events between hosts withdrawn for KV.* Item 72 (6)'s events (an edge's head signals,
+its tail waits) are built within a host; their delivery between hosts through the
+coordinator was never built. LMCache servers never signal each other (the two-server
+captures: an unlink before another server's read is that read's miss), and the user's rule
+is to match the application, so an edge holding one node's unlink for another's read would
+make the workload more orderly than the application; races between nodes go to the
+storage's answers and the gate after the run. Kept as a general mechanism (a checkpoint's
+manifest after its shards), queued until a workload needs it.
+*(c) What an engine is, read in vLLM 0.30.0.* The user had understood several engines as
+parts of one larger instance. Both are so, by model: `v1/engine/core.py` (about line 1319)
+starts a non-MoE data-parallel rank as a plain `EngineCoreProc`, "Non-MoE DP ranks are
+completely independent, so treat like DP=1"; an MoE model's ranks are `DPEngineCoreProc`
+(asserted MoE only), which all-reduce after every step whether any rank has work, run a dummy
+forward pass on a rank with none ready, and start and pause together in request waves
+(`coordinator.py`). Each has its own scheduler, so KV is a rank's in both. The front end
+routes a request to the engine of least waiting plus running, penalised by KV usage above
+50 % (`core_client.py`, `DPLBAsyncMPClient.get_core_engine_for_request`), unless a router
+pins it by the header `X-data-parallel-rank` (`entrypoints/generate/base/serving.py`), which
+is the form a session-affinity formula takes. So a replica is a data-parallel engine of
+TP × PP GPUs with its own KV in every deployment, separate instances, dense DP, or MoE DP;
+the engine count is the DP size. Corrected: "engines share nothing" holds for dense models;
+MoE engines share their step timing, never KV. Prefill/decode disaggregation, engines handing
+KV across, is another topology, outside item 84. Decided (the user: "we need to be clear in
+our results when we're modelling a KVCache workload whether we're modelled a MoE system or
+not"): a case attribute `model-architecture`, `dense` or `moe`, on every KV case, in the
+catalog and printed with every result beside the GPU shape; the model named in the case, its
+KV bytes a token derived from it; MoE lockstep not modelled, a stated limit on `moe` cases,
+made a construct only if a capture shows it moves the op mix or user-visible latency past a
+tolerance. The two committed KV cases are `unsettled` and name no architecture; they take one
+when settled.
+
+**What a benchmark host plays, measured (2026-12-01; decided by the user, "Yes, that all sounds
+great"; nothing built; brief items 84, 85; `WGRulesToDo.md` item 37).** Item 84's second
+proposal, one simulated node a physical host, revised twice before the decision.
+*An engine larger than a node.* Read in LMCache 0.5.5: a chunk's objects are keyed chunk,
+object group, `kv_rank` (`v1/multiprocess/modules/lookup.py`), so with `fs_native` each rank
+writes a file of its own a chunk, TP × PP files a chunk, each smaller, and under MLA only PP
+splits (`extract_world_size_and_kv_rank`, `lmcache_mp_connector_0180.py`); an engine's
+scheduler asks several servers and keeps their hits apart (`LMCacheMPSchedulerAdapter`,
+`server_urls`, `_per_server_hits`), so an engine spanning nodes has each node's ranks on that
+node's server. The user's question, one engine a host in place of one node: right where an
+engine is larger than a node, wrong where it is smaller (it would split a node's shared
+server, against the note above, and raise the host count). So a host plays **at least one
+node or one copy, whichever is larger**. *Asked of the submitter* (the user, avoiding
+questions that need TP, PP, or DP): the case by name, a count of copies (replicas, item 85),
+and the hosts; TP and PP are the case's and GPUs a node its accelerator fragment's, all the
+WG's; the runner derives and prints the shape and what each host plays.
+*The bandwidth, measured* (the user's worry: submitters had 8 to 10 hosts, the largest 51, and
+inference was thought light). `agentx-tiered-g4` at seed 1 dry-run with `--emit-trace`, binned
+by minute of planned time (a scratch script, not committed): at 40 sessions (the case) 7.9 M
+ops over 51.9 h, the busiest hour 2.1 GB/s (reads G3 1.0, G4 0.7; writes 0.2 each), its
+busiest minute 6.2 GB/s, 184 `stat` a second; at 160 sessions 56.6 M ops over 195.7 h (the 16
+slots saturate), the busiest hour 8.9 GB/s (reads G3 2.3, G4 5.7; writes 0.47 each), the
+busiest minute 15.1 GB/s, 632 `stat` a second; over the whole plan 0.2 and 0.4 GB/s. One
+1-GPU engine (Llama 3.1 8B), the demand at storage answering at once, request compute the
+AgentX corpus's API times and not an 8B model's prefill, a G2 of the engine's own 490 GiB
+(shared by a node's engines under the note above, so more would reach G3 and G4), sessions
+arriving in one hour (the busiest hour the arrival burst). So an 8-GPU node of such engines
+wants about 16 to 70 GB/s in its busy hour: a host may not carry one node at load, and the
+load a submitter drives is about hosts times a host's NIC, as in any workload; fewer hosts
+emulate fewer GPUs, not less load. *Decided:* a host plays at least one node or one copy,
+whichever is larger; how many it plays is the submitter's choice (it changes neither the op
+stream nor a fingerprint), printed and reported with the count of clients the storage saw;
+the check of the benchmark host's lateness is the guard against packing too many. A stated
+limit: packed nodes share one kernel client, so the answers for names several nodes use (with
+session affinity, the shared prefix alone) may come from its cache; revisited if sessions move
+between nodes. Not in the first version: a node split across hosts. Replaces "hosts equal to
+nodes" and the reason given for it on 2026-11-29 (the client's caches), which holds only for
+names nodes share.
+
+**How sessions reach copies: affinity by formula (2026-12-01; decided by the user, "A with the
+mod formula, record it"; nothing built; brief item 84).** Item 84's third proposal. Real routers
+route on what the run shows: vLLM's own balancer on waiting and running requests (the note
+above, `core_client.py`), llm-d and Dynamo on load and on where the KV lies; "never learn from
+the run" rules each out, so a formula stands in, a form vLLM takes (the header
+`X-data-parallel-rank` pins a request to an engine). Set side by side: (A) a session, its main
+line and its sub-agents, on one copy for its life, closest to a KV-aware router; (B) each
+request routed alone, its turns landing on other copies and most hits read across engines,
+through G2 on a node and G4 across nodes, about what vLLM's balancer does with no router in
+front, the heaviest case for G4; (C) a WG-fixed share of turns moving, a parameter no trace sets.
+*Decided: (A), the copy `session id mod copies`*, the node the copy's (copy div copies a node),
+nothing routed on load or on the KV's place. Session ids are positional and arrival times drawn
+apart from them, so every copy is given the same count of sessions. Stated limits: no session
+moves between copies, so across nodes only the shared prefix is read through G4, G4 lightly
+exercised across nodes and item 72 (1)'s session resumed on another node not modelled; sessions
+differ in size (the fit's run for hours), so copies carry unequal work that a balancer on load
+would even out. Set aside for the first version: assignment by planned work (fixed by the
+demand before the run, so allowed, but every host computing every session's demand). (B), or
+(C) at a fixed share, may be another case the WG publishes (it changes the op set), never a
+submitter's switch. With this, item 84's three proposals are decided; next, the contract's
+design.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

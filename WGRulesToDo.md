@@ -122,8 +122,13 @@ is proposed, or is open. Nothing below is built.
     inference); TP and PP are fixed per case by the WG; every result states GPUs, the shape,
     and the accelerator; a count of GPUs at TP × PP above 1 is not comparable with an earlier
     round's. *(Decided 2026-11-29, not built; brief item 85.)*
-37. One simulated node a physical benchmark host for a workload whose nodes share a cache
-    through the storage, GPUs a node fixed per system. *(Proposed 2026-11-29.)*
+37. ~~One simulated node a physical benchmark host for a workload whose nodes share a cache
+    through the storage, GPUs a node fixed per system.~~ A benchmark host plays at least one
+    node or one model copy, whichever is larger, and as many as it keeps up with: the
+    submitter chooses, the submission states it with the count of clients the storage saw, and
+    a host running late makes the run invalid. GPUs a node, TP, and PP are the case's, fixed by
+    the WG; a submitter gives the case, the number of copies, and the hosts. *(Decided
+    2026-12-01, not built.)*
 38. LMCache 0.5.5 on a directory several servers share keeps counting a chunk another server
     unlinked and retries its unlink about once a second while above its watermark (captured
     2026-11-29). Whether the workload issues those failed unlinks, which ties it to that
@@ -135,5 +140,13 @@ is proposed, or is open. Nothing below is built.
     and beyond it the run is invalid; 60 s proposed (the Linux NFS client's default `acdirmax`),
     so that no mount without caching is forced. The space a shared directory needs is the sum
     of its servers' capacities. *(Decided 2026-11-29 in form; the window's value the WG's.)*
+40. Each tier's meaning is the workload's: G3 a directory each LMCache server writes alone
+    (its names carry the server's index), G4 one directory every server writes. A submitter
+    chooses only where each tier's directory lives (aggregated node-local flash may hold G4),
+    and the submission states that placement. A configuration with other tiers is another case
+    the WG publishes. *(Decided 2026-12-01, not built.)*
+41. Every KV case states its model and whether it is a mixture of experts (`dense` or `moe`),
+    and every result prints it beside the GPU shape; an MoE model's engines step in lockstep,
+    which the workload does not model, a stated limit. *(Decided 2026-12-01, not built.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).
