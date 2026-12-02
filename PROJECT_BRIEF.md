@@ -2180,7 +2180,8 @@ numbers; the order is this note's.
     not confirmed: session affinity (by formula; vLLM routes by the header
     `X-data-parallel-rank` when a router sets it).~~ *Decided by the user 2026-12-01 (the
     note "How sessions reach copies: affinity by formula"):* a session and its sub-agents on
-    one copy for life, the copy `session id mod copies`, nothing routed on load or on the
+    one copy for life, the copy ~~`session id mod copies`~~ `session id div sessions_copy`
+    (revised 2026-12-01, item 85's stage B), nothing routed on load or on the
     KV's place; limits stated (only the shared prefix crosses nodes, copies' work unequal);
     each request routed alone, or a fixed share of turns moving, another case if the WG wants
     it. ~~Next: that, then the contract's~~ ~~Next: the contract's
@@ -2232,7 +2233,17 @@ numbers; the order is this note's.
     abstracts' `count: gpus`, `dcp_load`'s `shard_readers`, every abstract, lock, case
     record, catalog entry, and document; every committed fingerprint the one before but
     `five-tensors`'s. ~~The first step's "not verified"~~ verified: 27 of the 28 case runs
-    keep their fingerprints. Not done: stage B (E4 to E6).
+    keep their fingerprints. ~~Not done: stage B (E4 to E6).~~
+    *Stage B built 2026-12-01 (E4 to E6; the note "Item 85's stage B: the nodes and the rank
+    files built"), with the user's decisions of the same day:* sessions a copy
+    (`sessions_copy`, the run's that times the replicas), copies copy-major (`session id div
+    sessions_copy`, revising item 84's `mod`), G1 counted as vLLM's hybrid allocator keeps it
+    (`g1_token_bytes`, `g1_window_bytes`). The KV abstracts' nodes derived from `gpus_node`
+    and TP × PP, an engine larger than a node a server on each node it spans; a file a KV rank
+    (`mla` for PP alone); a case's own constraints over its parameters (`[[constraint]]` in
+    `case.toml`, `param.NAME`), judged at resolve and, by a dry run, before its walk; the case
+    `agentx-scout-h100` (TP 8, `moe`, vLLM's startup check). One copy's demand unchanged. Not
+    done: the model's architecture printed with every result. Next: item 84's stages 2 and 3.
 
 ## 7. Environment
 

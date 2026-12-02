@@ -200,9 +200,13 @@ fill `g1[i].used` and `g1[i].entries` (the cache itself names member 0); a resou
 in an `on_evict` body `member()` is the member its victim was evicted from, beside `victim()`.
 `parallel(index, width, start=, step=)` runs its index over `start + step × k` (the document's
 `from` and `step`); `timeline(..., keyed="lanes")` keys its lanes' draws and demand with
-instance 0's id on every instance. The KV abstracts: `actor("node", count=P.nodes)`, sessions
+instance 0's id on every instance. The KV abstracts: ~~`actor("node", count=P.nodes)`, sessions
 `parallel("sess", ..., start=gpu_id, step=P.nodes)`, a session's engine `(s.index // nodes) %
-copies_node` and its server that mod `servers_node`, both expressions of its index.
+copies_node` and its server that mod `servers_node`~~ since item 85's stage B (2026-12-01)
+`actor("node", count=NODES)`, `NODES` the replicas over the copies a node (`max(1, gpus_node //
+(tp × pp))`), a node's sessions `parallel("sess", copies × P.sessions_copy, start=gpu_id × copies
+× P.sessions_copy, step=1)`, a session's engine `s.index // sessions_copy` less the node's first
+copy and its server that mod `servers_node`, both expressions of its index.
 
 Since contract 0.29 (2026-11-23, brief item 82 stage 2; `DESIGN_REVIEW.md` §3.100, the note
 "Contract 0.29"): **a cache is an object, and one layer.** `g2 = cache(name, order=None,
@@ -410,7 +414,11 @@ The abstract gives each parameter its first state (its default, or required); th
 of one run combine by agreement, in any order (two that set a name to different entries are
 refused, both files named); a rules file freezes by state (`defaults: locked`, `scale:
 required`, `identity_options: locked`) and its constraints, infix text over `fact.` and
-`result.` names (`lock.parse_constraint`), are copied in with their expression form. The lock
+`result.` names (`lock.parse_constraint`), are copied in with their expression form. A case may
+state constraints of its own (since 2026-12-01, brief item 85, E6: vLLM's startup check), a
+`[[constraint]]` table in its `case.toml` with `expr` and `doc`, over the same names and its
+parameters, `param.NAME` (a number every run's abstract declares; never `replicas`, `gpus`, or a
+parameter the storage reports, `lock.check_param_names`), copied in after the rules'. The lock
 pins each run's abstract by its path below `workloads/` and its `ast_sha256`, keeps every
 value's source, and records the fragments and the rules file with their hashes; it is
 rendered one value to a line so its diff is a line per change, and it never carries a

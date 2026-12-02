@@ -147,6 +147,37 @@ def test_the_rules_freeze_by_state_and_copy_their_constraints_in(tmp_path):
             lock.load_rules(rules)
 
 
+def test_a_cases_own_constraints_read_its_parameters(tmp_path):
+    """Brief item 85, E6 (2026-12-01): vLLM's startup check is a case constraint judged at
+    resolve, so a case may state constraints of its own in `case.toml` (`[[constraint]]`, `expr`
+    and `doc`), over the runner's names and its parameters, `param.NAME`, a number every run's
+    abstract declares, never the run's scale or one the storage reports. A rules file still names
+    no parameter, and the lock holds the rules' constraints, then the case's."""
+    case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
+    toml = (case / "case.toml").read_text()
+    (case / "case.toml").write_text(toml + '\n[[constraint]]\nexpr = "param.batch * param.workers <= param.samples"\ndoc = "a startup check"\n')
+    rules = tmp_path / "bench.rules.json"
+    rules.write_text(json.dumps({"rules_version": 1, "constraints": [{"expr": "fact.replicas >= 1"}]}))
+    doc = _lock(case, rules=rules)
+    assert doc["constraints"] == [
+        {"text": "fact.replicas >= 1", "names": ["fact.replicas"], "expr": {"ge": [{"fact": "replicas"}, 1]}},
+        {"text": "param.batch * param.workers <= param.samples", "names": ["param.batch", "param.samples", "param.workers"],
+         "doc": "a startup check", "expr": {"le": [{"mul": [{"param": "batch"}, {"param": "workers"}]}, {"param": "samples"}]}}]
+    for expr, needle in [("param.nope >= 1", "the abstract `toy` declares no parameter `nope`"),
+                         ("param.replicas >= 1", "`param.replicas` is the run's scale, read as fact.replicas"),
+                         ("param.hdr_read >= 1", "parameter `hdr_read` is the storage's, known only at the gate"),
+                         ("param.batch.x >= 1", "`param.batch.x` is not a number, a `fact.`, `result.`, or `param.` name")]:
+        (case / "case.toml").write_text(toml + f'\n[[constraint]]\nexpr = "{expr}"\n')
+        with pytest.raises(BuildError, match=re.escape(needle)):
+            _lock(case)
+    (case / "case.toml").write_text(toml + '\n[[constraint]]\nexpr = "param.batch >= 1"\nwhy = "x"\n')
+    with pytest.raises(BuildError, match=re.escape("a constraint is `expr` and `doc`")):
+        _lock(case)
+    rules.write_text(json.dumps({"rules_version": 1, "constraints": [{"expr": "param.batch >= 1"}]}))
+    with pytest.raises(BuildError, match="a rules file names no parameter"):
+        lock.load_rules(rules)
+
+
 def test_aeiou_params_lock_writes_beside_the_case_and_a_stale_lock_is_found(tmp_path):
     case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
     wl = case.parents[3]

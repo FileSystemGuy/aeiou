@@ -485,6 +485,31 @@ fn a_locks_constraints_are_judged_when_their_names_are_known() {
     assert!(code == 1 && err.contains("constraint `result.min_gpu_busyness > 0.9`: `result.min_gpu_busyness` is not a name of the runner"), "{err}");
 }
 
+/// A case's own constraint over its parameters (brief item 85, E6, 2026-12-01: vLLM's startup
+/// check, a case constraint judged at resolve): `param.NAME` is the declared parameter's number
+/// in effect, known at resolve; one the abstract does not declare, one that is not a number, and
+/// the run's scale (`fact.` names) are refused when the lock is read.
+#[test]
+fn a_cases_constraint_reads_its_parameters_at_resolve() {
+    let constraints = json!([{"text": "param.k * 2 >= param.b div 1024", "expr": {"ge": [{"mul": [{"param": "k"}, 2]}, {"div": [{"param": "b"}, 1024]}]},
+        "names": ["param.k", "param.b"], "doc": "a startup check"}]);
+    let t = tree(json!({"k": {"default": 2}}), json!({"constraints": constraints}));
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(line(&out, "constraint at resolve"), "constraint at resolve: pass param.k * 2 >= param.b div 1024  [a startup check]  (param.b = 4096, param.k = 2)");
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "b=8192"]);
+    assert!(code == 1 && err.contains("constraint(s) not met at resolve, an invalid run, refused before any I/O: param.k * 2 >= param.b div 1024"), "{err}");
+    let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
+    for (name, want) in [("nope", "constraint `param.nope >= 1`: the abstract declares no parameter `nope`"),
+                         ("replicas", "constraint `param.replicas >= 1`: `param.replicas` is the run's scale, read as fact.replicas"),
+                         ("gpus", "constraint `param.gpus >= 1`: `param.gpus` is the run's scale, read as fact.gpus")] {
+        lock["constraints"] = json!([{"text": format!("param.{name} >= 1"), "expr": {"ge": [{"param": name}, 1]}, "names": [format!("param.{name}")]}]);
+        std::fs::write(&t.lock, lock.to_string()).unwrap();
+        let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+        assert!(code == 1 && err.contains(want), "{name}: {err}");
+    }
+}
+
 #[test]
 fn datagen_writes_the_corpus_of_a_locks_values() {
     let t = tree(json!({"k": {"default": 1}, "samples": {"locked": 6}}), json!({}));

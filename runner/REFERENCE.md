@@ -3121,6 +3121,7 @@ defined once here; a change of a definition is a recorded decision:
 | `fact.sum_host_mem` | gate | the hosts' memory summed, each host's `MemTotal` or its cgroup `memory.max`, whichever is less |
 | `fact.min_host_mem` | gate | the least of those |
 | `fact.max_replicas_per_host` | gate | ceil(*R* / hosts) |
+| `param.NAME` | resolve | a case's own constraint only (`[[constraint]]` in its `case.toml`, brief item 85, E6, 2026-12-01): the parameter's number in effect, `tp` and `pp` the run's scale; a name the abstract does not declare as a number, the run's scale's `replicas` and `gpus`, and a parameter the storage reports are refused when the lock is read (`case::check_param_names`); a dry run judges such constraints before its walk (`case::failed_early`) |
 | `result.elapsed_s` | after | seconds from the start gate to the end of the run |
 | `result.busy_fraction` | after | compute × time-scale / (compute × time-scale + stall) over every take of every instance but each instance's first, which waits on the pipeline filling |
 | `result.min_gpu_busy_fraction` | after | the least, over the instances that take, of that busy fraction |

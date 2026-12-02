@@ -322,6 +322,11 @@ pub fn when_of(name: &str) -> Option<When> {
     if let Some((_, w, _)) = NAMES.iter().find(|(n, _, _)| *n == name) {
         return Some(*w);
     }
+    // a case's own constraint over its parameters (brief item 85, E6): known at resolve;
+    // `check_param_names` holds each to a declared number when the lock is read
+    if name.strip_prefix("param.").is_some_and(is_ident) {
+        return Some(When::Resolve);
+    }
     if span_name(name).is_some() || name.strip_prefix("result.lag.").is_some_and(|s| LAG_STATS.iter().any(|(x, _)| *x == s)) {
         return Some(When::After);
     }
@@ -371,6 +376,48 @@ pub fn check_span_names(lock: &Lock, spans: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
+/// Every constraint's `param.NAME` (a case's own, over its parameters; brief item 85, E6) names a
+/// number the abstract declares and resolve knows: never the run's scale, which is `fact.replicas`
+/// and `fact.gpus`, nor a parameter the storage reports, known only at the gate. Checked when the
+/// lock is read, as the spans are.
+pub fn check_param_names(lock: &Lock, ast: &Ast) -> Result<()> {
+    for c in &lock.constraints {
+        for n in names_in(&c.expr) {
+            let Some(p) = n.strip_prefix("param.") else { continue };
+            if matches!(p, "replicas" | "gpus") {
+                bail!("constraint `{}`: `{n}` is the run's scale, read as fact.{p}", c.text);
+            }
+            let Some(decl) = ast.params.get(p) else {
+                if matches!(p, "tp" | "pp") {
+                    continue;
+                }
+                bail!("constraint `{}`: the abstract declares no parameter `{p}`", c.text);
+            };
+            if !matches!(decl.kind, crate::ast::Kind::Int | crate::ast::Kind::Float) {
+                bail!("constraint `{}`: parameter `{p}` is not a number", c.text);
+            }
+            if decl.source.is_some() {
+                bail!("constraint `{}`: parameter `{p}` is the storage's, known only at the gate", c.text);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The parameters a case's constraints read (`param.NAME`): every number in effect, and `tp` and
+/// `pp` of the run's scale.
+pub fn param_facts(params: &crate::eval::Params) -> BTreeMap<String, Num> {
+    use crate::ast::{Literal, PValue};
+    let mut out: BTreeMap<String, Num> = params.values.iter().filter_map(|(k, v)| match v {
+        PValue::Scalar(Literal::Int(n)) => Some((format!("param.{k}"), Num::I(*n))),
+        PValue::Scalar(Literal::Float(x)) => Some((format!("param.{k}"), Num::F(*x))),
+        _ => None,
+    }).collect();
+    out.insert("param.tp".into(), Num::I(params.scale.tp));
+    out.insert("param.pp".into(), Num::I(params.scale.pp));
+    out
+}
+
 impl Constraint {
     /// The time it is checked: the latest of its names'; a name the runner does not define is
     /// refused, so a misspelled result fails at resolve, never after a long run.
@@ -394,7 +441,7 @@ fn names_in(e: &Value) -> Vec<String> {
             Value::Object(o) => {
                 for (k, v) in o {
                     match (k.as_str(), v.as_str()) {
-                        ("fact" | "result", Some(n)) => out.push(format!("{k}.{n}")),
+                        ("fact" | "result" | "param", Some(n)) => out.push(format!("{k}.{n}")),
                         _ => walk(v, out),
                     }
                 }
@@ -470,7 +517,7 @@ pub fn eval(e: &Value, get: &dyn Fn(&str) -> Option<Num>) -> Result<Num> {
                 Ok(())
             };
             match k.as_str() {
-                "fact" | "result" => {
+                "fact" | "result" | "param" => {
                     let n = format!("{k}.{}", v.as_str().unwrap_or(""));
                     get(&n).ok_or_else(|| anyhow!("`{n}` is not known here"))?
                 }
@@ -550,6 +597,22 @@ pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>) -> Resu
         let v = eval(&c.expr, get).with_context(|| format!("constraint `{}`", c.text))?;
         let numbers = names_in(&c.expr).into_iter().collect::<BTreeSet<_>>().into_iter().map(|n| { let v = get(&n).map(Num::show).unwrap_or_default(); (n, v) }).collect();
         out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), when, passed: v.truth(), numbers });
+    }
+    Ok(out)
+}
+
+/// The constraints judged at resolve whose every name is in `known` that fail, before anything
+/// else is done: a dry run's walk follows them (a case's startup check over its parameters,
+/// brief item 85, E6), so a mis-sized case is refused by its check, not by its walk.
+pub fn failed_early(lock: &Lock, known: &BTreeMap<String, Num>) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for c in &lock.constraints {
+        if c.when()? != When::Resolve || !names_in(&c.expr).iter().all(|n| known.contains_key(n)) {
+            continue;
+        }
+        if !eval(&c.expr, &|n| known.get(n).copied()).with_context(|| format!("constraint `{}`", c.text))?.truth() {
+            out.push(c.text.clone());
+        }
     }
     Ok(out)
 }

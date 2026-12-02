@@ -301,6 +301,7 @@ fn resolve_facts_of(c: &Case, model: &aeiou::eval::Model<'_>) -> Result<std::col
     if !needs {
         f.retain(|k, _| k == "fact.gpus" || k == "fact.replicas");
     }
+    f.extend(aeiou::case::param_facts(model.params));
     Ok(f)
 }
 
@@ -1882,6 +1883,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         // the constraints known at resolve, before anything else: one that fails is an invalid run
         known = resolve_facts_of(c, model)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
+        aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
     }
     let apis = |b: BackendKind, s: S3Api| -> String {
@@ -2526,6 +2528,19 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let params = Params::new(&loaded.ast, &cfg)?;
     let mut model = build_model(&loaded.ast, &cfg, &params)?;
     model.traces = loaded.traces.clone();
+    // a case's constraints known at resolve without the projection (its startup check over its
+    // parameters, brief item 85, E6) refuse it before the walk, which a mis-sized case may not finish
+    if let Some(c) = &case {
+        aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
+        let sc = aeiou::eval::scale_of(&loaded.ast, &cfg);
+        let mut known = aeiou::case::param_facts(&params);
+        known.insert("fact.replicas".into(), aeiou::case::Num::I(sc.replicas));
+        known.insert("fact.gpus".into(), aeiou::case::Num::I(sc.gpus()));
+        let failed = aeiou::case::failed_early(&c.lock, &known)?;
+        if !failed.is_empty() {
+            bail!("lock {}: constraint(s) not met at resolve, an invalid run, refused before any I/O: {}", c.lock.name, failed.join("; "));
+        }
+    }
 
     let filter = if let Some(actor) = a.gpu {
         // --gpu names an instance of any template: it must be below the largest count
@@ -2622,8 +2637,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             writeln!(out, "{line}")?;
         }
         expect_id(&a.run.shape, &view)?;
-        let known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
+        let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
+        known.extend(aeiou::case::param_facts(&params));
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
+        aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, &mut verdicts)?;
     }
     for line in report.total.take_lines() {

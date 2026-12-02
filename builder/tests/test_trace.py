@@ -782,7 +782,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     case = case_dir("lmcache_local_disk_tiered", "agentx-tiered")
     out = tmp_path / "trace.jsonl"
     r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered")), "--replicas", "1", "--seed", "1",
-                        "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
+                        "--params-file", str(case / "params.json"), "--param", "sessions_copy=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--emit-trace", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -842,7 +842,7 @@ def test_kv_tiered_g4_reads_each_chunk_from_a_tier_that_holds_it(tmp_path):
     case = case_dir("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")
     out = tmp_path / "trace.jsonl"
     r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1", "--seed", "1",
-                        "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
+                        "--params-file", str(case / "params.json"), "--param", "sessions_copy=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--param", "g4_bytes=1228800000", "--emit-trace", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -898,7 +898,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     case = case_dir("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")
     out = tmp_path / "trace.jsonl"
     r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1", "--seed", "1",
-                        "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
+                        "--params-file", str(case / "params.json"), "--param", "sessions_copy=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--param", "g4_bytes=1228800000", "--emit-trace", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -1715,47 +1715,101 @@ def test_aeiou_trace_has_a_version_as_every_tool_does():
 
 
 @pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
-def test_kv_tiered_is_a_nodes_timeline(tmp_path):
-    """Brief item 84, stage 1 (2026-12-01, DESIGN_REVIEW.md §3.100, the notes "A node's timeline,
-    the tiers' scope by naming, and what an engine is" and "Item 84's contract: designed and
-    approved"): an instance of the actor is a node, `nodes` of them; a node's timeline holds its
-    `copies_node` engines, each with its G1 and its slots, and its `servers_node` LMCache
-    servers, each with its G2, G3, and books of G4; session s is on copy s mod copies, so node s
-    mod nodes; its draws are keyed by its global id, so the demand is the same however the
-    sessions are spread; G3's files are in a directory of their server's, made at the node's
-    start, and G4's names are the same on every node."""
+def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
+    """Brief items 84 and 85 (DESIGN_REVIEW.md §3.100, the notes "Item 84's contract: designed and
+    approved" and "Item 85: replicas, designed and approved", E4 and E5, with the user's
+    per-copy sessions and copy-major affinity of 2026-12-01): an instance of the actor is a
+    node; the copies are the replicas, `max(1, gpus_node div (tp × pp))` a node, contiguous,
+    the nodes as many as they fill; copy c serves sessions c × sessions_copy to its next
+    sessions_copy − 1, keyed by their global ids, so the demand is the same however the
+    copies are spread over nodes and servers; a node's timeline holds its engines (G1, slots)
+    and its servers (G2, G3 a directory made at its start, the books of G4). A chunk is a file
+    a KV rank, `tp × pp` of them (`pp` alone under `mla`), each `chunk_bytes / world`, named by
+    its rank; an engine larger than a node is one instance whose ranks' files are on the
+    servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
         assert ast["ast"] == "0.32" and list(ast["actors"]) == ["node"]
-        assert ast["actors"]["node"]["count"] == {"param": "nodes"}
+        assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
+        assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))
         assert tl["keyed"] == "lanes"
-        counts = {c["name"]: c.get("count") for c in tl["caches"]}
-        assert counts["g1"] == {"param": "copies_node"} and tl["resources"][0]["count"] == {"param": "copies_node"}
-        assert all(counts[t] == {"param": "servers_node"} for t in counts if t != "g1")
         case = case_dir(name, "agentx-tiered-g4" if name.endswith("g4") else "agentx-tiered")
+        base = json.loads((case / "params.json").read_text())
 
-        def dry(nodes, copies, servers=1, trace=None):
-            args = [str(RUNNER), "dry-run", str(ast_path(name)), "--replicas", "1", "--seed", "1",
-                    "--params-file", str(case / "params.json"), "--param", "sessions=4", "--param", "slots=4",
+        def dry(replicas, gpus_node, servers=1, tp=1, pp=1, mla=0, trace=None):
+            doc = json.loads(json.dumps(base))
+            doc["params"].update({"tp": {"default": tp}, "pp": {"default": pp}})
+            pf = tmp_path / f"p-{name}-{replicas}-{gpus_node}-{servers}-{tp}-{pp}-{mla}.json"
+            pf.write_text(json.dumps(doc))
+            args = [str(RUNNER), "dry-run", str(ast_path(name)), "--replicas", str(replicas), "--seed", "1",
+                    "--params-file", str(pf), "--param", "sessions_copy=1", "--param", "slots=4",
                     "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
-                    "--param", "g3_bytes=12288000", "--param", f"nodes={nodes}", "--param", f"copies_node={copies}",
-                    "--param", f"servers_node={servers}"]
+                    "--param", "g3_bytes=12288000", "--param", f"gpus_node={gpus_node}",
+                    "--param", f"servers_node={servers}", "--param", f"mla={mla}"]
             if name.endswith("g4"):
                 args += ["--param", "g4_bytes=12288000"]
             if trace:
                 args += ["--emit-trace", str(trace)]
-            r = subprocess.run(args, capture_output=True, text=True)
-            assert r.returncode == 0, r.stderr
-            return next(l for l in r.stdout.splitlines() if l.startswith("demand "))
+            return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-        # the demand: the same at one node of one engine, two nodes, and two nodes of two engines
-        out = tmp_path / f"{name}.jsonl"
-        assert dry(1, 1) == dry(2, 1) == dry(2, 2, 2, out)
-        recs = [json.loads(line) for line in out.read_text().splitlines()[1:]]
-        g3 = {o["path"] for o in recs if o.get("path", "").startswith("kv/") and o["op"] != "mkdir"}
-        dirs = {p.split("/")[1] for p in g3}
-        assert dirs == {"0", "1", "2", "3"} and all(p.count("/") == 2 for p in g3)    # two servers a node, two nodes
+        def demand(proc):
+            out, err = proc.communicate()
+            assert proc.returncode == 0, err
+            return next(l for l in out.splitlines() if l.startswith("demand "))
+
+        def ops(trace):
+            return [json.loads(line) for line in trace.read_text().splitlines()[1:]]
+
+        # every dry run at once: each a session a copy, the corpus's sessions long to plan
+        out, e5, mla, span = (tmp_path / f"{name}-{k}.jsonl" for k in ("e4", "e5", "mla", "span"))
+        runs = [dry(4, 1), dry(4, 2, 2, trace=out), dry(4, 8), dry(2, 1),
+                dry(1, 2, tp=2, trace=e5), dry(1, 2, tp=2, mla=1, trace=mla), dry(1, 2, tp=2, pp=2, trace=span)]
+        four, two_by_two, short, two, *_ = [demand(p) for p in runs]
+        # E4: the demand of four copies the same on four nodes, two nodes of two copies on two
+        # servers each, and one short node of eight places
+        assert four == two_by_two == short != two
+        recs = ops(out)
         assert sorted(o["path"] for o in recs if o["op"] == "mkdir") == ["kv/0", "kv/1", "kv/2", "kv/3"]
+        g3 = {o["path"] for o in recs if o.get("path", "").startswith("kv/") and o["op"] != "mkdir"}
+        assert {p.split("/")[1] for p in g3} == {"0", "1", "2", "3"} and all(p.count("/") == 2 for p in g3)
         if name.endswith("g4"):
             assert all(o["path"].count("/") == 1 for o in recs if o.get("path", "").startswith("kv4/"))
+
+        # E5: TP 2 on a node of two, a file a rank, half a chunk each, named by the rank
+        recs = ops(e5)
+        names = [o["path"].split("/")[-1] for o in recs if o["op"] == "open" and o.get("path", "").startswith("kv")]
+        ranks = [n.split("@")[0] for n in names]
+        assert set(ranks) == {"0", "1"} and ranks.count("0") == ranks.count("1")
+        assert {o["len"] for o in recs if o["op"] in ("write", "read")} == {2048}
+        # under MLA only PP splits: one file a chunk, the whole chunk
+        recs = ops(mla)
+        assert {o["path"].split("/")[-1].split("@")[0] for o in recs if o["op"] == "open" and o.get("path", "").startswith("kv")} == {"0"}
+        assert {o["len"] for o in recs if o["op"] in ("write", "read")} == {4096}
+        # an engine of four GPUs on nodes of two: one instance, a server on each node it spans,
+        # ranks 0 and 1 on the first, 2 and 3 on the second
+        recs = ops(span)
+        assert sorted(o["path"] for o in recs if o["op"] == "mkdir") == ["kv/0", "kv/1"]
+        where = {(p.split("/")[1], p.split("/")[2].split("@")[0]) for o in recs if o["op"] == "open"
+                 for p in [o.get("path", "")] if p.startswith("kv/")}
+        assert where == {("0", "0"), ("0", "1"), ("1", "2"), ("1", "3")}
+        assert {o["len"] for o in recs if o["op"] in ("write", "read")} == {1024}
+
+
+def test_the_scout_case_checks_vllms_startup_at_resolve():
+    """Brief item 85, E6 (2026-12-01): the Llama-4-Scout case, an engine of TP 8 a node of eight
+    H100s, its chunk a file a KV rank of 6 MiB, G1 counted as vLLM's hybrid allocator keeps it
+    (every token of the global layers, a window of the local ones a slot), and vLLM's startup
+    check a constraint of the case judged at resolve: a G1 that cannot hold one request of
+    max_model_len is refused before anything is planned."""
+    lock = json.loads((case_dir("lmcache_local_disk_tiered", "agentx-scout-h100") / "case.lock.json").read_text())
+    run, = lock["runs"]
+    assert run["params"]["tp"] == {"default": 8} and run["params"]["gpus_node"] == {"default": 8}
+    assert run["params"]["chunk_bytes"]["default"] // 8 == 6 * 1024 * 1024
+    assert [c["names"] for c in lock["constraints"]] == [
+        ["param.g1_bytes", "param.g1_token_bytes", "param.g1_window_bytes", "param.max_model_len"], ["param.cap", "param.max_model_len"]]
+    r = subprocess.run([str(RUNNER), "dry-run", "--case", "agentx-scout-h100", "--replicas", "1", "--seed", "1",
+                        "--param", "g1_bytes=50000000000"], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "constraint(s) not met at resolve, an invalid run, refused before any I/O: param.max_model_len * param.g1_token_bytes" in r.stderr
+    assert "\nfingerprint " not in r.stdout

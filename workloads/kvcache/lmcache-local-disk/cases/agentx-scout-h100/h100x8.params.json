@@ -1,0 +1,8 @@
+{"params_version": 2, "abstract": "lmcache_local_disk_tiered",
+ "doc": "An HGX H100 node, 8 GPUs of 80 GiB of HBM (NVIDIA's \"80GB\", the HBM3 stacks' binary size, not verified against nvidia-smi), Scout at TP 8 an engine a node: G1 the node's 687,194,767,360 bytes of HBM less Scout's bf16 weights, 217,283,587,072 bytes (model.safetensors.index.json's total_size, unsloth's mirror); G2 490 GiB and G3 a 7.68 TB drive a server, the WG's example sizes (DESIGN_REVIEW.md §3.99, the note \"Tier names\"). vLLM's gpu_memory_utilization and activations not taken off, as in agentx-tiered.",
+ "params": {
+  "tp": {"default": 8},
+  "gpus_node": {"default": 8},
+  "g1_bytes": {"default": 469911180288},
+  "g2_bytes": {"default": 526133493760},
+  "g3_bytes": {"default": 7680000000000}}}

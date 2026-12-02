@@ -1,0 +1,21 @@
+# The case (workloads/attributes.toml, DESIGN_REVIEW.md §3.66): its curated attributes and what it runs.
+kind = "unsettled"
+modality = "agentic"
+model-family = "llm"
+model-architecture = "moe"
+accelerator = "h100"
+replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
+
+[[run]]
+ast = "lmcache_local_disk_tiered"
+params = ["llama4-scout.params.json", "h100x8.params.json"]
+
+# vLLM's startup check (0.30.0, `_check_enough_kv_cache_memory`), judged at resolve: G1 holds one
+# request of max_model_len, every token of the global layers and the local layers' window
+[[constraint]]
+expr = "param.max_model_len * param.g1_token_bytes + param.g1_window_bytes <= param.g1_bytes"
+doc = "vLLM's startup check: one request of max_model_len fits G1"
+
+[[constraint]]
+expr = "param.cap <= param.max_model_len"
+doc = "the corpus's longest prompt within the model's context"

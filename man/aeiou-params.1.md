@@ -154,7 +154,10 @@ the abstract reads none of those shapes.
   option locked (`"identity_options": "locked"`); its `constraints`, infix expressions over
   the runner's `fact.` and `result.` names, are parsed into the abstract's expression form
   and copied into the lock with their text. A lock made with rules is a benchmark entry's,
-  kept outside aeiou's tree.
+  kept outside aeiou's tree. A case's own constraints, `[[constraint]]` tables in its
+  `case.toml` (`expr`, `doc`), may also read its parameters as `param.`*NAME* (a number every
+  run's abstract declares, never `replicas`, `gpus`, or a parameter the storage reports); they
+  follow the rules' in the lock.
 - **-o**, **--out** *FILE*
 
   The lock to write. Default *CASE*`/case.lock.json`.

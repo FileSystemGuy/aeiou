@@ -1049,7 +1049,9 @@ side of the wall between plan and run, why it is not library, and its refusals.
   with instance 0's id on every instance (`LANE_KEYED`, `runner/REFERENCE.md` §2), so a
   session's demand is the same however many nodes and engines serve it. Both KV abstracts use
   them and carry 0.31: an instance of the actor `node` is a node (`nodes`, `copies_node`,
-  `servers_node`), session s on node s mod nodes, G3 a directory of its server's.
+  `servers_node`), session s on node s mod nodes, G3 a directory of its server's (the nodes
+  derived from the replicas since item 85's stage B, `nodes` and `copies_node` gone; no
+  contract change).
 - **0.30** (2026-11-29): a timeline's `order`, `plan` (the default, not written) or `run`
   (brief item 83 (i); decided 2026-11-27 as the one input by which "never learn from the run"
   is weakened, designed and approved 2026-11-29, `DESIGN_REVIEW.md` §3.100, the notes

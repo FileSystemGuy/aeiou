@@ -40,7 +40,7 @@ _CMP = {">=": "ge", "<=": "le", ">": "gt", "<": "lt", "==": "eq", "!=": "ne"}
 _FUNCS = {"min", "max"}
 
 
-def parse_constraint(text: str) -> tuple[dict, list[str]]:
+def parse_constraint(text: str, *, params: bool = False) -> tuple[dict, list[str]]:
     """A constraint's infix text as the AST's expression form, and the runner names it reads.
 
     The grammar: `or`, `and`, `not`; one comparison (`>=`, `<=`, `>`, `<`, `==`, `!=`); `+`,
@@ -48,7 +48,8 @@ def parse_constraint(text: str) -> tuple[dict, list[str]]:
     `min(a, b)`, `max(a, b)`; parentheses; and the names `fact.NAME` and `result.NAME`, as
     `{"fact": NAME}` and `{"result": NAME}`, a NAME dotted where the runner's is (a timeline
     span's `result.span.SPAN.STAT`). Nothing else is a name: a rules file names no
-    parameter (§3.78 point 6)."""
+    parameter (§3.78 point 6). A case's own constraint (`params`, brief item 85, E6) may read its
+    parameters too, `param.NAME` as `{"param": NAME}`."""
     toks, pos = [], 0
     while pos < len(text):
         if text[pos:].strip() == "":
@@ -143,9 +144,11 @@ def parse_constraint(text: str) -> tuple[dict, list[str]]:
             return {v: [a, b]}
         if kind == "name" and "." in v:
             space, n = v.split(".", 1)
-            if space in ("fact", "result"):
+            if space in ("fact", "result") or (params and space == "param" and "." not in n):
                 names.append(v)
                 return {space: n}
+        if params:
+            raise BuildError(f"constraint `{text}`: `{v}` is not a number, a `fact.`, `result.`, or `param.` name, or an operator")
         raise BuildError(f"constraint `{text}`: `{v}` is not a number, a `fact.` or `result.` name, or an operator "
                          f"(a rules file names no parameter: DESIGN_REVIEW.md §3.78 point 6)")
 
@@ -205,6 +208,44 @@ def read_case(case_dir) -> list[dict]:
             raise BuildError(f"{f}: a run is `ast = NAME` and `params = FILE` or a list of files")
         out.append({"ast": r["ast"], "fragments": [case_dir / x for x in frags]})
     return out
+
+
+def read_case_constraints(case_dir) -> list[dict]:
+    """A case's own constraints (brief item 85, E6, 2026-12-01: vLLM's startup check judged at
+    resolve), its `case.toml`'s `[[constraint]]` tables, each `expr` and `doc`."""
+    f = pathlib.Path(case_dir) / "case.toml"
+    out = tomllib.loads(f.read_text(encoding="utf-8")).get("constraint", [])
+    if not isinstance(out, list) or not all(isinstance(c, dict) and isinstance(c.get("expr"), str) and set(c) <= {"expr", "doc"}
+                                            and isinstance(c.get("doc", ""), str) for c in out):
+        raise BuildError(f"{f}: a constraint is `expr` and `doc` ([[constraint]], `expr` its text)")
+    return out
+
+
+def _numeric(decl: dict) -> bool:
+    if "default" not in decl:
+        return decl.get("kind") in ("int", "float")
+    d = decl["default"]
+    return isinstance(d, (int, float)) and not isinstance(d, bool)
+
+
+def check_param_names(text: str, names: list, asts: list) -> None:
+    """A case constraint's `param.NAME`s: each a number every run's abstract declares, known at
+    resolve; never the run's scale (`fact.replicas`, `fact.gpus`) or a parameter the storage
+    reports, known only at the gate. The runner's `case::check_param_names` holds the same."""
+    for v in names:
+        if not v.startswith("param."):
+            continue
+        p = v[len("param."):]
+        if p in ("replicas", "gpus"):
+            raise BuildError(f"constraint `{text}`: `{v}` is the run's scale, read as fact.{p}")
+        for ast in asts:
+            decl = ast.get("params", {}).get(p)
+            if decl is None:
+                raise BuildError(f"constraint `{text}`: the abstract `{ast['name']}` declares no parameter `{p}`")
+            if isinstance(decl.get("default"), dict) and "from" in decl["default"]:
+                raise BuildError(f"constraint `{text}`: parameter `{p}` is the storage's, known only at the gate")
+            if not _numeric(decl):
+                raise BuildError(f"constraint `{text}`: parameter `{p}` is not a number")
 
 
 def _sha(path) -> str:
@@ -293,13 +334,14 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
     mechanism = case_dir.parent.parent
     rules_doc = load_rules(rules) if rules else None
     freeze = (rules_doc or {}).get("freeze") or {}
-    runs = []
+    runs, asts = [], []
     for r in read_case(case_dir):
         ast_path = mechanism / f"{r['ast']}.ast.json"
         if not ast_path.exists():
             raise BuildError(f"{case_dir / 'case.toml'}: no abstract `{r['ast']}` in {mechanism} ({ast_path.name})")
         ast = load(ast_path)
         validate(ast, ast_path.name)
+        asts.append(ast)
         runs.append(resolve_run(ast, _rel(ast_path, workloads), sha256(ast), r["fragments"], workloads, freeze))
     lock = {"lock_version": LOCK_VERSION, "name": f"{mechanism.name}/{case_dir.name}"}
     if rules_doc and rules_doc.get("doc"):
@@ -307,10 +349,14 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
     lock["runs"] = runs
     if freeze:
         lock["freeze"] = {k: freeze[k] for k in FREEZE if k in freeze}
-    if rules_doc and rules_doc.get("constraints"):
+    # the rules' constraints, then the case's own, which may read its parameters
+    constraints = [(c, False) for c in (rules_doc or {}).get("constraints", [])] + [(c, True) for c in read_case_constraints(case_dir)]
+    if constraints:
         lock["constraints"] = []
-        for c in rules_doc["constraints"]:
-            expr, names = parse_constraint(c["expr"])
+        for c, own in constraints:
+            expr, names = parse_constraint(c["expr"], params=own)
+            if own:
+                check_param_names(c["expr"], names, asts)
             lock["constraints"].append({"text": c["expr"], "expr": expr, "names": names, **({"doc": c["doc"]} if "doc" in c else {})})
     frags = sorted({_rel(f, workloads): f for r in read_case(case_dir) for f in r["fragments"]}.items())
     lock["provenance"] = {

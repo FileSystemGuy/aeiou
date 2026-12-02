@@ -171,6 +171,15 @@ speech = { meaning = "A speech or audio model." }
 recommender = { meaning = "A recommender model with embedding tables.", search = ["dlrm"] }
 discriminative = { meaning = "A model returning typed decisions with their probabilities rather than generated text.", search = ["classifier", "decision model"] }
 
+[attribute.model-architecture]
+meaning = "Whether the served model's layers are dense or a mixture of experts, printed with every result: vLLM steps an MoE model's data-parallel ranks in lockstep, which the KV abstracts do not model, a stated limit (DESIGN_REVIEW.md §3.100, the note \"A node's timeline, the tiers' scope by naming, and what an engine is\"; brief item 84, 2026-12-01)."
+source = "curated"
+level = "case"
+required = false
+[attribute.model-architecture.values]
+dense = { meaning = "Every parameter takes part in every token." }
+moe = { meaning = "A mixture of experts: a router sends each token to some of the experts.", search = ["mixture of experts", "sparse"] }
+
 [attribute.accelerator]
 meaning = "The accelerator a use case's batch and step time are for: its memory sets the batch, and the batch and the accelerator set a step's compute (DESIGN_REVIEW.md §3.78 points 1 and 18). A use case's directory is named for its job and this value (`unet3d-h100`); code reads the record. An example case, traced on a stand-in, names one only if its trace ran on it."
 source = "curated"

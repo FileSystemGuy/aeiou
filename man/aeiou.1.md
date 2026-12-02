@@ -57,8 +57,8 @@ in effect, the command line's replacements of a default included, and the identi
 (`--seed`, `--posix`, `--cache`, `--s3`, `--time-scale`, `--rank-rotate`, `--write-compress`),
 and leaves out the values the lock requires the submission to give and the numbers the
 storage reports. A lock made with a benchmark's rules may hold **constraints** over the
-runner's `fact.` and `result.` names (FACTS AND RESULTS), each judged when its names are
-known: at resolve, at the start gate (before any I/O; one that fails refuses the run), or
+runner's `fact.` and `result.` names (FACTS AND RESULTS), and a case may state its own over
+its parameters too (`param.`*NAME*), each judged when its names are known: at resolve, at the start gate (before any I/O; one that fails refuses the run), or
 after the run (one that fails is a valid run that did not pass: exit status 3).
 
 Every subcommand prints, after the `abstract` line, a block listing every option with its
@@ -1054,6 +1054,8 @@ empties namespace roots: `--root` is the storage under test, shared by every hos
 The names a lock's constraints read (contract 0.11), each defined here and in
 `runner/REFERENCE.md` §17, with the time it is known:
 
+- **param.**_NAME_ (resolve): a case's own constraint only, the parameter's number in effect;
+  `dry-run` judges such a constraint before its walk.
 - **fact.replicas** (resolve): *R*, the replicas of the run.
 - **fact.gpus** (resolve): the GPUs of the run, *R* × `tp` × `pp`.
 - **fact.dataset_bytes** (resolve): every dataset's bytes as `datagen` writes them.

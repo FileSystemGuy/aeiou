@@ -1,0 +1,11 @@
+{"params_version": 2, "abstract": "lmcache_local_disk_tiered",
+ "doc": "Llama-4-Scout-17B-16E served by vLLM with LMCache (brief item 85, E6; DESIGN_REVIEW.md §3.100, the note \"The case's model: a 1M-context engine, Llama-4-Scout proposed\"): 48 layers of 8 KV heads of 128 at bf16, 196,608 bytes of KV a token, a chunk of 256 tokens 50,331,648 bytes, one file a KV rank as LMCache 0.5.5 stores it (its 36 chunked-local layers as full attention); G1 keeps every token of the 12 global layers (49,152 bytes a token) and a window of 8,192 tokens of the 36 local layers (147,456 bytes a token) a running request; max_model_len 1,000,000 as vLLM's blog serves it on 8×H100 (config.json, unsloth's mirror of Meta's weights, and vllm.ai/blog/2025-04-05-llama4, read 2026-12-01).",
+ "params": {
+  "chunk_bytes": {"default": 50331648},
+  "g1_token_bytes": {"default": 49152},
+  "g1_window_bytes": {"default": 1207959552},
+  "max_model_len": {"default": 1000000},
+  "mla": {"default": 0},
+  "sessions_copy": {"default": 40},
+  "window_s": {"default": 3600},
+  "slots": {"default": 16}}}

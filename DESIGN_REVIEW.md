@@ -14901,7 +14901,9 @@ line and its sub-agents, on one copy for its life, closest to a KV-aware router;
 request routed alone, its turns landing on other copies and most hits read across engines,
 through G2 on a node and G4 across nodes, about what vLLM's balancer does with no router in
 front, the heaviest case for G4; (C) a WG-fixed share of turns moving, a parameter no trace sets.
-*Decided: (A), the copy `session id mod copies`*, the node the copy's (copy div copies a node),
+*Decided: (A), the copy ~~`session id mod copies`~~ `session id div sessions_copy` (revised by
+the user 2026-12-01 with sessions a copy, the note "Item 85's stage B: the nodes and the rank
+files built")*, the node the copy's (copy div copies a node),
 nothing routed on load or on the KV's place. Session ids are positional and arrival times drawn
 apart from them, so every copy is given the same count of sessions. Stated limits: no session
 moves between copies, so across nodes only the shared prefix is read through G4, G4 lightly
@@ -15147,7 +15149,73 @@ as `Scale` has them, and `aeiou-datagen` the same. The describer says an actor o
 count is one a replica and one counted `gpus` one a GPU. Checked before any test was changed:
 of the 28 committed case runs, 27 fingerprints are the ones `--gpus` gave; `five-tensors` moved,
 as expected, from 2 GPUs of its TP-8 group to one replica of 8 GPUs (`bdf90abfc4404713`, 98,728
-ops). Every abstract, lock, shape, and description regenerated. Not done: stage B.
+ops). Every abstract, lock, shape, and description regenerated. ~~Not done: stage B.~~ Stage B
+in the note below.
+
+**Item 85's stage B: the nodes and the rank files built, and the Scout case (2026-12-01; E4 to
+E6 as approved, with three decisions of the user's the same day, each put as a question with a
+recommendation and taken: "Per copy (Recommended)", "div sc (Recommended)", and "Hybrid, in
+tokens (Rec.)").** No contract change: the KV abstracts, a case, and the lock's constraints.
+*Sessions per copy (decided).* The case's `sessions` was the run's; with copies set by
+`--replicas`, raising the replicas would have spread the same sessions thinner. Now
+`sessions_copy`, the run's `sessions_copy × replicas`, so the load follows the replicas, as the
+measured 40 sessions of one engine (the note "What a benchmark host plays, measured") read.
+*Affinity copy-major (decided; revises the note "How sessions reach copies: affinity by
+formula").* `copy = session id mod R` left a node's sessions no single progression of a
+`parallel`, so every node would have walked every session and skipped the others' with a
+`when`. Now `copy = session id div sessions_copy`: copy c serves sessions `c × sessions_copy` to
+the next `sessions_copy − 1`, a node's sessions one range, and a copy's sessions the same at
+every replica count. Still one copy a session for life, nothing routed on load; the run's
+sessions and their demand the same set as under `mod`.
+*E4 built.* An engine `tp × pp` GPUs; `max(1, gpus_node div (tp × pp))` copies a node; the
+nodes `⌈replicas / that⌉`, the instances of the actor `node`; the parameters `nodes` and
+`copies_node` gone, `gpus_node` the accelerator fragment's, `servers_node` kept for an engine
+that fits a node; an engine larger than a node one instance with a server on each node it
+spans (`⌈tp × pp / gpus_node⌉`), each server holding its nodes' ranks' share of a chunk, so its
+capacity in chunks is its bytes times that count over `chunk_bytes`.
+*E5 built.* `mla` (0 or 1) a model parameter; the KV world `tp × pp`, or `pp` under MLA; a
+chunk's file a rank, `kv/SERVER/RANK@KEY.EXT` and `kv4/RANK@KEY.EXT`, `chunk_bytes / world`
+each, every lookup `stat`, load, store, and unlink issued a rank, a rank's file on the server of
+its node; the stated assumption that a chunk's rank files are counted, stored, and evicted
+together (one entry of a cache stands for them).
+*Checked.* At one copy (`gpus_node` 1, TP 1) the demand at seed 1 is stage 1's, on the small
+tiers of the tests (`5eb84fb0ac7824ba`, `8b125bfcf8d17083`) and on both cases (`c6deb2b2323dab6e`,
+`950042ac4cb28bdc`); the fingerprints move, the files' names now holding the rank. Found on
+the way: the first build moved the demand, though every draw's and `demand`'s site was
+unchanged: the copies a node had been named `E`, which the script's step kinds already use
+(`E` for extend), so the generator's choices read the copies; renamed. The test
+(`test_kv_tiered_nodes_follow_the_replicas`): four copies' demand the same on four nodes, two
+nodes of two copies on two servers each, and one short node of eight places; TP 2 two files a
+chunk of half each, named by rank; MLA one; TP 2 × PP 2 on nodes of two one instance, ranks 0
+and 1 on the first node's server, 2 and 3 on the second's.
+*G1 under vLLM's hybrid allocator (decided).* The abstract counted G1 in blocks of every
+layer's bytes; vLLM keeps every token of Scout's 12 global layers only, and of its 36
+chunked-local layers a window a running request. Now `g1_token_bytes` (the full-attention
+layers' bytes a token, 0 for every layer's, as before) and `g1_window_bytes` (a request's
+window of the others, set aside a slot); G1's blocks `(g1_bytes − slots × g1_window_bytes) /
+(g1_token_bytes × 64)`. The chunk files stay every layer's, as LMCache stores them; storage
+holds about four times what G1 holds of a long request, the application's own behaviour.
+*A case's own constraints (built for E6's startup check).* A rules file still names no
+parameter (§3.78 point 6); a case may now state constraints in its `case.toml`
+(`[[constraint]]`, `expr` and `doc`), over the runner's names and its own parameters,
+`param.NAME`, a number every run's abstract declares, known at resolve, never the run's scale
+(`fact.replicas`, `fact.gpus`) or a parameter the storage reports. The lock holds the rules'
+constraints, then the case's; `aeiou-params lock` and the runner (`case::check_param_names`)
+refuse the same names; a dry run judges the constraints it can before its walk, so a mis-sized
+case is refused by its check and not by "it can never fit".
+*E6 built: `agentx-scout-h100`.* Two fragments, the model's (`chunk_bytes` 50,331,648,
+`g1_token_bytes` 49,152, `g1_window_bytes` 8,192 × 147,456, `max_model_len` 1,000,000, `mla` 0)
+and the node's (TP 8, `gpus_node` 8, G1 8 × 80 GiB less 217,283,587,072 bytes of bf16 weights, G2
+and G3 the WG's example sizes); `model-architecture = "moe"`, an attribute added; two
+constraints, vLLM's startup check (`max_model_len × g1_token_bytes + g1_window_bytes ≤
+g1_bytes`) and the corpus's `cap` within `max_model_len`. Sources, read 2026-12-01 through a
+fetch agent: the weights' `total_size` from `model.safetensors.index.json` and the layers from
+`config.json` in unsloth's mirror (Meta's repository is gated); `--tensor-parallel-size 8
+--max-model-len 1000000` on 8×H100 from vLLM's Llama 4 post; the H100 SXM's "80GB" from NVIDIA's
+page, read as 80 GiB, not checked against `nvidia-smi`. Its demand at seed 1 is
+`agentx-tiered`'s (the same sessions); its plan at one replica 124,009,305 ops, 134 TiB read.
+Not done: printing the model's architecture with every result (E3), the MoE lockstep (a stated
+limit), a capture of the pair (the lab rig's). Next: item 84's stages 2 and 3.
 
 ## 4. Plan changes
 

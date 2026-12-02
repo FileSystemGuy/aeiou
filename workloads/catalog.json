@@ -148,6 +148,16 @@
       ]
     },
     {
+      "name": "model-architecture",
+      "source": "curated",
+      "level": "case",
+      "multiple": false,
+      "values": [
+        "dense",
+        "moe"
+      ]
+    },
+    {
       "name": "accelerator",
       "source": "curated",
       "level": "case",
@@ -1001,6 +1011,53 @@
       ]
     },
     {
+      "name": "lmcache-local-disk/agentx-scout-h100",
+      "dir": "kvcache/lmcache-local-disk/cases/agentx-scout-h100",
+      "lock": "kvcache/lmcache-local-disk/cases/agentx-scout-h100/case.lock.json",
+      "description": "kvcache/lmcache-local-disk/cases/agentx-scout-h100/DESCRIPTION.md",
+      "replicas": [
+        1
+      ],
+      "attributes": {
+        "category": "kvcache",
+        "application": "vllm-lmcache",
+        "format": "lmcache-chunks",
+        "phase": [
+          "inference"
+        ],
+        "domain": [
+          "ai"
+        ],
+        "kind": "unsettled",
+        "modality": "agentic",
+        "model-family": "llm",
+        "model-architecture": "moe",
+        "accelerator": "h100"
+      },
+      "runs": [
+        {
+          "ast": "lmcache_local_disk_tiered",
+          "does": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
+          "is": "Llama-4-Scout-17B-16E served by vLLM with LMCache (brief item 85, E6; DESIGN_REVIEW.md §3.100, the note \"The case's model: a 1M-context engine, Llama-4-Scout proposed\"): 48 layers of 8 KV heads of 128 at bf16, 196,608 bytes of KV a token, a chunk of 256 tokens 50,331,648 bytes, one file a KV rank as LMCache 0.5.5 stores it (its 36 chunked-local layers as full attention); G1 keeps every token of the 12 global layers (49,152 bytes a token) and a window of 8,192 tokens of the 36 local layers (147,456 bytes a token) a running request; max_model_len 1,000,000 as vLLM's blog serves it on 8×H100 (config.json, unsloth's mirror of Meta's weights, and vllm.ai/blog/2025-04-05-llama4, read 2026-12-01). An HGX H100 node, 8 GPUs of 80 GiB of HBM (NVIDIA's \"80GB\", the HBM3 stacks' binary size, not verified against nvidia-smi), Scout at TP 8 an engine a node: G1 the node's 687,194,767,360 bytes of HBM less Scout's bf16 weights, 217,283,587,072 bytes (model.safetensors.index.json's total_size, unsloth's mirror); G2 490 GiB and G3 a 7.68 TB drive a server, the WG's example sizes (DESIGN_REVIEW.md §3.99, the note \"Tier names\"). vLLM's gpu_memory_utilization and activations not taken off, as in agentx-tiered.",
+          "attributes": {
+            "api": "sync",
+            "writes": "yes",
+            "inputs": "no",
+            "status": "untraced",
+            "run_length_read": "medium",
+            "run_length_write": "medium",
+            "request_size_read": "medium",
+            "request_size_write": "medium",
+            "read_share": "read-mostly",
+            "metadata": "high",
+            "reads_own_writes": "yes",
+            "reread": "repeated",
+            "skew": "skewed"
+          }
+        }
+      ]
+    },
+    {
       "name": "lmcache-local-disk/agentx-tiered",
       "dir": "kvcache/lmcache-local-disk/cases/agentx-tiered",
       "lock": "kvcache/lmcache-local-disk/cases/agentx-tiered/case.lock.json",
@@ -1025,7 +1082,7 @@
       "runs": [
         {
           "ast": "lmcache_local_disk_tiered",
-          "does": "One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
+          "does": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
           "is": "AgentX sessions on one engine with the WG's example tier sizes (the user, 2026-11-13, DESIGN_REVIEW.md §3.99 note \"Tier names\"): G1 180 GiB of HBM less Llama 3.1 8B's bf16 weights (8,030,261,248 parameters, 16,060,522,496 bytes), G2 490 GiB, G3 a 7.68 TB drive; the model's 128 KiB of KV a token, 32 MiB a chunk; 40 sessions arriving over an hour on 16 slots, not yet the WG's operating point.",
           "attributes": {
             "api": "sync",
@@ -1070,7 +1127,7 @@
       "runs": [
         {
           "ast": "lmcache_local_disk_tiered_g4",
-          "does": "One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2, and two L2 adapters, G3 and G4, each a directory under test.",
+          "does": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2, and two L2 adapters, G3 and G4, each a directory under test.",
           "is": "A what-if of agentx-tiered with two L2 adapters (brief item 78): the same sessions, engine, G1, and G2; G3 a 960 GB node-local drive, small enough that it evicts within the run, and G4 7.68 TB of shared storage, which then serves what G3 dropped. The G3 and G4 sizes are this project's, chosen so that both tiers are exercised, not the WG's.",
           "attributes": {
             "api": "sync",

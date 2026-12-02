@@ -264,7 +264,7 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
         .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
-    overrides.push(("sessions".into(), sessions));
+    overrides.push(("sessions_copy".into(), sessions));
     // tiers small enough that two sessions load and evict: 8, 12, and 16 GiB
     for (k, v) in [("g1_bytes", 64i64 << 30), ("g2_bytes", 8 << 30), ("g3_bytes", 16 << 30)] {
         overrides.retain(|(n, _)| n != k);

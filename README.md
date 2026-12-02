@@ -588,7 +588,7 @@ note "Item 84's contract: designed and approved"): contract 0.31's caches and re
 `step`, and a timeline keyed by its lanes; both KV abstracts an actor `node` of `nodes`
 instances, each with `copies_node` engines (their G1 and slots) and `servers_node` LMCache
 servers (their G2, a G3 directory of their own, made at the node's start, and their books of
-G4), session s on node s mod nodes, its demand the same however the sessions are spread, by
+G4), session s on node s mod nodes (until item 85's stage B, below), its demand the same however the sessions are spread, by
 dry run. Not done: the answers that steer on a shared adapter (stage 2), several hosts (stage
 3)~~, and the run's size in replicas (item 85)~~.
 
@@ -600,9 +600,21 @@ R, and `dcp_save`, `dcp_load`, and `safetensors_load` count one actor a GPU. Eve
 regenerated and every lock re-locked; every committed case's fingerprint unchanged but
 `five-tensors`'s (one replica of 8 GPUs where it ran 2 of its TP-8 group). Every result prints
 replicas, TP, PP, and GPUs; the facts are `fact.replicas`, `fact.gpus`,
-`fact.min_samples_per_replica`, `fact.max_replicas_per_host`. Not done: stage B, the KV
+`fact.min_samples_per_replica`, `fact.max_replicas_per_host`. ~~Not done: stage B, the KV
 abstracts' nodes derived from `gpus_node` and TP × PP, a file a KV rank, and the
-Llama-4-Scout case (E4 to E6).
+Llama-4-Scout case (E4 to E6).~~
+
+Item 85's stage B (2026-12-01; `DESIGN_REVIEW.md` §3.100, the note "Item 85's stage B: the
+nodes and the rank files built"): the KV abstracts' copies are the replicas, `max(1, gpus_node
+div (tp × pp))` a node, the nodes as many as they fill (`nodes` and `copies_node` gone), copy c
+serving sessions `c × sessions_copy` onward (`sessions` is now `sessions_copy`, a copy's), an
+engine larger than a node a server on each node it spans; a chunk a file a KV rank (`mla` for
+PP alone), named `RANK@KEY`; G1 counted as vLLM's hybrid allocator keeps it (`g1_token_bytes`,
+`g1_window_bytes`); a case's own constraints over its parameters (`[[constraint]]` in
+`case.toml`, `param.NAME`), judged at resolve, and by a dry run before its walk; the case
+`agentx-scout-h100`, Llama-4-Scout at TP 8 on a node of eight H100s, `moe`, with vLLM's startup
+check. One copy's demand is stage 1's. Not done: the model's architecture printed with every
+result, a capture of LMCache with Scout, and item 84's stages 2 and 3.
 
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
