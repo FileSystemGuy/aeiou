@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "npy_per_sample",
-      "ast_sha256": "f07ca8265eb5f31ac96dad7809181dd712e2ced15d133cb235e1c51ff83708b8",
+      "ast_sha256": "4d7d169cec4780a8c40d9b786b030f43a7cf03ac92bc2da9bacd2460343d5e78",
       "params": "case.lock.json",
-      "params_sha256": "0d68b287bf7ca19984ba20f9708f8d4438a5700a648b97fd9ef8d4da813f9f12",
-      "gpus": 1,
+      "params_sha256": "0133027de899ba8d5d0d2988db2816d57732d3aa5f038efa7df8d810f8e701d8",
+      "replicas": 1,
       "seeds": [
         1,
         2,

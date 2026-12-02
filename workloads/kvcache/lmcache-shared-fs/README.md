@@ -64,7 +64,7 @@ done
   runs the chunks loaded are the hit chunks less the whole chunks the engine held.
 
 The reader's namespace is declared `same_run` (contract 0.4): `aeiou run` refuses the
-reader unless its `--seed`, `--gpus`, and parameters are the writer's.
+reader unless its `--seed`, `--replicas`, and parameters are the writer's.
 
 The case's `writer.params.json` and `reader.params.json` hold the same values, the ones of
 ~~`../lmcache-local-disk/cases/sharegpt-chat/params.json`~~

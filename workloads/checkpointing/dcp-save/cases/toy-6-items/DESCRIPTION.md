@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-Every rank writes its shard file per checkpoint step; rank 0 writes .metadata through a temp file and rename. In the catalog it is `checkpointing/dcp-save`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`toy-6-items`: model-state data), its parameters holding at 2 GPUs. Traced: a capture is within the tolerances. It writes the objects of `ckpt_dir`, each 0 bytes. It writes the objects of `ckpt`, each as written. It writes the objects of `ckpt_meta`, each 2.5 KiB. Each of the 2 `gpu` actors (one per GPU): 200 times: compute for 323 ms; when `(step mod ckpt_every) = 0`, a barrier with every GPU; in phase `ckpt_write`, mkdir, stat, open for writing, fstat, ioctl TCGETS, lseek; 6 times: lseek; when `item_bytes[t] > buf`, write 704 bytes, write `item_bytes[t]`, write `trailer − (item_bytes[t] mod 64)`, otherwise write `hdr + item_bytes[t] + trailer − (item_bytes[t] mod 64)`; lseek; fsync, close; a barrier with every GPU; when `actor id = 0`, on an object of `ckpt_meta`, open for writing, fstat, ioctl TCGETS, lseek, write 2.5 KiB, fsync, close, stat, rename; a barrier with every GPU. Measured by dry run at 2 GPUs (154 ops: 58 write, 54 lseek, 6 close, 6 fstat, 6 fsync, 6 ioctl, 6 open, 6 stat, 4 mkdir, 2 rename; nothing read, 290.0 MiB written): write runs: large (64 MiB); write requests: medium (16 MiB); share of bytes read: write-only (0%); metadata ops per data op: medium (0.517); reads its own writes: no; share of accessed bytes on the most accessed 1% of bytes: uniform (1.5%).
+Every rank writes its shard file per checkpoint step; rank 0 writes .metadata through a temp file and rename. In the catalog it is `checkpointing/dcp-save`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`toy-6-items`: model-state data), its parameters holding at 2 replicas. Traced: a capture is within the tolerances. It writes the objects of `ckpt_dir`, each 0 bytes. It writes the objects of `ckpt`, each as written. It writes the objects of `ckpt_meta`, each 2.5 KiB. Each of the 2 `gpu` actors (one per GPU): 200 times: compute for 323 ms; when `(step mod ckpt_every) = 0`, a barrier with every GPU; in phase `ckpt_write`, mkdir, stat, open for writing, fstat, ioctl TCGETS, lseek; 6 times: lseek; when `item_bytes[t] > buf`, write 704 bytes, write `item_bytes[t]`, write `trailer − (item_bytes[t] mod 64)`, otherwise write `hdr + item_bytes[t] + trailer − (item_bytes[t] mod 64)`; lseek; fsync, close; a barrier with every GPU; when `actor id = 0`, on an object of `ckpt_meta`, open for writing, fstat, ioctl TCGETS, lseek, write 2.5 KiB, fsync, close, stat, rename; a barrier with every GPU. Measured by dry run at 2 replicas (154 ops: 58 write, 54 lseek, 6 close, 6 fstat, 6 fsync, 6 ioctl, 6 open, 6 stat, 4 mkdir, 2 rename; nothing read, 290.0 MiB written): write runs: large (64 MiB); write requests: medium (16 MiB); share of bytes read: write-only (0%); metadata ops per data op: medium (0.517); reads its own writes: no; share of accessed bytes on the most accessed 1% of bytes: uniform (1.5%).
 
 ## The account
 
@@ -14,6 +14,8 @@ Every rank writes its shard file per checkpoint step; rank 0 writes .metadata th
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `steps` | 200 | none | count |  |
 | `step_time` | 323 ms | none | ns | compute per step: the model's on its accelerator |
 | `ckpt_every` | 100 | none | count |  |
@@ -84,7 +86,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 2 GPUs, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 2 replicas, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 154: 58 `write`, 54 `lseek`, 6 `close`, 6 `fstat`, 6 `fsync`, 6 `ioctl`, 6 `open`, 6 `stat`, 4 `mkdir`, 2 `rename`; nothing read, 290.0 MiB written.
 

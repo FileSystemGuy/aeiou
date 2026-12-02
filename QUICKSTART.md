@@ -41,12 +41,12 @@ aeiou datagen $W/file_per_sample.ast.json --root /mnt/sut/aeiou \
     --params-file $W/params/smoke.params.json
 
 # 3. run it: 2 emulated GPUs, 50 steps, the JSON report in run.json
-aeiou run $W/file_per_sample.ast.json --root /mnt/sut/aeiou --gpus 2 --seed 1 \
+aeiou run $W/file_per_sample.ast.json --root /mnt/sut/aeiou --replicas 2 --seed 1 \
     --params-file $W/params/smoke.params.json --report-json run.json
 
 # 4. the same run scaled out over two client hosts, one emulated GPU on each
 aeiou-launch node1 node2 -- $PWD/bin/aeiou run $PWD/$W/file_per_sample.ast.json \
-    --root /mnt/sut/aeiou --gpus 2 --seed 1 \
+    --root /mnt/sut/aeiou --replicas 2 --seed 1 \
     --params-file $PWD/$W/params/smoke.params.json --report-json /tmp/run-2hosts.json
 ```
 
@@ -79,13 +79,13 @@ case this release can run, and `--where` narrows the list by the catalog's attri
 aeiou cases --where category=kvcache --where 'kind!=example'
 aeiou cases sift1m-nocache            # one case, and the commands that run it
 aeiou datagen --case diskann-search/sift1m-nocache --root /mnt/sut/aeiou-diskann
-aeiou run --case diskann-search/sift1m-nocache --gpus 1 --root /mnt/sut/aeiou-diskann
+aeiou run --case diskann-search/sift1m-nocache --replicas 1 --root /mnt/sut/aeiou-diskann
 ```
 
 ## Other workloads
 
 Every `workloads/**/*.ast.json` runs the same way. Most abstracts require the values of a
-job, which a case gives (above) or a parameter file does; `aeiou dry-run ABSTRACT --gpus 1`
+job, which a case gives (above) or a parameter file does; `aeiou dry-run ABSTRACT --replicas 1`
 alone names every value it still lacks, and `--param k=v` gives one. The `tfrecord_stream`, `parquet_stream`, and
 `hdf5_map` workloads read container files (TFRecord, Parquet, HDF5) that `aeiou datagen`
 writes as it writes any other. Each abstract's dataset lands under its `--root` (`train/`

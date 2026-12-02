@@ -5,7 +5,7 @@
     {
       "name": "diskann_build",
       "abstract": "vector-search/diskann-build/diskann_build.ast.json",
-      "ast_sha256": "82fd7017215809c2bc219ddf52a247499da4a81a33d7cb97b660548a0b1ace83",
+      "ast_sha256": "f4787f9f36cc81fa5f6f79d3518aa8d383b0093db377d97c33b8de98f02e09ff",
       "params": {
         "big": {"default": 2147479552},
         "build_time": {"default": 20000000000},
@@ -17,13 +17,15 @@
         "n": {"default": 1000000},
         "overlap": {"default": 2},
         "partition_time": {"default": 91000000000},
+        "pp": {"default": 1},
         "pq_code": {"default": 32},
         "pq_train": {"default": 59000000000},
         "sample_rows": {"default": 100131},
         "sector": {"default": 4096},
         "shard_index_bytes": {"default": 22106102},
         "shards": {"default": 13},
-        "stream": {"default": 8191}
+        "stream": {"default": 8191},
+        "tp": {"default": 1}
       },
       "sources": {
         "big": "abstract",
@@ -36,13 +38,15 @@
         "n": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "overlap": "abstract",
         "partition_time": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
+        "pp": "abstract",
         "pq_code": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "pq_train": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "sample_rows": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "sector": "abstract",
         "shard_index_bytes": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "shards": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
-        "stream": "abstract"
+        "stream": "abstract",
+        "tp": "abstract"
       }
     }
   ],

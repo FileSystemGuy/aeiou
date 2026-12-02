@@ -142,8 +142,8 @@ impl Missing {
 
 /// The abstract every subcommand but `check` takes, as `Missing` lists it.
 pub const ABSTRACT: (&str, &str) = ("<ABSTRACT_PATH>", "the abstract (`.ast.json`, written by aeiou-build from a builder script)");
-/// `--gpus`, as `run` and `dry-run` list it.
-pub const GPUS: (&str, &str) = ("--gpus <GPUS>", "number of instances of every actor template whose count is `gpus`");
+/// `--replicas`, as `run` and `dry-run` list it.
+pub const REPLICAS: (&str, &str) = ("--replicas <REPLICAS>", "number of replicas (data-parallel replicas or engines), the instances of every actor template whose count is not its own");
 
 /// `--root`, as `run` and `datagen` list it: the parenthetical names the layers it may come from.
 pub fn root(sub: &str) -> (&'static str, &'static str, String) {
@@ -179,7 +179,7 @@ mod tests {
         let clap = "error: unexpected argument '--foo' found\n\nUsage: aeiou run [OPTIONS]\n\nFor more information, try '--help'.\n";
         assert_eq!(reframe(clap, "aeiou run", usage), "aeiou run: unexpected argument '--foo' found\n\nUsage: aeiou run [OPTIONS]\n\nFor more information, try 'aeiou run --help'.\n");
         // an invalid value: clap leaves the usage out, the frame puts it in
-        let clap = "error: invalid value 'x' for '--gpus <GPUS>': invalid digit found in string\n\nFor more information, try '--help'.\n";
-        assert_eq!(reframe(clap, "aeiou run", usage), "aeiou run: invalid value 'x' for '--gpus <GPUS>': invalid digit found in string\n\nUsage: aeiou run [OPTIONS]\n\nFor more information, try 'aeiou run --help'.\n");
+        let clap = "error: invalid value 'x' for '--replicas <REPLICAS>': invalid digit found in string\n\nFor more information, try '--help'.\n";
+        assert_eq!(reframe(clap, "aeiou run", usage), "aeiou run: invalid value 'x' for '--replicas <REPLICAS>': invalid digit found in string\n\nUsage: aeiou run [OPTIONS]\n\nFor more information, try 'aeiou run --help'.\n");
     }
 }

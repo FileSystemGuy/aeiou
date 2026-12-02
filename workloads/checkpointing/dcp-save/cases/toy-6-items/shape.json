@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "dcp_save",
-      "ast_sha256": "e6e32c0b1dcef35ff92cda6d80efe857d3355516770d18e02d1f53c792d3df10",
+      "ast_sha256": "7f1bdd2e10a45b6ee5b8e0ba31b676ad9cc5810a0f1b815bfc11cb93129db846",
       "params": "case.lock.json",
-      "params_sha256": "eec0f00b4dd68b97c3aab20afba7b94a0dae1adc6ac212fa52a1ffaabb1e17de",
-      "gpus": 2,
+      "params_sha256": "0810f2534176a8943363897fb6fe93fb29a192d917df95b697c1ad607b484d40",
+      "replicas": 2,
       "seeds": [
         1,
         2,

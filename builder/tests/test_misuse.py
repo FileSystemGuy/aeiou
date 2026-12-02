@@ -76,7 +76,7 @@ DECLARATIONS = [
                                                            samples_per_file=1, format={"class": "x", "framing": {"columns": [{"weight": 0.5}]}}),
      "dataset e: column weights sum to 0.5, not 1"),
     ("a parameter set on P", lambda k: setattr(k.P, "n", 3), "declare parameters with Workload.param() or Workload.params()"),
-    ("an undeclared parameter", lambda k: k.P.nope, "no parameter 'nope'; declared: ['n', 'spf']"),
+    ("an undeclared parameter", lambda k: k.P.nope, "no parameter 'nope'; declared: ['n', 'pp', 'spf', 'tp']"),
     ("dirs() of an array", lambda k: k.arr.dirs, "dirs() on array dataset arr: an array is one file"),
     ("file(id) of an array", lambda k: k.arr.file(3), "array dataset arr has one file; call file() with no id"),
     ("file() without an id", lambda k: k.ds.file(), "file() on dataset d needs an id"),
@@ -148,7 +148,7 @@ def test_what_the_misused_forms_build_when_used_right():
     repeat inside a loop named `rep`, ftruncate, fallocate with and without a mode, and truncate
     by path (contract 0.14) on a posix namespace, and rmdir."""
     k = _kit()
-    assert dir(k.P) == ["n", "spf"]
+    assert dir(k.P) == ["n", "pp", "spf", "tp"]       # tp and pp the builder declares (contract 0.32)
     with k.w.actor("x") as a:
         assert a.indices == ()
         a.stat(k.ds.pick(), expect="ENOENT")

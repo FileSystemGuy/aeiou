@@ -14,5 +14,5 @@ The mechanism's README (`../../README.md`) has the commands that made them and w
 off them.
 
 ```
-aeiou dry-run ../../diskann_search.ast.json --gpus 1 --params-file params.json
+aeiou dry-run ../../diskann_search.ast.json --replicas 1 --params-file params.json
 ```

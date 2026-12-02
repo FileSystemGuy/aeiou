@@ -2808,7 +2808,7 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
         }
     }
     let host = hostname();
-    let (lo, hi) = gpu_range(cfg.gpus, opts.ranks, opts.rank, opts.rank_rotate);
+    let (lo, hi) = gpu_range(cfg.replicas, opts.ranks, opts.rank, opts.rank_rotate);
     let mut checks = Vec::new();
     let mut objects: HashMap<String, Option<String>> = HashMap::new();
     for (rel, names) in by_root {
@@ -2837,8 +2837,8 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
             if m.seed != cfg.seed {
                 lines.push(format!("--seed {} here, {} in the writer", cfg.seed, m.seed));
             }
-            if m.gpus != cfg.gpus {
-                lines.push(format!("--gpus {} here, {} in the writer", cfg.gpus, m.gpus));
+            if m.gpus != cfg.replicas {
+                lines.push(format!("--replicas {} here, {} in the writer", cfg.replicas, m.gpus));
             }
             let mine = payload::params_json(&loaded.doc, cfg, &Params::new(ast, cfg)?)?;
             if let (Some(mine), Some(theirs)) = (mine.as_object(), m.params.as_object()) {
@@ -2919,7 +2919,7 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
             abstract_name: ast.name.clone(),
             ast_sha256: loaded.sha256.clone(),
             seed: cfg.seed,
-            gpus: cfg.gpus,
+            gpus: cfg.replicas,
             params: payload::params_json(&loaded.doc, cfg, &Params::new(ast, cfg)?)?,
             ranks: report.ranks.clone(),
             started,
@@ -3238,7 +3238,7 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, input_objects: Ha
     let counts: Vec<(&'static str, i64)> = actor_counts(model)?;
     let ranges: Vec<(i64, i64)> = counts.iter().map(|(_, c)| gpu_range(*c, opts.ranks, opts.rank, opts.rank_rotate)).collect();
     let scopes = barrier_scopes(model.ast)?;
-    let (glo, ghi) = gpu_range(model.cfg.gpus, opts.ranks, opts.rank, opts.rank_rotate);
+    let (glo, ghi) = gpu_range(model.cfg.replicas, opts.ranks, opts.rank, opts.rank_rotate);
     let rank_record = RankRecord { rank: opts.rank, host: hostname(), gpus: [glo, ghi] };
     let mapped = (opts.backend.api == crate::backend::Api::Mmap).then(|| Mutex::new(Mapped::default()));
     let sh = Arc::new(Shared {

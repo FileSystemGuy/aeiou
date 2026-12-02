@@ -13,5 +13,5 @@ The mechanism's README (`../../README.md`) has the commands that made them and w
 off them.
 
 ```
-aeiou dry-run ../../dcp_load.ast.json --gpus 2 --params-file params.json
+aeiou dry-run ../../dcp_load.ast.json --replicas 2 --params-file params.json
 ```

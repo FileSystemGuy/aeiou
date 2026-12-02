@@ -2200,7 +2200,7 @@ numbers; the order is this note's.
     source reading the note leaves open.
 
 85. **The size of a run given in replicas, not GPUs (decided by the user 2026-11-29,
-    "replicas is closed, queue it and record the decisions"; queued, not started;
+    "replicas is closed, queue it and record the decisions"; ~~queued, not started~~ stage A built;
     `DESIGN_REVIEW.md` §3.100, the note "Item 84: from one engine to several nodes").**
     A replica is the unit that does I/O in both domains: a data-parallel replica of a
     training job, which reads its own batch, and an inference engine. `--replicas` in
@@ -2219,6 +2219,20 @@ numbers; the order is this note's.
     that no committed fingerprint moves (every committed case has TP × PP = 1 and the ids
     are the same numbers; not verified). WG process (`WGRulesToDo.md`): a result's count
     of GPUs at TP × PP above 1 is not comparable with an earlier round's.
+    *Designed and approved 2026-12-01 (the user, "I accept E1 to E7 as recommended, proceed";
+    `DESIGN_REVIEW.md` §3.100, the note "Item 85: replicas, designed and approved"):* `--replicas`;
+    reserved `replicas`, `tp`, `pp`, `gpus` (derived), the floor to 0.32; actors default to
+    replicas; TP and PP in fragments, `gpus_node` the accelerator's; the KV abstract's nodes
+    derived, copies contiguous in a node; a file a KV rank; the Llama-4-Scout case with
+    `max_model_len` checked at resolve; checkpoints `count: gpus`. Stage A first.
+    *Stage A built 2026-12-01 (E1 to E3, E7):* contract 0.32 and its floor, both checkers'
+    rule V2, `--replicas` in the runner and every Python tool, the runner's `Scale`
+    (`eval.rs`) printed with every result and in the JSON report, the renamed facts, the
+    builder's `tp` and `pp` in every abstract, the three checkpoint and model-loading
+    abstracts' `count: gpus`, `dcp_load`'s `shard_readers`, every abstract, lock, case
+    record, catalog entry, and document; every committed fingerprint the one before but
+    `five-tensors`'s. ~~The first step's "not verified"~~ verified: 27 of the 28 case runs
+    keep their fingerprints. Not done: stage B (E4 to E6).
 
 ## 7. Environment
 

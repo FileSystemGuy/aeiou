@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "hdf5_map",
-      "ast_sha256": "c3824a1157bdd4dd83c7e9b2fc84a259831603ba69b57fdf049816daeee24c74",
+      "ast_sha256": "dac4d386bc7856b558352b7a709cece551366bcc96bc23ceef1e7d0761c26b14",
       "params": "case.lock.json",
-      "params_sha256": "cd7c9dcc449ff0dac290ad9227f3a77b201658a046403828a3a47d54a7aa795c",
-      "gpus": 1,
+      "params_sha256": "a821e573131fe94c868d94b06500a30257a567405cc751704612dfe768016d85",
+      "replicas": 1,
       "seeds": [
         1,
         2,

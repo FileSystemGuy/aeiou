@@ -16,7 +16,7 @@ use crate::rng::{dataset_key, labeled_key, Perm, Words};
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     pub seed: u64,
-    pub gpus: i64,
+    pub replicas: i64,
     /// `--param name=value`, value as JSON (a bare word that is not JSON is a string).
     pub overrides: Vec<(String, String)>,
     /// `--params-file FILE`, in command-line order: applied over the defaults, under `overrides`.
@@ -161,6 +161,58 @@ impl ParamSet {
 /// Owned, so `Value` can borrow it.
 pub struct Params {
     pub values: BTreeMap<String, PValue>,
+    /// The run's scale (contract 0.32, brief item 85): `replicas` (`--replicas`), `tp` and `pp`
+    /// (the declared parameters of those names, 1 when undeclared), and `gpus`, their product;
+    /// read by `{param: NAME}`, never in `values`, so never in the resolved parameters a
+    /// workload id is computed from (the replicas are the submission's).
+    pub scale: Scale,
+}
+
+/// A run's scale (contract 0.32): the replicas, each a data-parallel replica or an engine, of
+/// `tp` × `pp` GPUs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scale {
+    pub replicas: i64,
+    pub tp: i64,
+    pub pp: i64,
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Scale { replicas: 1, tp: 1, pp: 1 }
+    }
+}
+
+impl Scale {
+    /// The GPUs: replicas × tp × pp.
+    pub fn gpus(&self) -> i64 {
+        self.replicas.saturating_mul(self.tp).saturating_mul(self.pp)
+    }
+
+    /// A reserved name's value (contract 0.32), `None` for any other name.
+    pub fn get(&self, name: &str) -> Option<i64> {
+        match name {
+            "replicas" => Some(self.replicas),
+            "tp" => Some(self.tp),
+            "pp" => Some(self.pp),
+            "gpus" => Some(self.gpus()),
+            _ => None,
+        }
+    }
+
+    /// How every result states the scale: `replicas R  tp T  pp P  gpus G`.
+    pub fn line(&self) -> String {
+        format!("replicas {}  tp {}  pp {}  gpus {}", self.replicas, self.tp, self.pp, self.gpus())
+    }
+}
+
+/// The scale of a run of `ast` under `cfg` (contract 0.32): its parameters resolved for `tp`
+/// and `pp`, 1 where the abstract does not declare them or they cannot be resolved.
+pub fn scale_of(ast: &Ast, cfg: &Config) -> Scale {
+    match Params::new(ast, cfg) {
+        Ok(p) => p.scale,
+        Err(_) => Scale { replicas: cfg.replicas, ..Scale::default() },
+    }
 }
 
 fn pvalue_kind(v: &PValue) -> &'static str {
@@ -276,8 +328,8 @@ impl Params {
             }
             for (name, state) in &set.states {
                 let source = format!("{}:", set.path);
-                if name == "gpus" {
-                    bail!("{source} `gpus` is set with --gpus, not by a parameter file");
+                if matches!(name.as_str(), "replicas" | "gpus") {
+                    bail!("{source} `{name}` is set by the runner (--replicas), not by a parameter file");
                 }
                 let param = ast.params.get(name).ok_or_else(|| anyhow!("{source} no parameter `{name}` in `{}`", ast.name))?;
                 if let Some(by) = locked.get(name.as_str()) {
@@ -301,8 +353,8 @@ impl Params {
             }
         }
         for (name, text) in &cfg.overrides {
-            if name == "gpus" {
-                bail!("`gpus` is set with --gpus, not --param");
+            if matches!(name.as_str(), "replicas" | "gpus") {
+                bail!("`{name}` is set by the runner (--replicas), not --param");
             }
             let param = ast.params.get(name).ok_or_else(|| anyhow!("--param {name}: no such parameter"))?;
             if param.cli == Some(false) {
@@ -335,7 +387,15 @@ impl Params {
         if !errs.is_empty() {
             bail!("invalid with the parameters given:\n  {}", errs.join("\n  "));
         }
-        Ok(Params { values })
+        let int = |n: &str| match values.get(n) {
+            Some(PValue::Scalar(Literal::Int(v))) => *v,
+            _ => 1,
+        };
+        let scale = Scale { replicas: cfg.replicas, tp: int("tp"), pp: int("pp") };
+        if scale.tp < 1 || scale.pp < 1 {
+            bail!("tp {} and pp {}: each at least 1", scale.tp, scale.pp);
+        }
+        Ok(Params { values, scale })
     }
 }
 
@@ -1365,7 +1425,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
         param_dists: HashMap::new(),
         traces: HashMap::new(),
     };
-    let mut vm = crate::vm::Vm::new(&stub, "static", 0, cfg.gpus.max(1));
+    let mut vm = crate::vm::Vm::new(&stub, "static", 0, cfg.replicas.max(1));
 
     let mut param_dists = HashMap::new();
     for (name, v) in &params.values {
@@ -1560,7 +1620,7 @@ pub(crate) mod tests {
     fn dataset(n: i64, spf: i64, format: &str) -> String {
         format!(
             r#"{{
-  "ast": "0.29", "name": "geom_test",
+  "ast": "0.32", "name": "geom_test",
   "datasets": {{"d": {{"layout": "compound", "pattern": "d/{{id:04}}.bin", "count": {n}, "samples_per_file": {spf},
      "size": {{"lognormal": {{"median": 1000, "sigma": 0.5, "min": 1}}}}, "seed": 7, "access": "map"{format}}}}},
   "actors": {{"gpu": {{"body": [
@@ -1584,7 +1644,7 @@ pub(crate) mod tests {
 
     fn with_model(text: &str, f: impl FnOnce(&Model)) {
         let loaded = crate::load_str(text).expect("valid abstract");
-        let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+        let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
         let params = Params::new(&loaded.ast, &cfg).unwrap();
         f(&build_model(&loaded.ast, &cfg, &params).unwrap())
     }

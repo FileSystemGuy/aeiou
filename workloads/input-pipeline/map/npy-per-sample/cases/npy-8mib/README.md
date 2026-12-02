@@ -13,5 +13,5 @@ The mechanism's README (`../../README.md`) has the commands that made them and w
 off them.
 
 ```
-aeiou dry-run ../../npy_per_sample.ast.json --gpus 1 --params-file params.json
+aeiou dry-run ../../npy_per_sample.ast.json --replicas 1 --params-file params.json
 ```

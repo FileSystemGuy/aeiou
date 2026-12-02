@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "safetensors_load",
-      "ast_sha256": "42c64410df13abbd4aff59f8a0634454f2a44e11c56799ee32e1cebffbe77024",
+      "ast_sha256": "0e4c07c9cd3ac0c4c9833bd21b393d85b4a8792fc02a7ccec4dd5b3d517b75bf",
       "params": "case.lock.json",
-      "params_sha256": "7fd03576afcab5379f0c0140dcda339b70c660774071b23b38e427a30adf0d56",
-      "gpus": 2,
+      "params_sha256": "4a26a3b896ddcc62f69c8b74291957ba16c2a044eb855ea6d6ed7846bd97b605",
+      "replicas": 1,
       "seeds": [
         1,
         2,
@@ -16,18 +16,18 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "ops": 24682,
+      "ops": 98728,
       "counts": {
-        "close": 14,
-        "fadvise": 4,
-        "fstat": 20,
-        "ioctl": 6,
-        "lseek": 12,
-        "open": 14,
-        "read": 24602,
-        "stat": 10
+        "close": 56,
+        "fadvise": 16,
+        "fstat": 80,
+        "ioctl": 24,
+        "lseek": 48,
+        "open": 56,
+        "read": 98408,
+        "stat": 40
       },
-      "bytes_read": 453435424,
+      "bytes_read": 1813741696,
       "bytes_written": 0,
       "datasets": [
         {
@@ -91,7 +91,7 @@
           "class": "none"
         },
         "skew": {
-          "value": 0.0104919,
+          "value": 0.0108608,
           "spread": 0.0,
           "class": "uniform"
         }

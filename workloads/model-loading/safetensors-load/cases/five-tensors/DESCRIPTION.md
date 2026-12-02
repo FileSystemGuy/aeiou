@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`five-tensors`: model-state data, a llm model), its parameters holding at 2 GPUs. Not traced yet. `model` holds 2 samples, one a file (10 GiB in 2 files), looked up by id; sizes always 5 GiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. Each of the 2 `gpu` actors (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; twice: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[s]`, close, open, fstat, fadvise SEQUENTIAL; 5 times: when `shard[t] = s`, when `split[t] = 'column'`, read `bytes[t] div tp` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `row_bytes[t] div tp` at an offset, otherwise read `bytes[t]` at an offset; close; a barrier with every GPU. Measured by dry run at 2 GPUs (24,682 ops: 24,602 read, 20 fstat, 14 close, 14 open, 12 lseek, 10 stat, 6 ioctl, 4 fadvise; 432.4 MiB read, nothing written): read runs: small (16 KiB); read requests: small (16 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00236); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.05%).
+Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`five-tensors`: model-state data, a llm model), its parameters holding at 1 replica. Not traced yet. `model` holds 2 samples, one a file (10 GiB in 2 files), looked up by id; sizes always 5 GiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. Each of the 8 `gpu` actors (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; twice: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[s]`, close, open, fstat, fadvise SEQUENTIAL; 5 times: when `shard[t] = s`, when `split[t] = 'column'`, read `bytes[t] div tp` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `row_bytes[t] div tp` at an offset, otherwise read `bytes[t]` at an offset; close; a barrier with every GPU. Measured by dry run at 1 replica (98,728 ops: 98,408 read, 80 fstat, 56 close, 56 open, 48 lseek, 40 stat, 24 ioctl, 16 fadvise; 1.7 GiB read, nothing written): read runs: small (16 KiB); read requests: small (16 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00236); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.09%).
 
 ## The account
 
@@ -14,10 +14,11 @@ Every process reads every safetensors shard, touching its tensor-parallel slice 
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 8 | 1 | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `shards` | 2 | none | count | the model's shard files |
 | `shard_bytes` | 5 GiB | none | bytes | every shard is modeled at the largest shard's size |
 | `hdr_len` | [96 KiB, 96 KiB] | none | bytes | JSON header per shard |
-| `tp` | 8 | none | count | the deployment's tensor-parallel degree: rank gpu mod tp takes a 1/tp slice |
 | `configs` | 3 | same | count | small JSON files read before the shards: config.json, model.safetensors.index.json, generation_config.json (traced) |
 | `config_bytes` | 4 KiB | same | bytes | [config] modeled at one size; traced 832, 5,701 and 203 bytes |
 | `shard` | [0, 0, 1, 1, 1] | none | count | which shard holds tensor t |
@@ -35,7 +36,7 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 **`config`**, a dataset (`whole`, `indexed`): 3 samples (`configs`), one sample a file; looked up by id, never consumed. Named `config/config-{id}.json`. Sample sizes: always 4 KiB. At these parameters `aeiou datagen` writes 3 files in 1 directory, 12 KiB in all (a mean file of 4 KiB). Dataset seed `0x5eedda7d`.
 
-### The `gpu` actor (2 instances, one per GPU)
+### The `gpu` actor (8 instances, one per GPU)
 
 - `rank` = `actor id mod tp`.
 - Phase `load`:
@@ -76,9 +77,9 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 2 GPUs, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 24,682: 24,602 `read`, 20 `fstat`, 14 `close`, 14 `open`, 12 `lseek`, 10 `stat`, 6 `ioctl`, 4 `fadvise`; 432.4 MiB read, nothing written.
+Ops in all (seed 1): 98,728: 98,408 `read`, 80 `fstat`, 56 `close`, 56 `open`, 48 `lseek`, 40 `stat`, 24 `ioctl`, 16 `fadvise`; 1.7 GiB read, nothing written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -90,4 +91,4 @@ Ops in all (seed 1): 24,682: 24,602 `read`, 20 `fstat`, 14 `close`, 14 `open`, 1
 | `metadata` (metadata ops per data op) | none | 0.00236 |
 | `reads_own_writes` (reads its own writes) | no | no |
 | `reread` (share of bytes read that are re-reads) | none | 0% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 1.05% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 1.09% |

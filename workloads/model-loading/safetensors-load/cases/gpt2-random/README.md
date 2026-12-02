@@ -13,5 +13,5 @@ The mechanism's README (`../../README.md`) has the commands that made them and w
 off them.
 
 ```
-aeiou dry-run ../../safetensors_load.ast.json --gpus 1 --params-file params.json
+aeiou dry-run ../../safetensors_load.ast.json --replicas 1 --params-file params.json
 ```

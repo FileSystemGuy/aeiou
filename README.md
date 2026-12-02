@@ -80,7 +80,7 @@ files:
 ```
 aeiou-params defaults -o mine.params.json ABSTRACT
 aeiou-params check ABSTRACT mine.params.json
-aeiou dry-run ABSTRACT --gpus 8 --seed 1 --params-file mine.params.json
+aeiou dry-run ABSTRACT --replicas 8 --seed 1 --params-file mine.params.json
 ```
 
 If the trace of your job would differ from the shipped one in *sequence* (other calls, another
@@ -119,8 +119,8 @@ order, another reader), not just in sizes, it is path C.
    of itself, so it is not asked to be nearer the trace than it is to itself:
 
    ```
-   aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed 1 --metrics-json abstract.metrics.json
-   for s in 2 3 4; do aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
+   aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed 1 --metrics-json abstract.metrics.json
+   for s in 2 3 4; do aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
    aeiou-trace compare trace.metrics.json abstract.metrics.json --judge --self self2.json --self self3.json --self self4.json
    ```
 
@@ -141,7 +141,7 @@ aeiou-trace export trace.txt --root /mnt/data -o app.jsonl       # prints the sh
 ```
 
 then a builder script with one actor of `count=1` whose body is `w.trace("app.jsonl",
-sha256)`, and `aeiou run` with `--gpus 1` ([runner/REFERENCE.md](runner/REFERENCE.md) §13).
+sha256)`, and `aeiou run` with `--replicas 1` ([runner/REFERENCE.md](runner/REFERENCE.md) §13).
 It is that one capture and nothing more: one process on one host, at the sizes it was
 traced at, in the order that day's timing produced, and never CLOSED, so it is not a
 result to compare across systems. It is a quick check of a storage system against an
@@ -358,9 +358,9 @@ and the builder's wheel, one for x86_64 Linux and one for aarch64) needs no Rust
 
 ```
 bin/aeiou cases                                                     # the use cases, and how to run each
-bin/aeiou dry-run --case jpeg-50m --gpus 8 --seed 1
+bin/aeiou dry-run --case jpeg-50m --replicas 8 --seed 1
 bin/aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
-bin/aeiou run --case jpeg-50m --root /mnt/sut --gpus 8 --seed 1 --param samples=4000 --param steps=50 --report-json run.json
+bin/aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 --param samples=4000 --param steps=50 --report-json run.json
 ```
 
 ### Building from source
@@ -590,7 +590,19 @@ instances, each with `copies_node` engines (their G1 and slots) and `servers_nod
 servers (their G2, a G3 directory of their own, made at the node's start, and their books of
 G4), session s on node s mod nodes, its demand the same however the sessions are spread, by
 dry run. Not done: the answers that steer on a shared adapter (stage 2), several hosts (stage
-3), and the run's size in replicas (item 85).
+3)~~, and the run's size in replicas (item 85)~~.
+
+The run's size in replicas (brief item 85, stage A, 2026-12-01; `DESIGN_REVIEW.md` §3.100, the
+note "Item 85: replicas, designed and approved", E1 to E3 and E7): contract 0.32, the floor
+raised, reserves the run's scale, `replicas` (`--replicas R`, in place of `--gpus`, dropped),
+`tp` and `pp` (a case's, 1 when absent), and `gpus`, R × TP × PP; an actor's default count is
+R, and `dcp_save`, `dcp_load`, and `safetensors_load` count one actor a GPU. Every abstract
+regenerated and every lock re-locked; every committed case's fingerprint unchanged but
+`five-tensors`'s (one replica of 8 GPUs where it ran 2 of its TP-8 group). Every result prints
+replicas, TP, PP, and GPUs; the facts are `fact.replicas`, `fact.gpus`,
+`fact.min_samples_per_replica`, `fact.max_replicas_per_host`. Not done: stage B, the KV
+abstracts' nodes derived from `gpus_node` and TP × PP, a file a KV rank, and the
+Llama-4-Scout case (E4 to E6).
 
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
@@ -629,7 +641,7 @@ Not built, in rough order of interest:
   bridge,~~ its reads of datasets and its writes of namespaces (multipart at `close`, V18) on Apache `object_store` (the cargo feature `object`, on by default since 2026-10-16),
   under `--s3 blocking` or `async` (an API per protocol, contract 0.7), built 2026-10-09 (item 17, `runner/REFERENCE.md` §16); `aeiou-datagen` (the Python container writer) to object stores built 2026-10-11, each file streamed into an upload with no local copy, and every writer, HDF5 and Parquet included, holding a piece of its file rather than the file (`DESIGN_REVIEW.md` §3.69); a measurement against a real store not yet; and the backends from the brief's list not yet written: `gds`, `nixl-posix`, `libnfs`.
 - A run on real hosts (the coordinator's connect window and heartbeat constants have only
-  met `localhost`), and tensor-parallel sharding of a KV chunk, where `--gpus` is today
+  met `localhost`), and tensor-parallel sharding of a KV chunk, where `--replicas` is today
   independent engines rather than one TP group (`PROJECT_BRIEF.md` §6 item 20).
 - `aeiou-verify`, the offline content verifier that takes a dataset manifest and
   regenerates any byte; `aeiou-fit`, the fitting of parameter files from a trace (each

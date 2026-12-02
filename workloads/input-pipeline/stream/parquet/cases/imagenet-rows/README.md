@@ -7,4 +7,4 @@ application (pyarrow's ParquetFile under a tf.data-style interleave) stands behi
 mechanism in the catalog and gives its abstract a lock to run until a traced example case
 replaces it (`PROJECT_BRIEF.md` §6 item 36).
 
-One GPU (`--gpus 1`). The mechanism's README (`../../README.md`) says what the abstract models.
+One GPU (`--replicas 1`). The mechanism's README (`../../README.md`) says what the abstract models.

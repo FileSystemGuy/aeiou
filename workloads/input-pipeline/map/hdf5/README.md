@@ -12,5 +12,5 @@ beside the binary:
 
 ```
 aeiou datagen --case rgb256-rows --root /mnt/sut/aeiou [--param samples=N]
-aeiou run --case rgb256-rows --root /mnt/sut/aeiou --gpus 2 [--param k=v]…
+aeiou run --case rgb256-rows --root /mnt/sut/aeiou --replicas 2 [--param k=v]…
 ```

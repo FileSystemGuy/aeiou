@@ -15099,6 +15099,56 @@ moot for Scout under LMCache 0.5.5 (it stays a case parameter for a model with s
 and the case's chunk is a file a rank of 6 MiB. Still unverified: the pair run together (no
 capture; the lab rig's).
 
+
+**Item 85: replicas, designed and approved (2026-12-01; the user, "after the push, start item 85"
+and "I accept E1 to E7 as recommended, proceed"; brief item 85, decided 2026-11-29 in outline).**
+*E1, names.* `--replicas R` in place of `--gpus`, dropped outright. Reserved parameters: `replicas`
+(the flag), `tp` and `pp` (a case's fragments alone, 1 when absent, never a flag), `gpus` derived,
+R × TP × PP, read-only. `dcp_load`'s parameter `replicas` (ranks that read one shard file) renamed
+`shard_readers`. Reserving names is not an addition (a document using them is refused), so the
+floor rises to 0.32 (item 80's rule): every committed abstract regenerated, every lock and workload
+id changed, no fingerprint (E2). *E2, the instances.* An actor's default count is `replicas`; the
+position formula's `g` and `G` are a replica's id and count. Every committed case has TP × PP = 1,
+so no op moves: checked against every committed fingerprint before and after. *E3, where they
+live.* `tp` and `pp` in a case's job and accelerator fragments, pinned by the lock (so in the
+workload id); `gpus_node` an ordinary parameter of the accelerator fragment (8 for HGX). A
+submitter gives `--replicas` alone; every result prints replicas, TP, PP, GPUs, the accelerator,
+and the model's architecture. *E4, the KV abstract's nodes derived.* Copies a node max(1,
+`gpus_node` div (TP × PP)); nodes ⌈replicas / copies a node⌉, the last node perhaps short. Copies
+contiguous in a node (copy c on node c div E), each copy's sessions the progression from c by R,
+so a session is keyed by its id and its copy (copy s mod R as decided) and its demand is the same
+whatever the nodes, the copies a node, and the hosts; this replaces stage 1's node s mod nodes. An
+engine larger than a node one instance with TP × PP / `gpus_node` servers. *E5, a file a KV rank.*
+KV world TP × PP, or PP alone under MLA (a case parameter `mla`); a chunk is that many files of
+`chunk_bytes` / world, named by rank, every call on a chunk issued a rank (LMCache keys a lookup a
+rank); stated assumption: a chunk's rank files counted, stored, and evicted together. *E6, the
+Llama-4-Scout case.* TP 8 on an 8×H100 fragment, `gpus_node` 8, an engine a node; 6 MiB a rank
+file; G1 the engine's HBM less its weights; `max_model_len` the model's; `moe`; vLLM's startup
+check a case constraint judged at resolve (G1 in tokens at least `max_model_len`). *E7,
+checkpoints.* `dcp_save` and `dcp_load` declare `count: gpus`, every rank its own shard as DCP
+does; other schemes when a case needs one. *The order.* A: E1 to E3 and E7, everywhere the count
+is named (both checkers, the runner, the builder, the coordinator, the case records, the catalog,
+the documents, the man pages), its first test every committed fingerprint unchanged. B: E4 and E5
+in the KV abstracts, then E6's case. Then item 84's stages 2 and 3.
+
+**Item 85's stage A built (2026-12-01).** E1 to E3 and E7 as approved. Contract 0.32: the floor
+rises (reserving names is no addition), `SINCE` empty in both checkers, rule V2 the run's scale
+(`replicas` and `gpus` never declared; `tp` and `pp`, when declared, an integer of default 1 that
+no flag sets), the same wording in `validate.rs` and `check.py` and shared refusal cases. The
+runner's `Scale` (`eval.rs`) holds `replicas`, `tp`, `pp`, and derives `gpus`; `{param: NAME}`
+reads them, and they are outside the resolved values, so a lock's `tp` and `pp` are the only
+way they reach a workload id. Every subcommand prints `replicas R  tp T  pp P  gpus G`, the JSON
+report and the trace header carry the four, and the datagen coordinator's identity has them. The
+builder declares `tp` and `pp` (`cli: false`) in every abstract and refuses an author's own;
+`P.replicas` and `P.gpus` read the runner's. Found on the way: the payload's parameter values,
+which a dataset or namespace definition is substituted from and the coordinator's identity
+holds, set `gpus` to the replica count, wrong once TP × PP is above 1; now `replicas` and `gpus`
+as `Scale` has them, and `aeiou-datagen` the same. The describer says an actor of the default
+count is one a replica and one counted `gpus` one a GPU. Checked before any test was changed:
+of the 28 committed case runs, 27 fingerprints are the ones `--gpus` gave; `five-tensors` moved,
+as expected, from 2 GPUs of its TP-8 group to one replica of 8 GPUs (`bdf90abfc4404713`, 98,728
+ops). Every abstract, lock, shape, and description regenerated. Not done: stage B.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

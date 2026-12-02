@@ -38,7 +38,7 @@ ckpt = w.namespace("ckpt", pattern="ckpt/step_{step:06}/__{rank}_0.distcp", fiel
 ckpt_meta = w.namespace("ckpt_meta", pattern="ckpt/step_{step:06}/{name}", fields={"step": int, "name": str},
                         size=P.meta_bytes, seed=SEED)
 
-with w.actor("gpu") as gpu:
+with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP saves (contract 0.32, E7)
     with gpu.loop("step", P.steps) as step:
         gpu.compute(P.step_time)
         with gpu.every(P.ckpt_every):

@@ -13,7 +13,7 @@ column-parallel weights, one piece per row for row-parallel ones (a page-fault s
 `--posix mmap`), and the whole tensor for replicated ones (norms, biases). The tensor
 table is a set of parallel parameter arrays indexed by t; `tensors_in(s)` of the paper form is
 a loop over all tensors guarded by `shard[t] == s`. The model's shards and tensor table and the
-deployment's `tp` are required (DESIGN_REVIEW.md §3.78, 2026-10-23): a real model's table is a
+deployment's `tp` (the reserved one since contract 0.32, a case's fragments set it) are required (DESIGN_REVIEW.md §3.78, 2026-10-23): a real model's table is a
 parameter file built by `aeiou-params safetensors` from its shards (schema/README.md §8), the
 shape/parameters split this abstract motivated (DESIGN_REVIEW.md §3.19, §3.27), and the
 five-tensor stand-in the defaults held until then is the case five-tensors, not measured.
@@ -26,7 +26,6 @@ P = w.P
 w.param("shards", kind=int, unit="count", doc="the model's shard files")
 w.param("shard_bytes", kind=int, unit="bytes", doc="every shard is modeled at the largest shard's size")
 w.param("hdr_len", kind=list[int], unit="bytes", doc="JSON header per shard")
-w.param("tp", kind=int, unit="count", doc="the deployment's tensor-parallel degree: rank gpu mod tp takes a 1/tp slice")
 w.param("configs", 3, unit="count", doc="small JSON files read before the shards: config.json, model.safetensors.index.json, generation_config.json (traced)")
 w.param("config_bytes", 4 * KiB, unit="bytes", doc="[config] modeled at one size; traced 832, 5,701 and 203 bytes")
 # the tensor table, one column per parameter array; index t (a real model's table comes from
@@ -44,7 +43,7 @@ model = w.dataset("model", pattern="model/model-{id:05}.safetensors", layout="wh
 config = w.dataset("config", pattern="config/config-{id}.json", layout="whole", access="indexed", count=P.configs, size=const(P.config_bytes),
                    seed=0x5eed_da7d)   # beside the shards in the real layout; a dataset has its root to itself here (V13)
 
-with w.actor("gpu") as gpu:
+with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the reserved one (contract 0.32, brief item 85)
     rank = gpu.let("rank", gpu_id % P.tp)
     with gpu.phase("load"):
         with gpu.loop("i", P.configs) as i:                                   # json.load(open(...)): Python reads size + 1, then EOF

@@ -2,7 +2,7 @@
 classes, with the runner's payload (`runner/REFERENCE.md` §5: `aeiou-positional/4`, an SFC64
 stream from numpy laid out in 4 KiB pieces), and the manifest `aeiou run` checks (`schema/README.md` §6).
 
-    aeiou-datagen AST --root DIR [--params-file FILE]… [--param k=v]… [--gpus G]
+    aeiou-datagen AST --root DIR [--params-file FILE]… [--param k=v]… [--replicas R]
                       [--dedupe D] [--compress C] [--writers N] [--dataset NAME]…
                       [--ranks R --rank r --coordinator HOST:PORT] [--config FILE]
 
@@ -69,7 +69,7 @@ _M64 = (1 << 64) - 1
 
 # ---- parameters and the resolved definition (payload.rs: param_values, substitute, resolved_dataset) ----
 
-def param_values(ast: dict, sets: list, overrides: list, gpus: int) -> dict:
+def param_values(ast: dict, sets: list, overrides: list, replicas: int) -> dict:
     from .params import default_value, entry
     values = {k: default_value(p) for k, p in ast.get("params", {}).items() if "default" in p}
     for pset in sets:
@@ -84,7 +84,10 @@ def param_values(ast: dict, sets: list, overrides: list, gpus: int) -> dict:
             values[name] = json.loads(text)
         except ValueError:
             values[name] = text
-    values["gpus"] = gpus
+    # the run's scale (contract 0.32): the runner's, never a parameter's value; `tp` and `pp` are
+    # declared (default 1) or absent, and `gpus` is replicas × tp × pp, as eval.rs `scale_of`
+    values["replicas"] = replicas
+    values["gpus"] = replicas * int(values.get("tp", 1)) * int(values.get("pp", 1))
     return values
 
 
@@ -514,7 +517,7 @@ def parser() -> usage.Parser:
     ap.add_argument("ast", nargs="?", type=pathlib.Path, metavar="ABSTRACT_PATH", help="The abstract (`.ast.json`)")
     ap.add_argument("--params-file", action="append", default=[], type=pathlib.Path, metavar="FILE", help="A parameter file (`.params.json`, schema/README.md §8), applied over the defaults and under --param; repeatable, in order")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE", help="Override a parameter: `--param name=value` (JSON; a bare word is a string)")
-    ap.add_argument("--gpus", type=int, default=1, help="Instance count, for dataset definitions that reference `gpus` [default: 1]")
+    ap.add_argument("--replicas", type=int, default=1, help="The replicas, for dataset definitions that read `replicas` or `gpus` [default: 1]")
     ap.add_argument("--root", type=pathlib.Path, metavar="DIR", help="Required: directory the abstract's paths are relative to. From the command line, else $AEIOU_ROOT, else `root` in the [datagen] table of the config file")
     ap.add_argument("--endpoint", action="append", metavar="NAME=DIR", help="Put the root directory of the abstract's dataset NAME at DIR instead of under --root, or, for a name declared `protocol: s3`, at s3://BUCKET[/PREFIX] in the store the AWS_* environment names (repeatable; names sharing a root share its place). From the command line, else $AEIOU_ENDPOINT (whitespace-separated), else `endpoint` in the [datagen] table of the config file (an array)")
     ap.add_argument("--writers", type=int, metavar="N", help="Files written at once, a process each (Python holds its lock between the library calls) (default: all cores)")
@@ -552,7 +555,7 @@ def resolve(a, ap: usage.Parser | None = None) -> options.Layers:
     layers.fixed("abstract", a.ast, a.ast is not None)
     layers.fixed("param", a.param, bool(a.param))
     layers.fixed("params-file", a.params_file, bool(a.params_file))
-    layers.fixed("gpus", a.gpus, a.gpus != 1)
+    layers.fixed("replicas", a.replicas, a.replicas != 1)
     layers.fixed("dedupe", a.dedupe, a.dedupe != 1)
     layers.fixed("compress", a.compress, a.compress != 1)
     layers.fixed("dataset", a.dataset, bool(a.dataset))
@@ -596,7 +599,7 @@ def _main(a, ap: usage.Parser) -> int:
         if k not in ast.get("params", {}):
             raise usage.UsageError(f"--param {k}: no such parameter")
         overrides.append((k, v))
-    values = param_values(ast, sets, overrides, a.gpus)
+    values = param_values(ast, sets, overrides, a.replicas)
     print(f"abstract {ast['name']}  sha256 {sha}")
     layers.print()
     at = placement(ast, a.root, a.endpoint)
@@ -611,7 +614,8 @@ def _main(a, ap: usage.Parser) -> int:
         if a.rank == 0:
             server = coord.Server(a.coordinator, a.ranks)
             print(f"coordinator listening on {server.addr}", flush=True)
-        identity = {"ast_sha256": sha, "gpus": a.gpus, "params": values, "dedupe": a.dedupe, "compress": a.compress,
+        identity = {"ast_sha256": sha, "replicas": a.replicas, "tp": int(values.get("tp", 1)), "pp": int(values.get("pp", 1)),
+                    "gpus": values["gpus"], "params": values, "dedupe": a.dedupe, "compress": a.compress,
                     "datasets": a.dataset}
         client = coord.Client(a.coordinator, a.rank, a.ranks, host, identity, layers.json())
         print(f"coordinator {client.addr}: connected as rank {a.rank} of {a.ranks}  identity {coord.identity_hash(identity)[:16]}…", flush=True)

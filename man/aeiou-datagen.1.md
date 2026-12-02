@@ -64,7 +64,7 @@ brings the file systems it wrote to stable storage, and sends its counts; rank 0
 manifests once every rank has reported, so a manifest means the whole corpus is there, and
 records every rank's host and counts in the provenance (`ranks`, `hosts`). The coordinator
 is `aeiou datagen`'s protocol, spoken by rank 0 in process: it refuses a host whose
-abstract, parameters, `--gpus`, `--dedupe`, `--compress`, or `--dataset` list differ from
+abstract, parameters, `--replicas`, `--dedupe`, `--compress`, or `--dataset` list differ from
 rank 0's, naming each difference, and a failure on any host stops every host. The corpus is
 the one a single host writes, byte for byte, with the same dataset ids.
 
@@ -87,9 +87,9 @@ every missing argument listed at once.
 - **--param** *NAME=VALUE*
 
   Override a parameter. The value is JSON; a bare word is a string. Repeatable.
-- **--gpus** *GPUS*
+- **--replicas** *REPLICAS*
 
-  Instance count, for dataset definitions that reference `gpus`. Default 1.
+  The replicas, for dataset definitions that read `replicas` or `gpus`. Default 1.
 - **--root** *DIR*
 
   Required, from some layer. The directory the abstract's paths are relative to. From the

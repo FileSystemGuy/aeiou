@@ -20,7 +20,7 @@ ROOT = HERE.parent.parent
 RUNNER = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou"))
 _, check = _load()
 
-BASE = {"ast": "0.29", "name": "t",
+BASE = {"ast": "0.32", "name": "t",
         "params": {"n": {"default": 4}},
         "datasets": {"d": {"pattern": "d/{id}", "layout": "whole", "access": "map", "count": 8, "size": {"const": 10}, "seed": 1},
                      "arr": {"pattern": "a/v.bin", "layout": "array", "access": "indexed", "count": 4, "size": {"const": 4}, "slot": 4, "seed": 5},
@@ -78,7 +78,7 @@ CASES = {
     "consumed directories by mod": (ds(pattern="d/{id mod 4}/{id}"),
                                     "datasets/d/pattern: a consumed dataset's directories are `{id div D}` or none, never `mod`, so a subset of it is whole directories (V21)"),
     "weights short of one": (framing(0.5), "datasets/d/format/framing/columns: weights sum to 0.5, not 1: the sample's bytes must land somewhere once"),
-    "gpus declared": (extra("params", "gpus", {"default": 2}), "params: `gpus` is reserved and set by the runner"),
+    "gpus declared": (extra("params", "gpus", {"default": 2}), "params/gpus: `gpus` is reserved and set by the runner (V2)"),
     "nested roots": (extra("datasets", "e", dict(BASE["datasets"]["d"], pattern="d/e/{id}", seed=3)),
                      "datasets/e: root `d/e/` and root `d/` of dataset `d` are nested (V13)"),
     "empirical lengths": (ds(size={"empirical": {"values": [1, 2], "weights": [1]}}), "datasets/d/size: empirical: values and weights differ in length"),

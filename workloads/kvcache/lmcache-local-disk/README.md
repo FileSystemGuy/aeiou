@@ -37,7 +37,7 @@ grep "Inference Engine computed" serve.log > $C/lmcache.log        # the server'
 python kit/fit.py $C/replay.log $C/lmcache.log --set chunk_bytes=3145728 \
     --set prefill_per_token=40000 --set decode_per_token=12000000 --set prefill_step=8192 \
     --set 'sys_pop={"zipf": {"s": 1.1}}' -o kit/captures/sharegpt-chat/fitted.json   # not fitted: the replay does not measure them
-# retired 2026-11-14: aeiou dry-run lmcache_local_disk.ast.json --gpus 1 \
+# retired 2026-11-14: aeiou dry-run lmcache_local_disk.ast.json --replicas 1 \
 #    --params-file kit/captures/sharegpt-chat/fitted.json --metrics-json abstract.metrics.json
 ```
 
@@ -98,7 +98,7 @@ python kit/agentx.py fit traces.jsonl --set chunk_bytes=33554432 --set prefill_p
     --set decode_per_token=12000000 --set prefill_step=8192 --set 'sys_pop={"zipf": {"s": 1.1}}' \
     --set 'keep={"empirical": {"values": [0, 1000000], "weights": [91, 9]}}' -o kit/captures/agentx/fitted.json   # the --set values not fitted
 python kit/agentx.py reference traces.jsonl -o kit/agentx.reference.json      # the corpus's chunk accounting
-# retired 2026-11-14: aeiou dry-run lmcache_local_disk.ast.json --gpus 1 --seed 1 --params-file kit/captures/agentx/fitted.json
+# retired 2026-11-14: aeiou dry-run lmcache_local_disk.ast.json --replicas 1 --seed 1 --params-file kit/captures/agentx/fitted.json
 ```
 
 The dry run's `write` count against the reference's `chunks_stored` and its `read` count
@@ -224,7 +224,7 @@ at the top).
 # from this directory; the corpus as in the AgentX section
 python kit/agentx.py sessions traces.jsonl -o kit/sessions.fit.json     # 393 sessions in 8 classes, 5,839 numbers
 aeiou-build lmcache_local_disk_tiered.py
-aeiou dry-run --case agentx-tiered --workloads ../.. --gpus 1
+aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```
 
 Since 2026-11-22 the script emits a second abstract, `lmcache_local_disk_tiered_g4` (brief item
@@ -238,8 +238,8 @@ since 2026-11-22, held to a capture of its multi-process server (the next sectio
 file records the script's new hash).
 
 ```
-aeiou dry-run --case agentx-tiered-g4 --workloads ../.. --gpus 1
-aeiou run --case agentx-tiered-g4 --workloads ../.. --gpus 1 --root /mnt/nvme --endpoint kv4=/mnt/shared/kv4
+aeiou dry-run --case agentx-tiered-g4 --workloads ../.. --replicas 1
+aeiou run --case agentx-tiered-g4 --workloads ../.. --replicas 1 --root /mnt/nvme --endpoint kv4=/mnt/shared/kv4
 ```
 
 The fit equals the scratch's `gen5.8.json`, and the abstract's chunk reads, writes, and unlinks

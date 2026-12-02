@@ -1,9 +1,21 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "faiss_ivf_ondisk",
   "doc": "Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity.",
   "posix": "mmap",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "threads": {
       "unit": "count",
       "doc": "[config] OpenMP threads: a search call of n queries runs min(threads, n) slices",
@@ -380,11 +392,10 @@
     "generator": {
       "script": "faiss_ivf_ondisk.py",
       "sha256": "b1ded7e7ec784e7eb6c647409a51607a21e1d859f2be671495fc8ea615ba1f38",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "d74858e19e0b6c55d9b3ba5e2c435c6f8481e879ca45a03351327838befe88da"
+    "ast_sha256": "fc3f7c19602c61f20e0562cbb9ce33f3a46de815096db2ea919355d52d6fbfdc"
   }
 }

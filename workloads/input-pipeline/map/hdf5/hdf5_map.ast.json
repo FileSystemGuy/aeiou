@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "hdf5_map",
   "doc": "DataLoader over HDF5 containers of fixed-size rows: open, metadata reads, one positioned row read, close per sample.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "batch": {
       "unit": "count",
       "doc": "samples per step: the model's on its accelerator, whose memory sets it",
@@ -307,11 +319,10 @@
     "generator": {
       "script": "hdf5_map.py",
       "sha256": "5026527195a24311aa5706ac03a6e272420b97a4543c5ad19feff68f02e6777e",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "77ed215ee43fdb563057ed6f82b107df456cd480f6ef17ea3de608a5a4a122f4"
+    "ast_sha256": "bc288213079d705de36e7d5d9e66855c853c2ff297ad7e42dba32a9b56f6da52"
   }
 }

@@ -10,7 +10,7 @@ fn dry(name: &str, gpus: i64, params: &[(&str, &str)], threads: usize, opts: Opt
     let text = std::fs::read_to_string(crate::common::workload_ast(name)).unwrap();
     // the LMCache abstracts at the values their defaults held until 2026-10-23 (the shared store's unsettled case chat-64-slots)
     let params = if name.starts_with("lmcache") { crate::common::lmcache(params) } else { params.to_vec() };
-    let cfg = Config { seed: 1, gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: crate::common::sets_for(name), st_blksize: Default::default() };
     let loaded = aeiou::load_str(&text).expect("valid abstract");
     let params = Params::new(&loaded.ast, &cfg).unwrap();
     let model = build_model(&loaded.ast, &cfg, &params).unwrap();
@@ -23,7 +23,7 @@ const CASES: &[(&str, i64, &[(&str, &str)])] = &[
     ("npy_per_sample", 2, &[("batch", "7"), ("workers", "4"), ("prefetch", "2"), ("step_time", "323000000"), ("samples", "50000"), ("sample_mean", "146800640"), ("sample_sd", "4194304"), ("steps", "5")]),
     ("dcp_save", 2, &[("steps", "200"), ("step_time", "323000000"), ("ckpt_every", "100"), ("items", "4"), ("item_bytes", "[16777216, 33554432, 16777216, 8388608]"), ("meta_bytes", "2097152")]),
     ("dcp_load", 2, &crate::common::DCP_LOAD),
-    ("safetensors_load", 2, &crate::common::SAFETENSORS),
+    ("safetensors_load", 1, &crate::common::SAFETENSORS),
     ("diskann_search", 1, &[("n", "999999995"), ("dim", "128"), ("degree", "64"), ("pq_code", "32"), ("beam", "4"), ("hops", r#"{"empirical": {"values": [24, 25, 26, 27, 28, 29, 30], "weights": [1, 135, 536, 269, 47, 9, 2]}}"#), ("entry", r#"{"hotset": {"fraction": 2e-7, "weight": 1.0}}"#), ("near", r#"{"hotset": {"fraction": 1e-5, "weight": 1.0}}"#), ("node_cache", "0"), ("rerank", "500000"), ("queries", "100"), ("threads", "2")]),
     ("faiss_ivf_ondisk", 1, &[("threads", "2"), ("calls", "100"), ("batch", "1"), ("nprobe", "64"), ("list_pop", r#"{"zipf": {"s": 0.2}}"#), ("distance", "400000"), ("lists", "1000000"), ("list_bytes", r#"{"lognormal": {"median": 40960, "sigma": 0.4}}"#), ("code_size", "32"), ("index_bytes", "553779476"), ("index_reads", "[8192, 536862720, 8192, 122880, 8192, 16769024, 8192]")]),
     ("diskann_build", 1, &[("dim", "128"), ("degree", "64"), ("pq_code", "32"), ("shards", "2"), ("n", "1000000"), ("shard_index_bytes", "4194304"), ("index_bytes", "8388608"), ("sample_rows", "1000"), ("pq_train", "60000000000"), ("partition_time", "90000000000"), ("build_time", "1800000000000")]),
@@ -119,7 +119,7 @@ fn small_file_training_is_sequential_and_flat() {
 fn extents_by_hand() {
     use serde_json::{json, Value};
     let ast = json!({
-        "ast": "0.29", "name": "t",
+        "ast": "0.32", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f{id}", "count": 1, "size": {"const": 1048576}, "seed": 1}},
         "actors": {"gpu": {"body": [
             {"let": {"name": "f", "value": {"file": {"dataset": "d", "id": 0}}}},
@@ -138,7 +138,7 @@ fn extents_by_hand() {
     std::fs::write(&path, ast.to_string()).unwrap();
     let run = |more: &[&str]| -> Value {
         let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["dry-run", path.to_str().unwrap(), "--gpus", "1", "--metrics-json", out.to_str().unwrap()])
+            .args(["dry-run", path.to_str().unwrap(), "--replicas", "1", "--metrics-json", out.to_str().unwrap()])
             .args(more)
             .env_remove("AEIOU_CONFIG")
             .output()
@@ -167,7 +167,7 @@ fn extents_by_hand() {
     assert_eq!(b["total"]["reuse_distance_bytes"]["first_touch"]["read"], json!(256));
     assert_eq!(b["total"]["reuse_extents"], d["total"]["reuse_extents"], "the extents do not depend on the block");
     // --metrics-sample is gone
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", path.to_str().unwrap(), "--gpus", "1", "--metrics", "--metrics-sample", "4"]).output().unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", path.to_str().unwrap(), "--replicas", "1", "--metrics", "--metrics-sample", "4"]).output().unwrap();
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
@@ -189,7 +189,7 @@ fn what_a_path_holds_ends_and_moves_its_history() {
     let close = |v: u64| json!({"close": {"file": obj(v)}});
     let io = |op: &str, v: u64, len: u64| json!({op: {"file": obj(v), "len": len, "offset": 0}});
     let ast = json!({
-        "ast": "0.29", "name": "t",
+        "ast": "0.32", "name": "t",
         "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": "as_written", "seed": 3}},
         "actors": {"gpu": {"body": [
             open(1, &["WRONLY", "CREAT"]), io("write", 1, k), close(1),
@@ -245,7 +245,7 @@ fn what_a_path_holds_ends_and_moves_its_history() {
         o
     };
     ok(std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-        .args(["dry-run", path.to_str().unwrap(), "--gpus", "1", "--metrics-json", out.to_str().unwrap(), "--emit-trace", emitted.to_str().unwrap()])
+        .args(["dry-run", path.to_str().unwrap(), "--replicas", "1", "--metrics-json", out.to_str().unwrap(), "--emit-trace", emitted.to_str().unwrap()])
         .env_remove("AEIOU_CONFIG")
         .output()
         .unwrap());
@@ -258,11 +258,11 @@ fn what_a_path_holds_ends_and_moves_its_history() {
     let text = std::fs::read(&emitted).unwrap();
     let sha: String = <sha2::Sha256 as sha2::Digest>::digest(&text).iter().map(|b| format!("{b:02x}")).collect();
     let node = dir.join("node.ast.json");
-    let node_ast = json!({"ast": "0.29", "name": "node", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}});
+    let node_ast = json!({"ast": "0.32", "name": "node", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}});
     std::fs::write(&node, node_ast.to_string()).unwrap();
     let dry = |ast: &std::path::Path, to: &std::path::Path, more: &[&str]| {
         ok(std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["dry-run", ast.to_str().unwrap(), "--gpus", "1", "--metrics-json", to.to_str().unwrap()])
+            .args(["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--metrics-json", to.to_str().unwrap()])
             .args(more)
             .env_remove("AEIOU_CONFIG")
             .output()

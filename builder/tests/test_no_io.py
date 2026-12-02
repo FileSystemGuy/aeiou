@@ -40,7 +40,7 @@ def test_a_run_touches_no_file_system_of_its_own_between_the_gate_and_the_end(tm
     subprocess.run([str(RUNNER), "datagen", *shape, "--root", str(root)], check=True, capture_output=True)
     trace, report = tmp_path / "run.strace", tmp_path / "report.json"
     r = subprocess.run(["strace", "-f", "-y", "-qq", "-e", "trace=%file,write,pwrite64,writev,pwritev,pwritev2,ftruncate,fsync,fdatasync",
-                        "-o", str(trace), str(RUNNER), "run", *shape, "--param", "steps=12", "--gpus", "2", "--root", str(root),
+                        "-o", str(trace), str(RUNNER), "run", *shape, "--param", "steps=12", "--replicas", "2", "--root", str(root),
                         "--time-scale", "0.01", "--report-json", str(report)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     lines = trace.read_text().splitlines()

@@ -447,7 +447,7 @@ fn io_uring_requests_are_traced_and_read_as_the_calls_they_do() {
     let o = Command::new(aeiou).args(["datagen", s(&ast), "--params-file", s(&params), "--root", s(&root)]).env_remove("AEIOU_CONFIG").output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     let dry = t.join("dry.json");
-    let o = Command::new(aeiou).args(["dry-run", s(&ast), "--params-file", s(&params), "--gpus", "1", "--metrics-json", s(&dry)]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let o = Command::new(aeiou).args(["dry-run", s(&ast), "--params-file", s(&params), "--replicas", "1", "--metrics-json", s(&dry)]).env_remove("AEIOU_CONFIG").output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     let dry: Value = serde_json::from_str(&std::fs::read_to_string(&dry).unwrap()).unwrap();
     // what the order of a thread's calls does not decide
@@ -463,7 +463,7 @@ fn io_uring_requests_are_traced_and_read_as_the_calls_they_do() {
     let mut seen = Vec::new();
     for (tag, posix, extra) in [("sync", "sync", &[][..]), ("uring", "io_uring", &[][..]), ("sqpoll", "io_uring", &["--sqpoll", "10"][..])] {
         let out = t.join(format!("cap-{tag}"));
-        let mut args = vec!["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--gpus", "1", "--root", s(&root), "--posix", posix];
+        let mut args = vec!["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--replicas", "1", "--root", s(&root), "--posix", posix];
         args.extend_from_slice(extra);
         let o = Command::new(&exe).arg("capture").args(WAIVE).args(&args).env_remove("AEIOU_CONFIG").output().unwrap();
         assert!(o.status.success(), "{tag}: {}", text(&o));
@@ -527,7 +527,7 @@ fn libaio_completions_are_traced_and_read_as_the_calls_they_do() {
         for posix in ["sync", "libaio"] {
             let tag = format!("{posix}-{cache}");
             let out = t.join(format!("cap-{tag}"));
-            let args = ["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--gpus", "1", "--root", s(&root), "--posix", posix, "--cache", cache];
+            let args = ["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--replicas", "1", "--root", s(&root), "--posix", posix, "--cache", cache];
             let o = Command::new(&exe).arg("capture").args(WAIVE).args(args).env_remove("AEIOU_CONFIG").output().unwrap();
             assert!(o.status.success(), "{tag}: {}", text(&o));
             let rec = record(&out);
@@ -587,7 +587,7 @@ fn posix_aio_requests_are_traced_and_read_as_the_calls_they_do() {
     let mut data_lanes = 0;
     for posix in ["sync", "posix-aio"] {
         let out = t.join(format!("cap-{posix}"));
-        let args = ["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--gpus", "1", "--root", s(&root), "--posix", posix];
+        let args = ["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", aeiou, "run", s(&ast), "--params-file", s(&params), "--param", "step_time=0", "--replicas", "1", "--root", s(&root), "--posix", posix];
         let o = capture_as_root(&args, &t);
         assert!(o.status.success(), "{posix}: {}", text(&o));
         let rec = record(&out);

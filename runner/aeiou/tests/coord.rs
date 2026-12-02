@@ -22,7 +22,7 @@ fn tmpdir(tag: &str) -> crate::common::TempDir {
 }
 
 fn config(gpus: i64, seed: u64, params: &[(&str, &str)]) -> Config {
-    Config { seed, gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
+    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
 }
 
 /// The committed abstract `name`, but file_per_sample as it was (`common::file_per_sample_as_it_was`).
@@ -371,7 +371,7 @@ fn dry_fingerprint_cli(ast: &str, gpus: &str, params: &[&str]) -> String {
 /// The same with more arguments to the dry run (`--st-blksize`).
 fn dry_fingerprint_cli_with(ast: &str, gpus: &str, params: &[&str], extra: &[&str]) -> String {
     let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-    c.arg("dry-run").arg(ast_path(ast)).arg("--gpus").arg(gpus).args(extra);
+    c.arg("dry-run").arg(ast_path(ast)).arg("--replicas").arg(gpus).args(extra);
     for p in params {
         c.arg("--param").arg(p);
     }
@@ -389,7 +389,7 @@ fn run_ranks(ast: &str, root: &PathBuf, gpus: &str, params: &[&str], ranks: i64,
     let mut children = Vec::new();
     for rank in 0..ranks {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg("run").arg(ast_path(ast)).arg("--gpus").arg(gpus).arg("--root").arg(root).arg("--time-scale").arg("0");
+        c.arg("run").arg(ast_path(ast)).arg("--replicas").arg(gpus).arg("--root").arg(root).arg("--time-scale").arg("0");
         c.arg("--ranks").arg(ranks.to_string()).arg("--rank").arg(rank.to_string()).arg("--coordinator").arg(format!("127.0.0.1:{port}"));
         for p in params {
             c.arg("--param").arg(p);
@@ -424,7 +424,7 @@ fn a_host_that_only_receives_still_heartbeats() {
     let children: Vec<_> = (0..3)
         .map(|rank| {
             let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-            c.arg("run").arg(crate::common::file_per_sample_as_it_was()).arg("--gpus").arg("4").arg("--root").arg(&root);
+            c.arg("run").arg(crate::common::file_per_sample_as_it_was()).arg("--replicas").arg("4").arg("--root").arg(&root);
             c.args(["--param", "samples=500", "--param", "batch=4", "--param", "steps=30", "--param", "step_time=100000000"]);
             c.arg("--ranks").arg("3").arg("--rank").arg(rank.to_string()).arg("--coordinator").arg(format!("127.0.0.1:{port}"));
             c.env("AEIOU_COORD_HEARTBEAT_MS", "100");
@@ -468,7 +468,7 @@ fn checkpoint_write_and_restore_on_two_ranks_end_to_end() {
 
     // the restore on two ranks, rotated: each process reads the other's shard (same host
     // here, so the warm-open warning is expected and --require-cold would refuse)
-    let rparams = ["restore_step=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "item_off=[0, 1050153, 3148882, 4199035]", "read_order=[0, 1, 2, 3]", "replicas=1", "meta_bytes=65536"];
+    let rparams = ["restore_step=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "item_off=[0, 1050153, 3148882, 4199035]", "read_order=[0, 1, 2, 3]", "shard_readers=1", "meta_bytes=65536"];
     // the shard's `buf` and the `.metadata`'s `meta_buf` are the st_blksize of the objects the
     // writer's manifests list, probed by each rank before the gate: the dry run is told it
     let rfp = dry_fingerprint_cli_with("dcp_load.ast.json", "2", &rparams, &["--st-blksize", &st.to_string()]);
@@ -490,11 +490,11 @@ fn checkpoint_write_and_restore_on_two_ranks_end_to_end() {
 /// Two ranks of `dcp_load` with different seeds.
 fn run_ranks_mixed(root: &PathBuf) -> Vec<(bool, String, String)> {
     let port = free_port();
-    let rparams = ["restore_step=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "item_off=[0, 1050153, 3148882, 4199035]", "read_order=[0, 1, 2, 3]", "replicas=1", "meta_bytes=65536"];
+    let rparams = ["restore_step=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "item_off=[0, 1050153, 3148882, 4199035]", "read_order=[0, 1, 2, 3]", "shard_readers=1", "meta_bytes=65536"];
     let mut children = Vec::new();
     for rank in 0..2 {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg("run").arg(crate::common::workload_ast("dcp_load.ast.json")).arg("--gpus").arg("2").arg("--root").arg(root).arg("--time-scale").arg("0");
+        c.arg("run").arg(crate::common::workload_ast("dcp_load.ast.json")).arg("--replicas").arg("2").arg("--root").arg(root).arg("--time-scale").arg("0");
         c.arg("--ranks").arg("2").arg("--rank").arg(rank.to_string()).arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--seed").arg((rank + 1).to_string());
         for p in &rparams {
             c.arg("--param").arg(p);
@@ -1237,7 +1237,7 @@ fn a_signal_stops_a_run_with_its_report_and_tells_the_other_hosts() {
         let what = format!("{ranks} rank(s), signal {sig} on rank {at}, {posix}");
         let mut children: Vec<std::process::Child> = (0..ranks).map(|rank| {
             let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-            c.arg("run").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&root).args(["--gpus", "2", "--posix", posix]);
+            c.arg("run").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&root).args(["--replicas", "2", "--posix", posix]);
             // 10 ms steps without end: only the signal stops it
             c.args(["--param", "samples=256", "--param", "batch=4", "--param", "steps=100000", "--param", "step_time=10000000"]);
             c.arg("--report-json").arg(root.join(format!("signal-{rank}.json")));
@@ -1368,18 +1368,18 @@ fn a_subset_runs_whole_directories_of_the_corpus() {
     let cli = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
     let (a, r) = (ast.to_str().unwrap(), flat.to_str().unwrap());
     assert!(cli(&["datagen", a, "--root", r, "--param", "samples=300"]).status.success());
-    let o = cli(&["run", a, "--root", r, "--gpus", "2", "--time-scale", "0", "--param", "samples=100", "--param", "steps=4", "--subset"]);
+    let o = cli(&["run", a, "--root", r, "--replicas", "2", "--time-scale", "0", "--param", "samples=100", "--param", "steps=4", "--subset"]);
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && e.contains("its files share one directory, and the abstract lists it"), "{e}");
     // without the listing, whole files: one sample a file, so nothing is rounded
-    let o = cli(&["run", a, "--root", r, "--gpus", "2", "--time-scale", "0", "--param", "samples=100", "--param", "steps=4", "--param", "walk=false", "--subset"]);
+    let o = cli(&["run", a, "--root", r, "--replicas", "2", "--time-scale", "0", "--param", "samples=100", "--param", "steps=4", "--param", "walk=false", "--subset"]);
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && e.contains("the abstract lists it"), "the refusal reads the abstract, not the parameters: {e}");
 
     // an `indexed` dataset is looked up by id: never a smaller corpus
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
     let st = crate::common::workload_ast("safetensors_load.ast.json");
-    let mut args: Vec<String> = vec!["datagen".into(), st.display().to_string(), "--root".into(), r.into(), "--gpus".into(), "2".into()];
+    let mut args: Vec<String> = vec!["datagen".into(), st.display().to_string(), "--root".into(), r.into(), "--replicas".into(), "2".into()];
     args.extend(small.iter().flat_map(|p| ["--param".to_string(), p.to_string()]));
     args.extend(crate::common::safetensors_args(&small));
     let v: Vec<&str> = args.iter().map(|s| s.as_str()).collect();

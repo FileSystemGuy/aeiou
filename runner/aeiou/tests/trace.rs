@@ -27,7 +27,7 @@ fn abstract_with(dir: &Path, lines: &str, count: Option<i64>) -> PathBuf {
     std::fs::write(dir.join("t.jsonl"), &text).unwrap();
     let count = count.map(|c| format!(r#""count": {c},"#)).unwrap_or_default();
     let ast = format!(
-        r#"{{"ast": "0.29", "name": "trace_test", "doc": "t", "params": {{}}, "datasets": {{}},
+        r#"{{"ast": "0.32", "name": "trace_test", "doc": "t", "params": {{}}, "datasets": {{}},
             "actors": {{"app": {{{count} "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{}"}}}}]}}}}}}"#,
         sha(text.as_bytes())
     );
@@ -38,7 +38,7 @@ fn abstract_with(dir: &Path, lines: &str, count: Option<i64>) -> PathBuf {
 
 fn leaked(path: &Path, gpus: i64) -> (&'static aeiou::Loaded, &'static Model<'static>) {
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(path).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, gpus, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: gpus, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static mut Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     model.traces = loaded.traces.clone();
@@ -341,7 +341,7 @@ fn a_path_outside_root_is_refused_at_load_and_nothing_outside_is_touched() {
 {"lane":0,"op":"open","fd":0,"path":"../outside/victim","flags":["WRONLY","CREAT","TRUNC"],"mode":420}
 {"lane":0,"op":"close","fd":0}"#, Some(1));
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-        .args(["run", p.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--time-scale", "0"])
+        .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--time-scale", "0"])
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -369,7 +369,7 @@ fn only_rank_0_checks_what_a_trace_creates_after_its_clean() {
     let mut children = Vec::new();
     for (rank, root) in [(0, &root0), (1, &root1)] {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg("run").arg(&p).args(["--gpus", "2", "--time-scale", "0", "--clean-namespaces", "--ranks", "2"]).arg("--root").arg(root);
+        c.arg("run").arg(&p).args(["--replicas", "2", "--time-scale", "0", "--clean-namespaces", "--ranks", "2"]).arg("--root").arg(root);
         c.arg("--rank").arg(rank.to_string()).arg("--coordinator").arg(format!("127.0.0.1:{port}"));
         children.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
     }
@@ -421,7 +421,7 @@ fn a_malformed_line_is_refused_at_load_with_its_line_number() {
         };
         assert!(e.contains(want), "{e}");
         let (p, root) = (p.to_str().unwrap(), root.to_str().unwrap());
-        for args in [vec!["check", p], vec!["dry-run", p, "--gpus", "1"], vec!["run", p, "--gpus", "1", "--root", root, "--time-scale", "0"]] {
+        for args in [vec!["check", p], vec!["dry-run", p, "--replicas", "1"], vec!["run", p, "--replicas", "1", "--root", root, "--time-scale", "0"]] {
             let out = std::process::Command::new(bin).args(&args).output().unwrap();
             let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             assert_eq!(out.status.code(), Some(1), "{} on {lines}: {all}", args[0]);
@@ -613,7 +613,7 @@ fn a_traced_direct_open_is_refused_under_mmap() {
     let p = abstract_with(&d, lines, Some(1));
     let root = d.join("root");
     std::fs::create_dir_all(&root).unwrap();
-    let run = |posix: &str| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", "--gpus", "1", "--posix", posix, "--root"]).arg(&root).arg(&p).env_remove("AEIOU_CONFIG").output().unwrap();
+    let run = |posix: &str| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", "--replicas", "1", "--posix", posix, "--root"]).arg(&root).arg(&p).env_remove("AEIOU_CONFIG").output().unwrap();
     let o = run("mmap");
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(2), "{err}");
@@ -676,7 +676,7 @@ fn a_trace_with_synthesized_opens_runs_and_says_it_is_incomplete() {
     let root = d.join("root");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("held"), vec![1u8; 8192]).unwrap();
-    for cmd in [vec!["dry-run", p.to_str().unwrap(), "--gpus", "1"], vec!["run", p.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--time-scale", "0"]] {
+    for cmd in [vec!["dry-run", p.to_str().unwrap(), "--replicas", "1"], vec!["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--time-scale", "0"]] {
         let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&cmd).env_remove("AEIOU_CONFIG").output().unwrap();
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(0), "{cmd:?}: {err}");
@@ -707,7 +707,7 @@ fn a_traced_error_that_does_not_recur_is_warned_of() {
         assert_eq!(rep.stats.unreproduced_errors, [("mkdir EEXIST".to_string(), 1u64)].into_iter().collect(), "{}", be.describe());
     }
     let _ = std::fs::remove_dir(root.join("d"));
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", p.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--time-scale", "0"]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--time-scale", "0"]).env_remove("AEIOU_CONFIG").output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(out.contains("WARNING: 1 call(s) the trace shows failing succeeded in this run: mkdir EEXIST 1; the system under test differs from the traced one"), "{out}");
@@ -866,7 +866,7 @@ fn a_trace_of_another_format_or_out_of_order_is_refused_at_load() {
     let good = sha(text.as_bytes());
     let doc = |other: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "trace_test", "doc": "t", "params": {{}}, "datasets": {{}},
+            r#"{{"ast": "0.32", "name": "trace_test", "doc": "t", "params": {{}}, "datasets": {{}},
             "actors": {{"app": {{"count": 1, "body": [{{"cond": {{"if": {{"eq": [1, 1]}},
                "then": [{{"trace": {{"file": "t.jsonl", "sha256": "{good}"}}}}],
                "else": [{{"trace": {{"file": "t.jsonl", "sha256": "{other}"}}}}]}}}}]}}}}}}"#
@@ -900,7 +900,7 @@ fn a_traces_paths_are_checked_where_their_endpoints_place_them() {
     std::fs::write(
         &ast,
         format!(
-            r#"{{"ast": "0.29", "name": "trace_ep", "doc": "t", "params": {{}},
+            r#"{{"ast": "0.32", "name": "trace_ep", "doc": "t", "params": {{}},
              "datasets": {{"d": {{"layout": "whole", "pattern": "d/f{{id}}", "count": 1, "size": {{"const": 100}}, "seed": 3, "access": "map"}}}},
              "namespaces": {{"o": {{"pattern": "o/f{{k}}", "fields": {{"k": "int"}}, "size": "as_written", "seed": 1}}}},
              "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{}"}}}}]}}}}}}"#,
@@ -918,7 +918,7 @@ fn a_traces_paths_are_checked_where_their_endpoints_place_them() {
     let (ok, o) = aeiou(&["datagen", a, "--root", r, "--endpoint", &dd]);
     assert!(ok, "{o}");
     let run = |extra: &[&str]| {
-        let mut args = vec!["run", a, "--gpus", "1", "--root", r, "--endpoint", &dd, "--endpoint", &oo, "--time-scale", "0"];
+        let mut args = vec!["run", a, "--replicas", "1", "--root", r, "--endpoint", &dd, "--endpoint", &oo, "--time-scale", "0"];
         args.extend(extra);
         aeiou(&args)
     };

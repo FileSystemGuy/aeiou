@@ -7,5 +7,5 @@ is no capture. The abstract's calls were traced on the example case `toy-6-items
 saved on two ranks. This case keeps the old configuration in the catalog and gives it a lock to
 run until a use case, a real model's checkpoint on an accelerator, replaces it.
 
-Two GPUs (`--gpus 2`): `item_bytes` is each rank's share of a tensor. The mechanism's README
+Two GPUs (`--replicas 2`): `item_bytes` is each rank's share of a tensor. The mechanism's README
 (`../../README.md`) says what the abstract models.

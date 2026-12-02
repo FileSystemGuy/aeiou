@@ -5,7 +5,7 @@
     {
       "name": "dcp_load",
       "abstract": "checkpointing/dcp-load/dcp_load.ast.json",
-      "ast_sha256": "fea7dfdfdc525b4f5d3fe3b6f693cb06ab6349e5ac0b511505deae3315f55303",
+      "ast_sha256": "074b58a5cf42d2ba67ce55c907c6528da6eef9bba277fe9d879c4474f151205c",
       "params": {
         "buf": {"default": {"from": "st_blksize", "of": "ckpt", "fallback": 1048576}},
         "eocd_scan": {"default": 4096},
@@ -15,11 +15,13 @@
         "items": {"default": 6},
         "meta_buf": {"default": {"from": "st_blksize", "of": "ckpt_meta", "fallback": 1048576}},
         "meta_bytes": {"default": 2606},
+        "pp": {"default": 1},
         "read_order": {"default": [0, 1, 2, 3, 4, 5]},
         "rec2": {"default": 236},
-        "replicas": {"default": 1},
         "restore_step": {"default": 100},
+        "shard_readers": {"default": 1},
         "tail_back": {"default": [22, 42, 98, 561, 727, 857]},
+        "tp": {"default": 1},
         "trailer": {"default": 873}
       },
       "sources": {
@@ -31,11 +33,13 @@
         "items": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
         "meta_buf": "abstract",
         "meta_bytes": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
+        "pp": "abstract",
         "read_order": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
         "rec2": "abstract",
-        "replicas": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
         "restore_step": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
+        "shard_readers": "checkpointing/dcp-load/cases/small-last-6-items/params.json",
         "tail_back": "abstract",
+        "tp": "abstract",
         "trailer": "abstract"
       }
     }
@@ -43,6 +47,6 @@
   "provenance": {
     "tool": "aeiou-params lock",
     "case": "checkpointing/dcp-load/cases/small-last-6-items/case.toml",
-    "fragments": [{"path": "checkpointing/dcp-load/cases/small-last-6-items/params.json", "sha256": "cc921bc80fc88682be21275b6b2de7bfe40d8ad859a5250d66e3494d3d140522"}]
+    "fragments": [{"path": "checkpointing/dcp-load/cases/small-last-6-items/params.json", "sha256": "d75fa01456729edd3c3e013abc621a91072f45803e2a83c4cbf8f0c1796bb46e"}]
   }
 }

@@ -18,7 +18,7 @@ $T trace.cache.txt $E python kit/search.py /mnt/nfs/index query.fbin --queries 1
 aeiou-trace metrics trace.nocache.txt --root /mnt/nfs -o $C/captures/2026-10-02/trace.metrics.json
 python kit/hops.py trace.nocache.txt /mnt/nfs/index              # rounds, batch sizes, sector spread
 python kit/hops.py trace.nocache.txt /mnt/nfs/index --params "…" --set rerank=500000 > $C/params.json
-aeiou dry-run diskann_search.ast.json --gpus 1 \
+aeiou dry-run diskann_search.ast.json --replicas 1 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 ```
 

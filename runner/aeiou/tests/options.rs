@@ -80,10 +80,10 @@ fn every_subcommand_prints_the_block_with_sources() {
     assert_eq!(row(&rows, "config").2, "default");
     assert!(text.lines().any(|l| l.starts_with("ok   file_per_sample.ast.json")), "{text}");
     // dry-run: cli, env, config, default, and a warning for an unknown AEIOU_*
-    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).arg("--config").arg(&cfg).env("AEIOU_RANKS", "3").env("AEIOU_BOGUS", "1"));
+    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).arg("--config").arg(&cfg).env("AEIOU_RANKS", "3").env("AEIOU_BOGUS", "1"));
     assert!(ok, "{err}");
     let rows = block(&text);
-    assert_eq!(row(&rows, "gpus"), &("gpus".into(), "2".into(), "cli".into()));
+    assert_eq!(row(&rows, "replicas"), &("replicas".into(), "2".into(), "cli".into()));
     assert_eq!(row(&rows, "seed"), &("seed".into(), "0".into(), "default".into()));
     assert_eq!(row(&rows, "ranks"), &("ranks".into(), "3".into(), "env AEIOU_RANKS".into()));
     assert_eq!(row(&rows, "threads"), &("threads".into(), "2".into(), format!("config {}", cfg.display())));
@@ -91,12 +91,12 @@ fn every_subcommand_prints_the_block_with_sources() {
     assert!(text.contains("WARNING: AEIOU_BOGUS is set and is no option of any subcommand; ignored"), "{text}");
     assert!(text.contains("3 host(s)") || text.contains("per host"), "{text}");
     // the same through AEIOU_CONFIG
-    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).env("AEIOU_CONFIG", &cfg));
+    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).env("AEIOU_CONFIG", &cfg));
     assert!(ok, "{err}");
     assert_eq!(row(&block(&text), "config").2, "env AEIOU_CONFIG");
     // datagen: root from the environment, writers from the file
     let root = d.join("root");
-    let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).env("AEIOU_ROOT", &root).env("AEIOU_CONFIG", &cfg));
+    let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).env("AEIOU_ROOT", &root).env("AEIOU_CONFIG", &cfg));
     assert!(ok, "{err}");
     let rows = block(&text);
     assert_eq!(row(&rows, "root"), &("root".into(), root.display().to_string(), "env AEIOU_ROOT".into()));
@@ -106,7 +106,7 @@ fn every_subcommand_prints_the_block_with_sources() {
     // again; the report records the layers
     let json = root.join("report.json");
     let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL)
-        .args(["--gpus", "2", "--time-scale", "0", "--require-cold", "--no-require-cold"])
+        .args(["--replicas", "2", "--time-scale", "0", "--require-cold", "--no-require-cold"])
         .arg("--report-json")
         .arg(&json)
         .env("AEIOU_ROOT", &root)
@@ -130,7 +130,7 @@ fn every_subcommand_prints_the_block_with_sources() {
     assert_eq!(doc["options"]["buffer_bytes"], 16 << 20);
     // the same run without the override: the file's require-cold is in effect (the dataset is
     // warm, so the run is refused for that reason)
-    let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2", "--time-scale", "0"]).env("AEIOU_ROOT", &root).env("AEIOU_CONFIG", &cfg));
+    let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2", "--time-scale", "0"]).env("AEIOU_ROOT", &root).env("AEIOU_CONFIG", &cfg));
     assert!(!ok);
     assert_eq!(row(&block(&text), "require-cold").2, format!("config {}", cfg.display()));
     assert!(err.contains("--require-cold"), "{err}");
@@ -139,34 +139,34 @@ fn every_subcommand_prints_the_block_with_sources() {
 #[test]
 fn fixed_options_are_refused_from_the_environment_and_the_file() {
     let d = tmpdir("fixed");
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).env("AEIOU_SEED", "4"));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).env("AEIOU_SEED", "4"));
     assert!(!ok);
     assert!(err.contains("AEIOU_SEED is set, but --seed is the command line's alone"), "{err}");
     let cfg = d.join("aeiou.toml");
     std::fs::write(&cfg, "[run]\nclean-namespaces = true\n").unwrap();
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
     assert!(!ok);
     assert!(err.contains("[run] clean-namespaces is set, but --clean-namespaces is the command line's alone"), "{err}");
     // the environment and the file may not name an option that belongs to another subcommand's
     // table, nor an unknown one
     std::fs::write(&cfg, "[run]\nmetrics-block = 8\n").unwrap();
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
     assert!(!ok);
     assert!(err.contains("[run] metrics-block: not an option of `aeiou run`"), "{err}");
     std::fs::write(&cfg, "buffer-mib = 8\n").unwrap();
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
     assert!(!ok);
     assert!(err.contains("top level"), "{err}");
     // a knob the backend cannot take: from the command line it is refused (the knobs' own
     // tests have the messages); from the environment or the file, which may serve other runs
     // (one file for a cluster), it is passed over with a warning in the block (RC1 review)
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2", "--threads", "4"]).arg("--root").arg(&d));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2", "--threads", "4"]).arg("--root").arg(&d));
     assert!(!ok);
     assert!(err.lines().next().unwrap().ends_with("has one thread per actor"), "{err}");
     std::fs::write(&cfg, "[run]\naio-depth = 64\nsqpoll = 10\nmmap-mode = \"populate\"\nobject-threads = 4\nobject-part-mib = 16\n").unwrap();
     let json = d.join("report.json");
     let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL)
-        .args(["--gpus", "2", "--time-scale", "0"])
+        .args(["--replicas", "2", "--time-scale", "0"])
         .arg("--root")
         .arg(&d)
         .arg("--config")
@@ -202,11 +202,11 @@ fn fixed_options_are_refused_from_the_environment_and_the_file() {
     assert!(ok, "{err}");
     assert!(text.contains("  WARNING: --object-threads from env AEIOU_OBJECT_THREADS is not used: no dataset or namespace is placed in an object store\n"), "{text}");
     // --root is required, from any layer: listed as missing (tests/usage.rs has the frame)
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]));
     assert!(!ok);
     assert!(err.contains("the following required arguments were not provided:\n  --root <DIR>  directory the abstract's paths are relative to\n"), "{err}");
     // a typed value that does not parse names the layer and the key
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]).env("AEIOU_THREADS", "many"));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]).env("AEIOU_THREADS", "many"));
     assert!(!ok);
     assert!(err.contains("AEIOU_THREADS"), "{err}");
 }
@@ -217,7 +217,7 @@ fn two_ranks_record_every_host_and_print_the_differences_and_a_mismatch_names_th
     let params = ["steps=4", "step_time=323000000", "ckpt_every=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "meta_bytes=65536"];
     let spawn = |rank: i64, port: u16, extra: &[&str], seed: &str| {
         let mut c = aeiou("run", "dcp_save.ast.json", &params);
-        c.arg("--root").arg(&root).args(["--gpus", "2", "--time-scale", "0", "--ranks", "2", "--clean-namespaces"]).arg("--rank").arg(rank.to_string()).args(["--seed", seed]);
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0", "--ranks", "2", "--clean-namespaces"]).arg("--rank").arg(rank.to_string()).args(["--seed", seed]);
         c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--report-json").arg(root.join(format!("report-{rank}.json"))).args(extra);
         c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
     };
@@ -316,7 +316,7 @@ fn every_boolean_reads_no_x_in_the_help_and_parses_both_ways() {
     }
     // --x then --no-x is off, --no-x then --x is on, and the notation typed literally is explained
     let metrics = |flags: &[&str]| {
-        let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).args(flags));
+        let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).args(flags));
         assert!(ok, "{err}");
         row(&block(&text), "metrics").clone()
     };
@@ -324,17 +324,17 @@ fn every_boolean_reads_no_x_in_the_help_and_parses_both_ways() {
     assert_eq!(metrics(&["--no-metrics", "--metrics"]), ("metrics".into(), "true".into(), "cli".into()));
     assert_eq!(metrics(&["--no-metrics"]), ("metrics".into(), "false".into(), "cli".into()));
     assert_eq!(metrics(&[]), ("metrics".into(), "false".into(), "default".into()));
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1", "--[no-]metrics"]));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--[no-]metrics"]));
     assert!(!ok);
     assert!(err.contains("type --metrics to turn it on or --no-metrics to turn it off"), "{err}");
     // the file and the environment say false, never no-
     let d = tmpdir("neg");
     let cfg = d.join("aeiou.toml");
     std::fs::write(&cfg, "[run]\nno-drop-caches = true\n").unwrap();
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(&d).arg("--config").arg(&cfg));
     assert!(!ok);
     assert!(err.contains("[run] no-drop-caches") && err.contains("`drop-caches = false`"), "{err}");
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--root").arg(&d).env("AEIOU_NO_DROP_CACHES", "1"));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(&d).env("AEIOU_NO_DROP_CACHES", "1"));
     assert!(!ok);
     assert!(err.contains("AEIOU_DROP_CACHES=true or false"), "{err}");
 }
@@ -384,7 +384,7 @@ fn odd_values_from_the_lower_layers_and_the_defaults_in_effect() {
     let d = tmpdir("odd");
     let raw = |b: &[u8]| std::ffi::OsStr::from_bytes(b).to_os_string();
     // anyone's variable that is not UTF-8
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).env("AEIOU_TEST_NOT_UTF8_FOO", raw(b"a\xff")).env("NOT_OURS", raw(b"b\xff")));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).env("AEIOU_TEST_NOT_UTF8_FOO", raw(b"a\xff")).env("NOT_OURS", raw(b"b\xff")));
     assert!(ok, "{err}");
     // a root that is not UTF-8, from the command line and from the environment: written there
     let mut at = d.as_os_str().to_os_string();
@@ -408,12 +408,12 @@ fn odd_values_from_the_lower_layers_and_the_defaults_in_effect() {
     // text that is not UTF-8: a usage error naming it, from either layer
     let code = |c: &mut Command| c.output().unwrap().status.code();
     let mut c = aeiou("dry-run", "file_per_sample.ast.json", &SMALL);
-    c.args(["--gpus", "1", "--param"]).arg(raw(b"steps=\xff"));
+    c.args(["--replicas", "1", "--param"]).arg(raw(b"steps=\xff"));
     assert_eq!(code(&mut c), Some(2));
     let (_, _, err) = out(&mut c);
     assert!(err.starts_with("aeiou dry-run: \"steps=\\xFF\": not UTF-8"), "{err}");
     let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
-    c.args(["--gpus", "1"]).arg("--root").arg(&d).env("AEIOU_COORDINATOR", raw(b"h\xff:1"));
+    c.args(["--replicas", "1"]).arg("--root").arg(&d).env("AEIOU_COORDINATOR", raw(b"h\xff:1"));
     assert_eq!(code(&mut c), Some(2));
     let (_, _, err) = out(&mut c);
     assert!(err.starts_with("aeiou run: AEIOU_COORDINATOR: \"h\\xFF:1\" is not UTF-8"), "{err}");
@@ -428,35 +428,35 @@ fn odd_values_from_the_lower_layers_and_the_defaults_in_effect() {
     assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
     let cfg = d.join("aeiou.toml");
     std::fs::write(&cfg, "[run]\nroot = \"\"\n").unwrap();
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--config").arg(&cfg).current_dir(&cwd));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--config").arg(&cfg).current_dir(&cwd));
     assert!(!ok && err.contains("[run] root: empty"), "{err}");
     for var in ["AEIOU_REPORT_JSON", "AEIOU_ENDPOINT", "AEIOU_CONFIG"] {
-        let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--root").arg(&d).env(var, ""));
+        let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(&d).env(var, ""));
         assert!(!ok && err.starts_with(&format!("aeiou run: {var}: empty")), "{var}: {err}");
     }
     // the negation of a fixed boolean, from the environment and the file
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).env("AEIOU_NO_METRICS", "1"));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).env("AEIOU_NO_METRICS", "1"));
     assert!(!ok && err.contains("AEIOU_NO_METRICS: --metrics is the command line's alone (`--no-metrics` there)") && !err.contains("AEIOU_METRICS="), "{err}");
     std::fs::write(&cfg, "[dry-run]\nno-metrics = true\n").unwrap();
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--config").arg(&cfg));
     assert!(!ok && err.contains("[dry-run] no-metrics: --metrics is the command line's alone"), "{err}");
-    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--root").arg(&d).env("AEIOU_NO_CLEAN_NAMESPACES", "1"));
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(&d).env("AEIOU_NO_CLEAN_NAMESPACES", "1"));
     assert!(!ok && err.contains("AEIOU_NO_CLEAN_NAMESPACES: --clean-namespaces is the command line's alone"), "{err}");
     // a type error: the TOML type and value
     std::fs::write(&cfg, "[dry-run]\nthreads = \"3\"\n").unwrap();
-    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--config").arg(&cfg));
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--config").arg(&cfg));
     assert!(!ok && err.contains("[dry-run] threads: expected an integer, got the string \"3\""), "{err}");
     // the defaults in effect
     let cores = std::thread::available_parallelism().unwrap().get();
-    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]));
+    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]));
     assert!(ok, "{err}");
     assert_eq!(row(&block(&text), "threads").1, format!("{cores} (all cores)"));
-    let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1"]).arg("--root").arg(d.join("dg")));
+    let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(d.join("dg")));
     assert!(ok, "{err}");
     assert_eq!(row(&block(&text), "writers").1, format!("{cores} (all cores)"));
-    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1", "--time-scale", "0"]).arg("--root").arg(d.join("dg")));
+    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--time-scale", "0"]).arg("--root").arg(d.join("dg")));
     assert_eq!(row(&block(&text), "threads").1, "one per actor");
-    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "1", "--time-scale", "0", "--posix", "libaio"]).arg("--root").arg(d.join("dg")));
+    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--time-scale", "0", "--posix", "libaio"]).arg("--root").arg(d.join("dg")));
     let rows = block(&text);
     assert_eq!(row(&rows, "threads").1, format!("{cores} (one per core, at most one per actor instance)"));
     assert_eq!(row(&rows, "aio-depth").1, "256");

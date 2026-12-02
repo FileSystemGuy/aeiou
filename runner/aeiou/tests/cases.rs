@@ -16,7 +16,7 @@ fn tmpdir(tag: &str) -> crate::common::TempDir {
 /// in requests of `b` bytes, with `params` declared.
 fn doc(params: Value) -> String {
     json!({
-        "ast": "0.29", "name": "t", "params": params,
+        "ast": "0.32", "name": "t", "params": params,
         "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": {"const": 8192}, "seed": 1}},
         "actors": {"gpu": {"body": [
             {"let": {"name": "f", "value": {"file": {"dataset": "d", "id": 0}}}},
@@ -29,7 +29,7 @@ fn doc(params: Value) -> String {
 
 fn params(text: &str, overrides: &[(&str, &str)]) -> Result<Params, String> {
     let loaded = aeiou::load_str(text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed: 1, gpus: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
     Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))
 }
 
@@ -82,7 +82,7 @@ fn a_storage_reported_value_is_the_number_given_else_its_fallback() {
     let value = |st: &[(&str, i64)], o: &[(&str, &str)]| {
         let cfg = Config {
             seed: 1,
-            gpus: 1,
+            replicas: 1,
             overrides: o.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             sets: vec![],
             st_blksize: st.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
@@ -114,16 +114,16 @@ fn the_storage_reports_st_blksize_to_a_run_and_a_dry_run_is_told_it() {
     let ast = dir.join("t.ast.json");
     std::fs::write(&ast, doc(json!({"b": {"default": {"from": "st_blksize", "of": "d", "fallback": 4096}}}))).unwrap();
     let a = ast.to_str().unwrap();
-    let (code, fallback, err) = aeiou(&["dry-run", a, "--gpus", "1"]);
+    let (code, fallback, err) = aeiou(&["dry-run", a, "--replicas", "1"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&fallback, "storage-reported"), "storage-reported: b=4096 (st_blksize of `d`: the fallback, none reported)");
-    let (_, big, _) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", "8192"]);
+    let (_, big, _) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", "8192"]);
     assert_eq!(line(&big, "storage-reported"), "storage-reported: b=8192 (st_blksize of `d`, --st-blksize)");
     assert_ne!(line(&fallback, "fingerprint"), line(&big, "fingerprint"), "two requests of 4 KiB, or one of 8 KiB");
-    let (_, named, _) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", "d=8192"]);
+    let (_, named, _) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", "d=8192"]);
     assert_eq!(line(&named, "fingerprint"), line(&big, "fingerprint"));
     for (bad, want) in [("e=8192", "--st-blksize e=8192: no storage-reported parameter reads `e`"), ("0", "--st-blksize 0: expected a positive byte count, or NAME=BYTES")] {
-        let (code, _, err) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", bad]);
+        let (code, _, err) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", bad]);
         assert_eq!(code, 2);
         assert!(err.contains(want), "{err}");
     }
@@ -135,14 +135,14 @@ fn the_storage_reports_st_blksize_to_a_run_and_a_dry_run_is_told_it() {
     use std::os::unix::fs::MetadataExt;
     let st = std::fs::metadata(root.join("d/f0000")).unwrap().blksize();
     let report = dir.join("report.json");
-    let (code, out, err) = aeiou(&["run", a, "--gpus", "1", "--root", r, "--report-json", report.to_str().unwrap()]);
+    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", r, "--report-json", report.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `d`, stat of its first file)"));
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
     assert_eq!(doc["storage_reported"]["b"], json!({"from": "st_blksize", "of": "d", "value": st, "reported": true}));
     assert_eq!(doc["params"]["b"], json!(st), "the parameters in effect hold the number");
     // a dry run told the run's number has the run's fingerprint
-    let (_, told, _) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", &st.to_string()]);
+    let (_, told, _) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", &st.to_string()]);
     assert_eq!(line(&told, "fingerprint").split_whitespace().nth(1), doc["verdict"]["fingerprint"].as_str());
 }
 
@@ -168,7 +168,7 @@ fn ns_doc(params: Value, input: bool, more: Value) -> String {
                {"write": {"file": {"ref": "f"}, "len": {"param": "b"}}},
                {"close": {"file": {"ref": "f"}}}])
     };
-    let mut d = json!({"ast": "0.29", "name": if input { "r" } else { "w" }, "params": params, "namespaces": {"o": ns}, "actors": {"gpu": {"body": body}}});
+    let mut d = json!({"ast": "0.32", "name": if input { "r" } else { "w" }, "params": params, "namespaces": {"o": ns}, "actors": {"gpu": {"body": body}}});
     for (k, v) in more.as_object().unwrap() {
         d[k] = v.clone();
     }
@@ -201,11 +201,11 @@ fn an_output_namespace_reports_st_blksize_by_a_probe_file_it_removes() {
     let ast = dir.join("w.ast.json");
     std::fs::write(&ast, ns_doc(from_o(), false, json!({}))).unwrap();
     let a = ast.to_str().unwrap();
-    let (code, out, err) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", "o=8192"]);
+    let (code, out, err) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", "o=8192"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), "storage-reported: b=8192 (st_blksize of `o`, --st-blksize)");
     for (bad, want) in [("e=8192", "--st-blksize e=8192: no storage-reported parameter reads `e`"), ("x", "--st-blksize x: expected a positive byte count, or NAME=BYTES")] {
-        let (code, _, err) = aeiou(&["dry-run", a, "--gpus", "1", "--st-blksize", bad]);
+        let (code, _, err) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", bad]);
         assert_eq!(code, 2);
         assert!(err.contains(want), "{err}");
     }
@@ -217,7 +217,7 @@ fn an_output_namespace_reports_st_blksize_by_a_probe_file_it_removes() {
     std::fs::write(&other, b"").unwrap();
     let st = std::fs::metadata(&other).unwrap().blksize();
     let report = dir.join("report.json");
-    let (code, out, err) = aeiou(&["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--report-json", report.to_str().unwrap()]);
+    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--report-json", report.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of a probe file in its root)"));
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
@@ -229,7 +229,7 @@ fn an_output_namespace_reports_st_blksize_by_a_probe_file_it_removes() {
 
     // a fresh root, which the run creates: the probe goes where the namespace will be
     let fresh = dir.join("fresh");
-    let (code, out, err) = aeiou(&["run", a, "--gpus", "1", "--root", fresh.to_str().unwrap()]);
+    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", fresh.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of a probe file in its root)"));
 }
@@ -244,11 +244,11 @@ fn an_input_namespace_reports_the_st_blksize_of_its_first_object() {
     std::fs::write(&r, ns_doc(from_o(), true, json!({}))).unwrap();
     let root = dir.join("root");
     let rt = root.to_str().unwrap();
-    let (code, _, err) = aeiou(&["run", w.to_str().unwrap(), "--gpus", "1", "--root", rt]);
+    let (code, _, err) = aeiou(&["run", w.to_str().unwrap(), "--replicas", "1", "--root", rt]);
     assert_eq!(code, 0, "{err}");
     use std::os::unix::fs::MetadataExt;
     let st = std::fs::metadata(root.join("out/o0")).unwrap().blksize();
-    let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--gpus", "1", "--root", rt]);
+    let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--replicas", "1", "--root", rt]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of its first object)"));
     let names: Vec<String> = std::fs::read_dir(root.join("out")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -258,7 +258,7 @@ fn an_input_namespace_reports_the_st_blksize_of_its_first_object() {
     let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&mpath).unwrap()).unwrap();
     m.as_object_mut().unwrap().remove("objects");
     std::fs::write(&mpath, m.to_string()).unwrap();
-    let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--gpus", "1", "--root", rt]);
+    let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--replicas", "1", "--root", rt]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of its manifest)"));
 }
@@ -276,7 +276,7 @@ struct Tree {
 
 fn toy() -> String {
     json!({
-        "ast": "0.29", "name": "t",
+        "ast": "0.32", "name": "t",
         "params": {"b": {"default": 4096, "unit": "bytes"}, "k": {"kind": "int", "unit": "count"}, "samples": {"default": 4, "scale": true}},
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/f{id:04}", "count": {"param": "samples"}, "size": {"const": 8192}, "seed": 1}},
         "actors": {"gpu": {"body": [
@@ -336,37 +336,37 @@ fn id_of(out: &str) -> String {
 fn a_lock_is_run_by_its_values_states_and_sources_and_has_a_workload_id() {
     let t = tree(json!({"b": {"locked": 2048}, "k": {"default": 3}, "samples": {"required": true}}), json!({}));
     // the submission's required value: given, and the id leaves it out
-    let (code, out, err) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8"]);
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case toy/job  run t  lock ").ends_with(&format!("sha256 {}", aeiou::case::Lock::load(&t.lock).unwrap().sha256)));
     assert_eq!(line(&out, "  b = "), "  b = 2048  locked  cat/toy/cases/job/job.params.json");
     assert_eq!(line(&out, "  k = "), "  k = 3  default  cat/toy/cases/job/job.params.json");
     assert_eq!(line(&out, "  samples = "), "  samples = 8  given  --param");
     let id = id_of(&out);
-    let (_, other, _) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=16"]);
+    let (_, other, _) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=16"]);
     assert_eq!(id_of(&other), id, "a required value is the submission's: not in the id");
-    let (_, more, _) = t.aeiou("dry-run", &["--gpus", "4", "--param", "samples=8", "--seed", "3"]);
+    let (_, more, _) = t.aeiou("dry-run", &["--replicas", "4", "--param", "samples=8", "--seed", "3"]);
     assert_ne!(id_of(&more), id, "the seed is an identity option");
     // a default replaced is another workload; a locked value is final; a required one missing is refused
-    let (_, k4, _) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8", "--param", "k=4"]);
+    let (_, k4, _) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8", "--param", "k=4"]);
     assert_ne!(id_of(&k4), id);
     assert!(line(&k4, "  k = ").ends_with("given  --param"));
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8", "--param", "b=4096"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8", "--param", "b=4096"]);
     assert!(code == 1 && err.contains("--param b: locked by lock toy/job"), "{err}");
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: samples"), "{err}");
     // the checks before anything else
-    let (code, _, _) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8", "--expect-workload-id", &id]);
+    let (code, _, _) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8", "--expect-workload-id", &id]);
     assert_eq!(code, 0);
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8", "--expect-workload-id", &"0".repeat(64)]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8", "--expect-workload-id", &"0".repeat(64)]);
     assert!(code == 1 && err.contains(&format!("workload id {id} does not match the expected")), "{err}");
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8", "--expect-case-sha", &"0".repeat(64)]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8", "--expect-case-sha", &"0".repeat(64)]);
     assert!(code == 1 && err.contains("its file SHA-256 is"), "{err}");
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--expect-case-sha", "xyz"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--expect-case-sha", "xyz"]);
     assert!(code == 2 && err.contains("--expect-case-sha xyz: not a SHA-256"), "{err}");
     // the abstract the lock pins, and no other
     std::fs::write(t.workloads.join("cat/toy/t.ast.json"), toy().replace("\"seed\":1", "\"seed\":2")).unwrap();
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--param", "samples=8"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--param", "samples=8"]);
     assert!(code == 1 && err.contains("pins cat/toy/t.ast.json at") && err.contains("the abstract changed since the lock was made"), "{err}");
 }
 
@@ -375,56 +375,56 @@ fn a_lock_is_found_by_its_name_and_one_run_of_several_is_named() {
     let t = tree(json!({"k": {"default": 1}}), json!({}));
     let w = t.workloads.display().to_string();
     for name in ["toy/job", "job"] {
-        let (code, out, err) = aeiou(&["dry-run", "--case", name, "--workloads", &w, "--gpus", "1"]);
+        let (code, out, err) = aeiou(&["dry-run", "--case", name, "--workloads", &w, "--replicas", "1"]);
         assert_eq!(code, 0, "{name}: {err}");
         assert!(line(&out, "case ").starts_with("case toy/job  run t"));
     }
-    let (code, _, err) = aeiou(&["dry-run", "--case", "nope", "--workloads", &w, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case", "nope", "--workloads", &w, "--replicas", "1"]);
     assert!(code == 2 && err.contains("--case nope: no lock of that name under"), "{err}");
     // a second mechanism with a case of the same name: the short name matches both
     let other = t.workloads.join("cat/other/cases/job");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("case.lock.json"), std::fs::read_to_string(&t.lock).unwrap().replace("toy/job", "other/job")).unwrap();
-    let (code, _, err) = aeiou(&["dry-run", "--case", "job", "--workloads", &w, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case", "job", "--workloads", &w, "--replicas", "1"]);
     assert!(code == 2 && err.contains("--case job: 2 locks match (other/job at") && err.contains("name it as mechanism/case"), "{err}");
     // the options of a lock without a lock; a lock and an abstract
-    let (code, _, err) = aeiou(&["dry-run", "--case-run", "t", "--gpus", "1", t.workloads.join("cat/toy/t.ast.json").to_str().unwrap()]);
+    let (code, _, err) = aeiou(&["dry-run", "--case-run", "t", "--replicas", "1", t.workloads.join("cat/toy/t.ast.json").to_str().unwrap()]);
     assert!(code == 2 && err.contains("--case-run: options of a use case's lock, and no --case or --case-file names one"), "{err}");
-    let (code, _, _) = aeiou(&["dry-run", "--case", "toy/job", t.workloads.join("cat/toy/t.ast.json").to_str().unwrap(), "--gpus", "1"]);
+    let (code, _, _) = aeiou(&["dry-run", "--case", "toy/job", t.workloads.join("cat/toy/t.ast.json").to_str().unwrap(), "--replicas", "1"]);
     assert_eq!(code, 2);
     // --case-run: for a lock of several runs only
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--case-run", "t"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--case-run", "t"]);
     assert!(code == 2 && err.contains("--case-run t: lock toy/job has one run (t)"), "{err}");
     let mut two: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
     let mut second = two["runs"][0].clone();
     second["name"] = json!("u");
     two["runs"].as_array_mut().unwrap().push(second);
     std::fs::write(&t.lock, two.to_string()).unwrap();
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
     assert!(code == 2 && err.contains("lock toy/job has 2 runs (t, u): name one with --case-run"), "{err}");
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1", "--case-run", "v"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--case-run", "v"]);
     assert!(code == 2 && err.contains("--case-run v: lock toy/job has no run of that name (t, u)"), "{err}");
 }
 
 #[test]
 fn a_lock_sets_and_locks_the_identity_options() {
     let t = tree(json!({"k": {"default": 2}}), json!({"run": {"seed": {"default": 7}, "posix": {"locked": "sync"}}}));
-    let (code, out, err) = t.aeiou("dry-run", &["--gpus", "1"]);
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "1"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("seed 7  gpus 1"), "the lock's seed where none is given: {out}");
-    let (_, s3, _) = t.aeiou("dry-run", &["--gpus", "1", "--seed", "3"]);
-    assert!(s3.contains("seed 3  gpus 1"), "a default the command line replaces");
+    assert!(out.contains("seed 7  replicas 1"), "the lock's seed where none is given: {out}");
+    let (_, s3, _) = t.aeiou("dry-run", &["--replicas", "1", "--seed", "3"]);
+    assert!(s3.contains("seed 3  replicas 1"), "a default the command line replaces");
     let r = t.root.display().to_string();
-    let (code, _, err) = t.aeiou("run", &["--gpus", "1", "--root", &r, "--posix", "io_uring"]);
+    let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--posix", "io_uring"]);
     assert!(code == 2 && err.contains("--posix io_uring: the lock toy/job locks posix at sync"), "{err}");
     // the rules' freeze: every identity option at the lock's value, else its default
     let t = tree(json!({"k": {"default": 2}}), json!({"freeze": {"identity_options": "locked"}, "run": {"seed": {"locked": 7}}}));
     let r = t.root.display().to_string();
     for (flag, v, want) in [("--seed", "3", "--seed 3: the lock toy/job locks seed at 7"), ("--time-scale", "2", "--time-scale 2: the lock toy/job locks time_scale at 1 (its rules freeze every identity option at its default)"), ("--rank-rotate", "1", "locks rank_rotate at 0")] {
-        let (code, _, err) = t.aeiou("run", &["--gpus", "1", "--root", &r, flag, v]);
+        let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, flag, v]);
         assert!(code == 2 && err.contains(want), "{flag}: {err}");
     }
-    let (code, _, err) = t.aeiou("run", &["--gpus", "1", "--root", &r, "--posix", "io_uring"]);
+    let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--posix", "io_uring"]);
     assert!(code == 2 && err.contains("--posix io_uring: the lock toy/job freezes every identity option, posix at the abstract's sync"), "{err}");
 }
 
@@ -432,24 +432,24 @@ fn a_lock_sets_and_locks_the_identity_options() {
 fn a_locks_constraints_are_judged_when_their_names_are_known() {
     // the AST form aeiou-params lock writes; the runner reads the expression only
     let constraints = json!([
-        {"text": "fact.min_samples_per_gpu >= 2", "expr": {"ge": [{"fact": "min_samples_per_gpu"}, 2]}, "names": ["fact.min_samples_per_gpu"], "doc": "a floor per GPU"},
+        {"text": "fact.min_samples_per_replica >= 2", "expr": {"ge": [{"fact": "min_samples_per_replica"}, 2]}, "names": ["fact.min_samples_per_replica"], "doc": "a floor per replica"},
         {"text": "fact.dataset_bytes <= 10 * fact.sum_host_mem", "expr": {"le": [{"fact": "dataset_bytes"}, {"mul": [10, {"fact": "sum_host_mem"}]}]}, "names": ["fact.dataset_bytes", "fact.sum_host_mem"]},
         {"text": "result.busy_fraction > 2", "expr": {"gt": [{"result": "busy_fraction"}, 2]}, "names": ["result.busy_fraction"]}]);
     let t = tree(json!({"k": {"default": 3}, "samples": {"default": 4}}), json!({"constraints": constraints}));
-    let (code, out, err) = t.aeiou("dry-run", &["--gpus", "2"]);
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "2"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(line(&out, "constraint at resolve"), "constraint at resolve: pass fact.min_samples_per_gpu >= 2  [a floor per GPU]  (fact.min_samples_per_gpu = 2)");
+    assert_eq!(line(&out, "constraint at resolve"), "constraint at resolve: pass fact.min_samples_per_replica >= 2  [a floor per replica]  (fact.min_samples_per_replica = 2)");
     assert_eq!(line(&out, "constraint checked at the gate"), "constraint checked at the gate: fact.dataset_bytes <= 10 * fact.sum_host_mem");
     assert!(out.contains("constraint checked at after the run: result.busy_fraction > 2"), "{out}");
     // one that fails at resolve: an invalid run, refused before anything
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "4"]);
-    assert!(code == 1 && err.contains("constraint(s) not met at resolve, an invalid run, refused before any I/O: fact.min_samples_per_gpu >= 2"), "{err}");
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "4"]);
+    assert!(code == 1 && err.contains("constraint(s) not met at resolve, an invalid run, refused before any I/O: fact.min_samples_per_replica >= 2"), "{err}");
     // the run: the gate passes on this host's memory, the run completes, the result does not pass
     let r = t.root.display().to_string();
     let (code, _, err) = t.aeiou("datagen", &["--root", &r]);
     assert_eq!(code, 0, "{err}");
     let report = t.root.join("../report.json");
-    let (code, out, err) = t.aeiou("run", &["--gpus", "2", "--root", &r, "--report-json", report.to_str().unwrap()]);
+    let (code, out, err) = t.aeiou("run", &["--replicas", "2", "--root", &r, "--report-json", report.to_str().unwrap()]);
     assert_eq!(code, 3, "{out}\n{err}");
     assert!(line(&out, "constraint at the gate").starts_with("constraint at the gate: pass fact.dataset_bytes <= 10 * fact.sum_host_mem  (fact.dataset_bytes = 32768, fact.sum_host_mem = "), "{out}");
     assert!(line(&out, "constraint at after the run").starts_with("constraint at after the run: FAIL result.busy_fraction > 2  (result.busy_fraction = "), "{out}");
@@ -475,13 +475,13 @@ fn a_locks_constraints_are_judged_when_their_names_are_known() {
     let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
     lock["constraints"] = json!([{"text": "fact.sum_host_mem >= 1000000000000000000", "expr": {"ge": [{"fact": "sum_host_mem"}, 1_000_000_000_000_000_000i64]}, "names": ["fact.sum_host_mem"]}]);
     std::fs::write(&t.lock, lock.to_string()).unwrap();
-    let (code, out, err) = t.aeiou("run", &["--gpus", "2", "--root", &r]);
+    let (code, out, err) = t.aeiou("run", &["--replicas", "2", "--root", &r]);
     assert!(code == 1 && err.contains("constraint(s) not met at the gate, an invalid run, refused before any I/O: fact.sum_host_mem >= 1000000000000000000"), "{err}");
     assert!(!out.contains("\nfingerprint ") && !out.contains("start gate"), "no op was issued: {out}");
     // a name the runner does not define fails at resolve, never after a long run
     lock["constraints"] = json!([{"text": "result.min_gpu_busyness > 0.9", "expr": {"gt": [{"result": "min_gpu_busyness"}, 0.9]}, "names": ["result.min_gpu_busyness"]}]);
     std::fs::write(&t.lock, lock.to_string()).unwrap();
-    let (code, _, err) = t.aeiou("dry-run", &["--gpus", "2"]);
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "2"]);
     assert!(code == 1 && err.contains("constraint `result.min_gpu_busyness > 0.9`: `result.min_gpu_busyness` is not a name of the runner"), "{err}");
 }
 
@@ -508,7 +508,7 @@ fn a_gate_constraint_is_judged_by_rank_0_on_every_host_and_refuses_them_all() {
     assert_eq!(code, 0, "{err}");
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let spawn = |rank: &str| {
-        let a = t.args("run", &["--gpus", "2", "--root", &r, "--ranks", "2", "--rank", rank, "--coordinator", &format!("127.0.0.1:{port}")]);
+        let a = t.args("run", &["--replicas", "2", "--root", &r, "--ranks", "2", "--rank", rank, "--coordinator", &format!("127.0.0.1:{port}")]);
         Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&a).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
     };
     let c0 = spawn("0");
@@ -591,7 +591,7 @@ fn a_lock_that_cannot_be_read_is_named_when_none_matches() {
     let t = tree(json!({"k": {"default": 1}}), json!({}));
     let w = t.workloads.display().to_string();
     std::fs::write(&t.lock, r#"{"lock_version": 9, "name": "toy/job"}"#).unwrap();
-    let (code, _, err) = aeiou(&["dry-run", "--case", "job", "--workloads", &w, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case", "job", "--workloads", &w, "--replicas", "1"]);
     assert!(code == 2 && err.contains("--case job: no lock of that name under"), "{err}");
     assert!(err.contains(&format!("1 lock could not be read:\n  lock {}: lock_version 9 (this runner reads 1)", t.lock.display())), "{err}");
 }
@@ -605,7 +605,7 @@ fn a_lock_with_an_unknown_key_or_value_is_refused() {
         let mut l = good.clone();
         edit(&mut l);
         std::fs::write(&t.lock, text.unwrap_or_else(|| l.to_string())).unwrap();
-        let (code, _, err) = t.aeiou("dry-run", &["--gpus", "1"]);
+        let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
         assert!(code != 0 && err.contains(&format!("lock {}: {want}", t.lock.display())), "{want}: {err}");
     };
     refused(&|l| l["extra"] = json!(1), None, "unknown key `extra`");
@@ -614,7 +614,7 @@ fn a_lock_with_an_unknown_key_or_value_is_refused() {
     refused(&|l| l["lock_version"] = json!(2), None, "lock_version 2 (this runner reads 1)");
     // --workloads names a directory
     std::fs::write(&t.lock, good.to_string()).unwrap();
-    let (code, _, err) = aeiou(&["dry-run", "--case-file", t.lock.to_str().unwrap(), "--gpus", "1", "--workloads", "/nonexistent/aeiou"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case-file", t.lock.to_str().unwrap(), "--replicas", "1", "--workloads", "/nonexistent/aeiou"]);
     assert!(code == 2 && err.contains("--workloads /nonexistent/aeiou: not a directory"), "{err}");
 }
 
@@ -633,7 +633,7 @@ fn a_lock_is_found_in_the_workloads_beside_the_executable() {
     };
     let exe = place(t.workloads.parent().unwrap());
     let run = |exe: &std::path::Path| {
-        let o = Command::new(exe).args(["dry-run", "--case", "job", "--gpus", "1"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let o = Command::new(exe).args(["dry-run", "--case", "job", "--replicas", "1"]).env_remove("AEIOU_CONFIG").output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
     let (code, out, err) = run(&exe);
@@ -656,13 +656,13 @@ fn a_storage_reported_value_in_a_lock_is_the_storages() {
     let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
     lock["runs"][0]["ast_sha256"] = json!(aeiou::load_str(&text).unwrap().sha256);
     std::fs::write(&t.lock, lock.to_string()).unwrap();
-    let (code, a, err) = t.aeiou("dry-run", &["--gpus", "1", "--st-blksize", "d=8192"]);
+    let (code, a, err) = t.aeiou("dry-run", &["--replicas", "1", "--st-blksize", "d=8192"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&a, "  b = ").starts_with("  b = 8192 "), "{a}");
-    let (_, b, _) = t.aeiou("dry-run", &["--gpus", "1", "--st-blksize", "d=65536"]);
+    let (_, b, _) = t.aeiou("dry-run", &["--replicas", "1", "--st-blksize", "d=65536"]);
     assert!(line(&b, "  b = ").starts_with("  b = 65536 "), "{b}");
     assert_eq!(id_of(&a), id_of(&b), "the rule is in the id, not the storage's number");
-    let (_, c, _) = t.aeiou("dry-run", &["--gpus", "1", "--param", "b=8192"]);
+    let (_, c, _) = t.aeiou("dry-run", &["--replicas", "1", "--param", "b=8192"]);
     assert_ne!(id_of(&c), id_of(&a), "a number given in its place is another workload");
 }
 
@@ -676,11 +676,11 @@ fn the_workload_id_holds_the_locks_other_runs() {
     second["params"] = json!({"k": {"required": true}});
     lock["runs"].as_array_mut().unwrap().push(second);
     std::fs::write(&t.lock, lock.to_string()).unwrap();
-    let (code, out, err) = t.aeiou("dry-run", &["--gpus", "1", "--case-run", "t"]);
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "1", "--case-run", "t"]);
     assert_eq!(code, 0, "{err}");
     lock["runs"][1]["params"] = json!({"k": {"default": 2}});
     std::fs::write(&t.lock, lock.to_string()).unwrap();
-    let (_, other, _) = t.aeiou("dry-run", &["--gpus", "1", "--case-run", "t"]);
+    let (_, other, _) = t.aeiou("dry-run", &["--replicas", "1", "--case-run", "t"]);
     assert_ne!(id_of(&other), id_of(&out), "another run of the lock changed: another workload");
 }
 
@@ -694,7 +694,7 @@ fn the_unet3d_use_cases_differ_by_accelerator_in_compute_alone() {
     let mut ids = Vec::new();
     for (acc, step) in [("a100", "step_time = 636000000"), ("h100", "step_time = 323000000"), ("b200", "step_time = 162000000")] {
         let case = format!("unet3d-{acc}");
-        let (code, out, err) = aeiou(&["dry-run", "--case", &case, "--workloads", &w, "--gpus", "2", "--seed", "1", "--param", "steps=5"]);
+        let (code, out, err) = aeiou(&["dry-run", "--case", &case, "--workloads", &w, "--replicas", "2", "--seed", "1", "--param", "steps=5"]);
         assert_eq!(code, 0, "{case}: {err}");
         assert!(line(&out, "case ").starts_with(&format!("case npy-per-sample/{case}  run npy_per_sample")), "{out}");
         assert_eq!(line(&out, "fingerprint "), "fingerprint 958ae6fd74afc74b", "{case}");
@@ -705,7 +705,7 @@ fn the_unet3d_use_cases_differ_by_accelerator_in_compute_alone() {
     ids.dedup();
     assert_eq!(ids.len(), 3, "another accelerator is another workload: {ids:?}");
     let ast = crate::common::workload_ast("npy_per_sample.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &ast, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &ast, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: batch, prefetch, sample_mean, sample_sd, samples, step_time, steps, workers"), "{err}");
 }
 
@@ -722,13 +722,13 @@ fn the_untraced_containers_cases_are_the_runs_the_old_defaults_made() {
         ("imagenet-rows", "parquet_stream", "627b8aaa7cdc75ae", 56, stream),
         ("imagenet-records", "tfrecord_stream", "aa31f120e5b4cd9c", 1941, stream),
     ] {
-        let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--gpus", "2", "--seed", "1", "--param", "steps=8"]);
+        let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--replicas", "2", "--seed", "1", "--param", "steps=8"]);
         assert_eq!(code, 0, "{case}: {err}");
         assert!(line(&out, "case ").contains(&format!("/{case}  run {ast}")), "{out}");
         assert_eq!(line(&out, "fingerprint "), format!("fingerprint {fingerprint}"), "{case}");
         assert!(line(&out, "  ops ").starts_with(&format!("  ops {ops} ")), "{case}: {out}");
         let file = crate::common::workload_ast(&format!("{ast}.ast.json")).display().to_string();
-        let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+        let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
         assert!(code == 1 && err.contains(&format!("required parameters with no value: {required}")), "{ast}: {err}");
     }
 }
@@ -740,14 +740,14 @@ fn the_untraced_containers_cases_are_the_runs_the_old_defaults_made() {
 #[test]
 fn the_dcp_save_case_is_the_run_the_old_defaults_made() {
     let w = crate::common::workloads().display().to_string();
-    let (code, out, err) = aeiou(&["dry-run", "--case", "dcp-save/four-items", "--workloads", &w, "--gpus", "2", "--seed", "1", "--param", "steps=200"]);
+    let (code, out, err) = aeiou(&["dry-run", "--case", "dcp-save/four-items", "--workloads", &w, "--replicas", "2", "--seed", "1", "--param", "steps=200"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/four-items  run dcp_save"), "{out}");
     assert_eq!(line(&out, "fingerprint "), "fingerprint 850e8c9019b3bda8");
     assert!(line(&out, "  ops ").starts_with("  ops 130 "), "{out}");
     assert_eq!(line(&out, "storage-reported"), "storage-reported: buf=1048576 (st_blksize of `ckpt`: the fallback, none reported)  xfer=1048576 (st_blksize of `ckpt`: the fallback, none reported)");
     let file = crate::common::workload_ast("dcp_save.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: ckpt_every, item_bytes, items, meta_bytes, step_time, steps"), "{err}");
 }
 
@@ -760,34 +760,34 @@ fn the_dcp_save_case_is_the_run_the_old_defaults_made() {
 fn the_dcp_load_case_is_the_run_the_old_defaults_made() {
     let w = crate::common::workloads().display().to_string();
     // the pair's names agree, so the case's name alone is ambiguous
-    let (code, _, err) = aeiou(&["dry-run", "--case", "four-items", "--workloads", &w, "--gpus", "2"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case", "four-items", "--workloads", &w, "--replicas", "2"]);
     assert!(code == 2 && err.contains("--case four-items: 2 locks match (dcp-load/four-items at ") && err.contains("name it as mechanism/case"), "{err}");
-    let (code, out2, err) = aeiou(&["dry-run", "--case", "dcp-load/four-items", "--workloads", &w, "--gpus", "2", "--seed", "1"]);
+    let (code, out2, err) = aeiou(&["dry-run", "--case", "dcp-load/four-items", "--workloads", &w, "--replicas", "2", "--seed", "1"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out2, "case ").contains("/four-items  run dcp_load"), "{out2}");
     assert_eq!(line(&out2, "fingerprint "), "fingerprint 22990a88db4e6d4f");
     assert!(line(&out2, "  ops ").starts_with("  ops 368 "), "{out2}");
     assert_eq!(line(&out2, "storage-reported"), "storage-reported: buf=1048576 (st_blksize of `ckpt`: the fallback, none reported)  meta_buf=1048576 (st_blksize of `ckpt_meta`: the fallback, none reported)");
     let file = crate::common::workload_ast("dcp_load.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
-    assert!(code == 1 && err.contains("required parameters with no value: item_bytes, item_off, items, meta_bytes, read_order, replicas, restore_step"), "{err}");
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
+    assert!(code == 1 && err.contains("required parameters with no value: item_bytes, item_off, items, meta_bytes, read_order, restore_step, shard_readers"), "{err}");
 }
 
 /// safetensors_load's unsettled case (item 38; DESIGN_REVIEW §3.78 points 1 and 4): its lock runs
-/// exactly what the abstract's defaults ran until 2026-10-23 (tests/golden.rs's fingerprint, 2
-/// GPUs, seed 1), the five-tensor stand-in at tp 8; the abstract alone is refused, naming every
-/// value it now requires: the model's shards and tensor table and the deployment's tp.
+/// the abstract's old defaults (tests/golden.rs's fingerprint, seed 1), the five-tensor stand-in at
+/// tp 8, since contract 0.32 one replica of 8 GPUs where it was 2 GPUs of the group; the abstract alone is refused, naming every
+/// value it now requires: the model's shards and tensor table (`tp` is reserved, given by a fragment).
 #[test]
 fn the_safetensors_case_is_the_run_the_old_defaults_made() {
     let w = crate::common::workloads().display().to_string();
-    let (code, out, err) = aeiou(&["dry-run", "--case", "five-tensors", "--workloads", &w, "--gpus", "2", "--seed", "1"]);
+    let (code, out, err) = aeiou(&["dry-run", "--case", "five-tensors", "--workloads", &w, "--replicas", "1", "--seed", "1"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/five-tensors  run safetensors_load"), "{out}");
-    assert_eq!(line(&out, "fingerprint "), "fingerprint 2668387c7aa4126b");
-    assert!(line(&out, "  ops ").starts_with("  ops 24682 "), "{out}");
+    assert_eq!(line(&out, "fingerprint "), "fingerprint bdf90abfc4404713");
+    assert!(line(&out, "  ops ").starts_with("  ops 98728 "), "{out}");
     let file = crate::common::workload_ast("safetensors_load.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
-    assert!(code == 1 && err.contains("required parameters with no value: bytes, hdr_len, off, row_bytes, rows, shard, shard_bytes, shards, split, tp"), "{err}");
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
+    assert!(code == 1 && err.contains("required parameters with no value: bytes, hdr_len, off, row_bytes, rows, shard, shard_bytes, shards, split"), "{err}");
 }
 
 /// diskann_build's job values (item 38; DESIGN_REVIEW §3.78): the traced example sift1m-13-shards
@@ -798,13 +798,13 @@ fn the_safetensors_case_is_the_run_the_old_defaults_made() {
 #[test]
 fn the_diskann_build_case_is_the_run_its_trace_fitted() {
     let w = crate::common::workloads().display().to_string();
-    let (code, out, err) = aeiou(&["dry-run", "--case", "sift1m-13-shards", "--workloads", &w, "--gpus", "1", "--seed", "1"]);
+    let (code, out, err) = aeiou(&["dry-run", "--case", "sift1m-13-shards", "--workloads", &w, "--replicas", "1", "--seed", "1"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/sift1m-13-shards  run diskann_build"), "{out}");
     assert_eq!(line(&out, "fingerprint "), "fingerprint 17a7cb1242f291bd");
     assert!(line(&out, "  ops ").starts_with("  ops 1293972 "), "{out}");
     let file = crate::common::workload_ast("diskann_build.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: build_time, degree, dim, index_bytes, n, partition_time, pq_code, pq_train, sample_rows, shard_index_bytes, shards"), "{err}");
 }
 
@@ -816,14 +816,14 @@ fn the_diskann_build_case_is_the_run_its_trace_fitted() {
 fn the_diskann_search_cases_are_the_runs_their_traces_fitted() {
     let w = crate::common::workloads().display().to_string();
     for (case, fp, ops) in [("sift1m-nocache", "ecbaca064f7812d0", "109840"), ("sift1m-cache", "49dcd7182152e40a", "115416")] {
-        let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--gpus", "1", "--seed", "1"]);
+        let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--replicas", "1", "--seed", "1"]);
         assert_eq!(code, 0, "{err}");
         assert!(line(&out, "case ").contains(&format!("/{case}  run diskann_search")), "{out}");
         assert_eq!(line(&out, "fingerprint "), format!("fingerprint {fp}"), "{case}");
         assert!(line(&out, "  ops ").starts_with(&format!("  ops {ops} ")), "{out}");
     }
     let file = crate::common::workload_ast("diskann_search.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: beam, degree, dim, entry, hops, n, near, node_cache, pq_code, queries, rerank, threads"), "{err}");
 }
 
@@ -834,13 +834,13 @@ fn the_diskann_search_cases_are_the_runs_their_traces_fitted() {
 #[test]
 fn the_faiss_case_is_the_run_its_trace_fitted() {
     let w = crate::common::workloads().display().to_string();
-    let (code, out, err) = aeiou(&["dry-run", "--case", "sift1m-ivf1024-pq32", "--workloads", &w, "--gpus", "1", "--seed", "1"]);
+    let (code, out, err) = aeiou(&["dry-run", "--case", "sift1m-ivf1024-pq32", "--workloads", &w, "--replicas", "1", "--seed", "1"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/sift1m-ivf1024-pq32  run faiss_ivf_ondisk"), "{out}");
     assert_eq!(line(&out, "fingerprint "), "fingerprint d7deee5f942abc7e");
     assert!(line(&out, "  ops ").starts_with("  ops 2572 "), "{out}");
     let file = crate::common::workload_ast("faiss_ivf_ondisk.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: batch, calls, code_size, distance, index_bytes, index_reads, list_bytes, list_pop, lists, nprobe, threads"), "{err}");
 }
 
@@ -858,7 +858,7 @@ fn faiss_prefetch_threads_are_derived_from_the_lists_a_slice_probes() {
             given.push(format!("prefetch_nthread={n}"));
         }
         let given: Vec<&str> = given.iter().map(String::as_str).collect();
-        let mut args = vec!["dry-run".to_string(), file.clone(), "--gpus".into(), "1".into()];
+        let mut args = vec!["dry-run".to_string(), file.clone(), "--replicas".into(), "1".into()];
         for g in &given {
             args.extend(["--param".to_string(), g.to_string()]);
         }
@@ -882,7 +882,7 @@ fn the_lmcache_cases_are_the_runs_the_old_defaults_made() {
     let required = "chunk_bytes, concurrency, context, decode_per_token, keep, prefill_per_token, prefill_step, requests, retain, reuse, sys_pop, sys_prompts, sys_tokens, turn_in, turn_out, warm";
     // (lmcache-local-disk/chat-64-slots, 9f7017e7011639d5 and 1,590 ops, until its abstract was retired 2026-11-14, §3.99)
     for (ast, fingerprint, ops) in [("lmcache_shared_fs", "c7d83399ee6948bc", 3417), ("lmcache_shared_fs_reader", "382dba518a89c85f", 2986)] {
-        let mut a = vec!["dry-run", "--case", "lmcache-shared-fs/chat-64-slots", "--workloads", &w, "--gpus", "1", "--seed", "1", "--case-run", ast];
+        let mut a = vec!["dry-run", "--case", "lmcache-shared-fs/chat-64-slots", "--workloads", &w, "--replicas", "1", "--seed", "1", "--case-run", ast];
         a.extend(small);
         let (code, out, err) = aeiou(&a);
         assert_eq!(code, 0, "{ast}: {err}");
@@ -891,7 +891,7 @@ fn the_lmcache_cases_are_the_runs_the_old_defaults_made() {
         assert!(line(&out, "  ops ").starts_with(&format!("  ops {ops} ")), "{ast}: {out}");
         assert_eq!(line(&out, "storage-reported"), "storage-reported: buf=1048576 (st_blksize of `kv`: the fallback, none reported)");
         let file = crate::common::workload_ast(&format!("{ast}.ast.json")).display().to_string();
-        let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+        let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
         assert!(code == 1 && err.contains(&format!("required parameters with no value: {required}")), "{ast}: {err}");
     }
 }
@@ -903,12 +903,12 @@ fn the_lmcache_cases_are_the_runs_the_old_defaults_made() {
 #[test]
 fn the_file_per_sample_case_is_the_run_the_old_defaults_made() {
     let w = crate::common::workloads().display().to_string();
-    let (code, out, err) = aeiou(&["dry-run", "--case", "jpeg-50m", "--workloads", &w, "--gpus", "2", "--seed", "1", "--param", "steps=8"]);
+    let (code, out, err) = aeiou(&["dry-run", "--case", "jpeg-50m", "--workloads", &w, "--replicas", "2", "--seed", "1", "--param", "steps=8"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/jpeg-50m  run file_per_sample"), "{out}");
     assert_eq!(line(&out, "fingerprint "), "fingerprint b7ed35ea7708d600");
     assert!(line(&out, "  ops ").starts_with("  ops 388716 "), "{out}");
     let file = crate::common::workload_ast("file_per_sample.ast.json").display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", &file, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: batch, prefetch, sample_median, samples, step_time, steps, workers"), "{err}");
 }

@@ -15,7 +15,7 @@ strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e tra
     python kit/search.py /mnt/nfs/out sift/sift_query.fvecs --queries 20 --threads 1
 aeiou-trace metrics trace.txt --root /mnt/nfs -o $C/captures/2026-10-01/trace.metrics.json
 python kit/params.py /mnt/nfs/out sift/sift_query.fvecs trace.txt "…" --set distance=400000 > $C/params.json
-aeiou dry-run faiss_ivf_ondisk.ast.json --gpus 1 \
+aeiou dry-run faiss_ivf_ondisk.ast.json --replicas 1 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 python kit/faults.py /mnt/nfs/out sift/sift_query.fvecs --queries 1 --threads 1
 ```

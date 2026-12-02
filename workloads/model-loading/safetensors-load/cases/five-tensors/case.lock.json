@@ -5,13 +5,14 @@
     {
       "name": "safetensors_load",
       "abstract": "model-loading/safetensors-load/safetensors_load.ast.json",
-      "ast_sha256": "8693fe8f1f96e32899a9ec18bc47328ac84100ce985a44b49b114dd5a697b7a6",
+      "ast_sha256": "9adc29330c619860235daa27185b4a1351dcbf48606bd810e9e104a23b363dd8",
       "params": {
         "bytes": {"default": [536870912, 134217728, 67108864, 1073741824, 16384]},
         "config_bytes": {"default": 4096},
         "configs": {"default": 3},
         "hdr_len": {"default": [98304, 98304]},
         "off": {"default": [98312, 536969224, 98312, 67207176, 1140949000]},
+        "pp": {"default": 1},
         "row_bytes": {"default": [536870912, 32768, 67108864, 131072, 16384]},
         "rows": {"default": [1, 4096, 1, 8192, 1]},
         "shard": {"default": [0, 0, 1, 1, 1]},
@@ -26,6 +27,7 @@
         "configs": "abstract",
         "hdr_len": "model-loading/safetensors-load/cases/five-tensors/params.json",
         "off": "model-loading/safetensors-load/cases/five-tensors/params.json",
+        "pp": "abstract",
         "row_bytes": "model-loading/safetensors-load/cases/five-tensors/params.json",
         "rows": "model-loading/safetensors-load/cases/five-tensors/params.json",
         "shard": "model-loading/safetensors-load/cases/five-tensors/params.json",

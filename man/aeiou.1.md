@@ -8,13 +8,13 @@ aeiou - Author Execute I/O workload runner: validate, dry-run, generate datasets
 
 ```
 aeiou [--config FILE] check FILES...
-aeiou [--config FILE] dry-run [OPTIONS] --gpus GPUS ABSTRACT | --case NAME | --case-file PATH
+aeiou [--config FILE] dry-run [OPTIONS] --replicas REPLICAS ABSTRACT | --case NAME | --case-file PATH
 aeiou [--config FILE] datagen [OPTIONS] --root DIR ABSTRACT | --case NAME | --case-file PATH
 aeiou [--config FILE] datagen [OPTIONS] --resume ROOT
 aeiou [--config FILE] datagen [OPTIONS] --grow N ROOT
 aeiou [--config FILE] datagen [OPTIONS] --shrink N ROOT
 aeiou [--config FILE] datagen [OPTIONS] --settle ROOT
-aeiou [--config FILE] run [OPTIONS] --gpus GPUS --root DIR ABSTRACT | --case NAME | --case-file PATH
+aeiou [--config FILE] run [OPTIONS] --replicas REPLICAS --root DIR ABSTRACT | --case NAME | --case-file PATH
 aeiou [--config FILE] cases [--where ATTR=VALUE | --where ATTR!=VALUE]... [--json] [NAME]
 aeiou --help | --version
 ```
@@ -129,7 +129,7 @@ mod *R*: several hosts writing one file serialize on the server). Every rank che
 before the start gate, writes after it, reports its progress every window, and sends its
 counts at the end; rank 0 writes the manifests, `complete` once every rank has reported, and records
 every rank's host and counts in the provenance. The coordinator refuses a host whose
-abstract, parameters, `--gpus`, `--dedupe`, `--compress`, or `--dataset` list differ.
+abstract, parameters, `--replicas`, `--dedupe`, `--compress`, or `--dataset` list differ.
 
 Ctrl-C (`SIGINT`) or `SIGTERM` on any host stops every host: each stops claiming, leaves the
 file it is writing, notes what it finished, flushes, and reports to rank 0, which rewrites the
@@ -271,10 +271,12 @@ turns it off, and the last one on the line wins.
 
   A parameter file (`.params.json`, **aeiou-params**(1)), applied over the defaults and
   under `--param`. Repeatable, applied in order.
-- **--gpus** *GPUS*
+- **--replicas** *REPLICAS*
 
-  Required. The number of instances of every actor template whose count is the reserved
-  parameter `gpus`; instances have global ids `0..GPUS`.
+  Required. The replicas, data-parallel replicas of a training job or engines of an
+  inference service: the instances of every actor template whose count is not its own,
+  global ids `0..REPLICAS` (the reserved parameter `replicas`). The GPUs are replicas × `tp`
+  × `pp`, the case's (contract 0.32); every result states all four.
 - **--seed** *SEED*
 
   The run seed, default 0 (a lock's, when it sets one). The dataset seed is separate and lives in the abstract.
@@ -354,7 +356,7 @@ turns it off, and the last one on the line wins.
   microsecond per line, every `dur` 0, compute not in it, but for a timeline's operations,
   which are written at their planned times in ns, each executor lane a lane, so compute is
   their gaps. The header names the dry run
-  (`source: dry-run`, `abstract`, `sha256`, `seed`, `gpus`, `fingerprint`), which the digest's
+  (`source: dry-run`, `abstract`, `sha256`, `seed`, `replicas`, `tp`, `pp`, `gpus`, `fingerprint`), which the digest's
   `metrics` carry. At one instance the digest's numbers are `--metrics-json`'s but fan-out and
   depth (a file has no forks) and a run that the end of a `parallel` closes in the walk and the
   next fork continues on its lane. Every operation of the stream is written, so a full-scale
@@ -410,9 +412,9 @@ turns it off, and the last one on the line wins.
 
   Refused: a run's check (a dry run prints the id); `--expect-dataset-id` of the run checks
   the corpus.
-- **--gpus** *GPUS*
+- **--replicas** *REPLICAS*
 
-  Instance count, for dataset definitions that reference `gpus`. Default 1.
+  The replicas, for dataset definitions that read `replicas` or `gpus`. Default 1.
 
 **Writer**
 
@@ -496,7 +498,7 @@ turns it off, and the last one on the line wins.
 
   In place of *ABSTRACT*: finish the dataset whose root is ROOT (a directory, or
   `s3://BUCKET[/PREFIX]`) from its manifest; see **datagen** above. No abstract, `--root`,
-  `--endpoint`, `--param`, `--params-file`, `--gpus`, `--dedupe`, `--compress`, or
+  `--endpoint`, `--param`, `--params-file`, `--replicas`, `--dedupe`, `--compress`, or
   `--dataset` with it (a usage error; a `root` or `endpoint` from the environment or the config
   file is passed over, with a warning in the options block); `--writers`, `--object-threads`, `--progress-secs`, and
   the several-hosts options as for any datagen. With several hosts, rank 0 alone reads the
@@ -537,7 +539,7 @@ turns it off, and the last one on the line wins.
 - **--params-file** *FILE*
 
   As for `dry-run`.
-- **--gpus** *GPUS*
+- **--replicas** *REPLICAS*
 
   Required. As for `dry-run`.
 - **--seed** *SEED*
@@ -1052,14 +1054,15 @@ empties namespace roots: `--root` is the storage under test, shared by every hos
 The names a lock's constraints read (contract 0.11), each defined here and in
 `runner/REFERENCE.md` §17, with the time it is known:
 
-- **fact.gpus** (resolve): *G*, the GPU instances of the run.
+- **fact.replicas** (resolve): *R*, the replicas of the run.
+- **fact.gpus** (resolve): the GPUs of the run, *R* × `tp` × `pp`.
 - **fact.dataset_bytes** (resolve): every dataset's bytes as `datagen` writes them.
-- **fact.min_samples_per_gpu** (resolve): the least, over the consumed datasets, of
-  floor(count / *G*).
+- **fact.min_samples_per_replica** (resolve): the least, over the consumed datasets, of
+  floor(count / *R*).
 - **fact.hosts** (gate): the hosts of the run.
 - **fact.sum_host_mem**, **fact.min_host_mem** (gate): the hosts' memory summed and its
   least, each host's `MemTotal` or cgroup `memory.max`, whichever is less.
-- **fact.max_gpus_per_host** (gate): ceil(*G* / hosts).
+- **fact.max_replicas_per_host** (gate): ceil(*R* / hosts).
 - **result.elapsed_s** (after): the run's seconds from the start gate to its end.
 - **result.busy_fraction** (after): compute × time-scale / (compute × time-scale + stall)
   over every take of every instance but each instance's first.
@@ -1085,13 +1088,13 @@ aeiou check $(find workloads -name '*.ast.json')
 The fingerprint and totals of eight instances of a training workload at seed 1:
 
 ```
-aeiou dry-run --case jpeg-50m --gpus 8 --seed 1
+aeiou dry-run --case jpeg-50m --replicas 8 --seed 1
 ```
 
 One instance's stream, the first fifty operations of its second step:
 
 ```
-aeiou dry-run --case chat-64-slots --case-run lmcache_shared_fs --gpus 1 \
+aeiou dry-run --case chat-64-slots --case-run lmcache_shared_fs --replicas 1 \
     --param concurrency=2 --param requests=20 --gpu 0 --steps 1..2 --limit 50
 ```
 
@@ -1100,7 +1103,7 @@ run to the dry run's fingerprint:
 
 ```
 aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
-aeiou run --case jpeg-50m --root /mnt/sut --gpus 8 --seed 1 \
+aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 \
     --param samples=4000 --param steps=50 --expect-fingerprint 3f1c... --report-json run.json
 ```
 
@@ -1108,7 +1111,7 @@ The first 2,600 files of that corpus (two whole directories of 1,300), the finge
 dry run gives for `samples=2600`:
 
 ```
-aeiou run --case jpeg-50m --root /mnt/sut --gpus 8 --seed 1 \
+aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 \
     --param samples=2000 --param steps=50 --subset
 ```
 
@@ -1116,13 +1119,13 @@ The same run on io_uring with a capped io-wq, the metrics of the stream to a fil
 
 ```
 aeiou run ... --posix io_uring --threads 4 --iowq-max-workers 2
-aeiou dry-run --case jpeg-50m --gpus 8 --metrics-json abstract.metrics.json
+aeiou dry-run --case jpeg-50m --replicas 8 --metrics-json abstract.metrics.json
 ```
 
 A parameter file that gives the values the abstract requires (here a model's tensor table):
 
 ```
-aeiou dry-run workloads/model-loading/safetensors-load/safetensors_load.ast.json --gpus 8 \
+aeiou dry-run workloads/model-loading/safetensors-load/safetensors_load.ast.json --replicas 8 \
     --params-file workloads/model-loading/safetensors-load/params/synthetic.params.json
 ```
 

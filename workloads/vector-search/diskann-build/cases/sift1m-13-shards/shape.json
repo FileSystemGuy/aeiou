@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "diskann_build",
-      "ast_sha256": "2507363ed65e5ac1c148ce6fe89e8e9921c03124260662871df5f076f992a236",
+      "ast_sha256": "22b2a8583be64d4ca7e165905e2a96ae0d6287f068d24bc8dc4ef03d011c0f02",
       "params": "case.lock.json",
-      "params_sha256": "793a465d478acc0ea829b1c92b6b52b18b65620d20e48457d2fdf5b45cfd1a10",
-      "gpus": 1,
+      "params_sha256": "03c38800b5f1a26da0258227bdd15e31636aeedc5169e8ec74c80c073a29f092",
+      "replicas": 1,
       "seeds": [
         1,
         2,

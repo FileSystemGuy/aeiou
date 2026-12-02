@@ -1,6 +1,6 @@
 """ABSTRACTS.md §4a: checkpoint restore into the same topology (DCP load).
 
-Every rank reads the same small .metadata, then its own shard file; with `replicas` ranks
+Every rank reads the same small .metadata, then its own shard file; with `shard_readers` ranks
 sharing a shard (replicated state saved once), those ranks read the same file (fan-in).
 The namespaces are inputs: a previous `dcp_save` run wrote them and left its
 `.aeiou-namespace.json`; this run may not modify them (schema/README.md V14). Item offsets are a parameter
@@ -19,7 +19,7 @@ are issued. The storage's part past the buffer is one direct read, which leaves 
 from aeiou import *
 
 w = Workload("dcp_load",
-             doc="DCP load: every rank reads .metadata, then the items of its shard file (fan-in `replicas`).")
+             doc="DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`).")
 P = w.P
 # the job's and the model's: a case gives them (DESIGN_REVIEW.md §3.78 points 1, 4), the checkpoint a dcp_save case wrote
 w.param("items", kind=int, unit="count", doc="read items per rank: the model's parameter table (about 900 for an 8B model under FSDP2)")
@@ -29,7 +29,7 @@ w.param("item_off", kind=list[int], unit="bytes",
 w.param("read_order", kind=list[int], unit="count",
         doc="the place in the file of the k-th item read: the items sorted by name (layer.10 before layer.2), "
             "against the writer's state-dict order")
-w.param("replicas", kind=int, unit="count", doc="ranks that read the same shard file (replicated state saved once); 1 when fully sharded")
+w.param("shard_readers", kind=int, unit="count", doc="ranks that read the same shard file (replicated state saved once); 1 when fully sharded (`replicas` until contract 0.32, which reserves the name)")
 w.param("meta_bytes", kind=int, unit="bytes",
         doc=".metadata size, measured per job: the global plan's pickle (traced 2,606 bytes for 6 items on 2 ranks)")
 w.param("restore_step", kind=int, unit="count", doc="the checkpoint step read: one the writing run saved")
@@ -56,7 +56,7 @@ ckpt = w.namespace("ckpt", pattern="ckpt/step_{step:06}/__{rank}_0.distcp", fiel
 ckpt_meta = w.namespace("ckpt_meta", pattern="ckpt/step_{step:06}/{name}", fields={"step": int, "name": str},
                         size=P.meta_bytes, seed=SEED, input=True)
 
-with w.actor("gpu") as gpu:
+with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP saves (contract 0.32, E7)
     with gpu.phase("restore"):
         with gpu.span("load"):                                                      # a rank's restore, to its shard's close: its elapsed time (0.24)
             m = gpu.let("m", ckpt_meta.object(step=P.restore_step, name=".metadata"))
@@ -66,7 +66,7 @@ with w.actor("gpu") as gpu:
             gpu.lseek(m, 0, "CUR")
             gpu.read(m, P.meta_buf, repeat=ceil_div(P.meta_bytes, P.meta_buf))                    # pickle.load: fills, the last short; no EOF read
             gpu.close(m)
-            c = gpu.let("c", ckpt.object(step=P.restore_step, rank=gpu_id // P.replicas))   # fan-in
+            c = gpu.let("c", ckpt.object(step=P.restore_step, rank=gpu_id // P.shard_readers))   # fan-in
             gpu.open(c, "RDONLY|CLOEXEC")
             gpu.fstat(c)
             gpu.ioctl(c, "TCGETS", expect=["ENOTTY"])

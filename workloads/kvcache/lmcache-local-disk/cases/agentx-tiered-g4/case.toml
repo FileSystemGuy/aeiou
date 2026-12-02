@@ -2,7 +2,7 @@
 kind = "unsettled"
 modality = "agentic"
 model-family = "llm"
-gpus = [1]          # the GPU counts its parameters hold at; the shape is measured at the first
+replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
 
 [[run]]
 ast = "lmcache_local_disk_tiered_g4"

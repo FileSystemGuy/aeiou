@@ -10,7 +10,7 @@ use aeiou::plan::{Plan, Planned, Record};
 use serde_json::{json, Value};
 
 fn model_of(doc: String) -> &'static Model<'static> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -24,7 +24,7 @@ fn doc(order: Option<&str>, body: Value) -> String {
     if let Some(o) = order {
         tl["order"] = json!(o);
     }
-    json!({"ast": if order == Some("run") { "0.30" } else { "0.29" }, "name": "t",
+    json!({"ast": if order == Some("run") { "0.32" } else { "0.32" }, "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
 }
@@ -193,15 +193,15 @@ fn a_worker_lanes_bodies_are_walked_one_after_another() {
     assert_eq!(replay(body, &log), [("d/0".to_string(), 0), ("d/100".to_string(), 100), ("d/1".to_string(), 101), ("d/200".to_string(), 102)]);
 }
 
-/// The validator knows the key: a timeline's `order` is `plan` or `run`, and a document that
-/// says `run` carries contract 0.30.
+/// The validator knows the key: a timeline's `order` is `plan` or `run`; a document below the
+/// floor (contract 0.32 since item 85, where `order` was 0.30's) is refused whatever it holds.
 #[test]
 fn the_order_key_is_checked() {
     let bad = doc(Some("run"), json!([])).replace("\"run\"", "\"clock\"");
     assert!(aeiou::load_str(&bad).is_err());
-    let low = doc(Some("run"), json!([])).replace("\"0.30\"", "\"0.29\"");
+    let low = doc(Some("run"), json!([])).replace("\"0.32\"", "\"0.31\"");
     let e = format!("{:#}", aeiou::load_str(&low).err().expect("refused"));
-    assert!(e.contains("0.30"), "{e}");
+    assert!(e.contains("0.32"), "{e}");
     // `order: "plan"` is the default spelled out, which the floor's documents may carry
     let plan = doc(Some("plan"), json!([]));
     aeiou::load_str(&plan).unwrap_or_else(|e| panic!("{e:#}"));
@@ -262,6 +262,7 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join("cases/agentx-tiered-g4/case.lock.json")).unwrap()).unwrap();
     let sessions = std::env::var("AEIOU_TEST_SESSIONS").unwrap_or_else(|_| "2".into());
     let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
+        .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
     overrides.push(("sessions".into(), sessions));
     // tiers small enough that two sessions load and evict: 8, 12, and 16 GiB
@@ -273,11 +274,11 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     // generator may draw (989,824 tokens), and at some seeds a session's lookup is refused as one
     // that can never fit (2026-12-01, DESIGN_REVIEW.md §3.100, "Stage 1 built"); seed 0 is one of
     // them since item 84 moved the abstract's sites, and this test is of run order, not of that
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
     if order_run {
         set(&mut doc);
-        doc["ast"] = json!("0.31");
+        doc["ast"] = json!("0.32");
     }
     let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
@@ -394,7 +395,7 @@ fn sessions_doc(order: Option<&str>) -> String {
     if let Some(o) = order {
         tl["order"] = json!(o);
     }
-    json!({"ast": if order == Some("run") { "0.30" } else { "0.29" }, "name": "t",
+    json!({"ast": if order == Some("run") { "0.32" } else { "0.32" }, "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
 }
@@ -431,7 +432,7 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();
     let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
-    let dry = out(&["dry-run", a, "--gpus", "1"]);
+    let dry = out(&["dry-run", a, "--replicas", "1"]);
     assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
     assert!(fp(&dry).is_some());
     for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
@@ -439,7 +440,7 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
         let log = dir.join(format!("{posix}.order"));
         std::fs::create_dir_all(&root).unwrap();
         let t0 = std::time::Instant::now();
-        let r = out(&["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
         let took = t0.elapsed();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(fp(&r), fp(&dry), "{posix}: the run's ops are the plan's");
@@ -452,7 +453,7 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
         assert_eq!(fed.len(), 18, "{posix}: {fed:?}");
         assert!(fed.iter().all(|d| *d > 0), "{posix}: a real op takes time: {fed:?}");
         // the dry run given the run's log walks what the run issued
-        let again = out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+        let again = out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
         assert!(again.status.success(), "{posix}: {}", String::from_utf8_lossy(&again.stderr));
         assert_eq!(fp(&again), fp(&r), "{posix}");
     }
@@ -469,21 +470,21 @@ fn a_run_of_run_order_needs_its_log() {
     std::fs::create_dir_all(&root).unwrap();
     let ast = dir.join("t.ast.json");
     std::fs::write(&ast, sessions_doc(Some("run"))).unwrap();
-    let r = out(&["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap()]);
+    let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("--order-log") && err.contains("order follows the run"), "{err}");
     // a place the log cannot be written is found before the run
     let file = dir.join("a-file");
     std::fs::write(&file, "x").unwrap();
-    let r = out(&["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--order-log", file.join("under").to_str().unwrap()]);
+    let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--order-log", file.join("under").to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("--order-log") && err.contains("cannot write"), "{err}");
     assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "nothing was issued");
     let plain = dir.join("p.ast.json");
     std::fs::write(&plain, sessions_doc(None)).unwrap();
-    let r = out(&["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--order-log", dir.join("log").to_str().unwrap()]);
+    let r = out(&["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--order-log", dir.join("log").to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("--order-log") && err.contains("no timeline whose order follows the run"), "{err}");
@@ -501,13 +502,13 @@ fn a_dry_run_given_a_log_walks_the_run() {
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();
     let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
-    let plan = out(&["dry-run", a, "--gpus", "1"]);
+    let plan = out(&["dry-run", a, "--replicas", "1"]);
     assert!(plan.status.success(), "{}", String::from_utf8_lossy(&plan.stderr));
     // the log of `the_log_replays_the_run`: lane 0's `stat` completed 100 ns after it was planned
     let log = dir.join("log");
     std::fs::create_dir_all(&log).unwrap();
     let write = |lines: &str| std::fs::write(log.join("gpu.0.order"), format!("aeiou-order 1 gpu 0\n{lines}")).unwrap();
-    let with = || out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+    let with = || out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
     write("100\n1\n1\n1\n");
     let run = with();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
@@ -527,7 +528,7 @@ fn a_dry_run_given_a_log_walks_the_run() {
     // on an abstract with no such timeline the option is refused
     let plain = dir.join("p.ast.json");
     std::fs::write(&plain, doc(None, two_lanes())).unwrap();
-    let r = out(&["dry-run", plain.to_str().unwrap(), "--gpus", "1", "--order", log.to_str().unwrap()]);
+    let r = out(&["dry-run", plain.to_str().unwrap(), "--replicas", "1", "--order", log.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("--order") && err.contains("no timeline whose order follows the run"), "{err}");
@@ -584,44 +585,45 @@ fn the_dry_run_and_the_run_state_the_demand() {
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();
     let line = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("demand ")).map(str::to_string);
-    let dry = out(&["dry-run", a, "--gpus", "1"]);
+    let dry = out(&["dry-run", a, "--replicas", "1"]);
     assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
     let want = line(&dry).expect("the dry run states the demand");
     assert!(want.ends_with(" (3 statements)"), "{want}");
     for posix in ["io_uring", "sync"] {
         let (root, log) = (dir.join(posix), dir.join(format!("{posix}.order")));
         std::fs::create_dir_all(&root).unwrap();
-        let r = out(&["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(line(&r).as_deref(), Some(want.as_str()), "{posix}");
-        let again = out(&["dry-run", a, "--gpus", "1", "--order", log.to_str().unwrap()]);
+        let again = out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
         assert_eq!(line(&again).as_deref(), Some(want.as_str()), "{posix}");
         // a run told the demand it is to carry checks it
         let hex = want.split(' ').nth(1).unwrap();
         let root2 = dir.join(format!("{posix}-2"));
         std::fs::create_dir_all(&root2).unwrap();
-        let ok = out(&["run", a, "--gpus", "1", "--root", root2.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", hex]);
+        let ok = out(&["run", a, "--replicas", "1", "--root", root2.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", hex]);
         assert!(ok.status.success() && String::from_utf8_lossy(&ok.stdout).contains("demand matches"), "{posix}: {}", String::from_utf8_lossy(&ok.stderr));
         let root3 = dir.join(format!("{posix}-3"));
         std::fs::create_dir_all(&root3).unwrap();
-        let bad = out(&["run", a, "--gpus", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
+        let bad = out(&["run", a, "--replicas", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
         assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("does not match the expected 0123456789abcdef"), "{posix}");
     }
     // an abstract with no `demand` prints no such line
     let plain = dir.join("p.ast.json");
     std::fs::write(&plain, sessions_doc(Some("run"))).unwrap();
-    assert!(line(&out(&["dry-run", plain.to_str().unwrap(), "--gpus", "1"])).is_none());
+    assert!(line(&out(&["dry-run", plain.to_str().unwrap(), "--replicas", "1"])).is_none());
 }
 
-/// A document with a `demand` carries contract 0.30.
+/// A document with a `demand` is read at the floor, contract 0.32 (0.30 added it, and item 85
+/// raised the floor past it); one below the floor is refused.
 #[test]
-fn a_demand_is_contract_0_30() {
-    let with = json!({"ast": "0.30", "name": "t",
+fn a_demand_is_read_at_the_floor() {
+    let with = json!({"ast": "0.32", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"demand": {"values": {"n": 1}}}]}}]}}});
     aeiou::load_str(&with.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let mut low = with.clone();
-    low["ast"] = json!("0.29");
+    low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("the document holds a `demand`, which contract `0.30` added"), "{e}");
+    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.32` to `0.32`"), "{e}");
 }

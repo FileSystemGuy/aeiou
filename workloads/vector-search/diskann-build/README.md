@@ -18,7 +18,7 @@ strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e tra
 aeiou-trace metrics trace.txt --root /mnt/nfs -o $C/captures/2026-10-02/trace.metrics.json
 python kit/params.py trace.txt /mnt/nfs/base/base.fbin /mnt/nfs/index "…" --set pq_train=59000000000 \
     --set partition_time=91000000000 --set build_time=20000000000 > $C/params.json   # the compute: not fitted
-aeiou dry-run diskann_build.ast.json --gpus 1 \
+aeiou dry-run diskann_build.ast.json --replicas 1 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 ```
 

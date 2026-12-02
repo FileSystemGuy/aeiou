@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "dcp_load",
-  "doc": "DCP load: every rank reads .metadata, then the items of its shard file (fan-in `replicas`).",
+  "doc": "DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`).",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "items": {
       "unit": "count",
       "doc": "read items per rank: the model's parameter table (about 900 for an 8B model under FSDP2)",
@@ -26,9 +38,9 @@
       "kind": "array",
       "items": "int"
     },
-    "replicas": {
+    "shard_readers": {
       "unit": "count",
-      "doc": "ranks that read the same shard file (replicated state saved once); 1 when fully sharded",
+      "doc": "ranks that read the same shard file (replicated state saved once); 1 when fully sharded (`replicas` until contract 0.32, which reserves the name)",
       "kind": "int"
     },
     "meta_bytes": {
@@ -183,6 +195,9 @@
   },
   "actors": {
     "gpu": {
+      "count": {
+        "param": "gpus"
+      },
       "body": [
         {
           "phase": {
@@ -296,7 +311,7 @@
                                     "actor": "id"
                                   },
                                   {
-                                    "param": "replicas"
+                                    "param": "shard_readers"
                                   }
                                 ]
                               }
@@ -1477,12 +1492,11 @@
   "provenance": {
     "generator": {
       "script": "dcp_load.py",
-      "sha256": "b6ac273396cb7096e875921a7c54bc62b6965ec714d14dd9741fda18fff68007",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "sha256": "6e28b1c825b3deb542b9e8b1a218a7354a799ae3d1ff8f676bb0e3785e36f4eb",
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075-dirty"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "fea7dfdfdc525b4f5d3fe3b6f693cb06ab6349e5ac0b511505deae3315f55303"
+    "ast_sha256": "074b58a5cf42d2ba67ce55c907c6528da6eef9bba277fe9d879c4474f151205c"
   }
 }

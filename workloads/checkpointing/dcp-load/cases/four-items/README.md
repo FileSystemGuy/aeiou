@@ -9,6 +9,6 @@ abstract's calls were traced on the three example cases. This case keeps the old
 the catalog and gives it a lock to run until a use case, a real model's restore on an
 accelerator, replaces it.
 
-Two GPUs (`--gpus 2`): `item_bytes` is each rank's share of a tensor, every rank its own shard
+Two GPUs (`--replicas 2`): `item_bytes` is each rank's share of a tensor, every rank its own shard
 (`replicas` 1). Its name is the save case's too, so `--case` names it `dcp-load/four-items`. The
 mechanism's README (`../../README.md`) says what the abstract models.

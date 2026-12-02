@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "tfrecord_stream",
   "doc": "tf.data over TFRecord shards: cycle shards streamed concurrently, positioned reads of the buffer size to EOF.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "batch": {
       "unit": "count",
       "doc": "samples per step: the model's on its accelerator, whose memory sets it",
@@ -287,11 +299,10 @@
     "generator": {
       "script": "tfrecord_stream.py",
       "sha256": "a768e63512acb6c799aa78e48b6015c4123a4bc013dc00a29934e62b3c29f235",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "04e842c4b63872449a135bdbe85c3988fd5b9d55b4989618a29508561fd87499"
+    "ast_sha256": "af39ddc0d5d2bb1a3415887ca4bcfe4058862b4047734c8ec7bb226b3c734231"
   }
 }

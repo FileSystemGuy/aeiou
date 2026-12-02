@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "lmcache_shared_fs",
-      "ast_sha256": "71b24846135efd7ad5d2be681a53761853c3b7a3f5b7d7b425414f9a4f6e0af7",
+      "ast_sha256": "4cae4a48f2edaa72c04ea54b5cf03bebee4fbb4571d2d78796ca6130bf452dbd",
       "params": "case.lock.json",
-      "params_sha256": "7f71be70015a6afca563467ef2080dfd4e9343ceec16a7bd458d6a7b6748e8f6",
-      "gpus": 1,
+      "params_sha256": "db4dbeea2f6008a4133ea88dbc4ad8260b1cced3f67816d881d26e4a1de2887f",
+      "replicas": 1,
       "seeds": [
         1,
         2,
@@ -107,10 +107,10 @@
     },
     {
       "ast": "lmcache_shared_fs_reader",
-      "ast_sha256": "5d55a84bf252e1562b05ec0ca510068396182f8a105f37ec1392e2aef73852b9",
+      "ast_sha256": "dc34155c18247adf30244f29acba85306b51d695a1a0dcb2f58bfd8cf623927f",
       "params": "case.lock.json",
-      "params_sha256": "7f71be70015a6afca563467ef2080dfd4e9343ceec16a7bd458d6a7b6748e8f6",
-      "gpus": 1,
+      "params_sha256": "db4dbeea2f6008a4133ea88dbc4ad8260b1cced3f67816d881d26e4a1de2887f",
+      "replicas": 1,
       "seeds": [
         1,
         2,

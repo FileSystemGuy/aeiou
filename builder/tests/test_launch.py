@@ -77,11 +77,11 @@ def test_help(tmp_path):
 
 
 def test_run_and_the_default_port(tmp_path):
-    code, lines, err = launch(tmp_path, "a", "b", "--", "aeiou", "run", "x.ast.json", "--gpus", "8")
+    code, lines, err = launch(tmp_path, "a", "b", "--", "aeiou", "run", "x.ast.json", "--replicas", "8")
     assert code == 0, err
     assert lines == [
-        "[0 a] a  'aeiou' 'run' 'x.ast.json' '--gpus' '8' --ranks 2 --rank 0 --coordinator a:7311",
-        "[1 b] b  'aeiou' 'run' 'x.ast.json' '--gpus' '8' --ranks 2 --rank 1 --coordinator a:7311",
+        "[0 a] a  'aeiou' 'run' 'x.ast.json' '--replicas' '8' --ranks 2 --rank 0 --coordinator a:7311",
+        "[1 b] b  'aeiou' 'run' 'x.ast.json' '--replicas' '8' --ranks 2 --rank 1 --coordinator a:7311",
     ]
 
 

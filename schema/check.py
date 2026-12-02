@@ -29,66 +29,16 @@ FLOOR = VERSIONS[0]
 # An addition to the contract is a row here and in the runner's validate.rs, with the version
 # in the schema's list; a change that is not an addition (a removal, another meaning) raises
 # the floor to its version and empties the table, and every abstract is regenerated.
-# Emptied when the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until then,
-# 0.24 to 0.28, is below it.
-def _run_ordered(ast: dict) -> bool:
-    def walk(nodes):
-        for node in nodes:
-            kind, a = next(iter(node.items()))
-            if kind == "timeline" and a.get("order") == "run":
-                return True
-            if kind in ("loop", "parallel", "loader", "phase", "span") and walk(a["body"]):
-                return True
-            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
-                return True
-        return False
-    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
+# Emptied when the floor rose to 0.29 (2026-11-23, brief item 82 stage 2), and again at 0.32.
+
+# The names of the run's scale (contract 0.32, brief item 85), read by `{param: NAME}` whether
+# declared or not: `replicas` and `gpus` the runner's, `tp` and `pp` 1 when undeclared.
+RESERVED = ("replicas", "tp", "pp", "gpus")
 
 
-def _has_demand(ast: dict) -> bool:
-    def walk(nodes):
-        for node in nodes:
-            kind, a = next(iter(node.items()))
-            if kind == "demand":
-                return True
-            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "span") and walk(a["body"]):
-                return True
-            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
-                return True
-        return False
-    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
-
-
-def _any_node(ast: dict, test) -> bool:
-    """Whether `test` holds of a statement anywhere in the document, the bodies of a timeline's
-    caches' `on_evict` included. As the runner's `ast::any_node`."""
-    def walk(nodes):
-        for node in nodes:
-            kind, a = next(iter(node.items()))
-            if test(kind, a):
-                return True
-            if kind == "timeline" and any(walk(c["on_evict"]["body"]) for c in a.get("caches", []) if "on_evict" in c):
-                return True
-            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "span") and walk(a["body"]):
-                return True
-            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
-                return True
-        return False
-    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
-
-
-SINCE: list = [
-    ("0.30", "a timeline whose `order` is `run`", _run_ordered),
-    ("0.30", "a `demand`", _has_demand),
-    ("0.31", "a cache or a resource declared `count` times",
-     lambda ast: _any_node(ast, lambda k, a: k == "timeline" and any("count" in c for c in a.get("caches", []) + a.get("resources", [])))),
-    ("0.31", "a statement naming a member by `index`",
-     lambda ast: _any_node(ast, lambda k, a: k in ("holds", "touch", "store", "acquire") and "index" in a)),
-    ("0.31", "a `parallel` with `from` or `step`",
-     lambda ast: _any_node(ast, lambda k, a: k == "parallel" and ("from" in a or "step" in a))),
-    ("0.31", "a timeline `keyed` by its lanes",
-     lambda ast: _any_node(ast, lambda k, a: k == "timeline" and a.get("keyed") == "lanes")),
-]
+# Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved, not
+# an addition); its rows 0.30 and 0.31 below it.
+SINCE: list = []
 
 
 def version_key(v: str):
@@ -737,8 +687,16 @@ class Check:
         bad = version_error(self.ast)
         if bad:
             self.err(["ast"], bad)
-        if "gpus" in self.params:
-            self.err(["params"], "`gpus` is reserved and set by the runner")
+        # V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
+        # declared, an integer of default 1 that no flag sets
+        for name in ("replicas", "gpus"):
+            if name in self.params:
+                self.err(["params", name], f"`{name}` is reserved and set by the runner (V2)")
+        for name in ("tp", "pp"):
+            p = self.ast.get("params", {}).get(name)
+            if p is not None and not (type(p.get("default")) is int and p["default"] == 1
+                                      and p.get("kind", "int") == "int" and p.get("cli") is False):
+                self.err(["params", name], f"`{name}` is reserved: declared, it is an integer of default 1 that no flag sets (`cli: false`) (V2)")
         for pname, p in self.ast.get("params", {}).items():
             self.value(self.param_value(pname), ["params", pname])
             # V28 (contract 0.11; a namespace, 0.12): a storage-reported value is read from the
@@ -941,7 +899,7 @@ class Check:
         if k == "param":
             if a in self.params and "default" not in self.ast["params"][a] and self.param_value(a) is None:
                 return self.ast["params"][a].get("kind")       # required, no value yet (contract 0.11)
-            return self.pkind(self.param_value(a)) if a in self.params else None
+            return self.pkind(self.param_value(a)) if a in self.params else ("int" if a in RESERVED else None)
         if k == "elem":
             v = self.param_value(a["array"]) if a["array"] in self.params else None
             if v is None and a["array"] in self.params and "default" not in self.ast["params"][a["array"]]:
@@ -1740,7 +1698,7 @@ class Check:
             return
         k, a = next(iter(e.items()))
         if k == "param":
-            if a not in self.params:
+            if a not in self.params and a not in RESERVED:
                 self.err(p, f"unknown param `{a}`")
         elif k == "index":
             if a not in scope.indices and a not in scope.fields:

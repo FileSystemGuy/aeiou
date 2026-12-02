@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery. In the catalog it is `input-pipeline/map/file-per-sample`: application `pytorch-dataloader`, format `file-per-sample`, phase training, domain ai. Not yet decided between the two; the case's README says why (`jpeg-50m`: image data, a vision model), its parameters holding at 1 GPU. Not traced yet. `train` holds 50,000,000 samples, one a file (5.7 TiB in 50,000,000 files and 38,462 directories), consumed in a keyed shuffle without replacement; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per GPU): in phase `walk`, for each of the 38,462 directories of `train`: on a directory of `train`, stat, open, fstat, readdir to the end, close; 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek twice, read in 1 MiB requests to end of file, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 GPU (320,310 ops: 54,462 close, 54,462 fstat, 54,462 open, 38,462 readdir, 38,462 stat, 32,000 lseek, 32,000 read, 16,000 ioctl; 1.9 GiB read, nothing written): read runs: small (128 KiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (7.51); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery. In the catalog it is `input-pipeline/map/file-per-sample`: application `pytorch-dataloader`, format `file-per-sample`, phase training, domain ai. Not yet decided between the two; the case's README says why (`jpeg-50m`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `train` holds 50,000,000 samples, one a file (5.7 TiB in 50,000,000 files and 38,462 directories), consumed in a keyed shuffle without replacement; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per replica): in phase `walk`, for each of the 38,462 directories of `train`: on a directory of `train`, stat, open, fstat, readdir to the end, close; 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek twice, read in 1 MiB requests to end of file, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (320,310 ops: 54,462 close, 54,462 fstat, 54,462 open, 38,462 readdir, 38,462 stat, 32,000 lseek, 32,000 read, 16,000 ioctl; 1.9 GiB read, nothing written): read runs: small (128 KiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (7.51); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -14,6 +14,8 @@ PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batc
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `batch` | 32 | none | count | samples per step: the model's on its accelerator, whose memory sets it |
 | `workers` | 8 | none | count | DataLoader worker processes per GPU: the job's |
 | `prefetch` | 2 | none | count | batches each worker keeps ahead (prefetch_factor): the job's |
@@ -35,7 +37,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`train`**, a dataset (`whole`, `map`): 50,000,000 samples (`samples`), one sample a file; consumed as samples, drawn without replacement from a keyed shuffle and split over the GPUs by position (`g + G·(b·B + j)`). Named `train/{id div files_per_directory:05}/img_{id:09}.jpg` (`files_per_directory` = 1,300). Sample sizes: lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). An inventory, `inventory.txt` in the dataset's root, 24 bytes (`inv_entry`) a sample. At these parameters `aeiou datagen` writes 50,000,000 files in 38,462 directories, 5.7 TiB in all, the inventory's 1.1 GiB included (a mean file of 121.7 KiB). Dataset seed `0x5eedda7a`.
 
-### The `gpu` actor (1 instance, one per GPU)
+### The `gpu` actor (1 instance, one per replica)
 
 - If `walk` (true here):
   - Phase `walk`:
@@ -74,7 +76,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 320,310: 54,462 `close`, 54,462 `fstat`, 54,462 `open`, 38,462 `readdir`, 38,462 `stat`, 32,000 `lseek`, 32,000 `read`, 16,000 `ioctl`; 1.9 GiB read, nothing written.
 

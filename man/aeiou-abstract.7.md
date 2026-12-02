@@ -26,7 +26,7 @@ The model has three parts:
   `input` holds the objects a previous run wrote (a checkpoint restore reads what the write
   left), and comes with that run's manifest.
 - **Actors** are the concurrent programs: a template with a count (the reserved parameter
-  `gpus` by default) whose instances have global ids. An actor's body is statements:
+  `replicas` by default) whose instances have global ids. An actor's body is statements:
   loops, bindings, conditionals, weighted choices, phases, forks into sub-actors
   (`parallel`, and the PyTorch-shaped `loader`), channels, barriers, emulated compute, and
   the eighteen operations.
@@ -178,19 +178,21 @@ an `s3` dataset or namespace through its object engine (**aeiou**(1) OBJECT STOR
 where an object is written once, in order from 0, by one upload that its `close` completes
 (V18).
 
-**Actors**: `{count, body, doc}`; `count` defaults to `--gpus` (the reserved `gpus`, which no
-expression reads; `{actor: count}` is the count). Instances have global ids `0..count`.
+**Actors**: `{count, body, doc}`; `count` defaults to `--replicas` (the reserved `replicas`; an actor
+of a rank per GPU declares `count: {param: gpus}`; `{actor: count}` is the count). Instances have global ids `0..count`.
 
 **Parameters**: `params` maps each name to a default (a scalar, a distribution, or an
-array), with `unit`, `doc`, and `cli` (whether `--param` may override it). `gpus` is
-reserved and set by `--gpus`.
+array), with `unit`, `doc`, and `cli` (whether `--param` may override it). The run's
+scale is reserved (contract 0.32): `replicas`, set by `--replicas`; `tp` and `pp`, a case's
+(declared `cli: false`, default 1, or absent and 1); and `gpus`, replicas × tp × pp.
 
 ## SEMANTIC RULES
 
 The schema fixes the structure; the validators (`schema/check.py` and `aeiou check`) add
 these, and the builder enforces most of them at construction:
 
-- **V1** Every name resolves. **V2** `gpus` is not declared. **V3** an `at` on a binding of
+- **V1** Every name resolves. **V2** `replicas` and `gpus` are not declared, and `tp` and
+  `pp`, when declared, are integers of default 1 that no flag sets. **V3** an `at` on a binding of
   the same loop body uses an index provably below the current one (`i - e` with `e >= 1`).
 - **V4** Sizes are computed, never observed: `until_eof` on an `as_written` object only
   through the handle its writes used; `fstat` results are never consumed.
@@ -280,7 +282,7 @@ written) is recorded, never compared. No relaxation: a larger dataset is not acc
 smaller declared count.
 
 **`.aeiou-namespace.json`**, at every namespace root a run wrote: the resolved definition
-of each namespace there, the abstract's name and hash, the seed, `gpus`, the parameters,
+of each namespace there, the abstract's name and hash, the seed, the parameters with the run's `replicas` and `gpus`,
 each rank's host and GPU range, start and finish times, and the objects created with the
 GPU id that created each. A run declaring the namespace `input` requires it, refuses on a
 differing definition (and, for `same_run`, on a differing seed, instance count, or common

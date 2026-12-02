@@ -182,11 +182,11 @@ def test_containers_stream_into_the_bucket_as_the_directory_writer_writes_them(n
     assert again.returncode == 1 and "is not empty" in again.stderr
     if not _has_object_engine():
         pytest.skip(f"{RUNNER} is not built with the cargo feature `object`")
-    dry = subprocess.run([RUNNER, "dry-run", ast, "--gpus", "2", "--seed", "3", *flags], capture_output=True, text=True)
+    dry = subprocess.run([RUNNER, "dry-run", ast, "--replicas", "2", "--seed", "3", *flags], capture_output=True, text=True)
     assert dry.returncode == 0, dry.stderr
     fp = [l.split()[1] for l in dry.stdout.splitlines() if l.startswith("fingerprint ")][0]
     for api in ("blocking", "async"):
-        run = subprocess.run([RUNNER, "run", ast, "--root", tmp_path / "unused", *endpoints, "--gpus", "2", "--seed", "3",
+        run = subprocess.run([RUNNER, "run", ast, "--root", tmp_path / "unused", *endpoints, "--replicas", "2", "--seed", "3",
                               "--time-scale", "0", "--s3", api, "--expect-fingerprint", fp, *flags],
                              capture_output=True, text=True, env=minio.env)
         assert run.returncode == 0, api + ": " + run.stdout + run.stderr

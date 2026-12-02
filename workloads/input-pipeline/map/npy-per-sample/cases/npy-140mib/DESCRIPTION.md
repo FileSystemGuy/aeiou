@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back. In the catalog it is `input-pipeline/map/npy-per-sample`: application `numpy`, format `npz`, phase training, domain ai. An example case (`npy-140mib`: volume data), its parameters holding at 1 GPU. Traced: a capture is within the tolerances. `train` holds 16 samples, one a file (2.2 GiB in 16 files), consumed in a keyed shuffle without replacement; sizes normal, mean 140 MiB, standard deviation 4 MiB (5th–95th percentile 133.4 MiB to 146.6 MiB), clamped to at least 1 MiB. The one `gpu` actor (one per GPU): in phase `walk`, for each of the 1 directories of `train`: on a directory of `train`, open, fstat, readdir to the end, close; 2 loader workers build 16 batches, up to 2 ahead each; per batch, twice: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek, read 1 MiB, lseek 3 times, read 1 MiB, lseek, read 1 MiB, lseek, read 1 MiB, lseek; for each `k` below `⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk)`: read 1 MiB; 4 times: lseek; for each `rep` below `⌈size(f) / xfer⌉ − (⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk))`: read 1 MiB; for each `t` below `(⌈(size(f) − framing) / np_chunk⌉ mod (xfer div np_chunk)) + 4`: lseek; close; in phase `train`, 16 times: take a batch from `batches`; compute for 323 ms; a barrier with every GPU. Measured by dry run at 1 GPU (23,162 ops: 18,382 lseek, 4,648 read, 33 close, 33 fstat, 33 open, 32 ioctl, 1 readdir; 4.4 GiB read, nothing written): read runs: large (128 MiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.0215); reads its own writes: no; share of bytes read that are re-reads: repeated (50.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.7%).
+np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back. In the catalog it is `input-pipeline/map/npy-per-sample`: application `numpy`, format `npz`, phase training, domain ai. An example case (`npy-140mib`: volume data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `train` holds 16 samples, one a file (2.2 GiB in 16 files), consumed in a keyed shuffle without replacement; sizes normal, mean 140 MiB, standard deviation 4 MiB (5th–95th percentile 133.4 MiB to 146.6 MiB), clamped to at least 1 MiB. The one `gpu` actor (one per replica): in phase `walk`, for each of the 1 directories of `train`: on a directory of `train`, open, fstat, readdir to the end, close; 2 loader workers build 16 batches, up to 2 ahead each; per batch, twice: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek, read 1 MiB, lseek 3 times, read 1 MiB, lseek, read 1 MiB, lseek, read 1 MiB, lseek; for each `k` below `⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk)`: read 1 MiB; 4 times: lseek; for each `rep` below `⌈size(f) / xfer⌉ − (⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk))`: read 1 MiB; for each `t` below `(⌈(size(f) − framing) / np_chunk⌉ mod (xfer div np_chunk)) + 4`: lseek; close; in phase `train`, 16 times: take a batch from `batches`; compute for 323 ms; a barrier with every GPU. Measured by dry run at 1 replica (23,162 ops: 18,382 lseek, 4,648 read, 33 close, 33 fstat, 33 open, 32 ioctl, 1 readdir; 4.4 GiB read, nothing written): read runs: large (128 MiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.0215); reads its own writes: no; share of bytes read that are re-reads: repeated (50.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.7%).
 
 ## The account
 
@@ -14,6 +14,8 @@ np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `batch` | 2 | none | count | samples per step: the model's on its accelerator, whose memory sets it |
 | `workers` | 2 | none | count | DataLoader worker processes per GPU: the job's |
 | `prefetch` | 2 | none | count | batches each worker keeps ahead (prefetch_factor): the job's |
@@ -40,7 +42,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`train`**, a dataset (`whole`, `map`): 16 samples (`samples`), one sample a file; consumed as samples, drawn without replacement from a keyed shuffle and split over the GPUs by position (`g + G·(b·B + j)`). Named `train/{id div files_per_directory:05}/sample_{id:09}.npz` (`files_per_directory` = 10,000). Sample sizes: normal, mean 140 MiB, standard deviation 4 MiB (5th–95th percentile 133.4 MiB to 146.6 MiB), clamped to at least 1 MiB. An inventory, `inventory.txt` in the dataset's root, 27 bytes (`inv_entry`) a sample. At these parameters `aeiou datagen` writes 16 files in 1 directory, 2.2 GiB in all, the inventory's 432 bytes included (a mean file of 140.7 MiB). Dataset seed `0x5eedda7b`.
 
-### The `gpu` actor (1 instance, one per GPU)
+### The `gpu` actor (1 instance, one per replica)
 
 - If `walk` (true here):
   - Phase `walk`:
@@ -110,7 +112,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 23,162: 18,382 `lseek`, 4,648 `read`, 33 `close`, 33 `fstat`, 33 `open`, 32 `ioctl`, 1 `readdir`; 4.4 GiB read, nothing written.
 

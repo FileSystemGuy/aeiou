@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "dcp_save",
   "doc": "Every rank writes its shard file per checkpoint step; rank 0 writes .metadata through a temp file and rename.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "steps": {
       "unit": "count",
       "kind": "int"
@@ -97,6 +109,9 @@
   },
   "actors": {
     "gpu": {
+      "count": {
+        "param": "gpus"
+      },
       "body": [
         {
           "loop": {
@@ -606,12 +621,11 @@
   "provenance": {
     "generator": {
       "script": "dcp_save.py",
-      "sha256": "00e3f63355df0ae8b95eb7abb62f25dfd6dd34909d03a2e9708a9ccdfab13b42",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "sha256": "2813807af91628b40b7a030ea6ba1cdd7282d73b957f860fd20133748824d8ea",
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075-dirty"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "26fda535781da3b717088b88de6d3450728fe1788c5f8930c9fe4a660b590128"
+    "ast_sha256": "e23b28b1737ba8e3e74ddb3e0a89fa05da9e7571677e813a3d8f19dc2f612f8a"
   }
 }

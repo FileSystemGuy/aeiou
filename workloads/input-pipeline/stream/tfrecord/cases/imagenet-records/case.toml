@@ -2,7 +2,7 @@
 kind = "unsettled"
 modality = "image"
 model-family = "vision"
-gpus = [1]          # the GPU counts its parameters hold at; the shape is measured at the first
+replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
 
 [[run]]
 ast = "tfrecord_stream"

@@ -7,4 +7,4 @@ is no capture. The abstract's calls were traced on the example case `imagefolder
 3,200-file stand-in. This case keeps the old configuration in the catalog and gives it a lock
 to run until a use case, a real job on an accelerator, replaces it.
 
-One GPU (`--gpus 1`). The mechanism's README (`../../README.md`) says what the abstract models.
+One GPU (`--replicas 1`). The mechanism's README (`../../README.md`) says what the abstract models.

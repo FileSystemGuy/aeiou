@@ -727,9 +727,9 @@ command's working directory in the record (`command.cwd`) is the default `--cwd`
   Implies `--judge`.
 - **--self** *FILE*
 
-  A metrics document (or digest) of *B*'s abstract at the same parameters and `--gpus` and
+  A metrics document (or digest) of *B*'s abstract at the same parameters and `--replicas` and
   another seed. Repeatable; a row's tolerance is raised by its largest distance between *B*
-  and these. The abstract's hash, `--gpus`, block, and source are checked; the parameters
+  and these. The abstract's hash, `--replicas`, block, and source are checked; the parameters
   cannot be. A digest of an emitted file names its dry run, so its numbers are checked as a
   dry run's. Implies `--judge`.
 - **--only** *PREFIX*
@@ -1085,8 +1085,8 @@ the abstract against three other seeds of itself:
 ```
 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt python train.py /mnt/data/train
 aeiou-trace metrics trace.txt --root /mnt/data -o trace.metrics.json
-aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed 1 --metrics-json abstract.metrics.json
-for s in 2 3 4; do aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
+aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed 1 --metrics-json abstract.metrics.json
+for s in 2 3 4; do aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
 aeiou-trace compare trace.metrics.json abstract.metrics.json --judge --self self2.json --self self3.json --self self4.json
 ```
 
@@ -1104,9 +1104,9 @@ scale, digest them like a trace, and compare structure and numbers, the abstract
 three other seeds its own spread:
 
 ```
-aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed 1 --emit-trace abstract.jsonl
+aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed 1 --emit-trace abstract.jsonl
 aeiou-trace digest abstract.jsonl --no-questions -o abstract.digest.json
-for s in 2 3 4; do aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
+for s in 2 3 4; do aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done
 aeiou-trace compare trace.digest.json abstract.digest.json --judge --self self2.json --self self3.json --self self4.json
 ```
 

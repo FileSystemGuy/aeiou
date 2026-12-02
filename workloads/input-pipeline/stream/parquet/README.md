@@ -11,5 +11,5 @@ corpus is a container dataset that `aeiou datagen` writes, built with the cargo 
 
 ```
 aeiou datagen --case imagenet-rows --root /mnt/sut/aeiou [--param samples=N]
-aeiou run --case imagenet-rows --root /mnt/sut/aeiou --gpus 2 [--param k=v]…
+aeiou run --case imagenet-rows --root /mnt/sut/aeiou --replicas 2 [--param k=v]…
 ```

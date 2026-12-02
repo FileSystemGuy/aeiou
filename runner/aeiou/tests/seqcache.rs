@@ -21,7 +21,7 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.29", "name": "t", "params": {},
+    json!({"ast": "0.32", "name": "t", "params": {},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"body": body}}}).to_string()
 }
@@ -29,7 +29,7 @@ fn doc(body: Value) -> String {
 fn walk_with(body: Value, seed: u64) -> Result<Vec<String>, String> {
     let text = doc(body);
     let loaded = aeiou::load_str(&text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
     let params = Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))?;
     let model = build_model(&loaded.ast, &cfg, &params).map_err(|e| format!("{e:#}"))?;
     let mut out = Vec::new();
@@ -313,7 +313,7 @@ fn the_validator_holds_seqs_caches_and_lookups_to_their_rules() {
 fn walk_unchecked(body: Value) -> Result<Vec<String>, String> {
     let ast = aeiou::ast::parse(&doc(body)).map_err(|e| format!("{e:#}"))?;
     aeiou::sites::annotate(&ast);
-    let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
     let params = Params::new(&ast, &cfg).map_err(|e| format!("{e:#}"))?;
     let model = build_model(&ast, &cfg, &params).map_err(|e| format!("{e:#}"))?;
     let mut out = Vec::new();

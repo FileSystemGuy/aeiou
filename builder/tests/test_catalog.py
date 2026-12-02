@@ -128,7 +128,7 @@ CASE = "checkpointing/dcp-save/cases/toy-6-items"
     ('kind = "example"', 'kind = "example"\napi = "sync"', "`api` is derived"),
     ('kind = "example"', 'kind = "example"\napplication = "torch-dcp"', "an attribute of a mechanism, not of a case"),
     ('kind = "example"\n', '', "`kind` is required"),
-    ('gpus = [2]', 'gpus = []', "gpus must be a non-empty list"),
+    ('replicas = [2]', 'replicas = []', "replicas must be a non-empty list"),
     ('ast = "dcp_save"', 'ast = "dcp_load"', "is not an abstract of checkpointing/dcp-save"),
     ('params = "params.json"', 'params = "other.json"', "is not a file of the case"),
     ('kind = "example"', 'kind = "example"\nlength = "items_total"', "not an integer parameter of dcp_save"),
@@ -233,7 +233,7 @@ def test_a_mechanism_with_no_case_needs_its_defaults(tree):
     shutil.rmtree(tree / "checkpointing" / "dcp-save" / "cases")
     assert any("needs a [defaults] table" in p for p in problems(tree))
     with open(tree / "checkpointing" / "dcp-save" / "mechanism.toml", "a") as f:
-        f.write('\n[defaults]\nast = "dcp_save"\ngpus = 2\n')
+        f.write('\n[defaults]\nast = "dcp_save"\nreplicas = 2\n')
     assert problems(tree) == []
 
 
@@ -304,10 +304,10 @@ def test_counts_are_the_cases_length_when_the_check_length_is_shorter():
     assert length["check"] == length["case"] == 20
     length["check"] = 10
     with catalog.Scheduler(len(catalog.SEEDS)) as pool:
-        differ = catalog.recheck(str(RUNNER), run, case["gpus"][0], recorded, ATTRS, pool)
+        differ = catalog.recheck(str(RUNNER), run, case["replicas"][0], recorded, ATTRS, pool)
         assert not set(differ) & set(catalog.COUNTED), differ
         recorded["datasets"][0]["directories"] += 7
-        differ = catalog.recheck(str(RUNNER), run, case["gpus"][0], recorded, ATTRS, pool)
+        differ = catalog.recheck(str(RUNNER), run, case["replicas"][0], recorded, ATTRS, pool)
         assert "datasets" in differ and "ops" not in differ, differ
 
 
@@ -375,7 +375,7 @@ def every_kind() -> dict:
             {"mkdir": {"dir": r("h")}}, {"readdir": {"dir": r("h"), "repeat": "until_end"}}, {"rmdir": {"dir": r("h")}},
             {"rename": {"from": r("o"), "to": r("o")}}]}},
     ]
-    return {"ast": "0.29", "name": "every_kind", "doc": "Every kind.",
+    return {"ast": "0.32", "name": "every_kind", "doc": "Every kind.",
             "params": {"n": {"default": 8, "unit": "bytes"}, "on": {"default": False}, "arr": {"default": [1, 2, 3]}},
             "datasets": {"ds": {"pattern": "d/{id div 4}/f{id}", "layout": "compound", "access": "map", "count": 100,
                                 "samples_per_file": 5, "size": {"const": 4096}, "seed": 1,
@@ -424,8 +424,8 @@ def test_dead_branches_leave_the_paragraph():
     body = [{"cond": {"if": {"param": "walk"}, "then": [{"stat": {"file": {"ref": "f"}}}]}},
             {"cond": {"if": {"not": {"param": "walk"}}, "then": [{"unlink": {"file": {"ref": "f"}}}]}}]
     ast = {"name": "t", "doc": "T.", "params": {"walk": {"default": True}}, "actors": {"gpu": {"body": body}}}
-    assert describe.Describer(ast, {}, 1).paragraph([]).endswith("The one `gpu` actor (one per GPU): stat.")
-    assert describe.Describer(ast, {"walk": False}, 4).paragraph([]).endswith("Each of the 4 `gpu` actors (one per GPU): unlink.")
+    assert describe.Describer(ast, {}, 1).paragraph([]).endswith("The one `gpu` actor (one per replica): stat.")
+    assert describe.Describer(ast, {"walk": False}, 4).paragraph([]).endswith("Each of the 4 `gpu` actors (one per replica): unlink.")
 
 
 def test_a_description_edited_by_hand_is_drift(tree, capsys):
@@ -447,7 +447,7 @@ def test_a_shape_of_another_version_is_stale(tree, capsys):
 def test_describe_prints_any_abstract(capsys):
     case = WORKLOADS / CASE
     assert catalog.main(["describe", str(case.parent.parent / "dcp_save.ast.json"), "--params-file", str(case / "params.json"),
-                         "--gpus", "2", "--no-shapes"]) == 0
+                         "--replicas", "2", "--no-shapes"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("# `dcp_save`\n") and "from the AST, `params.json`;" in out
     assert "### The `gpu` actor (2 instances, one per GPU)" in out and "### Measured shape" not in out
@@ -459,22 +459,22 @@ def test_describe_prints_any_abstract(capsys):
 def test_describe_measures_the_shape_with_the_runner(capsys):
     case = WORKLOADS / CASE
     assert catalog.main(["describe", str(case.parent.parent / "dcp_save.ast.json"), "--params-file", str(case / "params.json"),
-                         "--gpus", "2", "--workloads", str(WORKLOADS), "--runner", str(RUNNER)]) == 0
+                         "--replicas", "2", "--workloads", str(WORKLOADS), "--runner", str(RUNNER)]) == 0
     out = capsys.readouterr().out
     committed = json.loads((case / "shape.json").read_text())["runs"][0]
     assert "### Measured shape" in out and f"Ops in all (seed 1): {committed['ops']:,}:" in out
 
 
 def test_describe_refuses_a_bad_option_value_in_the_frame(tmp_path, capsys):
-    """`--gpus` below 1 is the command line's mistake, as the runner's `--gpus 0` is: the usage
+    """`--replicas` below 1 is the command line's mistake, as the runner's `--replicas 0` is: the usage
     frame and exit 2, before the abstract is read; an abstract that is not there is the frame
     too (as every tool's `aeiou::load`); a JSON file that is no abstract, or a parameter file
     that is not one or not the abstract's, is one line and exit 1, never a traceback."""
     ast = WORKLOADS / CASE / ".." / ".." / "dcp_save.ast.json"
     for gpus in ("0", "-3"):
-        assert catalog.main(["describe", "--gpus", gpus, str(tmp_path / "absent.ast.json"), "--no-shapes"]) == 2
+        assert catalog.main(["describe", "--replicas", gpus, str(tmp_path / "absent.ast.json"), "--no-shapes"]) == 2
         err = capsys.readouterr().err
-        assert err.startswith(f"aeiou-catalog describe: --gpus {gpus}: must be at least 1\n\nUsage: aeiou-catalog describe "), err
+        assert err.startswith(f"aeiou-catalog describe: --replicas {gpus}: must be at least 1\n\nUsage: aeiou-catalog describe "), err
         assert err.endswith("For more information, try 'aeiou-catalog describe --help'.\n")
     assert catalog.main(["describe", str(tmp_path / "absent.ast.json"), "--no-shapes"]) == 2
     assert "absent.ast.json: No such file or directory" in capsys.readouterr().err
@@ -521,7 +521,7 @@ def test_check_write_and_describe_under_an_ascii_locale(tree):
         r = _catalog(["check", "--workloads", root, "--no-shapes"], locale, mode)
         assert r.returncode == 0, (r.stdout + r.stderr).decode("utf-8", "replace")
         case = root / CASE
-        r = _catalog(["describe", case.parent.parent / "dcp_save.ast.json", "--params-file", case / "params.json", "--gpus", "2", "--no-shapes"], locale, mode)
+        r = _catalog(["describe", case.parent.parent / "dcp_save.ast.json", "--params-file", case / "params.json", "--replicas", "2", "--no-shapes"], locale, mode)
         assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
         out[locale] = (files, r.stdout)
     files, described = out["C"]
@@ -629,8 +629,8 @@ def test_a_length_is_an_integer_parameter_with_a_default_or_required():
 @pytest.mark.parametrize("defaults, message", [
     ('ast = "dcp_load"', "[defaults] ast 'dcp_load' is not an abstract of this mechanism"),
     ('ast = "dcp_save"\nlength = "items_total"', "[defaults] length 'items_total' is not an integer parameter of dcp_save"),
-    ('ast = "dcp_save"\ngpus = 0', "[defaults] gpus must be a positive integer"),
-    ('ast = "dcp_save"\nseeds = 3', "[defaults]: unknown key(s) seeds (allowed: ast, gpus, length)"),
+    ('ast = "dcp_save"\nreplicas = 0', "[defaults] replicas must be a positive integer"),
+    ('ast = "dcp_save"\nseeds = 3', "[defaults]: unknown key(s) seeds (allowed: ast, length, replicas)"),
 ])
 def test_the_defaults_of_a_mechanism_without_cases(tree, defaults, message):
     shutil.rmtree(tree / MECH_DIR / "cases")
@@ -641,7 +641,7 @@ def test_the_defaults_of_a_mechanism_without_cases(tree, defaults, message):
 
 def test_a_dry_run_that_fails_names_its_command(tmp_path):
     run = {"abstract": {"path": tmp_path / "x.ast.json", "doc": {"name": "x"}}, "params": None}
-    with pytest.raises(catalog.BuildError, match=r"^false dry-run .*x\.ast\.json --gpus 2 --seed 1 --metrics-json .*: exit 1"):
+    with pytest.raises(catalog.BuildError, match=r"^false dry-run .*x\.ast\.json --replicas 2 --seed 1 --metrics-json .*: exit 1"):
         catalog._dry_run("false", run, 2, 1, None, tmp_path)
 
 
@@ -654,7 +654,7 @@ def test_a_case_with_a_length_is_measured_down_to_its_check_length():
     m = next(m for m in mechanisms if m["rel"] == str(pathlib.Path(FAISS).parent.parent))
     case = next(c for c in m["cases"] if c["name"] == pathlib.Path(FAISS).name)
     with catalog.Scheduler(len(catalog.SEEDS)) as pool:
-        s = catalog.shape(str(RUNNER), case["runs"][0], case["gpus"][0], case["length"], ATTRS, pool)
+        s = catalog.shape(str(RUNNER), case["runs"][0], case["replicas"][0], case["length"], ATTRS, pool)
     assert s == json.loads((WORKLOADS / FAISS / "shape.json").read_text())["runs"][0]
 
 
@@ -928,7 +928,7 @@ def test_the_index_holds_every_case_its_attributes_and_the_vocabulary():
     assert sorted(c["lock"] for c in doc["cases"]) == sorted(str(p.relative_to(WORKLOADS)) for p in locks)
     assert [c["name"] for c in doc["cases"]] == [json.loads((WORKLOADS / c["lock"]).read_text())["name"] for c in doc["cases"]]
     faiss = next(c for c in doc["cases"] if c["name"] == "faiss-ivf-ondisk/sift1m-ivf1024-pq32")
-    assert faiss["dir"] == FAISS and faiss["description"] == f"{FAISS}/DESCRIPTION.md" and faiss["gpus"] == [1]
+    assert faiss["dir"] == FAISS and faiss["description"] == f"{FAISS}/DESCRIPTION.md" and faiss["replicas"] == [1]
     assert {k: faiss["attributes"][k] for k in ("category", "application", "kind", "modality")} == {
         "category": "vector-search", "application": "faiss", "kind": "example", "modality": "vectors"}
     (run,) = faiss["runs"]

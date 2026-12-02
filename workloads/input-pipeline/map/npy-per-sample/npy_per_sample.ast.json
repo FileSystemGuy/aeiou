@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "npy_per_sample",
   "doc": "np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "batch": {
       "unit": "count",
       "doc": "samples per step: the model's on its accelerator, whose memory sets it",
@@ -1060,11 +1072,10 @@
     "generator": {
       "script": "npy_per_sample.py",
       "sha256": "1b96bb02d702a08494e6ad9ff4a8ac2a12245eeeb771cdaf557d1ea4cdb480aa",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "76855e9a7aed4e2a86871d67cf13a0949e89e81a6153a23880e47b58692277a8"
+    "ast_sha256": "78222bc7903d783e6f0c3f9dbab24209fcc641ccbe60d50cf98a3e2cb6c579d7"
   }
 }

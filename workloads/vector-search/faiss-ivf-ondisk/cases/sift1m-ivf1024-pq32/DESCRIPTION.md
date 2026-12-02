@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity. In the catalog it is `vector-search/faiss-ivf-ondisk`: application `faiss`, format `faiss-ivf-ondisk`, phase inference, domain ai. An example case (`sift1m-ivf1024-pq32`: vectors data), its parameters holding at 1 GPU. Traced: captured, but the trace cannot see the data path (a mapped file). `lists` holds 1,024 samples, slots of one file (38.3 MiB in 1 file), looked up by id; sizes lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB. `index` holds 1 sample, one a file (664.3 KiB in 1 file), looked up by id; sizes always 664.3 KiB. The one `gpu` actor (one per GPU): on a file of `index`, open, fstat; 7 times: read `index_reads[r]`; on a file of `lists`, open, close; 20 times: 32 in parallel, each: twice: on a sample of `lists` drawn with replacement, read `ids` at an offset, read `size(c) − ids` at an offset; compute for 400 µs; close. Measured by dry run at 1 GPU (2,572 ops: 2,567 read, 2 close, 2 open, 1 fstat; 48.3 MiB read, nothing written): read runs: small (28 KiB); read requests: small (28 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00195); reads its own writes: no; share of bytes read that are re-reads: some (42.3%); share of accessed bytes on the most accessed 1% of bytes: uniform (3.26%).
+Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity. In the catalog it is `vector-search/faiss-ivf-ondisk`: application `faiss`, format `faiss-ivf-ondisk`, phase inference, domain ai. An example case (`sift1m-ivf1024-pq32`: vectors data), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `lists` holds 1,024 samples, slots of one file (38.3 MiB in 1 file), looked up by id; sizes lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB. `index` holds 1 sample, one a file (664.3 KiB in 1 file), looked up by id; sizes always 664.3 KiB. The one `gpu` actor (one per replica): on a file of `index`, open, fstat; 7 times: read `index_reads[r]`; on a file of `lists`, open, close; 20 times: 32 in parallel, each: twice: on a sample of `lists` drawn with replacement, read `ids` at an offset, read `size(c) − ids` at an offset; compute for 400 µs; close. Measured by dry run at 1 replica (2,572 ops: 2,567 read, 2 close, 2 open, 1 fstat; 48.3 MiB read, nothing written): read runs: small (28 KiB); read requests: small (28 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00195); reads its own writes: no; share of bytes read that are re-reads: some (42.3%); share of accessed bytes on the most accessed 1% of bytes: uniform (3.26%).
 
 ## The account
 
@@ -14,6 +14,8 @@ Per search call and OpenMP slice, prefetch threads touch every inverted list the
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `threads` | 1 | none | count | [config] OpenMP threads: a search call of n queries runs min(threads, n) slices |
 | `calls` | 20 | none | count | search calls |
 | `batch` | 1 | none | count | [config] queries per slice per call (the call's batch is threads * batch) |
@@ -35,7 +37,7 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 **`index`**, a dataset (`whole`, `indexed`): 1 sample, one sample a file; looked up by id, never consumed. Named `index/populated-{id}.index`. Sample sizes: always 664.3 KiB. At these parameters `aeiou datagen` writes 1 file in 1 directory, 664.3 KiB in all (a mean file of 664.3 KiB). Dataset seed `0x5eedda7f`.
 
-### The `gpu` actor (1 instance, one per GPU)
+### The `gpu` actor (1 instance, one per replica)
 
 - `i` is file 0 of `index`.
 - `open` `i` (RDONLY).
@@ -58,7 +60,7 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 2,572: 2,567 `read`, 2 `close`, 2 `open`, 1 `fstat`; 48.3 MiB read, nothing written.
 

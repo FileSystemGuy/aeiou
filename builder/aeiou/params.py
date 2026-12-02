@@ -170,8 +170,8 @@ def check(ast: dict, pset: dict, *, ast_sha256: str | None = None, name: str = "
     declared = ast.get("params", {})
     given = {}
     for pname, e in pset.get("params", {}).items():
-        if pname == "gpus":
-            errors.append(f"{name}: `gpus` is set with --gpus, not by a parameter file")
+        if pname in ("replicas", "gpus"):     # the run's scale (contract 0.32): the runner's
+            errors.append(f"{name}: `{pname}` is set by the runner (--replicas), not by a parameter file")
             continue
         if pname not in declared:
             errors.append(f"{name}: no parameter `{pname}` in `{ast['name']}`")

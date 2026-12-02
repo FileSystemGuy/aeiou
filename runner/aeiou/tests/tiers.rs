@@ -20,13 +20,13 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.29", "name": "t", "params": {"cap": {"default": 4}},
+    json!({"ast": "0.32", "name": "t", "params": {"cap": {"default": 4}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"body": body}}}).to_string()
 }
 
 fn walk_doc(text: &str, check: bool) -> Result<Vec<String>, String> {
-    let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
     let ast = if check {
         aeiou::load_str(text).map_err(|e| format!("{e:#}"))?.ast
     } else {

@@ -152,6 +152,9 @@ class Params:
         object.__setattr__(self, "_wl", wl)
 
     def __getattr__(self, name):
+        if name in ("replicas", "gpus"):              # the runner's (contract 0.32)
+            from .nodes import Param
+            return Param(name)
         try:
             return self._wl._params[name]
         except KeyError:
@@ -275,6 +278,14 @@ class Workload:
         self._actors: dict[str, dict] = {}
         self._roots: dict[str, str] = {}
         self.P = Params(self)
+        # the run's scale (contract 0.32, brief item 85): `tp` and `pp` declared in every abstract,
+        # set by a case's fragments alone and so pinned by its lock and in its workload id;
+        # `replicas` and `gpus` the runner's, read as `P.replicas` and `P.gpus`
+        self._reserved = True
+        for n, what in (("tp", "tensor-parallel"), ("pp", "pipeline-parallel")):
+            self.param(n, 1, unit="count", cli=False,
+                       doc=f"GPUs a replica, {what} (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp")
+        self._reserved = False
         frame = sys._getframe(1)
         self.source = frame.f_code.co_filename
         Workload._registry.append(self)
@@ -289,8 +300,9 @@ class Workload:
         rules make required. `default=st_blksize(of=…, fallback=…)` is a value the storage
         reports."""
         check_ident(name, "parameter")
-        if name == "gpus":
-            raise BuildError("`gpus` is reserved; the runner sets it from --gpus")
+        if name in ("replicas", "gpus") or (name in ("tp", "pp") and not getattr(self, "_reserved", False)):
+            raise BuildError(f"`{name}` is reserved (contract 0.32): `replicas` the runner sets from --replicas, "
+                             "`tp` and `pp` every abstract declares, `gpus` their product")
         if name in self._params:
             raise BuildError(f"parameter {name!r} declared twice")
         if unit is not None and unit not in ("bytes", "ns", "count", "ratio", "tokens", "none"):

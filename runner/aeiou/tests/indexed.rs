@@ -21,14 +21,14 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc_n(body: Value, actors: i64) -> String {
-    json!({"ast": "0.31", "name": "t", "params": {"n": {"default": 2}},
+    json!({"ast": "0.32", "name": "t", "params": {"n": {"default": 2}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"count": actors, "body": body}}}).to_string()
 }
 
 /// Each actor instance's ops, in walk order.
 fn walk_n(text: &str, check: bool) -> Result<Vec<Vec<String>>, String> {
-    let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
     let ast = if check {
         aeiou::load_str(text).map_err(|e| format!("{e:#}"))?.ast
     } else {
@@ -235,16 +235,19 @@ fn the_validator_holds_counts_indices_and_keys_to_their_forms() {
     // a key other than the actor's or the lanes' is no document
     let e = aeiou::ast::parse(&doc_n(json!([{"timeline": {"name": "tl", "keyed": "host", "body": []}}]), 1)).unwrap_err().to_string();
     assert!(e.contains("unknown variant `host`, expected `actor` or `lanes`"), "{e}");
-    // the version: each of these needs 0.31
+    // the version: 0.31 added each of these; the floor is 0.32 since item 85, which reads them all,
+    // and a document below it is refused whatever it holds
     for body in [
         json!([tl(lru(1, json!(2)), json!([]), json!([]))]),
         json!([{"parallel": {"index": "s", "width": 1, "from": 1, "body": []}}]),
         json!([{"timeline": {"name": "tl", "keyed": "lanes", "body": []}}]),
         json!([tl(lru(1, json!(1)), json!([]), json!([lk(0, shared(1, 1), "a")]))]),
     ] {
-        let text = doc_n(body, 1).replace("\"0.31\"", "\"0.30\"");
+        let text = doc_n(body, 1);
         let ast = aeiou::ast::parse(&text).expect("parses");
         let errs = aeiou::validate::check(&ast);
-        assert!(errs.iter().any(|e| e.contains("0.31")), "{errs:?}");
+        assert!(!errs.iter().any(|e| e.contains("contract")), "{errs:?}");
+        let e = format!("{:#}", aeiou::load_str(&text.replace("\"0.32\"", "\"0.31\"")).err().expect("refused"));
+        assert!(e.contains("ast version `0.31` is not one this runner reads"), "{e}");
     }
 }

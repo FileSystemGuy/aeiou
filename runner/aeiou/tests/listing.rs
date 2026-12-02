@@ -73,7 +73,7 @@ fn cases_lists_every_case_of_the_catalog() {
     assert_eq!(listed(&out), names(&cases));
     assert!(out.contains(&format!("{n} of {n} cases", n = cases.len())), "{out}");
     let faiss = out.lines().find(|l| l.starts_with("faiss-ivf-ondisk/sift1m-ivf1024-pq32 ")).unwrap();
-    for word in ["example", "1 GPU", "vector-search"] {
+    for word in ["example", "1 replica", "vector-search"] {
         assert!(faiss.contains(word), "{faiss}");
     }
     let doc = cases.iter().find(|c| c["name"] == "faiss-ivf-ondisk/sift1m-ivf1024-pq32").unwrap()["runs"][0]["does"].as_str().unwrap();
@@ -169,12 +169,12 @@ fn cases_name_shows_one_and_how_to_run_it() {
         format!("case {name}"),
         "  lock         vector-search/faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/case.lock.json".to_string(),
         "  description  vector-search/faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/DESCRIPTION.md".to_string(),
-        "  gpus         1".to_string(),
+        "  replicas     1".to_string(),
         "run faiss_ivf_ondisk".to_string(),
         "  locked       none".to_string(),
         "  required     none".to_string(),
         format!("  aeiou datagen --case {name} --root DIR"),
-        format!("  aeiou run --case {name} --gpus 1 --root DIR"),
+        format!("  aeiou run --case {name} --replicas 1 --root DIR"),
     ] {
         assert!(out.lines().any(|l| l == want), "no line {want:?} in:\n{out}");
     }
@@ -186,7 +186,7 @@ fn cases_name_shows_one_and_how_to_run_it() {
     assert_eq!(code, 0, "{err}");
     for run in ["lmcache_shared_fs", "lmcache_shared_fs_reader"] {
         assert!(out.lines().any(|l| l == format!("run {run}")), "{out}");
-        assert!(out.contains(&format!("aeiou run --case lmcache-shared-fs/sharegpt-chat --case-run {run} --gpus 1 --root DIR")), "{out}");
+        assert!(out.contains(&format!("aeiou run --case lmcache-shared-fs/sharegpt-chat --case-run {run} --replicas 1 --root DIR")), "{out}");
     }
     // the JSON form: the catalog's row
     let (_, out, _) = aeiou(&["cases", "--json", "sift1m-ivf1024-pq32"]);
@@ -220,7 +220,7 @@ fn cases_name_refuses_none_and_several() {
 #[test]
 fn a_case_that_matches_nothing_names_the_near_ones() {
     let w = crate::common::workloads().display().to_string();
-    let (code, _, err) = aeiou(&["dry-run", "--case", "sift1m-nocach", "--workloads", &w, "--gpus", "1"]);
+    let (code, _, err) = aeiou(&["dry-run", "--case", "sift1m-nocach", "--workloads", &w, "--replicas", "1"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("near it: diskann-search/sift1m-nocache"), "{err}");
     assert!(err.contains("`aeiou cases` lists every one"), "{err}");

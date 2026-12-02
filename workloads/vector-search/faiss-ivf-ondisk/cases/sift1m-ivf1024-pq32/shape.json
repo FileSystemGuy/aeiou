@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "faiss_ivf_ondisk",
-      "ast_sha256": "28b22952ebbcbaf8624bce03e5cdc07b050aaab057fc7f8c6f48890681b6507c",
+      "ast_sha256": "ade5c853308dfe8d4a9045c142a585c2c0eb3084da6835bd9bdb470a92a182a9",
       "params": "case.lock.json",
-      "params_sha256": "7c9e50e34f9bf6605df4b3b86fa6fed508638c0d16334a286960f76653925700",
-      "gpus": 1,
+      "params_sha256": "de4b8a73993b7e3407f4b2de369d0715bbbdacaa7f97b0b655963669dd279770",
+      "replicas": 1,
       "seeds": [
         1,
         2,

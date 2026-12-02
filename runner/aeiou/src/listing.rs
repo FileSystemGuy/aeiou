@@ -175,12 +175,12 @@ pub fn values(case: &Value, attr: &str) -> Vec<String> {
 }
 
 fn gpus(case: &Value) -> Vec<i64> {
-    case.get("gpus").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+    case.get("replicas").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
 }
 
 fn gpus_shown(g: &[i64]) -> String {
     let list = g.iter().map(i64::to_string).collect::<Vec<_>>().join(" or ");
-    format!("{list} GPU{}", if g == [1] { "" } else { "s" })
+    format!("{list} replica{}", if g == [1] { "" } else { "s" })
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -272,7 +272,7 @@ pub fn render_one(case: &Value, lock: &Lock, index: &Index) -> String {
     out += &row("dir", str_of(case, "dir"));
     out += &row("lock", str_of(case, "lock"));
     out += &row("description", str_of(case, "description"));
-    out += &row("gpus", &g.iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
+    out += &row("replicas", &g.iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
     out += &row("attributes", &tags(&case["attributes"]));
     let runs = case["runs"].as_array().cloned().unwrap_or_default();
     let mut commands = Vec::new();
@@ -289,7 +289,7 @@ pub fn render_one(case: &Value, lock: &Lock, index: &Index) -> String {
         let which = if runs.len() > 1 { format!(" --case-run {ast}") } else { String::new() };
         let params: String = required.iter().map(|k| format!(" --param {k}=VALUE")).collect();
         commands.push(format!("  aeiou datagen --case {n}{which}{params} --root DIR"));
-        commands.push(format!("  aeiou run --case {n}{which} --gpus {}{params} --root DIR", g.first().copied().unwrap_or(1)));
+        commands.push(format!("  aeiou run --case {n}{which} --replicas {}{params} --root DIR", g.first().copied().unwrap_or(1)));
     }
     out += "commands\n";
     for c in commands {
@@ -338,18 +338,18 @@ mod tests {
         assert_eq!(states(&lock, "a"), (vec!["seed_bytes".into()], vec!["steps".into()], vec!["step_time".into()]));
         assert_eq!(states(&lock, "b"), (vec![], vec![], vec![]));
         let case = serde_json::json!({"name": "m/c", "dir": "k/m/cases/c", "lock": "k/m/cases/c/case.lock.json", "description": "k/m/cases/c/DESCRIPTION.md",
-            "gpus": [8, 16], "attributes": {"kind": "use", "phase": ["training", "inference"]}, "runs": [{"ast": "a", "does": "d", "is": "i", "attributes": {}}]});
+            "replicas": [8, 16], "attributes": {"kind": "use", "phase": ["training", "inference"]}, "runs": [{"ast": "a", "does": "d", "is": "i", "attributes": {}}]});
         let out = render_one(&case, &lock, &index(&[("phase", &["training", "inference"]), ("kind", &["use"])]));
-        for want in ["  gpus         8, 16", "  attributes   phase=training,inference kind=use", "  locked       seed_bytes",
+        for want in ["  replicas     8, 16", "  attributes   phase=training,inference kind=use", "  locked       seed_bytes",
                      "  required     step_time (a submission gives each with --param NAME=VALUE)",
-                     "  aeiou run --case m/c --gpus 8 --param step_time=VALUE --root DIR"] {
+                     "  aeiou run --case m/c --replicas 8 --param step_time=VALUE --root DIR"] {
             assert!(out.lines().any(|l| l == want), "no {want:?} in:\n{out}");
         }
-        assert_eq!(gpus_shown(&[8, 16]), "8 or 16 GPUs");
-        assert_eq!(gpus_shown(&[1]), "1 GPU");
+        assert_eq!(gpus_shown(&[8, 16]), "8 or 16 replicas");
+        assert_eq!(gpus_shown(&[1]), "1 replica");
         // a row with no application nor class: the tags it has
         let list = render_list(&[&case], 1, &index(&[]));
-        assert!(list.contains("\nm/c  use, 8 or 16 GPUs\n    d\n"), "{list}");
+        assert!(list.contains("\nm/c  use, 8 or 16 replicas\n    d\n"), "{list}");
         // the index names no lock
         let bad = serde_json::json!({"name": "m/c", "lock": "k/m/cases/c/other.json"});
         assert!(format!("{:#}", lock_of(&bad, Path::new("w")).unwrap_err()).contains("m/c: the index names no lock for it"));

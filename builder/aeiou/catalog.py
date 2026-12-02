@@ -8,16 +8,16 @@ in, and their consistency with the abstracts they describe.
 
     aeiou-catalog check [--workloads DIR] [--runner PATH] [--no-shapes]   validate, re-derive, exit 1 on drift
     aeiou-catalog write [--workloads DIR] [--runner PATH] [--no-shapes]   re-derive and write
-    aeiou-catalog describe [--params-file FILE] [--gpus N] [--runner PATH] [--no-shapes] AST   print its description
+    aeiou-catalog describe [--params-file FILE] [--replicas N] [--runner PATH] [--no-shapes] AST   print its description
 
 The records, each a TOML file:
 
 - `<category>/[<class>/]<mechanism>/mechanism.toml`: the mechanism's curated attributes
   (`category`, `class` where the category has classes, `application`, `format`, `phase`,
-  `domain`), and a `[defaults]` table (`ast`, `gpus`, `length`) when it has no
+  `domain`), and a `[defaults]` table (`ast`, `replicas`, `length`) when it has no
   case yet, so the catalog still shows it, at the abstract's defaults.
-- `cases/<case>/case.toml`: the case's curated attributes (`kind`, `modality`), the GPU counts
-  its parameters hold at (`gpus`), its `length` parameter (the one that only makes the run
+- `cases/<case>/case.toml`: the case's curated attributes (`kind`, `modality`), the replica counts
+  its parameters hold at (`replicas`), its `length` parameter (the one that only makes the run
   longer) when it has one, and one `[[run]]` per AST it runs (`ast`, `params`, a file of the
   case or a list of the case's and its mechanism's).
 - `captures/<capture>/capture.toml`: `raw_trace` (a pointer or "not retained") and one
@@ -74,8 +74,8 @@ START = 64                      # the shortest check length tried is the case's 
 METADATA = ("open", "close", "stat", "fstat", "readdir", "mkdir", "rmdir", "unlink", "rename", "truncate", "ftruncate", "fallocate")
 DATA = ("read", "write")
 MECHANISM_KEYS = {"defaults"}
-DEFAULTS_KEYS = {"ast", "gpus", "length"}
-CASE_KEYS = {"gpus", "length", "run"}
+DEFAULTS_KEYS = {"ast", "replicas", "length"}
+CASE_KEYS = {"replicas", "length", "run"}
 RUN_KEYS = {"ast", "params"}
 CAPTURE_KEYS = {"raw_trace", "pair"}
 PAIR_KEYS = {"trace", "ast", "params", "verdict"}
@@ -338,12 +338,12 @@ def load(root: pathlib.Path, attrs: dict) -> tuple[list[dict], Problems]:
                     problems.add(path, root, f"[defaults] ast {dflt.get('ast')!r} is not an abstract of this mechanism")
                 elif "length" in dflt and not _length_ok(m["asts"][dflt["ast"]]["doc"], dflt["length"]):
                     problems.add(path, root, f"[defaults] length {dflt['length']!r} is not an integer parameter of {dflt['ast']}")
-                elif not _gpus_ok(dflt.get("gpus", 1)):
-                    problems.add(path, root, "[defaults] gpus must be a positive integer")
+                elif not _gpus_ok(dflt.get("replicas", 1)):
+                    problems.add(path, root, "[defaults] replicas must be a positive integer")
                 else:
-                    m["defaults"] = {"ast": dflt["ast"], "gpus": dflt.get("gpus", 1), "length": dflt.get("length")}
+                    m["defaults"] = {"ast": dflt["ast"], "replicas": dflt.get("replicas", 1), "length": dflt.get("length")}
         elif not m["cases"]:
-            problems.add(path, root, "a mechanism with no case needs a [defaults] table (ast, gpus, length), its catalog row")
+            problems.add(path, root, "a mechanism with no case needs a [defaults] table (ast, replicas, length), its catalog row")
         mechanisms.append(m)
     names = {}
     for m in mechanisms:
@@ -383,11 +383,11 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
         return None
     case = {"dir": c, "rel": _rel(c, root), "name": c.name, "mechanism": m,
             "attributes": _attributes(rec, "case", CASE_KEYS, attrs, path, root, problems),
-            "gpus": rec.get("gpus"), "length": rec.get("length"),
+            "replicas": rec.get("replicas"), "length": rec.get("length"),
             "runs": [], "captures": []}
-    if not isinstance(case["gpus"], list) or not case["gpus"] or not all(_gpus_ok(g) for g in case["gpus"]):
-        problems.add(path, root, "gpus must be a non-empty list of positive integers: the GPU counts its parameters hold at")
-        case["gpus"] = [1]
+    if not isinstance(case["replicas"], list) or not case["replicas"] or not all(_gpus_ok(g) for g in case["replicas"]):
+        problems.add(path, root, "replicas must be a non-empty list of positive integers: the replica counts its parameters hold at")
+        case["replicas"] = [1]
     runs = rec.get("run") or []
     if not runs:
         problems.add(path, root, "a case runs at least one AST: a [[run]] with ast and params")
@@ -490,7 +490,7 @@ def capture_pairs(root: pathlib.Path) -> list[tuple]:
     mechanisms, problems = load(root, attrs)
     if problems:
         raise BuildError("\n".join(problems))
-    return [(cap["dir"], p["trace"], p["ast"], p["params"], case["gpus"][0], p["verdict"].replace("-", " "))
+    return [(cap["dir"], p["trace"], p["ast"], p["params"], case["replicas"][0], p["verdict"].replace("-", " "))
             for m in mechanisms for case in m["cases"] for cap in case["captures"] for p in cap["pairs"]]
 
 
@@ -524,7 +524,7 @@ def runner_args(ast: pathlib.Path, name: str, params: pathlib.Path | None) -> li
 
 def _dry_run(runner: str, run: dict, gpus: int, seed: int, length: tuple | None, tmp: pathlib.Path) -> dict:
     out = tmp / f"{run['abstract']['doc']['name']}.{seed}.{length[1] if length else 'case'}.json"
-    cmd = [runner, "dry-run", *runner_args(run["abstract"]["path"], run.get("ast"), run["params"]), "--gpus", str(gpus), "--seed", str(seed),
+    cmd = [runner, "dry-run", *runner_args(run["abstract"]["path"], run.get("ast"), run["params"]), "--replicas", str(gpus), "--seed", str(seed),
            "--metrics-json", str(out)]
     if length:
         cmd += ["--param", f"{length[0]}={length[1]}"]
@@ -654,7 +654,7 @@ def begin_shape(runner: str, run: dict, gpus: int, length_param: str | None, poo
     full = pset.get(length_param, _params_of(run["abstract"]["doc"])[length_param].get("default")) if length_param else None
     levels = _levels(full)
     tmp = tempfile.TemporaryDirectory(prefix="aeiou-catalog.")
-    state = {"run": run, "runner": runner, "gpus": gpus, "param": length_param, "full": full, "levels": levels,
+    state = {"run": run, "runner": runner, "replicas": gpus, "param": length_param, "full": full, "levels": levels,
              "pool": pool, "tmp": tmp, "cost": _cost(previous), "first": _first_level(levels, previous) if levels else 0}
     state["own"] = _start(runner, run, gpus, (length_param, full) if full else None, pool, pathlib.Path(tmp.name), state["cost"])
     state["started"] = {}
@@ -682,7 +682,7 @@ def finish_shape(state: dict, attrs: dict) -> dict:
             if i == 0:
                 return True
             if i not in started:
-                started[i] = _start(state["runner"], run, state["gpus"], (state["param"], levels[i]), state["pool"], tmp, state["cost"])
+                started[i] = _start(state["runner"], run, state["replicas"], (state["param"], levels[i]), state["pool"], tmp, state["cost"])
             return not _agrees(attrs, _gathered(started[i])[0], med)
         i = state["first"]
         if holds(i):
@@ -706,7 +706,7 @@ def finish_shape(state: dict, attrs: dict) -> dict:
     spread = {n: None if med[n] is None else max(v[n] for v in seeds) - min(v[n] for v in seeds) for n in MEASURES}
     out = {"ast": run["abstract"]["doc"]["name"], "ast_sha256": run["abstract"]["sha256"],
            "params": run["params"].name if run["params"] else None, "params_sha256": _sha256(run["params"]) if run["params"] else None,
-           "gpus": state["gpus"], "seeds": list(SEEDS),
+           "replicas": state["replicas"], "seeds": list(SEEDS),
            "length": None if full is None else {"param": length_param, "case": full, "check": check},
            "stable": not moving, "moving": moving, "ops": first["total"]["ops"],
            "counts": dict(sorted(first["total"]["counts"].items())), "bytes_read": first["total"]["bytes_read"],
@@ -794,10 +794,10 @@ def _targets(mechanisms: list[dict]):
     """(mechanism, case or None, [(run, gpus, length)]) for every shape file."""
     for m in mechanisms:
         for case in m["cases"]:
-            yield m, case, [(r, case["gpus"][0], case["length"]) for r in case["runs"]]
+            yield m, case, [(r, case["replicas"][0], case["length"]) for r in case["runs"]]
         if m["defaults"]:
             d = m["defaults"]
-            yield m, None, [({"ast": d["ast"], "params": None, "abstract": m["asts"][d["ast"]]}, d["gpus"], d["length"])]
+            yield m, None, [({"ast": d["ast"], "params": None, "abstract": m["asts"][d["ast"]]}, d["replicas"], d["length"])]
 
 
 def jobs_default() -> int:
@@ -823,7 +823,7 @@ def _recorded(m: dict, case: dict | None, runs: list) -> tuple[list[str], list[t
     for run, gpus, length in runs:
         s = have[run["ast"]]
         if (s["ast_sha256"] != run["abstract"]["sha256"] or (run["params"] and s["params_sha256"] != _sha256(run["params"]))
-                or s["gpus"] != gpus or (s["length"] or {}).get("param") != length):
+                or s["replicas"] != gpus or (s["length"] or {}).get("param") != length):
             stale.append(f"measured on another {run['ast']}, parameter file, or case.toml than the one committed")
         else:
             current.append((run, gpus, s))
@@ -923,15 +923,15 @@ def context(m: dict, case: dict | None, run: dict, gpus: int, attrs: dict) -> li
     out = [f"In the catalog it is `{m['rel']}`: application `{a.get('application', '—')}`, format `{a.get('format', '—')}`, "
            f"phase {joined(a.get('phase', '—'))}, domain {joined(a.get('domain', '—'))}"]
     if case is None:
-        return out + [f"No case yet: the abstract at its defaults, at {gpus} GPU{'' if gpus == 1 else 's'}"]
+        return out + [f"No case yet: the abstract at its defaults, at {gpus} replica{'' if gpus == 1 else 's'}"]
     ca = case["attributes"]
     head = attrs["kind"]["values"][ca["kind"]]["meaning"].split(":")[0].split(".")[0]
     family = ca.get("model-family")
     about = ([f"{ca['modality']} data"] if "modality" in ca else []) + (
         [f"{'an' if family[0] in 'aeiou' else 'a'} {family} model"] if family else [])
-    gp = " or ".join(map(str, case["gpus"]))
+    gp = " or ".join(map(str, case["replicas"]))
     out.append(f"{head} (`{case['name']}`{': ' + ', '.join(about) if about else ''}), its parameters holding at {gp} "
-               f"GPU{'' if case['gpus'] == [1] else 's'}")
+               f"replica{'' if case['replicas'] == [1] else 's'}")
     verdicts = [p["verdict"] for cap in case["captures"] for p in cap["pairs"] if p["ast"] == run["ast"]]
     status = derived(run["abstract"], verdicts)["status"]
     meaning = attrs["status"]["values"][status]["meaning"]
@@ -1020,7 +1020,7 @@ def render_catalog(mechanisms: list[dict], attrs: dict, shapes: dict[pathlib.Pat
             verdicts = [p["verdict"] for cap in (case["captures"] if case else []) for p in cap["pairs"] if p["ast"] == run["ast"]]
             d = derived(run["abstract"], verdicts)
             ca = case["attributes"] if case else {}
-            gp = ", ".join(map(str, case["gpus"])) if case else str(gpus)
+            gp = ", ".join(map(str, case["replicas"])) if case else str(gpus)
             rows.append(f"| {where} | {name} | {ca.get('kind', '—')} | {ca.get('modality', '—')} | {ca.get('model-family', '—')} | "
                         f"`{run['ast']}` | {d['api']} | {d['writes']} | {d['inputs']} | {d['status']} | {gp} |")
             s = by_ast.get(run["ast"])
@@ -1058,13 +1058,13 @@ def render_catalog(mechanisms: list[dict], attrs: dict, shapes: dict[pathlib.Pat
            "| Mechanism | Application | Format | Phase | Domain | Cases |",
            "|---|---|---|---|---|---|", *mech_rows, "",
            "## Cases", "",
-           "| Mechanism | Case | Kind | Modality | Model family | AST | API | Writes | Inputs | Status | GPUs |",
+           "| Mechanism | Case | Kind | Modality | Model family | AST | API | Writes | Inputs | Status | Replicas |",
            "|---|---|---|---|---|---|---|---|---|---|---|", *rows, "",
            "## In brief", "",
            "Each case in a paragraph, generated from its AST, parameters, records, and measured shape; its",
            "`DESCRIPTION.md` has the account in full (`DESIGN_REVIEW.md` §3.76).", "", *briefs,
            "## Shape", "",
-           "Measured by `aeiou dry-run --metrics-json` of the case at its own parameters and first GPU count,",
+           "Measured by `aeiou dry-run --metrics-json` of the case at its own parameters and first replica count,",
            "the median of seeds 1, 2, and 3. Each cell is the class and its number; sizes are byte-weighted",
            "medians. The length column is the case's length parameter and, in parentheses, the smallest length",
            "that still gives these numbers within their tolerances, where `aeiou-catalog check` re-measures",
@@ -1133,7 +1133,7 @@ def render_index(mechanisms: list[dict], attrs: dict, shapes: dict[pathlib.Path,
                          "attributes": got})
         rel = lambda p: str(pathlib.Path(case["rel"]) / p)
         cases.append({"name": f"{m['dir'].name}/{case['name']}", "dir": case["rel"], "lock": rel(lock.LOCK_FILE),
-                      "description": rel("DESCRIPTION.md"), "gpus": case["gpus"],
+                      "description": rel("DESCRIPTION.md"), "replicas": case["replicas"],
                       "attributes": {**m["attributes"], **case["attributes"]}, "runs": rows})
     return json.dumps({"catalog_version": INDEX_VERSION, "tool": "aeiou-catalog",
                        "doc": "Generated by aeiou-catalog write from the records under workloads/; read by aeiou cases. Never edited by hand.",
@@ -1208,7 +1208,7 @@ def parser() -> tuple[usage.Parser, dict[str, usage.Parser]]:
                        usage="aeiou-catalog describe [OPTIONS] <AST>")
     p.add_argument("ast", nargs="?", metavar="AST", help="The abstract (*.ast.json)")
     p.add_argument("--params-file", type=pathlib.Path, metavar="FILE", help="A parameter file for it (aeiou-params); its defaults when absent")
-    p.add_argument("--gpus", type=int, default=1, metavar="N", help="The GPU count [default: 1]")
+    p.add_argument("--replicas", type=int, default=1, metavar="N", help="The replicas [default: 1]")
     p.add_argument("--workloads", type=pathlib.Path, default=pathlib.Path("workloads"), metavar="DIR", help="The workload tree whose dictionary classes the shape [default: workloads]")
     p.add_argument("--runner", metavar="PATH", default="aeiou", help="The runner binary the shape is measured with [default: aeiou, on the PATH]")
     p.add_argument("--no-shapes", action="store_true", help="No dry run: the description without its measured shape, op counts, or dataset projections")
@@ -1233,8 +1233,8 @@ def main(argv=None) -> int:
             missing = usage.Missing(sp)
             missing.want(a.ast, "<AST>", "the abstract to describe")
             missing.check()
-            if a.gpus < 1:
-                raise usage.UsageError(f"--gpus {a.gpus}: must be at least 1", sp)
+            if a.replicas < 1:
+                raise usage.UsageError(f"--replicas {a.replicas}: must be at least 1", sp)
             return _describe(a)
         return _main(a)
     except usage.UsageError as e:
@@ -1262,8 +1262,8 @@ def _describe(a) -> int:
         if not (a.workloads / "attributes.toml").is_file():
             raise BuildError(f"{a.workloads}: not a workload tree (no attributes.toml), whose dictionary classes the shape (--workloads DIR; --no-shapes)")
         with Scheduler(len(SEEDS)) as pool:
-            measured = shape(a.runner, run, a.gpus, None, load_dictionary(a.workloads), pool)
-    para, account = describe_run(None, None, run, a.gpus, None, measured)
+            measured = shape(a.runner, run, a.replicas, None, load_dictionary(a.workloads), pool)
+    para, account = describe_run(None, None, run, a.replicas, None, measured)
     sources = "the AST" + (f", `{a.params_file.name}`" if a.params_file else " at its defaults") + (", and its shape by dry run" if measured else "")
     text = render_description(f"`{doc.get('name')}`", sources, [(doc.get("name"), para, account)])
     # a document, the bytes `write` puts in DESCRIPTION.md whatever the locale (`usage.console`

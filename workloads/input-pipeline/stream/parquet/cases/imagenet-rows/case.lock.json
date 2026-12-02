@@ -5,11 +5,12 @@
     {
       "name": "parquet_stream",
       "abstract": "input-pipeline/stream/parquet/parquet_stream.ast.json",
-      "ast_sha256": "18f8ae8db33ce868fd55da296a587d1f0879262d0b4b9986ba687326a2cfeb82",
+      "ast_sha256": "fde6854716b2a78cc2460cf27a5d3fcad3027fab3d1f34a34ec9b3ae4ace71ad",
       "params": {
         "batch": {"default": 256},
         "cycle": {"default": 4},
         "decode": {"default": 0},
+        "pp": {"default": 1},
         "prefetch": {"default": 1},
         "sample_median": {"default": 112640},
         "samples": {"default": 1281167},
@@ -17,12 +18,14 @@
         "step_time": {"default": 105000000},
         "steps": {"default": 500},
         "sync_every": {"default": 1},
+        "tp": {"default": 1},
         "xfer": {"default": 262144}
       },
       "sources": {
         "batch": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "cycle": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "decode": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
+        "pp": "abstract",
         "prefetch": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "sample_median": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "samples": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
@@ -30,6 +33,7 @@
         "step_time": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "steps": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json",
         "sync_every": "abstract",
+        "tp": "abstract",
         "xfer": "abstract"
       }
     }

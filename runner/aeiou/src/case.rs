@@ -255,7 +255,7 @@ pub fn workload_id(lock: &Lock, run: &LockRun, ast: &Ast, values: &BTreeMap<Stri
 
 // ---------------------------------------------------------------- facts, results, constraints
 
-/// When a name is known (§3.78 point 8): at resolve (from the parameters and `--gpus`), at the
+/// When a name is known (§3.78 point 8): at resolve (from the parameters and `--replicas`), at the
 /// gate (on the hosts, before any I/O), or after the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum When {
@@ -277,13 +277,14 @@ impl When {
 /// The runner's facts and results, each defined once here and in `runner/REFERENCE.md`;
 /// changing a definition is a recorded decision.
 pub const NAMES: &[(&str, When, &str)] = &[
-    ("fact.gpus", When::Resolve, "G, the GPU instances of the run (--gpus)"),
+    ("fact.replicas", When::Resolve, "R, the replicas of the run (--replicas): data-parallel replicas or engines"),
+    ("fact.gpus", When::Resolve, "the GPUs of the run: R × tp × pp"),
     ("fact.dataset_bytes", When::Resolve, "the bytes of every dataset, as datagen writes them (dry-run's projection)"),
-    ("fact.min_samples_per_gpu", When::Resolve, "the least, over the consumed datasets, of floor(count / G): the distinct samples (or shards) one GPU reads in an epoch"),
+    ("fact.min_samples_per_replica", When::Resolve, "the least, over the consumed datasets, of floor(count / R): the distinct samples (or shards) one replica reads in an epoch"),
     ("fact.hosts", When::Gate, "the hosts of the run (--ranks)"),
     ("fact.sum_host_mem", When::Gate, "the hosts' memory summed, each host's MemTotal or its cgroup memory.max, whichever is less"),
     ("fact.min_host_mem", When::Gate, "the least of the hosts' memory, as fact.sum_host_mem counts it"),
-    ("fact.max_gpus_per_host", When::Gate, "the most GPU instances one host runs: ceil(G / hosts)"),
+    ("fact.max_replicas_per_host", When::Gate, "the most replicas one host runs: ceil(R / hosts)"),
     ("result.elapsed_s", When::After, "the run's elapsed seconds, from the start gate to the end"),
     ("result.busy_fraction", When::After, "compute x time-scale / (compute x time-scale + stall) over every take of every instance but each instance's first"),
     ("result.min_gpu_busy_fraction", When::After, "the least, over the instances that take, of the busy fraction of that instance's takes but its first"),
@@ -553,28 +554,31 @@ pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>) -> Resu
     Ok(out)
 }
 
-/// The facts known at resolve (`fact.gpus`, `fact.dataset_bytes`, `fact.min_samples_per_gpu`):
-/// from `--gpus` and each dataset's projection, what `aeiou datagen` writes.
-pub fn resolve_facts(ast: &Ast, projections: &[crate::project::Projection], gpus: i64) -> BTreeMap<String, Num> {
+/// The facts known at resolve (`fact.replicas`, `fact.gpus`, `fact.dataset_bytes`,
+/// `fact.min_samples_per_replica`): from the run's scale and each dataset's projection, what
+/// `aeiou datagen` writes.
+pub fn resolve_facts(ast: &Ast, projections: &[crate::project::Projection], scale: crate::eval::Scale) -> BTreeMap<String, Num> {
     let mut out = BTreeMap::new();
-    out.insert("fact.gpus".into(), Num::I(gpus));
+    let replicas = scale.replicas;
+    out.insert("fact.replicas".into(), Num::I(replicas));
+    out.insert("fact.gpus".into(), Num::I(scale.gpus()));
     out.insert("fact.dataset_bytes".into(), Num::I(projections.iter().map(|p| p.bytes as i64).sum()));
     let consumed = projections.iter().filter(|p| ast.datasets.get(&p.name).is_some_and(|d| !matches!(d.access, crate::ast::Access::Indexed)));
-    if let Some(m) = consumed.map(|p| p.samples.div_euclid(gpus.max(1))).min() {
-        out.insert("fact.min_samples_per_gpu".into(), Num::I(m));
+    if let Some(m) = consumed.map(|p| p.samples.div_euclid(replicas.max(1))).min() {
+        out.insert("fact.min_samples_per_replica".into(), Num::I(m));
     }
     out
 }
 
 /// The facts known at the gate, from every host's facts (`run::host_facts`, in its Hello):
-/// `fact.hosts`, `fact.max_gpus_per_host`, and, when every host knows its memory,
+/// `fact.hosts`, `fact.max_replicas_per_host`, and, when every host knows its memory,
 /// `fact.sum_host_mem` and `fact.min_host_mem` (each host's `MemTotal` or cgroup `memory.max`,
 /// whichever is less).
-pub fn gate_facts(hosts: &[Value], gpus: i64) -> BTreeMap<String, Num> {
+pub fn gate_facts(hosts: &[Value], replicas: i64) -> BTreeMap<String, Num> {
     let mut out = BTreeMap::new();
     let n = hosts.len().max(1) as i64;
     out.insert("fact.hosts".into(), Num::I(n));
-    out.insert("fact.max_gpus_per_host".into(), Num::I((gpus + n - 1) / n));
+    out.insert("fact.max_replicas_per_host".into(), Num::I((replicas + n - 1) / n));
     let mem: Option<Vec<i64>> = hosts
         .iter()
         .map(|f| {

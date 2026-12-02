@@ -149,7 +149,7 @@ jobs:
           env -i PATH=/usr/bin:/bin bin/aeiou datagen --case-file workloads/input-pipeline/map/hdf5/cases/rgb256-rows/case.lock.json \
             --root /tmp/smoke-h5 --param samples=20 --param samples_per_file=8 | grep "header(s) from"
           bin/aeiou check $(find workloads -name '*.ast.json')
-          bin/aeiou dry-run workloads/input-pipeline/map/file-per-sample/file_per_sample.ast.json --gpus 2 --seed 1 \
+          bin/aeiou dry-run workloads/input-pipeline/map/file-per-sample/file_per_sample.ast.json --replicas 2 --seed 1 \
             --params-file workloads/input-pipeline/map/file-per-sample/params/smoke.params.json | tail -3
           man -l share/man/man1/aeiou.1 | head -5
           # as QUICKSTART.md installs it

@@ -79,7 +79,7 @@ def test_value_rules():
     assert params.check(ast, {**base, "abstract": "other"}) == ["params: for abstract `other`, not `file_per_sample`"]
     assert params.check(ast, {**base, "ast_sha256": "0" * 64}, ast_sha256=sha)[0].startswith("params: for AST 0000")
     assert params.check(ast, {**base, "params": v2({"nope": 1})}) == ["params: no parameter `nope` in `file_per_sample`"]
-    assert params.check(ast, {**base, "params": v2({"gpus": 4})})[0].endswith("--gpus, not by a parameter file")
+    assert params.check(ast, {**base, "params": v2({"gpus": 4})})[0].endswith("`gpus` is set by the runner (--replicas), not by a parameter file")
     assert "the default is a scalar, the value is an array" in params.check(ast, {**base, "params": v2({"inv_entry": [1]})})[0]
     assert "the default is a scalar, the value is a distribution" in params.check(ast, {**base, "params": v2({"inv_entry": {"const": 1}})})[0]
     assert "the kind is a scalar, the value is an array" in params.check(ast, {**base, "params": v2({"steps": [1]})})[0]     # required since 2026-10-22
@@ -114,7 +114,7 @@ def test_an_integral_float_is_the_integer_its_default_is(tmp_path):
         f = tmp_path / "f.params.json"
         job = {"batch": 32, "workers": 8, "prefetch": 2, "step_time": 105_000_000, "sample_median": 112_640}   # required since 2026-10-22
         f.write_text(json.dumps({**base, "params": v2({**job, "samples": value, "files_per_directory": 1300.0})}))
-        r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(ast_path("file_per_sample")), "--params-file", str(f), "--param", "steps=1"],
+        r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(ast_path("file_per_sample")), "--params-file", str(f), "--param", "steps=1"],
                            capture_output=True, text=True, cwd=str(tmp_path))
         assert (r.returncode == 0) == ok, r.stderr
         assert ok or "samples: the kind is an integer, the value 20.7 is not" in r.stderr, r.stderr
@@ -374,7 +374,7 @@ def test_given_scalars_are_judged_by_every_rule_that_reads_them(tmp_path, which,
     assert r.returncode == (1 if want else 0), r.stdout + r.stderr
     # resolved here: CI gives a path relative to builder/, and the run below is in tmp_path
     runner = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
-    r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(a), "--params-file", str(f)],
+    r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(a), "--params-file", str(f)],
                        capture_output=True, text=True, cwd=str(tmp_path))
     if want:
         assert r.returncode == 1 and "invalid with the parameters given:" in r.stderr, r.stderr
@@ -400,7 +400,7 @@ def test_non_json_numbers_in_a_parameter_file_are_refused(tmp_path, lit):
         assert "is not JSON" in r.stdout or "is out of range" in r.stdout, r.stdout + r.stderr
         runner = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
         if runner.exists():
-            r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(ast), "--params-file", str(f)],
+            r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(ast), "--params-file", str(f)],
                                capture_output=True, text=True, cwd=str(tmp_path))
             assert r.returncode == 1 and "not JSON" in r.stderr, r.stderr
 
@@ -411,14 +411,14 @@ def test_a_file_pinned_to_the_builders_hash_is_taken_by_the_runner(tmp_path):
     123456789.12345679 one ULP off, so a parameter file pinned to the hash `aeiou-params` computes
     passed `check` and was refused by `dry-run --params-file` as a file for another AST (RC1 review)."""
     a, f = tmp_path / "h.ast.json", tmp_path / "h.params.json"
-    a.write_text('{"ast": "0.29", "name": "h", "params": {"sz": {"default": 123456789.12345679}}, '
+    a.write_text('{"ast": "0.32", "name": "h", "params": {"sz": {"default": 123456789.12345679}}, '
                  '"datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": 4096, "seed": 1}}, '
                  '"actors": {"gpu": {"body": [{"compute": {"ns": {"param": "sz"}}}]}}}')
     f.write_text(json.dumps({"params_version": 2, "abstract": "h", "ast_sha256": emit.sha256(emit.load(a)), "params": v2({})}))
     r = _run(["check", a, f])
     assert r.returncode == 0, r.stdout + r.stderr
     runner = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
-    r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(a), "--params-file", str(f)],
+    r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(a), "--params-file", str(f)],
                        capture_output=True, text=True, cwd=str(tmp_path))
     assert r.returncode == 0, r.stderr
 
@@ -445,7 +445,7 @@ def test_duplicate_keys_and_lone_surrogates_in_a_parameter_file_are_refused(tmp_
         r = _run(["check", ast, f])
         assert r.returncode == 1 and f"FAIL {f.name}" in r.stdout and said in r.stdout, r.stdout + r.stderr
         if runner.exists() and "surrogate" in said:
-            r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(ast), "--params-file", str(f)],
+            r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(ast), "--params-file", str(f)],
                                capture_output=True, text=True, cwd=str(tmp_path))
             assert r.returncode == 1 and "not JSON" in r.stderr, r.stderr
 
@@ -455,7 +455,7 @@ def test_a_parameter_file_closing_a_cycle_is_refused_as_the_runner_refuses_it(tm
     review, R22): the runner's `check_given` and `aeiou-params check` refuse it with the cycle,
     rather than recursing without end in the rules that follow a `param` to its value."""
     a, f = tmp_path / "g.ast.json", tmp_path / "g.params.json"
-    a.write_text(json.dumps({"ast": "0.29", "name": "g", "params": {"pa": {"default": {"mixture": [{"weight": 1, "dist": {"param": "pb"}}]}}, "pb": {"default": {"const": 3}}},
+    a.write_text(json.dumps({"ast": "0.32", "name": "g", "params": {"pa": {"default": {"mixture": [{"weight": 1, "dist": {"param": "pb"}}]}}, "pb": {"default": {"const": 3}}},
                              "actors": {"gpu": {"body": [{"compute": {"ns": {"draw": {"param": "pa"}}}}]}}}))
     f.write_text(json.dumps({"params_version": 2, "abstract": "g", "params": v2({"pb": {"const": {"param": "pa"}}})}))
     want = ["g: params/pa: parameter `pa` is defined through itself (pa -> pb -> pa) (V1)",
@@ -465,5 +465,5 @@ def test_a_parameter_file_closing_a_cycle_is_refused_as_the_runner_refuses_it(tm
     assert [ln.split("invalid with the parameters given: ", 1)[1] for ln in r.stdout.splitlines() if "(V1)" in ln] == want, r.stdout
     runner = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
     if runner.exists():
-        r = subprocess.run([str(runner), "dry-run", "--gpus", "1", str(a), "--params-file", str(f)], capture_output=True, text=True, cwd=str(tmp_path))
+        r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(a), "--params-file", str(f)], capture_output=True, text=True, cwd=str(tmp_path))
         assert r.returncode == 1 and [ln.strip() for ln in r.stderr.splitlines() if "(V1)" in ln] == want, r.stderr

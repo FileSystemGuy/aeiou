@@ -306,12 +306,12 @@ def test_runner_executes_the_generated_corpus(name, tmp_path):
     root, _ = _datagen(name, tmp_path, params)
     ast_file = ast_path(name)
     flags = sum([["--param", p] for p in params], [])
-    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--gpus", "2", "--seed", "3", *flags], capture_output=True, text=True)
+    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--replicas", "2", "--seed", "3", *flags], capture_output=True, text=True)
     assert dry.returncode == 0, dry.stderr
     fp = [l.split()[1] for l in dry.stdout.splitlines() if l.startswith("fingerprint ")][0]
     # the thread-per-actor backends and both event-loop engines issue the same ops over the same corpus
     for backend in ("sync", "io_uring", "posix-aio", "libaio", "mmap"):
-        run = subprocess.run([RUNNER, "run", ast_file, "--root", root, "--gpus", "2", "--seed", "3", "--time-scale", "0",
+        run = subprocess.run([RUNNER, "run", ast_file, "--root", root, "--replicas", "2", "--seed", "3", "--time-scale", "0",
                               "--posix", backend, "--expect-fingerprint", fp, *flags], capture_output=True, text=True)
         assert run.returncode == 0, backend + ": " + run.stdout + run.stderr
         assert "fingerprint matches" in run.stdout
@@ -391,10 +391,10 @@ def test_aeiou_datagen_writes_the_python_writers_bytes(name, tmp_path):
         assert set(m_rs["provenance"]["headers"]["sha256"]) == {"16", "6"}
     # the runner reads what it wrote to the dry run's fingerprint
     run_flags = [*params, *_params(run_params)]
-    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--gpus", "2", "--seed", "3", *run_flags], capture_output=True, text=True)
+    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--replicas", "2", "--seed", "3", *run_flags], capture_output=True, text=True)
     assert dry.returncode == 0, dry.stderr
     fp = [l.split()[1] for l in dry.stdout.splitlines() if l.startswith("fingerprint ")][0]
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "rs", "--gpus", "2", "--seed", "3", "--time-scale", "0",
+    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "rs", "--replicas", "2", "--seed", "3", "--time-scale", "0",
                           "--expect-fingerprint", fp, *run_flags], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "fingerprint matches" in run.stdout
@@ -453,7 +453,7 @@ def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_p
     if "no container writers" in dg.stderr:
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--gpus", "1", "--time-scale", "0",
+    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
                           "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     res = json.loads((tmp_path / "r.json").read_text())["result"]
@@ -498,7 +498,7 @@ def test_an_hdf5_row_smaller_than_the_sieve_reads_the_sieve_up_to_eof(tmp_path):
     if "no container writers" in dg.stderr:
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--gpus", "1", "--time-scale", "0",
+    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
                           "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     head = fmt.data_offset()
@@ -527,7 +527,7 @@ def test_the_webdataset_reader_protocol_runs_over_the_tars_aeiou_datagen_writes(
     if "no container writers" in dg.stderr:
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--gpus", "1", "--time-scale", "0",
+    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
                           "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     res = json.loads((tmp_path / "r.json").read_text())["result"]
@@ -871,9 +871,9 @@ def test_an_endpoint_places_a_container_dataset_for_both_writers_and_the_runner(
     assert r.returncode == 0, r.stdout + r.stderr
     assert (elsewhere / ".aeiou-dataset.json").exists() and not any(root.iterdir())
     ast_file = ast_path(name)
-    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--gpus", "2", "--seed", "3", *flags], capture_output=True, text=True)
+    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--replicas", "2", "--seed", "3", *flags], capture_output=True, text=True)
     fp = [l.split()[1] for l in dry.stdout.splitlines() if l.startswith("fingerprint ")][0]
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", root, "--endpoint", f"shards={elsewhere}", "--gpus", "2", "--seed", "3",
+    run = subprocess.run([RUNNER, "run", ast_file, "--root", root, "--endpoint", f"shards={elsewhere}", "--replicas", "2", "--seed", "3",
                           "--time-scale", "0", "--expect-fingerprint", fp, *flags], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "fingerprint matches" in run.stdout and f"endpoint shards  root train/  at {elsewhere}" in run.stdout
@@ -884,7 +884,7 @@ def test_an_endpoint_places_a_container_dataset_for_both_writers_and_the_runner(
 @needs_runner
 def test_size_draws_match_the_runner(tmp_path):
     """The Python `sample_size` port against sizes the Rust datagen wrote."""
-    ast = {"ast": "0.29", "name": "sizes", "datasets": {"d": {"pattern": "d/{id:04}", "layout": "whole", "access": "indexed", "count": 40, "seed": 99,
+    ast = {"ast": "0.32", "name": "sizes", "datasets": {"d": {"pattern": "d/{id:04}", "layout": "whole", "access": "indexed", "count": 40, "seed": 99,
            "size": {"mixture": [{"weight": 1, "dist": {"normal": {"mean": 50000, "sd": 20000, "min": 100}}},
                                 {"weight": 1, "dist": {"lognormal": {"median": 30000, "sigma": 0.7, "min": 1, "max": 90000}}},
                                 {"weight": 1, "dist": {"uniform": {"lo": 10, "hi": 5000}}},

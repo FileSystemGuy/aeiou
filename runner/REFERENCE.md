@@ -10,13 +10,13 @@ cd runner
 cargo build --release
 cargo test --release
 ./target/release/aeiou check $(find ../workloads -name '*.ast.json')
-./target/release/aeiou dry-run --case jpeg-50m --workloads ../workloads --gpus 8 --seed 1
-./target/release/aeiou dry-run --case chat-64-slots --workloads ../workloads --case-run lmcache_shared_fs --gpus 1 \
+./target/release/aeiou dry-run --case jpeg-50m --workloads ../workloads --replicas 8 --seed 1
+./target/release/aeiou dry-run --case chat-64-slots --workloads ../workloads --case-run lmcache_shared_fs --replicas 1 \
     --param concurrency=2 --param requests=20 --gpu 0 --steps 1..2 --limit 50
 ./target/release/aeiou datagen --case jpeg-50m --workloads ../workloads --root /mnt/sut --param samples=4000
-./target/release/aeiou run --case jpeg-50m --workloads ../workloads --root /mnt/sut --gpus 8 --seed 1 \
+./target/release/aeiou run --case jpeg-50m --workloads ../workloads --root /mnt/sut --replicas 8 --seed 1 \
     --param samples=4000 --param steps=50 --posix sync
-./target/release/aeiou dry-run ../workloads/model-loading/safetensors-load/safetensors_load.ast.json --gpus 8 \
+./target/release/aeiou dry-run ../workloads/model-loading/safetensors-load/safetensors_load.ast.json --replicas 8 \
     --params-file ../workloads/model-loading/safetensors-load/params/synthetic.params.json      # a parameter file (§4)
 ```
 
@@ -25,9 +25,9 @@ cargo test --release
 | Command | What it does |
 |---|---|
 | `aeiou check FILES…` | Loads each AST, validates it (structure plus rules ~~V1–V27~~ V1–V29, V28 2026-10-22, V29 2026-11-02), prints its canonical SHA-256 and op-kind counts in the same format as `schema/check.py`. CI diffs the two outputs. |
-| `aeiou dry-run AST --gpus G [--seed S] [--params-file FILE]… [--param k=v]…` | Walks every actor instance without I/O: op counts by kind and phase, bytes read and written, emulated compute, barriers, and the **workload fingerprint**. `--ranks R` adds bytes per host against this host's DRAM. Then each dataset's projection: samples, files, directories, mean file, and total bytes, what `datagen` writes (`project.rs`, 2026-10-13). `--gpu g [--steps a..b] [--limit n]` prints one instance's op stream. `--[no-]metrics [--metrics-block BYTES] [--metrics-sample N] [--metrics-json FILE]` adds the locality metrics of the stream (§10). An option given without the one it narrows (`--steps`, `--limit` without `--gpu`; `--metrics-block`, `--metrics-sample` without `--metrics` or `--metrics-json`) is a usage error that lists what it needs (§15), never ignored. |
+| `aeiou dry-run AST --replicas R [--seed S] [--params-file FILE]… [--param k=v]…` | Walks every actor instance without I/O: op counts by kind and phase, bytes read and written, emulated compute, barriers, and the **workload fingerprint**. `--ranks R` adds bytes per host against this host's DRAM. Then each dataset's projection: samples, files, directories, mean file, and total bytes, what `datagen` writes (`project.rs`, 2026-10-13). `--gpu g [--steps a..b] [--limit n]` prints one instance's op stream. `--[no-]metrics [--metrics-block BYTES] [--metrics-sample N] [--metrics-json FILE]` adds the locality metrics of the stream (§10). An option given without the one it narrows (`--steps`, `--limit` without `--gpu`; `--metrics-block`, `--metrics-sample` without `--metrics` or `--metrics-json`) is a usage error that lists what it needs (§15), never ignored. |
 | `aeiou datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--dedupe D] [--compress C] [--writers N] [--dataset NAME]… [--progress-secs S] [--[no-]ignore-space] [--ranks R --rank r --coordinator HOST:PORT]` | Writes every dataset the abstract declares under `DIR`, names, sizes, and chunks from the definition and the dataset seed, content per §5, in parallel by id with `O_DIRECT`, the manifest `.aeiou-dataset.json` at each dataset root first `writing`, rewritten every `--progress-secs` with what is not yet written, and `complete` at the end. On several hosts each rank claims runs of the ids from rank 0's queue and reports its progress, and rank 0 writes the manifests, `complete` once every rank has reported (§5). `--resume ROOT`, `--grow N ROOT`, `--shrink N ROOT`, `--settle ROOT` in place of the abstract finish, change, or settle the dataset at ROOT from its manifest (§5); Ctrl-C or `SIGTERM` stops every host, exit 130 (143). Refuses a non-empty root (datasets are read-only, V12), and, on rank 0 before anything is written, bytes to write beyond the free space `statvfs` reports at a directory root (`--ignore-space` writes anyway; §5, *Space*). Prints each dataset's id. |
-| `aeiou run AST --gpus G --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--series FILE] [--order-log DIR] [--expect-demand HEX] [--report-json FILE [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--report-json FILE` writes the same as JSON (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
+| `aeiou run AST --replicas R --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--series FILE] [--order-log DIR] [--expect-demand HEX] [--report-json FILE [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--report-json FILE` writes the same as JSON (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
 | `aeiou-launch [-p PORT] HOST… -- aeiou run ARGS…` | Starts rank *i* on the *i*-th host over ssh with `--ranks`, `--rank`, and `--coordinator HOST0:PORT` appended (§6). |
 
 Not yet: the other asynchronous backends (~~`libaio`, `posix-aio`, `mmap`,~~ **built
@@ -152,6 +152,14 @@ each is a recorded decision and the golden tests pin them.
   and approved", D2) `actor` is `LANE_KEYED`, 0, on every instance, and so is the actor a
   `demand`'s hash takes: a session's draws are those of its global id whatever node walks it,
   and a single node's plan and demand are those of instance 0 of an actor-keyed timeline.
+- **The run's scale** (contract 0.32, 2026-12-01, brief item 85, `DESIGN_REVIEW.md` §3.100, the
+  note "Item 85: replicas, designed and approved", E1, E2). `--replicas R` sets the reserved
+  `replicas`; `tp` and `pp` are a case's (declared `cli: false`, default 1; absent, 1); `gpus`
+  is R × `tp` × `pp` (`eval.rs` `Scale`). An actor's default count is R, so `g` and `G` of the
+  position formula below are a replica's id and count; an actor of a rank per GPU declares
+  `count: gpus`. None of them is in the resolved parameters: they key no draw and enter no
+  workload id but through a lock's `tp` and `pp`; every result prints them
+  (`replicas R  tp T  pp P  gpus G`, the JSON report's `replicas`, `tp`, `pp`, `gpus`).
 - **Words of a key.** The SplitMix64 sequence started at the key. A draw takes as many words
   as it needs, in order (a mixture arm then its value; two for Box–Muller).
 - **Distributions.** `uniform`: `lo + word mod (hi − lo)`. `uniform64`: the word. `normal`
@@ -612,7 +620,7 @@ each is a recorded decision and the golden tests pin them.
 ## 3. Costs
 
 Dry-run walks an actor instance at 150–350 ns per op on one core (one thread per instance,
-so `--gpus 8` uses eight; re-measured 2026-10-01 after the walk became a resumable state
+so `--replicas 8` uses eight; re-measured 2026-10-01 after the walk became a resumable state
 machine, §8: `diskann_build` 203M ops in 36 s against 32 s before, +12 %, the explicit
 stack and the pending op slot standing in for the recursion's stack frames). The committed abstracts at their defaults: training shapes in
 under a second; `lmcache_local_disk` 72M ops per instance in 24 s; `diskann_search` 68M
@@ -842,7 +850,7 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   above 1 needs `--coordinator` (§6).
 - **Input namespaces** (`input: true`, V14). The run requires `.aeiou-namespace.json` at the
   root (`schema/README.md` §6), refuses a differing definition (for a namespace declared
-  `same_run`, V15, also a `--seed`, a `--gpus`, or a parameter common to both abstracts that
+  `same_run`, V15, also a `--seed`, a `--replicas`, or a parameter common to both abstracts that
   differs from the writer's, each difference named), never empties the root,
   prints who wrote it and how long ago (`--max-gap` makes a longer gap an error), and counts
   the opens of recorded input objects that hit the host that wrote them; one or more is a
@@ -1068,7 +1076,7 @@ as root). The same runs on the loopback NFS mount are §7.
   with one actor that does nothing, places it at ROOT with an endpoint, and loads it like any
   other, so its resolved definition, and the dataset id, are the manifest's. The payload
   (`--dedupe`, `--compress`) is the manifest's; an abstract, `--root`, `--endpoint`, a
-  parameter, `--gpus`, `--dedupe`, `--compress`, or `--dataset` beside it is a usage error. It
+  parameter, `--replicas`, `--dedupe`, `--compress`, or `--dataset` beside it is a usage error. It
   refuses, before the gate, a manifest whose payload or format block differs from what this
   binary writes, and (rank 0) HDF5 headers from `aeiou-header` whose SHA-256s differ from the
   provenance's. The work is `progress.unfinished`, ~~split over this datagen's ranks as the
@@ -1285,7 +1293,7 @@ as root). The same runs on the loopback NFS mount are §7.
   from the start, and `complete` once every rank has reported, above) (`Server::gathered`),
   so a `complete` manifest means the whole corpus is there, and the provenance records `ranks`, every
   rank's host and counts (`hosts`), and the totals. The coordinator's identity check covers
-  the abstract's hash, `--gpus`, the parameters, `--dedupe`, `--compress`, and the
+  the abstract's hash, `--replicas`, the parameters, `--dedupe`, `--compress`, and the
   `--dataset` list, so one host with a different ratio cannot poison the corpus. Within a
   rank, ids go to its writers (`--writers`, a thread each) in runs aligned to the pattern's
   directories (a run is a directory under `{id div N}`, ~~shrunk so every writer has several~~
@@ -1968,7 +1976,7 @@ application yet. The JSON form carries `"source": "dry-run"` here and `"strace"`
 while building and confirmed by the user the same day (decided 2026-10-01).**
 
 ```
-aeiou dry-run AST --gpus G --metrics [--metrics-block BYTES] [--metrics-json FILE]
+aeiou dry-run AST --replicas R --metrics [--metrics-block BYTES] [--metrics-json FILE]
 ```
 
 *Revised 2026-10-22 (`DESIGN_REVIEW.md` §3.79): reuse and popularity are taken over extents,
@@ -2260,7 +2268,7 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   the end of §10). A change that removes or renames a field raises `aeiou_report`.
 
 ```
-aeiou run --case jpeg-50m --gpus 2 --seed 7 --root DIR --param samples=4000 --param steps=50 --report-json r.json
+aeiou run --case jpeg-50m --replicas 2 --seed 7 --root DIR --param samples=4000 --param steps=50 --report-json r.json
 python3 -c 'import json; d = json.load(open("r.json")); print(d["verdict"]["ok"], d["result"]["latency"]["read"]["p99_ns"])'
 ```
 
@@ -2278,8 +2286,8 @@ namespace, and it is one process of the application on one host.
 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>        # the application
 aeiou-trace export trace.txt --root /mnt/data -o app.jsonl                       # prints the sha256
 # in the abstract: w.trace("app.jsonl", "<sha256>") in an actor with count=1
-aeiou dry-run app.ast.json --gpus 1 --metrics-json node.json     # equals `aeiou-trace metrics trace.txt`
-aeiou run app.ast.json --gpus 1 --root /mnt/data --time-scale 0 [--[no-]clean-namespaces]
+aeiou dry-run app.ast.json --replicas 1 --metrics-json node.json     # equals `aeiou-trace metrics trace.txt`
+aeiou run app.ast.json --replicas 1 --root /mnt/data --time-scale 0 [--[no-]clean-namespaces]
 ```
 
 **The file** (`trace.rs`; written by `aeiou-trace export`, `export.rs` since 2026-10-29, `builder/REFERENCE.md` §7). JSON
@@ -2674,9 +2682,9 @@ lower one's value (`options.rs`; the reasoning is `DESIGN_REVIEW.md` §3.60):
 **Two kinds of option.** A *fixed* option is the command line's alone, and the environment
 and the file are refused when they name it: nothing the fingerprint, a dataset id, or a safety
 check depends on may come from a layer the command line does not show. For `run` these are
-the abstract, `--gpus`, `--seed`, `--param`, `--params-file`, `--subset`, `--posix`, `--cache`, `--s3`,
+the abstract, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`, `--posix`, `--cache`, `--s3`,
 `--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`, `--ignore-limits`; for
-`datagen` the abstract, `--gpus`, `--param`, `--params-file`, `--dedupe`, `--compress`,
+`datagen` the abstract, `--replicas`, `--param`, `--params-file`, `--dedupe`, `--compress`,
 `--dataset` (the payload is part of what the run compares), `--ignore-space` (a safety check),
 and `--resume`, `--grow`, `--shrink`, `--settle`; for `dry-run` the identity and
 the output and metrics flags. A *layered* option may come from any layer: for `run` `--root`, `--endpoint`,
@@ -2831,7 +2839,7 @@ condition when it was not the command line: `--coordinator <HOST:PORT>` with `--
 1, `--report-json <FILE>` with `--report-takes`, `--sqpoll <IDLE_MS>` with
 `--sqpoll-shared`; `aeiou-trace metrics` lists `--root <DIR>` once it has read the first
 line and found an strace rather than an exported trace file. At the parsers' level nothing is
-required any more: the positionals and `--gpus` are optional to clap and argparse, and the
+required any more: the positionals and `--replicas` are optional to clap and argparse, and the
 usage lines say what is required (`override_usage`, an explicit `usage=`), so the parsers
 never report one requirement ahead of the others.
 
@@ -3097,7 +3105,7 @@ storage's number is the report's), and the identity options in effect (`null` fo
 the abstract has no names on); for each other run of the lock, its `ast_sha256` and its
 entries' values (`{"required": true}` for a required one), sorted by `ast_sha256`. The lock's
 name, docs, sources, constraints, freeze, and provenance are not in it, so a corrected `doc`
-does not split results. `--gpus` is not in it: the scale is the submission's.
+does not split results. `--replicas` is not in it: the scale is the submission's.
 
 **Facts and results.** A constraint (a rules file's, copied into the lock in the AST's
 expression form with `{"fact": n}` and `{"result": n}` leaves) reads these names, and each is
@@ -3105,13 +3113,14 @@ defined once here; a change of a definition is a recorded decision:
 
 | Name | Known at | Definition |
 |---|---|---|
-| `fact.gpus` | resolve | *G*, the GPU instances (`--gpus`) |
+| `fact.replicas` | resolve | *R*, the replicas (`--replicas`) |
+| `fact.gpus` | resolve | the GPUs, *R* × `tp` × `pp` (contract 0.32) |
 | `fact.dataset_bytes` | resolve | every dataset's bytes as `datagen` writes them (`project.rs`) |
-| `fact.min_samples_per_gpu` | resolve | the least, over the consumed (`map`, `stream`) datasets, of floor(`count` / *G*) |
+| `fact.min_samples_per_replica` | resolve | the least, over the consumed (`map`, `stream`) datasets, of floor(`count` / *R*) |
 | `fact.hosts` | gate | the hosts of the run |
 | `fact.sum_host_mem` | gate | the hosts' memory summed, each host's `MemTotal` or its cgroup `memory.max`, whichever is less |
 | `fact.min_host_mem` | gate | the least of those |
-| `fact.max_gpus_per_host` | gate | ceil(*G* / hosts) |
+| `fact.max_replicas_per_host` | gate | ceil(*R* / hosts) |
 | `result.elapsed_s` | after | seconds from the start gate to the end of the run |
 | `result.busy_fraction` | after | compute × time-scale / (compute × time-scale + stall) over every take of every instance but each instance's first, which waits on the pipeline filling |
 | `result.min_gpu_busy_fraction` | after | the least, over the instances that take, of that busy fraction |

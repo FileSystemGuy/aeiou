@@ -21,13 +21,13 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.29", "name": "t", "params": {"cap": {"default": 10}},
+    json!({"ast": "0.32", "name": "t", "params": {"cap": {"default": 10}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"body": crate::common::flat(body)}}}).to_string()
 }
 
 fn walk_doc(text: &str, check: bool) -> Result<Vec<String>, String> {
-    let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
     let ast = if check {
         aeiou::load_str(text).map_err(|e| format!("{e:#}"))?.ast
     } else {
@@ -495,7 +495,7 @@ fn a_store_binds_the_chunks_it_took_and_a_store_of_chunks_acts_on_those() {
         probe_in("u", r("a"), 0, "h0"), probe_in("u", r("a"), 2, "h2"), stat(r("h0")), stat(r("h2"))]))]);
     assert_eq!(walk(body), ["d/1", "d/1"]);
     // a parameter array names chunks too
-    let doc_ = json!({"ast": "0.29", "name": "t", "params": {"some": {"default": [1, 3]}},
+    let doc_ = json!({"ast": "0.32", "name": "t", "params": {"some": {"default": [1, 3]}},
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000000, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"body": crate::common::flat(json!([tl(tiers_tu(9), json!([
             let_("a", shared(1, 4)), store_in("u", r("a"), json!({"chunks": "some", "taken": "tk"})),

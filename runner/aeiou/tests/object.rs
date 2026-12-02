@@ -190,17 +190,17 @@ fn an_object_dataset_is_written_byte_for_byte_and_read_back_to_the_fingerprint()
     // the manifest is an object at the prefix's root
     assert!(curl(&m, "/bench/large/.aeiou-dataset.json", &[]).status.success());
 
-    let mut a = vec!["dry-run", ast, "--gpus", "1"];
+    let mut a = vec!["dry-run", ast, "--replicas", "1"];
     a.extend(params);
     let want = fingerprint(&ok(&aeiou(None, &a)));
-    let mut a = vec!["run", ast, "--gpus", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/large", "--expect-fingerprint", &want];
+    let mut a = vec!["run", ast, "--replicas", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/large", "--expect-fingerprint", &want];
     a.extend(params);
     let out = ok(&aeiou(Some(&m), &a));
     assert!(out.contains("fingerprint matches"), "{out}");
     assert!(out.contains("s3://bench/large is an object store: the report's mount counters and the residency sample do not cover it"), "{out}");
     assert!(out.contains("s3 blocking  root") && out.contains("s3 engine: object_store") && !out.contains("cache per-open"), "{out}");
     // the async client: event loops waiting on the engine's answers, with no ring
-    let mut a = vec!["run", ast, "--gpus", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/large", "--expect-fingerprint", &want, "--s3", "async"];
+    let mut a = vec!["run", ast, "--replicas", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/large", "--expect-fingerprint", &want, "--s3", "async"];
     a.extend(params);
     let out = ok(&aeiou(Some(&m), &a));
     assert!(out.contains("fingerprint matches") && out.contains("s3 async  root"), "{out}");
@@ -221,21 +221,21 @@ fn listings_and_stats_of_prefixes_read_like_directories() {
     let mut a = vec!["datagen", ast, "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/small/t", "--object-threads", "3"];
     a.extend(params);
     assert!(ok(&aeiou(Some(&m), &a)).contains("runtime threads 3"));
-    let mut a = vec!["dry-run", ast, "--gpus", "2"];
+    let mut a = vec!["dry-run", ast, "--replicas", "2"];
     a.extend(params);
     let want = fingerprint(&ok(&aeiou(None, &a)));
-    let mut a = vec!["run", ast, "--gpus", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/small/t", "--expect-fingerprint", &want];
+    let mut a = vec!["run", ast, "--replicas", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/small/t", "--expect-fingerprint", &want];
     a.extend(params);
     let out = ok(&aeiou(Some(&m), &a));
     assert!(out.contains("fingerprint matches"), "{out}");
     assert!(out.contains("readdir=8"), "{out}");
     // the same under an event loop: stats, listings, and short reads come back to the loop
-    let mut a = vec!["run", ast, "--gpus", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/small/t", "--expect-fingerprint", &want, "--s3", "async", "--threads", "1"];
+    let mut a = vec!["run", ast, "--replicas", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/small/t", "--expect-fingerprint", &want, "--s3", "async", "--threads", "1"];
     a.extend(params);
     let out = ok(&aeiou(Some(&m), &a));
     assert!(out.contains("fingerprint matches") && out.contains("readdir=8"), "{out}");
     // the manifest says where it was checked, and a missing one says to write it
-    let mut a = vec!["run", ast, "--gpus", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/elsewhere"];
+    let mut a = vec!["run", ast, "--replicas", "2", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/elsewhere"];
     a.extend(params);
     refused(&aeiou(Some(&m), &a), "no manifest at s3://bench/elsewhere/.aeiou-dataset.json");
 }
@@ -263,7 +263,7 @@ fn a_namespace_is_written_as_objects_and_read_back_by_another_run() {
     let with = |cmd: &str, ast: &str, extra: &[&str]| {
         let mut a = vec![cmd, ast];
         if cmd != "datagen" {
-            a.extend(["--gpus", "1"]);
+            a.extend(["--replicas", "1"]);
         }
         a.extend(params.iter().copied().filter(|p| cmd != "datagen" || *p != "--seed" && *p != "5"));
         a.extend(extra);
@@ -342,7 +342,7 @@ fn a_namespace_is_written_as_objects_and_read_back_by_another_run() {
     let skip = dir.join("skip.ast.json");
     std::fs::write(
         &skip,
-        r#"{"ast": "0.29", "name": "skip",
+        r#"{"ast": "0.32", "name": "skip",
             "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": 1, "body": [
                 {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"index": "i"}}}}}},
@@ -352,7 +352,7 @@ fn a_namespace_is_written_as_objects_and_read_back_by_another_run() {
                 {"close": {"file": {"ref": "f"}}}]}}]}}}"#,
     )
     .unwrap();
-    let o = aeiou(Some(&m), &["run", skip.to_str().unwrap(), "--gpus", "1", "--root", root, "--endpoint", "o=s3://bench/skip"]);
+    let o = aeiou(Some(&m), &["run", skip.to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "o=s3://bench/skip"]);
     refused(&o, "write o/0 at 8192: the object has 4096 bytes written; an upload is written in order from 0 (V18)");
 }
 
@@ -364,7 +364,7 @@ fn object_names_need_object_endpoints() {
     let root = dir.join("root");
     let root = root.to_str().unwrap();
     let run = |extra: &[&str]| {
-        let mut a = vec!["run", ast, "--gpus", "1", "--root", root, "--param", "samples=1300"];
+        let mut a = vec!["run", ast, "--replicas", "1", "--root", root, "--param", "samples=1300"];
         a.extend(extra);
         aeiou(None, &a)
     };
@@ -377,7 +377,7 @@ fn object_names_need_object_endpoints() {
     refused(&run(&["--endpoint", "train=s3://bench/t", "--threads", "2"]), "--threads sets the event-loop threads");
     // both protocols: their APIs are of one kind
     let mixed = object_variant("lmcache_shared_fs", &["kv"], &dir);
-    let at = ["run", mixed.to_str().unwrap(), "--gpus", "1", "--root", root, "--endpoint", "kv=s3://bench/x", "--endpoint", "sysp=/p/sysp", "--endpoint", "subp=/p/subp"];
+    let at = ["run", mixed.to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "kv=s3://bench/x", "--endpoint", "sysp=/p/sysp", "--endpoint", "subp=/p/subp"];
     let o = aeiou(None, &[&at[..], &["--posix", "io_uring"]].concat());
     refused(&o, "--posix io_uring with --s3 blocking: one is event-driven and the other a thread per actor");
     let o = aeiou(None, &[&at[..], &["--s3", "async", "--posix", "mmap"]].concat());
@@ -386,15 +386,15 @@ fn object_names_need_object_endpoints() {
     refused(&run(&["--endpoint", "train=s3://bench/t", "--object-part-mib", "4"]), "--object-part-mib 4: S3 takes parts of 5 MiB to 5 GiB");
     // a posix abstract has no use for the engine's threads or an object endpoint
     let plain = crate::common::workload_ast("file_per_sample.ast.json");
-    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root, "--object-threads", "4"]);
+    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--object-threads", "4"]);
     refused(&o, "--object-threads: no dataset or namespace is placed in an object store");
-    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root, "--object-part-mib", "8"]);
+    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--object-part-mib", "8"]);
     refused(&o, "--object-part-mib: no dataset or namespace is placed in an object store");
-    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root, "--endpoint", "train=s3://bench/t"]);
+    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "train=s3://bench/t"]);
     refused(&o, "`train` is a `posix` dataset or namespace; its endpoint is a directory");
-    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root, "--s3", "async"]);
+    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--s3", "async"]);
     refused(&o, "--s3: no dataset or namespace is `protocol: s3`");
-    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--gpus", "1", "--root", root, "--posix"]);
+    let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--posix"]);
     refused(&o, "a value is required for '--posix <API>'");
     // an array file has no object form
     let vdb = object_variant("diskann_search", &["index"], &dir);
@@ -443,10 +443,10 @@ fn a_missing_object_is_enoent_whatever_its_key_and_a_read_past_the_end_is_eof() 
     let mut a = vec!["datagen", ast, "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/t416"];
     a.extend(params);
     ok(&aeiou(Some(&m), &a));
-    let mut a = vec!["dry-run", ast, "--gpus", "1"];
+    let mut a = vec!["dry-run", ast, "--replicas", "1"];
     a.extend(params);
     let want = fingerprint(&ok(&aeiou(None, &a)));
-    let mut a = vec!["run", ast, "--gpus", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/t416", "--expect-fingerprint", &want];
+    let mut a = vec!["run", ast, "--replicas", "1", "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/t416", "--expect-fingerprint", &want];
     a.extend(params);
     for s3 in ["blocking", "async"] {
         assert!(ok(&aeiou(Some(&m), &[&a[..], &["--s3", s3]].concat())).contains("fingerprint matches"));
@@ -520,7 +520,7 @@ fn object_keys_are_the_names_as_written() {
     let m = minio("object_keys_are_the_names_as_written");
     let dir = tmpdir("keys");
     let ast = |to: i64, pattern: &str, protocol: bool| {
-        let mut d = serde_json::json!({"ast": "0.29", "name": "sp",
+        let mut d = serde_json::json!({"ast": "0.32", "name": "sp",
             "namespaces": {"o": {"pattern": pattern, "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": to, "body": [
                 {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"index": "i"}}}}}},
@@ -538,13 +538,13 @@ fn object_keys_are_the_names_as_written() {
     let name = "o/ck~pt [{k}]#%.bin";
     let root = dir.join("root");
     let root = root.to_str().unwrap();
-    let run = |ast: &Path, extra: &[&str]| aeiou(Some(&m), &[&["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root, "--endpoint", "o=s3://bench/sp"][..], extra].concat());
+    let run = |ast: &Path, extra: &[&str]| aeiou(Some(&m), &[&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "o=s3://bench/sp"][..], extra].concat());
     let listed = || String::from_utf8_lossy(&curl(&m, "/bench?list-type=2&prefix=sp/", &[]).stdout).to_string();
     let two = ast(2, name, true);
     ok(&run(&two, &[]));
     // the POSIX run's names are the keys
     let posix = dir.join("posix");
-    ok(&aeiou(None, &["run", ast(2, name, false).to_str().unwrap(), "--gpus", "1", "--root", posix.to_str().unwrap()]));
+    ok(&aeiou(None, &["run", ast(2, name, false).to_str().unwrap(), "--replicas", "1", "--root", posix.to_str().unwrap()]));
     let mut files: Vec<String> = std::fs::read_dir(posix.join("o")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).filter(|n| !n.starts_with(".aeiou")).collect();
     files.sort();
     assert_eq!(files, ["ck~pt [0]#%.bin", "ck~pt [1]#%.bin"]);
@@ -567,7 +567,7 @@ fn object_keys_are_the_names_as_written() {
     refused(&run(&one, &[]), "namespace `o` root s3://bench/sp is not empty (2 objects");
     assert!(ok(&run(&one, &["--clean-namespaces"])).contains("namespace root o/ emptied"));
     // a `..` component no key holds as POSIX does
-    let o = aeiou(Some(&m), &["run", ast(1, "o/{k}/../x", true).to_str().unwrap(), "--gpus", "1", "--root", root, "--endpoint", "o=s3://bench/dots"]);
+    let o = aeiou(Some(&m), &["run", ast(1, "o/{k}/../x", true).to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "o=s3://bench/dots"]);
     refused(&o, "s3://bench/dots/0/../x: no object key holds the component \"..\" (`.`, `..`, or a control character)");
 }
 
@@ -584,7 +584,7 @@ fn endpoints_in_one_bucket_share_its_keys() {
     let root = root.to_str().unwrap();
     let write = |name: &str, more: &str, namespaces: &str, body: &str| {
         let p = dir.join(format!("{name}.ast.json"));
-        let ast = format!(r#"{{"ast": "0.29", "name": "{name}", {more} "namespaces": {{{namespaces}}}, "actors": {{"gpu": {{"body": [{body}]}}}}}}"#);
+        let ast = format!(r#"{{"ast": "0.32", "name": "{name}", {more} "namespaces": {{{namespaces}}}, "actors": {{"gpu": {{"body": [{body}]}}}}}}"#);
         std::fs::write(&p, ast).unwrap();
         p
     };
@@ -593,7 +593,7 @@ fn endpoints_in_one_bucket_share_its_keys() {
     let put = |v: &str| format!(r#"{{"open": {{"file": {{"ref": "{v}"}}, "flags": ["WRONLY", "CREAT", "TRUNC"]}}}}, {{"write": {{"file": {{"ref": "{v}"}}, "len": 4096}}}}, {{"close": {{"file": {{"ref": "{v}"}}}}}}"#);
     let get = |v: &str| format!(r#"{{"open": {{"file": {{"ref": "{v}"}}, "flags": ["RDONLY"]}}}}, {{"read": {{"file": {{"ref": "{v}"}}, "len": 4096}}}}, {{"close": {{"file": {{"ref": "{v}"}}}}}}"#);
     let run = |ast: &Path, extra: &[&str]| {
-        let mut a = vec!["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root];
+        let mut a = vec!["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root];
         a.extend(extra);
         aeiou(Some(&m), &a)
     };
@@ -762,7 +762,7 @@ fn a_failed_run_leaves_no_upload_on_the_store() {
     // `w` uploads 40 parts of 5 MiB; `x` fails the run (ENOENT) at 150 ms, a part in flight
     std::fs::write(
         &ast,
-        r#"{"ast": "0.29", "name": "orphan",
+        r#"{"ast": "0.32", "name": "orphan",
             "namespaces": {"o": {"pattern": "orph/f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"w": {"body": [
               {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
@@ -779,7 +779,7 @@ fn a_failed_run_leaves_no_upload_on_the_store() {
     for i in 0..2 {
         let prefix = format!("orphan{i}");
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.args(["run", ast.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", "async", "--object-part-mib", "5"]);
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", "async", "--object-part-mib", "5"]);
         c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
         let o = c.output().unwrap();
         refused(&o, &format!("actor `x` instance 0: x#0 [] stat orph/f99: s3://bench/{prefix}/f99: no such object (ENOENT)"));
@@ -802,7 +802,7 @@ fn a_failed_run_leaves_no_upload_whose_beginning_was_unanswered() {
     // answer to the begin held for 1.5 s
     std::fs::write(
         &ast,
-        r#"{"ast": "0.29", "name": "unanswered",
+        r#"{"ast": "0.32", "name": "unanswered",
             "namespaces": {"o": {"pattern": "f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"w": {"body": [
               {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
@@ -817,7 +817,7 @@ fn a_failed_run_leaves_no_upload_whose_beginning_was_unanswered() {
     .unwrap();
     let url = slow_proxy(&m, 1 << 30, Duration::from_millis(1500));
     let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-    c.args(["run", ast.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", "o=s3://bench/unanswered", "--s3", "async", "--object-part-mib", "5"]);
+    c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", "o=s3://bench/unanswered", "--s3", "async", "--object-part-mib", "5"]);
     c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
     let o = c.output().unwrap();
     refused(&o, "actor `x` instance 0: x#0 [] stat f99: s3://bench/unanswered/f99: no such object (ENOENT)");
@@ -835,7 +835,7 @@ fn an_object_unlinked_while_open_for_writing_is_never_made() {
     // f0 one PUT's worth, f1 a multipart upload with a part sent before the unlink
     std::fs::write(
         &ast,
-        r#"{"ast": "0.29", "name": "ul",
+        r#"{"ast": "0.32", "name": "ul",
             "namespaces": {"o": {"pattern": "o/f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": 2, "body": [
               {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"index": "i"}}}}}},
@@ -848,7 +848,7 @@ fn an_object_unlinked_while_open_for_writing_is_never_made() {
     .unwrap();
     for s3 in ["blocking", "async"] {
         let prefix = format!("ul{s3}");
-        let o = aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3, "--object-part-mib", "5"]);
+        let o = aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3, "--object-part-mib", "5"]);
         ok(&o);
         let listed = String::from_utf8_lossy(&curl(&m, &format!("/bench?list-type=2&prefix={prefix}/"), &[]).stdout).to_string();
         assert_eq!(listed.matches("<Key>").count(), 1, "{s3}: only the manifest: {listed}");
@@ -877,7 +877,7 @@ fn a_rename_and_the_handles_open_for_writing_on_its_paths() {
     let rename = r#"{"rename": {"from": {"ref": "s"}, "to": {"ref": "t"}}}"#;
     let write = |name: &str, body: String| {
         let p = dir.join(format!("{name}.ast.json"));
-        std::fs::write(&p, format!(r#"{{"ast": "0.29", "name": "{name}", {ns}, "actors": {{"gpu": {{"body": [{bind}, {body}]}}}}}}"#)).unwrap();
+        std::fs::write(&p, format!(r#"{{"ast": "0.32", "name": "{name}", {ns}, "actors": {{"gpu": {{"body": [{bind}, {body}]}}}}}}"#)).unwrap();
         p
     };
     // the target open for writing: t holds s's 8192 bytes, and t's handle closes unnamed
@@ -890,14 +890,14 @@ fn a_rename_and_the_handles_open_for_writing_on_its_paths() {
     };
     for s3 in ["blocking", "async"] {
         let prefix = format!("rn{s3}");
-        let o = aeiou(Some(&m), &["run", onto.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
+        let o = aeiou(Some(&m), &["run", onto.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
         ok(&o);
         assert_eq!((size(&format!("{prefix}/f0")), size(&format!("{prefix}/f1"))), (None, Some(8192)), "{s3}: t is the renamed s");
         let manifest: serde_json::Value = serde_json::from_slice(&curl(&m, &format!("/bench/{prefix}/.aeiou-namespace.json"), &[]).stdout).unwrap();
         let names: Vec<&str> = manifest["objects"].as_array().unwrap().iter().map(|o| o[0].as_str().unwrap()).collect();
         assert_eq!(names, ["o/f1"], "{s3}: {manifest}");
         let prefix = format!("rf{s3}");
-        let o = aeiou(Some(&m), &["run", from.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
+        let o = aeiou(Some(&m), &["run", from.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
         refused(&o, "rename o/f0 to o/f1: the handle open on o/f0 has an upload its close never sent; an object is made by its close, so it is renamed after it (V18)");
         assert_eq!((size(&format!("{prefix}/f0")), size(&format!("{prefix}/f1"))), (Some(4096), None), "{s3}: the older s, untouched");
         assert_eq!(open_uploads(&m, &format!("{prefix}/f0")), 0, "{s3}: s's upload was left on the store");
@@ -911,7 +911,7 @@ fn a_store_throttling_is_retried_and_every_retry_reported() {
     let ast = dir.join("put.ast.json");
     std::fs::write(
         &ast,
-        r#"{"ast": "0.29", "name": "put",
+        r#"{"ast": "0.32", "name": "put",
             "namespaces": {"o": {"pattern": "put/f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
             "actors": {"gpu": {"body": [
               {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
@@ -923,7 +923,7 @@ fn a_store_throttling_is_retried_and_every_retry_reported() {
     let json = dir.join("report.json");
     let run = |url: &str, prefix: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.args(["run", ast.to_str().unwrap(), "--gpus", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--report-json", json.to_str().unwrap()]);
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--report-json", json.to_str().unwrap()]);
         c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
         let out = ok(&c.output().unwrap());
         let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
@@ -1006,7 +1006,7 @@ fn trace_on_objects(dir: &Path, lines: &str) -> PathBuf {
     std::fs::write(
         &ast,
         format!(
-            r#"{{"ast": "0.29", "name": "trace_s3", "doc": "t", "params": {{}},
+            r#"{{"ast": "0.32", "name": "trace_s3", "doc": "t", "params": {{}},
              "datasets": {{"d": {{"layout": "whole", "pattern": "d/f{{id}}", "count": 1, "size": {{"const": 100}}, "seed": 3, "access": "map", "protocol": "s3"}}}},
              "namespaces": {{"o": {{"pattern": "o/f{{k}}", "fields": {{"k": "int"}}, "size": "as_written", "seed": 1, "protocol": "s3"}}}},
              "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{sha}"}}}}]}}}}}}"#
@@ -1046,7 +1046,7 @@ fn a_traces_close_of_an_object_sends_it() {
     };
     for (s3, posix) in [("blocking", "sync"), ("async", "io_uring")] {
         let o = format!("o=s3://bench/tc{s3}");
-        ok(&aeiou(Some(&m), &["run", a, "--gpus", "1", "--root", r, "--endpoint", "d=s3://bench/tcd", "--endpoint", &o, "--s3", s3, "--posix", posix, "--object-part-mib", "5", "--time-scale", "0"]));
+        ok(&aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/tcd", "--endpoint", &o, "--s3", s3, "--posix", posix, "--object-part-mib", "5", "--time-scale", "0"]));
         assert_eq!((size(&format!("tc{s3}/small")), size(&format!("tc{s3}/large"))), (Some(10), Some(10 << 20)), "{s3}");
         assert_eq!(open_uploads(&m, &format!("tc{s3}/large")), 0, "{s3}");
     }
@@ -1071,7 +1071,7 @@ fn a_trace_writing_an_object_out_of_order_is_refused_before_the_gate() {
     let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
     let r = root.to_str().unwrap();
     ok(&aeiou(Some(&m), &["datagen", a, "--root", r, "--endpoint", "d=s3://bench/tu/d", "--endpoint", "o=s3://bench/tu/o"]));
-    let o = aeiou(Some(&m), &["run", a, "--gpus", "1", "--root", r, "--endpoint", "d=s3://bench/tu/d", "--endpoint", "o=s3://bench/tu/o", "--time-scale", "0"]);
+    let o = aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/tu/d", "--endpoint", "o=s3://bench/tu/o", "--time-scale", "0"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("trace `t.jsonl`: o/p (s3://bench/tu/o/p) is written out of order (a write at 10 after the end at 0)"), "{err}");
@@ -1127,7 +1127,7 @@ fn a_trace_on_object_names_gets_the_object_answers() {
     ok(&aeiou(Some(&m), &["datagen", a, "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", "o=s3://bench/tr/o"]));
     for (i, (s3, posix)) in [("blocking", "sync"), ("async", "io_uring")].into_iter().enumerate() {
         let o = format!("o=s3://bench/tr/o{i}");
-        let out = ok(&aeiou(Some(&m), &["run", a, "--gpus", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", &o, "--s3", s3, "--posix", posix, "--time-scale", "0"]));
+        let out = ok(&aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", &o, "--s3", s3, "--posix", posix, "--time-scale", "0"]));
         assert!(out.contains("trace t.jsonl: 1 input path(s) present under --root, 3 to be created absent"), "{s3}: {out}");
         assert!(out.contains("expected-errors 11"), "{s3}: {out}");
         let listed = String::from_utf8_lossy(&curl(&m, &format!("/bench?list-type=2&prefix=tr/o{i}/"), &[]).stdout).to_string();
@@ -1137,7 +1137,7 @@ fn a_trace_on_object_names_gets_the_object_answers() {
     }
     // a store that refuses the credentials: the run fails before the gate, naming the store
     let o = Command::new(env!("CARGO_BIN_EXE_aeiou"))
-        .args(["run", a, "--gpus", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", "o=s3://bench/tr/o8", "--time-scale", "0"])
+        .args(["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", "o=s3://bench/tr/o8", "--time-scale", "0"])
         .env_remove("AEIOU_CONFIG")
         .env("AWS_ENDPOINT_URL", &m.url)
         .env("AWS_ACCESS_KEY_ID", USER)
@@ -1150,7 +1150,7 @@ fn a_trace_on_object_names_gets_the_object_answers() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("403"), "{}", String::from_utf8_lossy(&o.stderr));
     // the input the trace reads, missing in the store, is refused before the gate, named there
     curl(&m, "/bench/tr/d/f0", &["-X", "DELETE"]);
-    let o = aeiou(Some(&m), &["run", a, "--gpus", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", "o=s3://bench/tr/o9", "--time-scale", "0"]);
+    let o = aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/tr/d", "--endpoint", "o=s3://bench/tr/o9", "--time-scale", "0"]);
     refused(&o, "trace `t.jsonl`: d/f0 (s3://bench/tr/d/f0): No such file or directory");
 }
 
@@ -1161,7 +1161,7 @@ fn an_object_namespace_reports_no_st_blksize_and_takes_the_fallback() {
     let m = minio("an_object_namespace_reports_no_st_blksize_and_takes_the_fallback");
     let dir = tmpdir("ns-blksize");
     let doc = serde_json::json!({
-        "ast": "0.29", "name": "w",
+        "ast": "0.32", "name": "w",
         "params": {"b": {"default": {"from": "st_blksize", "of": "o", "fallback": 4096}}},
         "namespaces": {"o": {"pattern": "out/o{n}", "fields": {"n": "int"}, "size": "as_written", "seed": 7, "protocol": "s3"}},
         "actors": {"gpu": {"body": [
@@ -1173,7 +1173,7 @@ fn an_object_namespace_reports_no_st_blksize_and_takes_the_fallback() {
     let ast = dir.join("w.ast.json");
     std::fs::write(&ast, doc.to_string()).unwrap();
     let root = dir.join("root");
-    let out = ok(&aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--endpoint", "o=s3://bench/ns"]));
+    let out = ok(&aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--endpoint", "o=s3://bench/ns"]));
     assert!(out.contains("storage-reported: b=4096 (st_blksize of `o`: the fallback, none reported)"), "{out}");
     assert!(!root.join("out").exists(), "nothing probed on the local root for an object namespace");
 }

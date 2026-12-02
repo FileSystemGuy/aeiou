@@ -89,7 +89,8 @@ def test_a_use_case_resolves_by_agreement_into_a_lock(tmp_path):
     run, = doc["runs"]
     assert (run["name"], run["abstract"]) == ("toy", "input-pipeline/toy/toy.ast.json")
     assert run["params"] == {"batch": {"default": 7}, "hdr_read": {"default": {"from": "st_blksize", "of": "train", "fallback": 1048576}},
-                             "samples": {"default": 64}, "step_time": {"locked": 323000000}, "workers": {"locked": 4}}
+                             "pp": {"default": 1}, "samples": {"default": 64}, "step_time": {"locked": 323000000}, "tp": {"default": 1},
+                             "workers": {"locked": 4}}      # tp and pp the builder declares (contract 0.32)
     assert run["sources"]["batch"] in ("input-pipeline/toy/cases/job-h100/job.params.json", "input-pipeline/toy/cases/job-h100/h100.params.json")
     assert run["sources"]["hdr_read"] == "abstract" and run["sources"]["step_time"].endswith("h100.params.json")
     assert (run["run"], run["run_sources"]) == ({"posix": {"default": "sync"}}, {"posix": "input-pipeline/toy/cases/job-h100/h100.params.json"})

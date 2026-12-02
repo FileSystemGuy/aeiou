@@ -1,7 +1,7 @@
 # The case (workloads/attributes.toml, DESIGN_REVIEW.md §3.66): its curated attributes and what it runs.
 kind = "example"
 modality = "vectors"
-gpus = [1]          # the GPU counts its parameters hold at; the shape is measured at the first
+replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
 
 [[run]]
 ast = "diskann_build"

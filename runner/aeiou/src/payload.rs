@@ -661,7 +661,12 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
         let v = serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone()));
         out.insert(name.clone(), keep(name, v)?);
     }
-    out.insert("gpus".into(), json!(cfg.gpus));
+    // the run's scale (contract 0.32): `replicas` the command line's, `gpus` replicas × tp × pp,
+    // `tp` and `pp` declared parameters (default 1) when the abstract declares them, as `scale_of`
+    let dim = |name: &str| out.get(name).and_then(|v| v.as_i64()).unwrap_or(1);
+    let gpus = cfg.replicas * dim("tp") * dim("pp");
+    out.insert("replicas".into(), json!(cfg.replicas));
+    out.insert("gpus".into(), json!(gpus));
     Ok(out)
 }
 

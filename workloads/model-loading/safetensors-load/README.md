@@ -16,7 +16,7 @@ HF_HUB_OFFLINE=1 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,exec
 aeiou-trace metrics trace.txt --root /mnt/nfs/out -o $C/captures/2026-10-01/trace.metrics.json
 aeiou-params safetensors safetensors_load.ast.json \
     /mnt/nfs/out/model/model-0000?-of-00005.safetensors --tp 1 -o $C/params.json
-aeiou dry-run safetensors_load.ast.json --gpus 1 \
+aeiou dry-run safetensors_load.ast.json --replicas 1 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 ```
 

@@ -69,9 +69,9 @@ def test_aeiou_datagen_lists_every_missing_argument_and_the_list_shrinks(tmp_pat
         "                (also $AEIOU_ROOT, or `root` in the [datagen] table of the config file)"
     )
     # --root from a lower layer is not missing (the line's next mistake is reported instead)
-    r = tool("datagen", ast, "--gpus", "x", env={"AEIOU_ROOT": str(tmp_path)})
+    r = tool("datagen", ast, "--replicas", "x", env={"AEIOU_ROOT": str(tmp_path)})
     message, _ = frame(r, "aeiou-datagen")
-    assert message == "argument --gpus: invalid int value: 'x'"
+    assert message == "argument --replicas: invalid int value: 'x'"
     # the parser's own errors wear the same frame
     message, _ = frame(tool("datagen", "--bogus", ast, "--root", tmp_path), "aeiou-datagen")
     assert message == "unrecognized arguments: --bogus"

@@ -37,6 +37,10 @@ pub fn protocols(ast: &Ast, traces: bool) -> Protocols {
     Protocols { posix: posix || !s3, s3 }
 }
 
+/// The names of the run's scale (contract 0.32, brief item 85), read by `{param: NAME}` whether
+/// declared or not: `replicas` and `gpus` the runner's, `tp` and `pp` 1 when undeclared.
+pub const RESERVED: [&str; 4] = ["replicas", "tp", "pp", "gpus"];
+
 /// What a contract version past the floor added (brief item 80): the version, the thing in a
 /// document that needs it, and the test of a document that uses it. An addition to the
 /// contract is a row here and in `schema/check.py`'s `SINCE`.
@@ -48,37 +52,9 @@ pub struct Since {
 
 /// Emptied when the floor rose to 0.29 (2026-11-23, brief item 82 stage 2): every row until
 /// then, 0.24 to 0.28, is below it.
-pub const SINCE: &[Since] = &[
-    Since { version: "0.30", what: "a timeline whose `order` is `run`", used: run_ordered },
-    Since { version: "0.30", what: "a `demand`", used: Ast::has_demand },
-    Since { version: "0.31", what: "a cache or a resource declared `count` times", used: has_members },
-    Since { version: "0.31", what: "a statement naming a member by `index`", used: has_index },
-    Since { version: "0.31", what: "a `parallel` with `from` or `step`", used: has_strided },
-    Since { version: "0.31", what: "a timeline `keyed` by its lanes", used: has_lane_keys },
-];
-
-fn has_members(ast: &Ast) -> bool {
-    ast.any_node(&|n| matches!(n, Node::Timeline { caches, resources, .. } if caches.iter().any(|c| c.count.is_some()) || resources.iter().any(|r| r.count.is_some())))
-}
-
-fn has_index(ast: &Ast) -> bool {
-    ast.any_node(&|n| match n {
-        Node::Holds { index, .. } | Node::Touch { index, .. } | Node::Store { index, .. } | Node::Acquire { index, .. } => index.is_some(),
-        _ => false,
-    })
-}
-
-fn has_strided(ast: &Ast) -> bool {
-    ast.any_node(&|n| matches!(n, Node::Parallel { from, step, .. } if from.is_some() || step.is_some()))
-}
-
-fn has_lane_keys(ast: &Ast) -> bool {
-    ast.any_node(&|n| matches!(n, Node::Timeline { keyed: crate::ast::TlKeyed::Lanes, .. }))
-}
-
-fn run_ordered(ast: &Ast) -> bool {
-    ast.has_run_order()
-}
+/// Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved,
+/// not an addition); its rows 0.30 and 0.31 below it.
+pub const SINCE: &[Since] = &[];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
 /// needs that version (`None` at the floor).
@@ -945,8 +921,20 @@ impl<'a> Checker<'a> {
                 self.err(&vec!["cache".into()], "`direct` under `mmap`: its reads are page faults on a mapping");
             }
         }
-        if ast.params.contains_key("gpus") {
-            self.err(&vec!["params".into()], "`gpus` is reserved and set by the runner");
+        // V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
+        // declared, an integer of default 1 that no flag sets
+        for name in ["replicas", "gpus"] {
+            if ast.params.contains_key(name) {
+                self.err(&vec!["params".into(), name.into()], format!("`{name}` is reserved and set by the runner (V2)"));
+            }
+        }
+        for name in ["tp", "pp"] {
+            if let Some(p) = ast.params.get(name) {
+                let one = matches!(p.default, Some(PValue::Scalar(Literal::Int(1))));
+                if p.kind != Kind::Int || !one || p.cli != Some(false) {
+                    self.err(&vec!["params".into(), name.into()], format!("`{name}` is reserved: declared, it is an integer of default 1 that no flag sets (`cli: false`) (V2)"));
+                }
+            }
         }
         if ast.actors.is_empty() {
             self.err(&vec!["actors".into()], "at least one actor");
@@ -2245,7 +2233,8 @@ impl<'a> Checker<'a> {
             ExprNode::Ref(name) => scope.kind_of(name),
             ExprNode::At { name, .. } => if scope.forward.contains(name.as_str()) { None } else { scope.kind_of(name) },
             // a required parameter (contract 0.11) with no value yet: its declared kind
-            ExprNode::Param(name) => self.param_value(name).map(pvalue_kind).or_else(|| self.ast.params.get(name).map(|p| p.kind.name())),
+            ExprNode::Param(name) => self.param_value(name).map(pvalue_kind).or_else(|| self.ast.params.get(name).map(|p| p.kind.name()))
+                .or_else(|| RESERVED.contains(&name.as_str()).then_some("int")),
             ExprNode::Elem { array, .. } => match self.param_value(array) {
                 Some(PValue::Array(a)) if !a.is_empty() => {
                     let k = pvalue_kind(&a[0]);
@@ -2560,7 +2549,7 @@ impl<'a> Checker<'a> {
         };
         match node {
             ExprNode::Param(name) => {
-                if !self.ast.params.contains_key(name) {
+                if !self.ast.params.contains_key(name) && !RESERVED.contains(&name.as_str()) {
                     self.err(path, format!("unknown param `{name}`"));
                 }
             }

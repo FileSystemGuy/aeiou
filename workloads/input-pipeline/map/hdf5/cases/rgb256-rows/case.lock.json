@@ -5,25 +5,29 @@
     {
       "name": "hdf5_map",
       "abstract": "input-pipeline/map/hdf5/hdf5_map.ast.json",
-      "ast_sha256": "77ed215ee43fdb563057ed6f82b107df456cd480f6ef17ea3de608a5a4a122f4",
+      "ast_sha256": "bc288213079d705de36e7d5d9e66855c853c2ff297ad7e42dba32a9b56f6da52",
       "params": {
         "batch": {"default": 32},
+        "pp": {"default": 1},
         "prefetch": {"default": 2},
         "samples": {"default": 1000000},
         "samples_per_file": {"default": 512},
         "step_time": {"default": 105000000},
         "steps": {"default": 500},
         "sync_every": {"default": 1},
+        "tp": {"default": 1},
         "workers": {"default": 8}
       },
       "sources": {
         "batch": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
+        "pp": "abstract",
         "prefetch": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
         "samples": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
         "samples_per_file": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
         "step_time": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
         "steps": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json",
         "sync_every": "abstract",
+        "tp": "abstract",
         "workers": "input-pipeline/map/hdf5/cases/rgb256-rows/params.json"
       }
     }

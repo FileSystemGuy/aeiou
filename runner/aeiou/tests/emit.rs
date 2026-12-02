@@ -52,7 +52,7 @@ fn comparable(t: &Value) -> Value {
 fn emitted(d: &Path, tag: &str, gpus: &str, seed: &str) -> (PathBuf, PathBuf) {
     let (ast, params) = npy();
     let (m, t) = (d.join(format!("{tag}.metrics.json")), d.join(format!("{tag}.jsonl")));
-    let out = aeiou(&["dry-run", s(&ast), "--params-file", s(&params), "--gpus", gpus, "--seed", seed, "--metrics-json", s(&m), "--emit-trace", s(&t)]);
+    let out = aeiou(&["dry-run", s(&ast), "--params-file", s(&params), "--replicas", gpus, "--seed", seed, "--metrics-json", s(&m), "--emit-trace", s(&t)]);
     assert!(out.contains(&format!("emitted trace {}: ", t.display())), "{out}");
     (m, t)
 }
@@ -98,13 +98,13 @@ fn an_emitted_file_runs_as_a_trace_node_of_the_same_numbers() {
     std::fs::write(
         &ast,
         format!(
-            r#"{{"ast": "0.29", "name": "node", "doc": "the emitted file", "params": {{}}, "datasets": {{}},
+            r#"{{"ast": "0.32", "name": "node", "doc": "the emitted file", "params": {{}}, "datasets": {{}},
                 "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "a.jsonl", "sha256": "{sha}"}}}}]}}}}}}"#
         ),
     )
     .unwrap();
     let again = d.join("node.metrics.json");
-    aeiou(&["dry-run", s(&ast), "--gpus", "1", "--metrics-json", s(&again)]);
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--metrics-json", s(&again)]);
     assert_eq!(comparable(&read(&again)["total"]), comparable(&read(&m)["total"]));
 }
 
@@ -136,7 +136,7 @@ fn a_file_that_cannot_be_written_is_named_and_nothing_is_left_beside_it() {
     let d = crate::common::tmpdir("emit", "unwritable");
     let (ast, params) = npy();
     let to = d.join("no/such/dir/t.jsonl");
-    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--gpus", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--replicas", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains(&format!("{}: No such file or directory", to.display())), "{err}");
@@ -146,7 +146,7 @@ fn a_file_that_cannot_be_written_is_named_and_nothing_is_left_beside_it() {
     let to = ro.join("t.jsonl");
     std::fs::write(&to, "").unwrap();
     std::fs::set_permissions(&ro, std::os::unix::fs::PermissionsExt::from_mode(0o500)).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--gpus", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--replicas", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
     std::fs::set_permissions(&ro, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     if unsafe { libc::geteuid() } != 0 {
         assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
@@ -165,14 +165,14 @@ fn a_timelines_ops_are_emitted_at_their_planned_times() {
         {"compute": {"ns": {"mul": [{"index": "k"}, 1_000_000]}}},
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"compute": {"ns": 5000}}, {"close": {"file": rf("f")}}]);
-    let text = serde_json::json!({"ast": "0.29", "name": "t",
+    let text = serde_json::json!({"ast": "0.32", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 0, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 2, "body": session}}]}}]}}}).to_string();
     let d = crate::common::tmpdir("emit", "timeline");
     let ast = d.join("t.ast.json");
     std::fs::write(&ast, text).unwrap();
     let out = d.join("t.trace.jsonl");
-    aeiou(&["dry-run", s(&ast), "--gpus", "1", "--emit-trace", s(&out)]);
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--emit-trace", s(&out)]);
     let text = std::fs::read_to_string(&out).unwrap();
     let mut lines = text.lines();
     let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
@@ -189,10 +189,10 @@ fn a_timelines_ops_are_emitted_at_their_planned_times() {
     assert_eq!(got, want);
     // the file loads and runs as a trace node: its two lanes, their four ops
     let sha: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    let node = format!(r#"{{"ast": "0.29", "name": "n", "params": {{}}, "datasets": {{}}, "namespaces": {{"kv": {{"pattern": "kv/{{key}}", "fields": {{"key": "int"}}, "size": 0, "seed": 1}}}},
+    let node = format!(r#"{{"ast": "0.32", "name": "n", "params": {{}}, "datasets": {{}}, "namespaces": {{"kv": {{"pattern": "kv/{{key}}", "fields": {{"key": "int"}}, "size": 0, "seed": 1}}}},
         "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "t.trace.jsonl", "sha256": "{sha}"}}}}]}}}}}}"#);
     let nast = d.join("n.ast.json");
     std::fs::write(&nast, node).unwrap();
-    let ndry = aeiou(&["dry-run", s(&nast), "--gpus", "1"]);
+    let ndry = aeiou(&["dry-run", s(&nast), "--replicas", "1"]);
     assert!(ndry.contains("open=2") && ndry.contains("close=2"), "{ndry}");
 }

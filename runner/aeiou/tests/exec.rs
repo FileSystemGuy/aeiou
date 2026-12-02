@@ -9,11 +9,11 @@ use aeiou::plan::{Plan, Record};
 use serde_json::{json, Value};
 
 fn model(body: Value) -> &'static Model<'static> {
-    let doc = json!({"ast": "0.29", "name": "t",
+    let doc = json!({"ast": "0.32", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": body}}}).to_string();
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -214,9 +214,10 @@ fn agentx_tiered_through_the_executor() {
     let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join("cases/agentx-tiered/case.lock.json")).unwrap()).unwrap();
     let sessions = std::env::var("AEIOU_TEST_SESSIONS").unwrap_or_else(|_| "2".into());
     let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
+        .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
     overrides.push(("sessions".into(), sessions));
-    let cfg = Box::leak(Box::new(Config { seed: 0, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load(&root.join("lmcache_local_disk_tiered.ast.json")).unwrap();
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -250,11 +251,12 @@ fn agentx_tiered_g4_through_the_executor() {
     let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join("cases/agentx-tiered-g4/case.lock.json")).unwrap()).unwrap();
     let sessions = std::env::var("AEIOU_TEST_SESSIONS").unwrap_or_else(|_| "2".into());
     let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
+        .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
     overrides.push(("sessions".into(), sessions));
     // G2 small enough to drop chunks its two sessions come back for, so that some are loaded
     overrides.iter_mut().find(|o| o.0 == "g2_bytes").unwrap().1 = "6710886400".into();
-    let cfg = Box::leak(Box::new(Config { seed: 0, gpus: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load(&root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap();
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -376,7 +378,7 @@ fn stores_and_loads_share_the_staging() {
 
 /// A timeline of contract 0.26 with workers `w` of `lanes` lanes, its staging 8192.
 fn run26(lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
-    run_at("0.29", lanes, body, latency)
+    run_at("0.32", lanes, body, latency)
 }
 
 fn run_at(version: &str, lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
@@ -384,7 +386,7 @@ fn run_at(version: &str, lanes: i64, body: Value, latency: impl FnMut(&Record, i
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": lanes, "staging": 8192}], "body": body}}]}}}).to_string();
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -428,7 +430,7 @@ fn a_span_waits_for_the_bodies_it_joined() {
     assert_eq!(st.spans["load"], [(0, 70)]);
     // not joined: the lane does not wait, and D is its own ops' alone
     let free = json!({"submit": {"workers": "w", "body": [stat(1)]}});
-    let (ops, st) = run_at("0.29", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
+    let (ops, st) = run_at("0.32", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/4", 0), ("d/3", 5)]));
     assert_eq!(st.spans["load"], [(0, 5)]);
     // a submission after the span at the same instant, on the same worker lane: the joined body

@@ -416,7 +416,7 @@ def test_trace_of_the_runner_matches_its_dry_run(tmp_path, name, seed, params):
     ast = ast_path(name)
     root = tmp_path / "root"
     root.mkdir()
-    common = [str(ast), "--gpus", "1", *[x for p in params for x in ("--param", p)]]
+    common = [str(ast), "--replicas", "1", *[x for p in params for x in ("--param", p)]]
     run = lambda *a: subprocess.run([*map(str, a)], capture_output=True, text=True)
     r = run(RUNNER, "datagen", *common, "--root", root)
     assert r.returncode == 0, r.stderr
@@ -470,10 +470,10 @@ def test_trace_of_the_runner_matches_its_dry_run(tmp_path, name, seed, params):
     assert r.returncode == 0, r.stderr
     sha = next(line.split()[1] for line in r.stdout.splitlines() if line.startswith("sha256 "))
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.29", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.32", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": exported.name, "sha256": sha}}]}}}))
     node_dry = tmp_path / "node.dry.json"
-    r = run(RUNNER, "dry-run", node_ast, "--gpus", "1", "--metrics-json", node_dry)
+    r = run(RUNNER, "dry-run", node_ast, "--replicas", "1", "--metrics-json", node_dry)
     assert r.returncode == 0, r.stderr
     nd = json.loads(node_dry.read_text())["total"]
     assert cli(["metrics", str(exported), "-o", str(tmp_path / "ex.json")]) == 0
@@ -485,7 +485,7 @@ def test_trace_of_the_runner_matches_its_dry_run(tmp_path, name, seed, params):
     # one thread per lane under sync; one task per lane on an event loop, a group's members
     # in flight together, under io_uring and libaio: the same run either way
     for backend in ("sync", "io_uring", "libaio"):
-        r = run(RUNNER, "run", node_ast, "--gpus", "1", "--root", root, "--time-scale", "0", "--clean-namespaces", "--posix", backend)
+        r = run(RUNNER, "run", node_ast, "--replicas", "1", "--root", root, "--time-scale", "0", "--clean-namespaces", "--posix", backend)
         assert r.returncode == 0, backend + "\n" + r.stdout + r.stderr
         assert f"fingerprint {fp}" in r.stdout, backend + "\n" + r.stdout
         assert "never CLOSED" in r.stdout
@@ -499,7 +499,7 @@ def test_small_file_abstract_matches_the_trace_of_the_real_loader(tmp_path):
     distribution, not equal to it, and the order differs."""
     case = case_dir("file_per_sample", "imagefolder-jpeg")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("file_per_sample")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("file_per_sample")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -521,7 +521,7 @@ def test_large_sample_abstract_matches_the_trace_of_np_load(tmp_path, which, reu
     distance; 256 say more."""
     case = case_dir("npy_per_sample", f"npy-{which.lower()}")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("npy_per_sample")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("npy_per_sample")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -541,7 +541,7 @@ def test_checkpoint_write_abstract_matches_the_trace_of_dcp_save(tmp_path):
     path checks around `mkdir` that it cannot express are listed here (`ABSTRACTS.md` §3)."""
     case = case_dir("dcp_save", "toy-6-items")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("dcp_save")), "--gpus", "2",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("dcp_save")), "--replicas", "2",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -566,7 +566,7 @@ def test_checkpoint_restore_abstract_matches_the_trace_of_dcp_load(tmp_path, whi
     their names across runs of small ones longer than the buffer: the buffer chain."""
     case = case_dir("dcp_load", which)
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("dcp_load")), "--gpus", "2",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("dcp_load")), "--replicas", "2",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -585,7 +585,7 @@ def test_model_load_abstract_matches_the_trace_of_from_pretrained(tmp_path):
     (`ABSTRACTS.md` §4)."""
     case = case_dir("safetensors_load", "gpt2-random")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("safetensors_load")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("safetensors_load")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"]["counts"], json.loads(dry.read_text())["total"]["counts"]
@@ -603,7 +603,7 @@ def test_ivf_abstract_matches_the_trace_of_faiss_search(tmp_path):
     (`ABSTRACTS.md` §6)."""
     case = case_dir("faiss_ivf_ondisk", "sift1m-ivf1024-pq32")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("faiss_ivf_ondisk")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("faiss_ivf_ondisk")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-01/trace.metrics.json").read_text())["total"]["counts"], json.loads(dry.read_text())["total"]["counts"]
@@ -621,7 +621,7 @@ def test_diskann_search_abstract_matches_the_trace(tmp_path, which, reads_off):
     modeled (`ABSTRACTS.md` §5)."""
     case = case_dir("diskann_search", f"sift1m-{which}")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("diskann_search")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("diskann_search")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-02/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -644,7 +644,7 @@ def test_diskann_build_abstract_matches_the_trace(tmp_path):
     size and the files' small headers and probes are not modeled (`ABSTRACTS.md` §7)."""
     case = case_dir("diskann_build", "sift1m-13-shards")
     dry = tmp_path / "dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("diskann_build")), "--gpus", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("diskann_build")), "--replicas", "1",
                         "--params-file", str(case / "params.json"), "--metrics-json", str(dry), *V1_BLOCKS], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     t, d = json.loads((case / "captures/2026-10-02/trace.metrics.json").read_text())["total"], json.loads(dry.read_text())["total"]
@@ -781,7 +781,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     `open` with its `fstat`, `ioctl`, `lseek`; the `O_DIRECT` path) are in `kit/captures/`."""
     case = case_dir("lmcache_local_disk_tiered", "agentx-tiered")
     out = tmp_path / "trace.jsonl"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered")), "--gpus", "1", "--seed", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered")), "--replicas", "1", "--seed", "1",
                         "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--emit-trace", str(out)], capture_output=True, text=True)
@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.31"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.32"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -841,7 +841,7 @@ def test_kv_tiered_g4_reads_each_chunk_from_a_tier_that_holds_it(tmp_path):
     written or after it was unlinked, which is what the probe over both tiers decides."""
     case = case_dir("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")
     out = tmp_path / "trace.jsonl"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--gpus", "1", "--seed", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1", "--seed", "1",
                         "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--param", "g4_bytes=1228800000", "--emit-trace", str(out)], capture_output=True, text=True)
@@ -897,7 +897,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     eviction lanes of their own."""
     case = case_dir("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")
     out = tmp_path / "trace.jsonl"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--gpus", "1", "--seed", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1", "--seed", "1",
                         "--params-file", str(case / "params.json"), "--param", "sessions=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--param", "g4_bytes=1228800000", "--emit-trace", str(out)], capture_output=True, text=True)
@@ -943,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.31"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.32"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -1021,7 +1021,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.31", name
+        assert ast["ast"] == "0.32", name
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1055,7 +1055,7 @@ def test_kv_shared_abstracts_match_the_traces_of_the_fs_backend(tmp_path):
     got = {}
     for who, ast, params in (("writer", "lmcache_shared_fs", "writer.params.json"), ("reader", "lmcache_shared_fs_reader", "reader.params.json")):
         dry = tmp_path / f"{who}.json"
-        r = subprocess.run([str(RUNNER), "dry-run", str(ast_path(ast)), "--gpus", "1", "--seed", "1",
+        r = subprocess.run([str(RUNNER), "dry-run", str(ast_path(ast)), "--replicas", "1", "--seed", "1",
                             "--params-file", str(case / params), "--metrics-json", str(dry)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         traced = [json.loads((case / f"captures/{c}/{who}.trace.metrics.json").read_text())["total"] for c in ("2026-11-05", "2026-11-05-strace")]
@@ -1084,7 +1084,7 @@ def test_kv_shared_abstracts_match_the_traces_of_the_fs_backend(tmp_path):
 
 
 # Every traced pair under the default tolerances (`DESIGN_REVIEW.md` §3.55): the trace's
-# metrics, the abstract, the fitted parameters, `--gpus`, and the verdict. A pair's
+# metrics, the abstract, the fitted parameters, `--replicas`, and the verdict. A pair's
 # tolerance file, beside its trace document, names the rows the trace cannot show and
 # records, with the reason, the rows that are outside.
 # every trace of a capture with the verdict `compare --judge` gives on it, from the captures' capture.toml
@@ -1110,7 +1110,7 @@ def test_capture_pair_against_the_tolerances(tmp_path, capsys, capture, which, a
     # shares and distances are those at 4 KiB, the counts 768 times fewer, and so the work)
     block = json.loads((capture / f"{which}.metrics.json").read_text())["block"]
     docs = [tmp_path / f"dry.{seed}.json" for seed in (1, 2, 3, 4)]
-    runs = [subprocess.Popen([str(RUNNER), "dry-run", *catalog.runner_args(ast_path(ast), ast, params), "--gpus", str(gpus), "--seed", str(seed),
+    runs = [subprocess.Popen([str(RUNNER), "dry-run", *catalog.runner_args(ast_path(ast), ast, params), "--replicas", str(gpus), "--seed", str(seed),
                               "--metrics-json", str(doc), "--metrics-block", str(block)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             for seed, doc in zip((1, 2, 3, 4), docs)]               # the seeds at once: a dry run's metrics take one core
@@ -1234,9 +1234,9 @@ def test_the_runner_loads_an_export_whose_first_line_did_not_start_first(tmp_pat
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.29", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
-    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--gpus", "1"], capture_output=True, text=True)
+    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
 
@@ -1532,9 +1532,9 @@ def test_the_runner_loads_an_export_that_mkdirs_its_root(tmp_path):
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.29", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
-    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--gpus", "1"], capture_output=True, text=True)
+    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
 
@@ -1576,10 +1576,10 @@ def test_a_short_or_failed_write_moves_what_it_returned(tmp_path):
 def test_the_trace_nodes_dry_run_moves_what_a_short_write_returned(tmp_path):
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.29", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     dry = tmp_path / "node.dry.json"
-    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--gpus", "1", "--metrics-json", str(dry)], capture_output=True, text=True)
+    r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1", "--metrics-json", str(dry)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     nd = json.loads(dry.read_text())["total"]
     assert nd == metrics_of_export(out.read_text().splitlines())["total"]
@@ -1593,12 +1593,12 @@ def test_the_trace_nodes_run_leaves_the_file_a_short_write_left(tmp_path):
     backend, the sync one's `write(2)` at the file position included."""
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.29", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     for backend in ("sync", "io_uring", "libaio"):
         root = tmp_path / ("root-" + backend)
         root.mkdir()
-        r = subprocess.run([str(RUNNER), "run", str(node_ast), "--gpus", "1", "--root", str(root), "--time-scale", "0", "--posix", backend], capture_output=True, text=True)
+        r = subprocess.run([str(RUNNER), "run", str(node_ast), "--replicas", "1", "--root", str(root), "--time-scale", "0", "--posix", backend], capture_output=True, text=True)
         assert r.returncode == 0, backend + "\n" + r.stdout + r.stderr
         assert (root / "out").stat().st_size == 8192, backend
 
@@ -1726,7 +1726,7 @@ def test_kv_tiered_is_a_nodes_timeline(tmp_path):
     start, and G4's names are the same on every node."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.31" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.32" and list(ast["actors"]) == ["node"]
         assert ast["actors"]["node"]["count"] == {"param": "nodes"}
         tl = next(walk(ast, "timeline"))
         assert tl["keyed"] == "lanes"
@@ -1736,7 +1736,7 @@ def test_kv_tiered_is_a_nodes_timeline(tmp_path):
         case = case_dir(name, "agentx-tiered-g4" if name.endswith("g4") else "agentx-tiered")
 
         def dry(nodes, copies, servers=1, trace=None):
-            args = [str(RUNNER), "dry-run", str(ast_path(name)), "--gpus", "1", "--seed", "1",
+            args = [str(RUNNER), "dry-run", str(ast_path(name)), "--replicas", "1", "--seed", "1",
                     "--params-file", str(case / "params.json"), "--param", "sessions=4", "--param", "slots=4",
                     "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                     "--param", "g3_bytes=12288000", "--param", f"nodes={nodes}", "--param", f"copies_node={copies}",

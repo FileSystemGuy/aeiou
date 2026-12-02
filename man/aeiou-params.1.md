@@ -33,7 +33,7 @@ array of these, and it must keep the **kind** of the parameter it is for (its de
 a required parameter's declared `kind`), because the script fixed at build time how each
 slot is consumed (a distribution is drawn, an array is indexed). `abstract` must be the
 document's name; `ast_sha256`, when present, must be its hash; every name must be declared;
-`gpus` may not appear. Under `aeiou run --params-file` a file never replaces what an earlier
+`replicas` and `gpus` may not appear (the runner's, contract 0.32). Under `aeiou run --params-file` a file never replaces what an earlier
 one locked, and `--param` neither; a `run` table, the runner's identity options (`seed`,
 `posix`, `cache`, `s3`, `time_scale`, `rank_rotate`, `write_compress`), is applied only from
 a lock.
@@ -221,7 +221,7 @@ aeiou-params check workloads/input-pipeline/map/file-per-sample/file_per_sample.
 aeiou-params safetensors workloads/model-loading/safetensors-load/safetensors_load.ast.json model-0000?-of-00004.safetensors \
     -o llama.params.json --tp 8
 aeiou-params npz workloads/input-pipeline/map/npy-per-sample/npy_per_sample.ast.json corpus/train/00000/sample_0000000?.npz
-aeiou run workloads/model-loading/safetensors-load/safetensors_load.ast.json --gpus 8 --root /mnt/sut --params-file llama.params.json
+aeiou run workloads/model-loading/safetensors-load/safetensors_load.ast.json --replicas 8 --root /mnt/sut --params-file llama.params.json
 aeiou-params lock workloads/input-pipeline/map/npy-per-sample/cases/unet3d-h100
 aeiou-params lock workloads/input-pipeline/map/npy-per-sample/cases/unet3d-h100 --rules bench.rules.json -o bench-unet3d-h100.lock.json
 ```

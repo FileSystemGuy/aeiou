@@ -52,9 +52,9 @@ def test_fixed_refusals_unknown_keys_and_warnings(tmp_path):
     with pytest.raises(BuildError, match="AEIOU_SEED is set, but --seed is the command line's alone"):
         options.Layers("run", None, env={"AEIOU_SEED": "3"}).fixed("seed", 3, False)
     cfg = tmp_path / "aeiou.toml"
-    cfg.write_text("[datagen]\ngpus = 8\n")
-    with pytest.raises(BuildError, match=r"\[datagen\] gpus is set, but --gpus is the command line's alone"):
-        options.Layers("datagen", cfg, env={}).fixed("gpus", 8, True)
+    cfg.write_text("[datagen]\nreplicas = 8\n")
+    with pytest.raises(BuildError, match=r"\[datagen\] replicas is set, but --replicas is the command line's alone"):
+        options.Layers("datagen", cfg, env={}).fixed("replicas", 8, True)
     # the same key under another subcommand's table is that subcommand's business
     l = options.Layers("run", cfg, env={})
     l.fixed("gpus", 8, True)
@@ -147,9 +147,9 @@ def test_aeiou_datagen_through_the_layers(tmp_path):
     assert (root / "shards").exists() or any(root.iterdir())
     # a fixed option from the environment is refused before anything is written, as a usage
     # error in the suite's frame (test_usage.py has the frame itself)
-    r = _datagen([ast, "--root", tmp_path / "other"], {"AEIOU_GPUS": "4"})
+    r = _datagen([ast, "--root", tmp_path / "other"], {"AEIOU_REPLICAS": "4"})
     assert r.returncode == 2
-    assert r.stderr.startswith("aeiou-datagen: AEIOU_GPUS is set, but --gpus is the command line's alone")
+    assert r.stderr.startswith("aeiou-datagen: AEIOU_REPLICAS is set, but --replicas is the command line's alone")
     assert not (tmp_path / "other").exists()
     # --root from no layer: listed as missing
     r = _datagen([ast], {})

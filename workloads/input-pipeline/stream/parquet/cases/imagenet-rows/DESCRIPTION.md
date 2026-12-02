@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coalesced run of row groups. In the catalog it is `input-pipeline/stream/parquet`: application `pyarrow`, format `parquet`, phase training, domain ai. Not yet decided between the two; the case's README says why (`imagenet-rows`: image data, a vision model), its parameters holding at 1 GPU. Not traced yet. `shards` holds 1,281,167 samples, 1,024 a file (148.8 GiB in 1,252 files), consumed shard by shard in a keyed shuffle; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per GPU): 4 loader workers build 125 batches, up to 1 ahead each; per batch, on the next shard of `shards`, open, fstat twice, read `min(65536, size(s))` at an offset; when `192 + 160 × units(s) + 8 > 65536`, read `192 + 160 × units(s) + 8 − 65536` at an offset; for each `piece` below `⌈units(s) / max(1, 33554432 div size(unit 0 of s))⌉`: on a unit of a unit of it, fadvise WILLNEED; for each `piece` below `⌈units(s) / max(1, 33554432 div size(unit 0 of s))⌉`: on a unit of a unit of it, read `offset(u1) + size(u1) − offset(u0)` at an offset; close; in phase `train`, 500 times: for each `k` below `⌈(step + 1) × batch / samples_per_file⌉ − ⌈step × batch / samples_per_file⌉`: take a batch from `shards`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 GPU (1,681 ops: 653 read, 528 fadvise, 250 fstat, 125 close, 125 open; 14.9 GiB read, nothing written): read runs: large (112 MiB); read requests: medium (28 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.734); reads its own writes: no; share of bytes read that are re-reads: none (0.0491%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.05%).
+pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coalesced run of row groups. In the catalog it is `input-pipeline/stream/parquet`: application `pyarrow`, format `parquet`, phase training, domain ai. Not yet decided between the two; the case's README says why (`imagenet-rows`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `shards` holds 1,281,167 samples, 1,024 a file (148.8 GiB in 1,252 files), consumed shard by shard in a keyed shuffle; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per replica): 4 loader workers build 125 batches, up to 1 ahead each; per batch, on the next shard of `shards`, open, fstat twice, read `min(65536, size(s))` at an offset; when `192 + 160 × units(s) + 8 > 65536`, read `192 + 160 × units(s) + 8 − 65536` at an offset; for each `piece` below `⌈units(s) / max(1, 33554432 div size(unit 0 of s))⌉`: on a unit of a unit of it, fadvise WILLNEED; for each `piece` below `⌈units(s) / max(1, 33554432 div size(unit 0 of s))⌉`: on a unit of a unit of it, read `offset(u1) + size(u1) − offset(u0)` at an offset; close; in phase `train`, 500 times: for each `k` below `⌈(step + 1) × batch / samples_per_file⌉ − ⌈step × batch / samples_per_file⌉`: take a batch from `shards`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (1,681 ops: 653 read, 528 fadvise, 250 fstat, 125 close, 125 open; 14.9 GiB read, nothing written): read runs: large (112 MiB); read requests: medium (28 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.734); reads its own writes: no; share of bytes read that are re-reads: none (0.0491%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.05%).
 
 ## The account
 
@@ -14,6 +14,8 @@ pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coales
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `batch` | 256 | none | count | samples per step: the model's on its accelerator, whose memory sets it |
 | `samples_per_file` | 1,024 | none | count | samples per shard: the job's corpus |
 | `cycle` | 4 | none | count | interleave cycle_length: shards one GPU's pipeline streams concurrently; the job's |
@@ -32,7 +34,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`shards`**, a dataset (`compound`, `stream`): 1,281,167 samples (`samples`), 1,024 (`samples_per_file`) samples a file; consumed as whole files (shards), drawn without replacement from a keyed shuffle and split over the GPUs by position, each read in order. Named `train/shard-{id:05}.parquet`. Sample sizes: lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). Written as format class `parquet`, reader `pyarrow.parquet.ParquetFile`, version `pyarrow 25.0.1`, framing: 2 columns, 64 samples a unit. At these parameters `aeiou datagen` writes 1,252 files in 1 directory, 148.8 GiB in all (a mean file of 121.7 MiB). Dataset seed `0x5eedda90`.
 
-### The `gpu` actor (1 instance, one per GPU)
+### The `gpu` actor (1 instance, one per replica)
 
 - A loader `shards`: 4 (`cycle`) workers, worker w building batches w, w + W, …, each up to 1 (`prefetch`) batches ahead; 125 (`⌈steps × batch / samples_per_file⌉`) batches in all, delivered in batch order. For batch `b`:
   - `s` is the next shard (a whole file) of `shards` from the shuffle, without replacement.
@@ -62,7 +64,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 1,681: 653 `read`, 528 `fadvise`, 250 `fstat`, 125 `close`, 125 `open`; 14.9 GiB read, nothing written.
 

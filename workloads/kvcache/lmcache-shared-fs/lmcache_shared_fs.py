@@ -21,7 +21,7 @@ the store:
                           V14); every lookup hits, nothing is written, and the prompt's new
                           chunks are loaded where the first engine computed them
 
-The reader must be run with the writer's `--seed`, `--gpus` and parameters: the conversation
+The reader must be run with the writer's `--seed`, `--replicas` and parameters: the conversation
 ids are positional draws, and both workloads place them at the same sites.
 
 Exercises: `at` chains (§9.5), an input namespace read by a second abstract, `rename`,

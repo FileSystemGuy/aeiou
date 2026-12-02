@@ -5,7 +5,7 @@
     {
       "name": "diskann_search",
       "abstract": "vector-search/diskann-search/diskann_search.ast.json",
-      "ast_sha256": "7db9b2925ce0d70d5eab174c1d5e80cef7542e74f887939751eb12454a97004e",
+      "ast_sha256": "85c9c3c7fdc325682ad72b1d6d8c1dda07f8648828385e64f3d451f85e590db4",
       "params": {
         "beam": {"default": 4},
         "cache_batch": {"default": 8},
@@ -16,13 +16,15 @@
         "n": {"default": 1000000},
         "near": {"default": {"hotset": {"fraction": 0.003302483487582562, "weight": 1.0}}},
         "node_cache": {"default": 0},
+        "pp": {"default": 1},
         "pq_code": {"default": 32},
         "pq_read": {"default": 2147479552},
         "queries": {"default": 500},
         "rerank": {"default": 500000},
         "sector": {"default": 4096},
         "stream": {"default": 8191},
-        "threads": {"default": 2}
+        "threads": {"default": 2},
+        "tp": {"default": 1}
       },
       "sources": {
         "beam": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
@@ -34,13 +36,15 @@
         "n": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
         "near": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
         "node_cache": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
+        "pp": "abstract",
         "pq_code": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
         "pq_read": "abstract",
         "queries": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
         "rerank": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
         "sector": "abstract",
         "stream": "abstract",
-        "threads": "vector-search/diskann-search/cases/sift1m-nocache/params.json"
+        "threads": "vector-search/diskann-search/cases/sift1m-nocache/params.json",
+        "tp": "abstract"
       }
     }
   ],

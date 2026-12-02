@@ -15,6 +15,6 @@ The mechanism's README (`../../README.md`) has the commands that made them and w
 off them.
 
 ```
-aeiou dry-run ../../lmcache_shared_fs_reader.ast.json --gpus 1 --params-file reader.params.json
-aeiou dry-run ../../lmcache_shared_fs.ast.json --gpus 1 --params-file writer.params.json
+aeiou dry-run ../../lmcache_shared_fs_reader.ast.json --replicas 1 --params-file reader.params.json
+aeiou dry-run ../../lmcache_shared_fs.ast.json --replicas 1 --params-file writer.params.json
 ```

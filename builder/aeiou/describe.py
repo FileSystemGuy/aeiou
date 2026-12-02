@@ -134,12 +134,15 @@ class Describer:
     """One AST at one parameter set. `shape` is a run of the case's `shape.json` (op counts,
     each dataset's projection, the measured attributes) when the catalog has one."""
 
-    def __init__(self, ast: dict, values: dict, gpus: int, *, shape: dict | None = None):
+    def __init__(self, ast: dict, values: dict, replicas: int, *, shape: dict | None = None):
         self.ast = ast
         self._in_timeline = False               # a span reads as a request's wait in a timeline, as elapsed time outside one
         self.params = ast.get("params") or {}
-        self.values = {**{k: default_value(p) for k, p in self.params.items()}, **values, "gpus": gpus}
-        self.gpus = gpus
+        self.values = {**{k: default_value(p) for k, p in self.params.items()}, **values}
+        # the run's scale (contract 0.32): `gpus` is replicas × tp × pp, as the runner's `scale_of`
+        tp, pp = (self.values.get(k, 1) if isinstance(self.values.get(k, 1), int) else 1 for k in ("tp", "pp"))
+        self.values.update(replicas=replicas, gpus=replicas * tp * pp)
+        self.replicas = replicas
         self.shape = shape
         self.datasets = ast.get("datasets") or {}
         self.namespaces = ast.get("namespaces") or {}
@@ -1001,8 +1004,16 @@ class Describer:
 
     # ---- the whole
 
+    @staticmethod
+    def per(actor: dict):
+        """What an actor has one instance of: a replica when its count is the default (contract
+        0.32), a GPU when it is counted `gpus`, else nothing to say."""
+        if "count" not in actor or actor["count"] == {"param": "replicas"}:
+            return "replica"
+        return "GPU" if actor["count"] == {"param": "gpus"} else None
+
     def actor_count(self, name: str, actor: dict):
-        return self.const(actor.get("count", {"param": "gpus"}))
+        return self.const(actor.get("count", {"param": "replicas"}))
 
     def paragraph(self, context: list[str]) -> str:
         """The paragraph: what it is, what it reads and writes, what each actor does, and its shape."""
@@ -1027,8 +1038,9 @@ class Describer:
             s.append(f"It {role} the objects of `{name}`, each {sz}.")
         for name, actor in (self.ast.get("actors") or {}).items():
             n = self.actor_count(name, actor)
+            per = self.per(actor)
             who = (f"each of the {_num(n)} `{name}` actors" if n != 1 else f"the one `{name}` actor") + (
-                " (one per GPU)" if "count" not in actor else "")
+                f" (one per {per})" if per else "")
             s.append(_sentence(f"{who[0].upper()}{who[1:]}: {self.gist(actor['body'])}"))
         if self.shape:
             s.append(_sentence(self.shape_gist()))
@@ -1045,7 +1057,7 @@ class Describer:
                 continue
             v = self._measure(n, a["value"]) if a["value"] is not None else a["class"]
             attrs.append(f"{MEASURE_WORDS.get(n, n)}: {a['class']}" + ("" if v == a["class"] else f" ({v})"))
-        head = f"Measured by dry run at {_plural(sh['gpus'], 'GPU')}"
+        head = f"Measured by dry run at {_plural(sh['replicas'], 'replica')}"
         return head + (f" ({_num(sh['ops'])} ops: {counts}; {rw})" if counts else "") + ": " + "; ".join(attrs)
 
     @staticmethod
@@ -1084,7 +1096,8 @@ class Describer:
                 out += [" ".join(self.namespace(name, n)), ""]
         for name, actor in (self.ast.get("actors") or {}).items():
             n = self.actor_count(name, actor)
-            many = (f"{_plural(n, 'instance')}, one per GPU" if "count" not in actor
+            per = self.per(actor)
+            many = (f"{_plural(n, 'instance')}, one per {per}" if per
                     else f"{self.value(actor['count'], 'count')} instances")
             out += [f"### The `{name}` actor ({many})", ""]
             if actor.get("doc"):
@@ -1098,7 +1111,7 @@ class Describer:
     def shape_table(self) -> list[str]:
         sh = self.shape
         out = ["### Measured shape", "",
-               f"From `aeiou dry-run --metrics-json` at {_plural(sh['gpus'], 'GPU')}, the median of seeds "
+               f"From `aeiou dry-run --metrics-json` at {_plural(sh['replicas'], 'replica')}, the median of seeds "
                f"{', '.join(map(str, sh['seeds']))}" + ("" if sh["stable"] else f"; the seeds differ on {', '.join(sh['moving'])}") + "."]
         if sh.get("counts"):
             out += ["", f"Ops in all (seed {sh['seeds'][0]}): {_num(sh['ops'])}: " +

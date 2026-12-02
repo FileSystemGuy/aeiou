@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "parquet_stream",
-      "ast_sha256": "82368af81d4e8b5e3d31a2dc8740f3fe8923713807aa8b498029dc7c93ae792f",
+      "ast_sha256": "59ce1b52f1fcbf9c78a4ccf511acaebd61c64b5711d33135ca42083e59f51e89",
       "params": "case.lock.json",
-      "params_sha256": "c2819bd1150a45402cf9d367068ddf5b007ac1044ba745bb4f8ae6fe605fa01e",
-      "gpus": 1,
+      "params_sha256": "f7db56481e403b74a5bf5c1266ac93c548b7627890615ebe59cfb4226624eee7",
+      "replicas": 1,
       "seeds": [
         1,
         2,

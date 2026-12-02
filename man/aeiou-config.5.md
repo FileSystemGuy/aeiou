@@ -166,7 +166,7 @@ sides may come from different layers.
 
 ## OPTIONS BY KIND
 
-**aeiou run.** Fixed: the abstract, `--gpus`, `--seed`, `--param`, `--params-file`, `--subset`,
+**aeiou run.** Fixed: the abstract, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`,
 `--posix`, `--cache`, `--s3`, `--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`,
 `--ignore-limits`. Layered: `--root`, `--endpoint`, `--threads`, `--buffer-mib`, `--write-compress`,
 `--time-scale`, the io_uring knobs (`--iowq-max-workers`, `--sqpoll`, `--sqpoll-shared`,
@@ -174,14 +174,14 @@ sides may come from different layers.
 `--object-threads`, `--object-part-mib`, `--rank`, `--ranks`, `--coordinator`, `--rank-rotate`, `--max-gap`, `--require-cold`,
 `--drop-caches`, `--report-json`, `--report-takes`.
 
-**aeiou datagen** and **aeiou-datagen.** Fixed: the abstract, `--gpus`, `--param`,
+**aeiou datagen** and **aeiou-datagen.** Fixed: the abstract, `--replicas`, `--param`,
 `--params-file`, `--dedupe`, `--compress`, `--dataset` (the payload is part of what the
 run compares), and for **aeiou datagen** `--ignore-space` (a safety check) and `--resume`,
 `--grow`, `--shrink`, `--settle` (the dataset root changed). Layered: `--root`,
 `--endpoint`, `--writers`, `--rank`, `--ranks`, `--coordinator`, and for **aeiou datagen**
 `--object-threads` and `--progress-secs`.
 
-**aeiou dry-run.** Fixed: the identity (the abstract, `--gpus`, `--seed`, `--param`,
+**aeiou dry-run.** Fixed: the identity (the abstract, `--replicas`, `--seed`, `--param`,
 `--params-file`) and the output and metrics flags. Layered: `--threads`, `--ranks`.
 
 **aeiou check.** Only `--config` itself; the block shows the files and the config file.
@@ -205,7 +205,7 @@ require-cold = true
 
 # the launcher sets AEIOU_RANK per host; AEIOU_CONFIG is in the service environment
 AEIOU_CONFIG=/etc/aeiou.toml AEIOU_RANK=$SLURM_PROCID \
-    aeiou run x.ast.json --gpus 64 --seed 1 --ranks 8 --coordinator n1:7311 --no-require-cold
+    aeiou run x.ast.json --replicas 64 --seed 1 --ranks 8 --coordinator n1:7311 --no-require-cold
 ```
 
 The last line turns off, for this run, the cold requirement the file turned on.

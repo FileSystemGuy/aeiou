@@ -40,10 +40,10 @@ fn a_span_outside_a_timeline_leaves_the_plan_as_it_was() {
     let dir = crate::common::tmpdir("spans", "plan");
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let mut fps = Vec::new();
-    for (name, version, wrap) in [("bare", "0.29", false), ("span", "0.29", true)] {
+    for (name, version, wrap) in [("bare", "0.32", false), ("span", "0.32", true)] {
         let p = dir.join(format!("{name}.ast.json"));
         std::fs::write(&p, doc(version, passes(wrap))).unwrap();
-        let o = std::process::Command::new(aeiou).args(["dry-run", p.to_str().unwrap(), "--gpus", "1"]).output().unwrap();
+        let o = std::process::Command::new(aeiou).args(["dry-run", p.to_str().unwrap(), "--replicas", "1"]).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert!(String::from_utf8_lossy(&o.stdout).contains("by kind: open=16 close=16 read=4 write=12"), "{}", String::from_utf8_lossy(&o.stdout));
         fps.push(fingerprint(&o).expect("a fingerprint"));
@@ -60,9 +60,9 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
     let dir = crate::common::tmpdir("spans", "run");
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let p = dir.join("t.ast.json");
-    std::fs::write(&p, doc("0.29", passes(true))).unwrap();
+    std::fs::write(&p, doc("0.32", passes(true))).unwrap();
     let a = p.to_str().unwrap();
-    let dry = std::process::Command::new(aeiou).args(["dry-run", a, "--gpus", "1"]).output().unwrap();
+    let dry = std::process::Command::new(aeiou).args(["dry-run", a, "--replicas", "1"]).output().unwrap();
     assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
@@ -70,7 +70,7 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
         let report = dir.join(format!("{posix}.json"));
         let t0 = std::time::Instant::now();
         let r = std::process::Command::new(aeiou)
-            .args(["run", a, "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
+            .args(["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
             .output()
             .unwrap();
         let took = t0.elapsed().as_nanos() as i64;
@@ -104,13 +104,13 @@ fn a_span_in_a_parallels_sub_actors_is_timed_in_each() {
         {"compute": {"ns": 1000}}]);
     let body = json!([{"parallel": {"index": "th", "width": 2, "body": [{"loop": {"index": "q", "to": 3, "body": query}}]}}]);
     let p = dir.join("t.ast.json");
-    std::fs::write(&p, doc("0.29", body)).unwrap();
+    std::fs::write(&p, doc("0.32", body)).unwrap();
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
         let report = dir.join(format!("{posix}.json"));
         let r = std::process::Command::new(aeiou)
-            .args(["run", p.to_str().unwrap(), "--gpus", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
+            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
             .output()
             .unwrap();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
@@ -129,18 +129,18 @@ fn the_validator_holds_a_span_outside_a_timeline_to_its_rules() {
     let refused = |version: &str, body: Value| aeiou::validate::check(&aeiou::ast::parse(&doc(version, body)).expect("parses"));
     let stat = json!({"stat": {"file": obj(json!(0))}});
     let span = |name: &str, body: Value| json!({"span": {"name": name, "body": body}});
-    assert_eq!(refused("0.29", json!([span("a", json!([stat.clone(), {"parallel": {"index": "k", "width": 2, "body": [stat.clone()]}}]))])), Vec::<String>::new());
+    assert_eq!(refused("0.32", json!([span("a", json!([stat.clone(), {"parallel": {"index": "k", "width": 2, "body": [stat.clone()]}}]))])), Vec::<String>::new());
     let why = "outside a timeline a span measures its own ops and a joined `parallel`'s, never compute or a wait on another actor (V36)";
     for (node, what) in [(json!({"compute": {"ns": 1}}), "compute"), (json!({"barrier": {"scope": "host"}}), "barrier"),
                          (json!({"loader": {"name": "q", "index": "b", "workers": 1, "prefetch": 1, "batches": 1, "body": []}}), "loader"),
                          (json!({"timeline": {"name": "tl", "body": []}}), "timeline")] {
-        let e = refused("0.29", json!([span("a", json!([{"loop": {"index": "i", "to": 1, "body": [node]}}]))]));
+        let e = refused("0.32", json!([span("a", json!([{"loop": {"index": "i", "to": 1, "body": [node]}}]))]));
         assert!(e.iter().any(|m| m.ends_with(&format!("a `{what}` in span `a`: {why}"))), "{what}: {e:#?}");
     }
-    let e = refused("0.29", json!([{"span": {"name": "a", "staging": "w", "body": []}}]));
+    let e = refused("0.32", json!([{"span": {"name": "a", "staging": "w", "body": []}}]));
     assert!(e.iter().any(|m| m.ends_with("span `a`: `staging` names a timeline's workers, and no timeline encloses it (V36)")), "{e:#?}");
-    let e = refused("0.29", json!([span("a", json!([{"parallel": {"index": "k", "width": 1, "body": [span("b", json!([]))]}}]))]));
+    let e = refused("0.32", json!([span("a", json!([{"parallel": {"index": "k", "width": 1, "body": [span("b", json!([]))]}}]))]));
     assert!(e.iter().any(|m| m.ends_with("a span inside span `a`: a lane's wait is measured once (V36)")), "{e:#?}");
     // contract 0.24 is below the floor since 2026-11-23: no version distinguishes a document with such a span
-    assert_eq!(refused("0.29", json!([span("a", json!([]))])), Vec::<String>::new());
+    assert_eq!(refused("0.32", json!([span("a", json!([]))])), Vec::<String>::new());
 }

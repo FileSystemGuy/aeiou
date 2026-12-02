@@ -1,8 +1,20 @@
 {
-  "ast": "0.29",
+  "ast": "0.32",
   "name": "lmcache_shared_fs_reader",
   "doc": "A cold engine in front of the store a lmcache_shared_fs run filled: every lookup hits, every chunk it does not hold is read, nothing is written.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "concurrency": {
       "unit": "count",
       "doc": "request slots per engine [load]",
@@ -1983,11 +1995,10 @@
     "generator": {
       "script": "lmcache_shared_fs.py",
       "sha256": "5e70249f0eeafcf349324cb02bfed4288b8ae94b27e41b2bb55c972b7c33a73f",
-      "builder_version": "0.4.0",
-      "git": "a4f623f99345"
+      "builder_version": "0.5.0",
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "built_twice_identical": true,
-    "ast_sha256": "b2f43e61e6cade9bc9cf91b0238d0b71c02f7c6d9a258b54c71fca1460d25e6d"
+    "ast_sha256": "c10707dcdf6bc029783e2d8b569611cc7050b57486f0e2c6a18c5d04099438e0"
   }
 }

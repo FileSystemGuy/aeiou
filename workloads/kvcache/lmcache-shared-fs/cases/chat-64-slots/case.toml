@@ -2,7 +2,7 @@
 kind = "unsettled"
 modality = "text"
 model-family = "llm"
-gpus = [1]          # the GPU counts its parameters hold at; the shape is measured at the first
+replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
 length = "requests"   # the parameter that only makes the run longer: check re-measures the shape at the smallest value that still gives it
 
 [[run]]

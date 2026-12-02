@@ -1,8 +1,20 @@
 {
-  "ast": "0.31",
+  "ast": "0.32",
   "name": "lmcache_local_disk_tiered_g4",
   "doc": "One engine's sessions on a timeline: slots, G1 (vLLM's pool), G2, and two L2 adapters, G3 and G4, each a directory under test.",
   "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
     "sessions": {
       "unit": "count",
       "doc": "sessions served by every node's engines together, session s by copy s mod (nodes × copies_node), so node s mod nodes [load]",
@@ -36087,9 +36099,9 @@
       "script": "lmcache_local_disk_tiered.py",
       "sha256": "c25cf0d62e19fd310e92ba43a18f086f7476f99c9e5391231bf61bb563203977",
       "builder_version": "0.5.0",
-      "git": "e342ef5cdca8-dirty"
+      "git": "ddf8eaf79075"
     },
     "python": "3.12.13",
-    "ast_sha256": "cdbc9d389860553f821c91e051d7d095eb690ae96e5c4f6d92f6f5f18e2fafd7"
+    "ast_sha256": "d7c8294601c9a8fcca31ff0af34877626f25a651cb56b413a3b7dc1d5c81492c"
   }
 }

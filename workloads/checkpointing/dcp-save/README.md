@@ -16,7 +16,7 @@ strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e tra
     python kit/save.py /mnt/nfs/out 2 2               # ranks, checkpoints
 aeiou-trace metrics trace.txt --root /mnt/nfs/out \
     --instance-root <pid of rank 0> --instance-root <pid of rank 1> -o $C/captures/2026-10-01/trace.metrics.json
-aeiou dry-run dcp_save.ast.json --gpus 2 \
+aeiou dry-run dcp_save.ast.json --replicas 2 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 aeiou-trace compare $C/captures/2026-10-01/trace.metrics.json abstract.metrics.json
 ```

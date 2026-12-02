@@ -9,7 +9,7 @@ aeiou-catalog - the workload catalog: check the records under workloads/ against
 ```
 aeiou-catalog check [--workloads DIR] [--runner PATH] [--no-shapes] [--jobs N]
 aeiou-catalog write [--workloads DIR] [--runner PATH] [--no-shapes] [--jobs N] [--all-shapes]
-aeiou-catalog describe [--params-file FILE] [--gpus N] [--workloads DIR] [--runner PATH] [--no-shapes] AST
+aeiou-catalog describe [--params-file FILE] [--replicas N] [--workloads DIR] [--runner PATH] [--no-shapes] AST
 aeiou-catalog --help | --version
 ```
 
@@ -27,9 +27,9 @@ The records are TOML files a person writes:
 - `<category>/[<class>/]<mechanism>/mechanism.toml`: the curated attributes that hold for
   every case (`category`; `class` where the category has classes; `application`, `format`;
   `phase` and `domain`, each one value or a list), and a `[defaults]` table
-  (`ast`, `gpus`, `length`) when the mechanism has no case yet, so that its row shows the
+  (`ast`, `replicas`, `length`) when the mechanism has no case yet, so that its row shows the
   abstract at its defaults.
-- `cases/<case>/case.toml`: `kind`, `modality`, and `model-family`; `gpus`, the GPU counts its parameters
+- `cases/<case>/case.toml`: `kind`, `modality`, and `model-family`; `replicas`, the replica counts its parameters
   hold at (the shape is measured at the first); `length`, the parameter that only makes the
   run longer (`requests`, `queries`, `calls`), absent when none does (a training job's `steps`
   is not one: fewer steps than an epoch drop the next epoch's re-reads);
@@ -167,7 +167,7 @@ measures a case's (seeds 1, 2, and 3), no length halved.
 - **--params-file** *FILE*
 
   A parameter file of it (**aeiou-params**(1)); its defaults when absent.
-- **--gpus** *N*
+- **--replicas** *N*
 
   The GPU count. Default 1.
 - **--workloads** *DIR*
@@ -216,7 +216,7 @@ measures a case's (seeds 1, 2, and 3), no length halved.
   an abstract or parameter file the schema rejects.
 - **2**
 
-  A usage error, in the frame every tool of the suite shares: among them `--gpus` below 1,
+  A usage error, in the frame every tool of the suite shares: among them `--replicas` below 1,
   or an abstract that is not there or not JSON.
 
 ## EXAMPLES

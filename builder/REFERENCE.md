@@ -56,7 +56,7 @@ train = w.dataset("train", pattern="train/{id div 1300:05}/img_{id:09}.jpg", lay
 ckpt = w.namespace("ckpt", pattern="ckpt/step_{step:06}/__{rank}_0.distcp",
                    fields={"step": int, "rank": int}, size="as_written", seed=0x5eed_da82)
 
-with w.actor("gpu") as gpu:                              # count defaults to the reserved `gpus`
+with w.actor("gpu") as gpu:                              # count defaults to the reserved `replicas`
     with gpu.loader("batches", workers=P.workers, prefetch=P.prefetch, batches=P.steps) as worker:
         with worker.loop("j", P.batch):
             f = worker.let("f", train.consume())         # position = gpu + G·(b·batch + j)
@@ -321,7 +321,7 @@ those belong in one place.
 | At construction (Python traceback) | At `build()` / `write()` (schema + `schema/check.py`) |
 |---|---|
 | Python control flow over a node; `/`; callables or foreign objects in a node | every rule in `schema/README.md` §4, on the emitted AST, with JSON-pointer paths |
-| unknown flag, errno, ioctl, whence, unit; duplicate flag; `gpus` as a param | unresolved names (a `ref` never bound, an unknown dataset) |
+| unknown flag, errno, ioctl, whence, unit; duplicate flag; `replicas`, `gpus`, or an author's `tp` or `pp` as a param (the builder declares `tp` and `pp`, contract 0.32) | unresolved names (a `ref` never bound, an unknown dataset) |
 | `x @ e` on a binding of the same loop body (itself included) unless `e` is `i - d` with `d` provably ≥ 1: a literal, a draw with that minimum, or `add` of such a term and one provably ≥ 0 (a `mod`, a loop index, a draw with minimum ≥ 0; contract 0.5; a required parameter passes and its value is judged when given, 0.13) (V3) | `consume` outside any loop, a second `consume` of one dataset, or a `consume` under a loop, `parallel`, or `loader` whose count varies with an enclosing loop (V6) |
 | `until_eof` on an `as_written` object through a different binding (V4) | AST size |
 | index shadowing; `every` outside a loop; channel not declared; namespace fields vs pattern | |
@@ -385,7 +385,7 @@ an abstract to a trace over it. `tests/test_formats.py` runs the same comparison
 archive written in memory by the installed NumPy (`DESIGN_REVIEW.md` §3.53, §3.54).
 
 `defaults` writes every default as a set to edit or fit; `check` applies the runner's rules
-(declared names, no `gpus`, same kind as the default: scalar, array of the same element kind,
+(declared names, no `replicas` or `gpus`, same kind as the default: scalar, array of the same element kind,
 or distribution); `safetensors` reads real shard headers and emits `safetensors_load`'s tensor
 table (`shard`, `off`, `bytes`, `split`, `rows`, `row_bytes`, `hdr_len`, `shards`,
 `shard_bytes`, `tp`), deciding column- or row-parallel by tensor name (`--column`, `--row`,
@@ -464,7 +464,7 @@ HDF5, and Parquet), to directories and object stores, faster, and alone has `--r
 `--grow`, `--shrink`, and `--settle`. `aeiou-datagen` gets no new features and stays, until it
 is retired, the byte and behaviour reference the tests compare the Rust writer with.
 
-**`aeiou-datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--gpus G] [--dedupe D]
+**`aeiou-datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--replicas R] [--dedupe D]
 [--compress C] [--writers N] [--dataset NAME]… [--ranks R --rank r --coordinator HOST:PORT] [--config FILE]** writes every dataset that has a format class:
 names from the pattern, sizes from the dataset seed (`rng.py` is the runner's sampler),
 bytes under `aeiou-positional/4` (numpy's `SFC64` in 4 KiB pieces, `payload_block`; each
@@ -500,7 +500,7 @@ messages serde's externally tagged form of `coord.rs`'s `Msg`, of which a datage
 `Hello`, `Welcome`, `Ready`, `Start`, `Done`, `Result`, `Stop`, and `Heartbeat`, with the
 runner's windows (120 s to connect, a heartbeat after 5 s idle, a peer silent for 30 s
 gone). Rank 0 runs the `Server` on threads and connects to it as every rank does. The
-identity is the abstract's hash, `--gpus`, the parameters, `--dedupe`, `--compress`, and
+identity is the abstract's hash, `--replicas`, the parameters, `--dedupe`, `--compress`, and
 `--dataset`, compared by its canonical hash and, when it differs, field by field. The order
 is the runner's: every rank checks its roots are empty and makes them, the gate opens once
 every rank is ready, rank *r* writes ids `[r·⌈N/R⌉, (r+1)·⌈N/R⌉)` of every dataset with
@@ -601,7 +601,7 @@ and its `requests.jsonl` for a bucket's.
 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>
 aeiou-trace metrics trace.txt --root /mnt/data [--exclude GLOB]… [--metrics-block BYTES]
             [--instance-root PID]… [--chain-gap-us US] [--cwd DIR] -o trace.metrics.json
-aeiou dry-run x.ast.json --gpus 1 --params-file fitted.params.json --metrics-json abstract.metrics.json
+aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --metrics-json abstract.metrics.json
 aeiou-trace compare trace.metrics.json abstract.metrics.json [--template-b NAME] [--only PREFIX]… [--max-distance X]
 aeiou-trace compare trace.metrics.json abstract.metrics.json --judge [--self other-seed.metrics.json]… [--tolerances FILE]
 ```
@@ -692,9 +692,9 @@ verdict, and the comparison exits 0 only when at least one row was judged and no
 
 - **Allowed distance** = the tolerance of the row's class + the row's largest distance
   between B and each `--self` document. A `--self` document is the same abstract, same
-  parameters and `--gpus`, at another seed (`aeiou dry-run --seed N --metrics-json`): an
+  parameters and `--replicas`, at another seed (`aeiou dry-run --seed N --metrics-json`): an
   abstract is not asked to be nearer the trace than it is to itself. Three other seeds is
-  what the tests use. The tool checks the abstract's hash, `--gpus`, ~~block, and sample~~ and block of a
+  what the tests use. The tool checks the abstract's hash, `--replicas`, ~~block, and sample~~ and block of a
   `--self` document; it cannot check the parameters, which the document does not carry.
 - **Which rows (2026-10-22, `DESIGN_REVIEW.md` §3.79).** The extent rows when both documents
   have extents; the block rows when both have blocks, which a capture taken before then
@@ -815,7 +815,7 @@ an empty store, then a restarted engine on the filled one, sent the same request
 (`lmcache_local_disk`'s `kit/replay.py --save`, `--replay`). `workloads/kvcache/lmcache-shared-fs/lmcache_shared_fs.py` emits both abstracts,
 `lmcache_shared_fs` and `lmcache_shared_fs_reader`; the reader takes the writer's namespace as
 `input` and `same_run` (contract 0.4: `w.namespace(..., input=True, same_run=True)`), so a run
-without the writer's `--seed`, `--gpus`, and parameters is refused before the gate
+without the writer's `--seed`, `--replicas`, and parameters is refused before the gate
 (`DESIGN_REVIEW.md` §3.52, decided 2026-10-02).
 
 **Where a dataset or namespace lives is declared in the script** (contract 0.6,
@@ -1147,8 +1147,8 @@ an AST or a parameter file.
 
 | File | Holds |
 |---|---|
-| `<category>/[<class>/]<mechanism>/mechanism.toml` | `category`, `class` (where the category has classes), `application`, `format`, `phase` and `domain` (one value or a list); a `[defaults]` table (`ast`, `gpus`, `length`) while the mechanism has no case, so its row is the abstract at its defaults |
-| `cases/<case>/case.toml` | `kind`, `modality`, `model-family`; `gpus` (the counts its parameters hold at; the shape uses the first); `length` (the parameter that only lengthens the run: `requests`, `queries`, `calls`); ~~`metrics_block` (a KV chunk for the KV cases, so every access is one block)~~ (gone 2026-10-22 with blocks, `DESIGN_REVIEW.md` §3.79); one `[[run]]` (`ast`, `params`, one fragment or a list) per AST |
+| `<category>/[<class>/]<mechanism>/mechanism.toml` | `category`, `class` (where the category has classes), `application`, `format`, `phase` and `domain` (one value or a list); a `[defaults]` table (`ast`, `replicas`, `length`) while the mechanism has no case, so its row is the abstract at its defaults |
+| `cases/<case>/case.toml` | `kind`, `modality`, `model-family`; `replicas` (the replica counts its parameters hold at, ~~`gpus`~~ until contract 0.32; the shape uses the first); `length` (the parameter that only lengthens the run: `requests`, `queries`, `calls`); ~~`metrics_block` (a KV chunk for the KV cases, so every access is one block)~~ (gone 2026-10-22 with blocks, `DESIGN_REVIEW.md` §3.79); one `[[run]]` (`ast`, `params`, one fragment or a list) per AST |
 | `captures/<capture>/capture.toml` | `raw_trace` (a pointer, or `"not retained"`); one `[[pair]]` per trace (`trace` stem, `ast`, `params` when the capture's fit differs, `verdict`) |
 
 `test_trace.py` reads its pairs from the capture records (`catalog.capture_pairs`), so a
@@ -1231,7 +1231,7 @@ Expressions over parameters and literals are worked out and shown with their for
 stay formulas; distributions are given with percentiles computed from their parameters. `write`
 writes each case's `DESCRIPTION.md` (`DESCRIPTION.defaults.md` for a defaults row) and the
 paragraphs into `CATALOG.md`; `check` holds them to what it renders. `aeiou-catalog describe AST
-[--params-file FILE] [--gpus N]` prints one for any abstract, its shape measured by dry run
+[--params-file FILE] [--replicas N]` prints one for any abstract, its shape measured by dry run
 unless `--no-shapes`. `test_catalog.py` holds the describer's kinds to the schema's.
 
 **The commands.** `check` validates the records, re-measures every shape at its check
@@ -1282,7 +1282,7 @@ at a shorter one (above); KV cases measured in chunk-sized blocks (the shares ar
 4 KiB, the work far less); a training job's `steps` is never a `length`; a tolerance may give
 both a relative and an absolute bound, either enough (`metadata`: 5 % or 0.005, since a ratio
 near zero moves by more than 5 % with no class seeing it); a case with two runs is two rows;
-the derived attributes per run; ~~`metrics_block`,~~ `gpus` and the length in `case.toml`
+the derived attributes per run; ~~`metrics_block`,~~ `replicas` and the length in `case.toml`
 rather than the dictionary, being what the case runs rather than what it is.
 
 ## 9. Not yet

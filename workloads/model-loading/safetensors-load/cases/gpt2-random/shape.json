@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "safetensors_load",
-      "ast_sha256": "42c64410df13abbd4aff59f8a0634454f2a44e11c56799ee32e1cebffbe77024",
+      "ast_sha256": "0e4c07c9cd3ac0c4c9833bd21b393d85b4a8792fc02a7ccec4dd5b3d517b75bf",
       "params": "case.lock.json",
-      "params_sha256": "bf22481cfc91228d95bd10222fb4ae7ee2093001df5dd940b040ebd2901d134b",
-      "gpus": 1,
+      "params_sha256": "967780f59374faac08ab32e62b34ed5c56fbbc8716dec6565f85a1c1ec586889",
+      "replicas": 1,
       "seeds": [
         1,
         2,

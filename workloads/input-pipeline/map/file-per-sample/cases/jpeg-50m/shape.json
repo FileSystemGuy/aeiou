@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "file_per_sample",
-      "ast_sha256": "cbb31eede0af64212e8e649178b58a26d0602e0fdd5f87d1c9974ad801da2a6b",
+      "ast_sha256": "d44e217d795a9995d66cccf62f1d21518b9007df57c589baab143b6f1d257e9b",
       "params": "case.lock.json",
-      "params_sha256": "177dbde687d7a7783ce24f26b4fbe42db229de15b81eeb48f16169ddc59076c9",
-      "gpus": 1,
+      "params_sha256": "3f52126db41eee3958e753670705df55dc6fa9a2983e322af759ace7db215ef7",
+      "replicas": 1,
       "seeds": [
         1,
         2,

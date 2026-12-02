@@ -119,8 +119,8 @@ wanted. If **aeiou-launch** itself is killed (`SIGKILL`), the commands are not s
 The corpus written by the fifty hosts that will run against it, then a run on them:
 
 ```
-aeiou-launch 'client[01-50]' -- aeiou datagen --case jpeg-50m --gpus 400 --root /mnt/sut
-aeiou-launch 'client[01-50]' -- aeiou run --case jpeg-50m --gpus 400 --root /mnt/sut --drop-caches
+aeiou-launch 'client[01-50]' -- aeiou datagen --case jpeg-50m --replicas 400 --root /mnt/sut
+aeiou-launch 'client[01-50]' -- aeiou run --case jpeg-50m --replicas 400 --root /mnt/sut --drop-caches
 ```
 
 A write run on four hosts, then the restore on the same hosts with each reading what another
@@ -128,8 +128,8 @@ wrote; `save.lock.json` and `load.lock.json` are the locks of a `dcp_save` case 
 `dcp_load` case that reads its checkpoint, both holding at 32 GPUs:
 
 ```
-aeiou-launch n1 n2 n3 n4 -- aeiou run --case-file save.lock.json --gpus 32 --root /mnt/sut --seed 7
-aeiou-launch n1 n2 n3 n4 -- aeiou run --case-file load.lock.json --gpus 32 --root /mnt/sut --seed 7 \
+aeiou-launch n1 n2 n3 n4 -- aeiou run --case-file save.lock.json --replicas 32 --root /mnt/sut --seed 7
+aeiou-launch n1 n2 n3 n4 -- aeiou run --case-file load.lock.json --replicas 32 --root /mnt/sut --seed 7 \
     --rank-rotate 1 --max-gap 30 --require-cold
 ```
 
@@ -137,7 +137,7 @@ Two hundred hosts from a file, loading a model whose tensor table `llama.params.
 (made by **aeiou-params**(1) `safetensors` from its shards):
 
 ```
-aeiou-launch -f hosts.txt -- aeiou run safetensors_load.ast.json --gpus 1600 --root /mnt/sut \
+aeiou-launch -f hosts.txt -- aeiou run safetensors_load.ast.json --replicas 1600 --root /mnt/sut \
     --params-file llama.params.json
 ```
 

@@ -10,7 +10,7 @@ use aeiou::eval::{build_model, Config, Params};
 use aeiou::vm::{run_actor, Op, OpCtx, OpKind, Sink};
 
 fn config(gpus: i64, seed: u64, params: &[(&str, &str)]) -> Config {
-    Config { seed, gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
+    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
 }
 
 /// `config` for file_per_sample: its old defaults under `params` (required since 2026-10-22).
@@ -63,44 +63,44 @@ fn hashes_match_check_py() {
         // 2026-10-23: the job's and the model's values required (its unsettled case four-items), `buf` and `meta_buf`
         // the st_blksize of its input namespaces (contract 0.12), DESIGN_REVIEW §3.78
         // 2026-11-22: a rank's restore in a span outside a timeline, `load` (contract 0.24), no fingerprint changed
-        ("dcp_load", "fea7dfdfdc525b4f5d3fe3b6f693cb06ab6349e5ac0b511505deae3315f55303"),
+        ("dcp_load", "074b58a5cf42d2ba67ce55c907c6528da6eef9bba277fe9d879c4474f151205c"),
         // 2026-10-23: the job's and the GPU's values required (its unsettled case four-items), `buf` and `xfer`
         // the st_blksize of its namespace (contract 0.12), DESIGN_REVIEW §3.78
         // 2026-11-22: a rank's shard file in a span outside a timeline, `shard` (contract 0.24), no fingerprint changed
-        ("dcp_save", "26fda535781da3b717088b88de6d3450728fe1788c5f8930c9fe4a660b590128"),
+        ("dcp_save", "e23b28b1737ba8e3e74ddb3e0a89fa05da9e7571677e813a3d8f19dc2f612f8a"),
         // lmcache_local_disk, here from 2026-09-30, retired 2026-11-14 with its four cases (DESIGN_REVIEW §3.99, the
         // addendum "The slot model retired"): its last hash 9b6a8fd06dc4d739044a3588c84b0f534e4afa4dd4f62fdf402ac53bc95add00
         // 2026-10-23: the model's shards and tensor table and the deployment's tp required (its unsettled case
         // five-tensors), DESIGN_REVIEW §3.78
-        ("safetensors_load", "8693fe8f1f96e32899a9ec18bc47328ac84100ce985a44b49b114dd5a697b7a6"),
+        ("safetensors_load", "9adc29330c619860235daa27185b4a1351dcbf48606bd810e9e104a23b363dd8"),
         // 2026-10-02: the `enumerate` phase, on by default (`walk` since 2026-10-13); 2026-10-22: the job's and the
         // GPU's values required (the use case unet3d-h100), the read sizes st_blksize, DESIGN_REVIEW §3.78; 2026-10-30:
         // the read loop under a buffer smaller than NumPy's chunk, from its trace (it divided by zero), the
         // fingerprints at a 1 MiB buffer unchanged
-        ("npy_per_sample", "76855e9a7aed4e2a86871d67cf13a0949e89e81a6153a23880e47b58692277a8"),
+        ("npy_per_sample", "78222bc7903d783e6f0c3f9dbab24209fcc641ccbe60d50cf98a3e2cb6c579d7"),
         // 2026-10-02: `enumerate` on by default; 2026-10-22: the job's and the GPU's values and the corpus's median
         // required (its unsettled case jpeg-50m), the read sizes st_blksize, DESIGN_REVIEW §3.78
-        ("file_per_sample", "f72b3fa1a4b2cff9c41f4c83913f2a8f0c7b604ed0c91bef88b14d56c60cf278"),
+        ("file_per_sample", "3ad8619918de337a96266fd930af079aac9ea57f75c2babceec9ac689796c8a0"),
         // 2026-10-23: the base's shape, the build's configuration, its graphs, and its compute required, the
         // disk index's sectors derived from the graph's degree (the traced example sift1m-13-shards), DESIGN_REVIEW §3.78
-        ("diskann_build", "82fd7017215809c2bc219ddf52a247499da4a81a33d7cb97b660548a0b1ace83"),
+        ("diskann_build", "f4787f9f36cc81fa5f6f79d3518aa8d383b0093db377d97c33b8de98f02e09ff"),
         // 2026-10-23: the index (as diskann_build names it, its sectors derived), the search's configuration, its
         // load, and its CPU required (the traced examples sift1m-nocache and sift1m-cache), DESIGN_REVIEW §3.78
-        ("diskann_search", "7db9b2925ce0d70d5eab174c1d5e80cef7542e74f887939751eb12454a97004e"),
+        ("diskann_search", "85c9c3c7fdc325682ad72b1d6d8c1dda07f8648828385e64f3d451f85e590db4"),
         // 2026-10-15 (RC1 review): a step takes the shards whose first sample is in its batch, for
         // any batch and samples_per_file, in place of `every(samples_per_file div batch)`; the
         // fingerprints where batch divides samples_per_file unchanged; the three again 2026-10-22, the job's and the GPU's
         // values required (each mechanism's untraced case holds the old defaults), DESIGN_REVIEW §3.78
-        ("tfrecord_stream", "04e842c4b63872449a135bdbe85c3988fd5b9d55b4989618a29508561fd87499"),
-        ("parquet_stream", "18f8ae8db33ce868fd55da296a587d1f0879262d0b4b9986ba687326a2cfeb82"),
-        ("hdf5_map", "77ed215ee43fdb563057ed6f82b107df456cd480f6ef17ea3de608a5a4a122f4"),
+        ("tfrecord_stream", "af39ddc0d5d2bb1a3415887ca4bcfe4058862b4047734c8ec7bb226b3c734231"),
+        ("parquet_stream", "fde6854716b2a78cc2460cf27a5d3fcad3027fab3d1f34a34ec9b3ae4ace71ad"),
+        ("hdf5_map", "bc288213079d705de36e7d5d9e66855c853c2ff297ad7e42dba32a9b56f6da52"),
         // 2026-10-23: the index, the search's configuration, its load, and its CPU required, the prefetch threads
         // derived (the traced example sift1m-ivf1024-pq32), DESIGN_REVIEW §3.78
-        ("faiss_ivf_ondisk", "d74858e19e0b6c55d9b3ba5e2c435c6f8481e879ca45a03351327838befe88da"),
+        ("faiss_ivf_ondisk", "fc3f7c19602c61f20e0562cbb9ce33f3a46de815096db2ea919355d52d6fbfdc"),
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
         // and `buf` the st_blksize of the store (contract 0.12)
-        ("lmcache_shared_fs", "ead01b69d47e2427f6a908d59239e9c9c92e53a153ca906cc7800e62c8b0b788"),
-        ("lmcache_shared_fs_reader", "b2f43e61e6cade9bc9cf91b0238d0b71c02f7c6d9a258b54c71fca1460d25e6d"),
+        ("lmcache_shared_fs", "9f4945b1cbc1f19b5e3c226be0cfc611250876b8a741e84a2f778d5f7f15765e"),
+        ("lmcache_shared_fs_reader", "c10707dcdf6bc029783e2d8b569611cc7050b57486f0e2c6a18c5d04099438e0"),
     ];
     for (name, sha) in want {
         let loaded = aeiou::load(&crate::common::workload_ast(name)).unwrap();
@@ -145,7 +145,7 @@ fn golden_fingerprints() {
         // dcp_load at the values its defaults held until 2026-10-23 (its unsettled case four-items; DESIGN_REVIEW §3.78)
         ("dcp_load", 2, &crate::common::DCP_LOAD, 0x22990a88db4e6d4f, 368),
         // safetensors_load at the values its defaults held until 2026-10-23 (its unsettled case five-tensors; DESIGN_REVIEW §3.78)
-        ("safetensors_load", 2, &crate::common::SAFETENSORS, 0x2668387c7aa4126b, 24682),
+        ("safetensors_load", 1, &crate::common::SAFETENSORS, 0xbdf90abfc4404713, 98728),
         // diskann_search at the values its defaults held until 2026-10-23 (no case holds them; DESIGN_REVIEW §3.78)
         ("diskann_search", 1, &[("n", "999999995"), ("dim", "128"), ("degree", "64"), ("pq_code", "32"), ("beam", "4"), ("hops", r#"{"empirical": {"values": [24, 25, 26, 27, 28, 29, 30], "weights": [1, 135, 536, 269, 47, 9, 2]}}"#), ("entry", r#"{"hotset": {"fraction": 2e-7, "weight": 1.0}}"#), ("near", r#"{"hotset": {"fraction": 1e-5, "weight": 1.0}}"#), ("node_cache", "0"), ("rerank", "500000"), ("queries", "100"), ("threads", "2")], 0x4b25fcd827dbfa0f, 21970),
         // faiss_ivf_ondisk at the values its defaults held until 2026-10-23 (no case holds them; DESIGN_REVIEW §3.78)
@@ -177,7 +177,7 @@ fn golden_fingerprints() {
         let text = std::fs::read_to_string(crate::common::workload_ast(name)).unwrap();
         // the LMCache abstracts at the values their defaults held until 2026-10-23 (the shared store's unsettled case chat-64-slots)
         let params = if name.starts_with("lmcache") { crate::common::lmcache(params) } else { params.to_vec() };
-        let cfg = config(*gpus, 1, &params);
+        let cfg = Config { sets: crate::common::sets_for(name), ..config(*gpus, 1, &params) };
         let r1 = dry(&text, &cfg, 1);
         assert_eq!(r1.total.fingerprint, *fp, "{name}: fingerprint {:016x}", r1.total.fingerprint);
         assert_eq!(r1.total.total.ops, *ops, "{name}: ops");
@@ -217,7 +217,7 @@ fn parameter_files_apply_over_defaults_and_under_overrides() {
     assert!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"inv_entry":{"default":[1]}}}"#).contains("the default is a scalar, the value is an array"));
     assert!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"steps":{"default":[1]}}}"#).contains("the kind is a scalar, the value is an array"));
     assert!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"step_time":{"locked":{"const":5}}}}"#).contains("the value is a distribution"));
-    assert!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"gpus":{"default":2}}}"#).contains("--gpus"));
+    assert!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"gpus":{"default":2}}}"#).contains("--replicas"));
     assert_eq!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"walk":{"default":true},"hdr_read":{"locked":4096}}}"#), "accepted");
     // contract 0.11: a required entry leaves the parameter without a value; a locked one is final
     assert_eq!(outcome(r#"{"params_version":2,"abstract":"file_per_sample","params":{"steps":{"required":true},"batch":{"required":true}}}"#), "required parameters with no value: batch, steps (give each in a parameter file or with --param NAME=VALUE)");
@@ -300,7 +300,7 @@ fn collect(text: &str, cfg: &Config, template: &str, count: i64) -> Vec<(i64, Ve
 }
 
 const CONSUME: &str = r#"{
-  "ast": "0.29", "name": "consume_test",
+  "ast": "0.32", "name": "consume_test",
   "params": {"batches": {"default": 24}, "batch": {"default": 4}},
   "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 100, "size": {"const": 10}, "seed": 7}},
   "actors": {"gpu": {"body": [
@@ -339,7 +339,7 @@ fn consume_is_a_permutation_per_epoch_across_actors() {
 }
 
 const CHAIN: &str = r#"{
-  "ast": "0.29", "name": "chain_test",
+  "ast": "0.32", "name": "chain_test",
   "params": {"reuse": {"default": {"mixture": [{"weight": 0.4, "dist": null}, {"weight": 0.6, "dist": {"uniform": {"lo": 1, "hi": 5}}}]}}},
   "namespaces": {"kv": {"pattern": "kv/{conv:016x}/d{d}", "fields": {"conv": "int", "d": "int"}, "size": 4096, "seed": 3}},
   "actors": {"gpu": {"count": 1, "body": [
@@ -380,7 +380,7 @@ fn at_chains_reach_the_original_conversation() {
 }
 
 const UNTIL_EOF: &str = r#"{
-  "ast": "0.29", "name": "eof_test",
+  "ast": "0.32", "name": "eof_test",
   "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 4, "size": {"const": 2621440}, "seed": 7}},
   "actors": {"gpu": {"count": 1, "body": [
     {"loop": {"index": "i", "to": 1, "body": [
@@ -447,7 +447,7 @@ fn until_eof_and_positions() {
 }
 
 const AS_WRITTEN: &str = r#"{
-  "ast": "0.29", "name": "as_written_test",
+  "ast": "0.32", "name": "as_written_test",
   "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": "as_written", "seed": 3}},
   "actors": {"gpu": {"count": 1, "body": [
     {"loop": {"index": "i", "to": 1, "body": [
@@ -505,7 +505,7 @@ fn rejects(text: &str, needle: &str) {
 fn validator_rejects_what_check_py_rejects() {
     let base = |datasets: &str, body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t", "params": {{"n": {{"default": 3}}}},
+            r#"{{"ast": "0.32", "name": "t", "params": {{"n": {{"default": 3}}}},
                 "datasets": {{{datasets}}},
                 "actors": {{"gpu": {{"body": [{body}]}}}}}}"#
         )
@@ -697,7 +697,7 @@ fn parameters_given_are_held_to_the_at_rule() {
 #[test]
 fn a_long_at_chain_is_one_link_per_iteration() {
     let text = r#"{
-  "ast": "0.29", "name": "long_chain",
+  "ast": "0.32", "name": "long_chain",
   "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": 1, "seed": 3}},
   "actors": {"gpu": {"count": 1, "body": [
     {"loop": {"index": "k", "to": 200000, "body": [
@@ -721,7 +721,7 @@ fn a_long_at_chain_is_one_link_per_iteration() {
 #[test]
 fn an_at_in_a_short_loop_nested_in_a_long_one_stays_linear() {
     let text = r#"{
-  "ast": "0.29", "name": "nested_chain",
+  "ast": "0.32", "name": "nested_chain",
   "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": 1, "seed": 3}},
   "actors": {"gpu": {"count": 1, "body": [
     {"loop": {"index": "j", "to": 200000, "body": [
@@ -816,7 +816,7 @@ fn a_divisor_parameter_binds_the_names_the_directories_and_the_dataset_id() {
 #[test]
 fn a_compound_datasets_directories_are_counted_from_its_files() {
     let text = r#"{
-      "ast": "0.29", "name": "shards_in_dirs",
+      "ast": "0.32", "name": "shards_in_dirs",
       "params": {"samples": {"default": 10240}},
       "datasets": {"s": {"layout": "compound", "access": "stream", "pattern": "s/{id div 10:03}/shard-{id:05}", "count": {"param": "samples"},
                          "samples_per_file": 1024, "size": {"const": 4096}, "seed": 7}},
@@ -841,7 +841,7 @@ fn a_compound_datasets_directories_are_counted_from_its_files() {
 }
 
 const INVENTORY: &str = r#"{
-  "ast": "0.29", "name": "inventory_test",
+  "ast": "0.32", "name": "inventory_test",
   "params": {"files": {"default": 100000}},
   "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id div 1000:03}/f_{id:06}", "count": {"param": "files"},
                      "size": {"const": 4096}, "seed": 7, "inventory": {"name": "inventory.txt", "entry": 24}}},
@@ -893,7 +893,7 @@ fn an_inventory_is_count_times_entry_and_a_subset_caps_its_reads() {
 /// The `x @ i - d` loop of the rule V3 review (RC1, bug 30): `d` drawn from `DIST`.
 fn v3_chain(dist: &str, params: &str) -> String {
     r#"{
-  "ast": "0.29", "name": "v3_chain", "params": PARAMS,
+  "ast": "0.32", "name": "v3_chain", "params": PARAMS,
   "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 4, "size": {"const": 4096}, "seed": 1}},
   "actors": {"gpu": {"count": 1, "body": [
     {"loop": {"index": "i", "to": 4, "body": [
@@ -949,7 +949,7 @@ fn an_at_that_does_not_decrease_is_an_error_not_a_stack_overflow() {
     let ast = aeiou::ast::parse(&text).unwrap(); // the checks skipped, as a wrong proof would
     aeiou::sites::annotate(&ast);
     let cfg = config(1, 1, &[]);
-    let params = Params { values: BTreeMap::new() };
+    let params = Params { values: BTreeMap::new(), scale: Default::default() };
     let model = build_model(&ast, &cfg, &params).unwrap();
     let e = run_actor(&model, "gpu", 0, 1, Collect::default()).err().map(|e| format!("{e:#}")).expect("a non-decreasing `at` ran");
     assert!(e.contains("`x @ 1`: index not below 1") && e.contains("rule V3"), "{e}");
@@ -962,7 +962,7 @@ fn a_dataset_is_consumed_in_one_place() {
     // does not have). The second is refused with check.py's message and path (V6, RC1 review).
     let doc = |actors: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t",
+            r#"{{"ast": "0.32", "name": "t",
                 "datasets": {{"d": {{"layout": "whole", "access": "map", "pattern": "d/f{{id:04}}", "count": 16, "size": {{"const": 1}}, "seed": 1}}}},
                 "actors": {{{actors}}}}}"#
         )
@@ -992,7 +992,7 @@ fn a_dataset_size_is_never_below_zero() {
     let doc = |size: &str, params: &str, layout: &str| {
         let (pattern, extra) = if layout == "array" { ("d/all", r#", "slot": 64"#) } else { ("d/f{id:04}", "") };
         format!(
-            r#"{{"ast": "0.29", "name": "t", "params": {params},
+            r#"{{"ast": "0.32", "name": "t", "params": {params},
                 "datasets": {{"d": {{"layout": "{layout}", "access": "indexed", "pattern": "{pattern}", "count": 4, "size": {size}, "seed": 1{extra}}}}},
                 "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
         )
@@ -1055,7 +1055,7 @@ fn integers_outside_64_bits_are_refused_as_check_py_refuses_them() {
     // Python, which keeps it exact; one between i64 and u64 became a float literal.
     let doc = |n: &str, seed: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t", "params": {{"n": {{"default": {n}}}, "a": {{"default": [1, 3]}}}},
+            r#"{{"ast": "0.32", "name": "t", "params": {{"n": {{"default": {n}}}, "a": {{"default": [1, 3]}}}},
                 "datasets": {{"d": {{"layout": "whole", "access": "map", "pattern": "d/{{id}}", "count": 10, "size": {{"const": 1}}, "seed": {seed}}}}},
                 "actors": {{"gpu": {{"body": [{{"compute": {{"ns": {{"add": [1, 1.5e30]}}}}}}]}}}}}}"#
         )
@@ -1092,7 +1092,7 @@ fn integers_outside_64_bits_are_refused_as_check_py_refuses_them() {
 fn at_names_the_binding_its_body_shadows() {
     let paths = |text: &str| -> Vec<String> { collect(text, &config(1, 1, &[]), "gpu", 1).into_iter().map(|o| o.3).collect() };
     // the inner `x` counts j; `y` is the inner `x` one index back. The outer `x` is 1000·i.
-    let shadow = r#"{"ast": "0.29", "name": "shadow",
+    let shadow = r#"{"ast": "0.32", "name": "shadow",
  "namespaces": {"o": {"pattern": "o/{v}/{w}", "fields": {"v": "int", "w": "int"}, "size": 1, "seed": 3}},
  "actors": {"gpu": {"count": 1, "body": [
   {"loop": {"index": "i", "to": 3, "body": [
@@ -1108,7 +1108,7 @@ fn at_names_the_binding_its_body_shadows() {
     assert_eq!(paths(shadow), want);
     // `z` reads the outer `x` (the inner one comes after it), so `z @ (j-1)` is 1000·i + j-1;
     // `k` reads the outer `c` = 7, so `k @ (i-1)` is i-1 + 7, whatever `c` the inner body binds.
-    let scope = r#"{"ast": "0.29", "name": "shadow2",
+    let scope = r#"{"ast": "0.32", "name": "shadow2",
  "namespaces": {"o": {"pattern": "o/{v}/{w}", "fields": {"v": "int", "w": "int"}, "size": 1, "seed": 3}},
  "actors": {"gpu": {"count": 1, "body": [
   {"let": {"name": "c", "value": 7}},
@@ -1130,7 +1130,7 @@ fn at_names_the_binding_its_body_shadows() {
         .collect();
     assert_eq!(paths(scope), want);
     // a body that binds `x` twice: which one `x @` reads is not defined, so it is refused
-    let twice = r#"{"ast": "0.29", "name": "t",
+    let twice = r#"{"ast": "0.32", "name": "t",
  "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": 1, "seed": 3}},
  "actors": {"gpu": {"count": 1, "body": [
   {"loop": {"index": "i", "to": 3, "body": [
@@ -1151,7 +1151,7 @@ fn at_names_the_binding_its_body_shadows() {
 fn a_consume_is_under_loops_of_fixed_count() {
     let doc = |body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t", "params": {{"n": {{"default": 3}}}},
+            r#"{{"ast": "0.32", "name": "t", "params": {{"n": {{"default": 3}}}},
                 "datasets": {{"d": {{"layout": "whole", "access": "map", "pattern": "d/f{{id:04}}", "count": 64, "size": {{"const": 1}}, "seed": 1}}}},
                 "actors": {{"gpu": {{"body": [{body}]}}}}}}"#
         )
@@ -1200,7 +1200,7 @@ fn integer_arithmetic_past_64_bits_is_refused_not_wrapped() {
     };
     let doc = |datasets: &str, body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t", "params": {{"min": {{"default": -9223372036854775808}}}}, "datasets": {{{datasets}}},
+            r#"{{"ast": "0.32", "name": "t", "params": {{"min": {{"default": -9223372036854775808}}}}, "datasets": {{{datasets}}},
                 "namespaces": {{"o": {{"pattern": "o/{{v}}", "fields": {{"v": "int"}}, "size": "as_written", "seed": 3}}}},
                 "actors": {{"gpu": {{"count": 1, "body": [{body}]}}}}}}"#
         )
@@ -1247,7 +1247,7 @@ fn integer_arithmetic_past_64_bits_is_refused_not_wrapped() {
 fn a_dataset_size_is_judged_and_printed_as_check_py_judges_and_prints_it() {
     let doc = |size: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t",
+            r#"{{"ast": "0.32", "name": "t",
                 "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}},
                 "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
         )
@@ -1272,7 +1272,7 @@ fn a_dataset_size_is_judged_and_printed_as_check_py_judges_and_prints_it() {
 fn min_above_max_is_judged_and_printed_as_check_py_judges_and_prints_it() {
     let doc = |size: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t",
+            r#"{{"ast": "0.32", "name": "t",
                 "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}},
                 "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
         )
@@ -1292,7 +1292,7 @@ fn min_above_max_is_judged_and_printed_as_check_py_judges_and_prints_it() {
 fn a_size_that_is_not_a_number_is_refused_whatever_the_order() {
     let doc = |size: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t",
+            r#"{{"ast": "0.32", "name": "t",
                 "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}},
                 "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
         )
@@ -1321,7 +1321,7 @@ fn a_size_that_is_not_a_number_is_refused_whatever_the_order() {
 /// its sub-actors, or declared again in each iteration of the actor's loop, is not.
 #[test]
 fn a_channel_or_loader_inside_a_fork_is_refused() {
-    let doc = |body: &str| format!(r#"{{"ast": "0.29","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
+    let doc = |body: &str| format!(r#"{{"ast": "0.32","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
     let chan = r#"{"channel":{"name":"c","capacity":2}}"#;
     let loader = |body: &str| format!(r#"{{"loader":{{"name":"q","index":"b","workers":2,"prefetch":1,"batches":2,"body":[{body}]}}}}"#);
     let par = |body: &str| format!(r#"{{"parallel":{{"index":"p","width":2,"body":[{body}]}}}}"#);
@@ -1348,7 +1348,7 @@ fn a_channel_or_loader_inside_a_fork_is_refused() {
 /// was the old channel or the new one as timing had it.
 #[test]
 fn a_channel_a_loaders_workers_use_is_declared_once_or_beside_it() {
-    let doc = |body: &str| format!(r#"{{"ast": "0.29","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
+    let doc = |body: &str| format!(r#"{{"ast": "0.32","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
     let chan = r#"{"channel":{"name":"c","capacity":2}}"#;
     let loader = |name: &str, body: &str| format!(r#"{{"loader":{{"name":"{name}","index":"b","workers":2,"prefetch":1,"batches":2,"body":[{body}]}}}}"#);
     let lput = loader("q", r#"{"put":{"channel":"c","seq":{"index":"b"}}}"#);
@@ -1382,7 +1382,7 @@ fn a_channel_a_loaders_workers_use_is_declared_once_or_beside_it() {
 /// io_uring at 1. A loader's body still puts (bug 77's rule).
 #[test]
 fn a_take_inside_a_loader_body_is_refused() {
-    let doc = |body: &str| format!(r#"{{"ast": "0.29","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
+    let doc = |body: &str| format!(r#"{{"ast": "0.32","name":"v26","actors":{{"gpu":{{"body":[{body}]}}}}}}"#);
     let chan = r#"{"channel":{"name":"c","capacity":4}}"#;
     let loader = |name: &str, body: &str| format!(r#"{{"loader":{{"name":"{name}","index":"b","workers":2,"prefetch":1,"batches":8,"body":[{body}]}}}}"#);
     let take = r#"{"take":{"channel":"c"}}"#;
@@ -1411,13 +1411,13 @@ fn a_take_inside_a_loader_body_is_refused() {
 fn float_literals_are_read_as_check_py_reads_them() {
     let doc = |size: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "t", "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}}, "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
+            r#"{{"ast": "0.32", "name": "t", "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}}, "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
         )
     };
     for (x, sha) in [
-        ("4503599627370495.5", "d7d6428cd38143b1adc0f38d6827ff60333eea7c4e71481a0f5a4454a00bcfe6"),
-        ("9007199254740993.0", "c9d44a82ff2f072e431e8a6f985bd833d8f1c94b538590aaa4176fd5f781ca59"),
-        ("123456789.12345679", "4d37f2c9458e024796c54e0bf658638a3a36e6c01ee68040b40a6b9bb7c34d76"),
+        ("4503599627370495.5", "5cbbccdc04a066aced0d73a5d4f17a82b6e75c6701abcf2529d0c5fd678c9d4c"),
+        ("9007199254740993.0", "0c52cd466b30626b2fd1f1211901ffa60ee657de1801b87bafe0c62a7060de99"),
+        ("123456789.12345679", "dd710f160ded524d786cb795a53e47ff26e76d1eb13a96ff536dcbde7918e4c7"),
     ] {
         let loaded = aeiou::load_str(&doc(&format!(r#"{{"const": {x}}}"#))).unwrap_or_else(|e| panic!("{e:#}"));
         assert_eq!(loaded.sha256, sha, "{x}");
@@ -1438,7 +1438,7 @@ fn float_literals_are_read_as_check_py_reads_them() {
 fn a_value_of_a_kind_the_runner_refuses_is_refused_at_check() {
     let doc = |count: &str, body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "v27",
+            r#"{{"ast": "0.32", "name": "v27",
                 "params": {{"s": {{"default": "x"}}, "n": {{"default": 2}}, "d": {{"default": {{"uniform": {{"lo": 1, "hi": 4}}}}}}, "a": {{"default": [1, 2]}}}},
                 "datasets": {{"ds": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": 10, "seed": 1}}}},
                 "namespaces": {{"o": {{"pattern": "o/{{name}}-{{k:03}}", "fields": {{"name": "str", "k": "int"}}, "size": 10, "seed": 2}}}},
@@ -1499,7 +1499,7 @@ fn a_value_of_a_kind_the_runner_refuses_is_refused_at_check() {
 fn a_parameter_defined_through_itself_is_refused_with_its_cycle() {
     let doc = |params: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "cyc", "params": {{{params}}},
+            r#"{{"ast": "0.32", "name": "cyc", "params": {{{params}}},
                 "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {{"param": "pa"}}, "seed": 1}}}},
                 "actors": {{"gpu": {{"body": [{{"loop": {{"index": "i", "to": 2, "body": [
                     {{"let": {{"name": "x", "value": {{"draw": {{"param": "pa"}}}}}}}},
@@ -1534,7 +1534,7 @@ fn a_parameter_defined_through_itself_is_refused_with_its_cycle() {
 fn a_draw_of_a_kind_the_runner_refuses_is_refused_at_check() {
     let doc = |size: &str, body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "v27",
+            r#"{{"ast": "0.32", "name": "v27",
                 "params": {{"n": {{"default": 3}}, "d": {{"default": {{"uniform": {{"lo": 1, "hi": 4}}}}}}, "cd": {{"default": {{"const": {{"param": "d"}}}}}},
                             "cn": {{"default": {{"const": {{"param": "n"}}}}}}, "cs": {{"default": {{"const": "x"}}}}}},
                 "datasets": {{"ds": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": {size}, "seed": 1}}}},
@@ -1588,7 +1588,7 @@ fn a_draw_of_a_kind_the_runner_refuses_is_refused_at_check() {
 fn a_comparison_or_array_read_the_runner_refuses_is_refused_at_check() {
     let doc = |body: &str| {
         format!(
-            r#"{{"ast": "0.29", "name": "v27",
+            r#"{{"ast": "0.32", "name": "v27",
                 "params": {{"n": {{"default": 3}}, "s": {{"default": "x"}}, "z": {{"default": null}}, "arr": {{"default": [1, 2.5]}},
                             "sarr": {{"default": ["a", "b"]}}, "d": {{"default": {{"uniform": {{"lo": 1, "hi": 4}}}}}}}},
                 "datasets": {{"ds": {{"layout": "whole", "access": "indexed", "pattern": "d/f{{id:04}}", "count": 4, "size": 10, "seed": 1}}}},

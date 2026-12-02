@@ -2235,13 +2235,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         }
     }
 
-    /// A declared parameter's value in effect (`gpus` is not one: V2 reserves it, and both
-    /// checkers refuse `{param: gpus}` as unknown; `{actor: count}` is the instance count).
+    /// A declared parameter's value in effect, or a reserved name's (contract 0.32): `replicas`
+    /// and `gpus` the runner's, `tp` and `pp` 1 where undeclared (`{actor: count}` is the
+    /// instance count).
     fn param(&self, name: &str) -> ER<Value<'a>> {
         let params: &'a Params = self.model.params;
         match params.values.get(name) {
             Some(v) => Ok(Value::from_pvalue(v)),
-            None => other(format!("unknown param `{name}`")),
+            None => match params.scale.get(name) {
+                Some(n) => Ok(Value::Int(n)),
+                None => other(format!("unknown param `{name}`")),
+            },
         }
     }
 
@@ -3841,9 +3845,9 @@ pub fn actor_counts<'a>(model: &'a Model<'a>) -> Result<Vec<(&'a str, i64)>> {
     let mut out = Vec::new();
     for (name, a) in &model.ast.actors {
         let count = match &a.count {
-            None => model.cfg.gpus,
+            None => model.cfg.replicas,
             Some(e) => {
-                let mut vm = Vm::new(model, name, 0, model.cfg.gpus.max(1));
+                let mut vm = Vm::new(model, name, 0, model.cfg.replicas.max(1));
                 vm.eval_int(e).with_context(|| format!("actor `{name}` count"))?
             }
         };
@@ -3923,13 +3927,13 @@ mod tests {
         for format in [String::new(), tfrecord.to_string(), units(1), units(3), units(7), units(40)] {
             // files of 100, 100, and 20 samples: two past the bound, one under it
             let text = format!(
-                r#"{{"ast": "0.29", "name": "t",
+                r#"{{"ast": "0.32", "name": "t",
                   "datasets": {{"d": {{"layout": "compound", "pattern": "d/{{id:04}}.bin", "count": 220, "samples_per_file": 100,
                      "size": {{"lognormal": {{"median": 1000, "sigma": 0.5, "min": 1}}}}, "seed": 7, "access": "map"{format}}}}},
                   "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
             );
             let loaded = crate::load_str(&text).unwrap_or_else(|e| panic!("{e:#}"));
-            let cfg = Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+            let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
             let params = Params::new(&loaded.ast, &cfg).unwrap();
             let model = build_model(&loaded.ast, &cfg, &params).unwrap();
             let meta = &model.datasets[0];

@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-nocache`: vectors data), its parameters holding at 1 GPU. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per GPU): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 2 in parallel, each: 500 times: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; for each `hop` below `draw(hops)`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; close. Measured by dry run at 1 GPU (109,840 ops: 109,831 read, 3 close, 3 lseek, 3 open; 459.5 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.46e-05); reads its own writes: no; share of bytes read that are re-reads: some (23.7%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.47%).
+Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-nocache`: vectors data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per replica): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 2 in parallel, each: 500 times: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; for each `hop` below `draw(hops)`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; close. Measured by dry run at 1 replica (109,840 ops: 109,831 read, 3 close, 3 lseek, 3 open; 459.5 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.46e-05); reads its own writes: no; share of bytes read that are re-reads: some (23.7%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.47%).
 
 ## The account
 
@@ -14,6 +14,8 @@ Beam search over a sector-packed graph index: dependent rounds of `beam` concurr
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `threads` | 2 | none | count | search threads per node (an actor is a search node) |
 | `queries` | 500 | none | count | per thread; finite |
 | `beam` | 4 | none | count | [config] the beam width: sector reads per round |
@@ -39,7 +41,7 @@ The API the traced application used: `posix` libaio; a run under another backend
 
 **`pq`**, a dataset (`whole`, `indexed`): 1 sample, one sample a file; looked up by id, never consumed. Named `pq/pq_compressed-{id}.bin`. Sample sizes: always 30.5 MiB. At these parameters `aeiou datagen` writes 1 file in 1 directory, 30.5 MiB in all (a mean file of 30.5 MiB). Dataset seed `0x5eedda80`.
 
-### The `gpu` actor (1 instance, one per GPU)
+### The `gpu` actor (1 instance, one per replica)
 
 - `c` is file 0 of `pq`.
 - `open` `c` (RDONLY).
@@ -77,7 +79,7 @@ The API the traced application used: `posix` libaio; a run under another backend
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 109,840: 109,831 `read`, 3 `close`, 3 `lseek`, 3 `open`; 459.5 MiB read, nothing written.
 

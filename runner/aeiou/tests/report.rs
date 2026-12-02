@@ -52,11 +52,11 @@ const SMALL: [&str; 6] = ["samples=600", "batch=4", "workers=2", "prefetch=2", "
 fn one_host_report_matches_the_text_and_failures_are_written() {
     let root = tmpdir("one");
     let json = root.join("report.json");
-    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--gpus", "2"]));
+    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
     let run = |extra: &[&str]| {
         let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
-        c.arg("--root").arg(&root).args(["--gpus", "2", "--seed", "7", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--seed", "7", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
         out(&mut c)
     };
 
@@ -80,7 +80,7 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
     assert_eq!((m["datasets"][0]["samples"].as_u64(), m["datasets"][0]["files"].as_u64()), (Some(600), Some(600)), "{m}");
     assert!(text.contains("datasets ") && text.contains(" against 1 host(s)' memory "), "{text}");
     // the dry run prints the same projection
-    let (ok, dry, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--gpus", "2"]));
+    let (ok, dry, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]));
     assert!(ok, "{err}");
     let files_bytes = on_disk - m["datasets"][0]["inventory_bytes"].as_u64().unwrap();
     assert!(dry.contains(&format!("dataset train: samples 600  files 600  directories 1  mean file {}  total ", aeiou::dryrun::human_bytes(files_bytes / 600))), "{dry}");
@@ -145,7 +145,7 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
 
     // a run that never starts replaces the earlier report: identity and error, no result
     let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
-    let (ok, _, _) = out(c.arg("--root").arg(root.join("nowhere")).args(["--gpus", "2"]).arg("--report-json").arg(&json));
+    let (ok, _, _) = out(c.arg("--root").arg(root.join("nowhere")).args(["--replicas", "2"]).arg("--report-json").arg(&json));
     assert!(!ok);
     let d = read(&json);
     assert_eq!(d["verdict"]["ok"], false);
@@ -162,7 +162,7 @@ fn two_ranks_merged_on_rank_0_and_own_on_rank_1() {
     let mut children = Vec::new();
     for rank in 0..2 {
         let mut c = aeiou("run", "dcp_save.ast.json", &params);
-        c.arg("--root").arg(&root).args(["--gpus", "2", "--time-scale", "0", "--ranks", "2"]).arg("--rank").arg(rank.to_string());
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0", "--ranks", "2"]).arg("--rank").arg(rank.to_string());
         c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--report-json").arg(root.join(format!("report-{rank}.json")));
         children.push(c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
         if rank == 0 {
@@ -204,13 +204,13 @@ fn the_declared_backend_is_the_default_and_another_is_named() {
     let root = tmpdir("declared");
     let json = root.join("report.json");
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
-    let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--gpus", "2"]));
+    let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
-    let (_, dry, _) = out(aeiou("dry-run", "safetensors_load.ast.json", &small).args(["--gpus", "2"]));
+    let (_, dry, _) = out(aeiou("dry-run", "safetensors_load.ast.json", &small).args(["--replicas", "2"]));
     assert!(dry.contains("declared posix mmap  cache per-open"), "{dry}");
     let run = |extra: &[&str]| {
         let mut c = aeiou("run", "safetensors_load.ast.json", &small);
-        c.arg("--root").arg(&root).args(["--gpus", "2", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
         out(&mut c)
     };
     let (ok, text, err) = run(&[]);
@@ -230,9 +230,9 @@ fn the_declared_backend_is_the_default_and_another_is_named() {
 
     // an abstract that declares none is `sync`, and buffered against direct is a difference too
     // (its dataset there, whose st_blksize the run reads before it prints its backend)
-    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--gpus", "2"]));
+    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
-    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--gpus", "2", "--time-scale", "0", "--cache", "direct"]));
+    let (_, text, _) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0", "--cache", "direct"]));
     assert!(text.contains("posix sync  cache direct is not the abstract's (posix sync  cache per-open)"), "{text}");
 }
 
@@ -254,7 +254,7 @@ fn a_parallel_s_file_closes_when_the_abstract_closes_it_under_every_engine() {
     std::fs::write(&path, serde_json::to_string(&ast).unwrap()).unwrap();
     let cmd = |sub: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg(sub).arg(&path).args(crate::common::file_per_sample_args()).args(["--param", "samples=60", "--param", "walk=false", "--gpus", "1"]).arg("--root").arg(&root);
+        c.arg(sub).arg(&path).args(crate::common::file_per_sample_args()).args(["--param", "samples=60", "--param", "walk=false", "--replicas", "1"]).arg("--root").arg(&root);
         c
     };
     let (ok, _, err) = out(&mut cmd("datagen"));
@@ -279,11 +279,11 @@ fn busy_is_the_compute_slept_against_the_stall() {
     let root = tmpdir("busy");
     let json = root.join("report.json");
     let params = ["samples=200", "batch=4", "workers=2", "prefetch=2", "steps=4"];
-    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &params).arg("--root").arg(&root).args(["--gpus", "1"]));
+    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &params).arg("--root").arg(&root).args(["--replicas", "1"]));
     assert!(ok, "{err}");
     for scale in [0.0, 0.5, 2.0] {
         let mut c = aeiou("run", "file_per_sample.ast.json", &params);
-        c.arg("--root").arg(&root).args(["--gpus", "1", "--time-scale", &scale.to_string()]).arg("--report-json").arg(&json);
+        c.arg("--root").arg(&root).args(["--replicas", "1", "--time-scale", &scale.to_string()]).arg("--report-json").arg(&json);
         let (ok, text, err) = out(&mut c);
         assert!(ok, "{text}\n{err}");
         let t = &read(&json)["result"]["take_summary"];
@@ -319,7 +319,7 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     std::fs::write(&path, serde_json::to_string(&ast).unwrap()).unwrap();
     let cmd = |sub: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg(sub).arg(&path).args(crate::common::file_per_sample_args()).args(["--param", "samples=60", "--param", "walk=false", "--gpus", "1"]).arg("--root").arg(&root);
+        c.arg(sub).arg(&path).args(crate::common::file_per_sample_args()).args(["--param", "samples=60", "--param", "walk=false", "--replicas", "1"]).arg("--root").arg(&root);
         c
     };
     let (ok, _, err) = out(&mut cmd("datagen"));
@@ -333,9 +333,9 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
 
     let root = tmpdir("mmapfstat-st");
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
-    let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--gpus", "2"]));
+    let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
-    let (ok, text, err) = out(aeiou("run", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--gpus", "2", "--time-scale", "0"]).arg("--report-json").arg(&json));
+    let (ok, text, err) = out(aeiou("run", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--report-json").arg(&json));
     assert!(ok, "{text}\n{err}");
     let d = read(&json);
     assert!(d["result"]["mmap"]["maps"].as_u64().unwrap() > 0, "{text}");

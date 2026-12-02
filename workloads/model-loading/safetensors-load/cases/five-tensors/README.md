@@ -8,5 +8,5 @@ abstract's calls were traced on the example case `gpt2-random`. This case keeps 
 configuration in the catalog and gives it a lock to run until a use case, a real model's table
 made by `aeiou-params safetensors` from its shards and served at its `tp`, replaces it.
 
-Two GPUs (`--gpus 2`) at `tp` 8: ranks 0 and 1 take their slices. The mechanism's README
+Two GPUs (`--replicas 2`) at `tp` 8: ranks 0 and 1 take their slices. The mechanism's README
 (`../../README.md`) says what the abstract models.

@@ -144,7 +144,7 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(params: Value, datasets: Value, namespaces: Value, body: Value) -> String {
-    json!({"ast": "0.29", "name": "t", "params": params, "datasets": datasets, "namespaces": namespaces, "actors": {"gpu": {"body": body}}}).to_string()
+    json!({"ast": "0.32", "name": "t", "params": params, "datasets": datasets, "namespaces": namespaces, "actors": {"gpu": {"body": body}}}).to_string()
 }
 
 /// One plain dataset `d` of ten one-byte files.
@@ -154,7 +154,7 @@ fn d() -> Value {
 
 fn with_model<T>(text: &str, gpus: i64, seed: u64, overrides: &[(&str, &str)], f: impl FnOnce(&Model) -> Result<T, String>) -> Result<T, String> {
     let loaded = aeiou::load_str(text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed, gpus, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed, replicas: gpus, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
     let params = Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))?;
     let model = build_model(&loaded.ast, &cfg, &params).map_err(|e| format!("{e:#}"))?;
     f(&model)
@@ -604,10 +604,11 @@ fn parameters_given_are_held_to_their_declarations() {
     let text = doc(json!({"n": {"default": 3}, "fixed": {"default": 1, "cli": false}, "arr": {"default": [1, 2]}}), d(), json!({}), json!([]));
     let given = |overrides: &[(&str, &str)], sets: Vec<ParamSet>| {
         let loaded = aeiou::load_str(&text).unwrap();
-        let cfg = Config { seed: 1, gpus: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets, st_blksize: Default::default() };
+        let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets, st_blksize: Default::default() };
         Params::new(&loaded.ast, &cfg).map(|_| ()).map_err(|e| format!("{e:#}"))
     };
-    assert_eq!(given(&[("gpus", "2")], vec![]).unwrap_err(), "`gpus` is set with --gpus, not --param");
+    assert_eq!(given(&[("gpus", "2")], vec![]).unwrap_err(), "`gpus` is set by the runner (--replicas), not --param");
+    assert_eq!(given(&[("replicas", "2")], vec![]).unwrap_err(), "`replicas` is set by the runner (--replicas), not --param");
     assert_eq!(given(&[("fixed", "2")], vec![]).unwrap_err(), "--param fixed: not overridable (cli: false)");
     assert_eq!(given(&[("arr", r#"[1, {"const": 2}]"#)], vec![]).unwrap_err(), "--param arr[1]: the default's elements are a scalar, this one is a distribution");
     assert_eq!(given(&[("arr", "[1, 2.5]")], vec![]).unwrap_err(), "--param arr[1]: the default is an integer, the value 2.5 is not");

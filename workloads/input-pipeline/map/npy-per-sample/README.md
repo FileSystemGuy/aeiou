@@ -25,7 +25,7 @@ python kit/mkcorpus.py /srv/export/corpus 16                  # or: … 256 8388
 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%network,%process,io_setup,io_submit,io_getevents,io_pgetevents,io_destroy -o trace.txt \
     python kit/train.py /mnt/nfs/corpus/train 2 2 2 x         # or: … 4 2 2 x
 aeiou-trace metrics trace.txt --root /mnt/nfs/corpus -o $C/captures/2026-10-01/trace.metrics.json
-aeiou dry-run npy_per_sample.ast.json --gpus 1 \
+aeiou dry-run npy_per_sample.ast.json --replicas 1 \
     --params-file $C/params.json --metrics-json abstract.metrics.json
 aeiou-trace compare $C/captures/2026-10-01/trace.metrics.json abstract.metrics.json
 ```

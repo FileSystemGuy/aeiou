@@ -10,5 +10,5 @@ the store's `st_blksize` (contract 0.12), not a value of the case.
 
 Two runs (`--case-run`): `lmcache_shared_fs` fills an empty store, and
 `lmcache_shared_fs_reader`, a cold engine, reads what it left; the reader is run with the
-writer's `--seed`, `--gpus`, and parameters. One GPU (`--gpus 1`). The mechanism's README
+writer's `--seed`, `--replicas`, and parameters. One GPU (`--replicas 1`). The mechanism's README
 (`../../README.md`) says what the abstracts model.

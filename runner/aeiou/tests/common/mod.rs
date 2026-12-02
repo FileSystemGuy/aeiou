@@ -58,7 +58,7 @@ pub fn dcp_save<'a>(params: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
 /// the step 100 dcp_save's four-items writes; DESIGN_REVIEW §3.78, item 38): the tests that ran
 /// the abstract on them pass them.
 pub const DCP_LOAD: [(&str, &str); 7] = [("items", "4"), ("item_bytes", "[16777216, 33554432, 16777216, 8388608]"),
-    ("item_off", "[0, 16778793, 50334802, 67113595]"), ("read_order", "[0, 1, 2, 3]"), ("replicas", "1"), ("meta_bytes", "2097152"),
+    ("item_off", "[0, 16778793, 50334802, 67113595]"), ("read_order", "[0, 1, 2, 3]"), ("shard_readers", "1"), ("meta_bytes", "2097152"),
     ("restore_step", "100")];
 
 /// `params`, then dcp_load's old defaults for every value `params` does not give.
@@ -97,9 +97,11 @@ pub fn lmcache_args(given: &[&str]) -> Vec<String> {
 
 /// safetensors_load's defaults until 2026-10-23, which a case now gives (its unsettled case
 /// five-tensors; DESIGN_REVIEW §3.78, item 38): the model's shards and tensor table and the
-/// deployment's tp. The tests that ran the abstract on them pass them.
-pub const SAFETENSORS: [(&str, &str); 10] = [
-    ("shards", "2"), ("shard_bytes", "5368709120"), ("hdr_len", "[98304, 98304]"), ("tp", "8"), ("shard", "[0, 0, 1, 1, 1]"),
+/// deployment's tp. The tests that ran the abstract on them pass them; `tp`, reserved since
+/// contract 0.32 and set by a case's fragments alone, in a parameter file (`sets_for`,
+/// `safetensors_args`), so a run of one replica is the eight GPUs of one TP group.
+pub const SAFETENSORS: [(&str, &str); 9] = [
+    ("shards", "2"), ("shard_bytes", "5368709120"), ("hdr_len", "[98304, 98304]"), ("shard", "[0, 0, 1, 1, 1]"),
     ("off", "[98312, 536969224, 98312, 67207176, 1140949000]"), ("bytes", "[536870912, 134217728, 67108864, 1073741824, 16384]"),
     ("split", r#"["column", "row", "column", "row", "full"]"#), ("rows", "[1, 4096, 1, 8192, 1]"),
     ("row_bytes", "[536870912, 32768, 67108864, 131072, 16384]"),
@@ -112,10 +114,22 @@ pub fn safetensors<'a>(params: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)>
     all
 }
 
-/// The same as `--param NAME=VALUE` arguments, for every old default `given` (NAME=VALUE) does not name.
+/// The text of safetensors_load's parameter file of its old `tp`, 8 (contract 0.32: a fragment's).
+pub const SAFETENSORS_TP: &str = r#"{"params_version": 2, "abstract": "safetensors_load", "params": {"tp": {"default": 8}}}"#;
+
+/// The parameter files a test of abstract `name` at its old defaults is given: safetensors_load's `tp`.
+pub fn sets_for(name: &str) -> Vec<aeiou::eval::ParamSet> {
+    if name == "safetensors_load" { vec![aeiou::eval::ParamSet::parse(SAFETENSORS_TP, "safetensors tp").unwrap()] } else { Vec::new() }
+}
+
+/// The same as `--param NAME=VALUE` arguments, for every old default `given` (NAME=VALUE) does not name,
+/// and `--params-file` of the old `tp`.
 pub fn safetensors_args(given: &[&str]) -> Vec<String> {
+    let path = std::env::temp_dir().join(format!("aeiou-safetensors-tp-{}.params.json", std::process::id()));
+    std::fs::write(&path, SAFETENSORS_TP).unwrap();
     SAFETENSORS.iter().filter(|(k, _)| !given.iter().any(|g| g.split_once('=').map(|(n, _)| n) == Some(*k)))
-        .flat_map(|(k, v)| ["--param".to_string(), format!("{k}={v}")]).collect()
+        .flat_map(|(k, v)| ["--param".to_string(), format!("{k}={v}")])
+        .chain(["--params-file".to_string(), path.display().to_string()]).collect()
 }
 
 /// diskann_search's defaults until 2026-10-23, which no case holds (DESIGN_REVIEW §3.78, item 38):

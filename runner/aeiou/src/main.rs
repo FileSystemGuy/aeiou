@@ -43,13 +43,13 @@ enum Cmd {
         files: Vec<PathBuf>,
     },
     /// Compute every actor's op stream and the workload fingerprint without doing any I/O.
-    #[command(after_help = NEGATION, override_usage = "aeiou dry-run [OPTIONS] --gpus <GPUS> <ABSTRACT_PATH>")]
+    #[command(after_help = NEGATION, override_usage = "aeiou dry-run [OPTIONS] --replicas <REPLICAS> <ABSTRACT_PATH>")]
     DryRun(DryRunArgs),
     /// Write the datasets an abstract declares under --root, with a manifest per dataset root.
     #[command(override_usage = "aeiou datagen [OPTIONS] --root <DIR> <ABSTRACT_PATH>\n       (--root may also come from $AEIOU_ROOT or `root` in the [datagen] table of the config file)")]
     Datagen(DatagenArgs),
     /// Execute the abstract against --root through the I/O APIs it declares, or --posix and --s3 (several hosts: --ranks R --rank r --coordinator HOST:PORT on each).
-    #[command(after_help = NEGATION, override_usage = "aeiou run [OPTIONS] --gpus <GPUS> --root <DIR> <ABSTRACT_PATH>\n       (--root may also come from $AEIOU_ROOT or `root` in the [run] table of the config file)")]
+    #[command(after_help = NEGATION, override_usage = "aeiou run [OPTIONS] --replicas <REPLICAS> --root <DIR> <ABSTRACT_PATH>\n       (--root may also come from $AEIOU_ROOT or `root` in the [run] table of the config file)")]
     Run(RunCmd),
     /// List the use cases this binary can run, filtered by the catalog's attributes, or show one and the commands that run it.
     #[command(override_usage = "aeiou cases [OPTIONS] [NAME]")]
@@ -293,13 +293,13 @@ fn case_view(c: &Case, ast: &aeiou::ast::Ast, cfg: &Config, values: &serde_json:
 }
 
 /// The facts known at resolve a lock's constraints read; the projection, which walks every
-/// file's size, only when one reads `fact.dataset_bytes` or `fact.min_samples_per_gpu`.
-fn resolve_facts_of(c: &Case, model: &aeiou::eval::Model<'_>, cfg: &Config) -> Result<std::collections::BTreeMap<String, aeiou::case::Num>> {
-    let needs = c.lock.constraints.iter().any(|k| k.names.iter().any(|n| matches!(n.as_str(), "fact.dataset_bytes" | "fact.min_samples_per_gpu")));
+/// file's size, only when one reads `fact.dataset_bytes` or `fact.min_samples_per_replica`.
+fn resolve_facts_of(c: &Case, model: &aeiou::eval::Model<'_>) -> Result<std::collections::BTreeMap<String, aeiou::case::Num>> {
+    let needs = c.lock.constraints.iter().any(|k| k.names.iter().any(|n| matches!(n.as_str(), "fact.dataset_bytes" | "fact.min_samples_per_replica")));
     let projections = if needs { aeiou::project::project_all(model, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))? } else { Vec::new() };
-    let mut f = aeiou::case::resolve_facts(model.ast, &projections, cfg.gpus);
+    let mut f = aeiou::case::resolve_facts(model.ast, &projections, model.params.scale);
     if !needs {
-        f.retain(|k, _| k == "fact.gpus");
+        f.retain(|k, _| k == "fact.gpus" || k == "fact.replicas");
     }
     Ok(f)
 }
@@ -384,9 +384,11 @@ fn check_coordinator(addr: Option<&str>, l: &Layers) -> Result<()> {
 struct RunArgs {
     #[command(flatten)]
     shape: ShapeArgs,
-    /// Required: number of instances of every actor template whose count is `gpus` (global ids 0..G).
+    /// Required: the replicas, data-parallel replicas of a training job or engines of an
+    /// inference service (the instances of every actor template whose count is not its own,
+    /// global ids 0..R); the GPUs are R × tp × pp, the case's (contract 0.32, brief item 85).
     #[arg(long, help_heading = "Workload")]
-    gpus: Option<i64>,
+    replicas: Option<i64>,
     /// The run seed [default: 0, or the lock's]. The dataset seed is separate and lives in the abstract.
     #[arg(long, help_heading = "Workload")]
     seed: Option<u64>,
@@ -396,9 +398,9 @@ struct RunArgs {
 struct DatagenArgs {
     #[command(flatten)]
     shape: ShapeArgs,
-    /// Instance count, for dataset definitions that reference `gpus`.
+    /// The replicas, for dataset definitions that read `replicas` or `gpus`.
     #[arg(long, default_value_t = 1, help_heading = "Workload")]
-    gpus: i64,
+    replicas: i64,
     /// Required: directory the abstract's paths are relative to. From the command line, else
     /// $AEIOU_ROOT, else `root` in the [datagen] table of the config file.
     #[arg(long, value_name = "DIR", help_heading = "Writer")]
@@ -447,7 +449,7 @@ struct DatagenArgs {
     /// manifest, in place of an abstract: every file the manifest lists as unfinished is written
     /// again, whole (an object already in the bucket is whole and is kept). The dataset, the
     /// payload, and the format come from the manifest, so no abstract, --root, --endpoint,
-    /// parameter, --gpus, --dedupe, --compress, or --dataset; any host count.
+    /// parameter, --replicas, --dedupe, --compress, or --dataset; any host count.
     #[arg(long, value_name = "ROOT", help_heading = "Resume")]
     resume: Option<String>,
     /// Grow the complete dataset at ROOT to a count of N (samples, or files where a file is a
@@ -678,7 +680,7 @@ struct RunCmd {
 struct RunOptions {
     run: RunArgs,
     abstract_path: PathBuf,
-    gpus: i64,
+    replicas: i64,
     posix: Option<String>,
     cache: Option<String>,
     s3: Option<String>,
@@ -722,7 +724,7 @@ struct RunOptions {
 }
 
 /// The identity of the run as the command line fixes it: the abstract, its parameters, and
-/// the run's `--gpus`, in every subcommand's block first.
+/// the run's `--replicas`, in every subcommand's block first.
 fn fix_shape(l: &mut Layers, shape: &ShapeArgs) -> Result<()> {
     l.fixed("abstract", &shape.abstract_path, shape.abstract_path.is_some())?;
     l.fixed("case", &shape.case, shape.case.is_some())?;
@@ -740,9 +742,9 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     let mut miss = Missing::new();
     let case = resolve_case(&mut a.run.shape)?;
     let abstract_path = miss.want(a.run.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None);
-    let gpus = miss.want(a.run.gpus, usage::GPUS.0, usage::GPUS.1, None);
+    let gpus = miss.want(a.run.replicas, usage::REPLICAS.0, usage::REPLICAS.1, None);
     fix_shape(&mut l, &a.run.shape)?;
-    l.fixed("gpus", &a.run.gpus, a.run.gpus.is_some())?;
+    l.fixed("replicas", &a.run.replicas, a.run.replicas.is_some())?;
     // the identity options a lock sets (§3.78 point 3): its value where the run gives none, and
     // a refusal where it gives another of a value the lock, or the rules' freeze, locks
     let c = case.as_ref();
@@ -767,7 +769,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         root: root.unwrap_or_default(),
         endpoints,
         abstract_path: abstract_path.unwrap_or_default(),
-        gpus: gpus.unwrap_or(0),
+        replicas: gpus.unwrap_or(0),
         threads: l.layered("threads", a.threads, None)?,
         buffer_mib: l.layered("buffer-mib", a.buffer_mib, Some(8))?.unwrap_or(8),
         write_compress: {
@@ -1105,7 +1107,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
             (a.shape.case.is_some() || a.shape.case_file.is_some(), "a lock (--case, --case-file)"),
             (!a.shape.params.is_empty(), "--param"),
             (!a.shape.param_files.is_empty(), "--params-file"),
-            (a.gpus != 1, "--gpus"),
+            (a.replicas != 1, "--replicas"),
             (a.dedupe != 1, "--dedupe"),
             (a.compress != 1, "--compress"),
             (!a.datasets.is_empty(), "--dataset"),
@@ -1121,7 +1123,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     }
     let abstract_path = if op.is_some() { None } else { miss.want(a.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None) };
     fix_shape(&mut l, &a.shape)?;
-    l.fixed("gpus", &a.gpus, a.gpus != 1)?;
+    l.fixed("replicas", &a.replicas, a.replicas != 1)?;
     l.fixed("dedupe", &a.dedupe, a.dedupe != 1)?;
     l.fixed("compress", &a.compress, a.compress != 1)?;
     l.fixed("dataset", &a.datasets, !a.datasets.is_empty())?;
@@ -1185,7 +1187,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     if a.compress > aeiou::payload::MAX_COMPRESS {
         aeiou::usage!("--compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece)", a.compress, aeiou::payload::MAX_COMPRESS);
     }
-    let mut cfg = parse_config(&a.shape, a.gpus, 0)?;
+    let mut cfg = parse_config(&a.shape, a.replicas, 0)?;
     // at a dataset root, rank 0 alone reads the manifest (DESIGN_REVIEW.md §3.70): with several
     // hosts it listens first, decides, and gives every rank the manifest with `Welcome`, so a
     // refusal reaches them all and no host reads a manifest another is replacing
@@ -1304,7 +1306,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
         None => {
             writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
             l.print(&mut out)?;
-            writeln!(out, "gpus {}  params: {}", cfg.gpus, params_line(&cfg))?;
+            writeln!(out, "{}  params: {}", aeiou::eval::scale_of(&loaded.ast, &cfg).line(), params_line(&cfg))?;
         }
     }
     writeln!(out, "host {}  rank {} of {}  writers {}", aeiou::run::hostname(), rank, ranks, writers)?;
@@ -1335,7 +1337,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
             Some(addr) if ranks > 1 => {
                 let identity = serde_json::json!({
                     "ast_sha256": loaded.sha256,
-                    "gpus": cfg.gpus,
+                    "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
                     "params": aeiou::payload::params_json(&loaded.doc, &cfg, &params)?,
                     "dedupe": a.dedupe,
                     "compress": a.compress,
@@ -1594,7 +1596,7 @@ fn pass_over_flag(layers: &mut Layers, name: &str, value: &mut bool, usable: boo
 }
 
 fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report::Doc) -> Result<()> {
-    let mut cfg = parse_config(&a.run.shape, a.gpus, a.run.seed.unwrap_or(0))?;
+    let mut cfg = parse_config(&a.run.shape, a.replicas, a.run.seed.unwrap_or(0))?;
     // the run is the process: the abstract and the model live for the threads' lifetime
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&a.abstract_path)?));
     warn_incomplete(loaded);
@@ -1815,7 +1817,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // the storage's own among them (a dataset not there to report its st_blksize)
     doc.set("abstract", serde_json::json!({"name": loaded.ast.name, "sha256": loaded.sha256}));
     doc.set("seed", serde_json::json!(cfg.seed));
-    doc.set("gpus", serde_json::json!(cfg.gpus));
+    let sc = aeiou::eval::scale_of(&loaded.ast, &cfg);
+    doc.set("replicas", serde_json::json!(sc.replicas));
+    doc.set("tp", serde_json::json!(sc.tp));
+    doc.set("pp", serde_json::json!(sc.pp));
+    doc.set("gpus", serde_json::json!(sc.gpus()));
     doc.set("host", serde_json::json!(run::hostname()));
     doc.set("rank", serde_json::json!(a.rank));
     doc.set("ranks", serde_json::json!(a.ranks));
@@ -1864,7 +1870,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         None => None,
     };
 
-    writeln!(out, "seed {}  gpus {}  params: {}", cfg.seed, cfg.gpus, params_line(cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::eval::scale_of(&loaded.ast, cfg).line(), params_line(cfg))?;
     if let Some(line) = storage_line(&loaded.ast, cfg, |of| reported.get(of).map_or("", |r| r.1)) {
         writeln!(out, "{line}")?;
     }
@@ -1874,7 +1880,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             writeln!(out, "{line}")?;
         }
         // the constraints known at resolve, before anything else: one that fails is an invalid run
-        known = resolve_facts_of(c, model, cfg)?;
+        known = resolve_facts_of(c, model)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
     }
@@ -1981,7 +1987,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             order_log: a.order_log.clone(),
         },
     };
-    let (lo, hi) = run::gpu_range(cfg.gpus, opts.ranks, opts.rank, opts.rank_rotate);
+    let (lo, hi) = run::gpu_range(cfg.replicas, opts.ranks, opts.rank, opts.rank_rotate);
     writeln!(out, "host {}  rank {} of {}  rotate {}  gpu ids [{lo}, {hi})", run::hostname(), opts.rank, opts.ranks, opts.rank_rotate)?;
 
     // the limits, before any other host is kept waiting: soft limits raised to the hard ones,
@@ -2042,7 +2048,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             let identity = serde_json::json!({
                 "ast_sha256": loaded.sha256,
                 "seed": cfg.seed,
-                "gpus": cfg.gpus,
+                "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
                 "params": payload::params_json(&loaded.doc, cfg, params)?,
                 "dataset_ids": dataset_ids,
                 "posix": backend.api.name(),
@@ -2176,7 +2182,7 @@ fn run_connected(
             (Some(_), None) => None,
         };
         if let Some(hosts) = hosts {
-            known.extend(aeiou::case::gate_facts(&hosts, cfg.gpus));
+            known.extend(aeiou::case::gate_facts(&hosts, cfg.replicas));
             judge_case(c, aeiou::case::When::Gate, &known, out, doc)?;
         }
     }
@@ -2419,9 +2425,9 @@ fn st_blksize_given(ast: &aeiou::ast::Ast, given: &[String]) -> Result<std::coll
     Ok(out)
 }
 
-fn parse_config(a: &ShapeArgs, gpus: i64, seed: u64) -> Result<Config> {
-    if gpus < 1 {
-        aeiou::usage!("--gpus {gpus}: must be at least 1");
+fn parse_config(a: &ShapeArgs, replicas: i64, seed: u64) -> Result<Config> {
+    if replicas < 1 {
+        aeiou::usage!("--replicas {replicas}: must be at least 1");
     }
     let mut overrides = Vec::new();
     for p in &a.params {
@@ -2432,7 +2438,7 @@ fn parse_config(a: &ShapeArgs, gpus: i64, seed: u64) -> Result<Config> {
     for p in &a.param_files {
         sets.push(ParamSet::load(p)?);
     }
-    Ok(Config { seed, gpus, overrides, sets, st_blksize: Default::default() })
+    Ok(Config { seed, replicas, overrides, sets, st_blksize: Default::default() })
 }
 
 /// The parameters in effect, as the header line prints them: the files (with their hashes)
@@ -2452,9 +2458,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let mut miss = Missing::new();
     let case = resolve_case(&mut a.run.shape)?;
     let abstract_path = miss.want(a.run.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None);
-    let gpus = miss.want(a.run.gpus, usage::GPUS.0, usage::GPUS.1, None);
+    let gpus = miss.want(a.run.replicas, usage::REPLICAS.0, usage::REPLICAS.1, None);
     fix_shape(&mut l, &a.run.shape)?;
-    l.fixed("gpus", &a.run.gpus, a.run.gpus.is_some())?;
+    l.fixed("replicas", &a.run.replicas, a.run.replicas.is_some())?;
     let seed = case_option(case.as_ref(), "seed", a.run.seed, Some(0))?.unwrap_or(0);
     l.fixed("seed", &seed, seed != 0)?;
     l.fixed("st-blksize", &a.st_blksize, !a.st_blksize.is_empty())?;
@@ -2557,7 +2563,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "abstract": loaded.ast.name,
             "sha256": loaded.sha256,
             "seed": cfg.seed,
-            "gpus": cfg.gpus,
+            "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
             "fingerprint": format!("{:016x}", report.total.fingerprint),
             "block": a.metrics_block,
             "order": "round-robin",
@@ -2573,7 +2579,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
                 "abstract": loaded.ast.name,
                 "sha256": loaded.sha256,
                 "seed": cfg.seed,
-                "gpus": cfg.gpus,
+                "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
                 "fingerprint": format!("{:016x}", report.total.fingerprint),
                 "order": "round-robin",
             });
@@ -2591,7 +2597,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     if loaded.ast.s3.is_some() {
         writeln!(out, "declared s3 {}", aeiou::backend::declared_s3(&loaded.ast)?.name())?;
     }
-    writeln!(out, "seed {}  gpus {}  params: {}", cfg.seed, cfg.gpus, params_line(&cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::eval::scale_of(&loaded.ast, &cfg).line(), params_line(&cfg))?;
     if let Some(line) = storage_line(&loaded.ast, &cfg, |_| "--st-blksize") {
         writeln!(out, "{line}")?;
     }
@@ -2616,7 +2622,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             writeln!(out, "{line}")?;
         }
         expect_id(&a.run.shape, &view)?;
-        let known = aeiou::case::resolve_facts(&loaded.ast, &projections, cfg.gpus);
+        let known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, &mut verdicts)?;
     }
@@ -2626,7 +2632,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     for t in &mut report.templates {
         t.run.take_lines();
     }
-    dryrun::write_report(&mut out, &report, ranks, cfg.gpus)?;
+    dryrun::write_report(&mut out, &report, ranks, cfg.replicas)?;
     for p in &projections {
         dryrun::write_projection(&mut out, p)?;
     }

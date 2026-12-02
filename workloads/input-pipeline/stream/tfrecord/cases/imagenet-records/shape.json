@@ -4,10 +4,10 @@
   "runs": [
     {
       "ast": "tfrecord_stream",
-      "ast_sha256": "c0677c2d89ad73228431ea95b9014aa7ce39ebc0ad5ebe678dd12d7533797d6e",
+      "ast_sha256": "c197d674073fbe26ab87aa28ab17416e487f0322324abd42ea1dcb2dcd42e224",
       "params": "case.lock.json",
-      "params_sha256": "b160cd5c468440b1f8b932d5f5dd95ccc337226c676caee9439855a6cace1066",
-      "gpus": 1,
+      "params_sha256": "431dcf2f34746590c83fd41e034a9cc49b29394ea66c10e203012e2814e9b1a9",
+      "replicas": 1,
       "seeds": [
         1,
         2,

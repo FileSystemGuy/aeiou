@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-DCP load: every rank reads .metadata, then the items of its shard file (fan-in `replicas`). In the catalog it is `checkpointing/dcp-load`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`mixed-9-items`: model-state data), its parameters holding at 2 GPUs. Traced: a capture is within the tolerances. It reads the objects of `ckpt`, each 73.0 MiB. It reads the objects of `ckpt_meta`, each 3.9 KiB. Each of the 2 `gpu` actors (one per GPU): in phase `restore`, on an object of `ckpt_meta`, open, fstat, ioctl TCGETS, lseek; once: read 1 MiB; close; on an object of `ckpt`, open, fstat, ioctl TCGETS, lseek; 9 times: when `not head_in`, lseek; lseek; when `not head_in`, lseek; twice: lseek; when `not head_in`, read 1 MiB; twice: lseek; when `not end_in`, when `o + n > be`, lseek; lseek 4 times, read 1 MiB; when `far`, lseek; lseek; when `far`, read 1 MiB; when `last`, 6 times: lseek, read 1 MiB; 8 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 5 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 3 times: lseek; when `far and hdr + item_bytes[t] > buf`, read `hdr + item_bytes[t] − buf`, otherwise 21 times: lseek; close; a barrier with every GPU. Measured by dry run at 2 GPUs (626 ops: 548 lseek, 62 read, 4 close, 4 fstat, 4 ioctl, 4 open; 174.0 MiB read, nothing written): read runs: medium (16 MiB); read requests: medium (14 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.194); reads its own writes: no; share of bytes read that are re-reads: some (16.1%); share of accessed bytes on the most accessed 1% of bytes: uniform (4.2%).
+DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`). In the catalog it is `checkpointing/dcp-load`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`mixed-9-items`: model-state data), its parameters holding at 2 replicas. Traced: a capture is within the tolerances. It reads the objects of `ckpt`, each 73.0 MiB. It reads the objects of `ckpt_meta`, each 3.9 KiB. Each of the 2 `gpu` actors (one per GPU): in phase `restore`, on an object of `ckpt_meta`, open, fstat, ioctl TCGETS, lseek; once: read 1 MiB; close; on an object of `ckpt`, open, fstat, ioctl TCGETS, lseek; 9 times: when `not head_in`, lseek; lseek; when `not head_in`, lseek; twice: lseek; when `not head_in`, read 1 MiB; twice: lseek; when `not end_in`, when `o + n > be`, lseek; lseek 4 times, read 1 MiB; when `far`, lseek; lseek; when `far`, read 1 MiB; when `last`, 6 times: lseek, read 1 MiB; 8 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 5 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 3 times: lseek; when `far and hdr + item_bytes[t] > buf`, read `hdr + item_bytes[t] − buf`, otherwise 21 times: lseek; close; a barrier with every GPU. Measured by dry run at 2 replicas (626 ops: 548 lseek, 62 read, 4 close, 4 fstat, 4 ioctl, 4 open; 174.0 MiB read, nothing written): read runs: medium (16 MiB); read requests: medium (14 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.194); reads its own writes: no; share of bytes read that are re-reads: some (16.1%); share of accessed bytes on the most accessed 1% of bytes: uniform (4.2%).
 
 ## The account
 
@@ -14,11 +14,13 @@ DCP load: every rank reads .metadata, then the items of its shard file (fan-in `
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `items` | 9 | none | count | read items per rank: the model's parameter table (about 900 for an 8B model under FSDP2) |
 | `item_bytes` | [16 MiB, 512 KiB, 32 MiB, 2.0 KiB, 2.0 KiB, 512 KiB, 16 MiB, 2.0 KiB, …] (9 values) | none | bytes | storage bytes of the item at each place in the file, on each rank: a case holds at the GPU counts it declares |
 | `item_off` | [0 bytes, 16.0 MiB, 16.5 MiB, 48.5 MiB, 48.5 MiB, 48.5 MiB, 49.0 MiB, 65.0 MiB, …] (9 values) | none | bytes | the item's offset in the file: prefix sums of hdr + item_bytes + trailer - item_bytes mod 64, as §3 writes them |
 | `read_order` | [0, 1, 2, 3, 4, 5, 6, 7, …] (9 values) | none | count | the place in the file of the k-th item read: the items sorted by name (layer.10 before layer.2), against the writer's state-dict order |
-| `replicas` | 1 | none | count | ranks that read the same shard file (replicated state saved once); 1 when fully sharded |
+| `shard_readers` | 1 | none | count | ranks that read the same shard file (replicated state saved once); 1 when fully sharded (`replicas` until contract 0.32, which reserves the name) |
 | `meta_bytes` | 3.9 KiB | none | bytes | .metadata size, measured per job: the global plan's pickle (traced 2,606 bytes for 6 items on 2 ranks) |
 | `restore_step` | 200 | none | count | the checkpoint step read: one the writing run saved |
 | `hdr` | 704 bytes | same | bytes | per item, before the storage, as §3 writes it (traced 2026-10-01, torch 2.14) |
@@ -49,7 +51,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - Once (`⌈meta_bytes / meta_buf⌉`), `rep` = 0 to 0:
       - `read` `m`: 1 MiB (`meta_buf`) at the file position.
     - `close` `m`.
-    - `c` is the object of `ckpt` named by step = 200 (`restore_step`), rank = `actor id div replicas`.
+    - `c` is the object of `ckpt` named by step = 200 (`restore_step`), rank = `actor id div shard_readers`.
     - `open` `c` (RDONLY|CLOEXEC).
     - `fstat` `c`.
     - `ioctl` `c` `TCGETS` (may fail with ENOTTY).
@@ -119,7 +121,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 2 GPUs, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 2 replicas, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 626: 548 `lseek`, 62 `read`, 4 `close`, 4 `fstat`, 4 `ioctl`, 4 `open`; 174.0 MiB read, nothing written.
 

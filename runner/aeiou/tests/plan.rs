@@ -9,14 +9,14 @@ use aeiou::vm::{actor_counts, op_hash, run_actor, Control, Op, OpCtx, Sink};
 use serde_json::{json, Value};
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.29", "name": "t",
+    json!({"ast": "0.32", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": body}}}).to_string()
 }
 
 fn model(body: Value) -> &'static Model<'static> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc(body)).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -25,7 +25,7 @@ fn model(body: Value) -> &'static Model<'static> {
 
 /// Everything the planner gives for actor 0 of `gpu` of a whole document.
 fn planned_doc(doc: Value) -> Vec<Planned> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, gpus: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -206,7 +206,7 @@ fn submitted_bodies_share_the_workers_lanes() {
 /// `join` (contract 0.26) the mark names the lane whose span waits for it.
 #[test]
 fn a_joined_bodys_end_is_marked_after_its_ops() {
-    let ast = json!({"ast": "0.29", "name": "t",
+    let ast = json!({"ast": "0.32", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 4096}], "body": [
             {"span": {"name": "s", "body": [{"submit": {"workers": "w", "join": true, "body": [stat(json!(1)), stat(json!(2))]}},

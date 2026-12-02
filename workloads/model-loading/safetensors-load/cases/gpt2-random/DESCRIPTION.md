@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. An example case (`gpt2-random`: model-state data, a llm model), its parameters holding at 1 GPU. Traced: captured, but the trace cannot see the data path (a mapped file). `model` holds 5 samples, one a file (625.0 MiB in 5 files), looked up by id; sizes always 125.0 MiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. The one `gpu` actor (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; 5 times: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[s]`, close, open, fstat, fadvise SEQUENTIAL; 76 times: when `shard[t] = s`, when `split[t] = 'column'`, read `bytes[t] div tp` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `row_bytes[t] div tp` at an offset, otherwise read `bytes[t]` at an offset; close; a barrier with every GPU. Measured by dry run at 1 GPU (156 ops: 92 read, 16 fstat, 13 close, 13 open, 8 stat, 6 lseek, 5 fadvise, 3 ioctl; 417.3 MiB read, nothing written): read runs: large (80 MiB); read requests: medium (16 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.543); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. An example case (`gpt2-random`: model-state data, a llm model), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `model` holds 5 samples, one a file (625.0 MiB in 5 files), looked up by id; sizes always 125.0 MiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. The one `gpu` actor (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; 5 times: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[s]`, close, open, fstat, fadvise SEQUENTIAL; 76 times: when `shard[t] = s`, when `split[t] = 'column'`, read `bytes[t] div tp` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `row_bytes[t] div tp` at an offset, otherwise read `bytes[t]` at an offset; close; a barrier with every GPU. Measured by dry run at 1 replica (156 ops: 92 read, 16 fstat, 13 close, 13 open, 8 stat, 6 lseek, 5 fadvise, 3 ioctl; 417.3 MiB read, nothing written): read runs: large (80 MiB); read requests: medium (16 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.543); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -14,10 +14,11 @@ Every process reads every safetensors shard, touching its tensor-parallel slice 
 
 | Parameter | Value | Default | Unit | What it is |
 |---|---|---|---|---|
+| `tp` | 1 | same | count | GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
+| `pp` | 1 | same | count | GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp |
 | `shards` | 5 | none | count | the model's shard files |
 | `shard_bytes` | 125.0 MiB | none | bytes | every shard is modeled at the largest shard's size |
 | `hdr_len` | [128 bytes, 2.3 KiB, 2.2 KiB, 2.0 KiB, 1,000 bytes] | none | bytes | JSON header per shard |
-| `tp` | 1 | none | count | the deployment's tensor-parallel degree: rank gpu mod tp takes a 1/tp slice |
 | `configs` | 3 | same | count | small JSON files read before the shards: config.json, model.safetensors.index.json, generation_config.json (traced) |
 | `config_bytes` | 4 KiB | same | bytes | [config] modeled at one size; traced 832, 5,701 and 203 bytes |
 | `shard` | [0, 1, 1, 1, 1, 1, 1, 1, …] (76 values) | none | count | which shard holds tensor t |
@@ -76,7 +77,7 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 GPU, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
 Ops in all (seed 1): 156: 92 `read`, 16 `fstat`, 13 `close`, 13 `open`, 8 `stat`, 6 `lseek`, 5 `fadvise`, 3 `ioctl`; 417.3 MiB read, nothing written.
 

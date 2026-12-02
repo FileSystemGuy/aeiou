@@ -40,7 +40,7 @@ pub const SUBCOMMANDS: &[&str] = &["check", "dry-run", "datagen", "run", "cases"
 /// `AEIOU_*` for another subcommand's option is left alone, and anything else warns. A test in
 /// `main.rs` keeps it equal to the clap definitions.
 pub const ALL_OPTIONS: &[&str] = &[
-    "files", "abstract", "param", "params-file", "case", "case-file", "case-run", "workloads", "expect-case-sha", "expect-workload-id", "gpus", "seed", "posix", "cache", "s3", "root", "endpoint", "threads", "buffer-mib", "write-compress", "time-scale",
+    "files", "abstract", "param", "params-file", "case", "case-file", "case-run", "workloads", "expect-case-sha", "expect-workload-id", "replicas", "seed", "posix", "cache", "s3", "root", "endpoint", "threads", "buffer-mib", "write-compress", "time-scale",
     "iowq-max-workers", "sqpoll", "sqpoll-shared", "defer-taskrun", "coop-taskrun", "aio-depth", "mmap-mode", "mmap-consume", "object-threads", "object-part-mib", "rank", "ranks",
     "coordinator", "rank-rotate", "subset", "expect-fingerprint", "expect-dataset-id", "max-gap", "require-cold", "drop-caches", "clean-namespaces",
     "ignore-limits", "ignore-space", "on-certain-failure", "lag-ceiling", "series", "order-log", "expect-demand", "report-json", "report-takes", "dedupe", "compress", "dataset", "gpu", "steps", "limit", "metrics", "metrics-block",
@@ -669,13 +669,13 @@ mod tests {
         let mut l = Layers::with_env("run", None, env(&[("AEIOU_SEED", "3")])).unwrap();
         let e = l.fixed("seed", &3u64, false).unwrap_err().to_string();
         assert!(e.contains("AEIOU_SEED") && e.contains("command line's alone"), "{e}");
-        let cfg = write(&d, "[run]\ngpus = 8\n");
+        let cfg = write(&d, "[run]\nreplicas = 8\n");
         let mut l = Layers::with_env("run", Some(&cfg), env(&[])).unwrap();
-        let e = l.fixed("gpus", &8i64, true).unwrap_err().to_string();
-        assert!(e.contains("[run] gpus") && e.contains("command line's alone"), "{e}");
+        let e = l.fixed("replicas", &8i64, true).unwrap_err().to_string();
+        assert!(e.contains("[run] replicas") && e.contains("command line's alone"), "{e}");
         // the same key under another subcommand's table is that subcommand's business
         let mut l = Layers::with_env("dry-run", Some(&cfg), env(&[])).unwrap();
-        l.fixed("gpus", &8i64, true).unwrap();
+        l.fixed("replicas", &8i64, true).unwrap();
         l.finish().unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }

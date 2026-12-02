@@ -1,4 +1,4 @@
-"""ABSTRACTS.md §7: index build (DiskANN), one builder (`--gpus 1`).
+"""ABSTRACTS.md §7: index build (DiskANN), one builder (`--replicas 1`).
 
 The calls are the trace of DiskANN's `build_disk_index` under diskannpy (2026-10-02, SIFT1M,
 13 shards, workloads/vector-search/diskann-build). The build reads the base file whole twenty
@@ -92,7 +92,7 @@ def load_pass(b, f):
     b.close(f)
 
 
-with w.actor("gpu", count=1) as b:                    # one builder; --gpus 1
+with w.actor("gpu", count=1) as b:                    # one builder; --replicas 1
     base_f = b.let("base_f", base.file())
     with b.phase("pq"):
         block_pass(b, base_f)                          # the training sample
