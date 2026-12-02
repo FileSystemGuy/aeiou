@@ -791,6 +791,7 @@ class Check:
             self.body(a["body"], ["actors", aname, "body"], scope)
         self.v6_one_consume()
         self.v19()
+        self.v38_one_namespace()
         return self.errors
 
     def v6_one_consume(self):
@@ -818,6 +819,51 @@ class Check:
                             "depends only on the actor and the enclosing loop indices, and two of them draw the same samples, "
                             "a reuse the job does not have; consume once and use the handle in each place, or put the one "
                             "`consume` in an inner loop so each draw has its own position (V6)")
+
+    def v38_one_namespace(self):
+        """V38 (contract 0.33): every name an expression reads is bound by one statement in the
+        document, across actors; where it may be read is V11's. The first binding found, in the
+        order of the actors and of their statements, is kept and every later one refused. As the
+        runner's `v38_one_namespace`."""
+        first = {}
+
+        def bind(name, path, field):
+            if name in first:
+                self.err(path + field, f"`{name}` is bound already, at {'/'.join(map(str, first[name]))}: a name is bound once in a document (V38)")
+            else:
+                first[name] = path
+
+        def walk(nodes, path):
+            for i, node in enumerate(nodes):
+                kind, a = next(iter(node.items()))
+                p = path + [i, kind]
+                if not isinstance(a, dict):
+                    continue
+                if kind == "let":
+                    bind(a["name"], p, ["name"])
+                elif kind in ("loop", "parallel", "loader"):
+                    bind(a["index"], p, ["index"])
+                elif kind == "array":
+                    bind(a["index"], p, ["index"])
+                    bind(a["name"], p, ["name"])
+                elif kind in ("holds", "touch", "store"):
+                    bind(a["keys"]["index"], p, ["keys", "index"])
+                if kind in ("holds", "set"):
+                    bind(a["bind"], p, ["bind"])
+                if kind == "store":
+                    for k in ("found", "taken"):
+                        if k in a:
+                            bind(a[k], p, [k])
+                if kind == "timeline":
+                    for c, cache in enumerate(a.get("caches", [])):
+                        if "on_evict" in cache:
+                            walk(cache["on_evict"]["body"], p + ["caches", c, "on_evict", "body"])
+                for k in ("body", "then", "else"):
+                    if isinstance(a.get(k), list):
+                        walk(a[k], p + [k])
+
+        for aname, actor in sorted(self.ast["actors"].items()):
+            walk(actor["body"], ["actors", aname, "body"])
 
     def v19(self):
         """V19: an API is declared only for a protocol the abstract has names on, and an

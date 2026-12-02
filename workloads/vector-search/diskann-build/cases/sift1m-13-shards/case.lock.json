@@ -5,7 +5,7 @@
     {
       "name": "diskann_build",
       "abstract": "vector-search/diskann-build/diskann_build.ast.json",
-      "ast_sha256": "f4787f9f36cc81fa5f6f79d3518aa8d383b0093db377d97c33b8de98f02e09ff",
+      "ast_sha256": "b395da8b612d04f972e4922ebf1590706bcc45252502ad50ecf059765ae25023",
       "params": {
         "big": {"default": 2147479552},
         "build_time": {"default": 20000000000},

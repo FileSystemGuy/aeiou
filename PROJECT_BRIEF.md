@@ -2245,6 +2245,18 @@ numbers; the order is this note's.
     `agentx-scout-h100` (TP 8, `moe`, vLLM's startup check). One copy's demand unchanged. Not
     done: the model's architecture printed with every result. Next: item 84's stages 2 and 3.
 
+86. **One namespace in an abstract: a name bound once (raised and decided by the user
+    2026-12-02; `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a
+    document").** Every name an expression reads (`let`, the indices of `loop`, `parallel`,
+    `loader`, `array`, and a key range, the `bind` of `holds` and `set`, a store's `found` and
+    `taken`) is bound by one statement in the whole document; scoping unchanged (V11). Rule V38
+    in both checkers, contract 0.33 its floor; the builder refuses a second binding where it is
+    made; helpers take an explicit prefix; `aeiou-build` refuses a script whose inner scope
+    rebinds a name of an enclosing one or of `aeiou`'s exports. Every fingerprint and demand
+    unchanged. *Built 2026-12-02* (the note's "Built"), with the user's "Strict, no exceptions"
+    for a key range's and an array's index: 385 reused names in nine abstracts renamed, every
+    case's fingerprint and demand at seed 1 identical.
+
 ## 7. Environment
 
 The development machine is WSL2 (kernel 6.18, 20 cores, 31 GB RAM), with no realistic NFS

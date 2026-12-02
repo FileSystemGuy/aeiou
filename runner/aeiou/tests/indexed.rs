@@ -21,7 +21,7 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc_n(body: Value, actors: i64) -> String {
-    json!({"ast": "0.32", "name": "t", "params": {"n": {"default": 2}},
+    json!({"ast": "0.33", "name": "t", "params": {"n": {"default": 2}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"count": actors, "body": body}}}).to_string()
 }
@@ -247,7 +247,7 @@ fn the_validator_holds_counts_indices_and_keys_to_their_forms() {
         let ast = aeiou::ast::parse(&text).expect("parses");
         let errs = aeiou::validate::check(&ast);
         assert!(!errs.iter().any(|e| e.contains("contract")), "{errs:?}");
-        let e = format!("{:#}", aeiou::load_str(&text.replace("\"0.32\"", "\"0.31\"")).err().expect("refused"));
+        let e = format!("{:#}", aeiou::load_str(&text.replace("\"0.33\"", "\"0.31\"")).err().expect("refused"));
         assert!(e.contains("ast version `0.31` is not one this runner reads"), "{e}");
     }
 }

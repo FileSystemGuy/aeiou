@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "lmcache_shared_fs_reader",
   "doc": "A cold engine in front of the store a lmcache_shared_fs run filled: every lookup hits, every chunk it does not hold is read, nothing is written.",
   "params": {
@@ -1378,7 +1378,7 @@
                               "then": [
                                 {
                                   "loop": {
-                                    "index": "q",
+                                    "index": "qs",
                                     "to": {
                                       "ref": "sysblk"
                                     },
@@ -1391,7 +1391,7 @@
                                                 "ref": "sp"
                                               },
                                               "chunk": {
-                                                "index": "q"
+                                                "index": "qs"
                                               }
                                             }
                                           }
@@ -1416,7 +1416,7 @@
                               "then": [
                                 {
                                   "loop": {
-                                    "index": "q",
+                                    "index": "qa",
                                     "to": {
                                       "ref": "sysblk"
                                     },
@@ -1429,7 +1429,7 @@
                                                 "ref": "sb"
                                               },
                                               "chunk": {
-                                                "index": "q"
+                                                "index": "qa"
                                               }
                                             }
                                           }
@@ -1443,7 +1443,7 @@
                           },
                           {
                             "loop": {
-                              "index": "q",
+                              "index": "qk",
                               "to": {
                                 "ref": "hit"
                               },
@@ -1458,7 +1458,7 @@
                                             "ref": "conv"
                                           },
                                           "k": {
-                                            "index": "q"
+                                            "index": "qk"
                                           },
                                           "ext": "data"
                                         }
@@ -1520,7 +1520,7 @@
                                     "body": [
                                       {
                                         "let": {
-                                          "name": "b",
+                                          "name": "bs",
                                           "value": {
                                             "file": {
                                               "of": {
@@ -1543,7 +1543,7 @@
                                       {
                                         "open": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           },
                                           "flags": [
                                             "RDONLY",
@@ -1554,14 +1554,14 @@
                                       {
                                         "fstat": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           }
                                         }
                                       },
                                       {
                                         "ioctl": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           },
                                           "request": "TCGETS",
                                           "expect": [
@@ -1572,7 +1572,7 @@
                                       {
                                         "lseek": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           },
                                           "offset": 0,
                                           "whence": "CUR"
@@ -1581,7 +1581,7 @@
                                       {
                                         "read": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           },
                                           "len": {
                                             "param": "buf"
@@ -1611,7 +1611,7 @@
                                             {
                                               "read": {
                                                 "file": {
-                                                  "ref": "b"
+                                                  "ref": "bs"
                                                 },
                                                 "len": {
                                                   "sub": [
@@ -1638,7 +1638,7 @@
                                       {
                                         "close": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bs"
                                           }
                                         }
                                       }
@@ -1699,7 +1699,7 @@
                                     "body": [
                                       {
                                         "let": {
-                                          "name": "b",
+                                          "name": "ba",
                                           "value": {
                                             "file": {
                                               "of": {
@@ -1722,7 +1722,7 @@
                                       {
                                         "open": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           },
                                           "flags": [
                                             "RDONLY",
@@ -1733,14 +1733,14 @@
                                       {
                                         "fstat": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           }
                                         }
                                       },
                                       {
                                         "ioctl": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           },
                                           "request": "TCGETS",
                                           "expect": [
@@ -1751,7 +1751,7 @@
                                       {
                                         "lseek": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           },
                                           "offset": 0,
                                           "whence": "CUR"
@@ -1760,7 +1760,7 @@
                                       {
                                         "read": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           },
                                           "len": {
                                             "param": "buf"
@@ -1790,7 +1790,7 @@
                                             {
                                               "read": {
                                                 "file": {
-                                                  "ref": "b"
+                                                  "ref": "ba"
                                                 },
                                                 "len": {
                                                   "sub": [
@@ -1817,7 +1817,7 @@
                                       {
                                         "close": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "ba"
                                           }
                                         }
                                       }
@@ -1836,7 +1836,7 @@
                               "body": [
                                 {
                                   "let": {
-                                    "name": "b",
+                                    "name": "bk",
                                     "value": {
                                       "object": {
                                         "namespace": "kv",
@@ -1863,7 +1863,7 @@
                                 {
                                   "open": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     },
                                     "flags": [
                                       "RDONLY",
@@ -1874,14 +1874,14 @@
                                 {
                                   "fstat": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     }
                                   }
                                 },
                                 {
                                   "ioctl": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     },
                                     "request": "TCGETS",
                                     "expect": [
@@ -1892,7 +1892,7 @@
                                 {
                                   "lseek": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     },
                                     "offset": 0,
                                     "whence": "CUR"
@@ -1901,7 +1901,7 @@
                                 {
                                   "read": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     },
                                     "len": {
                                       "param": "buf"
@@ -1931,7 +1931,7 @@
                                       {
                                         "read": {
                                           "file": {
-                                            "ref": "b"
+                                            "ref": "bk"
                                           },
                                           "len": {
                                             "sub": [
@@ -1958,7 +1958,7 @@
                                 {
                                   "close": {
                                     "file": {
-                                      "ref": "b"
+                                      "ref": "bk"
                                     }
                                   }
                                 }
@@ -1994,11 +1994,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_shared_fs.py",
-      "sha256": "5e70249f0eeafcf349324cb02bfed4288b8ae94b27e41b2bb55c972b7c33a73f",
+      "sha256": "e26912fb2e6964f09a05b458c72c20996ff26d31923b55a466582c2d481a9132",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "c10707dcdf6bc029783e2d8b569611cc7050b57486f0e2c6a18c5d04099438e0"
+    "ast_sha256": "9b6e7756018443f9d1ae0adb96b73f06361107c4ed7f5816171b961c89906417"
   }
 }

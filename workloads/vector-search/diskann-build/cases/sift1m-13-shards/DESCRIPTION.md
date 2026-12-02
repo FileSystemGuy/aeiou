@@ -73,7 +73,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - `close` `base_f`.
   - `c` is the object of `out` named by name = `pq_compressed.bin`.
   - `open` `c` (WRONLY|CREAT|TRUNC).
-  - 0 times (`(n × pq_code + 8) div big`), `rep` = 0 to -1:
+  - 0 times (`(n × pq_code + 8) div big`), `rep_1` = 0 to -1:
     - `write` `c`: 2.0 GiB (`big`) at the file position.
   - If `((n × pq_code + 8) mod big) > 0` (true here):
     - `write` `c`: 30.5 MiB (`(n × pq_code + 8) mod big`) at the file position.
@@ -110,83 +110,83 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - `lseek` `base_f` to 0 from the start.
   - `read` `base_f`: 64 MiB (`cache`) at the file position.
   - `lseek` `base_f` to 0 from the current position.
-  - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep` = 0 to 0:
+  - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_2` = 0 to 0:
     - `read` `base_f`: 2.0 GiB (`big`) at the file position.
   - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
-  - 13 times (`shards`), `k` = 0 to 12:
-    - `i` is the object of `tmp` named by k = `k`, part = `ids`.
-    - `open` `i` (WRONLY|CREAT|TRUNC).
-    - 75 times (`((overlap × n div shards) × 4 + 8) div chunk`), `rep` = 0 to 74:
-      - `write` `i`: 8 KiB (`chunk`) at the file position.
+  - 13 times (`shards`), `kp` = 0 to 12:
+    - `ip` is the object of `tmp` named by k = `kp`, part = `ids`.
+    - `open` `ip` (WRONLY|CREAT|TRUNC).
+    - 75 times (`((overlap × n div shards) × 4 + 8) div chunk`), `rep_3` = 0 to 74:
+      - `write` `ip`: 8 KiB (`chunk`) at the file position.
     - If `(((overlap × n div shards) × 4 + 8) mod chunk) > 0` (true here):
-      - `write` `i`: 992 bytes (`((overlap × n div shards) × 4 + 8) mod chunk`) at the file position.
-    - `close` `i`.
+      - `write` `ip`: 992 bytes (`((overlap × n div shards) × 4 + 8) mod chunk`) at the file position.
+    - `close` `ip`.
 - Phase `shard_build`:
-  - 13 times (`shards`), `k` = 0 to 12:
-    - `d` is the object of `tmp` named by k = `k`, part = `rows`.
-    - `i` is the object of `tmp` named by k = `k`, part = `ids`.
+  - 13 times (`shards`), `kb` = 0 to 12:
+    - `d` is the object of `tmp` named by k = `kb`, part = `rows`.
+    - `ib` is the object of `tmp` named by k = `kb`, part = `ids`.
     - `open` `d` (WRONLY|CREAT|TRUNC).
-    - `open` `i` (RDONLY).
-    - `read` `i`: 8.0 KiB (`stream`) at the file position.
-    - Once (`⌈((overlap × n div shards) × 4 + 8 − stream) / big⌉`), `rep` = 0 to 0:
-      - `read` `i`: 2.0 GiB (`big`) at the file position.
-    - `close` `i`.
+    - `open` `ib` (RDONLY).
+    - `read` `ib`: 8.0 KiB (`stream`) at the file position.
+    - Once (`⌈((overlap × n div shards) × 4 + 8 − stream) / big⌉`), `rep_4` = 0 to 0:
+      - `read` `ib`: 2.0 GiB (`big`) at the file position.
+    - `close` `ib`.
     - `open` `base_f` (RDONLY).
     - `lseek` `base_f` to 0 from the end.
     - `lseek` `base_f` to 0 from the current position.
     - `lseek` `base_f` to 0 from the start.
     - `read` `base_f`: 64 MiB (`cache`) at the file position.
     - `lseek` `base_f` to 0 from the current position.
-    - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep` = 0 to 0:
+    - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_5` = 0 to 0:
       - `read` `base_f`: 2.0 GiB (`big`) at the file position.
     - `lseek` `base_f` to 0 from the current position.
     - `close` `base_f`.
-    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep` = 0 to 9,614:
+    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep_6` = 0 to 9,614:
       - `write` `d`: 8 KiB (`chunk`) at the file position.
     - If `(((overlap × n div shards) × (dim × 4) + 8) mod chunk) > 0` (true here):
       - `write` `d`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod chunk`) at the file position.
     - `close` `d`.
     - `open` `d` (RDONLY).
-    - 9,617 times (`⌈((overlap × n div shards) × (dim × 4) + 8) / stream⌉`), `rep` = 0 to 9,616:
+    - 9,617 times (`⌈((overlap × n div shards) × (dim × 4) + 8) / stream⌉`), `rep_7` = 0 to 9,616:
       - `read` `d`: 8.0 KiB (`stream`) at the file position.
     - `close` `d`.
     - Computes for 20 s (`build_time`), no I/O.
-    - `g` is the object of `tmp` named by k = `k`, part = `graph`.
+    - `g` is the object of `tmp` named by k = `kb`, part = `graph`.
     - `open` `g` (WRONLY|CREAT|TRUNC).
-    - 2,698 times (`shard_index_bytes div chunk`), `rep` = 0 to 2,697:
+    - 2,698 times (`shard_index_bytes div chunk`), `rep_8` = 0 to 2,697:
       - `write` `g`: 8 KiB (`chunk`) at the file position.
     - If `(shard_index_bytes mod chunk) > 0` (true here):
       - `write` `g`: 4.0 KiB (`shard_index_bytes mod chunk`) at the file position.
     - `close` `g`.
-    - `r` is the object of `tmp` named by k = `k`, part = `graph.data`.
+    - `r` is the object of `tmp` named by k = `kb`, part = `graph.data`.
     - `open` `r` (WRONLY|CREAT|TRUNC).
-    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep` = 0 to 9,614:
+    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep_9` = 0 to 9,614:
       - `write` `r`: 8 KiB (`chunk`) at the file position.
     - If `(((overlap × n div shards) × (dim × 4) + 8) mod chunk) > 0` (true here):
       - `write` `r`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod chunk`) at the file position.
     - `close` `r`.
     - `unlink` `d`.
 - Phase `merge`:
-  - 13 times (`shards`), `k` = 0 to 12:
-    - `i` is the object of `tmp` named by k = `k`, part = `ids`.
-    - `open` `i` (RDONLY).
-    - `read` `i`: 8.0 KiB (`stream`) at the file position.
-    - Once (`⌈((overlap × n div shards) × 4 + 8 − stream) / big⌉`), `rep` = 0 to 0:
-      - `read` `i`: 2.0 GiB (`big`) at the file position.
-    - `close` `i`.
-    - `g` is the object of `tmp` named by k = `k`, part = `graph`.
-    - `open` `g` (RDONLY).
-    - Once (`⌈shard_index_bytes / big⌉`), `rep` = 0 to 0:
-      - `read` `g`: 2.0 GiB (`big`) at the file position.
-    - `close` `g`.
-  - 13 times (`shards`), `k` = 0 to 12:
-    - `unlink` the object of `tmp` named by k = `k`, part = `ids`.
-    - `unlink` the object of `tmp` named by k = `k`, part = `graph`.
-    - `unlink` the object of `tmp` named by k = `k`, part = `graph.data`.
+  - 13 times (`shards`), `km` = 0 to 12:
+    - `im` is the object of `tmp` named by k = `km`, part = `ids`.
+    - `open` `im` (RDONLY).
+    - `read` `im`: 8.0 KiB (`stream`) at the file position.
+    - Once (`⌈((overlap × n div shards) × 4 + 8 − stream) / big⌉`), `rep_10` = 0 to 0:
+      - `read` `im`: 2.0 GiB (`big`) at the file position.
+    - `close` `im`.
+    - `gm` is the object of `tmp` named by k = `km`, part = `graph`.
+    - `open` `gm` (RDONLY).
+    - Once (`⌈shard_index_bytes / big⌉`), `rep_11` = 0 to 0:
+      - `read` `gm`: 2.0 GiB (`big`) at the file position.
+    - `close` `gm`.
+  - 13 times (`shards`), `kc` = 0 to 12:
+    - `unlink` the object of `tmp` named by k = `kc`, part = `ids`.
+    - `unlink` the object of `tmp` named by k = `kc`, part = `graph`.
+    - `unlink` the object of `tmp` named by k = `kc`, part = `graph.data`.
   - `m` is the object of `out` named by name = `mem.index`.
   - `open` `m` (WRONLY|CREAT|TRUNC).
-  - 0 times (`index_bytes div big`), `rep` = 0 to -1:
+  - 0 times (`index_bytes div big`), `rep_12` = 0 to -1:
     - `write` `m`: 2.0 GiB (`big`) at the file position.
   - If `(index_bytes mod big) > 0` (true here):
     - `write` `m`: 195.8 MiB (`index_bytes mod big`) at the file position.
@@ -204,14 +204,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `lseek` `base_f` to 0 from the current position.
       - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
-  - `m` is the object of `out` named by name = `mem.index`.
-  - `open` `m` (RDONLY).
-  - 25,070 times (`⌈index_bytes / stream⌉`), `rep` = 0 to 25,069:
-    - `read` `m`: 8.0 KiB (`stream`) at the file position.
-  - `close` `m`.
+  - `mr` is the object of `out` named by name = `mem.index`.
+  - `open` `mr` (RDONLY).
+  - 25,070 times (`⌈index_bytes / stream⌉`), `rep_13` = 0 to 25,069:
+    - `read` `mr`: 8.0 KiB (`stream`) at the file position.
+  - `close` `mr`.
   - `x` is the object of `out` named by name = `disk.index`.
   - `open` `x` (RDWR|CREAT|TRUNC).
-  - 12 times (`(1 + ⌈n / max(1, sector div (dim × 4 + 4 + degree × 4))⌉ × ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector div (cache + sector)`), `rep` = 0 to 11:
+  - 12 times (`(1 + ⌈n / max(1, sector div (dim × 4 + 4 + degree × 4))⌉ × ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector div (cache + sector)`), `rep_14` = 0 to 11:
     - `write` `x`: 64.0 MiB (`cache + sector`) at the file position.
   - If `((1 + ⌈n / max(1, sector div (dim × 4 + 4 + degree × 4))⌉ × ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector mod (cache + sector)) > 0` (true here):
     - `write` `x`: 13.2 MiB (`(1 + ⌈n / max(1, sector div (dim × 4 + 4 + degree × 4))⌉ × ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector mod (cache + sector)`) at the file position.
@@ -231,14 +231,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - `close` `base_f`.
   - `sd` is the object of `out` named by name = `sample_data.bin`.
   - `open` `sd` (WRONLY|CREAT|TRUNC).
-  - 6,258 times (`(sample_rows × (dim × 4) + 8) div chunk`), `rep` = 0 to 6,257:
+  - 6,258 times (`(sample_rows × (dim × 4) + 8) div chunk`), `rep_15` = 0 to 6,257:
     - `write` `sd`: 8 KiB (`chunk`) at the file position.
   - If `((sample_rows × (dim × 4) + 8) mod chunk) > 0` (true here):
     - `write` `sd`: 1.5 KiB (`(sample_rows × (dim × 4) + 8) mod chunk`) at the file position.
   - `close` `sd`.
   - `si` is the object of `out` named by name = `sample_ids.bin`.
   - `open` `si` (WRONLY|CREAT|TRUNC).
-  - 48 times (`(sample_rows × 4 + 8) div chunk`), `rep` = 0 to 47:
+  - 48 times (`(sample_rows × 4 + 8) div chunk`), `rep_16` = 0 to 47:
     - `write` `si`: 8 KiB (`chunk`) at the file position.
   - If `((sample_rows × 4 + 8) mod chunk) > 0` (true here):
     - `write` `si`: 7.1 KiB (`(sample_rows × 4 + 8) mod chunk`) at the file position.

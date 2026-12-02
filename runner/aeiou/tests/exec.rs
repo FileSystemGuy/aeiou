@@ -9,10 +9,10 @@ use aeiou::plan::{Plan, Record};
 use serde_json::{json, Value};
 
 fn model(body: Value) -> &'static Model<'static> {
-    let doc = json!({"ast": "0.32", "name": "t",
+    let doc = crate::common::bound_once(json!({"ast": "0.33", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
-           "actors": {"gpu": {"count": 1, "body": body}}}).to_string();
+           "actors": {"gpu": {"count": 1, "body": body}}})).to_string();
     let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
@@ -378,14 +378,14 @@ fn stores_and_loads_share_the_staging() {
 
 /// A timeline of contract 0.26 with workers `w` of `lanes` lanes, its staging 8192.
 fn run26(lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
-    run_at("0.32", lanes, body, latency)
+    run_at("0.33", lanes, body, latency)
 }
 
 fn run_at(version: &str, lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
-    let doc = json!({"ast": version, "name": "t",
+    let doc = crate::common::bound_once(json!({"ast": version, "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
-           "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": lanes, "staging": 8192}], "body": body}}]}}}).to_string();
+           "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": lanes, "staging": 8192}], "body": body}}]}}})).to_string();
     let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
@@ -430,7 +430,7 @@ fn a_span_waits_for_the_bodies_it_joined() {
     assert_eq!(st.spans["load"], [(0, 70)]);
     // not joined: the lane does not wait, and D is its own ops' alone
     let free = json!({"submit": {"workers": "w", "body": [stat(1)]}});
-    let (ops, st) = run_at("0.32", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
+    let (ops, st) = run_at("0.33", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/4", 0), ("d/3", 5)]));
     assert_eq!(st.spans["load"], [(0, 5)]);
     // a submission after the span at the same instant, on the same worker lane: the joined body

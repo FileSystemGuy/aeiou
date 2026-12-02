@@ -72,11 +72,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `lseek` `c` to 0 from the current position.
       - If `not head_in`:
         - `lseek` `c` to `o` from the start.
-      - Twice, `i` = 0 to 1:
+      - Twice, `tell2a` = 0 to 1:
         - `lseek` `c` to 0 from the current position.
       - If `not head_in`:
         - `read` `c`: 1 MiB (`buf`) at the file position.
-      - Twice, `i` = 0 to 1:
+      - Twice, `tell2b` = 0 to 1:
         - `lseek` `c` to 0 from the current position.
       - If `not end_in`:
         - If `o + n > be`:
@@ -95,26 +95,26 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - 6 times (`len(tail_back)`), `b` = 0 to 5:
             - `lseek` `c` to `o + n − tail_back[b]` from the start.
             - `read` `c`: 1 MiB (`buf`) at the file position.
-        - 8 times, `i` = 0 to 7:
+        - 8 times, `tell8` = 0 to 7:
           - `lseek` `c` to 0 from the current position.
         - If `far or last`:
           - `lseek` `c` to `o + rec2` from the start.
         - `lseek` `c` to 0 from the current position.
         - If `far or last`:
           - `read` `c`: 1 MiB (`buf`) at the file position.
-        - 5 times, `i` = 0 to 4:
+        - 5 times, `tell5` = 0 to 4:
           - `lseek` `c` to 0 from the current position.
         - If `far or last`:
           - `lseek` `c` to `o` from the start.
         - `lseek` `c` to 0 from the current position.
         - If `far or last`:
           - `read` `c`: 1 MiB (`buf`) at the file position.
-        - 3 times, `i` = 0 to 2:
+        - 3 times, `tell3` = 0 to 2:
           - `lseek` `c` to 0 from the current position.
         - If `far and hdr + item_bytes[t] > buf`:
           - `read` `c`: `hdr + item_bytes[t] − buf` at the file position.
       - Otherwise:
-        - 21 times, `i` = 0 to 20:
+        - 21 times, `tell21` = 0 to 20:
           - `lseek` `c` to 0 from the current position.
     - `close` `c`.
   - Waits at a barrier with every actor on every host.

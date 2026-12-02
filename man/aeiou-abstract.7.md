@@ -258,6 +258,10 @@ these, and the builder enforces most of them at construction:
   `skip` having a `capacity`; a `holds`, `touch`, or `store` names a cache of its timeline
   and acts on a key range (contract 0.23), a `store` gives `size` exactly when the cache counts bytes, the binding of a `store` is named by no
   `@` and no `prev`, and a `let` that reads `run`, `below`, `used`, or `entries` by no `@`; a `seq` is read where a sequence is, never as a number.
+- **V38** One namespace (contract 0.33): every name an expression reads, a `let`'s, the index
+  of a `loop`, `parallel`, `loader`, `array`, or key range, an `array`'s name, the `bind` of a
+  `holds` or `set`, a store's `found` and `taken`, is bound by one statement in the document,
+  across actors; where it may be read is unchanged, later siblings and child bodies.
 
 ## PARAMETER FILES
 

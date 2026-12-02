@@ -288,7 +288,18 @@ class Workload:
         self._reserved = False
         frame = sys._getframe(1)
         self.source = frame.f_code.co_filename
+        # V38 (contract 0.33): every name a statement binds, and the statement that bound it
+        self._bound: dict[str, str] = {}
         Workload._registry.append(self)
+
+    def _free(self, base: str) -> str:
+        """The first of `base`, `base_1`, `base_2`, ... no statement of the abstract binds: a name
+        the builder makes itself (V38)."""
+        name, n = base, 0
+        while name in self._bound:
+            n += 1
+            name = f"{base}_{n}"
+        return name
 
     # ---- parameters ----
     def param(self, name: str, default=None, *, kind=None, scale: bool = False, unit: str | None = None,
@@ -767,7 +778,21 @@ class Cursor:
                 break
             if f.kind in ("timeline", "on_evict"):
                 break
+        self._claim(kind, node[kind])
         self._top.body.append(node)
+
+    def _claim(self, kind: str, a: dict):
+        """V38 (contract 0.33): the names the statement binds, bound by no statement before it in
+        the abstract, in any actor or body; each one recorded with where it was made."""
+        where = _where()
+        for name, what in _binders(kind, a):
+            first = self.wl._bound.get(name)
+            if first is not None:
+                hint = ("; a key range used again is named again with `.named(...)`" if what.startswith("key range")
+                        else "; a helper that binds names takes a prefix from its caller")
+                raise BuildError(f"`{name}` is bound already, by the {first}: a name is bound once in an abstract (V38){hint}")
+        for name, what in _binders(kind, a):
+            self.wl._bound[name] = f"{what} at {where}"
 
     @contextlib.contextmanager
     def _push(self, body: list, kind: str, index: Index | None = None, label=None):
@@ -1090,6 +1115,8 @@ class Cursor:
             raise BuildError(f"{what}: cache {cache.name!r} is not one timeline `{tl.label[0]}` declares (V33)")
         if not isinstance(keys, Keys):
             raise BuildError(f"{what}: its keys are a key range, keys(...) or chunk_keys(...), not {type(keys).__name__} (V33)")
+        if keys.auto:                            # its caller named no index: numbered (V38)
+            keys = keys.named(self.wl._free(keys.node["index"]))
         node = {"cache": cache.name}
         if index is not None:
             node["index"] = index
@@ -1356,11 +1383,7 @@ class Cursor:
             self._emit(node)
         else:
             # integer repeat: a loop with a generated index (schema/README.md §3)
-            name = "rep"
-            n = sum(1 for i in self._top.indices if i.name == "rep" or i.name.startswith("rep_"))
-            if n:
-                name = f"rep_{n}"
-            idx = self._new_index(name)
+            name = self.wl._free("rep")          # numbered across the abstract (V38)
             with self.loop(name, repeat):
                 self._emit(node)
 
@@ -1586,13 +1609,67 @@ class TimelineGroup:
         return Entry(self.name, index, key, self.gid)
 
 
+def _binders(kind: str, a: dict):
+    """The names a statement binds, each with what binds it (V38, contract 0.33): those an
+    expression reads, as `schema/check.py`'s `v38_one_namespace` lists them."""
+    if not isinstance(a, dict):
+        return []
+    out = []
+    if kind == "let":
+        out.append((a["name"], "let"))
+    elif kind in ("loop", "parallel", "loader"):
+        out.append((a["index"], kind))
+    elif kind == "array":
+        out += [(a["index"], "array's index"), (a["name"], "array")]
+    elif kind in ("holds", "touch", "store"):
+        out.append((a["keys"]["index"], f"key range of the {kind}"))
+    if kind in ("holds", "set"):
+        out.append((a["bind"], f"{kind}'s bind"))
+    if kind == "store":
+        out += [(a[k], f"store's {k}") for k in ("found", "taken") if k in a]
+    return out
+
+
+_PACKAGE = __file__.rsplit("/", 1)[0] + "/"
+_CONTEXTLIB = contextlib.__file__
+
+
+def _where() -> str:
+    """The script's line a statement was made from: the first frame outside this package (and
+    outside `contextlib`, which enters a `with` statement's body for it)."""
+    f = sys._getframe(1)
+    while f is not None and (f.f_code.co_filename.startswith(_PACKAGE) or f.f_code.co_filename == _CONTEXTLIB):
+        f = f.f_back
+    if f is None:
+        return "an unknown line"
+    return f"{f.f_code.co_filename.rsplit('/', 1)[-1]}:{f.f_lineno}"
+
+
 class Keys:
     """A key range of a `holds`, `touch`, or `store` (contract 0.23): made by `keys` or
     `chunk_keys`."""
 
-    def __init__(self, node: dict, frm=0):
+    def __init__(self, node: dict, frm=0, remake=None, auto: bool = False):
         self.node = node
         self.frm = frm              # its first index, as written in `from` (0 when left out)
+        self._remake = remake       # the range again under another index name
+        self.auto = auto            # named by the builder where it is used (V38)
+
+    def named(self, index: str) -> "Keys":
+        """The same range under the index name `index`: a name is bound once in an abstract
+        (V38, contract 0.33), so a range used by a second statement is named again."""
+        check_ident(index, "keys index")
+        if self._remake is not None:
+            return self._remake(index)
+        old = self.node["index"]
+
+        def sub(e):
+            if isinstance(e, dict):
+                return {"index": index} if e == {"index": old} else {k: sub(v) for k, v in e.items()}
+            if isinstance(e, list):
+                return [sub(v) for v in e]
+            return e
+        return Keys(dict(self.node, index=index, key=sub(self.node["key"])), self.frm)
 
 
 def keys(index: str, count, key, frm=0) -> Keys:
@@ -1606,16 +1683,22 @@ def keys(index: str, count, key, frm=0) -> Keys:
         node["from"] = ast_of(lift(frm, "keys from"))
     node["count"] = ast_of(lift(count, "keys count"))
     node["key"] = ast_of(lift(k, "keys key"))
-    return Keys(node, frm)
+    remake = (lambda name: keys(name, count, key, frm)) if callable(key) else None
+    return Keys(node, frm, remake)
 
 
-def chunk_keys(seq, per, frm=0, count=None, *, chunks=None, index: str = "j", clip: bool = True) -> Keys:
+def chunk_keys(seq, per, frm=0, count=None, *, chunks=None, index: str | None = None, clip: bool = True) -> Keys:
     """The keys of whole chunks of `per` blocks of the sequence `seq`, a binding: chunks `frm`
     to `frm + count` (to the sequence's end with no `count`), cut at the sequence's end unless
     `clip=False`, each one's `pos` its chunk index; or the chunks whose indices the array
     `chunks` holds (an `array`'s or a `taken`'s ArrayRef, or a parameter array's name), in its
     order, each one's `pos` its index in the array, all of them or with `count` the first that
-    many. Library over `keys` and `chunk_key`."""
+    many. Library over `keys` and `chunk_key`. With no `index`, the range is named where it is
+    used, `j` or the first `j_N` the abstract has not bound (V38, contract 0.33)."""
+    if index is None:
+        made = chunk_keys(seq, per, frm, count, chunks=chunks, index="j", clip=clip)
+        made.auto = True
+        return made
     from .dists import chunk_key, seq_len, min_, max_
     if not isinstance(seq, Ref):
         raise BuildError("chunk_keys: the sequence is a binding (let it first): written in the key, its expression "

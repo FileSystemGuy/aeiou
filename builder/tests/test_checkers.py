@@ -20,7 +20,7 @@ ROOT = HERE.parent.parent
 RUNNER = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou"))
 _, check = _load()
 
-BASE = {"ast": "0.32", "name": "t",
+BASE = {"ast": "0.33", "name": "t",
         "params": {"n": {"default": 4}},
         "datasets": {"d": {"pattern": "d/{id}", "layout": "whole", "access": "map", "count": 8, "size": {"const": 10}, "seed": 1},
                      "arr": {"pattern": "a/v.bin", "layout": "array", "access": "indexed", "count": 4, "size": {"const": 4}, "slot": 4, "seed": 5},
@@ -130,6 +130,18 @@ CASES = {
     "a consume of an indexed dataset": (body(loop({"stat": {"file": {"consume": "ix"}}})),
                                         f"{A}/loop/body/0/stat/file: `consume` from `ix`, which is `indexed`: its items are looked up by id (`file`, `pick`), never drawn from the shuffle (V21)"),
     "a pick of an unknown dataset": (body({"stat": {"file": {"pick": {"dataset": "zz"}}}}), f"{A}/stat/file: unknown dataset `zz`"),
+    # V38 (contract 0.33): one namespace, a name bound by one statement in the document
+    "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
+                                     "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),
+    "two sibling loops of one index": (body(loop({"compute": {"ns": 1}}), loop({"compute": {"ns": 2}})),
+                                       "actors/a/body/1/loop/index: `i` is bound already, at actors/a/body/0/loop: a name is bound once in a document (V38)"),
+    "a let named as a loop's index": (body(loop({"let": {"name": "i", "value": 1}})),
+                                      "actors/a/body/0/loop/body/0/let/name: `i` is bound already, at actors/a/body/0/loop: a name is bound once in a document (V38)"),
+    "an array's index named as a let": (body({"let": {"name": "j", "value": 1}}, {"array": {"name": "xs", "count": 2, "index": "j", "value": {"index": "j"}}}),
+                                        "actors/a/body/1/array/index: `j` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),
+    "one name in two actors": (lambda doc: (body({"let": {"name": "x", "value": 1}})(doc),
+                                            doc["actors"].__setitem__("b", {"body": [{"let": {"name": "x", "value": 2}}]})),
+                               "actors/b/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),
 }
 
 

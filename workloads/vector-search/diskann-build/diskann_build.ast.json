@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "diskann_build",
   "doc": "Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample.",
   "params": {
@@ -511,7 +511,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_1",
                   "to": {
                     "div": [
                       {
@@ -1063,7 +1063,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_2",
                   "to": {
                     "ceil_div": [
                       {
@@ -1130,20 +1130,20 @@
               },
               {
                 "loop": {
-                  "index": "k",
+                  "index": "kp",
                   "to": {
                     "param": "shards"
                   },
                   "body": [
                     {
                       "let": {
-                        "name": "i",
+                        "name": "ip",
                         "value": {
                           "object": {
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kp"
                               },
                               "part": "ids"
                             }
@@ -1154,7 +1154,7 @@
                     {
                       "open": {
                         "file": {
-                          "ref": "i"
+                          "ref": "ip"
                         },
                         "flags": [
                           "WRONLY",
@@ -1165,7 +1165,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_3",
                         "to": {
                           "div": [
                             {
@@ -1204,7 +1204,7 @@
                           {
                             "write": {
                               "file": {
-                                "ref": "i"
+                                "ref": "ip"
                               },
                               "len": {
                                 "param": "chunk"
@@ -1259,7 +1259,7 @@
                           {
                             "write": {
                               "file": {
-                                "ref": "i"
+                                "ref": "ip"
                               },
                               "len": {
                                 "mod": [
@@ -1303,7 +1303,7 @@
                     {
                       "close": {
                         "file": {
-                          "ref": "i"
+                          "ref": "ip"
                         }
                       }
                     }
@@ -1319,7 +1319,7 @@
             "body": [
               {
                 "loop": {
-                  "index": "k",
+                  "index": "kb",
                   "to": {
                     "param": "shards"
                   },
@@ -1332,7 +1332,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kb"
                               },
                               "part": "rows"
                             }
@@ -1342,13 +1342,13 @@
                     },
                     {
                       "let": {
-                        "name": "i",
+                        "name": "ib",
                         "value": {
                           "object": {
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kb"
                               },
                               "part": "ids"
                             }
@@ -1371,7 +1371,7 @@
                     {
                       "open": {
                         "file": {
-                          "ref": "i"
+                          "ref": "ib"
                         },
                         "flags": [
                           "RDONLY"
@@ -1381,7 +1381,7 @@
                     {
                       "read": {
                         "file": {
-                          "ref": "i"
+                          "ref": "ib"
                         },
                         "len": {
                           "param": "stream"
@@ -1390,7 +1390,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_4",
                         "to": {
                           "ceil_div": [
                             {
@@ -1436,7 +1436,7 @@
                           {
                             "read": {
                               "file": {
-                                "ref": "i"
+                                "ref": "ib"
                               },
                               "len": {
                                 "param": "big"
@@ -1449,7 +1449,7 @@
                     {
                       "close": {
                         "file": {
-                          "ref": "i"
+                          "ref": "ib"
                         }
                       }
                     },
@@ -1511,7 +1511,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_5",
                         "to": {
                           "ceil_div": [
                             {
@@ -1578,7 +1578,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_6",
                         "to": {
                           "div": [
                             {
@@ -1753,7 +1753,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_7",
                         "to": {
                           "ceil_div": [
                             {
@@ -1831,7 +1831,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kb"
                               },
                               "part": "graph"
                             }
@@ -1853,7 +1853,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_8",
                         "to": {
                           "div": [
                             {
@@ -1931,7 +1931,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kb"
                               },
                               "part": "graph.data"
                             }
@@ -1953,7 +1953,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_9",
                         "to": {
                           "div": [
                             {
@@ -2135,20 +2135,20 @@
             "body": [
               {
                 "loop": {
-                  "index": "k",
+                  "index": "km",
                   "to": {
                     "param": "shards"
                   },
                   "body": [
                     {
                       "let": {
-                        "name": "i",
+                        "name": "im",
                         "value": {
                           "object": {
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "km"
                               },
                               "part": "ids"
                             }
@@ -2159,7 +2159,7 @@
                     {
                       "open": {
                         "file": {
-                          "ref": "i"
+                          "ref": "im"
                         },
                         "flags": [
                           "RDONLY"
@@ -2169,7 +2169,7 @@
                     {
                       "read": {
                         "file": {
-                          "ref": "i"
+                          "ref": "im"
                         },
                         "len": {
                           "param": "stream"
@@ -2178,7 +2178,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_10",
                         "to": {
                           "ceil_div": [
                             {
@@ -2224,7 +2224,7 @@
                           {
                             "read": {
                               "file": {
-                                "ref": "i"
+                                "ref": "im"
                               },
                               "len": {
                                 "param": "big"
@@ -2237,19 +2237,19 @@
                     {
                       "close": {
                         "file": {
-                          "ref": "i"
+                          "ref": "im"
                         }
                       }
                     },
                     {
                       "let": {
-                        "name": "g",
+                        "name": "gm",
                         "value": {
                           "object": {
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "km"
                               },
                               "part": "graph"
                             }
@@ -2260,7 +2260,7 @@
                     {
                       "open": {
                         "file": {
-                          "ref": "g"
+                          "ref": "gm"
                         },
                         "flags": [
                           "RDONLY"
@@ -2269,7 +2269,7 @@
                     },
                     {
                       "loop": {
-                        "index": "rep",
+                        "index": "rep_11",
                         "to": {
                           "ceil_div": [
                             {
@@ -2284,7 +2284,7 @@
                           {
                             "read": {
                               "file": {
-                                "ref": "g"
+                                "ref": "gm"
                               },
                               "len": {
                                 "param": "big"
@@ -2297,7 +2297,7 @@
                     {
                       "close": {
                         "file": {
-                          "ref": "g"
+                          "ref": "gm"
                         }
                       }
                     }
@@ -2306,7 +2306,7 @@
               },
               {
                 "loop": {
-                  "index": "k",
+                  "index": "kc",
                   "to": {
                     "param": "shards"
                   },
@@ -2318,7 +2318,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kc"
                               },
                               "part": "ids"
                             }
@@ -2333,7 +2333,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kc"
                               },
                               "part": "graph"
                             }
@@ -2348,7 +2348,7 @@
                             "namespace": "tmp",
                             "fields": {
                               "k": {
-                                "index": "k"
+                                "index": "kc"
                               },
                               "part": "graph.data"
                             }
@@ -2386,7 +2386,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_12",
                   "to": {
                     "div": [
                       {
@@ -2652,7 +2652,7 @@
               },
               {
                 "let": {
-                  "name": "m",
+                  "name": "mr",
                   "value": {
                     "object": {
                       "namespace": "out",
@@ -2666,7 +2666,7 @@
               {
                 "open": {
                   "file": {
-                    "ref": "m"
+                    "ref": "mr"
                   },
                   "flags": [
                     "RDONLY"
@@ -2675,7 +2675,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_13",
                   "to": {
                     "ceil_div": [
                       {
@@ -2690,7 +2690,7 @@
                     {
                       "read": {
                         "file": {
-                          "ref": "m"
+                          "ref": "mr"
                         },
                         "len": {
                           "param": "stream"
@@ -2703,7 +2703,7 @@
               {
                 "close": {
                   "file": {
-                    "ref": "m"
+                    "ref": "mr"
                   }
                 }
               },
@@ -2734,7 +2734,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_14",
                   "to": {
                     "div": [
                       {
@@ -3320,7 +3320,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_15",
                   "to": {
                     "div": [
                       {
@@ -3468,7 +3468,7 @@
               },
               {
                 "loop": {
-                  "index": "rep",
+                  "index": "rep_16",
                   "to": {
                     "div": [
                       {
@@ -3577,11 +3577,11 @@
   "provenance": {
     "generator": {
       "script": "diskann_build.py",
-      "sha256": "5f43732661ba42a7a9629221d8fe4cd6e05b6130beef0475de35a2d5dd70f376",
+      "sha256": "4149d3b19770bd366ad61f6ec820bad33090a4445f28a0e2d61c367c8e9e08bc",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "f4787f9f36cc81fa5f6f79d3518aa8d383b0093db377d97c33b8de98f02e09ff"
+    "ast_sha256": "b395da8b612d04f972e4922ebf1590706bcc45252502ad50ecf059765ae25023"
   }
 }

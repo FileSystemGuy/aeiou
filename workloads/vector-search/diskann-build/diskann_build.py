@@ -54,42 +54,42 @@ out = w.namespace("out", pattern="diskann/{name}", fields={"name": str}, size="a
 uid = iter(range(1000))
 
 
-def put(b, f, total, chunk):
+def put(cur, f, total, chunk):
     """Write `total` bytes in calls of `chunk`, the last one shorter."""
-    b.write(f, chunk, repeat=total // chunk)
-    with b.when(total % chunk > 0):
-        b.write(f, total % chunk)
+    cur.write(f, chunk, repeat=total // chunk)
+    with cur.when(total % chunk > 0):
+        cur.write(f, total % chunk)
 
 
-def block_pass(b, f):
+def block_pass(cur, f):
     """The base file through the block reader: whole blocks, each a stream fill and the rest of the
     block; then the last partial block row by row through the stream, the position asked twice a row."""
     u = next(uid)
-    b.open(f, "RDONLY")
-    b.lseek(f, 0, "END")
-    b.lseek(f, 0, "SET")
-    with b.loop(f"blk{u}", base_bytes // P.cache):
-        b.read(f, P.stream)
-        b.read(f, P.cache - P.stream)
-    with b.loop(f"fill{u}", ceil_div(base_bytes % P.cache, P.stream)):
-        b.read(f, P.stream)
-        with b.loop(f"row{u}", ceil_div(P.stream, row)):
-            b.lseek(f, 0, "CUR")
-            b.lseek(f, 0, "CUR")
-    b.close(f)
+    cur.open(f, "RDONLY")
+    cur.lseek(f, 0, "END")
+    cur.lseek(f, 0, "SET")
+    with cur.loop(f"blk{u}", base_bytes // P.cache):
+        cur.read(f, P.stream)
+        cur.read(f, P.cache - P.stream)
+    with cur.loop(f"fill{u}", ceil_div(base_bytes % P.cache, P.stream)):
+        cur.read(f, P.stream)
+        with cur.loop(f"row{u}", ceil_div(P.stream, row)):
+            cur.lseek(f, 0, "CUR")
+            cur.lseek(f, 0, "CUR")
+    cur.close(f)
 
 
-def load_pass(b, f):
+def load_pass(cur, f):
     """The base file loaded into memory: one block, then everything else in one read."""
-    b.open(f, "RDONLY")
-    b.lseek(f, 0, "END")
-    b.lseek(f, 0, "CUR")
-    b.lseek(f, 0, "SET")
-    b.read(f, P.cache)
-    b.lseek(f, 0, "CUR")
-    b.read(f, P.big, repeat=ceil_div(base_bytes - P.cache, P.big))
-    b.lseek(f, 0, "CUR")
-    b.close(f)
+    cur.open(f, "RDONLY")
+    cur.lseek(f, 0, "END")
+    cur.lseek(f, 0, "CUR")
+    cur.lseek(f, 0, "SET")
+    cur.read(f, P.cache)
+    cur.lseek(f, 0, "CUR")
+    cur.read(f, P.big, repeat=ceil_div(base_bytes - P.cache, P.big))
+    cur.lseek(f, 0, "CUR")
+    cur.close(f)
 
 
 with w.actor("gpu", count=1) as b:                    # one builder; --replicas 1
@@ -107,14 +107,14 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         block_pass(b, base_f)                          # every point to its `overlap` nearest centres
         b.compute(P.partition_time)
         load_pass(b, base_f)                           # the whole base again, before the ids are written
-        with b.loop("k", P.shards) as k:               # (the application has every ids file open at once)
-            i = b.let("i", tmp.object(k=k, part="ids"))
+        with b.loop("kp", P.shards) as k:              # (the application has every ids file open at once)
+            i = b.let("ip", tmp.object(k=k, part="ids"))
             b.open(i, "WRONLY|CREAT|TRUNC")
             put(b, i, ids_bytes, P.chunk)
             b.close(i)
-    with b.phase("shard_build"), b.loop("k", P.shards) as k:
+    with b.phase("shard_build"), b.loop("kb", P.shards) as k:
         d = b.let("d", tmp.object(k=k, part="rows"))
-        i = b.let("i", tmp.object(k=k, part="ids"))
+        i = b.let("ib", tmp.object(k=k, part="ids"))
         b.open(d, "WRONLY|CREAT|TRUNC")
         b.open(i, "RDONLY")
         b.read(i, P.stream)
@@ -137,17 +137,17 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         b.close(r)
         b.unlink(d)
     with b.phase("merge"):
-        with b.loop("k", P.shards) as k:
-            i = b.let("i", tmp.object(k=k, part="ids"))
+        with b.loop("km", P.shards) as k:
+            i = b.let("im", tmp.object(k=k, part="ids"))
             b.open(i, "RDONLY")
             b.read(i, P.stream)
             b.read(i, P.big, repeat=ceil_div(ids_bytes - P.stream, P.big))
             b.close(i)
-            g = b.let("g", tmp.object(k=k, part="graph"))
+            g = b.let("gm", tmp.object(k=k, part="graph"))
             b.open(g, "RDONLY")
             b.read(g, P.big, repeat=ceil_div(P.shard_index_bytes, P.big))       # one read
             b.close(g)
-        with b.loop("k", P.shards) as k:
+        with b.loop("kc", P.shards) as k:
             b.unlink(tmp.object(k=k, part="ids"))
             b.unlink(tmp.object(k=k, part="graph"))
             b.unlink(tmp.object(k=k, part="graph.data"))
@@ -157,7 +157,7 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         b.close(m)
     with b.phase("layout"):
         block_pass(b, base_f)                          # the full vectors
-        m = b.let("m", out.object(name="mem.index"))
+        m = b.let("mr", out.object(name="mem.index"))
         b.open(m, "RDONLY")
         b.read(m, P.stream, repeat=ceil_div(P.index_bytes, P.stream))
         b.close(m)

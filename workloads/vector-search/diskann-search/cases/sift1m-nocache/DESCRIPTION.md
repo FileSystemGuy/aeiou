@@ -68,12 +68,12 @@ The API the traced application used: `posix` libaio; a run under another backend
         - `e` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.00625% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`entry`).
         - `read` `f`: 4 KiB (`sector`) at offset `offset(e)`.
       - 4 (`beam`) in parallel, `nb` = 0 onward, joined at the end:
-        - `s` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.33% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`near`).
-        - `read` `f`: 4 KiB (`sector`) at offset `offset(s)`.
+        - `near` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.33% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`near`).
+        - `read` `f`: 4 KiB (`sector`) at offset `offset(near)`.
     - For `hop` from 0 while below `draw(hops)`:
       - 4 (`beam`) in parallel, `bm` = 0 onward, joined at the end:
-        - `s` is a sample of `index` drawn with replacement, uniform over the ids.
-        - `read` `f`: 4 KiB (`sector`) at offset `offset(s)`.
+        - `sec` is a sample of `index` drawn with replacement, uniform over the ids.
+        - `read` `f`: 4 KiB (`sector`) at offset `offset(sec)`.
     - Computes for 500 µs (`rerank`), no I/O.
 - `close` `f`.
 

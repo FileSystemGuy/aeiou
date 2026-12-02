@@ -6,7 +6,7 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-DataLoader over HDF5 containers of fixed-size rows: open, metadata reads, one positioned row read, close per sample. In the catalog it is `input-pipeline/map/hdf5`: application `h5py`, format `hdf5`, phase training, domain ai. Not yet decided between the two; the case's README says why (`rgb256-rows`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `train` holds 1,000,000 samples, 512 a file (183.1 GiB in 1,954 files), consumed in a keyed shuffle without replacement; sizes always 192 KiB. The one `gpu` actor (one per replica): 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the file holding the next sample of `train`, open, fstat, read 8 bytes at an offset, read 48 bytes at an offset twice, read 512 bytes at an offset twice, read 544 bytes at an offset, read 328 bytes at an offset, read 512 bytes at an offset, read `size(s)` at an offset, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (192,000 ops: 144,000 read, 16,000 close, 16,000 fstat, 16,000 open; 3.0 GiB read, nothing written): read runs: small (192 KiB); read requests: small (192 KiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.333); reads its own writes: no; share of bytes read that are re-reads: none (1.18%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.16%).
+DataLoader over HDF5 containers of fixed-size rows: open, metadata reads, one positioned row read, close per sample. In the catalog it is `input-pipeline/map/hdf5`: application `h5py`, format `hdf5`, phase training, domain ai. Not yet decided between the two; the case's README says why (`rgb256-rows`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `train` holds 1,000,000 samples, 512 a file (183.1 GiB in 1,954 files), consumed in a keyed shuffle without replacement; sizes always 192 KiB. The one `gpu` actor (one per replica): 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the file holding the next sample of `train`, open, fstat, read 8 bytes at an offset, read 48 bytes at an offset twice, read 512 bytes at an offset twice, read 544 bytes at an offset, read 328 bytes at an offset, read 512 bytes at an offset, read `size(smp)` at an offset, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (192,000 ops: 144,000 read, 16,000 close, 16,000 fstat, 16,000 open; 3.0 GiB read, nothing written): read runs: small (192 KiB); read requests: small (192 KiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.333); reads its own writes: no; share of bytes read that are re-reads: none (1.18%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.16%).
 
 ## The account
 
@@ -35,8 +35,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 - A loader `batches`: 8 (`workers`) workers, worker w building batches w, w + W, …, each up to 2 (`prefetch`) batches ahead; 500 (`steps`) batches in all, delivered in batch order. For batch `b`:
   - 32 times (`batch`), `j` = 0 to 31:
-    - `s` is the next sample of `train` from the shuffle, without replacement.
-    - `f` is the file holding `s`.
+    - `smp` is the next sample of `train` from the shuffle, without replacement.
+    - `f` is the file holding `smp`.
     - `open` `f` (RDONLY|CLOEXEC).
     - `fstat` `f`.
     - `read` `f`: 8 bytes at offset 0 bytes.
@@ -47,7 +47,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `read` `f`: 544 bytes at offset 136 bytes.
     - `read` `f`: 328 bytes at offset 1.0 KiB.
     - `read` `f`: 512 bytes at offset 800 bytes.
-    - `read` `f`: `size(s)` at offset `offset(s)`.
+    - `read` `f`: `size(smp)` at offset `offset(smp)`.
     - `close` `f`.
 - Phase `train`:
   - 500 times (`steps`), `step` = 0 to 499:

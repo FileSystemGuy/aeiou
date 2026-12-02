@@ -6,9 +6,9 @@ mechanism's README) or what a storage system should do about it.
 
 ## In brief
 
-**`lmcache_shared_fs`.** One engine per actor in front of a store with no index (LMCache fs://): stat lookups, chunks written to a temporary name and renamed. In the catalog it is `kvcache/lmcache-shared-fs`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. An example case (`sharegpt-chat`: text data, a llm model), its parameters holding at 1 replica. Traced: captured, but rows are outside; each has its recorded reason. `sysp` holds 2 samples, stored as chunk objects (10.9 MiB in 4 files and 2 directories), looked up by id; sizes always 5.5 MiB (a lognormal clamped to it). `subp` holds 50 samples, stored as chunk objects (942.9 MiB in 338 files and 50 directories), looked up by id; sizes lognormal, median 17.6 MiB, σ 0.3 (5th–95th percentile 10.7 MiB to 28.8 MiB), clamped to at least 12 KiB and at most 1.1 GiB. It writes the objects of `kv`, each 3.0 MiB. The one `gpu` actor (one per replica): 300 times: in phase `warm` while `r < warm`, else `serve`,, compute for `draw(think)`; when `kind = 0`, for each `q` below `sysblk`: stat; when `kind = 1`, for each `q` below `sysblk`: stat; for each `q` below `hit`: stat; when `stored > had`, stat; `nload` in parallel, each: on an object of `kv`, open, fstat, ioctl TCGETS, lseek, read 1 MiB; read 2.0 MiB; close; for each `s` below `⌈(stored − had) / (prefill_step div chunk_tokens)⌉`: compute for `prefill_per_token × min((stored − had − s × (prefill_step div chunk_tokens)) × chunk_tokens, prefill_step)`; for each `k` below `min(stored, had + (s + 1) × (prefill_step div chunk_tokens))`: on an object of `kv`, open for writing, fstat, ioctl TCGETS, lseek, write 28 bytes, write 3 MiB, close, rename; compute for `decode_per_token × out`. Measured by dry run at 1 replica (8,549 ops: 1,336 stat, 1,190 read, 976 close, 976 fstat, 976 ioctl, 976 lseek, 976 open, 762 write, 381 rename; 1.7 GiB read, 1.1 GiB written): read runs: medium (3 MiB); write runs: medium (3 MiB); read requests: medium (2 MiB); write requests: medium (3 MiB); share of bytes read: mixed (65.5%); metadata ops per data op: high (2.3); reads its own writes: yes; share of bytes read that are re-reads: repeated (62%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.73%).
+**`lmcache_shared_fs`.** One engine per actor in front of a store with no index (LMCache fs://): stat lookups, chunks written to a temporary name and renamed. In the catalog it is `kvcache/lmcache-shared-fs`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. An example case (`sharegpt-chat`: text data, a llm model), its parameters holding at 1 replica. Traced: captured, but rows are outside; each has its recorded reason. `sysp` holds 2 samples, stored as chunk objects (10.9 MiB in 4 files and 2 directories), looked up by id; sizes always 5.5 MiB (a lognormal clamped to it). `subp` holds 50 samples, stored as chunk objects (942.9 MiB in 338 files and 50 directories), looked up by id; sizes lognormal, median 17.6 MiB, σ 0.3 (5th–95th percentile 10.7 MiB to 28.8 MiB), clamped to at least 12 KiB and at most 1.1 GiB. It writes the objects of `kv`, each 3.0 MiB. The one `gpu` actor (one per replica): 300 times: in phase `warm` while `r < warm`, else `serve`,, compute for `draw(think)`; when `kind = 0`, for each `qs` below `sysblk`: stat; when `kind = 1`, for each `qa` below `sysblk`: stat; for each `qk` below `hit`: stat; when `stored > had`, stat; `nload` in parallel, each: on an object of `kv`, open, fstat, ioctl TCGETS, lseek, read 1 MiB; read 2.0 MiB; close; for each `s` below `⌈(stored − had) / (prefill_step div chunk_tokens)⌉`: compute for `prefill_per_token × min((stored − had − s × (prefill_step div chunk_tokens)) × chunk_tokens, prefill_step)`; for each `k` below `min(stored, had + (s + 1) × (prefill_step div chunk_tokens))`: on an object of `kv`, open for writing, fstat, ioctl TCGETS, lseek, write 28 bytes, write 3 MiB, close, rename; compute for `decode_per_token × out`. Measured by dry run at 1 replica (8,549 ops: 1,336 stat, 1,190 read, 976 close, 976 fstat, 976 ioctl, 976 lseek, 976 open, 762 write, 381 rename; 1.7 GiB read, 1.1 GiB written): read runs: medium (3 MiB); write runs: medium (3 MiB); read requests: medium (2 MiB); write requests: medium (3 MiB); share of bytes read: mixed (65.5%); metadata ops per data op: high (2.3); reads its own writes: yes; share of bytes read that are re-reads: repeated (62%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.73%).
 
-**`lmcache_shared_fs_reader`.** A cold engine in front of the store a lmcache_shared_fs run filled: every lookup hits, every chunk it does not hold is read, nothing is written. In the catalog it is `kvcache/lmcache-shared-fs`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. An example case (`sharegpt-chat`: text data, a llm model), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `sysp` holds 2 samples, stored as chunk objects (10.9 MiB in 4 files and 2 directories), looked up by id; sizes always 5.5 MiB (a lognormal clamped to it). `subp` holds 50 samples, stored as chunk objects (942.9 MiB in 338 files and 50 directories), looked up by id; sizes lognormal, median 17.6 MiB, σ 0.3 (5th–95th percentile 10.7 MiB to 28.8 MiB), clamped to at least 12 KiB and at most 1.1 GiB. It reads the objects of `kv`, each 3.0 MiB. The one `gpu` actor (one per replica): 300 times: in phase `warm` while `r < warm`, else `serve`,, compute for `draw(think)`; when `kind = 0`, for each `q` below `sysblk`: stat; when `kind = 1`, for each `q` below `sysblk`: stat; for each `q` below `hit`: stat; `nload` in parallel, each: on an object of `kv`, open, fstat, ioctl TCGETS, lseek, read 1 MiB; read 2.0 MiB; close; compute for `decode_per_token × out`. Measured by dry run at 1 replica (7,813 ops: 1,804 read, 1,499 stat, 902 close, 902 fstat, 902 ioctl, 902 lseek, 902 open; 2.6 GiB read, nothing written): read runs: medium (3 MiB); read requests: medium (2 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (2.23); reads its own writes: no; share of bytes read that are re-reads: repeated (65.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.76%).
+**`lmcache_shared_fs_reader`.** A cold engine in front of the store a lmcache_shared_fs run filled: every lookup hits, every chunk it does not hold is read, nothing is written. In the catalog it is `kvcache/lmcache-shared-fs`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. An example case (`sharegpt-chat`: text data, a llm model), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `sysp` holds 2 samples, stored as chunk objects (10.9 MiB in 4 files and 2 directories), looked up by id; sizes always 5.5 MiB (a lognormal clamped to it). `subp` holds 50 samples, stored as chunk objects (942.9 MiB in 338 files and 50 directories), looked up by id; sizes lognormal, median 17.6 MiB, σ 0.3 (5th–95th percentile 10.7 MiB to 28.8 MiB), clamped to at least 12 KiB and at most 1.1 GiB. It reads the objects of `kv`, each 3.0 MiB. The one `gpu` actor (one per replica): 300 times: in phase `warm` while `r < warm`, else `serve`,, compute for `draw(think)`; when `kind = 0`, for each `qs` below `sysblk`: stat; when `kind = 1`, for each `qa` below `sysblk`: stat; for each `qk` below `hit`: stat; `nload` in parallel, each: on an object of `kv`, open, fstat, ioctl TCGETS, lseek, read 1 MiB; read 2.0 MiB; close; compute for `decode_per_token × out`. Measured by dry run at 1 replica (7,813 ops: 1,804 read, 1,499 stat, 902 close, 902 fstat, 902 ioctl, 902 lseek, 902 open; 2.6 GiB read, nothing written): read runs: medium (3 MiB); read requests: medium (2 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (2.23); reads its own writes: no; share of bytes read that are re-reads: repeated (65.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.76%).
 
 ## The account of `lmcache_shared_fs`
 
@@ -101,47 +101,47 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - Phase `warm` while `r < warm`, else `serve`,:
       - Computes for `draw(think)`, no I/O.
       - If `kind = 0`:
-        - For `q` from 0 while below `sysblk`:
-          - `stat` chunk object `q` of the file holding `sp`.
+        - For `qs` from 0 while below `sysblk`:
+          - `stat` chunk object `qs` of the file holding `sp`.
       - If `kind = 1`:
-        - For `q` from 0 while below `sysblk`:
-          - `stat` chunk object `q` of the file holding `sb`.
-      - For `q` from 0 while below `hit`:
-        - `stat` the object of `kv` named by conv = `conv`, k = `q`, ext = `data`.
+        - For `qa` from 0 while below `sysblk`:
+          - `stat` chunk object `qa` of the file holding `sb`.
+      - For `qk` from 0 while below `hit`:
+        - `stat` the object of `kv` named by conv = `conv`, k = `qk`, ext = `data`.
       - If `stored > had`:
         - `stat` the object of `kv` named by conv = `conv`, k = `had`, ext = `data` (may fail with ENOENT).
       - If `sys_local = false and held = 0 and kind = 0` (false here: skipped):
         - `sysblk − pheld` in parallel, `sk` = 0 onward, joined at the end:
-          - `b` is chunk object `pheld + sk` of the file holding `sp`.
-          - `open` `b` (RDONLY|CLOEXEC).
-          - `fstat` `b`.
-          - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-          - `lseek` `b` to 0 from the current position.
-          - `read` `b`: 1 MiB (`buf`) at the file position.
+          - `bs` is chunk object `pheld + sk` of the file holding `sp`.
+          - `open` `bs` (RDONLY|CLOEXEC).
+          - `fstat` `bs`.
+          - `ioctl` `bs` `TCGETS` (may fail with ENOTTY).
+          - `lseek` `bs` to 0 from the current position.
+          - `read` `bs`: 1 MiB (`buf`) at the file position.
           - If `meta_bytes + chunk_bytes > buf` (true here):
-            - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-          - `close` `b`.
+            - `read` `bs`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+          - `close` `bs`.
       - If `sys_local = false and held = 0 and kind = 1` (false here: skipped):
         - `sysblk − pheld` in parallel, `ak` = 0 onward, joined at the end:
-          - `b` is chunk object `pheld + ak` of the file holding `sb`.
-          - `open` `b` (RDONLY|CLOEXEC).
-          - `fstat` `b`.
-          - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-          - `lseek` `b` to 0 from the current position.
-          - `read` `b`: 1 MiB (`buf`) at the file position.
+          - `ba` is chunk object `pheld + ak` of the file holding `sb`.
+          - `open` `ba` (RDONLY|CLOEXEC).
+          - `fstat` `ba`.
+          - `ioctl` `ba` `TCGETS` (may fail with ENOTTY).
+          - `lseek` `ba` to 0 from the current position.
+          - `read` `ba`: 1 MiB (`buf`) at the file position.
           - If `meta_bytes + chunk_bytes > buf` (true here):
-            - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-          - `close` `b`.
+            - `read` `ba`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+          - `close` `ba`.
       - `nload` in parallel, `lk` = 0 onward, joined at the end:
-        - `b` is the object of `kv` named by conv = `conv`, k = `held + lk`, ext = `data`.
-        - `open` `b` (RDONLY|CLOEXEC).
-        - `fstat` `b`.
-        - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-        - `lseek` `b` to 0 from the current position.
-        - `read` `b`: 1 MiB (`buf`) at the file position.
+        - `bk` is the object of `kv` named by conv = `conv`, k = `held + lk`, ext = `data`.
+        - `open` `bk` (RDONLY|CLOEXEC).
+        - `fstat` `bk`.
+        - `ioctl` `bk` `TCGETS` (may fail with ENOTTY).
+        - `lseek` `bk` to 0 from the current position.
+        - `read` `bk`: 1 MiB (`buf`) at the file position.
         - If `meta_bytes + chunk_bytes > buf` (true here):
-          - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-        - `close` `b`.
+          - `read` `bk`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+        - `close` `bk`.
       - For `s` from 0 while below `⌈(stored − had) / (prefill_step div chunk_tokens)⌉`:
         - Computes for `prefill_per_token × min((stored − had − s × (prefill_step div chunk_tokens)) × chunk_tokens, prefill_step)`, no I/O.
         - For `k` from `had + s × (prefill_step div chunk_tokens)` while below `min(stored, had + (s + 1) × (prefill_step div chunk_tokens))`:
@@ -265,45 +265,45 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - Phase `warm` while `r < warm`, else `serve`,:
       - Computes for `draw(think)`, no I/O.
       - If `kind = 0`:
-        - For `q` from 0 while below `sysblk`:
-          - `stat` chunk object `q` of the file holding `sp`.
+        - For `qs` from 0 while below `sysblk`:
+          - `stat` chunk object `qs` of the file holding `sp`.
       - If `kind = 1`:
-        - For `q` from 0 while below `sysblk`:
-          - `stat` chunk object `q` of the file holding `sb`.
-      - For `q` from 0 while below `hit`:
-        - `stat` the object of `kv` named by conv = `conv`, k = `q`, ext = `data`.
+        - For `qa` from 0 while below `sysblk`:
+          - `stat` chunk object `qa` of the file holding `sb`.
+      - For `qk` from 0 while below `hit`:
+        - `stat` the object of `kv` named by conv = `conv`, k = `qk`, ext = `data`.
       - If `sys_local = false and held = 0 and kind = 0` (false here: skipped):
         - `sysblk − pheld` in parallel, `sk` = 0 onward, joined at the end:
-          - `b` is chunk object `pheld + sk` of the file holding `sp`.
-          - `open` `b` (RDONLY|CLOEXEC).
-          - `fstat` `b`.
-          - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-          - `lseek` `b` to 0 from the current position.
-          - `read` `b`: 1 MiB (`buf`) at the file position.
+          - `bs` is chunk object `pheld + sk` of the file holding `sp`.
+          - `open` `bs` (RDONLY|CLOEXEC).
+          - `fstat` `bs`.
+          - `ioctl` `bs` `TCGETS` (may fail with ENOTTY).
+          - `lseek` `bs` to 0 from the current position.
+          - `read` `bs`: 1 MiB (`buf`) at the file position.
           - If `meta_bytes + chunk_bytes > buf` (true here):
-            - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-          - `close` `b`.
+            - `read` `bs`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+          - `close` `bs`.
       - If `sys_local = false and held = 0 and kind = 1` (false here: skipped):
         - `sysblk − pheld` in parallel, `ak` = 0 onward, joined at the end:
-          - `b` is chunk object `pheld + ak` of the file holding `sb`.
-          - `open` `b` (RDONLY|CLOEXEC).
-          - `fstat` `b`.
-          - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-          - `lseek` `b` to 0 from the current position.
-          - `read` `b`: 1 MiB (`buf`) at the file position.
+          - `ba` is chunk object `pheld + ak` of the file holding `sb`.
+          - `open` `ba` (RDONLY|CLOEXEC).
+          - `fstat` `ba`.
+          - `ioctl` `ba` `TCGETS` (may fail with ENOTTY).
+          - `lseek` `ba` to 0 from the current position.
+          - `read` `ba`: 1 MiB (`buf`) at the file position.
           - If `meta_bytes + chunk_bytes > buf` (true here):
-            - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-          - `close` `b`.
+            - `read` `ba`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+          - `close` `ba`.
       - `nload` in parallel, `lk` = 0 onward, joined at the end:
-        - `b` is the object of `kv` named by conv = `conv`, k = `held + lk`, ext = `data`.
-        - `open` `b` (RDONLY|CLOEXEC).
-        - `fstat` `b`.
-        - `ioctl` `b` `TCGETS` (may fail with ENOTTY).
-        - `lseek` `b` to 0 from the current position.
-        - `read` `b`: 1 MiB (`buf`) at the file position.
+        - `bk` is the object of `kv` named by conv = `conv`, k = `held + lk`, ext = `data`.
+        - `open` `bk` (RDONLY|CLOEXEC).
+        - `fstat` `bk`.
+        - `ioctl` `bk` `TCGETS` (may fail with ENOTTY).
+        - `lseek` `bk` to 0 from the current position.
+        - `read` `bk`: 1 MiB (`buf`) at the file position.
         - If `meta_bytes + chunk_bytes > buf` (true here):
-          - `read` `b`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
-        - `close` `b`.
+          - `read` `bk`: 2.0 MiB (`meta_bytes + chunk_bytes − buf`) at the file position.
+        - `close` `bk`.
       - Computes for `decode_per_token × out`, no I/O.
 
 ### Measured shape

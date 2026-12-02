@@ -46,8 +46,8 @@ def shape(name, pattern, make_format, doc):
     with w.actor("gpu") as gpu:
         with gpu.loader("shards", workers=P.cycle, prefetch=P.prefetch,
                         batches=ceil_div(P.steps * P.batch, P.samples_per_file)) as worker:
-            s = worker.let("s", shards.consume())                    # a shard, by position in the epoch's permutation
-            yield w, worker, shards, s
+            shard = worker.let("shard", shards.consume())            # a shard, by position in the epoch's permutation
+            yield w, worker, shards, shard
             worker.compute(P.decode)
 
         with gpu.phase("train"), gpu.loop("step", P.steps) as step:
@@ -64,12 +64,12 @@ def shape(name, pattern, make_format, doc):
 # the page headers' widths are fixed at build time by the varint band of a row group's chunk; `sample_median`
 # is required, so the band is placed by a sample of 110 KiB: 4-byte varints, chunks of 1 MiB to 128 MiB at 64
 # rows (samples of about 16 KiB to 2 MiB), and a chunk outside it is refused when it is written
-for w, worker, shards, s in shape("parquet_stream", "train/shard-{id:05}.parquet",
-                                  lambda P: parquet(rows_per_group=64, columns=(("image", "binary"), ("label", "int64")), band_sample_bytes=110 * KiB),
-                                  "pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coalesced run of row groups."):
-    shards.format.open_reads(worker, s)
-    shards.format.read_all(worker, s)
-    shards.format.close(worker, s)
+for _wl, _worker, _shards, _shard in shape("parquet_stream", "train/shard-{id:05}.parquet",
+                                          lambda P: parquet(rows_per_group=64, columns=(("image", "binary"), ("label", "int64")), band_sample_bytes=110 * KiB),
+                                          "pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coalesced run of row groups."):
+    _shards.format.open_reads(_worker, _shard)
+    _shards.format.read_all(_worker, _shard)
+    _shards.format.close(_worker, _shard)
 
 if __name__ == "__main__":
     for wl in Workload._registry:

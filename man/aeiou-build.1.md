@@ -41,6 +41,14 @@ iterated, and cannot be converted to an int. `for j in P.batch`, `if step % 500 
 three or more identical statements in a row (a hand-unrolled iteration);
 `Workload(..., lint=False)` allows it. `/` on nodes is refused: say `//` or `ceil_div`.
 
+A name is bound once (contract 0.33, rule V38 of **aeiou-abstract**(7)): a second binding of
+a name anywhere in the abstract is refused where it is made, naming the line of the first,
+and the names the builder makes itself (an integer repeat's `rep`, a key range's `j`) take the
+first number free. Before it runs a script, the build reads it and refuses one in which a
+function, lambda, or class body binds a name an enclosing scope binds or that `from aeiou
+import *` brings in (`s` and `ns` are units), or the module rebinds such an import;
+comprehension variables and `_` are exempt.
+
 ## OPTIONS
 
 - *SCRIPTS...*

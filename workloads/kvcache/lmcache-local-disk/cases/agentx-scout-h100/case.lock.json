@@ -5,7 +5,7 @@
     {
       "name": "lmcache_local_disk_tiered",
       "abstract": "kvcache/lmcache-local-disk/lmcache_local_disk_tiered.ast.json",
-      "ast_sha256": "c4bb778b58cf9f15271750f23553ead8f4042281e31349de4063696b327ef62c",
+      "ast_sha256": "e16936a3f7a870015459ec96eb7ce627a2853402b96d33c876c2d081f858058e",
       "params": {
         "cap": {"default": 989824},
         "chunk_bytes": {"default": 50331648},

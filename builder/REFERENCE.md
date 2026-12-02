@@ -255,10 +255,15 @@ hold a draw in a span moves the draw's site, and so the fingerprint, as any wrap
 Since contract 0.23 (2026-11-22, `DESIGN_REVIEW.md` §3.100, the note "Suggestion 1 built") the
 cache statements take a key range, made by one of two library functions: `keys(index, count,
 key, frm=0)`, `key` a function of the index (`keys("j", 4, lambda j: j * 7)`), for keys of
-any origin; and `chunk_keys(seq, per, frm=0, count=None, *, chunks=None, index="j",
-clip=True)`, the keys of a bound sequence's whole chunks, cut at its end as the runner cut them
+any origin; and `chunk_keys(seq, per, frm=0, count=None, *, chunks=None, ~~index="j"~~
+index=None, clip=True)`, the keys of a bound sequence's whole chunks, cut at its end as the runner cut them
 until 0.22 (the `min` and `max` are written into the range; `clip=False` leaves them out), or
-of the chunks whose indices an array holds. ~~`c.probe(cache, tier, keys, bind, *, held=None)`
+of the chunks whose indices an array holds. Since contract 0.33 (V38, brief item 86) a key
+range's `index` is a name like any other, bound once in the abstract: `chunk_keys` with no
+`index` is named where it is used, `j` or the first `j_N` the abstract has not bound, so one
+range can serve several statements; a range named by its caller (`keys`, or `chunk_keys(...,
+index=...)`) serves one, and `rng.named("k2")` is the same range under another name for the
+next. ~~`c.probe(cache, tier, keys, bind, *, held=None)`
 (with `tier` a list of two or more tiers, contract 0.25, the leading run some tier of them holds,
 and with `held`, a name a tier, the binding and one ArrayRef a tier returned as a tuple, each
 array the run's indices that tier serves, a key going to the first tier listed that holds it;
@@ -339,6 +344,24 @@ dict. The Rust validator must reject everything they reject.
 ## 4. Reproducible builds
 
 `aeiou-build` implements techniques 4–6 of `GRAMMAR_OPTIONS.md` Option D:
+
+- **One namespace** (contract 0.33, rule V38, 2026-12-02; brief item 86, `DESIGN_REVIEW.md`
+  §3.100, the note "One namespace: a name is bound once in a document"). A name an expression
+  reads is bound by one statement in the abstract, across actors and bodies (`schema/README.md`
+  V38), and the builder refuses a second where it is made: "`x` is bound already, by the let
+  at script.py:LINE: a name is bound once in an abstract (V38)". The names the builder makes
+  itself are numbered across the abstract: an integer repeat's loop `rep`, `rep_1`, ...; a key
+  range with no `index`, `j`, `j_1`, .... A helper that binds names takes a prefix from its
+  caller, explicit, never mangled (parquet's `read_all(..., prefix=)`, the KV script's
+  `sub_agents(..., pre)`). Before it runs a script, `aeiou-build` reads it with Python's `ast`
+  (`builder/aeiou/scope.py`) and refuses one in which a function, lambda, or class body binds a
+  name an enclosing scope binds or that `from aeiou import *` brings in, or the module rebinds
+  such an import: the host language's names, which no rule of the contract sees (stage B's `E`,
+  rebound in a function over the module's step kind, moved the KV demand with no error).
+  Comprehension variables and `_` are exempt. What it cannot see: a name read and never bound
+  in the scope falls through to the module or to `aeiou`'s exports, so removing a local
+  binding can silently make a read of it a read of `aeiou`'s `s` (seconds) or `ns`; found once
+  while renaming the KV script, by reading it.
 
 - **Canonical hash.** `sha256` of the canonical JSON (sorted keys, no whitespace, floats in
   `repr`, `provenance` removed); the same function as `schema/check.py`. The on-disk file is
@@ -455,7 +478,7 @@ with gpu.loader("shards", workers=P.cycle, prefetch=1, batches=ceil_div(P.steps 
 | Class | Reader, access | Protocol (traced 2026-09-30 unless marked) | Layout constants |
 |---|---|---|---|
 | `tfrecord(xfer=256 KiB)` | `tf.data.TFRecordDataset`, `stream` | `stream(cur, f)`: open, positioned reads of `xfer` to EOF [verify: from source] | 12-byte row header, 4-byte row footer |
-| `parquet(rows_per_group, columns, band_sample_bytes=None)` | `pyarrow.parquet.ParquetFile`, `stream` | `open_reads`, `read_all(columns=None)`, `close`: fstat ×2, 64 KiB footer read, `fadvise(WILLNEED)` then one `pread` per range; adjacent row groups coalesce to ≤ 32 MiB; a projection reads each run of adjacent projected chunks per group | 4-byte magic; page header 16 + 3 varints (probed), their widths the varint band of the chunk the mean sample size gives, or `band_sample_bytes` when the size names a required parameter (no mean at build time; a chunk outside the band is refused when written); footer declared with a margin and padded exactly; one binary column carries the sample |
+| `parquet(rows_per_group, columns, band_sample_bytes=None)` | `pyarrow.parquet.ParquetFile`, `stream` | `open_reads`, `read_all(columns=None, prefix="")` (its names begin with `prefix`, its WILLNEED pass's with `will_` after it, V38), `close`: fstat ×2, 64 KiB footer read, `fadvise(WILLNEED)` then one `pread` per range; adjacent row groups coalesce to ≤ 32 MiB; a projection reads each run of adjacent projected chunks per group | 4-byte magic; page header 16 + 3 varints (probed), their widths the varint band of the chunk the mean sample size gives, or `band_sample_bytes` when the size names a required parameter (no mean at build time; a chunk outside the band is refused when written); footer declared with a margin and padded exactly; one binary column carries the sample |
 | `hdf5(dataset, shape, dtype)` | h5py `f[name][i]`, `map` | `open_reads`, `read_sample`, `close`: fstat, eight metadata reads, one `pread` per row through the 64 KiB sieve | data offset probed with the `core` driver, the header from a sparse scratch file at write time; samples are fixed-size rows (`size` must be `const`) |
 | `webdataset(members, xfer)` | CPython `tarfile` streaming, `stream` | `stream(cur, f)`: open, fstat, `ioctl`, `lseek`, `read(xfer)` to EOF | 512-byte member headers and alignment, 1024 footer, 10240 file alignment |
 

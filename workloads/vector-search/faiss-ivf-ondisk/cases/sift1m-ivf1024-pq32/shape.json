@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "faiss_ivf_ondisk",
-      "ast_sha256": "ade5c853308dfe8d4a9045c142a585c2c0eb3084da6835bd9bdb470a92a182a9",
+      "ast_sha256": "c964609446217c3ac993f7a9ba2ccbfccb7738cf7a28d277d8bfab581a0e37d0",
       "params": "case.lock.json",
-      "params_sha256": "de4b8a73993b7e3407f4b2de369d0715bbbdacaa7f97b0b655963669dd279770",
+      "params_sha256": "3590d429176893c38e23b1b5c8d321593694d090be0db4a3fa387ef34f5edaec",
       "replicas": 1,
       "seeds": [
         1,

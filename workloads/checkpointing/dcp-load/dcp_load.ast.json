@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "dcp_load",
   "doc": "DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`).",
   "params": {
@@ -924,7 +924,7 @@
                           },
                           {
                             "loop": {
-                              "index": "i",
+                              "index": "tell2a",
                               "to": 2,
                               "body": [
                                 {
@@ -962,7 +962,7 @@
                           },
                           {
                             "loop": {
-                              "index": "i",
+                              "index": "tell2b",
                               "to": 2,
                               "body": [
                                 {
@@ -1199,7 +1199,7 @@
                                 },
                                 {
                                   "loop": {
-                                    "index": "i",
+                                    "index": "tell8",
                                     "to": 8,
                                     "body": [
                                       {
@@ -1285,7 +1285,7 @@
                                 },
                                 {
                                   "loop": {
-                                    "index": "i",
+                                    "index": "tell5",
                                     "to": 5,
                                     "body": [
                                       {
@@ -1364,7 +1364,7 @@
                                 },
                                 {
                                   "loop": {
-                                    "index": "i",
+                                    "index": "tell3",
                                     "to": 3,
                                     "body": [
                                       {
@@ -1447,7 +1447,7 @@
                               "else": [
                                 {
                                   "loop": {
-                                    "index": "i",
+                                    "index": "tell21",
                                     "to": 21,
                                     "body": [
                                       {
@@ -1492,11 +1492,11 @@
   "provenance": {
     "generator": {
       "script": "dcp_load.py",
-      "sha256": "6e28b1c825b3deb542b9e8b1a218a7354a799ae3d1ff8f676bb0e3785e36f4eb",
+      "sha256": "11a39067307df00e7019b097497ea7675cc645cb7a857392794d7eb06ce339ab",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075-dirty"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "074b58a5cf42d2ba67ce55c907c6528da6eef9bba277fe9d879c4474f151205c"
+    "ast_sha256": "bfaf9b29ebb250433b093449073a44438b6d000152ca29510d94c78f1b802bf8"
   }
 }

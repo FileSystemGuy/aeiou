@@ -87,11 +87,11 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
                 gpu.lseek(c, 0, "CUR")
                 with gpu.when(~head_in):
                     gpu.lseek(c, o, "SET")
-                with gpu.loop("i", 2):
+                with gpu.loop("tell2a", 2):
                     gpu.lseek(c, 0, "CUR")
                 with gpu.when(~head_in):
                     gpu.read(c, P.buf)                                                  # the magic: a fill at the item
-                with gpu.loop("i", 2):
+                with gpu.loop("tell2b", 2):
                     gpu.lseek(c, 0, "CUR")
                 with gpu.when(~end_in):                                                 # the view's length: a seek to its end
                     with gpu.when(o + n > be):
@@ -109,25 +109,25 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
                     with gpu.when(last), gpu.loop("b", P.tail_back.len) as b:           # at EOF each step back is a fill
                         gpu.lseek(c, o + n - P.tail_back[b], "SET")
                         gpu.read(c, P.buf)
-                    with gpu.loop("i", 8):
+                    with gpu.loop("tell8", 8):
                         gpu.lseek(c, 0, "CUR")
                     with gpu.when(far | last):
                         gpu.lseek(c, o + P.rec2, "SET")
                     gpu.lseek(c, 0, "CUR")
                     with gpu.when(far | last):
                         gpu.read(c, P.buf)                                              # the records before the storage
-                    with gpu.loop("i", 5):
+                    with gpu.loop("tell5", 5):
                         gpu.lseek(c, 0, "CUR")
                     with gpu.when(far | last):
                         gpu.lseek(c, o, "SET")
                     gpu.lseek(c, 0, "CUR")
                     with gpu.when(far | last):
                         gpu.read(c, P.buf)                                              # data.pkl, and the storage's first part
-                    with gpu.loop("i", 3):
+                    with gpu.loop("tell3", 3):
                         gpu.lseek(c, 0, "CUR")
                     with gpu.when(far & (P.hdr + P.item_bytes[t] > P.buf)):
                         gpu.read(c, P.hdr + P.item_bytes[t] - P.buf)                    # the rest of the storage: one read past the buffer
-                with gpu.otherwise(), gpu.loop("i", 21):                                # every seek lands in the buffer: only the tells
+                with gpu.otherwise(), gpu.loop("tell21", 21):                                # every seek lands in the buffer: only the tells
                     gpu.lseek(c, 0, "CUR")
             gpu.close(c)
         gpu.barrier("global")

@@ -45,8 +45,8 @@ def shape(name, pattern, make_format, doc):
     with w.actor("gpu") as gpu:
         with gpu.loader("shards", workers=P.cycle, prefetch=P.prefetch,
                         batches=ceil_div(P.steps * P.batch, P.samples_per_file)) as worker:
-            s = worker.let("s", shards.consume())                    # a shard, by position in the epoch's permutation
-            yield w, worker, shards, s
+            shard = worker.let("shard", shards.consume())            # a shard, by position in the epoch's permutation
+            yield w, worker, shards, shard
             worker.compute(P.decode)
 
         with gpu.phase("train"), gpu.loop("step", P.steps) as step:
@@ -60,10 +60,10 @@ def shape(name, pattern, make_format, doc):
                 gpu.barrier("global")
 
 
-for w, worker, shards, s in shape("tfrecord_stream", "train/shard-{id:05}.tfrecord",
-                                  lambda P: tfrecord(xfer=P.xfer),
-                                  "tf.data over TFRecord shards: cycle shards streamed concurrently, positioned reads of the buffer size to EOF."):
-    shards.format.stream(worker, s)
+for _wl, _worker, _shards, _shard in shape("tfrecord_stream", "train/shard-{id:05}.tfrecord",
+                                          lambda P: tfrecord(xfer=P.xfer),
+                                          "tf.data over TFRecord shards: cycle shards streamed concurrently, positioned reads of the buffer size to EOF."):
+    _shards.format.stream(_worker, _shard)
 
 if __name__ == "__main__":
     for wl in Workload._registry:

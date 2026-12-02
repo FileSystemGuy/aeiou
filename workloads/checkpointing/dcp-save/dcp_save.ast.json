@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "dcp_save",
   "doc": "Every rank writes its shard file per checkpoint step; rank 0 writes .metadata through a temp file and rename.",
   "params": {
@@ -623,9 +623,9 @@
       "script": "dcp_save.py",
       "sha256": "2813807af91628b40b7a030ea6ba1cdd7282d73b957f860fd20133748824d8ea",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075-dirty"
+      "git": "073b1e2284aa"
     },
     "python": "3.12.13",
-    "ast_sha256": "e23b28b1737ba8e3e74ddb3e0a89fa05da9e7571677e813a3d8f19dc2f612f8a"
+    "ast_sha256": "f31a5074827149390b6f76325cfa3226cbb07d80c1f7bad8753e5926b374a22d"
   }
 }

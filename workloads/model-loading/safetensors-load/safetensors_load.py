@@ -57,19 +57,19 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the 
             gpu.fstat(j)
             gpu.read(j, j.size + 1, repeat="until_eof")
             gpu.close(j)
-        with gpu.loop("s", P.shards) as s:
-            f = gpu.let("f", model.file(s))
+        with gpu.loop("sh", P.shards) as sh:
+            f = gpu.let("f", model.file(sh))
             gpu.stat(f)
             gpu.open(f, "RDONLY|CLOEXEC")                                     # the mapping the header is parsed from
             gpu.fstat(f)
             gpu.read(f, 8)
-            gpu.read(f, P.hdr_len[s])
+            gpu.read(f, P.hdr_len[sh])
             gpu.close(f)                                                      # (the application closes it after the second open)
             gpu.open(f, "RDONLY")                                             # the mapping the tensors are views of
             gpu.fstat(f)
             gpu.fadvise(f, "SEQUENTIAL", offset=0, len=f.size)                # the application closes f here: its mapping stays, ours needs the handle
             with gpu.loop("t", P.shard.len) as t:
-                with gpu.when(P.shard[t] == s):
+                with gpu.when(P.shard[t] == sh):
                     with gpu.when(P.split[t] == "column"):
                         gpu.read(f, P.bytes[t] // P.tp, offset=P.off[t] + rank * (P.bytes[t] // P.tp))
                     with gpu.otherwise():

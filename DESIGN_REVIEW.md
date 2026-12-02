@@ -15217,6 +15217,76 @@ page, read as 80 GiB, not checked against `nvidia-smi`. Its demand at seed 1 is
 Not done: printing the model's architecture with every result (E3), the MoE lockstep (a stated
 limit), a capture of the pair (the lab rig's). Next: item 84's stages 2 and 3.
 
+**One namespace: a name is bound once in a document (raised by the user 2026-12-02, after
+stage B's `E`; decided the same day, "I agree with your point that we have one "global"
+namespace but we retain the local scoping of variables defined inside loops ... The prefix for
+helpers sounds fine. Please write it up and proceed"; brief item 86).** The abstract is a
+language and the runner its virtual machine, so a language's questions apply, scope and
+shadowing among them. *What happened.* Stage B's first build named the copies a node `E` inside
+the KV script's `shape()`, where the module's step kinds already had an `E` ("extend"); Python
+rebound it, the generator's comparisons `k1 == E` read the copies, and the demand moved with no
+error. The name was the script's, never the abstract's: the AST holds the expressions the
+script built, and no rule of the contract could see it. *Asked:* forbid reuse of a name, fail
+on any shadowing. *Proposed and decided: one namespace, scoping kept.* Two readings of "one
+scope" were put. One environment, a name one value visible everywhere, was recommended against
+and not taken: a `let` in a loop takes a value an iteration and the lanes of a `parallel` each
+their own at once, so one cell a name would race them and break positional reproducibility; and
+a body reading a name a sibling body bound, or a loop's after it ended, would read whatever ran
+last, which follows timing. One namespace was taken: every name a statement binds is bound by
+one statement in the whole document, across actors, and where it may be read is as before
+(V11: later siblings and child bodies). Shadowing goes, and with it V3's "which binding" (a
+body's `x` over an outer one) and the refusal of an `at` on a binding its body defines twice,
+since no body can. *The rule, V38 (contract 0.33).* The names in it are those an expression
+reads: a `let`'s, the index of a `loop`, `parallel`, or `loader`, an `array`'s name and index,
+a key range's `index` (`holds`, `touch`, `store`), the `bind` of a `holds` or a `set`, and a
+store's `found` and `taken`. Parameters, datasets, namespaces, channels, caches, resources,
+holds, workers, spans, and timelines keep their own namespaces: each is named by its own form
+(`{param}`, `consume`, `acquire`, ...), never by `ref` or `index`, so none can be mistaken for
+a binding (V32 already keeps an array from a parameter's name). A restriction, not an addition:
+the floor rises to 0.33, `SINCE` stays empty, every abstract is regenerated and every case
+re-locked. *In the builder.* A second binding of a name is refused where it is made, naming
+where the first was; helpers that bind fixed names (a format class's reader, the KV script's
+writers) take a prefix from their caller, explicit, never mangled, so the names still read.
+*The script's own names.* The bug class itself is the host language's, so `aeiou-build`
+reads each script's symbol table before running it and refuses one in which a function, class,
+or lambda body binds a name an enclosing scope binds or `from aeiou import *` brings in, or the
+module rebinds such an import (five scripts bound `s`, which `aeiou` exports as seconds, as a
+loop's handle; harmless there, one edit from the same bug). Comprehension variables are exempt
+for now, the noisy case and rarely a constant. *Measured before building (2026-12-02):* ~~of the
+15 committed abstracts' 1,380 binders, 27 bindings reuse a name, every one in a separate scope
+(sibling loops' `i`, array element names), none shadowing~~ that first count, a scan of my own,
+missed key ranges and the helpers emitted twice; the rule itself, once written, found 385
+bindings of a name already bound in nine abstracts, 342 of them the two KV abstracts' (the
+sub-agents' body emitted twice, for a synchronous batch and an asynchronous one, and one key
+range given to a `holds` and then a `store`); in the authoring scripts, 80 bindings in ten
+scripts rebind an outer name or an `aeiou` export, 62 of them the KV script's, most the
+module's table-building loop variables left as globals. *Statement-local indices strict
+(decided by the user the same day, "Strict, no exceptions", put as a question with that
+recommendation):* a key range's and an array's index are read only by their own statement,
+and exempting them while forbidding them to shadow anything was the other course; taken
+strict, so the rule has no exception, and the builder names a key range where it is used
+when its caller names none (`j`, then `j_1`, ...), with `named` for a range a caller reuses.
+*Found while renaming:* a name read and not bound in its scope falls through to the module or
+to `aeiou`'s exports, so renaming the KV script's session cursor `s` left 18 reads of `s` as an argument,
+which would have read `aeiou`'s seconds; the script check cannot see a read, the fingerprints
+would have, and a grep did first. The proof that renaming changed nothing: every case's
+fingerprint and demand at seed 1 the same before and after.
+*Built 2026-12-02.* V38 in both checkers with one wording, five shared cases in
+`test_checkers.py`, three of `refusals.json`'s alias-cycle cases now naming it too and ten
+renamed to stay on their own rules; the builder's claim in `_emit`, the line of the first
+binding named; `rep` and `j` numbered; `Keys.named`; parquet's `read_all(prefix=)`;
+`builder/aeiou/scope.py` read by `aeiou-build` before a script runs. The scripts: the KV
+script's tables built in a function, its actor body a function `node()`, `sub_agents` under
+`y` and `n`, `chain` under its caller's tag, a namespace parameter `nsp`; the session cursor
+`sess`; the others renamed by hand (`dcp_load`'s tells, `diskann_build`'s passes, the shared-fs
+lookups, npy's tells, the `s` of five scripts). The runner's tests: key ranges numbered by
+their helper, and `bound_once` renaming what a test document binds again before it is read.
+The 29 case runs at seed 1: fingerprints and demands identical to the baseline taken before
+the change. Catalog written (27 of 27 shapes; their counts unchanged, their hashes moved).
+Local check green (707 runner tests, 43 object, 925 builder) and coverage green (runner
+regions 93.50%, lines 94.51%, `validate.rs` 96.15%; builder 98%, `scope.py` 98%), the eBPF
+tests left out (AEIOU_WITHOUT=ebpf).
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

@@ -24,9 +24,9 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(params: Value, body: Value) -> String {
-    json!({"ast": "0.32", "name": "t", "params": params,
+    crate::common::bound_once(json!({"ast": "0.33", "name": "t", "params": params,
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
-           "actors": {"gpu": {"body": body}}}).to_string()
+           "actors": {"gpu": {"body": body}}})).to_string()
 }
 
 fn walk_with(text: &str, seed: u64) -> Result<Vec<String>, String> {
@@ -308,13 +308,13 @@ fn run_issues_a_timeline_on_every_backend() {
         json!({"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}}),
         json!({"submit": {"workers": "w", "body": write}}), json!({"compute": {"ns": 50_000_000}})];
     session.extend(read.as_array().unwrap().iter().cloned());
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
             "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "run");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();
@@ -343,13 +343,13 @@ fn run_issues_a_timeline_on_every_backend() {
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("a timeline's planned clock is the workload"), "{err}");
     // an op outside the timeline of an actor whose body has one is not issued yet
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [
             {"let": {"name": "g", "value": {"object": {"namespace": "kv", "fields": {"key": 9}}}}},
             {"open": {"file": rf("g"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("g")}},
             {"timeline": {"name": "tl", "body": [{"compute": {"ns": 1}}]}}]}}}).to_string();
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let root = dir.join("outside");
     std::fs::create_dir_all(&root).unwrap();
     for posix in ["io_uring", "sync"] {
@@ -370,13 +370,13 @@ fn blocking_timeline_lanes_reuse_their_threads() {
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}},
         {"compute": {"ns": 300_000_000}}]);
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl",
             "body": [{"loop": {"index": "k", "to": 5, "body": [{"parallel": {"index": "j", "width": 1, "body": session}}]}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "reuse");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let a = ast.to_str().unwrap();
     let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", a, "--replicas", "1", "--root", dir.to_str().unwrap(), "--posix", "sync"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&r.stdout);
@@ -391,7 +391,7 @@ fn blocking_timeline_lanes_reuse_their_threads() {
 #[test]
 fn a_failing_op_on_a_blocking_timeline_lane_ends_the_run() {
     let rf = |n: &str| json!({"ref": n});
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 2, "body": [
             {"compute": {"ns": {"mul": [{"index": "k"}, 50_000_000]}}},
@@ -403,7 +403,7 @@ fn a_failing_op_on_a_blocking_timeline_lane_ends_the_run() {
                 {"open": {"file": rf("g"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("g")}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "fail");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.to_str().unwrap(), "--posix", "sync"]).output().unwrap();
     let err = String::from_utf8_lossy(&r.stderr);
     assert!(!r.status.success(), "{err}");
@@ -416,14 +416,14 @@ fn a_failing_op_on_a_blocking_timeline_lane_ends_the_run() {
 #[test]
 fn a_blocking_timeline_over_many_paths_retires_them() {
     let rf = |n: &str| json!({"ref": n});
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 0, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"loop": {"index": "k", "to": 1500, "body": [
             {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "many");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.to_str().unwrap(), "--posix", "sync"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&r.stdout);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
@@ -442,12 +442,12 @@ fn a_run_reports_its_spans_and_lag() {
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}},
         {"compute": {"ns": 20_000_000}},
         {"span": {"name": "load", "body": [{"open": {"file": rf("f"), "flags": ["RDONLY"]}}, {"read": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]);
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "spans");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
@@ -488,13 +488,13 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
     session.push(json!({"compute": {"ns": 20_000_000}}));
     session.push(json!({"span": {"name": "load", "staging": "w", "body": [load("f"), load("g")]}}));
     session.push(json!({"stat": {"file": rf("f")}}));
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
             "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "joined");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint")).map(str::to_string).unwrap();
     let dry = std::process::Command::new(aeiou).args(["dry-run", ast.to_str().unwrap(), "--replicas", "1"]).output().unwrap();
@@ -524,7 +524,7 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
 fn an_abstracts_span_names_are_found_anywhere_in_its_timelines() {
     let st = json!({"stat": {"file": {"file": {"dataset": "d", "id": 1}}}});
     let sp = |n: &str| json!({"span": {"name": n, "body": [st.clone()]}});
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 10, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [
             {"loop": {"index": "i", "to": 2, "body": [sp("a")]}},
@@ -547,12 +547,12 @@ fn a_would_be_drop_makes_the_run_invalid() {
         {"submit": {"workers": "store", "body": [{"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]);
     let mut body: Vec<Value> = store(1).as_array().unwrap().clone();
     body.extend(store(2).as_array().unwrap().iter().cloned());
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "store", "lanes": 2, "staging": 4096}], "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "drop");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
@@ -584,12 +584,12 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
         body.push(json!({"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": k}}}}}));
         body.extend([json!({"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}), json!({"write": {"file": rf("f"), "len": 4096}}), json!({"close": {"file": rf("f")}})]);
     }
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "ceiling");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let run = |root: &str, extra: &[&str]| {
         let root = dir.join(root);
         std::fs::create_dir_all(&root).unwrap();
@@ -613,7 +613,7 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
     assert_eq!(code, Some(2), "{err}");
     assert!(err.contains("--lag-ceiling 0: a number of seconds above 0"), "{err}");
     // no timeline: passed over
-    let plain = json!({"ast": "0.32", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+    let plain = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}}).to_string();
     std::fs::write(&ast, plain).unwrap();
@@ -641,12 +641,12 @@ fn a_run_writes_its_series() {
         {"compute": {"ns": {"mul": [{"index": "k"}, 400_000_000]}}},
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]);
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 4, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "series");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
@@ -673,7 +673,7 @@ fn a_run_writes_its_series() {
         .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("x").to_str().unwrap(), "--series", dir.join("no/such/dir/s.jsonl").to_str().unwrap()]).output().unwrap();
     assert_eq!(r.status.code(), Some(2), "{}", String::from_utf8_lossy(&r.stderr));
     assert!(String::from_utf8_lossy(&r.stderr).contains("cannot write the series there"));
-    let plain = json!({"ast": "0.32", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+    let plain = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}}).to_string();
     std::fs::write(&ast, plain).unwrap();
@@ -701,13 +701,13 @@ fn a_run_reports_its_worker_and_eviction_lanes() {
     body.extend(store(1).as_array().unwrap().iter().cloned());
     body.extend(store(2).as_array().unwrap().iter().cloned());
     body.push(json!({"compute": {"ns": 1_000_000_000}}));
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "caches": tiers,
             "workers": [{"name": "store", "lanes": 1, "staging": 1 << 20}], "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "workers");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
@@ -769,13 +769,13 @@ fn run_reads_each_tiers_hits_from_its_own_namespace() {
         {"set": {"bind": "any", "op": "union", "of": ["a3", "s4"]}}, {"let": {"name": "h", "value": {"run": {"array": "any", "from": 0}}}},
         {"set": {"bind": "a4", "op": "minus", "of": ["s4", "a3"]}},
         read("kv", "a3"), read("kv4", "a4")]);
-    let text = json!({"ast": "0.32", "name": "t",
+    let text = json!({"ast": "0.33", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1},
                        "kv4": {"pattern": "kv4/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 2}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "caches": [tier("g3"), tier("g4")], "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "tiers");
     let ast = dir.join("t.ast.json");
-    std::fs::write(&ast, text).unwrap();
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();

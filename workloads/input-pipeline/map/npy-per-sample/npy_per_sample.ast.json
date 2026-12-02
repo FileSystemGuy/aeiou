@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "npy_per_sample",
   "doc": "np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back.",
   "params": {
@@ -560,7 +560,7 @@
                                 },
                                 {
                                   "loop": {
-                                    "index": "t",
+                                    "index": "tf",
                                     "to": {
                                       "div": [
                                         {
@@ -655,7 +655,7 @@
                           },
                           {
                             "loop": {
-                              "index": "t",
+                              "index": "tr",
                               "to": {
                                 "add": [
                                   {
@@ -721,7 +721,7 @@
                           },
                           {
                             "loop": {
-                              "index": "t",
+                              "index": "th",
                               "to": 3,
                               "body": [
                                 {
@@ -938,7 +938,7 @@
                           },
                           {
                             "loop": {
-                              "index": "t",
+                              "index": "tb",
                               "to": {
                                 "sub": [
                                   {
@@ -1071,11 +1071,11 @@
   "provenance": {
     "generator": {
       "script": "npy_per_sample.py",
-      "sha256": "1b96bb02d702a08494e6ad9ff4a8ac2a12245eeeb771cdaf557d1ea4cdb480aa",
+      "sha256": "729d31dd840354fee2b530d0bfab1ab04d41331a604277a1adf53df2f1aafce8",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "78222bc7903d783e6f0c3f9dbab24209fcc641ccbe60d50cf98a3e2cb6c579d7"
+    "ast_sha256": "39f431854b71292ca6a97b088ce1ce41789c07d5448c7258f079aa6385a0dcb3"
   }
 }

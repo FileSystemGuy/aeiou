@@ -37,10 +37,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
 ### The `gpu` actor (1 instance, one per replica)
 
 - A loader `shards`: 4 (`cycle`) workers, worker w building batches w, w + W, …, each up to 1 (`prefetch`) batches ahead; 125 (`⌈steps × batch / samples_per_file⌉`) batches in all, delivered in batch order. For batch `b`:
-  - `s` is the next shard (a whole file) of `shards` from the shuffle, without replacement.
-  - `open` `s` (RDONLY).
-  - `read` `s`: requests of 256 KiB (`xfer`) at offset 0 bytes until end of file, the short or empty last one included.
-  - `close` `s`.
+  - `shard` is the next shard (a whole file) of `shards` from the shuffle, without replacement.
+  - `open` `shard` (RDONLY).
+  - `read` `shard`: requests of 256 KiB (`xfer`) at offset 0 bytes until end of file, the short or empty last one included.
+  - `close` `shard`.
   - Computes for 0 ns (`decode`), no I/O.
 - Phase `train`:
   - 500 times (`steps`), `step` = 0 to 499:

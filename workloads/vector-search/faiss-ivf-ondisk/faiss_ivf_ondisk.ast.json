@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "faiss_ivf_ondisk",
   "doc": "Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity.",
   "posix": "mmap",
@@ -393,9 +393,9 @@
       "script": "faiss_ivf_ondisk.py",
       "sha256": "b1ded7e7ec784e7eb6c647409a51607a21e1d859f2be671495fc8ea615ba1f38",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa"
     },
     "python": "3.12.13",
-    "ast_sha256": "fc3f7c19602c61f20e0562cbb9ce33f3a46de815096db2ea919355d52d6fbfdc"
+    "ast_sha256": "d62544af515386f53ac36bd4fdfb4d79951a395a198aa43a587f7d07ca73e2b1"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "safetensors_load",
   "doc": "Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G).",
   "posix": "mmap",
@@ -244,7 +244,7 @@
               },
               {
                 "loop": {
-                  "index": "s",
+                  "index": "sh",
                   "to": {
                     "param": "shards"
                   },
@@ -256,7 +256,7 @@
                           "file": {
                             "dataset": "model",
                             "id": {
-                              "index": "s"
+                              "index": "sh"
                             }
                           }
                         }
@@ -304,7 +304,7 @@
                           "elem": {
                             "array": "hdr_len",
                             "index": {
-                              "index": "s"
+                              "index": "sh"
                             }
                           }
                         }
@@ -368,7 +368,7 @@
                                     }
                                   },
                                   {
-                                    "index": "s"
+                                    "index": "sh"
                                   }
                                 ]
                               },
@@ -614,11 +614,11 @@
   "provenance": {
     "generator": {
       "script": "safetensors_load.py",
-      "sha256": "eb82ee9b9203fc4d14c17e88d23679948128de8b5a15da65ba46cb86f2bf2e6b",
+      "sha256": "179cbec64783f2ff39546e739629263e38d13815585c7d2c62ca3382eba7c3d6",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075-dirty"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "9adc29330c619860235daa27185b4a1351dcbf48606bd810e9e104a23b363dd8"
+    "ast_sha256": "1ac969a616b764b9032c29b4d79797b8fd0d9e92f63802656675800fd9f03e35"
   }
 }

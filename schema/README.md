@@ -1,7 +1,7 @@
 # The AST contract
 
-Version `0.32`, 2026-12-01 (~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ `0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9; the table `SINCE` below is empty until the next addition), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+Version `0.33`, 2026-12-02 (~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ `0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; the table `SINCE` below is empty until the next addition), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -297,7 +297,7 @@ The schema cannot express these; `check.py` does, and so does the Rust validator
 (`runner/aeiou/src/validate.rs`, `aeiou check`), whose messages CI diffs with `check.py`'s over
 every committed AST; most messages name their rule. V5 holds by
 construction (the schema has no clock or counter to read), V9 is the builder's, V10 is the
-runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V34 (~~V1 to V27~~, ~~V1 to V32~~, ~~V1 to V33~~), both
+runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V38 (~~V1 to V27~~, ~~V1 to V32~~, ~~V1 to V33~~, ~~V1 to V34~~ until 2026-12-02, which left out V35 to V37), both
 checkers enforce.
 
 - **V1 Names resolve.** Every `param`, dataset, namespace, channel, index, and `ref` is
@@ -343,12 +343,13 @@ checkers enforce.
   below one it is already evaluating, rather than recursing without end. **Which binding**
   (2026-10-14, contract 0.10, no committed AST affected): `x` is a `let` of the body the
   `at` is written in, before or after it, when that body has one, else the binding of `x`
-  in scope from an enclosing body; a body's `x` shadows an outer `x`, as both checkers have
-  always assumed (the runner took the outer one until then). The definition re-evaluated
+  in scope from an enclosing body; ~~a body's `x` shadows an outer `x`, as both checkers have
+  always assumed (the runner took the outer one until then)~~ since contract 0.33 (V38) a name
+  is bound once in a document, so there is one `x` and nothing shadows it. The definition re-evaluated
   resolves its own names where it is written: a `ref` reads the nearest earlier `let` of its
   body, at the shifted index, else a binding of an enclosing body, never one of a body
   nested inside it. An `at` naming a binding its body defines more than once is refused:
-  which of the two it reads is not defined.
+  which of the two it reads is not defined (since contract 0.33 V38 refuses such a body first).
 - **V4 Sizes are computed, never observed.** For a namespace with `size: as_written`, an
   object's size is ~~the sum of the write lengths in the sequence that created it~~ the size
   POSIX gives the file the sequence that created it makes (revised 2026-11-03,
@@ -404,7 +405,8 @@ checkers enforce.
   dataset root lie inside another (added 2026-10-01: `aeiou datagen` wants each root empty and
   to itself; a dataset at the top level, root ``, therefore excludes any other dataset).
 - **V11 Scope.** A `let` is visible to later siblings and to child bodies, not to sibling
-  bodies (bind a handle above two phases that share it).
+  bodies (bind a handle above two phases that share it). Where a name may be read is this
+  rule's; that it is bound by one statement in the document is V38's (contract 0.33).
 
 - **V14 Input namespaces are read-only** (added 2026-09-30). A namespace declared
   `input: true` holds objects a previous run wrote; the run that declares it reads them and
@@ -631,6 +633,23 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   abstract whose lanes read one another's entries could state a demand that follows the
   run, and what catches it is the comparison the rule exists for, a run's demand against the
   dry run's.
+- **V38 One namespace** (added 2026-12-02, contract 0.33; `DESIGN_REVIEW.md` §3.100, the note
+  "One namespace: a name is bound once in a document"; brief item 86). Every name an
+  expression reads is bound by one statement in the whole document, across actors: a `let`'s
+  `name`; the `index` of a `loop`, `parallel`, or `loader`; an `array`'s `index` and `name`; a
+  key range's `index` (`holds`, `touch`, `store`); the `bind` of a `holds` or a `set`; and a
+  `store`'s `found` and `taken`. The first found, in the order of the actors' names and of
+  their statements (a timeline's `on_evict` bodies before its body), is kept and every later
+  one refused, at its own path: "`x` is bound already, at PATH: a name is bound once in a
+  document". Where a name may be read is V11's, unchanged: a `let` in a loop body takes a
+  value each iteration and each lane of a `parallel` its own, so one name is one binding,
+  never one value. Parameters, datasets, namespaces, channels, caches, resources, holds,
+  workers, spans, and timelines keep namespaces of their own, each named by its own form
+  (`{param}`, `consume`, `acquire`, ...), never by `ref` or `index`. Shadowing is gone with it:
+  V3's "which binding" has one binding to name. The builder refuses a second binding where it
+  is made, and numbers the names it makes itself (an integer repeat's `rep`, a key range's `j`
+  when its caller names none); `aeiou-build` refuses a script whose inner Python scope rebinds
+  a name of an enclosing one or of `from aeiou import *` (`builder/aeiou/scope.py`).
 - **V36 workers, submit, and span** (added 2026-11-13, contract 0.20; `DESIGN_REVIEW.md` §3.99, the
   note "The run side of timelines"). A timeline's `workers` names are distinct, and `lanes` and
   `staging` read only parameters and literals (positive when walked). A `submit` stands in a
@@ -1023,6 +1042,15 @@ side of the wall between plan and run, why it is not library, and its refusals.
   planner marks every body's end), where a later submission of the same instant could hold
   an earlier body's ops; no op set, fingerprint, or plan moved. Reasoning in
   `DESIGN_REVIEW.md` §3.100, the note "Contract 0.26".
+- **0.33** (2026-12-02): one namespace, rule V38 (brief item 86; raised and decided by the user
+  the same day, `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a
+  document"). Not an addition, a restriction: the floor rises to 0.33 and `SINCE` stays empty
+  in both checkers. A name an expression reads is bound by one statement in the document;
+  where it may be read is unchanged (V11). The committed abstracts bound 385 names again (342
+  of them the KV abstracts', a helper emitted twice and a key range used by several
+  statements), every one renamed or numbered; every abstract regenerated and every lock
+  re-locked, so every hash, lock, and workload id moved, and every fingerprint and demand at
+  seed 1 is the one before.
 - **0.32** (2026-12-01): the run's scale reserved (brief item 85, stage A; designed and
   approved the same day, `DESIGN_REVIEW.md` §3.100, the note "Item 85: replicas, designed and
   approved", E1 to E3 and E7). Not an addition, so the floor rises to 0.32 and `SINCE` is empty

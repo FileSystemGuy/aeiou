@@ -602,19 +602,22 @@ class Parquet(FormatClass):
                 start = b
         return runs
 
-    def read_all(self, cur, f: Handle, columns=None):
+    def read_all(self, cur, f: Handle, columns=None, prefix: str = ""):
         """`iter_batches()` over the whole shard: WILLNEED on every range first, then the
         reads. Full projection coalesces adjacent row groups into pieces of at most 32 MiB
         (pieces are sized from the first row group's length); a projection reads each run of
-        adjacent projected column chunks of every group."""
+        adjacent projected column chunks of every group. The names it binds begin with
+        `prefix`, the WILLNEED pass's with `will_` after it: a name is bound once in an
+        abstract (V38, contract 0.33), so a second call takes another prefix."""
         from .dists import ceil_div, max_, min_
+        passes = (("fadvise", prefix + "will_"), ("read", prefix))
         if columns is None or set(columns) == {n for n, _ in self.columns}:
             k = max_(1, self.RANGE_LIMIT // f.unit(0).size)
             pieces = ceil_div(f.units, k)
-            for op in ("fadvise", "read"):
-                with cur.loop("piece", pieces) as p:
-                    first = cur.let("u0", f.unit(p * k))
-                    last = cur.let("u1", f.unit(min_(p * k + k, f.units) - 1))
+            for op, tag in passes:
+                with cur.loop(tag + "piece", pieces) as p:
+                    first = cur.let(tag + "u0", f.unit(p * k))
+                    last = cur.let(tag + "u1", f.unit(min_(p * k + k, f.units) - 1))
                     length = last.offset + last.size - first.offset
                     if op == "fadvise":
                         cur.fadvise(f, "WILLNEED", offset=first.offset, len=length)
@@ -622,12 +625,12 @@ class Parquet(FormatClass):
                         cur.read(f, length, offset=first.offset)
             return
         runs = self._column_runs(columns)
-        for op in ("fadvise", "read"):
-            with cur.loop("rg", f.units) as g:
-                u = cur.let("u", f.unit(g))
+        for op, tag in passes:
+            with cur.loop(tag + "rg", f.units) as g:
+                u = cur.let(tag + "u", f.unit(g))
                 for c0, c1 in runs:
-                    first = cur.let(f"c{c0}", u.column(c0))
-                    last = first if c1 == c0 else cur.let(f"c{c1}", u.column(c1))
+                    first = cur.let(f"{tag}c{c0}", u.column(c0))
+                    last = first if c1 == c0 else cur.let(f"{tag}c{c1}", u.column(c1))
                     length = last.offset + last.size - first.offset
                     if op == "fadvise":
                         cur.fadvise(f, "WILLNEED", offset=first.offset, len=length)

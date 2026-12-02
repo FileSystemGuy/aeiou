@@ -470,7 +470,7 @@ def test_trace_of_the_runner_matches_its_dry_run(tmp_path, name, seed, params):
     assert r.returncode == 0, r.stderr
     sha = next(line.split()[1] for line in r.stdout.splitlines() if line.startswith("sha256 "))
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.32", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.33", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": exported.name, "sha256": sha}}]}}}))
     node_dry = tmp_path / "node.dry.json"
     r = run(RUNNER, "dry-run", node_ast, "--replicas", "1", "--metrics-json", node_dry)
@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.32"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.33"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -943,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.32"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.33"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -1000,16 +1000,17 @@ def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
         main = {"mul": [{"index": "sess"}, 1 << 32]}
-        sub = {"add": [{"add": [main, {"mul": [{"add": [{"index": "b"}, 1]}, 1 << 12]}]}, {"index": "k"}]}
+        # a batch is written twice, joined or not, its names under `y` and `n` (V38, contract 0.33)
+        sub = lambda k: {"add": [{"add": [main, {"mul": [{"add": [{"index": "b"}, 1]}, 1 << 12]}]}, {"index": k}]}   # noqa: E731
         groups = lambda kind: [n.get("group") for n in walk(ast, kind)]
-        assert sorted(map(json.dumps, groups("publish"))) == sorted(map(json.dumps, [main, sub, sub]))   # a batch is written twice, joined or not
-        assert all(g in (main, sub) for g in groups("entry"))
+        assert sorted(map(json.dumps, groups("publish"))) == sorted(map(json.dumps, [main, sub("yk"), sub("nk")]))
+        assert all(g in (main, sub("yk"), sub("nk")) for g in groups("entry"))
         counted = [l for l in walk(ast, "let") if isinstance(l.get("value"), dict) and "published" in l["value"]]
         assert len(counted) == len(groups("published"))                    # every count is a `let` of its own
         assert sorted((l["name"], l["value"]["published"]["group"] == main) for l in counted) == [
-            ("m_fpub", True), ("mpub", True), ("s_fpub", False), ("s_fpub", False)]
+            ("m_fpub", True), ("mpub", True), ("ns_fpub", False), ("ys_fpub", False)]
         sess = next(p for p in walk(ast, "parallel") if p.get("index") == "sess")
-        subs = [p for p in walk(sess["body"], "parallel") if p.get("index") == "k"]
+        subs = [p for p in walk(sess["body"], "parallel") if p.get("index") in ("yk", "nk")]
         assert len(subs) == 2 and not any("mpub" == l["name"] for p in subs for l in walk(p["body"], "let"))
 
 
@@ -1021,13 +1022,13 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.32", name
+        assert ast["ast"] == "0.33", name
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
         assert sorted(sorted(d) for d in demands) == [["api", "idle", "last", "len", "out"]] * 3 + [["cls"]], name
         turn = next(d for d in demands if "len" in d)
-        assert turn["len"] == {"ref": "m_len"} or turn["len"] == {"ref": "s_len"}, turn
+        assert turn["len"] in ({"ref": "m_len"}, {"ref": "ys_len"}, {"ref": "ns_len"}), turn
         assert "chunk_key" in json.dumps(turn["last"])
 
 
@@ -1234,7 +1235,7 @@ def test_the_runner_loads_an_export_whose_first_line_did_not_start_first(tmp_pat
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -1532,7 +1533,7 @@ def test_the_runner_loads_an_export_that_mkdirs_its_root(tmp_path):
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -1576,7 +1577,7 @@ def test_a_short_or_failed_write_moves_what_it_returned(tmp_path):
 def test_the_trace_nodes_dry_run_moves_what_a_short_write_returned(tmp_path):
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     dry = tmp_path / "node.dry.json"
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1", "--metrics-json", str(dry)], capture_output=True, text=True)
@@ -1593,7 +1594,7 @@ def test_the_trace_nodes_run_leaves_the_file_a_short_write_left(tmp_path):
     backend, the sync one's `write(2)` at the file position included."""
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.32", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     for backend in ("sync", "io_uring", "libaio"):
         root = tmp_path / ("root-" + backend)
@@ -1729,7 +1730,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.32" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.33" and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))

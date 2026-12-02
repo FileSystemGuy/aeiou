@@ -262,8 +262,11 @@ impl aeiou::endpoint::Place for TempDir {
 
 /// The key range (contract 0.23) of whole chunks of `per` blocks of the sequence `s`: from chunk
 /// `from`, `count` of them or to its end, cut at the sequence's end, each one's `pos` its chunk
-/// index, as the builder's `chunk_keys` writes it. The range's index is `j`.
+/// index, as the builder's `chunk_keys` writes it. The range's index is `j` and a number no range
+/// made before it in this process has, as the builder numbers its own: a name is bound once in a
+/// document (V38, contract 0.33).
 pub fn chunk_keys(s: Value, per: Value, from: Value, count: Option<Value>) -> Value {
+    let j = key_index();
     let n = json!({"div": [{"seq_len": s.clone()}, per.clone()]});
     let from = json!({"min": [from, n.clone()]});
     let left = json!({"sub": [n, from.clone()]});
@@ -271,13 +274,20 @@ pub fn chunk_keys(s: Value, per: Value, from: Value, count: Option<Value>) -> Va
         Some(c) => json!({"max": [0, {"min": [c, left]}]}),
         None => left,
     };
-    json!({"index": "j", "from": from, "count": count, "key": {"chunk_key": {"seq": s, "chunk": {"index": "j"}, "per": per}}})
+    json!({"index": j, "from": from, "count": count, "key": {"chunk_key": {"seq": s, "chunk": {"index": j}, "per": per}}})
+}
+
+/// A key range's index no other range of this process has (V38).
+pub fn key_index() -> String {
+    static K: AtomicUsize = AtomicUsize::new(0);
+    format!("j{}", K.fetch_add(1, Ordering::Relaxed))
 }
 
 /// The key range of the chunks of `s` whose indices the array `array` holds, in its order, each
 /// one's `pos` its index in the array.
 pub fn chunk_keys_of(s: Value, per: Value, array: &str) -> Value {
-    json!({"index": "j", "count": {"len": array}, "key": {"chunk_key": {"seq": s, "chunk": {"elem": {"array": array, "index": {"index": "j"}}}, "per": per}}})
+    let j = key_index();
+    json!({"index": j, "count": {"len": array}, "key": {"chunk_key": {"seq": s, "chunk": {"elem": {"array": array, "index": {"index": j}}}, "per": per}}})
 }
 
 /// What a probe of one cache is since contract 0.29, which has no `probe`: a `holds` of the key
@@ -312,4 +322,127 @@ pub fn flat(v: Value) -> Value {
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, flat(x))).collect()),
         other => other,
     }
+}
+
+/// `doc` with every name it binds again renamed, and the reads of it with it, as an author must
+/// since contract 0.33 (V38: a name is bound once in a document): the tests' documents were
+/// written when a sibling body could bind `f` again or two statements share a key range `j`.
+/// A later `let` is renamed in the statements after it, a later index in its body or its key,
+/// in the order the checkers walk (actors by name, a timeline's eviction bodies first). What a
+/// test asserts of the walk does not change: no name is hashed.
+#[allow(dead_code)]
+pub fn bound_once(mut doc: Value) -> Value {
+    use std::collections::HashSet;
+    fn rename(v: &mut Value, old: &str, new: &str, kinds: &[&str]) {
+        match v {
+            Value::Object(o) => {
+                if o.len() == 1 {
+                    let (k, x) = o.iter_mut().next().unwrap();
+                    if kinds.contains(&k.as_str()) && x.as_str() == Some(old) {
+                        *x = Value::String(new.into());
+                        return;
+                    }
+                    if (k == "at" || k == "prev") && x.get("ref").and_then(Value::as_str) == Some(old) && kinds.contains(&"ref") {
+                        x["ref"] = Value::String(new.into());
+                    }
+                }
+                for x in o.values_mut() {
+                    rename(x, old, new, kinds);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| rename(x, old, new, kinds)),
+            _ => {}
+        }
+    }
+    fn fresh(name: &str, seen: &HashSet<String>) -> String {
+        (2..).map(|n| format!("{name}{n}")).find(|c| !seen.contains(c)).unwrap()
+    }
+    fn walk(nodes: &mut Vec<Value>, seen: &mut HashSet<String>) {
+        for i in 0..nodes.len() {
+            let Some((kind, _)) = nodes[i].as_object().and_then(|o| o.iter().next()).map(|(k, v)| (k.clone(), v.clone())) else { continue };
+            if !nodes[i][&kind].is_object() {
+                continue;
+            }
+            let again = |seen: &mut HashSet<String>, name: &str| (seen.contains(name)).then(|| fresh(name, seen));
+            match kind.as_str() {
+                "let" => {
+                    let name = nodes[i][&kind]["name"].as_str().unwrap().to_string();
+                    if let Some(new) = again(seen, &name) {
+                        nodes[i][&kind]["name"] = Value::String(new.clone());
+                        for later in nodes[i + 1..].iter_mut() {
+                            rename(later, &name, &new, &["ref"]);
+                            // a third binding of the name reads this one in its value, and ends it
+                            if later.get("let").and_then(|l| l.get("name")).and_then(Value::as_str) == Some(name.as_str()) {
+                                break;
+                            }
+                        }
+                        seen.insert(new);
+                    } else {
+                        seen.insert(name);
+                    }
+                }
+                "loop" | "parallel" | "loader" | "array" => {
+                    let name = nodes[i][&kind]["index"].as_str().unwrap().to_string();
+                    let inner = if kind == "array" { "value" } else { "body" };
+                    if let Some(new) = again(seen, &name) {
+                        nodes[i][&kind]["index"] = Value::String(new.clone());
+                        rename(&mut nodes[i][&kind][inner], &name, &new, &["index"]);
+                        seen.insert(new);
+                    } else {
+                        seen.insert(name);
+                    }
+                    if kind == "array" {
+                        seen.insert(nodes[i][&kind]["name"].as_str().unwrap().to_string());
+                    }
+                }
+                _ => {}
+            }
+            if matches!(kind.as_str(), "holds" | "touch" | "store") {
+                let name = nodes[i][&kind]["keys"]["index"].as_str().unwrap().to_string();
+                if let Some(new) = again(seen, &name) {
+                    nodes[i][&kind]["keys"]["index"] = Value::String(new.clone());
+                    rename(&mut nodes[i][&kind]["keys"]["key"], &name, &new, &["index"]);
+                    seen.insert(new);
+                } else {
+                    seen.insert(name);
+                }
+            }
+            for k in ["bind", "found", "taken"] {
+                if let Some(b) = nodes[i][&kind].get(k).and_then(Value::as_str) {
+                    seen.insert(b.to_string());
+                }
+            }
+            if kind == "timeline" {
+                if let Some(Value::Array(caches)) = nodes[i][&kind].get_mut("caches") {
+                    for c in caches.iter_mut() {
+                        if let Some(Value::Array(b)) = c.get_mut("on_evict").and_then(|o| o.get_mut("body")) {
+                            walk(b, seen);
+                        }
+                    }
+                }
+            }
+            for k in ["body", "then", "else"] {
+                if let Some(Value::Array(b)) = nodes[i][&kind].get_mut(k) {
+                    walk(b, seen);
+                }
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    if let Some(Value::Object(actors)) = doc.get_mut("actors") {
+        let mut names: Vec<String> = actors.keys().cloned().collect();
+        names.sort();
+        for n in names {
+            if let Some(Value::Array(b)) = actors.get_mut(&n).and_then(|a| a.get_mut("body")) {
+                walk(b, &mut seen);
+            }
+        }
+    }
+    doc
+}
+
+/// `bound_once` of a document's text (V38, contract 0.33).
+#[allow(dead_code)]
+pub fn bound_once_text(text: &str) -> String {
+    bound_once(serde_json::from_str(text).unwrap()).to_string()
 }

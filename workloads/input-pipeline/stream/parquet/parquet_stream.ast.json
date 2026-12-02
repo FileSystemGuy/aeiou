@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "parquet_stream",
   "doc": "pyarrow over Parquet shards: footer read, then WILLNEED and one pread per coalesced run of row groups.",
   "params": {
@@ -164,7 +164,7 @@
             "body": [
               {
                 "let": {
-                  "name": "s",
+                  "name": "shard",
                   "value": {
                     "consume": "shards"
                   }
@@ -173,7 +173,7 @@
               {
                 "open": {
                   "file": {
-                    "ref": "s"
+                    "ref": "shard"
                   },
                   "flags": [
                     "RDONLY"
@@ -183,28 +183,28 @@
               {
                 "fstat": {
                   "file": {
-                    "ref": "s"
+                    "ref": "shard"
                   }
                 }
               },
               {
                 "fstat": {
                   "file": {
-                    "ref": "s"
+                    "ref": "shard"
                   }
                 }
               },
               {
                 "read": {
                   "file": {
-                    "ref": "s"
+                    "ref": "shard"
                   },
                   "len": {
                     "min": [
                       65536,
                       {
                         "size": {
-                          "ref": "s"
+                          "ref": "shard"
                         }
                       }
                     ]
@@ -213,7 +213,7 @@
                     "sub": [
                       {
                         "size": {
-                          "ref": "s"
+                          "ref": "shard"
                         }
                       },
                       {
@@ -221,7 +221,7 @@
                           65536,
                           {
                             "size": {
-                              "ref": "s"
+                              "ref": "shard"
                             }
                           }
                         ]
@@ -244,7 +244,7 @@
                                   160,
                                   {
                                     "units": {
-                                      "ref": "s"
+                                      "ref": "shard"
                                     }
                                   }
                                 ]
@@ -261,7 +261,7 @@
                     {
                       "read": {
                         "file": {
-                          "ref": "s"
+                          "ref": "shard"
                         },
                         "len": {
                           "sub": [
@@ -275,7 +275,7 @@
                                         160,
                                         {
                                           "units": {
-                                            "ref": "s"
+                                            "ref": "shard"
                                           }
                                         }
                                       ]
@@ -292,7 +292,7 @@
                           "sub": [
                             {
                               "size": {
-                                "ref": "s"
+                                "ref": "shard"
                               }
                             },
                             {
@@ -305,7 +305,7 @@
                                         160,
                                         {
                                           "units": {
-                                            "ref": "s"
+                                            "ref": "shard"
                                           }
                                         }
                                       ]
@@ -324,12 +324,12 @@
               },
               {
                 "loop": {
-                  "index": "piece",
+                  "index": "will_piece",
                   "to": {
                     "ceil_div": [
                       {
                         "units": {
-                          "ref": "s"
+                          "ref": "shard"
                         }
                       },
                       {
@@ -342,7 +342,7 @@
                                 "size": {
                                   "unit": {
                                     "of": {
-                                      "ref": "s"
+                                      "ref": "shard"
                                     },
                                     "index": 0
                                   }
@@ -357,16 +357,16 @@
                   "body": [
                     {
                       "let": {
-                        "name": "u0",
+                        "name": "will_u0",
                         "value": {
                           "unit": {
                             "of": {
-                              "ref": "s"
+                              "ref": "shard"
                             },
                             "index": {
                               "mul": [
                                 {
-                                  "index": "piece"
+                                  "index": "will_piece"
                                 },
                                 {
                                   "max": [
@@ -378,7 +378,7 @@
                                           "size": {
                                             "unit": {
                                               "of": {
-                                                "ref": "s"
+                                                "ref": "shard"
                                               },
                                               "index": 0
                                             }
@@ -396,11 +396,11 @@
                     },
                     {
                       "let": {
-                        "name": "u1",
+                        "name": "will_u1",
                         "value": {
                           "unit": {
                             "of": {
-                              "ref": "s"
+                              "ref": "shard"
                             },
                             "index": {
                               "sub": [
@@ -411,7 +411,7 @@
                                         {
                                           "mul": [
                                             {
-                                              "index": "piece"
+                                              "index": "will_piece"
                                             },
                                             {
                                               "max": [
@@ -423,7 +423,7 @@
                                                       "size": {
                                                         "unit": {
                                                           "of": {
-                                                            "ref": "s"
+                                                            "ref": "shard"
                                                           },
                                                           "index": 0
                                                         }
@@ -445,7 +445,7 @@
                                                   "size": {
                                                     "unit": {
                                                       "of": {
-                                                        "ref": "s"
+                                                        "ref": "shard"
                                                       },
                                                       "index": 0
                                                     }
@@ -459,7 +459,7 @@
                                     },
                                     {
                                       "units": {
-                                        "ref": "s"
+                                        "ref": "shard"
                                       }
                                     }
                                   ]
@@ -474,12 +474,12 @@
                     {
                       "fadvise": {
                         "file": {
-                          "ref": "s"
+                          "ref": "shard"
                         },
                         "advice": "WILLNEED",
                         "offset": {
                           "offset": {
-                            "ref": "u0"
+                            "ref": "will_u0"
                           }
                         },
                         "len": {
@@ -488,19 +488,19 @@
                               "add": [
                                 {
                                   "offset": {
-                                    "ref": "u1"
+                                    "ref": "will_u1"
                                   }
                                 },
                                 {
                                   "size": {
-                                    "ref": "u1"
+                                    "ref": "will_u1"
                                   }
                                 }
                               ]
                             },
                             {
                               "offset": {
-                                "ref": "u0"
+                                "ref": "will_u0"
                               }
                             }
                           ]
@@ -517,7 +517,7 @@
                     "ceil_div": [
                       {
                         "units": {
-                          "ref": "s"
+                          "ref": "shard"
                         }
                       },
                       {
@@ -530,7 +530,7 @@
                                 "size": {
                                   "unit": {
                                     "of": {
-                                      "ref": "s"
+                                      "ref": "shard"
                                     },
                                     "index": 0
                                   }
@@ -549,7 +549,7 @@
                         "value": {
                           "unit": {
                             "of": {
-                              "ref": "s"
+                              "ref": "shard"
                             },
                             "index": {
                               "mul": [
@@ -566,7 +566,7 @@
                                           "size": {
                                             "unit": {
                                               "of": {
-                                                "ref": "s"
+                                                "ref": "shard"
                                               },
                                               "index": 0
                                             }
@@ -588,7 +588,7 @@
                         "value": {
                           "unit": {
                             "of": {
-                              "ref": "s"
+                              "ref": "shard"
                             },
                             "index": {
                               "sub": [
@@ -611,7 +611,7 @@
                                                       "size": {
                                                         "unit": {
                                                           "of": {
-                                                            "ref": "s"
+                                                            "ref": "shard"
                                                           },
                                                           "index": 0
                                                         }
@@ -633,7 +633,7 @@
                                                   "size": {
                                                     "unit": {
                                                       "of": {
-                                                        "ref": "s"
+                                                        "ref": "shard"
                                                       },
                                                       "index": 0
                                                     }
@@ -647,7 +647,7 @@
                                     },
                                     {
                                       "units": {
-                                        "ref": "s"
+                                        "ref": "shard"
                                       }
                                     }
                                   ]
@@ -662,7 +662,7 @@
                     {
                       "read": {
                         "file": {
-                          "ref": "s"
+                          "ref": "shard"
                         },
                         "len": {
                           "sub": [
@@ -700,7 +700,7 @@
               {
                 "close": {
                   "file": {
-                    "ref": "s"
+                    "ref": "shard"
                   }
                 }
               },
@@ -825,11 +825,11 @@
   "provenance": {
     "generator": {
       "script": "parquet_stream.py",
-      "sha256": "f1746c64aca7853f1664dd261265b3900e94fc40b86bfd65da4d4aabc3820ec6",
+      "sha256": "459cb8c1b94a80787c5c671a3a194416fdbe0b28bf28234f125e31be7c62f0ce",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "fde6854716b2a78cc2460cf27a5d3fcad3027fab3d1f34a34ec9b3ae4ace71ad"
+    "ast_sha256": "808848cd3925188b766e66555092731549af523e6c879a68357144004e4cad2f"
   }
 }

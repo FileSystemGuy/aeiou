@@ -9,7 +9,7 @@ use aeiou::vm::{actor_counts, op_hash, run_actor, Control, Op, OpCtx, Sink};
 use serde_json::{json, Value};
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.32", "name": "t",
+    json!({"ast": "0.33", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": body}}}).to_string()
@@ -206,7 +206,7 @@ fn submitted_bodies_share_the_workers_lanes() {
 /// `join` (contract 0.26) the mark names the lane whose span waits for it.
 #[test]
 fn a_joined_bodys_end_is_marked_after_its_ops() {
-    let ast = json!({"ast": "0.32", "name": "t",
+    let ast = json!({"ast": "0.33", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 4096}], "body": [
             {"span": {"name": "s", "body": [{"submit": {"workers": "w", "join": true, "body": [stat(json!(1)), stat(json!(2))]}},

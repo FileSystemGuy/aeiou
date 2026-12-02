@@ -78,23 +78,30 @@ LANES, MEMBERS = 1 << 32, 1 << 12                 # a lane's timeline group: ses
 E, O, F, T, Dk, C, M, FS, FB, NONE = range(10)  # step kinds (agentx.py sessions), then after a fresh prompt (smaller, bigger)
 KC = dict(E=E, O=O, F=F, T=T, D=Dk, C=C, M=M)
 
-tab, off = [], {}
-def put(name, rows):
-    off[name] = len(tab)
-    for r in rows:
-        assert len(r) == NG
-        tab.extend(round(x * S) for x in r)
-for k, v in G.items():
-    if isinstance(v, list) and len(v) == NG and k != 'grid':
-        put('g.' + k, [v])
-for j, v in enumerate(G['plong_main']):
-    put('g.plong_main%d' % j, [v])
-for k in ('n_main', 'n_batch', 'sp', 't2', 'dfrom'):
-    put('c.' + k, [c[k] for c in CL])
-for who in ('main', 'sub'):
-    for k, v in CL[0][who].items():
-        if isinstance(v, list):
-            put('%s.%s' % (who, k), [c[who][k] for c in CL])
+def _tables():
+    """The fit's quantile tables, one row a table on the fit's grid, and each table's offset."""
+    rows_all, at = [], {}
+
+    def put(table, rows):
+        at[table] = len(rows_all)
+        for row in rows:
+            assert len(row) == NG
+            rows_all.extend(round(x * S) for x in row)
+    for gk, gv in G.items():
+        if isinstance(gv, list) and len(gv) == NG and gk != 'grid':
+            put('g.' + gk, [gv])
+    for pj, pv in enumerate(G['plong_main']):
+        put('g.plong_main%d' % pj, [pv])
+    for ck in ('n_main', 'n_batch', 'sp', 't2', 'dfrom'):
+        put('c.' + ck, [c[ck] for c in CL])
+    for agent in ('main', 'sub'):
+        for ak, av in CL[0][agent].items():
+            if isinstance(av, list):
+                put('%s.%s' % (agent, ak), [c[agent][ak] for c in CL])
+    return rows_all, at
+
+
+tab, off = _tables()
 
 def shape(name, doc, g4):
     w = Workload(name, doc=doc)
@@ -142,17 +149,17 @@ def shape(name, doc, g4):
     w.param("p_sub", [round(c['p_sub'] * S) for c in CL], doc="[load, fitted] a session has sub-agents, by class")
     w.param("p_nodeep", [round(c['p_nodeep'] * S) for c in CL], doc="[load, fitted] a tall session never compacts, by class")
     w.param("p_d_small", [round(c['main']['p_D_small'] * S) for c in CL], doc="[load, fitted] a deep cut of a small tip, by class")
-    for k in ('p_has_sp', 'lam_main', 'lam_sub', 'p_ext_full', 'p_sync'):
-        w.param(k, round(G[k] * S), doc="[load, fitted]")
+    for pname in ('p_has_sp', 'lam_main', 'lam_sub', 'p_ext_full', 'p_sync'):
+        w.param(pname, round(G[pname] * S), doc="[load, fitted]")
     w.param("cap", G['cap'], unit="tokens", doc="[load, fitted] the longest prompt: a context at it compacts")
     w.param("mb", G['mb'], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
     w.param("cls", empirical(list(range(NC)), [c['weight'] for c in CL]), doc="[load, fitted] a session's class")
-    for who in ('main', 'sub'):
-        for i, c in enumerate(CL):
-            st = {k: v for k, v in c[who]['steps'].items() if not (who == 'main' and k == 'D')}
-            w.param("k_%s%d" % (who, i), empirical([KC[k] for k in st], list(st.values())), doc="[load, fitted] step kinds")
-    for k, v in G['afterF'].items():
-        w.param("k_" + k.lower(), empirical([KC[x] for x in v], list(v.values())), doc="[load, fitted] step kinds after a fresh prompt")
+    for agent in ('main', 'sub'):
+        for ci, cl in enumerate(CL):
+            steps = {sk: sv for sk, sv in cl[agent]['steps'].items() if not (agent == 'main' and sk == 'D')}
+            w.param("k_%s%d" % (agent, ci), empirical([KC[sk] for sk in steps], list(steps.values())), doc="[load, fitted] step kinds")
+    for after, kinds in G['afterF'].items():
+        w.param("k_" + after.lower(), empirical([KC[x] for x in kinds], list(kinds.values())), doc="[load, fitted] step kinds after a fresh prompt")
 
     # the capacities, in the tiers' units: G1 in blocks, G2 and G3 in chunks
     # the engine's shape (E4, E5): its GPUs, its KV ranks, the copies a node, the nodes, the nodes an engine spans
@@ -175,12 +182,12 @@ def shape(name, doc, g4):
     kv = w.namespace("kv", pattern="kv/{srv}/{rank}@{key:016x}.{ext}", fields={"srv": int, "rank": int, "key": int, "ext": str},
                      size=RB, seed=0x5eed_da85)
     kvdir = w.namespace("kvdir", pattern="kv/{srv}", fields={"srv": int}, size=0, seed=0x5eed_da87)
-    def chunk_file(ns, key, ext, srv, rank):
+    def chunk_file(nsp, key, ext, srv, rank):
         """A rank's file of a chunk: in its server's directory in G3, by its rank and key alone in G4."""
-        return ns.object(srv=srv, rank=rank, key=key, ext=ext) if ns is kv else ns.object(rank=rank, key=key, ext=ext)
+        return nsp.object(srv=srv, rank=rank, key=key, ext=ext) if nsp is kv else nsp.object(rank=rank, key=key, ext=ext)
     gsrv = lambda m: gpu_id * SRV + m                                  # noqa: E731  server m of this node, by its global index
     rsrv = lambda r: gsrv(IX["srv"] + r * SPAN // KVW)                 # noqa: E731  the server of rank r of the session's engine
-    final = lambda ns, key, r: chunk_file(ns, key, "data", rsrv(r), r)   # noqa: E731
+    final = lambda nsp, key, r: chunk_file(nsp, key, "data", rsrv(r), r)   # noqa: E731
     IX = {}                                           # the session's engine and its server on the node, expressions of its index
     LAYER = {}                                        # the timeline's caches by name, one a layer: g1, g2, g3, and g4 when it is on
     ADAPTERS = [("g3", kv, "store")]                # each L2 adapter: its cache, its namespace, its workers
@@ -244,13 +251,13 @@ def shape(name, doc, g4):
         return ln, sq
 
 
-    def chain(c, tl, i, who, n, first, cls, extra):
+    def chain(c, tl, i, who, n, first, cls, extra, tag):
         """One context's prompt at index i of its loop; `first` = (len, seq) of prompt 0. The lane's state
         (its current prompt, last kind, largest prompt, compaction size, long-gap state) is carried by
-        `prev`. Returns (len, out tokens, service ms, idle ms, seq)."""
+        `prev`. Its names begin with `tag` (V38). Returns (len, out tokens, service ms, idle ms, seq)."""
         W = who
-        N = lambda x: W[0] + '_' + x
-        prev = lambda name, d: c.ref(N(name)).prev(d)
+        N = lambda x: tag + x
+        prev = lambda var, init: c.ref(N(var)).prev(init)
         rate = extra['rate']
         plen = prev('plen', 0)
         pseq = prev('pseq', shared(9, 0))
@@ -268,7 +275,7 @@ def shape(name, doc, g4):
         # F: a fresh prompt, its start perhaps an earlier prompt's
         nf = blocks(inv(c, W + '.fresh', cls))
         nw = c.let(N('nw'), blocks(inv(c, 'g.fnew_' + W)))
-        flen, fseq = reused(c, tl, W[0] + '_f', nf, nw)
+        flen, fseq = reused(c, tl, tag + 'f', nf, nw)
         # E / O: extend the tip
         pf = (P.prof[(i * 10) // n] if W == 'main' else S)
         d = max_(BL, rate * inv(c, 'g.z_' + W) // S * pf // S // S)
@@ -376,35 +383,35 @@ def shape(name, doc, g4):
         with c.span("lookup"):
             # the lookup: every key past G2's hit statted in each adapter, whatever the other holds
             # (0.5.5's storage_manager.py), a key it lacks ENOENT
-            for t, ns, wk in ADAPTERS:
+            for t, nsp, wk in ADAPTERS:
                 tg = "q" + t[1]
                 with c.loop(tag + tg, min_(P.store_lanes, n - h2)) as q:
                     with c.submit(wk, join=True):
                         with c.loop(tag + tg + "i", ceil_div(n - h2 - q, P.store_lanes)) as i:
                             with c.loop(tag + tg + "k", KVW) as r:           # a lookup a rank (E5)
-                                c.stat(final(ns, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
+                                c.stat(final(nsp, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
         with c.when(fits):
             with c.span("load", staging="store"):
-                for (t, ns, wk), arr, cnt in zip(ADAPTERS, loads, counts):
+                for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, counts):
                     tg = "r" + t[1]
                     with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:
                         with c.submit(wk, join=True):
                             with c.loop(tag + tg + "i", ceil_div(cnt - q, P.store_lanes)) as i:
                                 with c.loop(tag + tg + "k", KVW) as r:
-                                    native_read(c, c.let(tag + tg + "f", final(ns, chunk_key(sq, arr[q + i * P.store_lanes], P.per), r)))
+                                    native_read(c, c.let(tag + tg + "f", final(nsp, chunk_key(sq, arr[q + i * P.store_lanes], P.per), r)))
             for (t, _, _), arr, cnt in zip(ADAPTERS, loads, counts):
                 c.touch(L(t), chunk_keys(sq, P.per, chunks=arr, count=cnt))
         t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
-        for tr, ns, wk in ADAPTERS:
+        for tr, nsp, wk in ADAPTERS:
             with c.loop(tag + "c" + tr, t2.len) as j:                   # a store's check: each chunk statted first, on the adapter's workers
                 with c.submit(wk):
                     with c.loop(tag + "c" + tr + "k", KVW) as r:
-                        c.stat(final(ns, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"])
+                        c.stat(final(nsp, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"])
             tk = c.store(L(tr), chunk_keys(sq, P.per, chunks=t2), taken=tag + "t" + tr)   # indices into t2; a chunk the adapter holds is left, never rewritten (traced)
             with c.loop(tag + "w" + tr, tk.len) as j:
                 with c.submit(wk):
                     with c.loop(tag + "w" + tr + "k", KVW) as r:
-                        native_write(c, tag + "wf" + tr, ns, chunk_key(sq, t2[tk[j]], P.per), r)
+                        native_write(c, tag + "wf" + tr, nsp, chunk_key(sq, t2[tk[j]], P.per), r)
 
 
     def native_read(a, b):
@@ -414,124 +421,132 @@ def shape(name, doc, g4):
         a.close(b)
 
 
-    def native_write(a, tag, ns, key, r):
+    def native_write(a, tag, nsp, key, r):
         """A rank's file of a chunk stored by `fs_native`: written whole to `NAME.tmp`, renamed into place (traced 2026-11-22)."""
-        t = a.let(tag, chunk_file(ns, key, "tmp", rsrv(r), r))
+        t = a.let(tag, chunk_file(nsp, key, "tmp", rsrv(r), r))
         a.open(t, "WRONLY|CREAT|TRUNC", mode=0o644)
         a.write(t, RB)
         a.close(t)
-        a.rename(t, final(ns, key, r))
+        a.rename(t, final(nsp, key, r))
 
-    def unlink_ranks(b, ns, srv):
-        """An evicted chunk's rank files unlinked, each from its server's directory (`srv` of the member's index)."""
-        with b.loop("er", KVW) as r:
-            b.unlink(chunk_file(ns, victim(), "data", srv(r), r))
+    def unlink_ranks(b, nsp, srv, tag):
+        """An evicted chunk's rank files unlinked, each from its server's directory (`srv` of the member's index);
+        the loop named `tag`, an adapter's own: a name is bound once in an abstract (V38)."""
+        with b.loop(tag, KVW) as r:
+            b.unlink(chunk_file(nsp, victim(), "data", srv(r), r))
 
 
-    def sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, join):
+    def sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, join, pre):
         """A batch's members, each a lane: its start offset, first prompt, and chain. A member's pool
-        is its own group; its first prompt is drawn from the main agent's first `mpub` (`tl`)."""
-        with bt.parallel("k", s.bsize[bt.index], join=join) as sa:
-            st = sa.let("st", sa.draw("stu", uniform(0, 1_000_000)))       # the main request's end + U(0, 1) s, in us
+        is its own group; its first prompt is drawn from the main agent's first `mpub` (`tl`). Emitted
+        twice, a synchronous batch's and an asynchronous one's, so its names begin with `pre` (V38)."""
+        with bt.parallel(pre + "k", sess.bsize[bt.index], join=join) as sa:
+            st = sa.let(pre + "st", sa.draw(pre + "stu", uniform(0, 1_000_000)))   # the main request's end + U(0, 1) s, in us
             sa.compute(st * 1000)
-            hsp = sa.let("hsp", chance(sa, P.p_has_sp))
-            spf = sa.let("spf", blocks(inv(sa, 'g.sub_past')))
-            rlen, rseq = reused(sa, tl, 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
-            own = tl_all.group(s.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
-            first = (sa.let("fl", when(hsp, spl + max_(1, spf), rlen)),
-                     sa.let("fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)))
-            ns = sa.let("ns", max_(1, (inv(sa, 'sub.turns', cls) + S // 2) // S))
-            rate_s = sa.let("rate_s", inv(sa, 'sub.rate', cls))
-            with sa.loop("j", ns) as j:
-                ln2, out2, api2, idle2, sq2 = chain(sa, own, j, 'sub', ns, first, cls, dict(rate=rate_s, atsz0=1 << 62, pl=psub))
-                gh2 = admit(sa, "s_", sq2, out2)
-                chunk_ops(sa, "s_", sq2, gh2)
+            hsp = sa.let(pre + "hsp", chance(sa, P.p_has_sp))
+            spf = sa.let(pre + "spf", blocks(inv(sa, 'g.sub_past')))
+            rlen, rseq = reused(sa, tl, pre + 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
+            own = tl_all.group(sess.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
+            first = (sa.let(pre + "fl", when(hsp, spl + max_(1, spf), rlen)),
+                     sa.let(pre + "fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)))
+            nturns = sa.let(pre + "ns", max_(1, (inv(sa, 'sub.turns', cls) + S // 2) // S))
+            rate_s = sa.let(pre + "rate_s", inv(sa, 'sub.rate', cls))
+            with sa.loop(pre + "j", nturns) as j:
+                ln2, out2, api2, idle2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, atsz0=1 << 62, pl=psub),
+                                                    pre + "s_")
+                gh2 = admit(sa, pre + "s_", sq2, out2)
+                chunk_ops(sa, pre + "s_", sq2, gh2)
                 sa.compute(api2 * 1_000_000)
                 finish(sa, sq2)
                 sa.compute(idle2 * 1_000_000)
                 demand(sa, ln2, out2, api2, idle2, sq2)
 
 
-    with w.actor("node", count=NODES) as gpu:
-        vllm = [cached("freed"), -cached("pos")]                       # vLLM's free queue: freed least recently first, a tail first
-        lmc_order = [cached("touched"), -cached("pos")]                # LMCache's LRU, a batch inserted in reverse
-        def lmc_rule(cap):                                             # every second, at 0.8 of the capacity, 20 % of the keys
-            return lambda me: timed(1_000_000_000, me.used * 10 >= cap * 8, max_(1, me.entries * 2 // 10))
-        LAYER["g2"] = cache("g2", lmc_order, capacity=G2_CHUNKS, evict=lmc_rule(G2_CHUNKS), count=SRV)
-        LAYER["g3"] = cache("g3", lmc_order, capacity=G3_CHUNKS, evict=lmc_rule(G3_CHUNKS), count=SRV,
-                        on_evict=(P.evict_lanes, lambda b: unlink_ranks(b, kv, lambda r: gsrv(member() + r * SPAN // KVW))))
-        workers = {"store": (P.store_lanes, P.g2_bytes)}
-        if g4:                                                         # each adapter evicts by its own rule and has its own workers
-            LAYER["g4"] = cache("g4", lmc_order, capacity=G4_CHUNKS, evict=lmc_rule(G4_CHUNKS), count=SRV,
-                            on_evict=(P.evict_lanes, lambda b: unlink_ranks(b, kv4, lambda r: 0)))
-            workers["store4"] = (P.store_lanes, P.g2_bytes)
-        LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=CPN)   # each engine's own blocks, declared last as it always was
-        with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start
-            gpu.mkdir(kvdir.object(srv=gsrv(m)))
-        with gpu.timeline("tl", caches=list(LAYER.values()),
-                          resources={"slots": (P.slots, CPN)},
-                          # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
-                          # what a run's unfinished stores may hold before one would have been dropped
-                          workers=workers,
-                          # the order of the lanes follows the run (contract 0.30, brief item 83 (i)): vLLM runs a
-                          # request when its KV is loaded, so which tier holds a chunk when it is asked for follows
-                          # the storage under test; the demand below never does
-                          order="run",
-                          # a session's draws keyed by its global id, not the node, so its demand is the same
-                          # however many nodes and engines serve the sessions (contract 0.31)
-                          keyed="lanes") as tl_all:
-            # this node's sessions (E4, copy-major as the user revised it 2026-12-01): copy c is on node c div CPN, and
-            # serves sessions c × sessions_copy to its next sessions_copy − 1, so a node's are one range
-            with gpu.parallel("sess", min_(CPN, P.replicas - gpu_id * CPN) * P.sessions_copy,
-                              start=gpu_id * CPN * P.sessions_copy, step=1) as s:
-                IX["eng"] = s.index // P.sessions_copy - gpu_id * CPN   # the session's copy, as an engine of this node
-                IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
-                s.compute(s.draw("arrive", uniform(0, P.window_s * 1000)) * 1_000_000)
-                cls = s.let("cls", draw(P.cls))
-                nm = s.let("nm", max_(1, (inv(s, 'c.n_main', cls) + S // 2) // S))
-                e = G['n_edges']
-                bk = when(nm >= e[2], 3, when(nm >= e[1], 2, when(nm >= e[0], 1, 0)))
-                plm = when(bk == 3, inv(s, 'g.plong_main3'), when(bk == 2, inv(s, 'g.plong_main2'),
-                           when(bk == 1, inv(s, 'g.plong_main1'), inv(s, 'g.plong_main0'))))
-                pmain = s.let("pmain", min_(S, max_(0, plm)))
-                psub = s.let("psub", min_(S, max_(0, inv(s, 'g.plong_sub'))))
-                rate_m = s.let("rate_m", inv(s, 'main.rate', cls))
-                deep = s.let("deep", chance(s, P.p_nodeep[cls]) == False)              # noqa: E712
-                atsz0 = s.let("atsz0", when(deep, inv(s, 'c.dfrom', cls), 1 << 62))
-                has_sub = s.let("has_sub", chance(s, P.p_sub[cls]))
-                spl = s.let("spl", when(has_sub, max_(1, (inv(s, 'c.sp', cls) + S // 2) // S), 0))
-                nb = s.let("nb", when(has_sub, max_(1, (inv(s, 'c.n_batch', cls) + S // 2) // S), 0))
-                f0 = s.let("f0", max_(1, blocks(inv(s, 'g.first_main'))))
-                # a batch's draws, once a session: segment and fraction apart, so each is one draw
-                seg = list(range(NG - 1))
-                s.array("sp_s", nb, "bb", draw(empirical(seg, widths)))
-                s.array("sp_f", nb, "bb", draw(uniform(0, FR)))
-                s.array("bz_s", nb, "bb", draw(empirical(seg, widths)))
-                s.array("bz_f", nb, "bb", draw(uniform(0, FR)))
-                s.array("bsy_u", nb, "bb", draw(uniform(0, S)))
-                A = lambda n: ArrayRef(n)
-                s.bspawn = s.array("bspawn", nb, "bb", lambda bb: inv_at(A("sp_s")[bb], A("sp_f")[bb], 'g.spawn'))
-                s.bsize = s.array("bsize", nb, "bb", lambda bb: max_(1, (inv_at(A("bz_s")[bb], A("bz_f")[bb], 'g.batch') + S // 2) // S))
-                s.bsync = s.array("bsync", nb, "bb", lambda bb: A("bsy_u")[bb] < P.p_sync)
-                f0s = s.let("f0s", cat(shared(0, min_(f0, P.mb)), fresh(f0 - min_(f0, P.mb))))
-                tl = tl_all.group(s.index * LANES)                     # the main agent's own pool
-                with s.loop("i", nm) as i:
-                    ln, out, api, idle, sq = chain(s, tl, i, 'main', nm, (f0, f0s), cls, dict(rate=rate_m, atsz0=atsz0, pl=pmain))
-                    gh = admit(s, "m_", sq, out)
-                    chunk_ops(s, "m_", sq, gh)
-                    s.compute(api * 1_000_000)
-                    finish(s, sq)
-                    mpub = s.let("mpub", tl.published)                 # what the main agent had sent when it spawned
-                    # the batches spawned after main's request i: a synchronous one holds main until its members end
-                    with s.parallel("b", nb) as bt:
-                        pos = bt.let("pos", min_(nm - 1, s.bspawn[bt.index] * nm // S))
-                        with bt.when((pos == i) & s.bsync[bt.index]):
-                            sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, True)
-                        with bt.when((pos == i) & ~s.bsync[bt.index]):
-                            sub_agents(bt, tl_all, tl, mpub, s, cls, spl, psub, False)
-                    s.compute(idle * 1_000_000)
-                    demand(s, ln, out, api, idle, sq)
-                s.demand(cls=cls)                                      # the session's class, last for the same reason
+    def node():
+        """The actor `node`: a node's timeline and its sessions, in a function of its own so its names
+        are no helper's (a name is bound once in a script, V38)."""
+        with w.actor("node", count=NODES) as gpu:
+            vllm = [cached("freed"), -cached("pos")]                       # vLLM's free queue: freed least recently first, a tail first
+            lmc_order = [cached("touched"), -cached("pos")]                # LMCache's LRU, a batch inserted in reverse
+            def lmc_rule(cap):                                             # every second, at 0.8 of the capacity, 20 % of the keys
+                return lambda me: timed(1_000_000_000, me.used * 10 >= cap * 8, max_(1, me.entries * 2 // 10))
+            LAYER["g2"] = cache("g2", lmc_order, capacity=G2_CHUNKS, evict=lmc_rule(G2_CHUNKS), count=SRV)
+            LAYER["g3"] = cache("g3", lmc_order, capacity=G3_CHUNKS, evict=lmc_rule(G3_CHUNKS), count=SRV,
+                            on_evict=(P.evict_lanes, lambda b: unlink_ranks(b, kv, lambda r: gsrv(member() + r * SPAN // KVW), "er")))
+            workers = {"store": (P.store_lanes, P.g2_bytes)}
+            if g4:                                                         # each adapter evicts by its own rule and has its own workers
+                LAYER["g4"] = cache("g4", lmc_order, capacity=G4_CHUNKS, evict=lmc_rule(G4_CHUNKS), count=SRV,
+                                on_evict=(P.evict_lanes, lambda b: unlink_ranks(b, kv4, lambda r: 0, "er4")))
+                workers["store4"] = (P.store_lanes, P.g2_bytes)
+            LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=CPN)   # each engine's own blocks, declared last as it always was
+            with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start
+                gpu.mkdir(kvdir.object(srv=gsrv(m)))
+            with gpu.timeline("tl", caches=list(LAYER.values()),
+                              resources={"slots": (P.slots, CPN)},
+                              # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
+                              # what a run's unfinished stores may hold before one would have been dropped
+                              workers=workers,
+                              # the order of the lanes follows the run (contract 0.30, brief item 83 (i)): vLLM runs a
+                              # request when its KV is loaded, so which tier holds a chunk when it is asked for follows
+                              # the storage under test; the demand below never does
+                              order="run",
+                              # a session's draws keyed by its global id, not the node, so its demand is the same
+                              # however many nodes and engines serve the sessions (contract 0.31)
+                              keyed="lanes") as tl_all:
+                # this node's sessions (E4, copy-major as the user revised it 2026-12-01): copy c is on node c div CPN, and
+                # serves sessions c × sessions_copy to its next sessions_copy − 1, so a node's are one range
+                with gpu.parallel("sess", min_(CPN, P.replicas - gpu_id * CPN) * P.sessions_copy,
+                                  start=gpu_id * CPN * P.sessions_copy, step=1) as sess:
+                    IX["eng"] = sess.index // P.sessions_copy - gpu_id * CPN   # the session's copy, as an engine of this node
+                    IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
+                    sess.compute(sess.draw("arrive", uniform(0, P.window_s * 1000)) * 1_000_000)
+                    cls = sess.let("cls", draw(P.cls))
+                    nm = sess.let("nm", max_(1, (inv(sess, 'c.n_main', cls) + S // 2) // S))
+                    e = G['n_edges']
+                    bk = when(nm >= e[2], 3, when(nm >= e[1], 2, when(nm >= e[0], 1, 0)))
+                    plm = when(bk == 3, inv(sess, 'g.plong_main3'), when(bk == 2, inv(sess, 'g.plong_main2'),
+                               when(bk == 1, inv(sess, 'g.plong_main1'), inv(sess, 'g.plong_main0'))))
+                    pmain = sess.let("pmain", min_(S, max_(0, plm)))
+                    psub = sess.let("psub", min_(S, max_(0, inv(sess, 'g.plong_sub'))))
+                    rate_m = sess.let("rate_m", inv(sess, 'main.rate', cls))
+                    deep = sess.let("deep", chance(sess, P.p_nodeep[cls]) == False)              # noqa: E712
+                    atsz0 = sess.let("atsz0", when(deep, inv(sess, 'c.dfrom', cls), 1 << 62))
+                    has_sub = sess.let("has_sub", chance(sess, P.p_sub[cls]))
+                    spl = sess.let("spl", when(has_sub, max_(1, (inv(sess, 'c.sp', cls) + S // 2) // S), 0))
+                    nb = sess.let("nb", when(has_sub, max_(1, (inv(sess, 'c.n_batch', cls) + S // 2) // S), 0))
+                    f0 = sess.let("f0", max_(1, blocks(inv(sess, 'g.first_main'))))
+                    # a batch's draws, once a session: segment and fraction apart, so each is one draw
+                    seg = list(range(NG - 1))
+                    sess.array("sp_s", nb, "sp_s_i", draw(empirical(seg, widths)))
+                    sess.array("sp_f", nb, "sp_f_i", draw(uniform(0, FR)))
+                    sess.array("bz_s", nb, "bz_s_i", draw(empirical(seg, widths)))
+                    sess.array("bz_f", nb, "bz_f_i", draw(uniform(0, FR)))
+                    sess.array("bsy_u", nb, "bsy_u_i", draw(uniform(0, S)))
+                    A = lambda n: ArrayRef(n)
+                    sess.bspawn = sess.array("bspawn", nb, "bspawn_i", lambda bb: inv_at(A("sp_s")[bb], A("sp_f")[bb], 'g.spawn'))
+                    sess.bsize = sess.array("bsize", nb, "bsize_i", lambda bb: max_(1, (inv_at(A("bz_s")[bb], A("bz_f")[bb], 'g.batch') + S // 2) // S))
+                    sess.bsync = sess.array("bsync", nb, "bsync_i", lambda bb: A("bsy_u")[bb] < P.p_sync)
+                    f0s = sess.let("f0s", cat(shared(0, min_(f0, P.mb)), fresh(f0 - min_(f0, P.mb))))
+                    tl = tl_all.group(sess.index * LANES)                     # the main agent's own pool
+                    with sess.loop("i", nm) as i:
+                        ln, out, api, idle, sq = chain(sess, tl, i, 'main', nm, (f0, f0s), cls, dict(rate=rate_m, atsz0=atsz0, pl=pmain), 'm_')
+                        gh = admit(sess, "m_", sq, out)
+                        chunk_ops(sess, "m_", sq, gh)
+                        sess.compute(api * 1_000_000)
+                        finish(sess, sq)
+                        mpub = sess.let("mpub", tl.published)                 # what the main agent had sent when it spawned
+                        # the batches spawned after main's request i: a synchronous one holds main until its members end
+                        with sess.parallel("b", nb) as bt:
+                            pos = bt.let("pos", min_(nm - 1, sess.bspawn[bt.index] * nm // S))
+                            with bt.when((pos == i) & sess.bsync[bt.index]):
+                                sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, True, "y")
+                            with bt.when((pos == i) & ~sess.bsync[bt.index]):
+                                sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, False, "n")
+                        sess.compute(idle * 1_000_000)
+                        demand(sess, ln, out, api, idle, sq)
+                    sess.demand(cls=cls)                                      # the session's class, last for the same reason
+
+    node()
     return w
 
 

@@ -30,10 +30,10 @@ train = w.dataset("train", pattern="train/samples-{id:05}.h5", layout="compound"
 with w.actor("gpu") as gpu:
     with gpu.loader("batches", workers=P.workers, prefetch=P.prefetch, batches=P.steps) as worker:
         with worker.loop("j", P.batch):
-            s = worker.let("s", train.consume())          # position = gpu + G·(b·batch + j)
-            f = worker.let("f", s.container)
+            smp = worker.let("smp", train.consume())          # position = gpu + G·(b·batch + j)
+            f = worker.let("f", smp.container)
             train.format.open_reads(worker, f)
-            train.format.read_sample(worker, f, s)
+            train.format.read_sample(worker, f, smp)
             train.format.close(worker, f)
 
     with gpu.phase("train"), gpu.loop("step", P.steps) as step:

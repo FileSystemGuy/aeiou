@@ -160,29 +160,29 @@ def shape(name, reader, doc):
                 with slot.phase(when(r < P.warm, "warm", "serve")):
                     slot.compute(P.think)
                     with slot.when(kind == 0):
-                        with slot.loop("q", sysblk) as q:              # the lookup: one stat per whole chunk, in order
+                        with slot.loop("qs", sysblk) as q:             # the lookup: one stat per whole chunk, in order
                             slot.stat(sp.chunk(q))
                     with slot.when(kind == 1):
-                        with slot.loop("q", sysblk) as q:
+                        with slot.loop("qa", sysblk) as q:
                             slot.stat(sb.chunk(q))
-                    with slot.loop("q", hit) as q:
+                    with slot.loop("qk", hit) as q:
                         slot.stat(kv.object(conv=conv, k=q, ext="data"))
                     if not reader:
                         with slot.when(stored > had):                  # the lookup ends at the first chunk that is not there
                             slot.stat(kv.object(conv=conv, k=had, ext="data"), expect=["ENOENT"])
                     with slot.when((P.sys_local == False) & (held == 0) & (kind == 0)):   # noqa: E712
                         with slot.parallel("sk", sysblk - pheld) as rd:
-                            load(rd, rd.let("b", sp.chunk(pheld + rd.index)))
+                            load(rd, rd.let("bs", sp.chunk(pheld + rd.index)))
                     with slot.when((P.sys_local == False) & (held == 0) & (kind == 1)):   # noqa: E712
                         with slot.parallel("ak", sysblk - pheld) as rd:
-                            load(rd, rd.let("b", sb.chunk(pheld + rd.index)))
+                            load(rd, rd.let("ba", sb.chunk(pheld + rd.index)))
                     with slot.parallel("lk", nload) as rd:             # the chunks the engine does not hold, all at once
-                        load(rd, rd.let("b", kv.object(conv=conv, k=held + rd.index, ext="data")))
+                        load(rd, rd.let("bk", kv.object(conv=conv, k=held + rd.index, ext="data")))
                     if not reader:
                         cps = P.prefill_step // P.chunk_tokens         # chunks a prefill step completes
-                        with slot.loop("s", ceil_div(stored - had, cps)) as s:   # the prefill, a step at a time; its chunks stored after each
-                            slot.compute(P.prefill_per_token * min_((stored - had - s * cps) * P.chunk_tokens, P.prefill_step))
-                            with slot.loop("k", min_(stored, had + (s + 1) * cps), start=had + s * cps) as k:   # the step's new whole chunks
+                        with slot.loop("s", ceil_div(stored - had, cps)) as st:   # the prefill, a step at a time; its chunks stored after each
+                            slot.compute(P.prefill_per_token * min_((stored - had - st * cps) * P.chunk_tokens, P.prefill_step))
+                            with slot.loop("k", min_(stored, had + (st + 1) * cps), start=had + st * cps) as k:   # the step's new whole chunks
                                 t = slot.let("t", kv.object(conv=conv, k=k, ext="tmp"))
                                 slot.open(t, "WRONLY|CREAT|TRUNC|CLOEXEC")
                                 slot.fstat(t)

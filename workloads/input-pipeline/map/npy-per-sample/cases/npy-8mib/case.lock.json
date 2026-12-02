@@ -5,7 +5,7 @@
     {
       "name": "npy_per_sample",
       "abstract": "input-pipeline/map/npy-per-sample/npy_per_sample.ast.json",
-      "ast_sha256": "78222bc7903d783e6f0c3f9dbab24209fcc641ccbe60d50cf98a3e2cb6c579d7",
+      "ast_sha256": "39f431854b71292ca6a97b088ce1ce41789c07d5448c7258f079aa6385a0dcb3",
       "params": {
         "batch": {"default": 4},
         "cd_len": {"default": 102},

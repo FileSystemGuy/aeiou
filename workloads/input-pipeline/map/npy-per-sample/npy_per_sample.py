@@ -45,9 +45,9 @@ train = w.dataset("train", pattern="train/{id div files_per_directory:05}/sample
 per_fill = P.xfer // P.np_chunk
 
 
-def chunks(f):
+def chunks(npz):
     """NumPy chunks in the `x` member: its data is the archive less the framing."""
-    return ceil_div(f.size - P.framing, P.np_chunk)
+    return ceil_div(npz.size - P.framing, P.np_chunk)
 
 
 with w.actor("gpu") as gpu:
@@ -88,14 +88,14 @@ with w.actor("gpu") as gpu:
             with worker.when(P.xfer >= P.np_chunk):
                 with worker.loop("k", chunks(f) // per_fill):            # buffer fills that NumPy drains whole
                     worker.read(f, P.xfer)
-                    with worker.loop("t", per_fill):
+                    with worker.loop("tf", per_fill):
                         worker.lseek(f, 0, "CUR")                        # one tell per NumPy chunk
                 worker.read(f, P.xfer, repeat=ceil_div(f.size, P.xfer) - chunks(f) // per_fill)   # the rest, to EOF; the last is short
-                with worker.loop("t", chunks(f) % per_fill + 4):         # its chunks, and four tells of the header parse
+                with worker.loop("tr", chunks(f) % per_fill + 4):        # its chunks, and four tells of the header parse
                     worker.lseek(f, 0, "CUR")
             with worker.otherwise():                                     # a buffer smaller than a chunk (st_blksize 4096, traced 2026-10-30)
                 worker.read(f, P.xfer)                                   # the local header and the npy header
-                with worker.loop("t", 3):
+                with worker.loop("th", 3):
                     worker.lseek(f, 0, "CUR")
                 worker.read(f, P.xfer)                                   # under zipfile's 4096-byte minimum read
                 worker.lseek(f, 0, "CUR")
@@ -107,7 +107,7 @@ with w.actor("gpu") as gpu:
                         worker.read(f, direct)
                     worker.read(f, P.xfer)                               # the last is short
                     worker.lseek(f, 0, "CUR")                            # one tell per NumPy chunk
-                with worker.loop("t", chunks(f) - ceil_div(f.size - P.xfer, P.np_chunk)):   # chunks the buffer held
+                with worker.loop("tb", chunks(f) - ceil_div(f.size - P.xfer, P.np_chunk)):   # chunks the buffer held
                     worker.lseek(f, 0, "CUR")
             worker.close(f)
 

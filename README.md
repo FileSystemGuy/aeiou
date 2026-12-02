@@ -616,6 +616,18 @@ PP alone), named `RANK@KEY`; G1 counted as vLLM's hybrid allocator keeps it (`g1
 check. One copy's demand is stage 1's. Not done: the model's architecture printed with every
 result, a capture of LMCache with Scout, and item 84's stages 2 and 3.
 
+One namespace in an abstract (brief item 86, 2026-12-02; `DESIGN_REVIEW.md` §3.100, the note
+"One namespace: a name is bound once in a document"): contract 0.33, the floor raised, rule V38
+in both checkers: every name an expression reads (`let`, the indices of `loop`, `parallel`,
+`loader`, `array`, and a key range, the `bind` of `holds` and `set`, a store's `found` and
+`taken`) is bound by one statement in the document; where it may be read is unchanged. The
+builder refuses a second binding where it is made, naming the line of the first, and numbers
+the names it makes itself; `Keys.named` names a key range again; parquet's `read_all` takes a
+prefix. `aeiou-build` refuses a script whose inner Python scope rebinds a name of an enclosing
+scope or of `from aeiou import *` (`builder/aeiou/scope.py`). The committed abstracts' 385
+reused names renamed, every abstract regenerated and every lock re-locked; every fingerprint
+and demand at seed 1 unchanged.
+
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
 system's), uv (0.13.5, `required-version` in `builder/pyproject.toml`, installed in CI by

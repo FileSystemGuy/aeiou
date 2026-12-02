@@ -1129,6 +1129,76 @@ impl<'a> Checker<'a> {
         }
         self.v6_one_consume();
         self.v19();
+        self.v38_one_namespace();
+    }
+
+    /// V38 (contract 0.33): every name an expression reads is bound by one statement in the
+    /// document, across actors; where it may be read is V11's. The first binding found, in the
+    /// order of the actors and of their statements, is kept and every later one refused. As
+    /// `schema/check.py`'s `v38_one_namespace`.
+    fn v38_one_namespace(&mut self) {
+        fn walk<'b>(nodes: &'b [Node], path: &P, first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String)>) {
+            fn bind<'b>(name: &'b str, at: &P, field: &[&str], first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String)>) {
+                match first.get(name) {
+                    Some(f) => out.push((p(at, field), format!("`{name}` is bound already, at {}: a name is bound once in a document (V38)", f.join("/")))),
+                    None => {
+                        first.insert(name, at.clone());
+                    }
+                }
+            }
+            for (i, node) in nodes.iter().enumerate() {
+                let pp = p(path, &[&i.to_string(), node.kind()]);
+                match node {
+                    Node::Let { name, .. } => bind(name, &pp, &["name"], first, out),
+                    Node::Loop { index, .. } | Node::Parallel { index, .. } | Node::Loader { index, .. } => bind(index, &pp, &["index"], first, out),
+                    Node::Array { name, index, .. } => {
+                        bind(index, &pp, &["index"], first, out);
+                        bind(name, &pp, &["name"], first, out);
+                    }
+                    Node::Holds { keys, bind: b, .. } => {
+                        bind(&keys.index, &pp, &["keys", "index"], first, out);
+                        bind(b, &pp, &["bind"], first, out);
+                    }
+                    Node::Touch { keys, .. } => bind(&keys.index, &pp, &["keys", "index"], first, out),
+                    Node::Store { keys, found, taken, .. } => {
+                        bind(&keys.index, &pp, &["keys", "index"], first, out);
+                        if let Some(f) = found {
+                            bind(f, &pp, &["found"], first, out);
+                        }
+                        if let Some(t) = taken {
+                            bind(t, &pp, &["taken"], first, out);
+                        }
+                    }
+                    Node::Set { bind: b, .. } => bind(b, &pp, &["bind"], first, out),
+                    _ => {}
+                }
+                match node {
+                    Node::Timeline { caches, body, .. } => {
+                        for (c, cache) in caches.iter().enumerate() {
+                            if let Some(o) = &cache.on_evict {
+                                walk(&o.body, &p(&pp, &["caches", &c.to_string(), "on_evict", "body"]), first, out);
+                            }
+                        }
+                        walk(body, &p(&pp, &["body"]), first, out);
+                    }
+                    Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => walk(body, &p(&pp, &["body"]), first, out),
+                    Node::Cond { then, otherwise, .. } => {
+                        walk(then, &p(&pp, &["then"]), first, out);
+                        if let Some(b) = otherwise {
+                            walk(b, &p(&pp, &["else"]), first, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (mut first, mut out) = (HashMap::new(), Vec::new());
+        for (aname, a) in &self.ast.actors {
+            walk(&a.body, &vec!["actors".to_string(), aname.clone(), "body".to_string()], &mut first, &mut out);
+        }
+        for (path, msg) in out {
+            self.err(&path, msg);
+        }
     }
 
     /// V6: a dataset is consumed in one place. A `consume` has no site: its sample is a

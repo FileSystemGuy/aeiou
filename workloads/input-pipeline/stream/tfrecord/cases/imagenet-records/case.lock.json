@@ -5,7 +5,7 @@
     {
       "name": "tfrecord_stream",
       "abstract": "input-pipeline/stream/tfrecord/tfrecord_stream.ast.json",
-      "ast_sha256": "af39ddc0d5d2bb1a3415887ca4bcfe4058862b4047734c8ec7bb226b3c734231",
+      "ast_sha256": "4edc99f0a05339a04d26c694cd1501366b31ca5f97939e5d00da08db7aaff2f5",
       "params": {
         "batch": {"default": 256},
         "cycle": {"default": 4},

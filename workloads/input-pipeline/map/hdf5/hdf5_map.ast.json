@@ -1,5 +1,5 @@
 {
-  "ast": "0.32",
+  "ast": "0.33",
   "name": "hdf5_map",
   "doc": "DataLoader over HDF5 containers of fixed-size rows: open, metadata reads, one positioned row read, close per sample.",
   "params": {
@@ -119,7 +119,7 @@
                   "body": [
                     {
                       "let": {
-                        "name": "s",
+                        "name": "smp",
                         "value": {
                           "consume": "train"
                         }
@@ -131,7 +131,7 @@
                         "value": {
                           "file": {
                             "of": {
-                              "ref": "s"
+                              "ref": "smp"
                             }
                           }
                         }
@@ -234,12 +234,12 @@
                         },
                         "len": {
                           "size": {
-                            "ref": "s"
+                            "ref": "smp"
                           }
                         },
                         "offset": {
                           "offset": {
-                            "ref": "s"
+                            "ref": "smp"
                           }
                         }
                       }
@@ -318,11 +318,11 @@
   "provenance": {
     "generator": {
       "script": "hdf5_map.py",
-      "sha256": "5026527195a24311aa5706ac03a6e272420b97a4543c5ad19feff68f02e6777e",
+      "sha256": "d822aed633314b579d05674e5629155173ffd19caa47c4a1d58070aadee90087",
       "builder_version": "0.5.0",
-      "git": "ddf8eaf79075"
+      "git": "073b1e2284aa-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "bc288213079d705de36e7d5d9e66855c853c2ff297ad7e42dba32a9b56f6da52"
+    "ast_sha256": "70e3a59d47664a501d05d904a224870ce459b50bd3b0491d62fe70a86ae324b8"
   }
 }

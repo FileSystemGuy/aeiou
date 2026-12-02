@@ -75,12 +75,12 @@ with w.actor("gpu") as gpu:
                     e = en.let("e", index.pick(P.entry))
                     en.read(f, P.sector, offset=e.offset)
                 with thread.parallel("nb", P.beam) as nb:                # its neighbours
-                    s = nb.let("s", index.pick(P.near))
-                    nb.read(f, P.sector, offset=s.offset)
+                    near = nb.let("near", index.pick(P.near))
+                    nb.read(f, P.sector, offset=near.offset)
             with thread.loop("hop", draw(P.hops)) as hop:
                 with thread.parallel("bm", P.beam) as beam:
-                    s = beam.let("s", index.pick())
-                    beam.read(f, P.sector, offset=s.offset)
+                    sec = beam.let("sec", index.pick())
+                    beam.read(f, P.sector, offset=sec.offset)
             thread.compute(P.rerank)                                     # the query's CPU, in fact spread over its rounds
     gpu.close(f)
 
