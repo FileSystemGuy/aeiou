@@ -159,7 +159,9 @@ each is a recorded decision and the golden tests pin them.
   position formula below are a replica's id and count; an actor of a rank per GPU declares
   `count: gpus`. None of them is in the resolved parameters: they key no draw and enter no
   workload id but through a lock's `tp` and `pp`; every result prints them
-  (`replicas R  tp T  pp P  gpus G`, the JSON report's `replicas`, `tp`, `pp`, `gpus`).
+  (`replicas R  tp T  pp P  gpus G`, the JSON report's `replicas`, `tp`, `pp`, `gpus`), and
+  after them a case's `accelerator A  model-architecture M`, those its lock's `attributes`
+  carries (brief item 85, E3, 2026-12-02; `case::shape_line`), the JSON report's `attributes`.
 - **Words of a key.** The SplitMix64 sequence started at the key. A draw takes as many words
   as it needs, in order (a mixture arm then its value; two for Box–Muller).
 - **Distributions.** `uniform`: `lo + word mod (hi − lo)`. `uniform64`: the word. `normal`
@@ -3094,7 +3096,9 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
 - **The header** prints `case NAME  run R  lock PATH sha256 HASH`, `workload id ID`, and every
   parameter with its value, its state (`locked`, `default`, `required`, or `given` by the
   command line), and its source (`abstract`, `rules`, a fragment's path, a parameter file, or
-  `--param`); the report's `case` block holds the same and the lock itself (§12).
+  `--param`); the report's `case` block holds the same and the lock itself (§12). The lock's
+  `attributes` (the case's accelerator and model architecture) follow the scale on the line
+  `seed S  replicas R  tp T  pp P  gpus G  accelerator A  model-architecture M  params: ...`.
 
 **The workload id** is the SHA-256 of the canonical form (`canon.rs`) of
 `{"lock_version": 1, "run": {"ast_sha256", "params", "options"}, "with": [...]}`: for the

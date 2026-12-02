@@ -210,6 +210,18 @@ def read_case(case_dir) -> list[dict]:
     return out
 
 
+# The curated attributes every result prints beside the GPU shape (brief item 85, E3,
+# 2026-12-01), carried by the lock, the one file a run reads; never parameters, so never in the
+# workload id.
+PRINTED = ("accelerator", "model-architecture")
+
+
+def read_case_attributes(case_dir) -> dict:
+    """The attributes of `PRINTED` a case's `case.toml` states, in that order."""
+    doc = tomllib.loads((pathlib.Path(case_dir) / "case.toml").read_text(encoding="utf-8"))
+    return {k: doc[k] for k in PRINTED if k in doc}
+
+
 def read_case_constraints(case_dir) -> list[dict]:
     """A case's own constraints (brief item 85, E6, 2026-12-01: vLLM's startup check judged at
     resolve), its `case.toml`'s `[[constraint]]` tables, each `expr` and `doc`."""
@@ -344,6 +356,9 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
         asts.append(ast)
         runs.append(resolve_run(ast, _rel(ast_path, workloads), sha256(ast), r["fragments"], workloads, freeze))
     lock = {"lock_version": LOCK_VERSION, "name": f"{mechanism.name}/{case_dir.name}"}
+    attributes = read_case_attributes(case_dir)
+    if attributes:
+        lock["attributes"] = attributes
     if rules_doc and rules_doc.get("doc"):
         lock["doc"] = rules_doc["doc"]
     lock["runs"] = runs

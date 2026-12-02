@@ -10,6 +10,7 @@
     "lock_version": { "const": 1 },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$", "description": "`<mechanism>/<case>`: a mutable pointer, like a git tag." },
     "doc": { "type": "string" },
+    "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The case's curated attributes every result prints beside the GPU shape, `accelerator` and `model-architecture`, copied from its case.toml when it states them (brief item 85, E3); not parameters, so not in the workload id." },
     "runs": {
       "type": "array",
       "minItems": 1,

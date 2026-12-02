@@ -218,6 +218,23 @@ def test_every_committed_case_has_a_current_lock():
     assert not problems, "\n".join(problems)
 
 
+def test_a_lock_carries_the_attributes_every_result_prints(tmp_path):
+    """Brief item 85, E3 (2026-12-01): every result prints the accelerator and the model's
+    architecture beside the GPU shape, and the lock is the one file a run reads (`--case-file`),
+    so it carries them from `case.toml`, the ones the case states and no other; a lock of a case
+    that states neither has no `attributes`. They are not parameters: the workload id is unmoved."""
+    case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
+    assert "attributes" not in _lock(case)
+    toml = (case / "case.toml").read_text()
+    (case / "case.toml").write_text('accelerator = "h100"\nmodel-architecture = "moe"\nmodality = "agentic"\n' + toml)
+    doc = _lock(case)
+    assert doc["attributes"] == {"accelerator": "h100", "model-architecture": "moe"}
+    assert list(doc)[:3] == ["lock_version", "name", "attributes"]
+    assert json.loads(lock.render(doc)) == doc
+    (case / "case.toml").write_text('model-architecture = "dense"\n' + toml)
+    assert _lock(case)["attributes"] == {"model-architecture": "dense"}
+
+
 def test_every_lock_fits_its_schema():
     import jsonschema
     from referencing import Registry, Resource

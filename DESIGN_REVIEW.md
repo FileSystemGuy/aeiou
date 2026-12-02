@@ -15214,7 +15214,7 @@ fetch agent: the weights' `total_size` from `model.safetensors.index.json` and t
 --max-model-len 1000000` on 8×H100 from vLLM's Llama 4 post; the H100 SXM's "80GB" from NVIDIA's
 page, read as 80 GiB, not checked against `nvidia-smi`. Its demand at seed 1 is
 `agentx-tiered`'s (the same sessions); its plan at one replica 124,009,305 ops, 134 TiB read.
-Not done: printing the model's architecture with every result (E3), the MoE lockstep (a stated
+Not done: ~~printing the model's architecture with every result (E3)~~ (built 2026-12-02, the note "Item 85's E3 built"), the MoE lockstep (a stated
 limit), a capture of the pair (the lab rig's). Next: item 84's stages 2 and 3.
 
 **One namespace: a name is bound once in a document (raised by the user 2026-12-02, after
@@ -15299,6 +15299,45 @@ runs, so a name a script reads and never binds is always a `NameError`; the scop
 longer reads `aeiou`'s exports, an import being a binding of the module like any other. The
 builder's test modules keep their star imports (they are not scripts `aeiou-build` runs); the
 scripts the tests write for it import their names.
+
+**Item 85's E3 built: the accelerator and the architecture with every result (2026-12-02; the
+user, "E3 first, then stage 2, proceed").** E3 (the note "Item 85: replicas, designed and
+approved") has every result print replicas, TP, PP, GPUs, the accelerator, and the model's
+architecture; the scale was printed since stage A, the other two nowhere, since the runner reads
+only a case's lock and the attributes were in its `case.toml` alone (the lock's provenance named
+the file and no more). A run given `--case-file` has the lock and nothing beside it, so the
+lock carries them: `aeiou-params lock` copies the case's `accelerator` and `model-architecture`,
+those it states, into the lock's `attributes` (`lock.PRINTED`; the lock schema's `attributes`, a
+string a name); the runner refuses a value that is not a string, prints them after the scale,
+`gpus G  accelerator A  model-architecture M`, on the `seed` line of `run` and `dry-run`
+(`case::shape_line`), and puts them in the JSON report's `attributes`. They are not parameters,
+so no workload id moved; the four locks that state one (the three Unet3D accelerators and
+`agentx-scout-h100`) were re-locked, so their file hashes moved. A run of an abstract with no
+case prints no attribute: an abstract names no accelerator. Only one committed case names its
+architecture; the KV cases take one when settled (the note "A node's timeline, the tiers'
+scope by naming, and what an engine is").
+
+**Item 84's stage 2: D3 and D4 over a file a KV rank, decided (2026-12-02; the user's answers to
+three questions, each the recommendation; brief item 84).** D3 and D4 were approved on
+2026-12-01 before E5 made a chunk one file a KV rank, so a lookup's body is a `stat` of each of
+the TP × PP rank files and a load's an `open`, a read, and a `close` of each; D3's "the body's
+first op" and D4's "a victim whose unlink so answers" no longer name one op. Decided:
+*The answer of a key.* An **answering op** is an op of an `answered` body that declares `expect`
+(the lookup's `stat`, the `stat` before a store, a load's `open`); a key is bound present when
+every answering op of its body succeeded. A failed `open` skips only the ops on its own handle
+(no read or close of a file not open); every other op of the body is issued, so every rank's
+`stat` is, each rank asking for its own object. D3's "the rest of its body skipped" is
+narrowed to that. *An unlink that fails, a rank a file.* The books count chunks, not rank
+files: a victim stays in its place when any of its ranks' unlinks answered `ENOENT`, and the
+next pass unlinks every rank again. It matches the capture (another server unlinked the whole
+chunk, so every retry fails, every pass, to the end of the run) and overstates the retries only
+when ranks go in a race mid-eviction, a stated limit; books a rank file each, exact, would move
+every cache's plan and was not chosen. *The switch.* `on_evict` takes `keep: ["ENOENT"]` and
+`keep_if`, an expression over parameters, true when absent; the G4 abstract declares
+`unlink_retry`, default 1 (LMCache 0.5.5's behaviour), which a case sets to 0 for a version
+that mends it. *Proposed, not decided:* left out of stage 2, a private adapter's `stat` judged against its books (D3's "a
+disagreement an invalid run"), which needs an expected answer a key; for now its `expect`
+admits either answer, as today.
 
 ## 4. Plan changes
 

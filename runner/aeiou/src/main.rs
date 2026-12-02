@@ -1823,6 +1823,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     doc.set("tp", serde_json::json!(sc.tp));
     doc.set("pp", serde_json::json!(sc.pp));
     doc.set("gpus", serde_json::json!(sc.gpus()));
+    if let Some(c) = a.case.as_ref().filter(|c| !c.lock.attributes.is_empty()) {
+        doc.set("attributes", serde_json::Value::Object(c.lock.attributes.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect()));
+    }
     doc.set("host", serde_json::json!(run::hostname()));
     doc.set("rank", serde_json::json!(a.rank));
     doc.set("ranks", serde_json::json!(a.ranks));
@@ -1871,7 +1874,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         None => None,
     };
 
-    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::eval::scale_of(&loaded.ast, cfg).line(), params_line(cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(aeiou::eval::scale_of(&loaded.ast, cfg), a.case.as_ref().map(|c| &c.lock)), params_line(cfg))?;
     if let Some(line) = storage_line(&loaded.ast, cfg, |of| reported.get(of).map_or("", |r| r.1)) {
         writeln!(out, "{line}")?;
     }
@@ -2612,7 +2615,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     if loaded.ast.s3.is_some() {
         writeln!(out, "declared s3 {}", aeiou::backend::declared_s3(&loaded.ast)?.name())?;
     }
-    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::eval::scale_of(&loaded.ast, &cfg).line(), params_line(&cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(aeiou::eval::scale_of(&loaded.ast, &cfg), case.as_ref().map(|c| &c.lock)), params_line(&cfg))?;
     if let Some(line) = storage_line(&loaded.ast, &cfg, |_| "--st-blksize") {
         writeln!(out, "{line}")?;
     }

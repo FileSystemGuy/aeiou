@@ -448,7 +448,10 @@ required`, `identity_options: locked`) and its constraints, infix text over `fac
 state constraints of its own (since 2026-12-01, brief item 85, E6: vLLM's startup check), a
 `[[constraint]]` table in its `case.toml` with `expr` and `doc`, over the same names and its
 parameters, `param.NAME` (a number every run's abstract declares; never `replicas`, `gpus`, or a
-parameter the storage reports, `lock.check_param_names`), copied in after the rules'. The lock
+parameter the storage reports, `lock.check_param_names`), copied in after the rules'. A lock
+carries the case's `accelerator` and `model-architecture`, the attributes every result prints
+beside the GPU shape, as `attributes`, those its `case.toml` states (since 2026-12-02, brief
+item 85, E3, `lock.PRINTED`; not parameters, so never in the workload id). The lock
 pins each run's abstract by its path below `workloads/` and its `ast_sha256`, keeps every
 value's source, and records the fragments and the rules file with their hashes; it is
 rendered one value to a line so its diff is a line per change, and it never carries a

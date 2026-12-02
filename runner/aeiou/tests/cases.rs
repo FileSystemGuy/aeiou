@@ -622,6 +622,30 @@ fn a_lock_that_cannot_be_read_is_named_when_none_matches() {
 }
 
 /// What a lock file may hold, each refusal naming the lock.
+/// Brief item 85, E3 (2026-12-01): every result prints the accelerator and the model's
+/// architecture beside the GPU shape, from the lock's `attributes`, and the JSON report holds them.
+#[test]
+fn a_result_prints_the_locks_accelerator_and_architecture_beside_the_scale() {
+    let t = tree(json!({"k": {"default": 2}}), json!({"attributes": {"accelerator": "h100", "model-architecture": "moe"}}));
+    let (code, out, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(line(&out, "seed ").contains("replicas 1  tp 1  pp 1  gpus 1  accelerator h100  model-architecture moe  params: "), "{out}");
+    let id = id_of(&out);
+    let plain = tree(json!({"k": {"default": 2}}), json!({}));
+    let (code, out, err) = plain.aeiou("dry-run", &["--replicas", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(line(&out, "seed ").contains("gpus 1  params: "), "{out}");
+    assert_eq!(id_of(&out), id, "an attribute is not a parameter: the workload id is unmoved");
+    let (code, _, err) = t.aeiou("datagen", &["--replicas", "1", "--root", t.root.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    let report = t.root.with_extension("json");
+    let (code, out, err) = t.aeiou("run", &["--replicas", "1", "--root", t.root.to_str().unwrap(), "--report-json", report.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(line(&out, "seed ").contains("gpus 1  accelerator h100  model-architecture moe  params: "), "{out}");
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(doc["attributes"], json!({"accelerator": "h100", "model-architecture": "moe"}));
+}
+
 #[test]
 fn a_lock_with_an_unknown_key_or_value_is_refused() {
     let t = tree(json!({"k": {"default": 1}}), json!({}));
@@ -637,6 +661,8 @@ fn a_lock_with_an_unknown_key_or_value_is_refused() {
     refused(&|l| l["runs"][0]["run"] = json!({"gpus": {"locked": 2}}), None, "runs/0/run: `gpus` is not an identity option (");
     refused(&|_| {}, Some(good.to_string().replace("\"default\":1", "\"default\":18446744073709551616")), "");
     refused(&|l| l["lock_version"] = json!(2), None, "lock_version 2 (this runner reads 1)");
+    refused(&|l| l["attributes"] = json!({"accelerator": 1}), None, "attributes: `accelerator` is not a string");
+    refused(&|l| l["attributes"] = json!(["h100"]), None, "attributes: not an object");
     // --workloads names a directory
     std::fs::write(&t.lock, good.to_string()).unwrap();
     let (code, _, err) = aeiou(&["dry-run", "--case-file", t.lock.to_str().unwrap(), "--replicas", "1", "--workloads", "/nonexistent/aeiou"]);

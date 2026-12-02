@@ -1,6 +1,7 @@
 {
   "lock_version": 1,
   "name": "npy-per-sample/unet3d-h100",
+  "attributes": {"accelerator": "h100"},
   "runs": [
     {
       "name": "npy_per_sample",

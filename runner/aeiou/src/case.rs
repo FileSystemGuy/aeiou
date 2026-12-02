@@ -53,6 +53,9 @@ pub struct Lock {
     /// SHA-256 of the file's bytes: the **file hash**, whether this is the exact file published.
     pub sha256: String,
     pub name: String,
+    /// The case's attributes every result prints beside the GPU shape (`accelerator`,
+    /// `model-architecture`; brief item 85, E3), as `aeiou-params lock` copied them.
+    pub attributes: Vec<(String, String)>,
     pub runs: Vec<LockRun>,
     /// The rules' freeze locked every identity option (`identity_options: locked`).
     pub identity_frozen: bool,
@@ -91,11 +94,17 @@ impl Lock {
             bail!("lock_version {version} (this runner reads {LOCK_VERSION})");
         }
         for k in o.keys() {
-            if !matches!(k.as_str(), "lock_version" | "name" | "doc" | "runs" | "freeze" | "constraints" | "provenance") {
+            if !matches!(k.as_str(), "lock_version" | "name" | "doc" | "attributes" | "runs" | "freeze" | "constraints" | "provenance") {
                 bail!("unknown key `{k}`");
             }
         }
         let name = o.get("name").and_then(Value::as_str).ok_or_else(|| anyhow!("`name` missing"))?.to_string();
+        let mut attributes = Vec::new();
+        if let Some(a) = o.get("attributes") {
+            for (k, v) in a.as_object().ok_or_else(|| anyhow!("attributes: not an object"))? {
+                attributes.push((k.clone(), v.as_str().ok_or_else(|| anyhow!("attributes: `{k}` is not a string"))?.to_string()));
+            }
+        }
         let mut runs = Vec::new();
         for (i, r) in o.get("runs").and_then(Value::as_array).filter(|a| !a.is_empty()).ok_or_else(|| anyhow!("`runs` missing or empty"))?.iter().enumerate() {
             let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| anyhow!("runs/{i}: `{k}` missing"));
@@ -123,7 +132,7 @@ impl Lock {
                 doc: c.get("doc").and_then(Value::as_str).map(str::to_string),
             });
         }
-        Ok(Lock { path: path.to_string(), sha256, name, runs, identity_frozen, constraints, doc })
+        Ok(Lock { path: path.to_string(), sha256, name, attributes, runs, identity_frozen, constraints, doc })
     }
 
     /// The run `--case-run` names: required when the lock has several, refused when it has one.
@@ -222,6 +231,16 @@ pub fn find(workloads: &Path, name: &str) -> Result<PathBuf> {
 /// the rule for a storage-reported one, with the identity options in effect; for the lock's
 /// other runs, their entries as the lock holds them. Never the lock's name, docs, sources,
 /// constraints, or provenance: a corrected `doc` does not split the results.
+/// The scale line with the case's attributes after it: `replicas R  tp T  pp P  gpus G`, then
+/// `  accelerator A  model-architecture M` for those the lock carries (brief item 85, E3).
+pub fn shape_line(scale: crate::eval::Scale, lock: Option<&Lock>) -> String {
+    let mut s = scale.line();
+    for (k, v) in lock.map(|l| l.attributes.as_slice()).unwrap_or_default() {
+        s.push_str(&format!("  {k} {v}"));
+    }
+    s
+}
+
 pub fn workload_id(lock: &Lock, run: &LockRun, ast: &Ast, values: &BTreeMap<String, Value>, given: &BTreeSet<String>, options: &Value) -> String {
     let mut params = Map::new();
     for (name, p) in &ast.params {
@@ -737,7 +756,7 @@ mod tests {
     #[test]
     fn window_and_max_constraints_are_watched() {
         let c = |t: &str, e: Value| Constraint { text: t.into(), expr: e, names: vec![], doc: None };
-        let lock = Lock { path: String::new(), sha256: String::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null, constraints: vec![
+        let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null, constraints: vec![
             c("a", json!({"le": [{"result": "span.load.window_p99_s"}, 2]})),
             c("b", json!({"lt": [{"result": "span.load.max_s"}, 0.5]})),
             c("c", json!({"le": [{"result": "span.load.p99_s"}, 2]})),
@@ -757,7 +776,7 @@ mod tests {
     #[test]
     fn a_constraint_over_an_undeclared_span_is_refused() {
         let c = |t: &str, n: &str| Constraint { text: t.into(), expr: json!({"le": [{"result": n}, 2]}), names: vec![format!("result.{n}")], doc: None };
-        let lock = Lock { path: String::new(), sha256: String::new(), name: "c".into(), runs: vec![], identity_frozen: false,
+        let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false,
             constraints: vec![c("result.span.load.p99_s <= 2", "span.load.p99_s"), c("result.elapsed_s <= 2", "elapsed_s")], doc: Value::Null };
         let mut spans = BTreeSet::new();
         spans.insert("load".to_string());

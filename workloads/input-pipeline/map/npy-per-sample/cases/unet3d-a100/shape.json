@@ -6,7 +6,7 @@
       "ast": "npy_per_sample",
       "ast_sha256": "c346c1f435f00c38c50f75f656f447ead53084b8e6082740e1ac3dd05b7548dc",
       "params": "case.lock.json",
-      "params_sha256": "240b72e8e7f0a71e843238e08fb0f6b8712560f965fea4dcf4826191923d15d0",
+      "params_sha256": "c3f115f71eeedcfa0bcde87367000ae71d54e277064f726010b4da0f594b5f89",
       "replicas": 1,
       "seeds": [
         1,

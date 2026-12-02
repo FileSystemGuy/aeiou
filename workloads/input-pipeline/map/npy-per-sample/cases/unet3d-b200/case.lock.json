@@ -1,6 +1,7 @@
 {
   "lock_version": 1,
   "name": "npy-per-sample/unet3d-b200",
+  "attributes": {"accelerator": "b200"},
   "runs": [
     {
       "name": "npy_per_sample",

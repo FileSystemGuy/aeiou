@@ -2242,8 +2242,11 @@ numbers; the order is this note's.
     and TP × PP, an engine larger than a node a server on each node it spans; a file a KV rank
     (`mla` for PP alone); a case's own constraints over its parameters (`[[constraint]]` in
     `case.toml`, `param.NAME`), judged at resolve and, by a dry run, before its walk; the case
-    `agentx-scout-h100` (TP 8, `moe`, vLLM's startup check). One copy's demand unchanged. Not
-    done: the model's architecture printed with every result. Next: item 84's stages 2 and 3.
+    `agentx-scout-h100` (TP 8, `moe`, vLLM's startup check). One copy's demand unchanged. ~~Not
+    done: the model's architecture printed with every result.~~ *E3 built 2026-12-02:* the lock
+    carries the case's `accelerator` and `model-architecture` (`attributes`, from `case.toml`),
+    printed after the scale by `run` and `dry-run` and in the JSON report; no workload id moved.
+    Next: item 84's stages 2 and 3.
 
 86. **One namespace in an abstract: a name bound once (raised and decided by the user
     2026-12-02; `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a

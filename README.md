@@ -613,8 +613,10 @@ PP alone), named `RANK@KEY`; G1 counted as vLLM's hybrid allocator keeps it (`g1
 `g1_window_bytes`); a case's own constraints over its parameters (`[[constraint]]` in
 `case.toml`, `param.NAME`), judged at resolve, and by a dry run before its walk; the case
 `agentx-scout-h100`, Llama-4-Scout at TP 8 on a node of eight H100s, `moe`, with vLLM's startup
-check. One copy's demand is stage 1's. Not done: the model's architecture printed with every
-result, a capture of LMCache with Scout, and item 84's stages 2 and 3.
+check. One copy's demand is stage 1's. ~~Not done: the model's architecture printed with every
+result~~ (E3 built 2026-12-02: the lock carries the case's `accelerator` and
+`model-architecture`, printed after the scale by `run` and `dry-run` and in the JSON report).
+Not done: a capture of LMCache with Scout, and item 84's stages 2 and 3.
 
 One namespace in an abstract (brief item 86, 2026-12-02; `DESIGN_REVIEW.md` §3.100, the note
 "One namespace: a name is bound once in a document"): contract 0.33, the floor raised, rule V38
