@@ -298,9 +298,9 @@
   "provenance": {
     "generator": {
       "script": "tfrecord_stream.py",
-      "sha256": "6036800e5f0e66e5cace3c90e5a0e2eac4552d78a59b42707c6d8daf380f817b",
+      "sha256": "9587d3278e6195ec3455b6472007bee4cf1f5bfcd18c8e4f95c47b3d7e6727cd",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa-dirty"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "4edc99f0a05339a04d26c694cd1501366b31ca5f97939e5d00da08db7aaff2f5"

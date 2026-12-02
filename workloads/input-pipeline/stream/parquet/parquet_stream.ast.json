@@ -825,9 +825,9 @@
   "provenance": {
     "generator": {
       "script": "parquet_stream.py",
-      "sha256": "459cb8c1b94a80787c5c671a3a194416fdbe0b28bf28234f125e31be7c62f0ce",
+      "sha256": "f40903e4b7ef09826886d4d3eec0ffe97d01923b7226c7529beb2e9143277e06",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa-dirty"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "808848cd3925188b766e66555092731549af523e6c879a68357144004e4cad2f"

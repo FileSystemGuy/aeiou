@@ -549,7 +549,7 @@ def test_hermetic_build_twice(tmp_path):
 ])
 def test_hermetic_denies(tmp_path, poison, needle):
     script = tmp_path / "poisoned.py"
-    script.write_text("from aeiou import *\n" + poison + "\n"
+    script.write_text("from aeiou import Workload, const\n" + poison + "\n"
                       "w = Workload('p')\nP = w.params(n=3)\n"
                       "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
                       "with w.actor('a') as a:\n"
@@ -567,7 +567,7 @@ def test_hermetic_denies(tmp_path, poison, needle):
 
 def test_build_twice_detects_hash_order_dependence(tmp_path):
     script = tmp_path / "unstable.py"
-    script.write_text("from aeiou import *\n"
+    script.write_text("from aeiou import Workload, const\n"
                       "w = Workload('u')\nP = w.params(n=3)\n"
                       "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
                       "names = {'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta'}\n"
@@ -796,7 +796,7 @@ def test_build_refuses_two_workloads_of_one_name(tmp_path):
             "    c.open(f, 'RDONLY')\n"
             "    c.close(f)\n")
     one = tmp_path / "one.py"
-    one.write_text("from aeiou import *\nfor n in (4096, 8192):\n"
+    one.write_text("from aeiou import Workload, const\nfor n in (4096, 8192):\n"
                    + "".join("    " + line + "\n" for line in body.format(n="n").splitlines()))
     for flags in ([], ["--hermetic"]):
         r = _run_cli([*flags, "-o", tmp_path / "out", one])
@@ -805,8 +805,8 @@ def test_build_refuses_two_workloads_of_one_name(tmp_path):
         assert not (tmp_path / "out" / "dup.ast.json").exists(), flags
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    (tmp_path / "a" / "s.py").write_text("from aeiou import *\n" + body.format(n=4096))
-    (tmp_path / "b" / "s.py").write_text("from aeiou import *\n" + body.format(n=8192))
+    (tmp_path / "a" / "s.py").write_text("from aeiou import Workload, const\n" + body.format(n=4096))
+    (tmp_path / "b" / "s.py").write_text("from aeiou import Workload, const\n" + body.format(n=8192))
     r = _run_cli(["-o", tmp_path / "two", tmp_path / "a" / "s.py", tmp_path / "b" / "s.py"])
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert "also authored by" in r.stderr and str(tmp_path / "a" / "s.py") in r.stderr, r.stderr
@@ -1358,7 +1358,7 @@ def test_non_finite_floats_authored_are_refused_with_their_path(tmp_path):
     writer's `allow_nan=False` raised, as "ValueError at line 258", and a hermetic child printed
     a traceback (RC1 review). validate() names it, in process and in the hermetic child."""
     script = tmp_path / "nanw.py"
-    script.write_text("from aeiou import *\n"
+    script.write_text("from aeiou import Workload, uniform\n"
                       "w = Workload('nanw')\n"
                       "ds = w.dataset('d', pattern='d/{id}.tfr', layout='compound', access='stream', count=4,\n"
                       "               samples_per_file=2, size=uniform(100, 200), seed=1,\n"
@@ -2760,14 +2760,18 @@ def test_generated_names_are_numbered_across_the_abstract():
 def test_a_script_whose_inner_scope_rebinds_an_outer_name_is_refused(tmp_path, capsys):
     """V38's rule for the script itself (brief item 86): stage B's `E` was a Python name, which
     no rule of the contract sees, so `aeiou-build` reads the script first and refuses a
-    function or lambda that binds a name its module binds or `from aeiou import *` brings in,
-    and a module that rebinds such an import. Comprehension variables are exempt, and `_`."""
-    head = "from aeiou import *\nE, O = range(2)\n"
+    function or lambda that binds a name its module binds. Comprehension variables are exempt,
+    and `_`. ~~A name `from aeiou import *` brought in counted as bound by the module.~~ Since
+    2026-12-02 (the user's "Add the restriction on "import *"") a star import is refused: a
+    script imports the names it reads, so a name it never binds is a `NameError`, never one of
+    `aeiou`'s (`s`, seconds, or `ns`)."""
+    head = "from aeiou import Workload\nE, O = range(2)\n"
     tail = "w = Workload('t')\nwith w.actor('a') as a:\n    a.compute(1)\nif __name__ == '__main__':\n    w.write()\n"
     cases = {
         "local": ("def shape():\n    E = 3\n    return E\nshape()\n", "line 4: `E` in shape() is bound already, at line 2: a name is bound once in a script (V38)"),
         "param": ("f = lambda O: O\n", "line 3: `O` in a lambda is bound already, at line 2"),
-        "export": ("s = 2\n", "line 3: `s` is bound already, by `from aeiou import *` at line 1"),
+        "star": ("from aeiou import *\n", "line 3: `from aeiou import *`: a script imports the names it reads, so a name it never binds is an error, never one a star import brought in (V38)"),
+        "any star": ("from os.path import *\n", "line 3: `from os.path import *`: a script imports the names it reads"),
         "nested": ("def g():\n    x = 1\n    def h():\n        x = 2\n    return h\n", "line 6: `x` in h() is bound already, at line 4"),
     }
     for name, (body, want) in cases.items():
@@ -2821,8 +2825,8 @@ class C(object, metaclass=type):
         q = 2
         return q
 '''
-    assert scope.shadowed(src, "t.py", ["s"]) == []
+    assert scope.shadowed(src.replace("from aeiou import *\n", "from aeiou import Workload\n"), "t.py") == []
     bad = src + "def h(a, osp=None):\n    for c in ():\n        pass\n    with open('x') as d:\n        pass\n    s = lambda C: C\n"
-    got = scope.shadowed(bad, "t.py", ["s"])
+    got = scope.shadowed(bad.replace("from aeiou import *\n", "from aeiou import s\n"), "t.py")
     want = [("a", "h()"), ("osp", "h()"), ("c", "h()"), ("d", "h()"), ("s", "h()"), ("C", "a lambda")]
     assert [(g.split("`")[1], g.split(" in ")[1].split(" is ")[0]) for g in got] == want, got

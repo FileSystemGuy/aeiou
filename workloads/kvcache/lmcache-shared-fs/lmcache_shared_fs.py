@@ -27,7 +27,10 @@ ids are positional draws, and both workloads place them at the same sites.
 Exercises: `at` chains (§9.5), an input namespace read by a second abstract, `rename`,
 expected errors, a chunk-realized dataset.
 """
-from aeiou import *
+from aeiou import (
+    ceil_div, const, Dist, draw, lognormal, max_, MiB, min_, st_blksize, uniform64, when,
+    Workload, zipf,
+)
 
 
 def shape(name, reader, doc):

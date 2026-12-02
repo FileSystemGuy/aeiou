@@ -599,9 +599,9 @@
   "provenance": {
     "generator": {
       "script": "diskann_search.py",
-      "sha256": "d74d5365aa2c2d34d7bb64dc431837815813a2bfdcfeb3b24f9d7a8540a9f270",
+      "sha256": "f2a9ce44ab1b7d2303484cd2874d49a2c9c133c25cc64046cfa1132c5a213200",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa-dirty"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "f0e32c6320f6a07212b9d7053a1c5ce80b9ab1dfb069a7dbb72fbc28ba38ff9c"

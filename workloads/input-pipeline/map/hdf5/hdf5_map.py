@@ -4,7 +4,7 @@ and closes it (the plain map-style HDF5 dataset that survives `fork`; an open-fi
 the cut). DLIO's HDF5 reader issues the same per-row read. The format class carries what a
 trace of h5py shows: the metadata reads at open and libhdf5's sieve buffer on the row read.
 """
-from aeiou import *
+from aeiou import const, Workload
 from aeiou.formats import hdf5
 
 SHAPE = (256, 256, 3)                       # one sample: 196,608 bytes, larger than the 64 KiB sieve

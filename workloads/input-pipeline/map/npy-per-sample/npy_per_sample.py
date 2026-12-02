@@ -8,7 +8,7 @@ Under a buffer smaller than NumPy's chunk (`st_blksize` 4096, a local file syste
 2026-10-30, `DESIGN_REVIEW.md` §3.89), each chunk is a read of whole blocks past the buffer and a
 refill of it, and the header takes a second fill under zipfile's 4096-byte minimum read.
 """
-from aeiou import *
+from aeiou import ceil_div, KiB, MiB, min_, normal, st_blksize, when, Workload
 
 w = Workload("npy_per_sample",
              doc="np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back.")

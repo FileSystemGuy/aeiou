@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "safetensors_load",
-      "ast_sha256": "4aee8b8fdfc530ab3a2073feead6993ed7800445e26f565e88d5416037783c35",
+      "ast_sha256": "cc1e84794166be2cf44d1427f3ba07eff8128ead5c41216a4af01ac31d1e1546",
       "params": "case.lock.json",
       "params_sha256": "fe444c13cef08fdd2d4f8f6aa3d923245fb2247a62e5f4c684f3f46d3449cd1c",
       "replicas": 1,

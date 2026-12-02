@@ -41,7 +41,7 @@ directory per I/O mechanism.
 ## 1. Writing an abstract
 
 ```python
-from aeiou import *
+from aeiou import KiB, MiB, Workload, lognormal, mixture, none, st_blksize
 
 w = Workload("file_per_sample", doc="…")
 P = w.P
@@ -355,13 +355,20 @@ dict. The Rust validator must reject everything they reject.
   caller, explicit, never mangled (parquet's `read_all(..., prefix=)`, the KV script's
   `sub_agents(..., pre)`). Before it runs a script, `aeiou-build` reads it with Python's `ast`
   (`builder/aeiou/scope.py`) and refuses one in which a function, lambda, or class body binds a
-  name an enclosing scope binds or that `from aeiou import *` brings in, or the module rebinds
-  such an import: the host language's names, which no rule of the contract sees (stage B's `E`,
+  name an enclosing scope binds ~~or that `from aeiou import *` brings in, or the module rebinds
+  such an import~~, and one with a star import (2026-12-02): the host language's names, which no rule of the contract sees (stage B's `E`,
   rebound in a function over the module's step kind, moved the KV demand with no error).
   Comprehension variables and `_` are exempt. What it cannot see: a name read and never bound
   in the scope falls through to the module or to `aeiou`'s exports, so removing a local
   binding can silently make a read of it a read of `aeiou`'s `s` (seconds) or `ns`; found once
   while renaming the KV script, by reading it.
+  ~~The committed scripts import with `from aeiou import *`~~ Since 2026-12-02 (the user's
+  "replace the star import with explicit imports") each committed script imports the names it
+  reads, `from aeiou import KiB, Workload, ...`, so a read of a name it neither binds nor
+  imports is a `NameError` when it is built, never a unit; the examples here do the same. And
+  since the same day (the user's "Add the restriction on "import *"") `aeiou-build` refuses a
+  script with any star import, "line N: `from aeiou import *`: a script imports the names it
+  reads"; the builder's own test modules, which `aeiou-build` never runs, keep theirs.
 
 - **Canonical hash.** `sha256` of the canonical JSON (sorted keys, no whitespace, floats in
   `repr`, `provenance` removed); the same function as `schema/check.py`. The on-disk file is

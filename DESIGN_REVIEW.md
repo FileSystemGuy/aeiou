@@ -15286,6 +15286,19 @@ the change. Catalog written (27 of 27 shapes; their counts unchanged, their hash
 Local check green (707 runner tests, 43 object, 925 builder) and coverage green (runner
 regions 93.50%, lines 94.51%, `validate.rs` 96.15%; builder 98%, `scope.py` 98%), the eBPF
 tests left out (AEIOU_WITHOUT=ebpf).
+*The read the check cannot see, closed (2026-12-02, the user's "replace the star import with
+explicit imports").* Every committed script imports from `aeiou` the names it reads at module
+scope or as a free name of a function, found by `symtable` (2 to 23 names a script, `s` and
+`ns` in none), so a name read and bound nowhere is a `NameError` at build time. Every abstract
+built again: no canonical hash moved, only the provenance's script hash; no case re-locked.
+~~Not done: `aeiou-build` does not refuse a star import, so a new script may still use one
+(the builder's own tests do); the scope check still reads the exports such an import brings.~~
+*A star import refused (2026-12-02, the user's "Add the restriction on "import *", and when the
+tests are green, push").* `aeiou-build` refuses a script with any `from X import *`, before it
+runs, so a name a script reads and never binds is always a `NameError`; the scope check no
+longer reads `aeiou`'s exports, an import being a binding of the module like any other. The
+builder's test modules keep their star imports (they are not scripts `aeiou-build` runs); the
+scripts the tests write for it import their names.
 
 ## 4. Plan changes
 

@@ -649,7 +649,8 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   V3's "which binding" has one binding to name. The builder refuses a second binding where it
   is made, and numbers the names it makes itself (an integer repeat's `rep`, a key range's `j`
   when its caller names none); `aeiou-build` refuses a script whose inner Python scope rebinds
-  a name of an enclosing one or of `from aeiou import *` (`builder/aeiou/scope.py`).
+  a name of an enclosing one, ~~or of `from aeiou import *`~~ and one with a star import
+  (`builder/aeiou/scope.py`).
 - **V36 workers, submit, and span** (added 2026-11-13, contract 0.20; `DESIGN_REVIEW.md` §3.99, the
   note "The run side of timelines"). A timeline's `workers` names are distinct, and `lanes` and
   `staging` read only parameters and literals (positive when walked). A `submit` stands in a

@@ -63,7 +63,11 @@ import functools
 import json
 import pathlib
 
-from aeiou import *
+from aeiou import (
+    cache, cached, cat, ceil_div, chunk_key, chunk_keys, draw, empirical, fresh, gpu_id, max_,
+    member, min_, prefix, quantile, quantile_at, seq_len, shared, timed, uniform, victim, when,
+    Workload,
+)
 from aeiou.builder import ArrayRef
 
 HERE = pathlib.Path(__file__).resolve().parent

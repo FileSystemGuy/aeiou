@@ -5,7 +5,7 @@ Exercises: a namespace with size as_written and the same-handle until_eof rule (
 optional readback),
 parameter arrays, mkdir/rename/fsync, expect on mkdir, a conditional on the actor id (§9.1).
 """
-from aeiou import *
+from aeiou import gpu_id, MiB, st_blksize, Workload
 
 w = Workload("dcp_save",
              doc="Every rank writes its shard file per checkpoint step; rank 0 writes .metadata through a temp file and rename.")

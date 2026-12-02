@@ -18,7 +18,7 @@ parameter file built by `aeiou-params safetensors` from its shards (schema/READM
 shape/parameters split this abstract motivated (DESIGN_REVIEW.md §3.19, §3.27), and the
 five-tensor stand-in the defaults held until then is the case five-tensors, not measured.
 """
-from aeiou import *
+from aeiou import const, gpu_id, KiB, Workload
 
 w = Workload("safetensors_load", posix="mmap",     # safetensors maps the shards and never calls read
              doc="Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G).")

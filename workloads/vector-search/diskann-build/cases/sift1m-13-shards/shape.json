@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "diskann_build",
-      "ast_sha256": "755cd64b6684a64d3ab5b130f707adfd463943e3e180243e3e57381608941842",
+      "ast_sha256": "3c2ddbc0d1745895d4dfd4ae940151a100f6f0a922eca47cf87dac770ab21112",
       "params": "case.lock.json",
       "params_sha256": "5662aeedbdba73964781f30c182f133a9b42ac90f9e7a1d73f6d681e16c9bea1",
       "replicas": 1,

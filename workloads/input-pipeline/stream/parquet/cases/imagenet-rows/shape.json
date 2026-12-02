@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "parquet_stream",
-      "ast_sha256": "4d7907a19c4bf308c8cc462516544cb4e04fbbd4f4fa026ba5bb56b6d2a9f14b",
+      "ast_sha256": "7374f8dd08d5f5e30c4bcee78f7ab942fb26100eb7ac49ce91b62b667433d9f7",
       "params": "case.lock.json",
       "params_sha256": "6d5efc1d5d7a0724cf62b9b7c14a3efcc9543c08c1a4c213dc5c075e11f571ba",
       "replicas": 1,

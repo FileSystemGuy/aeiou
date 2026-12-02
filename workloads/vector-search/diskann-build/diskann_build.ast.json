@@ -3577,9 +3577,9 @@
   "provenance": {
     "generator": {
       "script": "diskann_build.py",
-      "sha256": "4149d3b19770bd366ad61f6ec820bad33090a4445f28a0e2d61c367c8e9e08bc",
+      "sha256": "518d91db2b6ca55448cd92726a7ab6e18c42e37e47885b94740609973bd755b5",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa-dirty"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "b395da8b612d04f972e4922ebf1590706bcc45252502ad50ecf059765ae25023"

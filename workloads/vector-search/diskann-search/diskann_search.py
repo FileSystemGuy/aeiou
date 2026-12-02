@@ -13,7 +13,7 @@ sectors derived), the search's configuration, its load, and its CPU are required
 (DESIGN_REVIEW.md §3.78, 2026-10-23): the traced examples sift1m-nocache and sift1m-cache give
 them, and the billion-point stand-in the defaults held until then is no case.
 """
-from aeiou import *
+from aeiou import ceil_div, const, Dist, draw, KiB, max_, Workload
 
 w = Workload("diskann_search", posix="libaio",   # DiskANN on Linux: io_submit on an O_DIRECT descriptor
              doc="Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query.")

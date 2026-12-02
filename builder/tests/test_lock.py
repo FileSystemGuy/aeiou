@@ -20,7 +20,7 @@ sys.path.insert(0, str(BUILDER))
 from aeiou import cli, lock  # noqa: E402
 from aeiou.nodes import BuildError  # noqa: E402
 
-SCRIPT = '''from aeiou import *
+SCRIPT = '''from aeiou import MiB, Workload, const, st_blksize
 w = Workload("toy")
 w.param("batch", kind=int, unit="count")
 w.param("step_time", kind=int, unit="ns")

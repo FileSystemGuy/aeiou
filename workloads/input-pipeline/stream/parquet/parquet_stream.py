@@ -19,7 +19,7 @@ Cuts: decode CPU is one `compute` per shard (`decode`, 0 by default); the shuffl
 the batch boundary inside a shard are application memory; the first shard of a worker is
 read in full before the first step runs, as tf.data's prefetch would.
 """
-from aeiou import *
+from aeiou import ceil_div, KiB, lognormal, Workload
 from aeiou.formats import parquet
 
 

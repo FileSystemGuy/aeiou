@@ -15,7 +15,7 @@ The index, the search's configuration, its load, and its CPU are required (DESIG
 stand-in the defaults held until then is no case. The prefetch threads are derived, as FAISS
 starts them.
 """
-from aeiou import *
+from aeiou import const, Dist, KiB, min_, Workload
 
 w = Workload("faiss_ivf_ondisk", posix="mmap",   # FAISS maps the lists file and never calls read on it
              doc="Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity.")

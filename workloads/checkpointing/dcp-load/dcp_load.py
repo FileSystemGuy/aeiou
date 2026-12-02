@@ -16,7 +16,7 @@ an item costs depends on where the buffer was left: `bst` carries its start from
 (`bst @ k-1`), and the three tests on it (`head_in`, `end_in`, `far`) decide which seeks and fills
 are issued. The storage's part past the buffer is one direct read, which leaves the buffer empty.
 """
-from aeiou import *
+from aeiou import ceil_div, gpu_id, MiB, min_, st_blksize, when, Workload
 
 w = Workload("dcp_load",
              doc="DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`).")

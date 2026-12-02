@@ -4,7 +4,7 @@ PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batc
 delivery; an optional startup directory walk (§9.8), or in its place a read of the corpus's
 inventory (DESIGN_REVIEW.md §3.73: no traced job reads one yet, so its shape is `[measure]`).
 """
-from aeiou import *
+from aeiou import lognormal, MiB, st_blksize, Workload
 
 w = Workload("file_per_sample",
              doc="PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery.")

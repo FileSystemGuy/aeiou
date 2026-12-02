@@ -28,11 +28,10 @@ from .nodes import BuildError
 def _run_script(script: pathlib.Path) -> list:
     from .builder import Workload
     from . import scope
-    import aeiou
     # V38's rule for the script's own names (brief item 86), read before it runs
-    bad = scope.shadowed(script.read_text(encoding="utf-8"), str(script), getattr(aeiou, "__all__", ()))
+    bad = scope.shadowed(script.read_text(encoding="utf-8"), str(script))
     if bad:
-        raise BuildError("an inner scope rebinds an outer name:\n  " + "\n  ".join(bad))
+        raise BuildError("its names:\n  " + "\n  ".join(bad))
     before = len(Workload._registry)
     runpy.run_path(str(script), run_name="__abstract__")
     made = Workload._registry[before:]

@@ -45,9 +45,10 @@ A name is bound once (contract 0.33, rule V38 of **aeiou-abstract**(7)): a secon
 a name anywhere in the abstract is refused where it is made, naming the line of the first,
 and the names the builder makes itself (an integer repeat's `rep`, a key range's `j`) take the
 first number free. Before it runs a script, the build reads it and refuses one in which a
-function, lambda, or class body binds a name an enclosing scope binds or that `from aeiou
-import *` brings in (`s` and `ns` are units), or the module rebinds such an import;
-comprehension variables and `_` are exempt.
+function, lambda, or class body binds a name an enclosing scope binds, comprehension
+variables and `_` exempt, and one with a star import (`from aeiou import *`): a script
+imports the names it reads, so one it never binds is an error, never one of `aeiou`'s (`s`
+and `ns` are units).
 
 ## OPTIONS
 
@@ -143,7 +144,7 @@ aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -pa
 A minimal script:
 
 ```python
-from aeiou import *
+from aeiou import KiB, Workload, lognormal
 
 w = Workload("tiny", doc="one file per step")
 P = w.P

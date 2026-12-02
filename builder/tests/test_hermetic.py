@@ -127,7 +127,7 @@ def _cli(args, cwd, env=None):
 
 def _script(tmp_path, line, name="w"):
     script = tmp_path / f"{name}.py"
-    script.write_text("import os, time\nfrom aeiou import *\n"
+    script.write_text("import os, time\nfrom aeiou import Workload, const\n"
                       f"w = Workload('{name}')\n{line}\n"
                       "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
                       "with w.actor('a') as a:\n"
@@ -242,7 +242,7 @@ def test_the_child_prints_every_ast_of_its_script(tmp_path, flags):
 
 @pytest.mark.parametrize("body, reason", [
     ("x = 1\n", "BuildError: {script}: no Workload was constructed"),
-    ("from aeiou import *\nWorkload('w')\nWorkload('w')\n", "BuildError: two Workloads named 'w'"),
+    ("from aeiou import Workload\nWorkload('w')\nWorkload('w')\n", "BuildError: two Workloads named 'w'"),
 ])
 def test_a_child_that_fails_ends_its_stderr_with_the_reason(tmp_path, body, reason):
     script = tmp_path / "s.py"

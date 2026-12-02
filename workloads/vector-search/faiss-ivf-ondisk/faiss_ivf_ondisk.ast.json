@@ -391,9 +391,9 @@
   "provenance": {
     "generator": {
       "script": "faiss_ivf_ondisk.py",
-      "sha256": "b1ded7e7ec784e7eb6c647409a51607a21e1d859f2be671495fc8ea615ba1f38",
+      "sha256": "2cc4241f661d925e159463c27e4794507755984f7dd77ab5fc6d6bdfbdd62db6",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "d62544af515386f53ac36bd4fdfb4d79951a395a198aa43a587f7d07ca73e2b1"

@@ -5,9 +5,12 @@ Rule V38 holds an abstract's names to one namespace, but an authoring script's P
 the host language's, which no rule of the contract sees: stage B's `E`, rebound inside a
 function over the module's step kind, moved the demand with no error. `aeiou-build` reads the
 script with this before running it and refuses a function, lambda, or class body that binds a
-name an enclosing scope binds, or one `from aeiou import *` brings in, and a module that
-rebinds such an import. Rebinding a name in its own scope is left alone (a loop's variable, a
-value updated), and so are comprehension variables, which live in the comprehension, and `_`.
+name an enclosing scope binds. Rebinding a name in its own scope is left alone (a loop's
+variable, a value updated), and so are comprehension variables, which live in the
+comprehension, and `_`. A star import is refused (2026-12-02, the user's "Add the restriction on
+"import *""): a script imports the names it reads, so a name it reads and never binds is a
+`NameError` at build time, never one a star import brought in (`aeiou`'s `s`, seconds, or `ns`);
+~~such an import's names counted as the module's~~.
 
 Read with `ast`, not `symtable`: since Python 3.12 (PEP 709) `symtable` folds a list
 comprehension's variable into the function around it.
@@ -99,14 +102,13 @@ def _bindings(scope) -> tuple[list, list]:
     return [(n, line) for n, line in out if n not in declared], nested
 
 
-def shadowed(source: str, filename: str, exports) -> list[str]:
-    """Where the script binds, in an inner scope, a name an enclosing scope binds or a star
-    import of `aeiou` brings in, or rebinds such an import in the module: one line each."""
+def shadowed(source: str, filename: str) -> list[str]:
+    """Where the script imports with `*`, or binds, in an inner scope, a name an enclosing scope
+    binds: one line each."""
     tree = ast.parse(source, filename)
-    star = next((n.lineno for n in ast.walk(tree)
-                 if isinstance(n, ast.ImportFrom) and n.module == "aeiou" and any(a.name == "*" for a in n.names)), None)
-    errors = []
-    outer = {name: f"by `from aeiou import *` at line {star}" for name in exports} if star else {}
+    errors = [f"line {n.lineno}: `from {'.' * n.level}{n.module or ''} import *`: a script imports the names it reads, so a name it "
+              "never binds is an error, never one a star import brought in (V38)"
+              for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)]
 
     def check(scope, label, enclosing):
         names, nested = _bindings(scope)
@@ -124,5 +126,5 @@ def shadowed(source: str, filename: str, exports) -> list[str]:
         for n in nested:
             check(n, _label(n), inner)
 
-    check(tree, None, outer)
+    check(tree, None, {})
     return errors

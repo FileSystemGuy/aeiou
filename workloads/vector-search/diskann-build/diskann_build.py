@@ -13,7 +13,7 @@ configuration, the graphs it makes, and its compute are required (DESIGN_REVIEW.
 2026-10-23): the traced example sift1m-13-shards gives them, and the billion-point stand-in
 the defaults held until then is no case (its metrics exceed the dry run's limit).
 """
-from aeiou import *
+from aeiou import ceil_div, const, KiB, max_, MiB, Workload
 
 w = Workload("diskann_build",
              doc="Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample.")

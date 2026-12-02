@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "npy_per_sample",
-      "ast_sha256": "b660db91a7cad39507331684fb8cfc9c3126f1fb21e0ba7fcbe80acc0ee62406",
+      "ast_sha256": "c346c1f435f00c38c50f75f656f447ead53084b8e6082740e1ac3dd05b7548dc",
       "params": "case.lock.json",
       "params_sha256": "9aca7a1646b34a2dd417dd95b25992247e296d9eda5f5d1cbc84ec356ba9ba7a",
       "replicas": 1,

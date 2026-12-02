@@ -614,9 +614,9 @@
   "provenance": {
     "generator": {
       "script": "safetensors_load.py",
-      "sha256": "179cbec64783f2ff39546e739629263e38d13815585c7d2c62ca3382eba7c3d6",
+      "sha256": "292a5d38ede1eb6eda29ea53ddf224bca41c92ba58dbc8225fd597101d744486",
       "builder_version": "0.5.0",
-      "git": "073b1e2284aa-dirty"
+      "git": "922e0344402d-dirty"
     },
     "python": "3.12.13",
     "ast_sha256": "1ac969a616b764b9032c29b4d79797b8fd0d9e92f63802656675800fd9f03e35"

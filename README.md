@@ -624,7 +624,8 @@ in both checkers: every name an expression reads (`let`, the indices of `loop`, 
 builder refuses a second binding where it is made, naming the line of the first, and numbers
 the names it makes itself; `Keys.named` names a key range again; parquet's `read_all` takes a
 prefix. `aeiou-build` refuses a script whose inner Python scope rebinds a name of an enclosing
-scope or of `from aeiou import *` (`builder/aeiou/scope.py`). The committed abstracts' 385
+scope, ~~or of `from aeiou import *`~~ and, since the same day, a script with a star import: the
+committed scripts import the names they read (`builder/aeiou/scope.py`). The committed abstracts' 385
 reused names renamed, every abstract regenerated and every lock re-locked; every fingerprint
 and demand at seed 1 unchanged.
 

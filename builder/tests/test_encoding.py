@@ -12,7 +12,7 @@ import sys
 
 from test_builder import BUILDER
 
-SCRIPT = ("from aeiou import *\n"
+SCRIPT = ("from aeiou import Workload, const\n"
           "w = Workload('enc', doc='a 2 × 3 grid — one read per cell, r − 1 before it')\n"
           "w.param('n', 3, unit='count', doc='cells × reads')\n"
           "P = w.P\n"

@@ -2252,7 +2252,8 @@ numbers; the order is this note's.
     `taken`) is bound by one statement in the whole document; scoping unchanged (V11). Rule V38
     in both checkers, contract 0.33 its floor; the builder refuses a second binding where it is
     made; helpers take an explicit prefix; `aeiou-build` refuses a script whose inner scope
-    rebinds a name of an enclosing one or of `aeiou`'s exports. Every fingerprint and demand
+    rebinds a name of an enclosing one ~~or of `aeiou`'s exports~~, and one with a star import
+    (2026-12-02, the user's "Add the restriction on "import *""). Every fingerprint and demand
     unchanged. *Built 2026-12-02* (the note's "Built"), with the user's "Strict, no exceptions"
     for a key range's and an array's index: 385 reused names in nine abstracts renamed, every
     case's fingerprint and demand at seed 1 identical.
