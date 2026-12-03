@@ -730,7 +730,10 @@ struct EvictLanes<'m, 'a> {
 /// for it (a joined `parallel`'s parent), and, while it waits, the sub-actors still running
 /// and the latest planned end among those that have ended.
 struct Lane<'m, 'a> {
-    vm: Option<Vm<'m, 'a>>,
+    /// Boxed: a lane that has ended stays in `TlRun::lanes` (its index names it), and an
+    /// `answered` submits a body a key, so an inline walk would keep a walk's size for each
+    /// (13 GB at the G4 case's end, 2026-12-02).
+    vm: Option<Box<Vm<'m, 'a>>>,
     key: Vec<i64>,
     parent: Option<usize>,
     forks: i64,
@@ -882,7 +885,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.victim_member = w.2;
             kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(kid), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
+            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
             self.begin(l);
         }
@@ -1470,7 +1473,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(kid), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
+                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1514,7 +1517,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(kid), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
+                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
                     let l = run.lanes.len() - 1;
                     if join {
                         run.lanes[l].span_parent = Some(cur);
@@ -3173,7 +3176,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
                 main.lane_keys = lane_keys;
                 main.push_body(body);
-                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(main), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
                     fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: 0, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));

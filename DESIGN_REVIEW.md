@@ -15487,6 +15487,22 @@ cache, is now given to every submitted body: 55 s again, the whole case at seed 
 25,403,335 ops, fingerprint 92b91a2454bd5517, and demand. Found with timers in the VM, no
 profiler being installed; no test holds it (a timing test would be flaky), the evidence being
 the measurement and CI's time.
+*Found by CI again, and mended in a commit of its own (2026-12-02, while building item 87):* the
+memo did not make CI green: the integration job of this note's commit ran 62 min and its
+runner "lost communication with the server", as stage 2's had, starved of memory. The G4 dry run
+at seed 1, one replica, peaked at 13.4 GB (1.26 GB at e0d1657, the last commit CI passed; 13.4 GB
+at 491b135 too, so stage 2's, not stage 3's), and `aeiou-catalog check` measures the KV shapes
+at once, one dry run a CPU, on a host of 16 GB. It grew linearly with the ops that declare
+`expect`, some 800 bytes each (sessions_copy 5, 10, 20: 0.37, 2.6, 5.9 GB, against 0.38, 0.45,
+0.62 at e0d1657), while the distinct paths barely moved (121,525 to 138,405 at 10 sessions): a
+timeline's lanes stay in `TlRun::lanes` after they end, their index naming them, and a `Lane`
+held its walk inline, so taking the walk at the end freed what it pointed to and not its own
+size; before stage 2 a worker's bodies were few, and an `answered` submits one a key. The walk
+is now boxed: 0.74 GB at 10 sessions, and the whole G4 case 2.2 GB in 193 s, its fingerprint
+(df6515830331f288 with item 87's abstract) and demand unchanged. The rest, about 1 GB over
+e0d1657, is the ended lanes' entries themselves; reusing their places would take it back and
+was left, the indices being held by parents, spans, chains, and the heap. Measured with
+`/usr/bin/time`, no heap profiler being installed; no test holds it, for the reason above.
 
 ## 4. Plan changes
 
