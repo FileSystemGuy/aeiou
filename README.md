@@ -669,6 +669,11 @@ Not built, in rough order of interest:
   ~~the multi-node question (brief item 84)~~ a run of the KV case on several real hosts (brief
   item 84's stages built 2026-12-02).
 
+- IO500 as a validation of aeiou outside AI (brief item 88, planned 2026-12-03, queued until
+  the initial KV and vector database versions are finished): its components and whole run under
+  `workloads/benchmarks/io500/`, judged against captures of the real benchmark, its rates
+  compared on the same storage, and a register of the gaps found.
+
 - The capture's other sources (brief item 54): ~~the HTTP-head shim for object requests (phase
   2),~~ (built 2026-11-03) ~~eBPF system calls that do not slow the application (phase 3),~~
   (built 2026-11-03) the `sudo -n` helper for hosts without file capabilities (phase 3b), and

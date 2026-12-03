@@ -2297,6 +2297,25 @@ numbers; the order is this note's.
     moved once and is now one in all three KV cases (the padding had left the G3 and G4
     abstracts' apart, found by the check), and no other case's fingerprint or demand moved.
 
+88. **IO500 as a validation of aeiou (raised by the user 2026-12-03, "create a workload
+    dirctory hierarchy for the IO500 benchmark and all of it's component parts"; planned and
+    decided the same day, D1 to D8 as recommended and every addition, "include all of them, write
+    it up and push"; queued, not started: resumed after the initial versions of KV, item 83's in
+    items, and the vector database, item 81, are finished; `DESIGN_REVIEW.md` §3.100, the note
+    "IO500 as a validation of aeiou, planned and queued").** IO500's I/O is known exactly from its
+    source, so it tests whether the capture, the trace analysis, the contract, and the runner reach
+    problems outside AI; the deliverable is a register of gaps, each fixed or a stated limit.
+    `workloads/benchmarks/io500/` gains `ior-easy`, `ior-hard`, `mdtest-easy`, `mdtest-hard`,
+    `md-workbench`, `find`, and `suite` (IO500's whole run in its order). Decided: stonewalled
+    counts as parameters with a 300-s check after the run (D1); pfind's work stealing a fixed
+    partition (D2); no data verification, the content's ratios measured (D3); contract 0.36 with
+    `sync` and `hosts` reserved (D4); a rank an actor instance (D5); IO500 built and captured in
+    the scratchpad as evidence (D6); the suite's phases held equal to the components' (D7); never
+    called an IO500 score (D8). Added: a blind test of the digest against the known truth, the
+    timing-dependent behaviour flagged, real IO500 and the suite's rates compared on the same
+    storage, `aeiou run` captured and compared, production scale and several hosts, application
+    records for the four tools, capture of an MPI process tree, and later IOR's S3 backend.
+
 ## 7. Environment
 
 The development machine is WSL2 (kernel 6.18, 20 cores, 31 GB RAM), with no realistic NFS

@@ -15581,6 +15581,111 @@ no GPU time in the model. *The order of the work:* (i)'s design, for the user's 
 Scout capture on the lab's rig, which settles (b), (d), and (e) together; (a) on real hosts;
 (f); (g) where it fits. Item 81 (the vector database) waits for all of the in items.
 
+**IO500 as a validation of aeiou, planned and queued (2026-12-03; the user's "create a workload
+dirctory hierarchy for the IO500 benchmark and all of it's component parts… make a plan, then
+let me review it", then "I accept your recommendations for D1 through D8, but would like to stop
+this effort (for now) afer we've made the plan… a validation tool for aeiou. I'd pick up this
+work again after the initial versions of KV and VDB are really finished", and "include all of
+them, write it up and push", the same day; brief item 88).** *The purpose:* IO500's I/O is
+known exactly, from its source, so it is the one workload where a fault of the capture, the
+trace analysis, the contract, or the runner can be told apart from a fact of the application;
+it tests whether aeiou reaches problems outside AI (HPC metadata at scale, shared-file strided
+writes, parallel tree walks). The IO500 abstracts are the means; the deliverable is what aeiou
+could and could not do with them. *Resumed* after the initial versions of KV (item 83's in items)
+and the vector database (item 81) are finished; nothing built before then.
+
+*What IO500 does* (its source, `github.com/IO500/io500` at `81c4196`, 2026-11-12, read phase by
+phase; IOR, mdtest, pfind, and md-workbench, the tools it runs, not yet read). In run order:
+ior-easy-write (a file per rank, 2 MiB sequential writes, `fsync` at close, barriers around open,
+write, and close), mdtest-easy-write (empty files in a directory per rank, then `sync`),
+mdworkbench-create (extended), timestamp (the file `-newer` compares with), find-easy (extended),
+ior-hard-write (one shared file, 47,008-byte writes interleaved by rank), mdtest-hard-write (one
+shared directory, a create and a 3,901-byte write each, then `sync`), find (pfind over the data
+directory, `-newer`, `-size 3901c`, `-name *01*`), find-hard (extended), mdworkbench-bench
+(extended; two rounds of delete, create, stat, read of a neighbour's files), ior-easy-read (each
+rank reads another's file, `-C -Q 1`), mdtest-easy-stat (`-N 1`), ior-hard-read,
+mdtest-hard-stat, mdworkbench-delete (extended), mdtest-easy-delete, mdtest-hard-read,
+mdtest-hard-delete, ior-rnd4K-easy-read (extended, unscored; random 4 KiB reads of ior-easy's
+files for 300 s). The score: the geometric mean of the bandwidth phases (GiB/s) and of the
+metadata phases (kIOPS), and the square root of their product; a write phase is valid only if it
+ran 300 s, reached by stonewalling (each rank writes until the deadline, then all write up to the
+largest count any rank reached, `stoneWallingWearOut=1`); the reads are verified (`-R`, `-X`).
+
+*The tree:* `workloads/benchmarks/io500/` holds `ior-easy`, `ior-hard`, `mdtest-easy`,
+`mdtest-hard`, `md-workbench`, `find` (writing its own tree first, in a phase of its own; cases
+for the whole tree, easy, and hard), and `suite` (the whole run in IO500's order), each the
+mechanism's usual files; a `toy-4-ranks` example case each, small enough to trace, an extended
+case of `ior-easy` with the random reads, and in `suite` the example cases `standard-toy` and
+`extended-toy` and the use cases `standard` and `extended`, IO500's geometry locked and the
+per-rank counts the submitter's. Every phase a `phase` node named as IO500 names it.
+
+*Decided (the user accepted D1 to D8 as recommended):*
+- **D1, stonewalling.** IO500 learns its op count from the clock, against "never learn from the
+  run". The counts become parameters (IOR's block size and segments, mdtest's `n`,
+  md-workbench's sets, the random reads' count), and a check after the run fails a write phase
+  shorter than 300 s (exit 3). The op multiset keeps wear-out's shape, equal counts per rank;
+  only how the count is chosen differs. Comparability is operation-level, no `order: "run"`.
+- **D2, pfind's work stealing** (who walks which directory follows timing): a fixed partition of
+  the tree by rank, every `readdir` and `stat` issued once as before; the balance a stated limit.
+  IO500's `external-script` find is solution and not modelled.
+- **D3, verification and content:** the verifying reads issued, the check not made (the runner
+  never interprets data), its CPU cost a stated limit; the dedupe and compression of IO500's
+  `timestamp` packets measured from a capture and the generator's ratios set to them.
+- **D4, two contract gaps, contract 0.36:** a `sync` op (mdtest's `-Y`; on NFS it flushes every
+  dirty page of the client), and `hosts` reserved as `replicas` is, for IOR's `-C -Q 1` shift by
+  tasks per node and mdtest's `-N 1` (their exact rules to be read from IOR's source first).
+- **D5, ranks:** an IO500 rank is an actor instance, `--replicas` the ranks (`tp` = `pp` = 1),
+  placed on hosts in blocks as MPI places them by default.
+- **D6, real traces as evidence:** an MPI and IO500 with its pinned tools built in the
+  scratchpad, toy runs of each phase alone and of both suites captured on one host, each
+  abstract judged against them by `aeiou-trace compare --judge`. A trace checks the reproduction
+  and is not its source, so §3.66's "a benchmark case is not traced" holds.
+- **D7, shared code:** the suite's script imports the components' phase builders if
+  `aeiou-build`'s harness allows it, else repeats them; either way a test holds each of the
+  suite's phases' op multisets equal to its component's.
+- **D8, the name of the result:** never an "IO500 score" (only IO500's own binary makes one its
+  lists accept): "the IO500 formula over aeiou's phases", and the cases reproductions of IO500's
+  defined operations.
+
+*Added for the purpose (the user: "include all of them"):*
+1. **A blind test of the trace analysis:** `aeiou-trace digest` and its interview run on the
+   IO500 captures without being told what they are, scored against the known truth: the sites
+   and their kinds, the 2 MiB and 47,008-byte transfers, the strided shared file, the 3,901-byte
+   files, the rank shift on read-back. The only measure of the analysis itself.
+2. **What depends on timing, flagged:** stonewalled counts and pfind's work stealing should be
+   flagged by the analysis, never fitted as fixed; the same test for an application we do not
+   know.
+3. **The same storage, the same rates:** real IO500 and the `suite` on the same storage (local
+   NVMe, then NFS), compared phase by phase. With the same ops the rates should agree within
+   run-to-run spread; a gap is the runner's own cost (threads against MPI processes, the
+   backends, barriers, how fast it issues `stat` and `unlink`). The only reference for whether
+   the runner's speed, not just its op stream, is faithful.
+4. **The run checked, not only the plan:** `aeiou run` captured as well as real IO500 and the two
+   captures compared, where today only the dry run's plan is compared with a trace.
+5. **Scale and several hosts:** production sizes, millions of files a rank (no per-file
+   structure, the dry run's memory, datagen's speed) and mdtest-hard's one directory of millions
+   of entries; ranks over several hosts, IOR's barrier around every open and close through the
+   coordinator, the read-back shift across hosts.
+6. **Application records** in `applications/` for IOR, mdtest, pfind, and md-workbench, so the
+   digest identifies them: the path a person takes to add an application.
+7. **Capturing MPI programs:** `mpirun`'s process tree, several processes and their launcher's
+   noise, new to the capture.
+8. **A register of gaps as the deliverable,** numbered as `FS_API_SWEEP.md`'s findings are, each
+   placed in the capture, the analysis, the contract, or the runner; the effort finished when
+   every gap is fixed or a stated limit, not when the abstracts exist.
+9. Later, perhaps: IOR's S3 backend, to test the object engine against a known request stream.
+
+*The order of work, when resumed:* (0) the D4 rules confirmed and the register started; (1) the
+four tools' sources read (IOR's POSIX backend: `pwrite` or `lseek` and `write`, its open flags,
+the shift; whether pfind tests the name before the `stat`; md-workbench's rounds), each
+Characteristics section drafted with its sources; (2) contract 0.36, for the user's review; (3)
+IO500 built and the toy captures taken, with the blind digest (1, 2) and the application records
+(6, 7); (4) the mechanisms, simplest first (`ior-easy`, `ior-hard`, `mdtest-easy`,
+`mdtest-hard`, `md-workbench`, `find`, `suite`), each with its script, AST, toy case, capture,
+compare, README, and catalog; (5) the class's meaning in `attributes.toml` naming md-workbench,
+find-easy and find-hard, and the random reads; (6) the run captured (4) and the rates compared
+(3); (7) scale and several hosts (5).
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
