@@ -975,3 +975,87 @@ def test_the_index_is_written_and_checked_as_catalog_md_is(tree, capsys):
     index.write_text(json.dumps(doc))
     assert catalog.main(["check", "--workloads", str(tree), "--no-shapes"]) == 1
     assert "catalog.json: differs from what aeiou-catalog derives now (aeiou-catalog write)" in capsys.readouterr().out
+
+
+# The README of every mechanism and every case has the same two sections (workloads/README.md,
+# "Every README's characteristics and fidelity"): what storage sees, and why the abstract can be
+# trusted to be the application's, under the same six labels in the same order.
+FIDELITY_LABELS = ["Kind", "Evidence", "Matches", "Reproducibility", "Comparability", "Limits"]
+
+
+def _readme_sections_missing(readme: pathlib.Path) -> list[str]:
+    if not readme.is_file():
+        return ["the README itself"]
+    text = readme.read_text()
+    missing = [h for h in ("## Characteristics", "## Fidelity") if f"\n{h}\n" not in text]
+    if "\n## Fidelity\n" in text:
+        fid = text.split("\n## Fidelity\n", 1)[1].split("\n## ", 1)[0]
+        at = [fid.find(f"**{label}.**") for label in FIDELITY_LABELS]
+        missing += [f"**{label}.**" for label, i in zip(FIDELITY_LABELS, at) if i < 0]
+        if all(i >= 0 for i in at) and at != sorted(at):
+            missing.append("the labels in the order " + ", ".join(FIDELITY_LABELS))
+    return missing
+
+
+def test_every_mechanism_and_case_readme_has_its_characteristics_and_fidelity():
+    dirs = sorted({p.parent for p in WORKLOADS.rglob("mechanism.toml")} | {p.parent for p in WORKLOADS.rglob("case.toml")})
+    assert len(dirs) > 30
+    bad = {str(d.relative_to(WORKLOADS)): m for d in dirs if (m := _readme_sections_missing(d / "README.md"))}
+    assert not bad, bad
+
+
+def test_a_readme_missing_a_label_or_out_of_order_is_found(tmp_path):
+    r = tmp_path / "README.md"
+    body = "\n".join(f"**{label}.** x" for label in FIDELITY_LABELS)
+    r.write_text(f"# t\n\n## Characteristics\n\nx\n\n## Fidelity\n\n{body}\n")
+    assert _readme_sections_missing(r) == []
+    r.write_text(f"# t\n\n## Fidelity\n\n{body.replace('**Limits.** x', '')}\n")
+    assert _readme_sections_missing(r) == ["## Characteristics", "**Limits.**"]
+    swapped = body.replace("**Kind.**", "**TMP.**").replace("**Evidence.**", "**Kind.**").replace("**TMP.**", "**Evidence.**")
+    r.write_text(f"# t\n\n## Characteristics\n\nx\n\n## Fidelity\n\n{swapped}\n")
+    assert _readme_sections_missing(r) == ["the labels in the order Kind, Evidence, Matches, Reproducibility, Comparability, Limits"]
+    assert _readme_sections_missing(tmp_path / "none.md") == ["the README itself"]
+
+
+def _fidelity_links(md: pathlib.Path) -> list[pathlib.Path]:
+    return [(md.parent / t).resolve() for t in re.findall(r"\]\(([^)#\s]+)#fidelity\)", md.read_text())]
+
+
+def test_the_generated_files_point_to_every_readme_s_fidelity(tree):
+    # the tool never writes the justification (workloads/README.md, "Every README's characteristics
+    # and fidelity"): it links to it, from each category's and class's README, each case's
+    # description, and the catalog's entry for each case
+    assert catalog.main(["write", "--workloads", str(tree), "--no-shapes"]) == 0
+    cat = (tree / "checkpointing" / "README.md").read_text()
+    assert "[`dcp-save`](dcp-save/) ([fidelity](dcp-save/README.md#fidelity))" in cat
+    case_dirs = sorted(p.parent for p in (tree / "checkpointing" / "dcp-save").rglob("case.toml"))
+    assert case_dirs and all(f"(dcp-save/cases/{c.name}/README.md#fidelity)" in cat for c in case_dirs)
+    for c in case_dirs:
+        assert "[Fidelity](README.md#fidelity)" in (c / "DESCRIPTION.md").read_text()
+        assert f"[fidelity](checkpointing/dcp-save/cases/{c.name}/README.md#fidelity)" in (tree / "CATALOG.md").read_text()
+
+
+def test_every_fidelity_link_in_the_committed_tree_reaches_a_fidelity_section():
+    generated = [*WORKLOADS.glob("*/README.md"), *WORKLOADS.glob("*/*/README.md"), WORKLOADS / "CATALOG.md", *WORKLOADS.rglob("DESCRIPTION*.md")]
+    targets = {t for md in generated for t in _fidelity_links(md)}
+    readmes = {(d / "README.md").resolve() for d in {p.parent for p in WORKLOADS.rglob("mechanism.toml")} | {p.parent for p in WORKLOADS.rglob("case.toml")}}
+    assert readmes <= targets, sorted(str(r.relative_to(WORKLOADS)) for r in readmes - targets)
+    bad = sorted(str(t) for t in targets if not t.is_file() or "\n## Fidelity\n" not in t.read_text())
+    assert not bad, bad
+
+
+def _up_links_missing(d: pathlib.Path) -> list[str]:
+    """What a hand-written README's Characteristics must link to among the generated files: a
+    case its shape, its description, and the catalog; a mechanism its category's (or class's)
+    README and the catalog."""
+    text = (d / "README.md").read_text() if (d / "README.md").is_file() else ""
+    chars = text.split("\n## Characteristics\n", 1)[1].split("\n## ", 1)[0] if "\n## Characteristics\n" in text else ""
+    catalog_md = os.path.relpath(WORKLOADS / "CATALOG.md", d)
+    want = ["(shape.json)", "(DESCRIPTION.md)"] if (d / "case.toml").is_file() else ["(../README.md)"]
+    return [w for w in [*want, f"({catalog_md})"] if w not in chars]
+
+
+def test_every_hand_written_readme_links_up_to_the_generated_files():
+    dirs = sorted({p.parent for p in WORKLOADS.rglob("mechanism.toml")} | {p.parent for p in WORKLOADS.rglob("case.toml")})
+    bad = {str(d.relative_to(WORKLOADS)): m for d in dirs if (m := _up_links_missing(d))}
+    assert not bad, bad

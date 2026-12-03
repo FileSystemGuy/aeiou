@@ -13,6 +13,106 @@ whole: `fit.py` and `agentx.py fit` still write parameters of the retired abstra
 `git show 274b578:workloads/kvcache/lmcache-local-disk/lmcache_local_disk.ast.json` gives. The
 text below is as it was, its paths moved; a dry run of the retired abstract is struck.
 
+## Characteristics
+
+Both abstracts, `lmcache_local_disk_tiered` (G3 alone) and `lmcache_local_disk_tiered_g4` (G3 and
+G4), as of 2026-12-02 (contract 0.35); the cases give their own numbers.
+
+- *Files.* A chunk (256 tokens of every layer's KV) is one file a KV rank (`tp × pp`, `pp` under
+  MLA), `chunk_bytes` divided among them, no header: 32 MiB at Llama 3.1 8B and TP 1, 6 MiB at
+  Llama-4-Scout and TP 8. G3 is one flat directory a LMCache server (`kv/SERVER/`, private by its
+  names); G4 one flat directory, `kv4/`, the same names on every server (shared). Names are
+  content hashes, so placement in the namespace is random; every call is a whole file.
+- *Calls.* A store: `stat` (absent), `open` `NAME.tmp` `O_WRONLY|O_CREAT|O_TRUNC`, one `write`,
+  `close`, `rename` to `NAME.data`. A load: `open` `O_RDONLY`, one `read`, `close`. A lookup: a
+  `stat` of every key past G2's hit, in every adapter. An eviction: `unlink`s in batches of 20 %
+  of the tier's files when it is at 0.8 of its capacity, checked every second. No `fsync`, no
+  listing, no `O_DIRECT`.
+- *Mix.* Read-mostly (0.88 to 0.94 of the bytes read), metadata-heavy (4 to 6 metadata calls a
+  `read` or `write`, about half of them `stat`s), every file read one this run wrote, nearly every
+  read a re-read, the reads skewed; one `mkdir` a G3 directory at the start.
+- *Concurrency.* A node's copies (`max(1, gpus_node div (tp × pp))`), each with `sessions_copy`
+  sessions and their sub-agents as lanes of one timeline, `slots` requests at once an engine;
+  each adapter's lookups, loads, and stores on its own `store_lanes` (4) workers, its unlinks on
+  `evict_lanes` (4). Sessions arrive uniformly over `window_s` and run to their ends.
+- *Scaled by* `--replicas` (copies of the model), `sessions_copy`, the tier sizes (`g1_bytes` to
+  `g4_bytes`), the model (`chunk_bytes`, `tp`, `pp`, `mla`, G1's per-token bytes).
+
+The category's README, [`../README.md`](../README.md), places it among the KV mechanisms, and
+[`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes.
+
+## Fidelity
+
+**Kind.** Three cases, all `unsettled`, each at 1 replica: `agentx-tiered`, `agentx-tiered-g4`,
+`agentx-scout-h100`. No example or use case.
+
+**Evidence.**
+- *Traced:* the calls on a chunk file, from an `strace` capture of LMCache 0.5.5's multi-process
+  server with two `fs_native` adapters under vLLM 0.30.0 and the AgentX replay (2026-11-22,
+  Qwen2.5-0.5B on an 8 GB GPU, the KV passed through shared memory because CUDA's interprocess
+  sharing fails under WSL2; `kit/captures/agentx-mp/replay-two-adapters-strace`, below); two
+  such servers on one directory (2026-11-29, `kit/captures/agentx-mp/two-servers`); the same rig
+  with loads delayed (2026-11-27 to 29, `kit/captures/agentx-mp/read-delay`, `DESIGN_REVIEW.md`
+  §3.100, "The throttled capture"). None of them is a pair judged by `aeiou-trace compare`: no
+  abstract was fitted to their counts.
+- *Read from source, not traced:* vLLM 0.30.0's scheduler parking a request while its KV loads and
+  admitting others (2026-11-27); LMCache 0.5.5's lookup rule, its load rule (every chunk of the
+  hit G2 lacks, the GPU's own included), the load all or nothing by G2's room, the loads only
+  after every adapter's lookup (2026-11-23); the behaviour of one adapter alone (captured with
+  two); G1 under vLLM's hybrid allocator (brief item 85, E6).
+- *Fitted:* the session generator, to SemiAnalysis's AgentX corpus (393 Claude Code sessions;
+  `kit/agentx.py sessions`, `kit/sessions.fit.json`). The in-process connector's captures
+  (2026-10-02 to 11-06, `kit/captures/`) are evidence of the retired form only; its tiers were
+  held to LMCache's `LRUEvictionPolicy` request by request, and that was not repeated for this form.
+
+**Matches.**
+- The store, load, lookup, and eviction calls above and their workers (four an adapter, each
+  adapter its own): the 2026-11-22 capture; held in a dry run by `builder/tests/test_trace.py`
+  (`test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters`).
+- A chunk written to all lower tiers at once: every chunk G2 newly took is stored in each
+  adapter that lacks it, G3 and (in `_g4`) G4, each on its own workers (`submit`), as the
+  capture shows (an adapter's first store of a chunk within 10 ms of the other's).
+- A lookup asks every adapter whatever the other answers; a load from G3 before G4, nothing
+  promoted: the capture. On shared G4 (contract 0.34) a server whose `stat` finds the file
+  writes nothing: the two-server capture; a load answered `ENOENT` (another server unlinked
+  it) ends the hit there: read from the source, no delete racing a load having been captured.
+- Scheduling that responds to storage: `order: "run"` on the timeline (contract 0.30), so the
+  order of the events on the shared cache state follows the run's completions, as vLLM's
+  scheduler reorders; the rig showed its own order and stores following the loads' speed at two
+  and four sessions (the throttled capture).
+
+**Reproducibility.** The demand (sessions, arrivals, prompts and their keys, replies, think and
+tool times) is a function of the abstract, its parameters, the seed, and the replicas, and is
+fingerprinted: `625f8b5e2e2c5331` for all three cases at seed 1 and one replica (2026-12-02,
+`DESIGN_REVIEW.md` §3.100, "Item 87: the group statement"). The ops follow the run; the plan a
+dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
+Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
+moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
+
+**Comparability.** Demand-level: every system under test is asked the same demand (`aeiou run
+--expect-demand`), `aeiou run` needs `--order-log DIR` and writes each lane's clocks and the
+storage's answers, and `aeiou dry-run --order DIR` fed that log reproduces the run's ops and
+fingerprint. The gate after the run judges every `stat`, `open`, `unlink`, and `rename` answer
+against every host's changes of names: an answer no order of the calls explains, stale past
+`--stale-window` (default 60 s), makes the run invalid, a chunk found missing on a private G3
+among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLOSED is `sync`.
+
+**Limits.**
+- Every case is `unsettled`; neither tiered case is held to a capture judged by compare.
+- The load rule (5.6 times the reads of the in-process form), one adapter alone, the default
+  (CUDA) transfer mode, and `fs_native`'s `O_DIRECT` option are not traced; an adapter's unlinks
+  run on eviction lanes of their own, not its workers.
+- Not built or not measured: an engine of TP > 1 against a capture (a chunk's rank files are
+  counted, stored, and evicted together, a stated assumption), LMCache's layer-wise mode, what an
+  engine holds derived from its pool (brief item 83 (c)), MoE lockstep, a run at a case's size
+  (the plan at seed 1 ran 51.9 hours of planned time when measured 2026-11-23), a run on several
+  real hosts, the WG's operating point and ramp (40 sessions on 16 slots is the scratch port's
+  load; item 74), and the score by load point at an SLA (brief item 83 (i)).
+- A request's service time is the corpus's measured time, not a model of prefill and decode; a
+  miss costs no GPU time; G2's room is the plan's at the request's instant.
+
+## The ShareGPT capture of the retired form (2026-10-02; captured again 2026-11-05)
+
 `ABSTRACTS.md` §11, row 8: vLLM with LMCache's local-disk backend on the loopback NFS mount
 of `runner/REFERENCE.md` §7, under a replay of public chat conversations (`replay.py`, ShareGPT).
 What was read off the trace is in `ABSTRACTS.md` §8 and `DESIGN_REVIEW.md` §3.51 (the call

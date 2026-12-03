@@ -8,6 +8,6 @@ Also searched for as: inference, serving, cold start, weights.
 
 ## Mechanisms
 
-- [`safetensors-load`](safetensors-load/): transformers-safetensors, safetensors; cases: five-tensors, gpt2-random
+- [`safetensors-load`](safetensors-load/) ([fidelity](safetensors-load/README.md#fidelity)): transformers-safetensors, safetensors; cases: [five-tensors](safetensors-load/cases/five-tensors/README.md#fidelity), [gpt2-random](safetensors-load/cases/gpt2-random/README.md#fidelity)
 
 The catalog of every case: [`CATALOG.md`](../CATALOG.md).

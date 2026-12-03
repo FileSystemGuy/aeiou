@@ -5,6 +5,53 @@ with LMCache's two L2 adapters active together, G3 on a node-local drive and G4 
 each a directory under test of its own (namespaces `kv` and `kv4`; `--endpoint kv4=DIR` places
 G4's on the shared system, `--root` or `--endpoint kv=DIR` G3's on the node's drive).
 
+## Characteristics
+
+At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-02 at contract 0.35; the
+same sessions as `agentx-tiered`): 25,692,023 ops, 14,725,946 `stat` (every lookup and store stats
+each tier), 3,534,744 `open` and as many `close`, 3,278,808 whole-file reads of 32 MiB from the
+two tiers together (100.1 TiB; the split between G3 and G4 is not in the shape), 255,936 files
+written and renamed into place, 127,968 to each tier (7.8 TiB), 105,908 `unlink`s, one `mkdir`.
+0.88 of the bytes read, 6.3 metadata calls a data call, nearly every read a re-read of a file this
+run wrote, the reads skewed. G3 (960 GB) is small enough to evict within the run and G4 (7.68 TB)
+serves what it dropped; both sizes are this project's, not the WG's.
+[`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these parameters, and the case's row
+of [`CATALOG.md`](../../../../CATALOG.md) its attributes beside the others'.
+
+## Fidelity
+
+As the mechanism's (`../../README.md`, "Fidelity"), plus:
+
+**Kind.** `unsettled`, at 1 replica: a what-if of `agentx-tiered` (brief item 78), its tier sizes
+chosen to exercise both tiers, its load the scratch port's.
+
+**Evidence.** No capture of its own. Two adapters together are what the 2026-11-22 capture
+traced (at the lab's sizes, G3 2 GB and G4 6 GB, Qwen2.5-0.5B); a shared G4 between servers is the
+2026-11-29 two-server capture's, on one host.
+
+**Matches.** The mechanism's: each new chunk stored to G3 and G4 at once, each on its own workers
+(`store`, `store4`); a lookup `stat`ting both tiers; G3 loaded before G4; a G4 store skipped when
+its `stat` finds the file (contract 0.34). Its own counts are held to nothing: some 58 `stat`s in
+a tier for each file written to it, where the capture has 7 or 8, and 12.8 chunks read for each
+file written to either, where it has 0.86 (other sizes and sessions), follow from rules read from
+the source (the lookup's, the load's).
+
+**Reproducibility.** Demand `625f8b5e2e2c5331` at seed 1 and one replica, the same as
+`agentx-tiered`'s; plan fingerprint `df6515830331f288` (`DESIGN_REVIEW.md` §3.100, "Item 87: the
+group statement"); across seeds `stable = false`, `read_share`, `metadata`, and `skew` moving.
+
+**Comparability.** Demand-level, as the mechanism's; a run places G4 with `--endpoint kv4=DIR`,
+and the gate after the run judges G4's names against every host's changes.
+
+**Limits.** Each adapter's workers bound their unfinished bytes by G2 separately, where LMCache
+has one G2; the tier sizes are not the WG's; and the mechanism's limits.
+
+Since 2026-12-01 the sample is a node's: item 84's stage 1 (contract 0.31, commit 9a21a39) made
+a case a node's copies sharing its G3 rather than one engine, and the chunk reads rose from
+934,691 to 3,247,189 at seed 1 and one replica; item 87 (2026-12-02) retired the padding that
+shifted the draws, giving 3,278,808 and one demand for every KV case. The counts and
+fingerprints are those of "Characteristics" above; those below are earlier samples.
+
 G3 is a 960 GB drive (28,610 chunks) and G4 7.68 TB (228,881 chunks). These two sizes are this
 project's, chosen so that both tiers are exercised within the run, not the WG's: at them G3
 reaches its watermark and unlinks most of what it took, G4 never reaches its own, and so G4 serves

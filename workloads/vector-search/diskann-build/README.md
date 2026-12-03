@@ -7,6 +7,60 @@ larger than memory takes. On the loopback NFS mount of `runner/REFERENCE.md` §7
 off the trace is in `ABSTRACTS.md` §7 and `DESIGN_REVIEW.md` §3.50. The index it leaves is
 the one `../diskann-search` searches.
 
+## Characteristics
+
+One builder process, one op at a time, over one input file (the base, `n × dim × 4` bytes) and
+the files it writes. It reads the base whole about twenty times at 13 shards: five passes through
+a 64 MiB block reader (an 8,191-byte stream fill and the rest of each block, then the last partial
+block row by row with two `lseek`s that move nothing per row) and loads into memory (one 64 MiB
+read, then the rest in calls of at most 2 GiB less a page), one of them per shard. It writes the
+PQ file in one call; per shard an ids file, a copy of its rows (read back through the stream),
+its graph, and a second copy of the rows, in 8 KiB writes; the merge reads every ids file and
+graph with one call each, writes the merged graph in one, and unlinks the shards' files; the
+layout reads the merged graph back and writes the disk index in pieces of 64 MiB and a sector;
+then a sample of the base. No `fsync`. Large sequential reads, small sequential writes, the
+shards' files read back (all but the second copy of the rows) and deleted, and long compute between phases (PQ
+training, partition, a build per shard), which dominates the run's time. What scales it: `n`,
+`dim`, `degree`, and `shards` (from the build's memory budget).
+
+Generated: its category's README, [`vector-search`](../README.md), and every case side by side,
+[`CATALOG.md`](../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
+
+## Fidelity
+
+**Kind.** One example, `sift1m-13-shards`, at 1 replica (one builder); no use case.
+
+**Evidence.** One capture, 2026-10-02: `strace -f --seccomp-bpf` of diskannpy 0.7.0's
+`build_disk_index` on SIFT1M (degree 64, build list 100, build memory 0.25 GB so that it shards,
+13 shards, 20 threads) over loopback NFS; the trace was not kept, its metrics were.
+`kit/params.py` fits the sizes from the trace and the index. Its verdict is `not-accepted`: seven
+rows are outside, each with its reason in `trace.tolerances.json` (the run-length histograms
+count runs, a third to a half of them the small files and headers not modeled; the traced files
+begin with a header, so their 8 KiB writes rewrite the last block of the one before and the
+abstract's do not; two reuse distances, cause not isolated). The wire was measured once from the
+mount's counters (`DESIGN_REVIEW.md` §3.50). The compute is not in a trace's metrics.
+
+**Matches.**
+- Reads, writes, and `lseek`s issued, and bytes read and written, within 0.1 % of the trace's;
+  read and write request sizes, bytes in multi-op read runs, and the share of block reads that
+  read a write within 0.01; 14 fewer `unlink`s (13 of files already gone and one of a file it
+  does not write) (`builder/tests/test_trace.py`, `test_diskann_build_abstract_matches_the_trace`).
+- The wire: 497 / 3,334 / 43 / 52 NFS READ / WRITE / COMMIT / REMOVE against DiskANN's
+  491 / 3,337 / 49 / 61 (§3.50).
+
+**Reproducibility.** The abstract draws nothing: its ops are a function of its parameters, the
+same at every seed and on every host count and backend (`shape.json`: `stable`, every spread 0).
+
+**Comparability.** Operation-level, under `sync`: the abstract declares no API, and the traced
+build's calls are plain `read` and `write`.
+
+**Limits.** The compute is the traced run's under `strace` (PQ training 59 s, partition 91 s,
+20 s a shard as an upper bound; the untraced build took 161 s in all), not fitted. Shards are
+modeled at one size (traced 52 to 111 MB); streams the builder interleaves are issued in turn;
+the files' small headers and probes are not modeled; the unsharded build is not modeled. The
+traced base was smaller than the client's memory, so its twenty reads were one on the wire; a
+base larger than memory, the case this abstract exists for, is not measured.
+
 Versions: Python 3.11, diskannpy 0.7.0 (no wheel for 3.12), numpy 1.25.0, Linux 6.18. The
 corpus is `ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz`.
 

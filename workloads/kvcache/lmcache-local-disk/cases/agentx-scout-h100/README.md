@@ -7,6 +7,40 @@ Llama-4-Scout proposed" and "Item 85's stage B: the nodes and the rank files bui
 sessions are a 1M-context Claude's; Scout serves them at vLLM's documented 1,000,000-token
 `max_model_len` on 8×H100 (the corpus's longest prompt is 989,824 tokens).
 
+## Characteristics
+
+At seed 1 and one replica (one engine of TP 8 on one node, 40 sessions over an hour on 16 slots;
+[`shape.json`](shape.json), measured 2026-12-02 at contract 0.35): 135,247,073 ops, every chunk
+call issued for each of its 8 KV-rank files of 6 MiB: 55,476,368 `stat`, 26,183,872 `open` and as
+many `close`, 25,160,128 whole-file reads (144.0 TiB), 1,023,744 files written and renamed into
+place (127,968 chunks, 5.9 TiB), 195,344 `unlink`s (G3, a 7.68 TB drive, evicts within the run),
+one `mkdir`. 0.94 of the bytes read, 4.2 metadata calls a data call, nearly every read a re-read
+of a file this run wrote, the reads skewed. [`DESCRIPTION.md`](DESCRIPTION.md) is the whole
+abstract at these parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its
+attributes beside the others'.
+
+## Fidelity
+
+As the mechanism's (`../../README.md`, "Fidelity"), plus:
+
+**Kind.** `unsettled`, at 1 replica (the reasons at the end).
+
+**Evidence.** No capture of LMCache with Scout or of any engine of TP > 1. The model's numbers are
+read from its `config.json` and `model.safetensors.index.json` (unsloth's mirror) and vLLM's
+Llama 4 post (2026-12-01, `DESIGN_REVIEW.md` §3.100, "Item 85's stage B"); G1 under vLLM's
+hybrid allocator is read from vLLM's source, not traced.
+
+**Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
+read from its source; vLLM's startup check is a constraint judged at resolve.
+
+**Reproducibility.** Demand `625f8b5e2e2c5331` at seed 1 and one replica, the same sessions as
+`agentx-tiered`; across seeds `stable = false`, `read_share`, `metadata`, and `skew` moving.
+
+**Comparability.** Demand-level, as the mechanism's.
+
+**Limits.** A chunk's rank files are counted, stored, and evicted together (a stated assumption);
+MoE lockstep across data-parallel ranks is not modelled; and the mechanism's limits.
+
 Two fragments: `llama4-scout.params.json`, the model's (196,608 bytes of KV a token over its 48
 layers, a chunk of 256 tokens 48 MiB, one file a KV rank of 6 MiB at TP 8, LMCache 0.5.5
 storing the 36 chunked-local layers as full attention; G1 keeping every token of the 12 global

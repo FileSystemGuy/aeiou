@@ -15,6 +15,91 @@ case each (`cases/<case>/`: `params.json` and `captures/2026-10-01/trace.metrics
 
 What was read off the traces is in `ABSTRACTS.md` §4 and `DESIGN_REVIEW.md` §3.47.
 
+## Characteristics
+
+Read-only, once. Every rank (one actor a GPU, `replicas × tp × pp`) reads the step's
+`.metadata`, the same small file for all (`ceil(meta_bytes / meta_buf)` fills, no EOF read),
+then its shard file `__{rank div shard_readers}_0.distcp` (`shard_readers` ranks to a file; 1,
+every rank its own, when fully sharded), one `torch.load` per item through one Python
+`BufferedReader` of `buf`, the shard file system's `st_blksize` (1 MiB on the traced mount,
+read from the storage under test by `aeiou run`). The items are taken in the sorted order of
+their names (`read_order`: `layer10` before `layer2`), not the order they lie in the file.
+
+- Per item 26 tells (`lseek(0, SEEK_CUR)`), and the seeks and fills of `buf` bytes that depend
+  on where the previous item left the buffer (`bst @ k-1`): an item wholly inside the buffer
+  costs no read; an item longer than the buffer costs five fills (at its start, at its start
+  again after a seek to its end, 4 KiB before its end, at its second record, at its start once
+  more) and one direct read of the rest of its storage; the item at the end of the file six
+  short fills more.
+- So 82 % to 94 % of the calls are `lseek` (the cases' shapes), the reads are `buf`-sized fills and one large read
+  per large item, the offsets go back and forth within each item and jump with the name
+  order, and some bytes are read twice (`reread` 16 % to 22 % in the cases' shapes).
+- No writes. The namespaces are inputs (V14): the files a `dcp_save` run wrote, with the
+  `.aeiou-namespace.json` it left; the run may not modify them. One barrier at the end; the
+  span `load` times a rank's restore to its shard's `close`.
+- Scaled by the checkpoint's parameter table (`items`, `item_bytes`, `item_off`, `read_order`,
+  written from a real checkpoint's `.metadata` by `kit/params.py`), `meta_bytes`,
+  `shard_readers`, and the GPU count.
+
+Generated: its category's README, [`checkpointing`](../README.md), and every case side by side, [`CATALOG.md`](../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
+
+## Fidelity
+
+**Kind.** Four cases, all at 2 GPUs (`--replicas 2`, TP = PP = 1): three examples, each a
+traced checkpoint (`small-last-6-items`, `mixed-9-items`, `name-order-17-items`), and
+`four-items`, unsettled, placeholders until a real model's restore on an accelerator replaces
+them (`PROJECT_BRIEF.md` §6 item 45 (b), not built). No use case yet.
+
+**Evidence.** Three captures, 2026-10-01, one a case: `torch.distributed.checkpoint.load`,
+torch 2.14.1+cpu, Python 3.12.3, Linux 6.18, two gloo ranks on CPU, `DTensor`s sharded over
+the ranks, each rank its own shard, through the loopback NFS mount, cold (`fsync` and
+`POSIX_FADV_DONTNEED` before), under `strace -f` from the start (`kit/load.py`; the commands
+below). The raw traces are not retained; their metrics are, and `aeiou-trace compare --judge`
+gives `accepted` on each (`capture.toml`). What was read off them is in `ABSTRACTS.md` §4 and
+`DESIGN_REVIEW.md` §3.47; the buffer carried from item to item was chosen over four conditions
+after the third trace (§3.48), and the choices confirmed by the user 2026-10-02 (§3.54).
+
+**Matches.** `builder/tests/test_trace.py` (`test_checkpoint_restore_abstract_matches_the_trace_of_dcp_load`)
+dry-runs the abstract at each example and holds it to its capture: every call on `.metadata`
+and the shard file with its count (the parent directory's `stat` aside), equal read-size
+buckets, the largest distance at most 0.05, and bytes read equal for `mixed-9-items` and
+`name-order-17-items` and 88 bytes over for `small-last-6-items`. So the name order, the
+buffer chain across runs of small items longer than the buffer (`name-order-17-items`), the
+small items between large ones (`mixed-9-items`), and the small item at the end of the file
+(`small-last-6-items`) are each checked. `builder/tests/test_kits.py` checks `kit/params.py`
+(the table from a `.metadata`) and `kit/load.py` against a stand-in `torch`;
+`runner/aeiou/tests/golden.rs` pins the AST hash and the fingerprint at `four-items`' values.
+
+**Reproducibility.** The abstract draws nothing: the op multiset, and with it the fingerprint,
+is a function of the parameters, the replicas, and the storage-reported `buf` and `meta_buf`,
+on every host count and backend; the seed changes nothing (`golden.rs`,
+`seed_changes_drawn_workloads_only`; every case's `shape.json` `stable`, nothing `moving`). A
+storage that reports another `st_blksize` is given other ops, as the application would be:
+`mixed-9-items` is 626 ops at 1 MiB and 690 at `--st-blksize 4096` (dry run, 2026-12-03).
+
+**Comparability.** Operation-level: every system under test is given the same ops, and results
+compare by the fingerprint and the lock's workload id, which covers the `st_blksize` rule while
+the report holds the number (`schema/README.md`). The abstract declares no backend, so a run is
+buffered `sync`; another backend is another workload (`DESIGN_REVIEW.md` §3.48). What is read
+is what a `dcp_save` run wrote, checked by its namespace manifest.
+
+**Limits.**
+
+- Traced at 2 ranks, at most 17 items, CPU tensors, one NFS mount with a 1 MiB buffer, and
+  only with `shard_readers` 1: the fan-in of replicated state saved once is not traced.
+  `hdr`, `trailer`, `rec2`, `eocd_scan`, and `tail_back` are torch 2.14's archive layout and its
+  zip reader's; another version changes the numbers. A small last item has its records 44
+  bytes nearer its ends than `rec2` and `tail_back` say (the 88 bytes above).
+- `.metadata` was traced only below one buffer; its reads above one are an extrapolation.
+- Not modelled: the `stat` and `access` of the checkpoint directory's parent per rank (no
+  `access` op, no handle for a namespace's parent).
+- Restore into the same topology only (`ABSTRACTS.md` §4a): a rank reads its own shard, never
+  parts of others' after a change of topology.
+- Only `small-last-6-items`' checkpoint (items and offsets) is one a committed `dcp_save` case
+  writes (`toy-6-items` at step 100); the other two examples' were written by the kit.
+
+## How the traces were taken
+
 Versions: Python 3.12.3, torch 2.14.1+cpu, Linux 6.18.
 
 ```

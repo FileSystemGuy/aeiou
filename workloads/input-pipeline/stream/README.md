@@ -8,5 +8,5 @@ Also searched for as: iterable, sharded, webdataset.
 
 ## Mechanisms
 
-- [`parquet`](parquet/): pyarrow, parquet; cases: imagenet-rows
-- [`tfrecord`](tfrecord/): tf-data, tfrecord; cases: imagenet-records
+- [`parquet`](parquet/) ([fidelity](parquet/README.md#fidelity)): pyarrow, parquet; cases: [imagenet-rows](parquet/cases/imagenet-rows/README.md#fidelity)
+- [`tfrecord`](tfrecord/) ([fidelity](tfrecord/README.md#fidelity)): tf-data, tfrecord; cases: [imagenet-records](tfrecord/cases/imagenet-records/README.md#fidelity)

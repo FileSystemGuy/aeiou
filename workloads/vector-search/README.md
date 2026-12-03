@@ -8,8 +8,8 @@ Also searched for as: vector database, vdb, ann, rag, retrieval, embeddings.
 
 ## Mechanisms
 
-- [`diskann-build`](diskann-build/): diskann, diskann-index; cases: sift1m-13-shards
-- [`diskann-search`](diskann-search/): diskann, diskann-index; cases: sift1m-cache, sift1m-nocache
-- [`faiss-ivf-ondisk`](faiss-ivf-ondisk/): faiss, faiss-ivf-ondisk; cases: sift1m-ivf1024-pq32
+- [`diskann-build`](diskann-build/) ([fidelity](diskann-build/README.md#fidelity)): diskann, diskann-index; cases: [sift1m-13-shards](diskann-build/cases/sift1m-13-shards/README.md#fidelity)
+- [`diskann-search`](diskann-search/) ([fidelity](diskann-search/README.md#fidelity)): diskann, diskann-index; cases: [sift1m-cache](diskann-search/cases/sift1m-cache/README.md#fidelity), [sift1m-nocache](diskann-search/cases/sift1m-nocache/README.md#fidelity)
+- [`faiss-ivf-ondisk`](faiss-ivf-ondisk/) ([fidelity](faiss-ivf-ondisk/README.md#fidelity)): faiss, faiss-ivf-ondisk; cases: [sift1m-ivf1024-pq32](faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/README.md#fidelity)
 
 The catalog of every case: [`CATALOG.md`](../CATALOG.md).

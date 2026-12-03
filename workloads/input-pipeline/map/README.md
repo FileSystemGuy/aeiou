@@ -8,6 +8,6 @@ Also searched for as: random access, map-style.
 
 ## Mechanisms
 
-- [`file-per-sample`](file-per-sample/): pytorch-dataloader, file-per-sample; cases: imagefolder-jpeg, jpeg-50m
-- [`hdf5`](hdf5/): h5py, hdf5; cases: rgb256-rows
-- [`npy-per-sample`](npy-per-sample/): numpy, npz; cases: npy-140mib, npy-8mib, unet3d-a100, unet3d-b200, unet3d-h100
+- [`file-per-sample`](file-per-sample/) ([fidelity](file-per-sample/README.md#fidelity)): pytorch-dataloader, file-per-sample; cases: [imagefolder-jpeg](file-per-sample/cases/imagefolder-jpeg/README.md#fidelity), [jpeg-50m](file-per-sample/cases/jpeg-50m/README.md#fidelity)
+- [`hdf5`](hdf5/) ([fidelity](hdf5/README.md#fidelity)): h5py, hdf5; cases: [rgb256-rows](hdf5/cases/rgb256-rows/README.md#fidelity)
+- [`npy-per-sample`](npy-per-sample/) ([fidelity](npy-per-sample/README.md#fidelity)): numpy, npz; cases: [npy-140mib](npy-per-sample/cases/npy-140mib/README.md#fidelity), [npy-8mib](npy-per-sample/cases/npy-8mib/README.md#fidelity), [unet3d-a100](npy-per-sample/cases/unet3d-a100/README.md#fidelity), [unet3d-b200](npy-per-sample/cases/unet3d-b200/README.md#fidelity), [unet3d-h100](npy-per-sample/cases/unet3d-h100/README.md#fidelity)

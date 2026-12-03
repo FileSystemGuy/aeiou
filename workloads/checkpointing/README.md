@@ -8,7 +8,7 @@ Also searched for as: checkpoint, restore, resume, checkpoint/restart.
 
 ## Mechanisms
 
-- [`dcp-load`](dcp-load/): torch-dcp, dcp; cases: four-items, mixed-9-items, name-order-17-items, small-last-6-items
-- [`dcp-save`](dcp-save/): torch-dcp, dcp; cases: four-items, toy-6-items
+- [`dcp-load`](dcp-load/) ([fidelity](dcp-load/README.md#fidelity)): torch-dcp, dcp; cases: [four-items](dcp-load/cases/four-items/README.md#fidelity), [mixed-9-items](dcp-load/cases/mixed-9-items/README.md#fidelity), [name-order-17-items](dcp-load/cases/name-order-17-items/README.md#fidelity), [small-last-6-items](dcp-load/cases/small-last-6-items/README.md#fidelity)
+- [`dcp-save`](dcp-save/) ([fidelity](dcp-save/README.md#fidelity)): torch-dcp, dcp; cases: [four-items](dcp-save/cases/four-items/README.md#fidelity), [toy-6-items](dcp-save/cases/toy-6-items/README.md#fidelity)
 
 The catalog of every case: [`CATALOG.md`](../CATALOG.md).

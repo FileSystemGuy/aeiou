@@ -6,6 +6,63 @@ What was read off it is in `ABSTRACTS.md` §1 and `DESIGN_REVIEW.md` §3.43.
 
 Versions: Python 3.12.3, torch 2.14.1+cpu, torchvision 0.29.1+cpu, Pillow 12.3.0, Linux 6.18.
 
+## Characteristics
+
+- **Files.** One JPEG per sample, `train/{id div 1300:05}/img_{id:09}.jpg` (1,300 a directory,
+  ImageNet-1k's largest class), sizes lognormal(median `sample_median`, sigma 0.45): median
+  110 KiB, mean about 120 KiB in both cases. Read-only; nothing is written.
+- **Calls per sample.** open, fstat, `ioctl(TCGETS)` (ENOTTY), `lseek(CUR)`, `lseek(SET)` (PIL's
+  `seek(0)`), reads of `st_blksize` to the short read at EOF (on NFS with rsize 1 MiB, one read
+  of the whole file and one that returns 0), close. A small-file workload: per sample, six
+  metadata and local calls for one or two reads.
+- **Walk.** At start, per GPU, ImageFolder's walk: per class directory a `stat`, open, fstat,
+  readdir, close; with `inventory`, a read of `train/inventory.txt` in its place. At 50 million
+  files (`jpeg-50m`) the walk is 38,462 directories a GPU, and metadata is 7.5 ops a data op;
+  1.5 in `imagefolder-jpeg`.
+- **Pattern and concurrency.** The files in a keyed shuffle without replacement per epoch (map
+  access), split by global GPU id; `workers` DataLoader processes per GPU, `prefetch` batches
+  ahead; each step a batch, `step_time` of compute, and a barrier with every GPU.
+- **Reuse.** Only across epochs (half the bytes in the two-epoch example; none in `jpeg-50m`).
+- **Scaled by** `samples` (the submission's), `steps`, `batch`, `workers`, and the replicas.
+
+Generated: its category's README, [`input-pipeline/map`](../README.md), and every case side by side, [`CATALOG.md`](../../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
+
+## Fidelity
+
+**Kind.** One example case, `imagefolder-jpeg`, traced at one GPU; one case of kind `unsettled`,
+`jpeg-50m`, placeholders at 1 replica. No use case yet.
+
+**Evidence.** The capture of 2026-10-01: `kit/train.py` (`ImageFolder` and
+`DataLoader(shuffle, drop_last)`, batch 16, 2 workers, 2 epochs) under `strace -f` on the loopback
+NFS v4.2 mount, versions above, over 3,200 real JPEGs from `kit/mkcorpus.py`; the metrics are
+kept, the 34 MB trace is not. `aeiou-trace compare --judge` gives `accepted`
+(`cases/imagefolder-jpeg/captures/2026-10-01/capture.toml`). What was read off it:
+`DESIGN_REVIEW.md` §3.43.
+
+**Matches.** The per-file calls and the walk: `builder/tests/test_trace.py`
+(`test_small_file_abstract_matches_the_trace_of_the_real_loader`) holds the dry run's op counts
+equal to the capture's but for the one listing of the dataset root, the read request sizes
+equal, and every compared distribution within 0.06 (the corpus's sizes are near the abstract's
+draws, not equal, and the order differs). `test_trace_of_the_runner_matches_its_dry_run` holds
+an strace of `aeiou run` to its dry run for this abstract.
+
+**Reproducibility.** The op multiset, and with it the fingerprint, is a function of the
+abstract, its parameters, the seed, and the replicas, on every host count and backend: the
+Feistel shuffle is split by global GPU id, never by host. Both cases' `shape.json` are `stable`
+across seeds 1, 2, and 3, nothing `moving`.
+
+**Comparability.** Operation-level: every system under test is given the same ops, compared by
+the fingerprint and the lock's workload id.
+
+**Limits.** One host, one GPU, loopback NFS; no multi-GPU capture. The corpus is a stand-in of
+synthetic JPEGs, not ImageNet, and the lognormal's sigma 0.45 is a literal in the contract
+(`PROJECT_BRIEF.md` §6 item 37). The `inventory` phase's shape is `[measure]`. The listing of the
+dataset root is not modelled. Decode and augmentation are not modelled apart from `step_time`,
+which in the example is not fitted to the trace (105 ms). `jpeg-50m` is unsettled: no job
+stands behind its values, and it waits for a use case, a real job on an accelerator.
+
+## The capture
+
 | File | What |
 |---|---|
 | `kit/mkcorpus.py` | writes 3,200 real JPEGs at `train/{id div 1300:05}/img_{id:09}.jpg`, sizes near lognormal(110 KiB, 0.45) |

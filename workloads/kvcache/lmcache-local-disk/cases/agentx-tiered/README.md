@@ -6,15 +6,56 @@ WG's example sizes (`DESIGN_REVIEW.md` §3.99, note "Tier names"): G1 is 180 GiB
 Llama 3.1 8B's bf16 weights (21,125 blocks of 64 tokens), G2 490 GiB of host DRAM (15,680
 chunks), G3 a 7.68 TB drive (228,881 chunks), at the model's 128 KiB of KV a token.
 
-Its kind is not settled: `aeiou run` refuses a timeline until brief item 72 (7) is built, so the
-case is checked and dry-run only; 40 sessions over an hour on 16 slots is the scratch port's load,
-not the WG's operating point (item 72 (1), the ramp, and item 74's retargeting decide it); and the
-~~calls on a chunk file are the in-process connector's, until item 74 captures the multi-process
-`fs_native` adapter~~ calls on a chunk file and the rules of a lookup are, since 2026-11-23 (brief
-item 70), those of LMCache's multi-process server with one `fs_native` adapter, the `_g4`
-abstract's with G4 left out (captured with two adapters; one alone read from the source, not
-traced). At these sizes G3 never reaches its watermark within the run, so no file is
-unlinked; G1 and G2 hold far less than the sessions' contexts, so most reuse is read from G3.
+## Characteristics
+
+At seed 1 and one replica (one engine of Llama 3.1 8B at TP 1, 40 sessions arriving over an hour
+on 16 slots; [`shape.json`](shape.json), measured 2026-12-02 at contract 0.35): 17,711,270 ops,
+7,362,973 `stat`, 3,406,776 `open` and as many `close`, 3,278,808 whole-file reads of 32 MiB
+(100.1 TiB), 127,968 files written and renamed into place (3.9 TiB), one `mkdir`, and no `unlink`:
+G3 never reaches its watermark, so its eviction path is not exercised. Some 26 chunks read for
+every file written; 0.94 of the bytes read, 4.2 metadata calls a data call, nearly every read a
+re-read of a file this run wrote, the reads skewed. [`DESCRIPTION.md`](DESCRIPTION.md) is the
+whole abstract at these parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md)
+its attributes beside the others'.
+
+## Fidelity
+
+As the mechanism's (`../../README.md`, "Fidelity"), plus:
+
+**Kind.** `unsettled`, at 1 replica: the load is the scratch port's, not the WG's operating
+point (brief item 74), and no job stands behind it.
+
+**Evidence.** No capture of its own: the calls are those captured on Qwen2.5-0.5B with two
+adapters; Llama 3.1 8B and one adapter alone were not traced.
+
+**Matches.** The mechanism's; its own counts are held to nothing.
+
+**Reproducibility.** Demand `625f8b5e2e2c5331` (8,103 statements) and plan fingerprint
+`9ca1eb8c072d9882` at seed 1 and one replica (`aeiou dry-run`, 2026-12-03); across seeds
+`stable = false`, `read_share`, `metadata`, and `skew` moving.
+
+**Comparability.** Demand-level, as the mechanism's: `--order-log`, `--expect-demand
+625f8b5e2e2c5331` at seed 1 and one replica, the dry run fed the log, the gate after the run.
+
+**Limits.** G1 is 180 GiB less the weights, vLLM's `gpu_memory_utilization` and activations not
+taken off; no unlink at these sizes; and the mechanism's limits.
+
+Its kind is not settled: ~~`aeiou run` refuses a timeline until brief item 72 (7) is built, so the
+case is checked and dry-run only;~~ (`aeiou run` runs it since item 72 (7), 2026-11-13/14) 40
+sessions over an hour on 16 slots is the scratch port's load, not the WG's operating point (item
+72 (1), the ramp, and item 74's retargeting decide it); and the ~~calls on a chunk file are the
+in-process connector's, until item 74 captures the multi-process `fs_native` adapter~~ calls on a
+chunk file and the rules of a lookup are, since 2026-11-23 (brief item 70), those of LMCache's
+multi-process server with one `fs_native` adapter, the `_g4` abstract's with G4 left out (captured
+with two adapters; one alone read from the source, not traced). At these sizes G3 never reaches
+its watermark within the run, so no file is unlinked; G1 and G2 hold far less than the sessions'
+contexts, so most reuse is read from G3.
+
+Since 2026-12-01 the sample is a node's: item 84's stage 1 (contract 0.31, commit 9a21a39) made
+a case a node's copies sharing its G3 rather than one engine, and the chunk reads rose from
+969,633 to 3,414,253 at seed 1 and one replica; item 87 (2026-12-02) retired the padding that
+shifted the draws, giving 3,278,808 and one demand for every KV case. The counts and
+fingerprints are those of "Characteristics" above; those below are earlier samples.
 
 Since 2026-11-29 the abstract's timeline follows the run (`order: run`, contract 0.30; the
 mechanism's README, "The order follows the run, and the demand is stated"): `aeiou run` needs
@@ -36,5 +77,7 @@ already holds too, where the in-process connector read from the chunk the GPU he
 is read from the server's source and not traced. The first planned hour holds 34,352 of the
 writes and 48,943 of the reads.
 
-No capture: the tiers' behaviour is held to LMCache 0.5.5's own `LRUEvictionPolicy` request by
-request (`DESIGN_REVIEW.md` §3.99, addendum "Built"), not to a trace.
+No capture: the tiers' behaviour ~~is~~ was held to LMCache 0.5.5's own `LRUEvictionPolicy`
+request by request (`DESIGN_REVIEW.md` §3.99, addendum "Built"), not to a trace, in the in-process
+form; that is the in-process policy and was not held again for the multi-process server's form
+(2026-11-23).

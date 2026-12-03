@@ -7,7 +7,38 @@ issues the application's calls; not a job anyone runs as a benchmark (`DESIGN_RE
 
 Its CPU (`distance`) is not fitted: 0.4 ms a query, the value the abstract's defaults held.
 
-Its parameters hold at 1 GPU, the count it was traced at. Captures:
+## Characteristics
+
+At 1 replica (`shape.json`, seeds 1 to 3): one process reads a 664 KiB index file in seven reads
+and opens a lists file of 1,024 lists (38.3 MiB of lists, median 36 KB), then makes 20 search
+calls of one query, each touching 64 lists, ids then codes: 2,572 ops, 2,567 of them reads
+(median request 28 KiB), 2 `open`, 2 `close`, 1 `fstat`; 48.3 MiB read, nothing written; 42 %
+of the bytes read are re-reads of popular lists.
+
+Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at
+these parameters, [`DESCRIPTION.md`](DESCRIPTION.md); every case side by side,
+[`CATALOG.md`](../../../../CATALOG.md).
+
+## Fidelity
+
+As the mechanism's, plus:
+
+**Kind.** Example, at 1 replica, the count it was traced at.
+
+**Evidence.** The capture of 2026-10-01 (faiss-cpu 1.15.1), verdict `nothing-judged`; `kit/faults.py`
+and the index for what the mapping hides.
+
+**Matches.** Every call the trace sees, and 2,560 unseen touches more
+(`builder/tests/test_trace.py`).
+
+**Reproducibility.** `stable`, nothing `moving`.
+
+**Comparability.** Operation-level, under `mmap`.
+
+**Limits.** The mechanism's; at this small file the slot layout's read-around costs about 1.8 times
+the real file's NFS READs over 20 cold queries (764 to 778 against 435; `DESIGN_REVIEW.md` §3.49).
+
+Its parameters hold at 1 replica, the count it was traced at. Captures:
 
 - `captures/2026-10-01/`: `trace.metrics.json`, `trace.tolerances.json`
 

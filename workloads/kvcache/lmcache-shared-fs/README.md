@@ -13,6 +13,65 @@ load (the model's replies byte for byte the same) on the loopback mount of
 Versions, model, `serve.sh`, `replay.py`, and `fit.py` are those of `../lmcache-local-disk/kit/`;
 only `kit/lmcache.yaml` differs (`remote_url` in place of `local_disk`).
 
+## Characteristics
+
+Two abstracts of one request stream on two states of the store (`lmcache_shared_fs.py`, contract
+0.33): `lmcache_shared_fs`, an engine filling an empty store, and `lmcache_shared_fs_reader`, a
+cold engine reading the store the first left (an `input` namespace, `same_run`).
+
+- *Files.* One flat directory; a chunk is a file of a 28-byte header and `chunk_bytes` (3 MiB at
+  Qwen2.5-0.5B, 32 MiB at an 8B model), named by its conversation and its index in it. The system
+  prompts' and sub-agent prefixes' chunk files are datasets of their own (`sysp`, `subp`, written
+  by `aeiou datagen`, looked up by id, read-only).
+- *Calls.* A lookup: a `stat` of each whole chunk of the prompt from the first until one is
+  missing (`ENOENT`). A store: the header and the chunk written under a temporary name (two
+  `write`s), then `rename`. A load: Python's `open` (`open`, `fstat`, `ioctl`, `lseek`), one
+  `read` of the buffer (the store's `st_blksize`, 1 MiB on the traced NFS mount), one of the rest, `close`.
+  No `unlink`: eviction is a reuse distance (`retain`), never a call.
+- *Mix.* The writer mixed (0.66 to 0.80 of the bytes read), the reader read-only; 2.2 to 2.6
+  metadata calls a data call; reuse by conversation, the reads near uniform over the files.
+- *Concurrency.* `concurrency` request slots an engine, each serving its open conversations in
+  turn (`reuse`, one distance), one request after another; each replica an engine of its own.
+- *Scaled by* `concurrency`, `requests` (the length), the model (`chunk_bytes`, `context`), and
+  what the GPU keeps (`keep`, drawn).
+
+The category's README, [`../README.md`](../README.md), places it among the KV mechanisms, and
+[`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes.
+
+## Fidelity
+
+**Kind.** `sharegpt-chat`, an example case at 1 replica (the traced configuration);
+`chat-64-slots`, unsettled at 1 replica (placeholder values, no job behind them).
+
+**Evidence.** Captures of vLLM 0.30 with LMCache 0.5.5's `fs://` remote backend (the in-process
+connector) on the loopback NFS mount, the ShareGPT replay, 300 requests, Qwen2.5-0.5B on one 8 GB
+GPU: strace 2026-10-02, then eBPF and strace 2026-11-05 under the same load, which give the first
+capture's counts and bytes exactly (`cases/sharegpt-chat/captures/`). `aeiou-trace compare
+--judge`: the reader `accepted` in both, the writer `not-accepted` in both, one row outside
+(reuse distance, write after write: the order of two store threads). The parameters are
+`kit/fit.py`'s on the writer's logs; four (`prefill_per_token`, `decode_per_token`,
+`prefill_step`, `sys_pop`) are not fitted.
+
+**Matches.** The call sequences above, the lookup stopping at the first missing chunk, the loads
+the hit less the whole chunks the engine held (LMCache's log), the reader finding the writer's
+files by name: the captures, held by `builder/tests/test_trace.py`, which repeats the dry runs
+and the judgement against the committed metrics.
+
+**Reproducibility.** The op multiset, and its fingerprint, is a function of the abstract, its
+parameters, the seed, and the replicas, so a run repeats exactly at one seed; the reader must be
+given the writer's `--seed`, `--replicas`, and parameters. Across seeds, `sharegpt-chat`'s
+writer moves on `read_share` and `reread`, its reader on `metadata` and `reread`;
+`chat-64-slots` is stable.
+
+**Comparability.** Operation-level: the same ops for every system under test, compared by the
+fingerprint and the lock's workload id; the abstracts declare no backend, so CLOSED is `sync`.
+
+**Limits.** The in-process connector's `fs://` backend, not LMCache's multi-process server, which
+the local-disk mechanism now models (brief item 83 (g)); the slot model, with what the GPU keeps
+drawn (`keep`), no timeline, no tiers, and no order that follows the run; fitted at one small
+engine and 96 MiB of GPU KV; when users send their turns is not in ShareGPT, so the conversations
+open are a load parameter; the writer's store order across its threads is not reproduced.
+
 ```
 export PYTHONHASHSEED=0       # LMCache's chunk hash is Python's: two processes agree on names only with one seed
 export KV_BYTES=100663296 LMCACHE_CONFIG_FILE=kit/lmcache.yaml   # from this directory; the store /mnt/aeiou-nfs/kv
