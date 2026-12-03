@@ -88,16 +88,42 @@ pub struct Feed {
     template: String,
     actor: i64,
     writer: Option<Writer>,
+    /// The answers and the changes of names its ops made, for the gate after the run (brief
+    /// item 84's stage 3, `gate.rs`), in the same directory.
+    gate: Option<crate::gate::Recorder>,
 }
 
 impl Feed {
     pub fn new(dir: Option<&Path>, template: &str, actor: i64) -> Feed {
-        Feed { dir: dir.map(Path::to_path_buf), template: template.to_string(), actor, writer: None }
+        let gate = dir.map(|d| crate::gate::Recorder::new(d, template, actor));
+        Feed { dir: dir.map(Path::to_path_buf), template: template.to_string(), actor, writer: None, gate }
+    }
+
+    /// Record `r` handed to its lane now (its answer is judged after the run).
+    pub fn issued(&mut self, r: &crate::plan::Record) {
+        if let Some(g) = &mut self.gate {
+            g.issued(r);
+        }
+    }
+
+    /// What the gate after the run is given of this instance: its answers' file, when it wrote
+    /// one, and the changes of names its ops made, each tagged `rank`.
+    pub fn take_gate(&mut self, rank: i64) -> Result<(Option<PathBuf>, Vec<crate::gate::Mutation>)> {
+        let Some(g) = &mut self.gate else { return Ok((None, Vec::new())) };
+        let file = g.finish()?;
+        let mut m = std::mem::take(&mut g.mutations);
+        for x in &mut m {
+            x.rank = rank;
+        }
+        Ok((file, m))
     }
 
     /// Record `seq` completed at `at` ns from the timeline's start, answering `answer` (the
     /// error's name; `None` when it succeeded).
     pub fn completed(&mut self, plan: &mut crate::plan::Plan, seq: u64, at: i64, answer: Option<&str>) -> Result<()> {
+        if let Some(g) = &mut self.gate {
+            g.completed(seq, answer)?;
+        }
         let Some((ord, delta)) = plan.completed(seq, at, answer)? else { return Ok(()) };
         if self.writer.is_none() {
             let Some(dir) = &self.dir else { bail!("a timeline whose order follows the run is run with --order-log DIR: a run that leaves no log of the order cannot be checked") };

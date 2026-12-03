@@ -22,6 +22,7 @@ pub mod emit;
 pub mod endpoint;
 #[cfg(feature = "formats")]
 pub mod formats;
+pub mod gate;
 pub mod digest;
 pub mod dryrun;
 pub mod ebpf;

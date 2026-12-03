@@ -266,6 +266,8 @@ pub struct RunOpts {
     pub expect_fingerprint: Option<u64>,
     /// `--expect-demand`: the demand the run's timelines are to state (contract 0.30).
     pub expect_demand: Option<u64>,
+    /// `--stale-window`, in ns: how stale an answer may be and still be legal (`gate.rs`).
+    pub stale_window_ns: i64,
     /// Refuse to start unless every dataset id is in this list (when given).
     pub expect_dataset_ids: Vec<String>,
     /// This host's index and the host count; the GPU ids this host runs are
@@ -610,6 +612,13 @@ pub struct Stats {
     pub demand: u64,
     #[serde(default)]
     pub demands: u64,
+    /// The changes of names a run-ordered timeline's ops made (`gate.rs`), every host's once
+    /// merged: what rank 0 gives every host to judge its answers by (brief item 84's stage 3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutations: Vec<crate::gate::Mutation>,
+    /// This host's files of answers, one an actor instance; never sent.
+    #[serde(skip)]
+    pub answer_files: Vec<std::path::PathBuf>,
     pub lat: BTreeMap<OpKind, LatHist>,
     pub io_ns: u64,
     pub expected_errors: u64,
@@ -794,6 +803,8 @@ impl Stats {
         self.fingerprint = self.fingerprint.wrapping_add(o.fingerprint);
         self.demand = self.demand.wrapping_add(o.demand);
         self.demands += o.demands;
+        self.mutations.extend(o.mutations.iter().cloned());
+        self.answer_files.extend(o.answer_files.iter().cloned());
         for (k, h) in &o.lat {
             self.lat.entry(*k).or_default().merge(h);
         }
@@ -4220,6 +4231,9 @@ impl Runner {
                 continue;
             };
             let recs = if stopping { Vec::new() } else { ex.poll(now) };
+            for r in &recs {
+                feed.issued(r);
+            }
             for l in ex.take_ended() {
                 if let Some(w) = held.get_mut(l).and_then(Option::take) {
                     let _ = threads[w].0.send(LaneJob::End);
@@ -4250,7 +4264,11 @@ impl Runner {
                 let (sum, n) = plan.demand();
                 self.a.st.demand = self.a.st.demand.wrapping_add(sum);
                 self.a.st.demands += n;
-                return feed.finish(&plan);
+                feed.finish(&plan)?;
+                let (file, changes) = feed.take_gate(self.sh.opts.rank)?;
+                self.a.st.answer_files.extend(file);
+                self.a.st.mutations.extend(changes);
+                return Ok(());
             }
             // a walk waiting on a lane's clock is pulled again then; one waiting to be fed, at
             // the completion that feeds it

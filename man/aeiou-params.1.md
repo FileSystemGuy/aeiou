@@ -35,7 +35,7 @@ slot is consumed (a distribution is drawn, an array is indexed). `abstract` must
 document's name; `ast_sha256`, when present, must be its hash; every name must be declared;
 `replicas` and `gpus` may not appear (the runner's, contract 0.32). Under `aeiou run --params-file` a file never replaces what an earlier
 one locked, and `--param` neither; a `run` table, the runner's identity options (`seed`,
-`posix`, `cache`, `s3`, `time_scale`, `rank_rotate`, `write_compress`), is applied only from
+`posix`, `cache`, `s3`, `time_scale`, `rank_rotate`, `write_compress`, `stale_window`), is applied only from
 a lock.
 
 A **use case** is a case directory under `workloads/` (`cases/<case>/`) whose `case.toml`

@@ -579,8 +579,10 @@ under every POSIX backend and writes the clocks it fed (`--order-log DIR`, requi
 fingerprint that the dry run and the run print and `aeiou run --expect-demand` checks; and
 both KV abstracts are opted in, their timeline of run order and every prompt and session
 stated as demand, carrying contract 0.30, their plans and fingerprints as they were. Not done:
-a run of the case's size on a system, the demand merged over several hosts, a gate on a
-stored chunk found missing, load points and the SLA.
+a run of the case's size on a system, ~~the demand merged over several hosts, a gate on a
+stored chunk found missing~~ (built 2026-12-02 with brief item 84's stage 3: the demand summed
+over the hosts, and the gate after the run, where a chunk found missing on a private directory is
+an illegal answer), load points and the SLA.
 
 The KV workload as a node's (brief item 84, stage 1, 2026-12-01; `DESIGN_REVIEW.md` §3.100, the
 note "Item 84's contract: designed and approved"): contract 0.31's caches and resources declared
@@ -591,8 +593,10 @@ servers (their G2, a G3 directory of their own, made at the node's start, and th
 G4), session s on node s mod nodes (until item 85's stage B, below), its demand the same however the sessions are spread, by
 dry run. Not done: ~~the answers that steer on a shared adapter (stage 2)~~ (built 2026-12-02, contract
 0.34: `answered`, `answer`, and `keep`, the order log `aeiou-order 2`, the G4 abstract steered by
-its storage's answers; `DESIGN_REVIEW.md` §3.100, the note "Item 84's stage 2 built"), several hosts (stage
-3)~~, and the run's size in replicas (item 85)~~.
+its storage's answers; `DESIGN_REVIEW.md` §3.100, the note "Item 84's stage 2 built"), ~~several hosts (stage
+3)~~ (built 2026-12-02: the gate after the run, each host judging its storage's answers by every host's
+changes of names, the clocks' offsets taken out, `--stale-window`; the note "Item 84's stage 3: the gate,
+decided and built")~~, and the run's size in replicas (item 85)~~.
 
 The run's size in replicas (brief item 85, stage A, 2026-12-01; `DESIGN_REVIEW.md` §3.100, the
 note "Item 85: replicas, designed and approved", E1 to E3 and E7): contract 0.32, the floor
@@ -646,10 +650,11 @@ that is not the lock's. Submitters run the release.
 
 Not built, in rough order of interest:
 
-- The rest of the KV workload's comparability by demand (brief item 83 (i)): the demand
-  merged over several hosts, `--order` with `--metrics` and `--emit-trace`, the gate on a
-  stored chunk found missing and the count of "G2 has no room", load points and the SLA, and
-  the multi-node question (brief item 84).
+- The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
+  merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a
+  stored chunk found missing and~~ the count of "G2 has no room", load points and the SLA, and
+  ~~the multi-node question (brief item 84)~~ a run of the KV case on several real hosts (brief
+  item 84's stages built 2026-12-02).
 
 - The capture's other sources (brief item 54): ~~the HTTP-head shim for object requests (phase
   2),~~ (built 2026-11-03) ~~eBPF system calls that do not slow the application (phase 3),~~

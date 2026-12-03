@@ -54,7 +54,8 @@ abstract by its path and SHA-256 and holds every parameter with its state, **loc
 two hashes, the lock's **file hash** (is this the exact file published?) and its **workload
 id** (does this run do the same thing?), which results are compared by; it covers the values
 in effect, the command line's replacements of a default included, and the identity options
-(`--seed`, `--posix`, `--cache`, `--s3`, `--time-scale`, `--rank-rotate`, `--write-compress`),
+(`--seed`, `--posix`, `--cache`, `--s3`, `--time-scale`, `--rank-rotate`, `--write-compress`,
+and `--stale-window` for an abstract whose timeline follows the run),
 and leaves out the values the lock requires the submission to give and the numbers the
 storage reports. A lock made with a benchmark's rules may hold **constraints** over the
 runner's `fact.` and `result.` names (FACTS AND RESULTS), and a case may state its own over
@@ -770,6 +771,18 @@ turns it off, and the last one on the line wins.
   run, which stops there (see **--on-certain-failure**) and says when and how much.
   For an abstract with no timeline, refused on the command line and passed over (with a
   warning) from the environment or a config file. *Layered.*
+- **--stale-window** *SECS*
+
+  The gate after a run whose timeline follows the run (brief item 84's stage 3): every host
+  records the storage's answers to its timeline's `stat`, `open`, `unlink`, and `rename` and
+  the changes of names they made, and after the run judges each answer by every host's
+  changes, its clock's offset against rank 0's taken out; an answer that is stale by up to
+  *SECS* seconds (a client's cached attributes, either way) is legal, counted, and reported,
+  and one staler, or of a state the name was never in, makes the run invalid (exit 1). The
+  run prints `answers judged N: L legal, S stale (most X s, window W s), I illegal` and the
+  bound on the hosts' clocks. An identity option, which a use case's lock may set; in the
+  workload id only of an abstract with such a timeline. Default 60, the Linux NFS client's
+  default `acdirmax`. *Layered.*
 
 **Report**
 
@@ -796,7 +809,9 @@ turns it off, and the last one on the line wins.
   the answers that steer an `answered` or an `answer`). Required for such an abstract: a run that leaves no log of its order cannot
   be checked, so it does not start without one, nor where *DIR* cannot be written. For an
   abstract with no such timeline, a usage error from the command line and passed over from a
-  lower layer. Each host writes its own instances' files. *Layered.*
+  lower layer. Each host writes its own instances' files, and beside each its answers,
+  `TEMPLATE.ACTOR.answers`, the file the gate after the run judges (see **--stale-window**).
+  *Layered.*
 - **--series** *FILE*
 
   A timeline's run, a second at a time, as JSON lines to *FILE*: for each instance, each

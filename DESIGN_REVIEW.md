@@ -15412,8 +15412,81 @@ at no latency the G4 case's walk at two sessions asks exactly the plan's ops (`t
 the log replays them. Found by that test: storage that answered every op with success, as the
 test had, stores nothing to G4 (every key found), a reminder that a fed walk is only as right as
 the answers it is given.
-*Not done:* stage 3 (several hosts' order merged); a private adapter's `stat` judged against its
+*Not done:* ~~stage 3 (several hosts' order merged)~~ (built the same day, the note "Item 84's
+stage 3: the gate, decided and built"); a private adapter's `stat` judged against its
 books.
+
+**Item 84's stage 3: the gate, decided and built (2026-12-02; the user's "Proceed with 84's
+stage 3" and three answers, each the recommendation: "Hosts judge, rank 0 sums", "Every name",
+"Option, both ways"; brief item 84).** D5 and D6 left three things open, put to the user
+with the scale of the G4 case (about 25M ops a replica, 14.5M of them `stat`s, about 3% changing
+a name). *Where the judging is done.* D5 read literally, every host sending rank 0 its whole log
+of answers (some 600 MB a replica) and rank 0 judging all; or offline, in the replay of the order
+logs; or, decided, each host keeping its answers and sending rank 0 only its changes of names
+(a create, a removal), which rank 0 gives every host with the clocks, each host judging its own
+answers and rank 0 summing the verdicts: the run itself says whether it is valid, and the work
+is spread over the hosts. *Which names.* The runner cannot tell a shared namespace from a private
+one (G4 is shared and G3 private only by how their names are made), so every name a timeline of
+run order touches is judged; a private name has one host's ops and is judged by that host's own
+history, which is D3's "a disagreement an invalid run" for a private adapter, judged by the
+storage's history and not by the books, with no key in the contract. *The stale window.* `aeiou
+run --stale-window SECS`, default 60, an identity option a lock may pin (`run.stale_window`;
+`aeiou-params`'s `RUN_OPTIONS`, the parameter and rules schemas), in the workload id only of an
+abstract with a timeline of run order, so no other case's id moved; both ways, a stale "present"
+after an unlink as well as a stale "absent" after a create, since an attribute cache errs both.
+*Built.* `gate.rs`: at each fed op's dispatch and completion (`order::Feed`, under every POSIX
+backend) the answer of a `stat`, an `open` that does not create, an `unlink`, and a `rename`'s
+source, present or absent (another error is not judged), with the wall-clock interval from the
+dispatch to the driver's receipt of the completion, which holds the op's true interval; a
+record of 32 bytes (the name's XXH3-64, the interval, the op, the answer) to
+`TEMPLATE.ACTOR.answers` beside the order log. The changes (an `open` with `O_CREAT`, a `rename`
+done, its source removed and its target made, an `unlink`, a `mkdir`, a `rmdir`) are kept in
+memory and go to rank 0 in the host's report (`Stats::mutations`). Rank 0 measures every host's
+clock against its own before the gate opens and again after the run (the capture's rounds,
+`Server::clocks`), the offset the first and the bound the larger round's half trip plus the
+drift between; it sends a new message, `Judge`, with every host's changes, the clocks, the
+window, and the run's start; each host judges its files and answers with `Done`; rank 0 sums
+(`gate::Verdict`) and prints `answers judged N: L legal, S stale (most X s, window W s), I
+illegal; clocks within B ms of rank 0's`, up to five illegal answers named, and the JSON report's
+`answers`. An illegal answer makes the run invalid (exit 1), on every host. The judge
+(`gate::Book`): a name's changes on rank 0's clock; "present" is legal when some create can
+precede the answer's end and no removal surely came after it and surely before the answer's
+start; "absent" when no create surely came before its start with no removal possibly between;
+every comparison widened by the two hosts' bounds, none within one host. An illegal answer is
+stale by the time from when the name was last possibly in the state answered to the answer's
+start, legal and counted within the window; "present" of a name no create can precede is never
+stale. A run on one host judges the same way with no clocks. Found on the way, and stated: the
+demand is merged over several hosts (the hosts' reports summed, as the fingerprint is), never
+tested until now; `--expect-demand` holds the merged demand; and the order logs of several hosts
+gathered in one directory replay the whole run (`dry-run --order`), its fingerprint the merged
+run's. With the gate, a stored chunk found missing on a private directory is an illegal
+"absent" (its create surely before and no removal of it), the gate `WGRulesToDo.md` item 21
+asked for; on a shared one another server's removal explains it. *Tests first:* `gate.rs`'s five
+(the rules both ways, the clocks' offsets and bounds, the verdicts' sum, the recorder and its
+file), `tests/gate.rs`'s three (one host, all legal; two ranks on one root over localhost, rank
+1's `stat` of the file rank 0 made legal only by rank 0's changes, the demand summed and the
+replay of the gathered logs; a file the test makes in the root mid-run, answered present on
+both ranks, the run invalid on both with the answers named), the identity options' lock test.
+*Stated limits:* only a timeline of run order's ops are recorded, so a name another part of the
+run made (none in the KV abstracts, whose only other op is a `mkdir` of a directory no op
+`stat`s) is judged as never made; the intervals run from dispatch to the driver's receipt, wider
+than the call's, so an illegal answer within that slack passes; every host is sent every host's
+changes (about 0.9M a replica in the G4 case by its dry run's counts, as JSON over the coordinator) and rank 0 holds them
+all, so the cost grows with the replicas (a filter by the names a host asked about is the next
+step should it matter); the clocks' drift is taken as the difference between the two
+measurements; an illegal answer of a name never changed is named by its hash. The answers file
+of the G4 case is about 18M records, some 580 MB, a replica (estimated from its dry run's ops
+by kind, not measured in a run). *Not done:* a run of the KV case on
+several real hosts; the filter above; what a stale answer costs, which the WG reads from the
+count. With this, item 84's stages are built. *Found by CI on the way, and mended in a commit of its own:* stage 2 made the
+G4 dry run about nine times slower (12 sessions: 462 s against 53 s before; the integration job
+ran out of time, its builder tests 38 min where they took about 15): an `answered` submits a
+body a key, and each body's VM began with an empty memo of chunk keys (`Vm::key_memo`), so
+every key hashed the prompt's whole sequence again, quadratic in its chunks. The memo, a pure
+cache, is now given to every submitted body: 55 s again, the whole case at seed 1 the same
+25,403,335 ops, fingerprint 92b91a2454bd5517, and demand. Found with timers in the VM, no
+profiler being installed; no test holds it (a timing test would be flaky), the evidence being
+the measurement and CI's time.
 
 ## 4. Plan changes
 

@@ -1439,6 +1439,9 @@ impl<E: Engine> Loop<E> {
                 d.keep = (2 * d.plan.paths()).max(crate::exec::RETIRE_FLOOR);
             }
             let recs = if d.stopping { Vec::new() } else { d.ex.poll(now) };
+            for r in &recs {
+                d.feed.issued(r);
+            }
             // a lane that ended gives back its task (its files checked, its counts the timeline's)
             let ended: Vec<usize> = d.ex.take_ended().into_iter().filter_map(|l| d.lanes.get_mut(l).and_then(Option::take)).collect();
             for tid in ended {
@@ -1471,6 +1474,9 @@ impl<E: Engine> Loop<E> {
                     let (sum, n) = plan.demand();
                     t.io.a.st.demand = t.io.a.st.demand.wrapping_add(sum);
                     t.io.a.st.demands += n;
+                    let (file, changes) = feed.take_gate(self.sh.opts.rank)?;
+                    t.io.a.st.answer_files.extend(file);
+                    t.io.a.st.mutations.extend(changes);
                     return self.end_tl(id);
                 }
                 let wake = [d.ex.next_wake(), walk, d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min();

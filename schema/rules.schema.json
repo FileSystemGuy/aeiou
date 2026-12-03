@@ -16,7 +16,7 @@
       "properties": {
         "defaults": { "const": "locked", "description": "Every default becomes locked." },
         "scale": { "const": "required", "description": "Every `scale` parameter becomes required: the submission sizes it." },
-        "identity_options": { "const": "locked", "description": "Every identity option of the runner (seed, posix, cache, s3, time_scale, rank_rotate, write_compress) is locked at the value the lock gives, else its default: a run that gives another is refused." }
+        "identity_options": { "const": "locked", "description": "Every identity option of the runner (seed, posix, cache, s3, time_scale, rank_rotate, write_compress, stale_window) is locked at the value the lock gives, else its default: a run that gives another is refused." }
       }
     },
     "constraints": {

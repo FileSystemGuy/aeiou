@@ -66,6 +66,7 @@ aeiou/src/
                pool, loop-local channels, barriers through the coordinator's eventfd (§8)
   aio.rs       the `libaio` backends: the kernel AIO context as a second engine of that loop (§9)
   coord.rs     the Coordinator trait, the in-process implementation, the TCP client and the server for several hosts
+  gate.rs      the gate after a run whose timeline follows the run: the answers and changes recorded, the judge (§2)
   cold.rs      the cold start before the gate: `--drop-caches`, the kernel's cache sizes around it, the
                `mincore` residency sample of every dataset, the `--require-cold` refusal
   counters.rs  the host counters around a run: task and io-wq worker peaks sampled from `/proc`,
@@ -384,6 +385,35 @@ each is a recorded decision and the golden tests pin them.
   is not in `plan` (every key is when there is none), an `answer` matches (its first error)
   when `plan` holds, and every other op succeeds; so such a walk of an abstract written over
   its books is the plan it made before.
+- **The gate after the run** (brief item 84's stage 3; `DESIGN_REVIEW.md` §3.100, the notes
+  "The books and the gate of a shared cache: the rules" and "Item 84's stage 3: the gate,
+  decided and built"; `gate.rs`, `order.rs`'s `Feed`, `main.rs`'s `judge_here` and `answers`).
+  In a run whose timeline follows the run, every host records, for each op of such a timeline,
+  from its dispatch to the driver's receipt of its completion (wall-clock ns, `gate::wall_ns`):
+  the answer, present or absent (`ENOENT`; another error is not judged), of a `stat`, an
+  `open` without `O_CREAT`, an `unlink`, and a `rename`'s source, a record of 32 bytes (the
+  path's XXH3-64, the interval, the op, the answer) in `TEMPLATE.ACTOR.answers` (a first line
+  `aeiou-answers 1 TEMPLATE ACTOR`) in the `--order-log` directory; and the changes of names, an
+  `open` with `O_CREAT` done, a `rename` done (its source removed, its target made), an `unlink`,
+  a `mkdir`, and a `rmdir` done, kept with the path and sent with the host's report
+  (`Stats::mutations`). Rank 0 measures each host's clock against its own before the gate and
+  after the run (`Server::clocks`, `capture::CLOCK_ROUNDS` rounds): the offset the first, the
+  bound the larger half round trip plus the drift between (`gate::Clocks::from_rounds`). It
+  sends every host `Judge` (every host's changes, the clocks, `--stale-window`, the start);
+  each host judges its own files (`gate::Book::judge_files`) and answers `Done` with its
+  `gate::Verdict`; rank 0 sums them. A run on one host judges by its own changes with no clocks.
+  The rule, on rank 0's clock, every comparison widened by the two hosts' bounds (none between
+  two ops of one host): "present" is legal when a create can have come before the answer's end
+  and no removal surely came after that create and surely before the answer's start; "absent"
+  when no create surely came before the answer's start without a removal that can have come
+  between. An answer otherwise is stale by the time from when the name was last possibly in the
+  state it answered to its start: within `--stale-window` it is legal and counted, past it, or
+  "present" of a name no create can precede, it is illegal. The run prints `answers judged N:
+  L legal, S stale (most X s, window W s), I illegal; clocks within B ms of rank 0's`, and up to
+  five illegal answers; the JSON report holds `answers` (`judged`, `stale`, `stale_max_s`,
+  `illegal`, `examples`, `window_s`, `clock_bound_s`); an illegal answer makes the run invalid
+  (exit 1) on every host. Only such a timeline's ops are recorded (a stated limit), so a name
+  made elsewhere is judged as never made.
 - **The demand fingerprint** (contract 0.30, V37; `vm.rs`'s `demand_hash` and `Vm::demand`).
   A `demand`'s hash is XXH3-64, seed `0x0f1e6e12de3a0000`, of: the actor instance (u64), the
   number of enclosing loops (u32) and each one's index (i64), outermost first, a `parallel`'s
@@ -1426,8 +1456,14 @@ building it is `DESIGN_REVIEW.md` §3.25.
   (`Report::merge_all`: fingerprint modulo 2^64, histograms bucket-wise, created objects net
   of every host's removals in the order they happened, elapsed the longest host's). Rank 0 prints the merged report,
   writes the namespace manifests with every rank's host and GPU range, applies
-  `--expect-fingerprint` to the merged fingerprint, and sends the verdict (`Result`) to every
-  host, which exits with it. A host's own fingerprint line is its partial sum; the "all
+  `--expect-fingerprint` to the merged fingerprint (and `--expect-demand` to the demand, summed
+  as the fingerprint is), and sends the verdict (`Result`) to every
+  host, which exits with it. For an abstract whose timeline follows the run, before the verdict,
+  the gate after the run (§2, "The gate after the run"): rank 0 measures the hosts' clocks
+  before the gate opens and again now, sends every host `Judge` (every host's changes of names,
+  the clocks, the stale window), each host judges its own answers and sends `Done` with its
+  verdict, and rank 0 sums them; a host waiting for `Judge` that hears `Result` first goes on to
+  rank 0's verdict. A host's own fingerprint line is its partial sum; the "all
   hosts" line is the fingerprint.
 - **Faults.** An actor failing on any host, a refused configuration, a dropped socket, or a
   missed heartbeat sends `Stop` to every host; actors see it at their next op or wait, and

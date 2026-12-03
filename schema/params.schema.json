@@ -28,7 +28,8 @@
         "s3": { "$ref": "#/$defs/entry" },
         "time_scale": { "$ref": "#/$defs/entry" },
         "rank_rotate": { "$ref": "#/$defs/entry" },
-        "write_compress": { "$ref": "#/$defs/entry" }
+        "write_compress": { "$ref": "#/$defs/entry" },
+        "stale_window": { "$ref": "#/$defs/entry" }
       }
     },
     "provenance": { "type": "object", "description": "How the set was made (tool, source, dates). Never compared." }

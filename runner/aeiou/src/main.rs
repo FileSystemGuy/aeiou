@@ -650,6 +650,11 @@ struct RunCmd {
     /// run, which stops there and says when and how much (see --on-certain-failure).
     #[arg(long, value_name = "SECS", help_heading = "Timeline")]
     lag_ceiling: Option<f64>,
+    /// The gate after a run whose timeline follows the run: an answer the storage gave that is
+    /// stale by up to SECS seconds (a client's cached attributes, either way) is legal, counted,
+    /// and reported; one staler makes the run invalid. An identity option. Default 60.
+    #[arg(long, allow_negative_numbers = true, value_name = "SECS", help_heading = "Timeline")]
+    stale_window: Option<f64>,
     /// Write the run's report to FILE as JSON (runner/REFERENCE.md §12): the configuration, the
     /// results the text report prints with the latency histograms in full, and the verdict.
     /// Written when the run fails too, with the error; rank 0 of several hosts writes the
@@ -691,6 +696,7 @@ struct RunOptions {
     buffer_mib: usize,
     write_compress: u64,
     time_scale: f64,
+    stale_window: f64,
     iowq_max_workers: Option<u32>,
     sqpoll: Option<u32>,
     sqpoll_shared: bool,
@@ -781,6 +787,10 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
             let given = l.layered("time-scale", a.time_scale, None)?;
             case_option(c, "time_scale", given, Some(1.0))?.unwrap_or(1.0)
         },
+        stale_window: {
+            let given = l.layered("stale-window", a.stale_window, None)?;
+            case_option(c, "stale_window", given, Some(60.0))?.unwrap_or(60.0)
+        },
         iowq_max_workers: l.layered("iowq-max-workers", a.iowq_max_workers, None)?,
         sqpoll: l.layered("sqpoll", a.sqpoll, None)?,
         sqpoll_shared: l.flag("sqpoll-shared", neg(a.sqpoll_shared, a.no_sqpoll_shared), false)?,
@@ -819,7 +829,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         ignore_limits: a.ignore_limits,
         case,
     };
-    for (name, v) in [("write-compress", o.write_compress.to_string()), ("time-scale", o.time_scale.to_string()), ("rank-rotate", o.rank_rotate.to_string())] {
+    for (name, v) in [("write-compress", o.write_compress.to_string()), ("time-scale", o.time_scale.to_string()), ("stale-window", o.stale_window.to_string()), ("rank-rotate", o.rank_rotate.to_string())] {
         l.show_default(name, v);
     }
     // what the options in effect make required, listed with what is missing outright
@@ -858,6 +868,9 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     }
     if !(o.time_scale >= 0.0 && o.time_scale.is_finite()) {
         aeiou::usage!("--time-scale {}: a factor of 0 or more{}", o.time_scale, l.from(&["time-scale"]));
+    }
+    if !(o.stale_window >= 0.0 && o.stale_window.is_finite()) {
+        aeiou::usage!("--stale-window {}: a number of seconds, 0 or more{}", o.stale_window, l.from(&["stale-window"]));
     }
     if o.iowq_max_workers == Some(0) {
         aeiou::usage!("--iowq-max-workers 0: a cap of no workers (leave it out for the kernel's default){}", l.from(&["iowq-max-workers"]));
@@ -1866,6 +1879,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 "rank_rotate": a.rank_rotate,
                 "write_compress": a.write_compress,
             });
+            // the stale window only where there are answers to judge, so no other workload id moves
+            let mut options = options;
+            if loaded.ast.has_run_order() {
+                options["stale_window"] = serde_json::json!(a.stale_window);
+            }
             let view = case_view(c, &loaded.ast, cfg, &payload::params_json(&loaded.doc, cfg, params)?, options);
             doc.set("case", view.json.clone());
             expect_id(&a.run.shape, &view)?;
@@ -1969,6 +1987,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         threads: a.threads.unwrap_or(0),
         write_compress: a.write_compress,
         time_scale: a.time_scale.max(0.0),
+        stale_window_ns: (a.stale_window * 1e9).round() as i64,
         uring,
         mmap,
         mmap_consume,
@@ -2015,6 +2034,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             "buffer_bytes": opts.buffer_bytes,
             "write_compress": opts.write_compress,
             "time_scale": opts.time_scale,
+            "stale_window": a.stale_window,
             "io_uring": backend.uring().then_some(&opts.uring),
             "aio_depth": a.aio_depth,
             "mmap_mode": (backend.mmap()).then(|| mmap.name()),
@@ -2063,6 +2083,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 "mmap_consume": mmap_consume.name(),
                 "rank_rotate": a.rank_rotate,
                 "time_scale": opts.time_scale,
+                "stale_window": a.stale_window,
                 "write_compress": a.write_compress,
                 "drop_caches": a.drop_caches,
             });
@@ -2191,6 +2212,16 @@ fn run_connected(
             judge_case(c, aeiou::case::When::Gate, &known, out, doc)?;
         }
     }
+    // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
+    // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
+    let gated = loaded.ast.has_run_order();
+    let clocks_start = match (tcp, server) {
+        (Some(_), Some(s)) if gated => {
+            s.wait_connected()?;
+            Some(s.clocks(aeiou::capture::CLOCK_ROUNDS)?)
+        }
+        _ => None,
+    };
     let mut started = run::unix_now();
     let mut since = std::time::Instant::now();
     if let Some(t) = tcp {
@@ -2291,6 +2322,11 @@ fn run_connected(
     match (tcp, server) {
         (None, _) => {
             memory(out, doc, vec![run::host_facts()])?;
+            if gated {
+                let book = aeiou::gate::Book::new(report.stats.mutations.clone(), aeiou::gate::Clocks::default(), opts.stale_window_ns, (started * 1e9) as i64);
+                let v = book.judge_files(a.rank, &report.stats.answer_files)?;
+                answers(out, doc, &v, &aeiou::gate::Clocks::default(), opts.stale_window_ns)?;
+            }
             verdict(out, &report)?;
             after(out, doc, &report)
         }
@@ -2298,6 +2334,11 @@ fn run_connected(
             t.report(&report)?;
             writeln!(out, "report sent to the coordinator; waiting for rank 0's verdict")?;
             out.flush()?;
+            if let Some(given) = if gated { t.judge_wait()? } else { None } {
+                let v = judge_here(given, a.rank, &report.stats.answer_files)?;
+                writeln!(out, "this host's {}", v.line(opts.stale_window_ns))?;
+                t.done(&serde_json::to_value(&v)?)?;
+            }
             let (ok, fp, err) = t.result()?;
             doc.fingerprint = Some(fp);
             doc.whole_run = true;
@@ -2326,7 +2367,22 @@ fn run_connected(
             }
             run::write_report(out, &merged)?;
             memory(out, doc, s.facts().into_values().collect())?;
-            match verdict(out, &merged) {
+            let judged = match clocks_start.as_ref() {
+                Some(start) => (|| -> Result<()> {
+                    let clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
+                    s.judge(serde_json::json!({"mutations": merged.stats.mutations, "clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64}));
+                    let given = t.judge_wait()?.ok_or_else(|| anyhow!("the coordinator ended before the judging"))?;
+                    let mine = judge_here(given, a.rank, &report.stats.answer_files)?;
+                    t.done(&serde_json::to_value(&mine)?)?;
+                    let mut v = aeiou::gate::Verdict::default();
+                    for (rank, d) in s.gathered()? {
+                        v.merge(&serde_json::from_value(d).with_context(|| format!("rank {rank}'s verdict on its answers"))?);
+                    }
+                    answers(out, doc, &v, &clocks, opts.stale_window_ns)
+                })(),
+                None => Ok(()),
+            };
+            match judged.and_then(|()| verdict(out, &merged)) {
                 Ok(()) => {
                     // a run that did not pass is a valid run: the other hosts pass, rank 0 says why
                     s.finish(true, merged.stats.fingerprint, None);
@@ -2339,6 +2395,30 @@ fn run_connected(
             }
         }
     }
+}
+
+/// A host's verdict on its own answers, by what rank 0 gave every host (`Server::judge`).
+fn judge_here(given: serde_json::Value, rank: i64, files: &[PathBuf]) -> Result<aeiou::gate::Verdict> {
+    let mutations: Vec<aeiou::gate::Mutation> = serde_json::from_value(given["mutations"].clone()).context("the changes of names rank 0 gave")?;
+    let clocks: aeiou::gate::Clocks = serde_json::from_value(given["clocks"].clone()).context("the clocks rank 0 gave")?;
+    let window = given["window_ns"].as_i64().unwrap_or(0);
+    let origin = given["origin"].as_i64().unwrap_or(0);
+    aeiou::gate::Book::new(mutations, clocks, window, origin).judge_files(rank, files)
+}
+
+/// The gate's verdict on every host's answers, printed and in the report; an illegal answer
+/// makes the run invalid (brief item 84's stage 3).
+fn answers(out: &mut dyn Write, doc: &mut aeiou::report::Doc, v: &aeiou::gate::Verdict, clocks: &aeiou::gate::Clocks, window_ns: i64) -> Result<()> {
+    let window = window_ns as f64 / 1e9;
+    writeln!(out, "{}; clocks within {:.3} ms of rank 0's", v.line(window_ns), clocks.worst() as f64 / 1e6)?;
+    for e in &v.examples {
+        writeln!(out, "  illegal: {e}")?;
+    }
+    doc.set("answers", serde_json::json!({"judged": v.judged, "stale": v.stale, "stale_max_s": v.stale_max_ns as f64 / 1e9, "illegal": v.illegal, "examples": v.examples, "window_s": window, "clock_bound_s": clocks.worst() as f64 / 1e9}));
+    if v.illegal > 0 {
+        bail!("{} answers of the storage no order of the run's calls explains, within the stale window of {window:.3} s: the run is invalid", v.illegal);
+    }
+    Ok(())
 }
 
 fn check(files: Vec<PathBuf>, config: Option<&Path>) -> Result<()> {
@@ -2635,6 +2715,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "rank_rotate": opt("rank_rotate", serde_json::json!(0)),
             "write_compress": opt("write_compress", serde_json::json!(1)),
         });
+        let mut options = options;
+        if loaded.ast.has_run_order() {
+            options["stale_window"] = opt("stale_window", serde_json::json!(60.0));
+        }
         let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, options);
         for line in &view.lines {
             writeln!(out, "{line}")?;

@@ -2251,7 +2251,15 @@ numbers; the order is this note's.
     bound where its span stands), `answer` (one op and the body its error name chooses), and
     `keep` (an eviction body keeps its victim); the order log `aeiou-order 2`, an answer a line;
     the G4 abstract's lookup, loads, stores, and unlinks steered by them, `unlink_retry` its
-    switch; its demand and ops by kind unchanged in a walk nobody feeds. Next: stage 3.
+    switch; its demand and ops by kind unchanged in a walk nobody feeds. ~~Next: stage 3.~~ *Stage 3
+    built 2026-12-02* (the note "Item 84's stage 3: the gate, decided and built"): every host
+    records its timeline's answers (`TEMPLATE.ACTOR.answers` beside the order log) and changes
+    of names; rank 0 gives every host all the changes and the clocks' offsets, measured before
+    the gate and after the run; each host judges its own answers, rank 0 sums them, and an
+    answer no order of the calls explains, stale past `--stale-window` (default 60 s, an
+    identity option), makes the run invalid; every name judged, G3's by its own host. The demand
+    merged over several hosts and the gathered order logs' replay tested. Not done: a run on
+    several real hosts.
 
 86. **One namespace in an abstract: a name bound once (raised and decided by the user
     2026-12-02; `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a

@@ -420,7 +420,7 @@ fn a_lock_sets_and_locks_the_identity_options() {
     // the rules' freeze: every identity option at the lock's value, else its default
     let t = tree(json!({"k": {"default": 2}}), json!({"freeze": {"identity_options": "locked"}, "run": {"seed": {"locked": 7}}}));
     let r = t.root.display().to_string();
-    for (flag, v, want) in [("--seed", "3", "--seed 3: the lock toy/job locks seed at 7"), ("--time-scale", "2", "--time-scale 2: the lock toy/job locks time_scale at 1 (its rules freeze every identity option at its default)"), ("--rank-rotate", "1", "locks rank_rotate at 0")] {
+    for (flag, v, want) in [("--seed", "3", "--seed 3: the lock toy/job locks seed at 7"), ("--time-scale", "2", "--time-scale 2: the lock toy/job locks time_scale at 1 (its rules freeze every identity option at its default)"), ("--rank-rotate", "1", "locks rank_rotate at 0"), ("--stale-window", "5", "--stale-window 5: the lock toy/job locks stale_window at 60 (its rules freeze every identity option at its default)")] {
         let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, flag, v]);
         assert!(code == 2 && err.contains(want), "{flag}: {err}");
     }

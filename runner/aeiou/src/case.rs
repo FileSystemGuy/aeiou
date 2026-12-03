@@ -22,7 +22,7 @@ pub const LOCK_VERSION: u64 = 1;
 /// A use case's lock beside its `case.toml`.
 pub const LOCK_FILE: &str = "case.lock.json";
 /// The runner's identity options a lock may set (§3.78 point 3), as its `run` table names them.
-pub const IDENTITY: &[&str] = &["seed", "posix", "cache", "s3", "time_scale", "rank_rotate", "write_compress"];
+pub const IDENTITY: &[&str] = &["seed", "posix", "cache", "s3", "time_scale", "rank_rotate", "write_compress", "stale_window"];
 
 /// An entry of a lock: its state and, unless required, its value.
 pub type Entry = (State, Option<Value>);

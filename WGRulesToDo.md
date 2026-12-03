@@ -140,6 +140,9 @@ is proposed, or is open. Nothing below is built.
     and beyond it the run is invalid; 60 s proposed (the Linux NFS client's default `acdirmax`),
     so that no mount without caching is forced. The space a shared directory needs is the sum
     of its servers' capacities. *(Decided 2026-11-29 in form; the window's value the WG's.)*
+    *(Built 2026-12-02, brief item 84's stage 3: `aeiou run --stale-window SECS`, default 60, an
+    identity option a lock pins; every name judged, a private directory's by its own host, so a
+    chunk found missing there is an illegal answer, item 21's gate.)*
 40. Each tier's meaning is the workload's: G3 a directory each LMCache server writes alone
     (its names carry the server's index), G4 one directory every server writes. A submitter
     chooses only where each tier's directory lives (aggregated node-local flash may hold G4),

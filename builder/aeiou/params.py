@@ -38,7 +38,7 @@ KEYS = ("params_version", "abstract", "ast_sha256", "doc", "params", "run", "pro
 IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 STATES = ("default", "locked", "required")
 # the runner's identity options a fragment's `run` table may set (DESIGN_REVIEW.md §3.78 point 3)
-RUN_OPTIONS = ("seed", "posix", "cache", "s3", "time_scale", "rank_rotate", "write_compress")
+RUN_OPTIONS = ("seed", "posix", "cache", "s3", "time_scale", "rank_rotate", "write_compress", "stale_window")
 
 
 def kind_of(v) -> str:

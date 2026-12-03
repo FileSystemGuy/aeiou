@@ -236,6 +236,10 @@ enum Msg {
     /// which sends it to every client; each stops claiming, notes what it finished, and
     /// sends its `Done`.
     Halt,
+    /// Server → all after the reduction of a run with a timeline whose order follows the run
+    /// (brief item 84's stage 3, `gate.rs`): every host's changes of names and the clocks, for
+    /// each host to judge its own answers by; each answers with `Done`, its verdict.
+    Judge(Value),
     /// Server → all after the reduction: the verdict rank 0 reached on the merged report.
     Result { ok: bool, fingerprint: u64, error: Option<String> },
     Stop { reason: String },
@@ -377,6 +381,7 @@ struct Events {
     welcome: Option<Value>,
     started: Option<(f64, Vec<String>, Value)>,
     result: Option<(bool, u64, Option<String>)>,
+    judge: Option<Value>,
 }
 
 struct ClientState {
@@ -528,6 +533,12 @@ impl Tcp {
         self.st.tell(&Msg::Done(doc.clone()))
     }
 
+    /// Wait for what rank 0 gives every host to judge its answers by (`Server::judge`); `None`
+    /// when rank 0's verdict came first (it failed before the judging), which `result` gives.
+    pub fn judge_wait(&self) -> Result<Option<Value>> {
+        self.st.wait_event(|e| e.judge.clone().map(Some).or_else(|| e.result.as_ref().map(|_| None)))
+    }
+
     /// Wait for rank 0's verdict on the merged report: `(ok, fingerprint, error)`.
     pub fn result(&self) -> Result<(bool, u64, Option<String>)> {
         self.st.wait_event(|e| e.result.clone())
@@ -607,6 +618,10 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
             }
             Msg::Halt => {
                 st.halted.store(true, Ordering::Relaxed);
+                st.ecv.notify_all();
+            }
+            Msg::Judge(v) => {
+                st.events.lock().unwrap().judge = Some(v);
                 st.ecv.notify_all();
             }
             Msg::Result { ok, fingerprint, error } => {
@@ -1012,6 +1027,13 @@ impl Server {
 
     fn departure_releases_locked(&self, s: &SState) -> Vec<(String, u64)> {
         s.bars.iter().filter(|(_, b)| b.departure_releases > 0).map(|(k, b)| (k.clone(), b.departure_releases)).collect()
+    }
+
+    /// Give every host `v` to judge its answers by (brief item 84's stage 3); each answers with
+    /// its `Done`, which `gathered` waits for.
+    pub fn judge(&self, v: Value) {
+        let s = self.st.m.lock().unwrap();
+        self.st.broadcast(&s, &Msg::Judge(v));
     }
 
     /// Rank 0's verdict on the merged report, sent to every host; the last message. Waits
