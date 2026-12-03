@@ -1496,7 +1496,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
                     let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, body);
                     let (clock, prevs) = (vm.clock, vm.prev_slots.clone());
+                    // the chunk keys the lane holds: a pure cache, given so a body a key does not
+                    // hash its sequence again (an `answered` submits one a key, 2026-12-02)
+                    let memo = vm.key_memo.clone();
                     let mut kid = Vm::resume(snap);
+                    kid.key_memo = memo;
                     kid.tl = Some(run.shared.clone());
                     kid.lane_keys = run.lane_keys;
                     kid.clock = clock;
