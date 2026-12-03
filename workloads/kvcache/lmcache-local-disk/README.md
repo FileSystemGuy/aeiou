@@ -479,3 +479,26 @@ a run times each batch); ~~the loads submitted only once the lookup has answered
 submitted at the request's instant, each lane's stats ahead of its reads)~~ (built, above). The `fs` adapter (Python, no capacity, never
 evicting under LRU) was traced alone with `lmcache bench l2`: the same store and load with
 Python's `fstat`, `ioctl`, `lseek` after each open and `O_CLOEXEC`, on one thread; not kept.
+
+## Agentic sessions' timing: please send us yours (2026-12-03)
+
+The AgentX corpus has the gaps between a session's requests but not which of them a human made,
+so the generator cannot yet tell a person's think time from a tool's time, or count the model
+requests a human turn takes (`DESIGN_REVIEW.md` §3.100, the note "Load points and the SLA, under
+debate"). Claude Code's own transcripts mark both. `kit/cc_timing.py` reads them and writes only
+timings:
+
+```sh
+python kit/cc_timing.py -o cc.timing.json            # every transcript under ~/.claude/projects
+python kit/cc_timing.py DIR_OR_FILE... -o cc.timing.json
+```
+
+It reads a line's type and timestamp, a tool call's name and id, and the input's `promptSource`
+and `turnOrigin`; never the text of a message, a command, or a tool's output. It writes counts and,
+for think time, each tool's time, a question the agent asked you, model requests per turn, a
+turn's length, and a model request's length, their quantiles and histograms in quarter decades of
+seconds; an MCP server's tools are counted as `mcp`. No path, date, or session id. Read the file,
+and if you are content to share it, send it to the project. One user so far (68 transcripts, a
+large engineering project, often in auto mode): a tool's time a median of 0.46 s, think time after
+an answer a median of 288 s, 4 model requests a turn. Transcripts of other people and other kinds
+of work are what the generator needs.

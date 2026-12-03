@@ -2105,6 +2105,13 @@ numbers; the order is this note's.
         turn, not on each load. Found in the script, to be designed: the session's prompt pool
         is read in planned order, so order would leak into the demand within a session; a miss
         costs no GPU time in the model.
+        *Load points and the SLA, under debate since 2026-12-03* (`DESIGN_REVIEW.md` §3.100, the note
+        of that name): proposed, a demand clock per lane (ideal storage's), N the mean sessions at
+        once, a turn's added latency judged, a miss's prefill scaled by its tokens, the length of a
+        point on the demand clock; agreed, a session a loop of turns and a turn of steps, the cut at
+        steps, an error budget on the host's lateness in place of 10 ms, recompute as timing; the
+        user's transcripts measured by `kit/cc_timing.py`; next, the corpus's gaps fitted as tool
+        and human parts.
     *G3's visibility is not assumed (the user, 2026-11-24):* "G3 assumes that the G3 cache is
     visible to only a single system (ie: 8 GPUs), while G4 is visible to all the systems in a pod.
     There are some systems that can bring node-local NVMe drive(s) into visibility for the whole

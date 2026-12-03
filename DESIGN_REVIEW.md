@@ -15686,6 +15686,144 @@ compare, README, and catalog; (5) the class's meaning in `attributes.toml` namin
 find-easy and find-hard, and the random reads; (6) the run captured (4) and the rates compared
 (3); (7) scale and several hosts (5).
 
+**Load points and the SLA, under debate (2026-12-03; the user's "start the item 83 (i)
+proposal", then eight questions "meant as debate topic, not firm conclusions", then "Yes to both
+of your questions" and "proceed with 1 and 2, and then 3 after that"; brief item 83 (i)).** Item
+83's gap (i), in "finished" since the same day's decision: `aeiou run` judges one load point, the
+search over points the WG driver's. **Nothing here is decided but what is marked agreed.**
+
+*The proposal (Claude's, the first round).* **A demand clock** on every lane of a timeline: the
+clock ideal storage gives it, every op and every wait taking no time, a `compute` counting only its
+demand part, a joined `parallel` the latest of its members; a function of the demand, so the same
+on every system under test and in every run, and readable where the run's own clock is not
+comparable. It answers when a point ends, which turns are judged, and what a turn would have taken
+on ideal storage; it weakens "never learn from the run" no further. P1, *the load N*: the mean
+sessions at once under ideal storage; arrivals open and fixed in advance, uniform over the window
+and keyed by session id as now, N × window ÷ L̄ sessions (L̄ the mean session's length on the
+demand clock, a WG constant the dry run reports), so session *i* is the same at every N and a
+larger N adds sessions; `sessions_copy` becomes `users_copy`. Set aside: closed-loop users (a slow
+system offered less load) and a stream of sessions per user (a new primitive). P2, *the turn and
+its judged number*: the run's latency of a turn less its demand-clock latency, the latency storage
+added, judged at a percentile against a threshold, both the WG's; absolute latency reported. P3,
+*a miss's GPU time*: a request's compute split into its demand part (prefill of the tokens it adds,
+decode of its reply) and a recompute part (prefill of prompt tokens stored before and not found in
+G1 to G4), the second outside the demand clock; prefill t = a + b·n + c·n·ctx, decode per token,
+constants per accelerator fragment calibrated on the Scout rig (a TTFT sweep with every cache off,
+then the replay with streaming TTFT and `cached_tokens`), an interim curve until then, replacing
+the corpus's `api_time` (Anthropic's service time, not Scout's); a request's time independent of
+the GPU's other requests past the engine's slots, a stated limit. P4, *a point's length*: a ramp,
+a warm-up W, a measured window M, all on the demand clock; nothing past W + M issued; each cache's
+fill at W reported. P5, *the host's lateness*: the gate kept, its share of added latency reported.
+P6, *runs a point*: k at the WG's one seed (3 by default), one demand fingerprint, the spread
+reported, a sweep of seeds a robustness check outside the score. P7, *the report*: the SLA a
+case's constraint over `result.` names (exit 3), and N, the demand fingerprint, the judged turns,
+the latencies' percentiles, the recompute's tokens and GPU-seconds, G1's admission waits, the "G2
+has no room" count, the caches' fill at W, the lateness share. With it contract 0.36: `compute`'s
+demand flag, the demand clock read by an expression; the KV demand fingerprint moved once.
+
+*The user's questions, and the answers given.*
+1. *Uniform or Poisson arrivals?* The same process: a Poisson process over a window with its count
+   fixed is that many independent uniform times. The uniform draw keyed by session id keeps the
+   count, so the same number of sessions for every system under test, and session *i*'s arrival
+   at every N; Poisson's arrival *i* is the sum of *i* gaps and moves with N. What matters is
+   whether arrivals are homogeneous: a golden hour's ramp is a density over the window, still
+   keyed by session; the corpus cannot say (its sessions' times are their own).
+2. *A turn is a human's input to the answer, not what lies between long gaps?* Yes; the long gap
+   (60 s, the fit's `LONG`) was a stand-in, and a poor one. The corpus's 56,405 gaps between the
+   main agent's requests are bimodal: about 70 % from 1 to 10 s (a peak near 3 s), 16 % from 10 to
+   120 s, 12 % past 120 s (a bump at 3 to 5 minutes, a tail to days). The corpus marks no human
+   input: `type` is `s` on nearly every main-agent request, `think_time` is the gap itself, and the
+   next prompt's growth does not separate a typed message from a tool's result.
+3. *Human think time and tool time, separate distributions?* Agreed; the corpus cannot label them,
+   and the tool's own transcripts do (below).
+4. *A session a loop of turns, a turn a loop of interactions?* **Agreed:** session ⊃ turn (the
+   human's think time, an input, then the agent's work until it answers) ⊃ step (one model
+   request: lookup, loads, prefill, decode; then a tool's time), sub-agents on a step as now. A
+   turn is then a loop's iteration, so `span` measures it (inside a timeline a span ends at its
+   last op; it would end at its last compute); the generator gains steps per turn, think time,
+   and tool time, and brief item 71's held-out judgment is made again.
+5. *Is storage's added latency swamped by compute?* No; worked for Scout. KV per token: 2 × 48
+   layers × 8 KV heads × 128 × 2 bytes = 196,608 bytes, a 256-token chunk 48 MiB. The corpus's
+   prompts average 219k tokens; the Scout case's plan (`shape.json`, seeds 1 to 3) reads 25.2M of
+   6 MiB, 3.1M chunks, about 158 TB over about 10k requests, so about 15 GB from G3 a request on
+   average. Per step: 15 GB from G3 is about 2.1 s from a Gen4 drive alone and 1.1 s from a Gen5,
+   about 0.1 s from G2 over eight PCIe 5 links; recomputing it (about 76k tokens) about 2.5 to 8 s
+   on eight H100s; prefill of the new tokens (median about 450) about 0.05 s; decode of the median
+   615 output tokens about 6 to 12 s; the median tool gap about 4 s. Storage is then about 5 to
+   20 % of a step at G3's full bandwidth, and grows without bound as G3 saturates (the plan's mean
+   is 0.85 GB/s, in bursts as sessions return together); all of a step's load comes before its
+   first token, and a turn of k steps pays it k times. Loading and recomputing are the same order,
+   the regime in which the storage decides real seconds. Scout's decode and prefill rates are
+   Claude's estimates, the weakest numbers here, until the Scout capture. Suggested: the time to
+   first token per step reported.
+6. *Must recompute time scale with the prompt, and does inserting it break the rule further?* It
+   must scale (from one chunk to 900k tokens, and attention's term in tokens × context): P3's
+   curve. **Agreed:** it breaks nothing further: the rule restricts which ops a run issues, and its
+   last clause always let when an op issues follow the run; a miss already follows the run's
+   order under `order: "run"`, and the delay is timing; emulated compute is as `step_time` is. A
+   further break would be the application reacting to storage (recomputing instead of loading,
+   timeouts, shedding load), which vLLM does not (it always loads a hit, read in its source); none
+   without a capture that shows it.
+7. *A turn of hours makes a long run and a long tail of falling load; a time-based window
+   instead?* **Agreed:** the cut at steps, not turns: no step whose demand-clock start is at or
+   past W + M is issued, so the drain is the steps in flight (seconds to a minute) and the lag,
+   which `--lag-ceiling` bounds; the load is steady to W + M and then falls at once; only turns
+   wholly within [W, W + M] are judged. Against a wall-clock stop: the turns unfinished at W + M
+   are the slowest, so dropping them biases a run toward passing; a slower system would be judged
+   on less of the demand; and it is a further break for what the demand clock gives. The rule
+   never forbade a schedule in time (arrivals are on absolute time already), only a set of ops
+   that follows the run; a wall-clock stop only if real runs keep reaching the lag ceiling.
+8. *Why 10 ms?* No derivation: Claude proposed it on 2026-11-14 as "a runner-defined threshold"
+   and the user accepted it; it has served only by catching hosts that could not keep the plan.
+   **Agreed:** an error budget in its place, relative to what is judged: the host's lateness on a
+   judged turn's main line summed, and a run invalid when a percentile of that sum passes a
+   fraction f of the SLA's threshold (f the WG's; proposed 5 %, under the spread between runs, so
+   the host cannot change a verdict). It scales with the SLA, tight for a tight one.
+
+*Agentic coding's timing, measured (the user's "Yes" to extracting timings from Claude Code's
+transcripts, timings only).* `kit/cc_timing.py` (committed the same day) reads a transcript's line
+types, timestamps, tool names, and the input's `promptSource` and `turnOrigin`, never the text, and
+writes counts, quantiles, and quarter-decade histograms; an MCP server's tools are `mcp`. On the
+user's 68 transcripts (661 human inputs, 9,196 tool calls; one user, a large engineering project,
+often in auto mode):
+
+| Quantity | p10 | p25 | median | p75 | p90 | p99 |
+|---|---|---|---|---|---|---|
+| Think time after an answer, s | 28 | 85 | 288 | 735 | 2,764 | 40,899 |
+| A tool's time, s | 0.20 | 0.26 | 0.46 | 1.5 | 14 | 179 |
+| Model requests a human turn | 1 | 2 | 4 | 9 | 26 | 122 |
+| A turn, s | 8 | 17 | 36 | 97 | 369 | 1,944 |
+| A model request, s | 2.1 | 3.2 | 5.2 | 10 | 20 | 58 |
+
+The two distributions barely overlap (a tool's median half a second, think time's 10th percentile
+28 s); a tool past 15 s is about one in ten, nearly all `Bash` (builds, tests, waits). A question
+the agent asks the human (AskUserQuestion, 21, median 153 s) is human time inside a turn, so a step
+may wait on a human. Permission prompts are almost absent (configuration or the auto-mode
+classifier decided nearly every call). A turn is short, so a cut at steps drains in seconds.
+
+*The corpus's extra seconds, open.* The corpus's gaps peak near 3 s, the transcripts' tool times
+near 0.5 s. Measured the same day: in Claude Code today the next request leaves about 50 ms
+(median; p99 0.3 s) after a tool's result, so the client is not it; the corpus's `api_time` covers
+the whole reply (out ÷ (`api_time` − `ttft`) is a median 170 tokens a second), and its gaps grow
+little with the reply's length (a median 3.4 s after 100 to 300 tokens, 5.1 s past 3,000), so the
+stream's tail is not it either. The user's suggestion: the time a tool's result waited for the
+GPU, queueing, in the gap if the corpus's proxy stamped `t` when it forwarded a request rather than
+when it received it. Not settled. Read the same day: the dataset card defines `in` alone; AgentX's
+methodology (inferencex.semianalysis.com, an unofficial copy) says "an opt-in HTTP proxy records
+request arrival and completion times", and AIPerf's guide to the format calls `think_time` the
+"client-side wait before each request" and `type` `s` a streamed call, `n` not; where `t` is stamped
+is said nowhere. A wait at the provider is then inside `api_time`, against the suggestion, unless
+the proxy held a request before stamping it, which nothing says; the leading other cause is slower
+tools in the corpus's work than in the user's. It decides step 3: a queue's wait is the serving system's and comes out of the demand
+(the model has its own queue, the engine's slots); a tool's or a client's time stays in it.
+
+*Next (the user's "proceed with 1 and 2, and then 3 after that"):* (1) this note; (2)
+`kit/cc_timing.py` committed and its output asked of others (the mechanism's README, "Agentic
+sessions' timing"); (3) the corpus's gaps fitted as a mixture of a tool part and a human part,
+their shapes from the transcripts and their scales the corpus's, giving think time, tool time,
+and steps per turn in the corpus's terms. Still open: P1, P2's judged number, P3's interim curve,
+P6, P7, and the corpus's extra seconds.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

@@ -1393,3 +1393,81 @@ def test_two_servers_merge_joins_the_servers_calls_on_their_directories_into_one
     assert counts[("d4", "1", "A", "stat", "ENOENT")] == 1 and counts[("d4", "2", "B", "openat:r", "ok")] == 1
     assert counts[("d4", "2", "B", "unlink", "ENOENT")] == 1 and counts[("d3b", "2", "B", "stat", "ENOENT")] == 1
     assert sum(counts.values()) == 10
+
+
+# --- cc_timing.py: an agentic coding tool's own transcripts, timings only ------------------------
+
+def _cc(t, typ, **kw):
+    """One transcript line: its type and an ISO timestamp t seconds past a fixed instant."""
+    d = {"type": typ, "timestamp": "2026-12-03T10:%02d:%06.3fZ" % divmod(t, 60), "isSidechain": False}
+    d.update(kw)
+    return json.dumps(d)
+
+
+def _asst(t, mid, stop, tools=(), text="SECRET-BETA"):
+    blocks = [{"type": "text", "text": text}] + [{"type": "tool_use", "id": i, "name": n, "input": {"command": "SECRET-CMD"}} for i, n in tools]
+    return _cc(t, "assistant", message={"id": mid, "role": "assistant", "stop_reason": stop, "content": blocks})
+
+
+def _result(t, uid, source="config"):
+    return _cc(t, "user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": uid, "content": "SECRET-GAMMA"}]},
+               permissionDecision={"decision": "accept", "source": source})
+
+
+def _human(t, source="typed", origin="human"):
+    return _cc(t, "user", message={"role": "user", "content": "SECRET-ALPHA"}, promptSource=source, turnOrigin=origin)
+
+
+CC_SESSION = [
+    _human(0), _asst(2, "m1", "tool_use", [("u1", "Bash")]), _result(2.5, "u1"),
+    _asst(4, "m2", "tool_use", [("u2", "mcp__home-secret__thing")]), _result(5, "u2"),
+    _asst(6, "m3", "tool_use", [("u3", "AskUserQuestion")]), _result(36, "u3"),
+    _asst(40, "m4", "end_turn"), _cc(40, "system", subtype="turn_duration", durationMs=40000),
+    _human(140), _asst(145, "m5", "end_turn"),
+    _human(150, "system", "task_notification"), _asst(155, "m6", "end_turn"),
+    _human(156, "queued"), _asst(160, "m7", "end_turn"),
+    json.dumps({"type": "assistant", "timestamp": "2026-12-03T10:00:01.000Z", "isSidechain": True,
+                "message": {"id": "s1", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "u9", "name": "Read"}]}}),
+    "not json",
+]
+
+
+def test_cc_timing_separates_think_time_tool_time_and_steps_of_a_human_turn(monkeypatch, tmp_path):
+    """`cc_timing.measure`: think time only after an answer (`end_turn`) to a typed input, never to one
+    queued while the agent worked; tool time per tool, an MCP server's tools as `mcp`, a question the
+    agent asks the human apart as human time inside a turn; model requests per human turn, a turn
+    the tool's own notification starts ending the human's; sub-agents' lines and bad lines skipped."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "a.jsonl").write_text("\n".join(CC_SESSION) + "\n")
+    cc = _kit(monkeypatch, "cc_timing")
+    m = cc.measure(cc.transcripts([tmp_path]))
+    assert m["sessions"] == 1 and m["human_inputs"] == 3 and m["queued"] == 1
+    assert m["think_s"] == [100.0]
+    assert m["tool_s_by_tool"] == {"Bash": [0.5], "mcp": [1.0]}
+    assert m["human_in_turn_s"] == [30.0]
+    assert m["steps_per_turn"] == [4, 1, 1]
+    assert m["turn_s"] == [40.0]
+    assert sorted(m["request_s"]) == [1.0, 1.5, 2.0, 4.0, 4.0, 5.0, 5.0]
+
+
+def test_cc_timing_writes_aggregates_and_nothing_of_what_was_said(tmp_path):
+    """The command's file holds counts, quantiles, and log-spaced histograms: no text, command, or
+    MCP server's name from the transcripts."""
+    (tmp_path / "a.jsonl").write_text("\n".join(CC_SESSION) + "\n")
+    out = tmp_path / "cc.timing.json"
+    r = subprocess.run([sys.executable, str(KV / "cc_timing.py"), str(tmp_path), "-o", str(out)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    text = out.read_text() + r.stdout + r.stderr
+    assert "SECRET" not in text and "home-secret" not in text
+    d = json.loads(out.read_text())
+    assert d["cc_timing"] == 1 and d["sessions"] == 1 and d["human_inputs"] == 3
+    assert d["think_s"]["n"] == 1 and d["think_s"]["quantiles"]["0.5"] == 100.0
+    assert d["tool_s"]["n"] == 2 and set(d["tool_s_by_tool"]) == {"Bash", "mcp"}
+    assert sum(d["tool_s"]["log_hist"].values()) == 2
+    assert d["steps_per_turn"]["quantiles"]["1.0"] == 4
+
+
+def test_cc_timing_refuses_a_path_that_is_not_there(tmp_path):
+    r = subprocess.run([sys.executable, str(KV / "cc_timing.py"), str(tmp_path / "none"), "-o", str(tmp_path / "o.json")],
+                       capture_output=True, text=True)
+    assert r.returncode == 2 and "no such file or directory" in r.stderr
