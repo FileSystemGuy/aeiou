@@ -637,6 +637,19 @@ committed scripts import the names they read (`builder/aeiou/scope.py`). The com
 reused names renamed, every abstract regenerated and every lock re-locked; every fingerprint
 and demand at seed 1 unchanged.
 
+A group of statements (brief item 87, 2026-12-02; `DESIGN_REVIEW.md` §3.100, the note "Item 87:
+the group statement"): contract 0.35, an addition, rule V40 in both checkers. `group {name,
+body}` is one statement in its parent whatever it holds, and a draw in it is keyed by its name
+and its path within it, wherever it stands, so the statements after it keep their draws when
+what it holds changes; it is transparent to scope. The runner splices each group into its parent
+as it reads the document, after annotating the sites; both checkers judge the spliced document
+and name the document's paths. The builder's `with c.group(name):`. The KV script's
+`chunk_ops` is a group where it is called, in both KV abstracts, which retired the eight `let`s
+of nothing that kept the G4 path's statement count the G3 path's: the KV demand moved once,
+and is now one in all three KV cases (`625f8b5e2e2c5331`, 8103 statements, at seed 1 and one
+replica), where the padding had left the G3 cases' (`c6deb2b2323dab6e`) and the G4 case's
+(`950042ac4cb28bdc`) apart; no other case's fingerprint or demand moved.
+
 Every tool a build uses is a version the repository names (2026-10-24, `DESIGN_REVIEW.md`
 §3.82): the Python (`builder/.python-version`, 3.12.13, always one uv downloads, never the
 system's), uv (0.13.5, `required-version` in `builder/pyproject.toml`, installed in CI by

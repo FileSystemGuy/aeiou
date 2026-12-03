@@ -15504,6 +15504,50 @@ e0d1657, is the ended lanes' entries themselves; reusing their places would take
 was left, the indices being held by parents, spans, chains, and the heap. Measured with
 `/usr/bin/time`, no heap profiler being installed; no test holds it, for the reason above.
 
+**Item 87: the group statement (2026-12-02; the user's "Queue the group statement" and "Start
+item 87", the same day; brief item 87).** Option 1 of the three put while building stage 2,
+as proposed: `group {name, body}`, contract 0.35, an addition, rule V40. *Sites.* A draw's
+site is its statement's JSON pointer; in a group it is `/group/NAME/body/...`, the group's
+name and the draw's place within it, so the group's place, and what stands before it, do not
+move it, and the group is one statement of its parent whatever it holds, so nothing after it
+moves either. A group in a group starts again from its own name. Names are identifiers, one
+group to a name in the document (V40), since two of one name in one loop would draw alike. *The
+splice.* The runner annotates the sites as `ast::parse` reads the document (no longer a step of
+`load_str` after it; `sites::annotate` runs once) and then splices each group into its parent,
+in order, so the planner, the VM, and the run never see one, and a group is transparent to
+everything by construction: what it binds is read after it (V11), a `let` in a group of a loop's
+body is one of that body for `at` (V3), and an `answered` in a group directly in a span stands in
+the span's body (V39). The splice keeps each group's name and document path, and, for each
+statement it moved, its spliced path and its document path (`ast::Groups`); both checkers judge
+the spliced document (`schema/check.py`'s `splice_groups`, the same walk) and name the
+document's paths, an error's own and the paths a message quotes (V6's first `consume`, V38's
+first binding). Considered and not chosen: a `group` arm in every walk of both checkers (some
+thirty, with the per-body passes, the forward `let`s and V18's later `close`, that would have
+had to see through it; one missed would have judged a group's contents wrongly in silence). A
+group as an `answer`'s `op`, the one place a statement stands alone, is not spliced and is
+refused as no op. *The KV script.* `chunk_ops` writes its path in a group, `tag + "chunk"`
+(`m_chunk`, and `ys_chunk` and `ns_chunk` for a sub-agent in each arm), in both abstracts, and
+the eight `let`s of nothing that kept the G4 path's statements as many as the G3 path's are gone;
+both abstracts carry 0.35. The sites after it moved once, and with them the sessions: at seed 1
+and one replica, `agentx-tiered`, `agentx-tiered-g4`, and `agentx-scout-h100` have the one demand
+`625f8b5e2e2c5331` (8103 statements), the three cases re-locked. *Found by the check:* before it
+the G3 cases' demand was `c6deb2b2323dab6e` (8308 statements) and the G4 case's
+`950042ac4cb28bdc` (8393), so the padding of stage 2 did not make the two abstracts' sessions
+one, as brief item 87 took it to: it matched the count of the caller's statements, and stage
+2's note checked the G4 demand before and after, not against the G3 abstract's. The group
+makes them one, which the check shows and `test_trace.py` holds by the groups' paths. Timed on
+the G4 case at seed 1, the runner before and after on the committed abstract, and after on this
+one, side by side: 285 s, 266 s, and 290 s, the same within the noise (a third run at once was
+killed for memory first, each taking some 11 GB). *Checked:* every other case of the catalog at seed 1, by the runner before the change
+on the committed tree and after it on this one, the same fingerprint and demand. *Tests written
+first* (the builder's seen red; the runner's written before the code and first run with it):
+`tests/group.rs`'s six (the statements after a group keep their draws, a group's draws keyed by
+its name wherever it stands, a nested group by its own, a group's binding read after it, `at` on
+a `let` in a group of its loop, the rule and the paths of errors in a group), seven shared
+refusal cases, the builder's three, `test_trace.py`'s check that the KV groups stand at the same
+paths in both abstracts with no padding, and `test_architecture.py`'s placement of `group` in
+every context (no effect of its own, `ARCHITECTURE.md` §5).
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

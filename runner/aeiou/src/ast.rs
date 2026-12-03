@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.33";
-pub const AST_VERSION: &str = "0.34";
+pub const AST_VERSION: &str = "0.35";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -60,6 +60,116 @@ pub struct Ast {
     /// empty before, and then no `let` keeps its values for `prev`.
     #[serde(skip)]
     pub prev_names: std::sync::OnceLock<std::collections::HashSet<String>>,
+    /// The document's `group`s (contract 0.35), filled by `parse` when it splices them into
+    /// their parents once the sites are annotated: the statements past it never see one.
+    #[serde(skip)]
+    pub groups: Groups,
+}
+
+/// What splicing the `group`s away keeps (contract 0.35, rule V40): each group's name and the
+/// document path of the statement, in document order, and, for each statement the splice
+/// moved, its spliced path and its path in the document, so an error names the document's.
+#[derive(Debug, Default)]
+pub struct Groups {
+    pub named: Vec<(String, Vec<String>)>,
+    remap: std::collections::HashMap<Vec<String>, Vec<String>>,
+}
+
+impl Groups {
+    /// The document's path of a spliced path: its longest moved prefix replaced.
+    pub fn original(&self, path: &[String]) -> Vec<String> {
+        if self.remap.is_empty() {
+            return path.to_vec();
+        }
+        for n in (1..=path.len()).rev() {
+            if let Some(o) = self.remap.get(&path[..n]) {
+                let mut v = o.clone();
+                v.extend_from_slice(&path[n..]);
+                return v;
+            }
+        }
+        path.to_vec()
+    }
+}
+
+/// The child bodies of a statement with their path segments below it, its `answer`'s `op`
+/// aside (one op, never a body).
+fn bodies_mut(n: &mut Node) -> Vec<(Vec<String>, &mut Body)> {
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    match n {
+        Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. }
+        | Node::Answered { body, .. } | Node::Span { body, .. } | Node::Group { body, .. } => vec![(s(&["body"]), body)],
+        Node::Timeline { caches, body, .. } => {
+            let mut v: Vec<(Vec<String>, &mut Body)> = Vec::new();
+            for (c, cache) in caches.iter_mut().enumerate() {
+                if let Some(o) = cache.on_evict.as_mut() {
+                    v.push((s(&["caches", &c.to_string(), "on_evict", "body"]), &mut o.body));
+                }
+            }
+            v.push((s(&["body"]), body));
+            v
+        }
+        Node::Cond { then, otherwise, .. } => {
+            let mut v = vec![(s(&["then"]), then)];
+            if let Some(o) = otherwise.as_mut() {
+                v.push((s(&["else"]), o));
+            }
+            v
+        }
+        Node::Answer { then, otherwise, .. } => vec![(s(&["then"]), then), (s(&["else"]), otherwise)],
+        _ => Vec::new(),
+    }
+}
+
+impl Ast {
+    /// Splice every `group` into its parent (contract 0.35): its statements stand where it
+    /// stood, in order, so what it binds is read after it; their sites were annotated before.
+    pub fn splice_groups(&mut self) {
+        fn expand(nodes: Body, orig: &[String], groups: &mut Groups, out: &mut Vec<(Node, Vec<String>)>) {
+            for (i, n) in nodes.into_iter().enumerate() {
+                let mut at = orig.to_vec();
+                at.push(i.to_string());
+                match n {
+                    Node::Group { name, body } => {
+                        at.push("group".into());
+                        groups.named.push((name, at.clone()));
+                        at.push("body".into());
+                        expand(body, &at, groups, out);
+                    }
+                    n => out.push((n, at)),
+                }
+            }
+        }
+        fn splice(body: &mut Body, flat: &[String], orig: &[String], groups: &mut Groups) {
+            let mut items = Vec::new();
+            expand(std::mem::take(body), orig, groups, &mut items);
+            for (k, (mut n, at)) in items.into_iter().enumerate() {
+                let mut here = flat.to_vec();
+                here.push(k.to_string());
+                if here != at {
+                    groups.remap.insert(here.clone(), at.clone());
+                }
+                let kind = n.kind();
+                for (seg, b) in bodies_mut(&mut n) {
+                    let (mut f, mut o) = (here.clone(), at.clone());
+                    f.push(kind.into());
+                    o.push(kind.into());
+                    f.extend(seg.iter().cloned());
+                    o.extend(seg);
+                    splice(b, &f, &o, groups);
+                }
+                body.push(n);
+            }
+        }
+        let mut groups = Groups::default();
+        for (name, a) in self.actors.iter_mut() {
+            let root = vec!["actors".to_string(), name.clone(), "body".to_string()];
+            splice(&mut a.body, &root, &root, &mut groups);
+        }
+        if !groups.named.is_empty() {
+            self.groups = groups;
+        }
+    }
 }
 
 impl Ast {
@@ -1096,6 +1206,10 @@ pub enum Node {
     Compute { ns: Expr },
     Cond { #[serde(rename = "if")] test: Expr, then: Body, #[serde(default, rename = "else")] otherwise: Option<Body> },
     Phase { name: Expr, body: Body },
+    /// Statements that are one in their parent (contract 0.35, rule V40): the draws in it keyed
+    /// by `name` and their path within it, wherever it stands; transparent to scope. Spliced
+    /// into its parent by `parse` once the sites are annotated.
+    Group { name: String, body: Body },
     Trace { file: String, sha256: String },
     /// Lanes planned together, taken in planned order (contract 0.15, rule V30).
     Timeline {
@@ -1254,6 +1368,7 @@ impl Node {
             Node::Compute { .. } => "compute",
             Node::Cond { .. } => "cond",
             Node::Phase { .. } => "phase",
+            Node::Group { .. } => "group",
             Node::Trace { .. } => "trace",
             Node::Timeline { .. } => "timeline",
             Node::Submit { .. } => "submit",
@@ -1297,7 +1412,7 @@ impl Node {
             self,
             Node::Let { .. } | Node::Loop { .. } | Node::Parallel { .. } | Node::Channel { .. } | Node::Put { .. }
                 | Node::Take { .. } | Node::Loader { .. } | Node::Barrier { .. } | Node::Compute { .. }
-                | Node::Cond { .. } | Node::Phase { .. } | Node::Trace { .. }
+                | Node::Cond { .. } | Node::Phase { .. } | Node::Group { .. } | Node::Trace { .. }
                 | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Array { .. }
                 | Node::Acquire { .. } | Node::Release { .. } | Node::Holds { .. } | Node::Set { .. } | Node::Touch { .. } | Node::Store { .. }
                 | Node::Submit { .. } | Node::Answered { .. } | Node::Answer { .. } | Node::Keep { .. } | Node::Span { .. }
@@ -1477,11 +1592,14 @@ pub enum CacheUnit {
 }
 
 /// Load an AST from JSON text: structural checks only. Semantic rules are `validate::check`.
+/// Its draws' sites are annotated (`sites::annotate`) and then its `group`s spliced away.
 pub fn parse(text: &str) -> anyhow::Result<Ast> {
-    let ast: Ast = serde_json::from_str(text)?;
+    let mut ast: Ast = serde_json::from_str(text)?;
     if !version_key(&ast.ast).is_some_and(|k| version_key(AST_FLOOR) <= Some(k) && Some(k) <= version_key(AST_VERSION)) {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
     }
+    crate::sites::annotate(&ast);
+    ast.splice_groups();
     Ok(ast)
 }
 

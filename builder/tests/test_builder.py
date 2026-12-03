@@ -2399,9 +2399,10 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     assert sorted(check.VERSIONS, key=check.version_key) == check.VERSIONS
     assert all(v in check.VERSIONS[1:] for v, _, _ in check.SINCE)       # nothing is "added" at the floor
     # the floor rose to 0.32 (2026-12-01, brief item 85, the run's scale reserved) and 0.33 (2026-12-02, brief item 86, V38): a change that is no
-    # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements
-    assert [(v, what) for v, what, _ in check.SINCE] == [("0.34", "an `answered`"), ("0.34", "an `answer`"), ("0.34", "a `keep`")]
-    assert check.VERSIONS == ["0.33", "0.34"]
+    # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements,
+    # and 0.35 (2026-12-02, brief item 87) the group
+    assert [(v, what) for v, what, _ in check.SINCE] == [("0.34", "an `answered`"), ("0.34", "an `answer`"), ("0.34", "a `keep`"), ("0.35", "a `group`")]
+    assert check.VERSIONS == ["0.33", "0.34", "0.35"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2472,7 +2473,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.33', '0.34'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.33', '0.34', '0.35'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -2921,3 +2922,52 @@ def test_answered_and_answer_are_refused_where_they_mean_nothing():
     with w.actor("cpu", count=1) as a:
         with pytest.raises(BuildError, match=re.escape("keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)")):
             a.keep()
+
+
+# ---- contract 0.35: the group statement (brief item 87) ----
+
+def test_a_group_serializes_binds_where_it_stands_and_validates():
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with a.loop("i", 2):
+            with a.group("chunk"):
+                x = a.draw("x", uniform(0, 9))
+            a.stat(ds.file(x))
+    ast = w.build()
+    assert ast["ast"] == "0.35"
+    loop = ast["actors"]["gpu"]["body"][0]["loop"]
+    assert loop["body"][0] == {"group": {"name": "chunk", "body": [{"let": {"name": "x", "value": {"draw": {"uniform": {"lo": 0, "hi": 9}}}}}]}}
+    assert loop["body"][1]["stat"]["file"]["file"]["id"] == {"ref": "x"}
+    validate(ast)          # raises on an error
+
+
+def test_a_groups_name_is_an_identifier_used_once():
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with pytest.raises(BuildError, match=re.escape("group 'Bad' must match")):
+            with a.group("Bad"):
+                pass
+        with a.group("g"):
+            a.let("y", 1)
+    with w.actor("cpu") as a:
+        with pytest.raises(BuildError, match=re.escape("group `g` is named twice in the abstract; a group's name keys the draws in it (V40)")):
+            with a.group("g"):
+                pass
+
+
+def test_an_answered_stands_in_a_group_of_its_span():
+    """A group is transparent: an `answered` in a group directly in a span's body stands in the
+    span's body, and binds where the span stands, for the builder as for the checkers."""
+    w, kv, c = _answers_wl()
+    with w.actor("gpu", count=1) as a:
+        with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
+            h = a.holds(c, keys("k", 2, lambda k: k), "own")
+            with a.span("s"):
+                with a.group("look"):
+                    with a.answered("q", 2, "w", bind="got", plan=h, frm=0) as (q, got):
+                        a.stat(kv.object(key=q), expect=["ENOENT"])
+            with a.loop("i", got.len) as i:
+                a.stat(kv.object(key=got[i] + 100))
+    ast = w.build()
+    assert ast["ast"] == "0.35"
+    validate(ast)

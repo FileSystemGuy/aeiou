@@ -187,7 +187,7 @@ in it.
 | `await` | Hands ops to workers its `span` waits for, binding the keys they answered present (contract 0.34) | `answered` |
 | `keep` | Keeps an eviction's victim in its place (contract 0.34) | `keep` |
 
-`let`, `loop`, `cond`, `phase`, `array`, and `set` have no effect of their own. Four expressions
+`let`, `loop`, `cond`, `phase`, `group`, `array`, and `set` have no effect of their own (a `group`, contract 0.35, is one statement in its parent for the draws' keys alone: its statements stand where it stands, and its effects are theirs). Four expressions
 carry an effect, and give it to the statement they stand in: `published` and `entry` read the
 timeline's log (contract 0.22; see "What the check found" below), and `used` and `entries` a
 cache's fill (contract 0.29; a statement `used` in 0.27 and 0.28, and until 0.29 a statement

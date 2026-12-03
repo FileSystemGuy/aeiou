@@ -88,6 +88,7 @@ A body is an array of statements: sixteen control forms and eighteen operations.
 | `compute {ns}` | Emulated compute, scaled by the runner's `--time-scale`. |
 | `cond {if, then, else}` | A conditional over indices, parameters, bindings, and the actor id. |
 | `phase {name, body}` | A statistics label; no effect on execution or the fingerprint. |
+| `group {name, body}` | One statement in its parent whatever it holds (contract 0.35): the statements after it keep their draws, and a draw in it is keyed by `name` and its path within it, wherever it stands; what it binds is read after it. |
 | `trace {file, sha256}` | A captured trace of a real application, executed literally, one lane per traced task; for calibration, never comparable across systems as a scored workload. The file is **aeiou-trace**(1) `export`'s. |
 | `timeline {name, caches, resources, workers, order, body}` | Lanes planned together (contract 0.15): the body's main line and every sub-actor of a `parallel` in it, each with a planned clock that `compute` moves. The lane planned soonest takes the next step, a tie going to the smaller lane key; a lane runs until its next `compute`. **aeiou check** and **aeiou dry-run** walk it; **aeiou run** issues its lanes' ops at their planned times plus each lane's lag (since 2026-11-13). Its `caches` (contract 0.16), each one layer since contract 0.29, `{name, order, capacity, unit: entries|bytes, full: skip|wait|fail, evict, on_evict}` (contract 0.18: the entry no lane holds whose `order` values, over `cached`, are least evicted first; contract 0.19: `evict {every, when, count}` evicts at planned ticks instead of at store, `when` and `count` over the cache's own `used` and `entries`, and `on_evict {lanes, keep, keep_if, body}` runs `body` for each victim, `victim` its key, on eviction lanes, V35; contract 0.34: a `keep {}` in the body keeps the victim in its place, to be taken again, V39), and its `resources` (contract 0.18), each `{name, capacity}`, are walked with its lanes in planned order; a lane that waits resumes at the planned time of the release that lets it on (V33, V34). Its `workers` (contract 0.20), each `{name, lanes, staging}`, take the bodies of its lanes' `submit`s (V36). Its `order` (contract 0.30) is `plan`, the default and not written, or `run`: a lane's clock after an op is the time the op completed in the run, so what its caches hold when a lane asks follows the run; a dry run with no log of a run steps it as `plan`. |
 | `demand {values}` | What this lane of a timeline asks at this point, integers by name (contract 0.30, V37). Issues nothing. Each is hashed with its actor and loop indices into the walk's demand fingerprint, which `aeiou dry-run` prints and `aeiou run --expect-demand` checks: under `order: run` the operations follow the run and the demand does not. |
@@ -270,6 +271,9 @@ these, and the builder enforces most of them at construction:
   array a `holds`, `set`, or `answered` bound; an `answer`'s `op` one op, each error `match`
   names one it expects, `then` and `else` only ops; a `keep` in an `on_evict` body of a
   cache with timed `evict`.
+- **V40** Groups (contract 0.35): a `group`'s name is an identifier naming one group in the
+  document, and a group is never an `answer`'s `op`; every other rule judges its statements
+  where it stands, and an error names the document's path.
 
 ## PARAMETER FILES
 

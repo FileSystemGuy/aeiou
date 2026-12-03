@@ -108,7 +108,6 @@ pub fn load_str(text: &str) -> anyhow::Result<Loaded> {
     }
     let sha256 = canon::sha256_hex(&doc);
     let ast = ast::parse(text)?;
-    sites::annotate(&ast);
     let (ops, direct_opens) = validate::check_with_ops(&ast).map_err(|errs| anyhow::anyhow!("invalid abstract:\n  {}", errs.join("\n  ")))?;
     Ok(Loaded { ast, sha256, ops, direct_opens, doc, traces: Default::default() })
 }

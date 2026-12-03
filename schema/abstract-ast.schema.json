@@ -31,7 +31,8 @@
     "ast": {
       "enum": [
         "0.33",
-        "0.34"
+        "0.34",
+        "0.35"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.33 since 2026-12-02 (one namespace, rule V38, brief item 86; 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -1676,6 +1677,24 @@
             }
           },
           "description": "Statistics label for every op inside; no effect on execution or the fingerprint."
+        },
+        "group": {
+          "type": "object",
+          "required": [
+            "name",
+            "body"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/ident",
+              "description": "Keys the draws in it: one group of the name in the document (rule V40)."
+            },
+            "body": {
+              "$ref": "#/$defs/body"
+            }
+          },
+          "description": "Statements that are one in their parent (contract 0.35, rule V40; brief item 87): the statements after it keep their sites whatever it holds, and a draw in it is keyed by `name` and its path within it, wherever the group stands, so a helper that writes more or fewer statements moves no draw outside it. Transparent to scope: what it binds is read after it, as inline statements' bindings are, and its statements stand where it stands for every rule (a `let` in a group of a loop's body is one of that body, as `at` reads it). No effect on the ops beyond the draws' keys."
         },
         "trace": {
           "type": "object",

@@ -55,6 +55,7 @@ INSTANCES = {
     "loop": {"index": "i", "to": 1, "body": [STAT]},
     "cond": {"if": True, "then": [STAT]},
     "phase": {"name": "p", "body": [STAT]},
+    "group": {"name": "gr", "body": [STAT]},          # contract 0.35: one statement in its parent
     "array": {"name": "arr", "count": 2, "index": "ai", "value": 1},
     "compute": {"ns": 1},
     "parallel": {"index": "k", "width": 1, "body": []},
@@ -173,7 +174,7 @@ def by_table(name, node, ctx, effects, allows, joined_only):
         eff |= effects[name.split()[0]]
     if name == "store present:touch":
         eff.add("wait")
-    if kind in ("submit", "span", "loop", "cond", "phase"):
+    if kind in ("submit", "span", "loop", "cond", "phase", "group"):
         eff.add("op")                                   # the `stat` in its body
     if name == "parallel join:false" and joined_only[ctx]:
         return True

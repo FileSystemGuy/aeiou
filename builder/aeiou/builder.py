@@ -290,6 +290,7 @@ class Workload:
         self.source = frame.f_code.co_filename
         # V38 (contract 0.33): every name a statement binds, and the statement that bound it
         self._bound: dict[str, str] = {}
+        self._groups: set[str] = set()      # V40 (contract 0.35): a group's name, once an abstract
         Workload._registry.append(self)
 
     def _free(self, base: str) -> str:
@@ -737,7 +738,7 @@ SPAN_BANS = {"compute", "parallel", "acquire"}       # and a store of present: t
 
 class Cursor:
     """Appends statements to the current body of one actor. Context managers (`loop`,
-    `parallel`, `loader`, `when`, `otherwise`, `every`, `choose`, `phase`) push a body."""
+    `parallel`, `loader`, `when`, `otherwise`, `every`, `choose`, `phase`, `group`) push a body."""
 
     def __init__(self, wl: Workload, body: list):
         self.wl = wl
@@ -798,9 +799,9 @@ class Cursor:
     def _push(self, body: list, kind: str, index: Index | None = None, label=None):
         top = self._top
         indices = top.indices + ((index,) if index is not None else ())
-        # bindings are lexically scoped (V11); channels and the written set are per actor,
-        # as in schema/check.py
-        self._frames.append(_Frame(body, indices, dict(top.bindings), top.channels,
+        # bindings are lexically scoped (V11), a group's its parent's (contract 0.35); channels
+        # and the written set are per actor, as in schema/check.py
+        self._frames.append(_Frame(body, indices, top.bindings if kind == "group" else dict(top.bindings), top.channels,
                                    top.written, kind, label))
         try:
             yield
@@ -1096,7 +1097,7 @@ class Cursor:
             raise BuildError(f"answered: timeline `{tl.label[0]}` declares no workers `{workers}` (V39)")
         if not any(f.kind == "span" for f in self._frames):
             raise BuildError("answered: outside a `span`, which is what waits for its bodies (V39)")
-        if self._top.kind != "span":
+        if next(f for f in reversed(self._frames) if f.kind != "group").kind != "span":
             raise BuildError(f"answered: in a loop or a condition of span `{next(f.label for f in reversed(self._frames) if f.kind == 'span')}`; "
                              "it stands in the span's body, and binds where the span stands (V39)")
         if plan is not None and not isinstance(plan, SetRef):
@@ -1461,6 +1462,22 @@ class Cursor:
         with self._push(body, "phase"):
             yield
 
+    @contextlib.contextmanager
+    def group(self, name: str):
+        """Statements that are one in their parent (contract 0.35, rule V40): the statements
+        after the group keep their sites whatever it holds, and a draw in it is keyed by `name`
+        and its path within it, wherever the group stands. Transparent to scope: what it binds
+        is read after it. Wrap a helper's statements in one so that writing more or fewer of
+        them moves no draw of its caller. `name` is used once in the abstract."""
+        check_ident(name, "group")
+        if name in self.wl._groups:
+            raise BuildError(f"group `{name}` is named twice in the abstract; a group's name keys the draws in it (V40)")
+        self.wl._groups.add(name)
+        body: list = []
+        self._emit({"group": {"name": name, "body": body}})
+        with self._push(body, "group"):
+            yield
+
     def trace(self, file: str, sha256: str):
         """A captured trace of a real application, executed literally (schema: the `trace`
         node; its file format is deferred). `file` is relative to the AST document."""
@@ -1701,7 +1718,7 @@ class TimelineGroup:
         return Entry(self.name, index, key, self.gid)
 
 
-CONTROL_KINDS = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond", "phase",
+CONTROL_KINDS = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond", "phase", "group",
                  "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds", "set", "touch",
                  "store", "submit", "answered", "answer", "keep", "span"}
 

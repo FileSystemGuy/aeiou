@@ -58,6 +58,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.34", what: "an `answered`", used: has_answered },
     Since { version: "0.34", what: "an `answer`", used: |ast| ast.any_node(&|n| matches!(n, Node::Answer { .. })) },
     Since { version: "0.34", what: "a `keep`", used: |ast| ast.any_node(&|n| matches!(n, Node::Keep { .. })) },
+    Since { version: "0.35", what: "a `group`", used: |ast| !ast.groups.named.is_empty() || ast.any_node(&|n| matches!(n, Node::Group { .. })) },
 ];
 
 fn has_answered(ast: &Ast) -> bool {
@@ -949,8 +950,32 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An error at a path of the spliced document (`ast::Groups`), named by the document's.
     fn err(&mut self, path: &P, msg: impl AsRef<str>) {
+        let path = self.ast.groups.original(path);
         self.errors.push(format!("{}: {}: {}", self.ast.name, path.join("/"), msg.as_ref()));
+    }
+
+    /// The document's path of a spliced one, for a path a message names.
+    fn shown(&self, path: &P) -> String {
+        self.ast.groups.original(path).join("/")
+    }
+
+    /// V40 (contract 0.35): a group's name is an identifier, and names one group in the
+    /// document, since it keys the draws in it. Its paths are the document's already.
+    fn v40_groups(&mut self) {
+        let mut first: HashMap<&str, &P> = HashMap::new();
+        let name = &self.ast.name;
+        for (g, at) in &self.ast.groups.named {
+            let here = format!("{}/name", at.join("/"));
+            if !is_ident(g) {
+                self.errors.push(format!("{name}: {here}: not an identifier"));
+            } else if let Some(f) = first.get(g.as_str()) {
+                self.errors.push(format!("{name}: {here}: group `{g}` is named twice in the document (also {}); a group's name keys the draws in it (V40)", f.join("/")));
+            } else {
+                first.insert(g, at);
+            }
+        }
     }
 
     /// V26: a channel is the actor's, shared by its sub-actors, so one declared in a sub-actor
@@ -983,6 +1008,7 @@ impl<'a> Checker<'a> {
         if let Some(bad) = version_error(ast, SINCE) {
             self.err(&vec!["ast".into()], bad);
         }
+        self.v40_groups();
         if !is_ident(&ast.name) {
             self.err(&vec!["name".into()], "not an identifier");
         }
@@ -1220,10 +1246,10 @@ impl<'a> Checker<'a> {
     /// order of the actors and of their statements, is kept and every later one refused. As
     /// `schema/check.py`'s `v38_one_namespace`.
     fn v38_one_namespace(&mut self) {
-        fn walk<'b>(nodes: &'b [Node], path: &P, first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String)>) {
-            fn bind<'b>(name: &'b str, at: &P, field: &[&str], first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String)>) {
+        fn walk<'b>(nodes: &'b [Node], path: &P, first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String, P)>) {
+            fn bind<'b>(name: &'b str, at: &P, field: &[&str], first: &mut HashMap<&'b str, P>, out: &mut Vec<(P, String, P)>) {
                 match first.get(name) {
-                    Some(f) => out.push((p(at, field), format!("`{name}` is bound already, at {}: a name is bound once in a document (V38)", f.join("/")))),
+                    Some(f) => out.push((p(at, field), name.to_string(), f.clone())),
                     None => {
                         first.insert(name, at.clone());
                     }
@@ -1287,7 +1313,8 @@ impl<'a> Checker<'a> {
         for (aname, a) in &self.ast.actors {
             walk(&a.body, &vec!["actors".to_string(), aname.clone(), "body".to_string()], &mut first, &mut out);
         }
-        for (path, msg) in out {
+        for (path, name, f) in out {
+            let msg = format!("`{name}` is bound already, at {}: a name is bound once in a document (V38)", self.shown(&f));
             self.err(&path, msg);
         }
     }
@@ -1303,10 +1330,10 @@ impl<'a> Checker<'a> {
         for (ds, paths) in &consumes {
             for (i, (path, varies)) in paths.iter().enumerate() {
                 if let Some(lp) = varies {
-                    self.err(path, format!("a `consume` of `{ds}` under a loop whose count varies with an enclosing loop ({}): its position is the row-major ordinal of the enclosing loops at fixed counts, so a count that varies repeats positions and draws the same samples, a reuse the job does not have; give the loop a fixed count (the most it can be, with a `cond`, the builder's `when`, inside to skip the rest) (V6)", lp.join("/")));
+                    self.err(path, format!("a `consume` of `{ds}` under a loop whose count varies with an enclosing loop ({}): its position is the row-major ordinal of the enclosing loops at fixed counts, so a count that varies repeats positions and draws the same samples, a reuse the job does not have; give the loop a fixed count (the most it can be, with a `cond`, the builder's `when`, inside to skip the rest) (V6)", self.shown(lp)));
                 }
                 if i > 0 {
-                    self.err(path, format!("a second `consume` of `{ds}` (the first is at {}): `consume` has no site, so its sample depends only on the actor and the enclosing loop indices, and two of them draw the same samples, a reuse the job does not have; consume once and use the handle in each place, or put the one `consume` in an inner loop so each draw has its own position (V6)", paths[0].0.join("/")));
+                    self.err(path, format!("a second `consume` of `{ds}` (the first is at {}): `consume` has no site, so its sample depends only on the actor and the enclosing loop indices, and two of them draw the same samples, a reuse the job does not have; consume once and use the handle in each place, or put the one `consume` in an inner loop so each draw has its own position (V6)", self.shown(&paths[0].0)));
                 }
             }
         }
@@ -2300,7 +2327,7 @@ impl<'a> Checker<'a> {
                 if self.ast.posix.as_deref() == Some("mmap") {
                     self.err(&p(pp, &["flags"]), "open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache");
                 }
-                self.direct.push(pp.join("/"));
+                self.direct.push(self.shown(pp));
             }
             let writes = flags.iter().any(|f| matches!(f, OpenFlag::WRONLY | OpenFlag::RDWR | OpenFlag::CREAT | OpenFlag::TRUNC | OpenFlag::APPEND));
             if writes {

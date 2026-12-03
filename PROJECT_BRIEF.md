@@ -2275,8 +2275,9 @@ numbers; the order is this note's.
     case's fingerprint and demand at seed 1 identical.
 
 87. **A `group` statement: sites that do not shift (raised by the user 2026-12-02, "Queue the
-    group statement"; queued, not started; `DESIGN_REVIEW.md` §3.100, the note "Item 84's stage
-    2 built").** A draw is keyed by its site, its statement's path, so a helper that writes more
+    group statement"; ~~queued, not started~~ started the same day, "Start item 87", and built,
+    contract 0.35, rule V40; `DESIGN_REVIEW.md` §3.100, the notes "Item 84's stage
+    2 built" and "Item 87: the group statement").** A draw is keyed by its site, its statement's path, so a helper that writes more
     or fewer statements inline (`chunk_ops`) moves every later draw of its caller's body: found
     while building item 84's stage 2, where the G4 path wrote 15 statements for the G3 path's 23
     and the sessions changed, mended for now by eight lets of nothing. Proposed (option 1 of
@@ -2286,7 +2287,12 @@ numbers; the order is this note's.
     addition; adopting it in the KV script shifts the sites after `chunk_ops` once, the KV demand
     moving once and equally in both abstracts, and retires the padding. Set aside: a `let`'s draw
     keyed by its name (every fingerprint moves, a rename moves draws), a `site` label on a draw
-    (per draw, opt-in).
+    (per draw, opt-in). *Built (2026-12-02):* option 1 as proposed; the runner splices each group
+    into its parent as it parses the document, after annotating the sites, and both checkers
+    judge the spliced document and name the document's paths; the builder's `with c.group(name):`;
+    the KV script's `chunk_ops` a group in both abstracts, the padding retired, the KV demand
+    moved once and is now one in all three KV cases (the padding had left the G3 and G4
+    abstracts' apart, found by the check), and no other case's fingerprint or demand moved.
 
 ## 7. Environment
 

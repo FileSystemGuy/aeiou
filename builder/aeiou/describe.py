@@ -32,7 +32,7 @@ from .pattern import Pattern
 OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "stat", "fsync", "fdatasync",
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
-              "phase", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
+              "phase", "group", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
               "set", "touch", "store", "submit", "span", "answered", "answer", "keep") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
@@ -801,6 +801,9 @@ class Describer:
             return out
         if k == "phase":
             return [pad + f"Phase {self.label(a['name'])}:"] + self.body(a["body"], depth + 1)
+        if k == "group":
+            # one statement in its parent for the draws' keys alone: its statements read as the parent's
+            return self.body(a["body"], depth)
         if k == "trace":
             return [pad + f"Replays the captured trace `{a['file']}` literally (SHA-256 `{a['sha256'][:12]}…`), one lane per traced task."]
         return [pad + self.op(k, a) + "."]
@@ -943,6 +946,8 @@ class Describer:
         if k == "phase":
             inner = self.gist(a["body"])
             return f"in phase {self.label(a['name'])}, {inner}" if inner else ""
+        if k == "group":
+            return self.gist(a["body"])
         if k == "submit":
             inner = self.gist(a["body"])
             return f"on a worker lane, {inner}" if inner else ""

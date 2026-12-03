@@ -49,7 +49,7 @@ aeiou/src/
   ast.rs       the contract as serde types (externally tagged, deny_unknown_fields)
   canon.rs     canonical form and SHA-256, byte-identical to check.py::canonical
   validate.rs  rules V1–V29 and the schema's structural constraints, ported from check.py
-  sites.rs     draw sites: the JSON pointer of every draw / pick, hashed
+  sites.rs     draw sites: the JSON pointer of every draw / pick, hashed (a group's from its name)
   pattern.rs   path patterns: {id div 1300:05}, {id div files_per_directory:05}, {conv:016x}, {name}
   rng.rs       positional keys, SplitMix64 words, the 4-round Feistel permutation
   eval.rs      the resolved model: parameters, datasets (sizes, layouts, names), namespaces, distributions
@@ -144,7 +144,7 @@ the runner. These are the runner's choices; changing any of them changes every f
 each is a recorded decision and the golden tests pin them.
 
 - **Key of a positional draw.** `xxh3_64(actor ‖ site ‖ i₁ ‖ … ‖ iₙ, seed = --seed)` over
-  little-endian 64-bit words, where `site = xxh3_64(JSON pointer of the node)` and `i₁…iₙ`
+  little-endian 64-bit words, where `site = xxh3_64(JSON pointer of the node)` (in a `group`, contract 0.35, the pointer `/group/NAME/body/...` within it, wherever the group stands; `ast::parse` annotates the sites and then splices each group into its parent, so nothing past the parse sees one, and the checker names the document's paths) and `i₁…iₙ`
   are the enclosing loop, `parallel`, and `loader` indices, outermost first, and the index of a key range (contract 0.23) or an `array` a draw stands in. ~~A `choose` uses
   the statement's pointer;~~ (the `choose` node left the contract in 0.23) A `pick` uses the handle's.
   A `parallel`'s index is its value, `from + step × k` (contract 0.31; `k` until then, when

@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "lmcache_local_disk_tiered_g4",
-      "ast_sha256": "e5c57e0b14038935b1c316fa9a7630d4adac905d4aad2a6557bb10f3255d85a4",
+      "ast_sha256": "81e0f466f9b8367680c00dda1f145b983f38b349c3333a8c9c638b461c445477",
       "params": "case.lock.json",
-      "params_sha256": "6a95011a20165840caff2a13554f46a47d4df90366e8359b98ae3442767e53d5",
+      "params_sha256": "e6b5cd990370af16b41f260b68a8b5717d56bdd13739468ced6de1b3e1fa0a9b",
       "replicas": 1,
       "seeds": [
         1,
@@ -20,19 +20,19 @@
         "metadata",
         "skew"
       ],
-      "ops": 25403335,
+      "ops": 25692023,
       "counts": {
-        "close": 3502295,
+        "close": 3534744,
         "mkdir": 1,
-        "open": 3502295,
-        "read": 3247189,
-        "rename": 255106,
-        "stat": 14534590,
-        "unlink": 106753,
-        "write": 255106
+        "open": 3534744,
+        "read": 3278808,
+        "rename": 255936,
+        "stat": 14725946,
+        "unlink": 105908,
+        "write": 255936
       },
-      "bytes_read": 108957582491648,
-      "bytes_written": 8559936929792,
+      "bytes_read": 110018540077056,
+      "bytes_written": 8587787108352,
       "datasets": [],
       "attributes": {
         "run_length_read": {
@@ -56,13 +56,13 @@
           "class": "large"
         },
         "read_share": {
-          "value": 0.878056,
-          "spread": 0.0734677,
+          "value": 0.883438,
+          "spread": 0.064281,
           "class": "read-mostly"
         },
         "metadata": {
-          "value": 6.25334,
-          "spread": 1.69194,
+          "value": 6.26843,
+          "spread": 1.26788,
           "class": "high"
         },
         "reads_own_writes": {
@@ -71,13 +71,13 @@
           "class": "yes"
         },
         "reread": {
-          "value": 0.989375,
-          "spread": 0.00816827,
+          "value": 0.989935,
+          "spread": 0.0079865,
           "class": "repeated"
         },
         "skew": {
-          "value": 0.350442,
-          "spread": 0.0533251,
+          "value": 0.354053,
+          "spread": 0.0515951,
           "class": "skewed"
         }
       }

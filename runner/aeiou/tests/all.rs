@@ -37,6 +37,7 @@ mod evict;
 mod exec;
 mod fed;
 mod answered;
+mod group;
 mod gate;
 mod plan;
 mod workers;

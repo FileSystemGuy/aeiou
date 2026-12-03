@@ -200,6 +200,15 @@ victim in its place, to be taken again: under `answer` on the storage's answer, 
 parameter (`lmcache_local_disk_tiered_g4`: G4's lookup, its loads, a store's `stat` of each rank's file,
 and its unlinks).
 
+`with c.group(name):` (contract 0.35, 2026-12-02, rule V40; brief item 87) writes its block as
+one statement of the enclosing body: a draw is keyed by its statement's place, so the statements
+after the group keep their draws whatever the block writes, and a draw in it is keyed by `name`
+and its place within it, wherever the group stands. What the block binds is read after it, as
+inline statements' bindings are. Wrap a helper's statements in one when what it writes varies
+with the abstract it builds (`lmcache_local_disk_tiered.py`'s `chunk_ops`, whose G3 and G4 paths
+write different statements, is one, `tag + "chunk"`, in both abstracts); `name` names one group
+in the abstract.
+
 ~~`c.used(cache, tier, bind)` (contract 0.27, 2026-11-23) binds what a tier holds, in its unit,
 at the lane's planned instant, and returns the `Ref`; nothing is changed. It is what a lane
 decides by as an application's allocator does (`with c.when(n <= capacity - f):`), and an

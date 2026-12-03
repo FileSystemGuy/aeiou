@@ -6,6 +6,7 @@ Usage: builder/.venv/bin/python schema/check.py [file.ast.json ...]   (default: 
 The reference checker: the Rust validator (`aeiou check`) must refuse what this refuses, at the
 same path with the same message, and CI diffs the two over the committed ASTs. It needs only jsonschema.
 """
+import copy
 import hashlib
 import re
 import json
@@ -42,6 +43,7 @@ SINCE: list = [
     ("0.34", "an `answered`", lambda ast: _any_node(ast, lambda k, a: k == "answered")),
     ("0.34", "an `answer`", lambda ast: _any_node(ast, lambda k, a: k == "answer")),
     ("0.34", "a `keep`", lambda ast: _any_node(ast, lambda k, a: k == "keep")),
+    ("0.35", "a `group`", lambda ast: _any_node(ast, lambda k, a: k == "group")),
 ]
 
 
@@ -55,7 +57,7 @@ def _any_node(ast: dict, test) -> bool:
                 return True
             if kind == "timeline" and any(walk(c["on_evict"]["body"]) for c in a.get("caches", []) if "on_evict" in c):
                 return True
-            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "answered", "span") and walk(a["body"]):
+            if kind in ("loop", "parallel", "loader", "phase", "group", "timeline", "submit", "answered", "span") and walk(a["body"]):
                 return True
             if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
                 return True
@@ -92,7 +94,7 @@ def version_error(ast: dict):
             f"version that holds what it uses, `{need}`")
 
 CONTROL = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier",
-           "compute", "cond", "phase", "trace", "timeline", "publish", "demand", "array",
+           "compute", "cond", "phase", "group", "trace", "timeline", "publish", "demand", "array",
            "acquire", "release", "holds", "set", "touch", "store", "submit", "answered", "answer", "keep", "span"}
 # V30: what a timeline's lanes may not hold: they are planned, never waiting on one another
 NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
@@ -595,8 +597,60 @@ def param_refs(x, out: set):
             param_refs(v, out)
 
 
+def splice_groups(ast: dict):
+    """A copy of the document with every `group` spliced into its parent (contract 0.35, rule
+    V40), as the runner's `Ast::splice_groups`: its statements stand where it stood, in order.
+    With it, each group's name and the document path of the statement, in document order, and
+    for each statement the splice moved, its spliced path and its path in the document."""
+    doc = copy.deepcopy(ast)
+    named, remap = [], {}
+
+    def expand(nodes, orig, out):
+        for i, node in enumerate(nodes):
+            kind, a = next(iter(node.items()))
+            at = orig + [str(i)]
+            if kind == "group" and isinstance(a, dict):
+                named.append((a.get("name"), at + ["group"]))
+                expand(a.get("body", []), at + ["group", "body"], out)
+            else:
+                out.append((node, at))
+
+    def splice(body, flat, orig):
+        items = []
+        expand(body, orig, items)
+        new = []
+        for k, (node, at) in enumerate(items):
+            here = flat + [str(k)]
+            if here != at:
+                remap[tuple(here)] = at
+            kind, a = next(iter(node.items()))
+            if isinstance(a, dict):
+                seg = []
+                if kind == "timeline":
+                    seg = [(c, ["caches", str(c), "on_evict", "body"]) for c, cache in enumerate(a.get("caches", []))
+                           if isinstance(cache, dict) and "on_evict" in cache]
+                    for c, s in seg:
+                        o = a["caches"][c]["on_evict"]
+                        o["body"] = splice(o["body"], here + [kind] + s, at + [kind] + s)
+                for key in ("body", "then", "else"):
+                    if isinstance(a.get(key), list):
+                        a[key] = splice(a[key], here + [kind, key], at + [kind, key])
+            new.append(node)
+        return new
+
+    for aname, actor in sorted(doc.get("actors", {}).items()):
+        if isinstance(actor, dict) and isinstance(actor.get("body"), list):
+            root = ["actors", aname, "body"]
+            actor["body"] = splice(actor["body"], root, root)
+    return doc, named, remap
+
+
 class Check:
     def __init__(self, ast: dict, name: str):
+        # the rules judge the document with its `group`s spliced away (contract 0.35), and name
+        # the document's paths; the version and the integer range judge it as written
+        self.doc = ast
+        ast, self.groups, self.remap = splice_groups(ast)
         self.ast, self.name, self.errors = ast, name, []
         self.params = set(ast.get("params", {}))
         self.datasets = ast.get("datasets", {})
@@ -694,7 +748,30 @@ class Check:
         return found
 
     def err(self, path, msg):
-        self.errors.append(f"{self.name}: {'/'.join(map(str, path))}: {msg}")
+        """An error at a path of the spliced document, named by the document's."""
+        self.errors.append(f"{self.name}: {self.shown(path)}: {msg}")
+
+    def shown(self, path):
+        """The document's path of a spliced one, as text."""
+        p = [str(x) for x in path]
+        for n in range(len(p), 0, -1):
+            o = self.remap.get(tuple(p[:n]))
+            if o is not None:
+                return "/".join(o + p[n:])
+        return "/".join(p)
+
+    def v40_groups(self):
+        """V40 (contract 0.35): a group's name is an identifier, and names one group in the
+        document, since it keys the draws in it. Its paths are the document's already. As the
+        runner's `v40_groups`; a name that is no identifier is the schema's."""
+        first = {}
+        for g, at in self.groups:
+            here = "/".join(at) + "/name"
+            if g in first:
+                self.errors.append(f"{self.name}: {here}: group `{g}` is named twice in the document (also {'/'.join(first[g])}); "
+                                   "a group's name keys the draws in it (V40)")
+            else:
+                first[g] = at
 
     def layout_fields(self, d: dict, path: list):
         """V20 (the fields each layout takes) and V21 (access), contract 0.8."""
@@ -750,11 +827,12 @@ class Check:
 
     # ---- entry ----
     def run(self):
-        for path, msg in int_range(self.ast):
-            self.err(list(path), msg)
-        bad = version_error(self.ast)
+        for path, msg in int_range(self.doc):
+            self.errors.append(f"{self.name}: {'/'.join(map(str, path))}: {msg}")
+        bad = version_error(self.doc)
         if bad:
             self.err(["ast"], bad)
+        self.v40_groups()
         # V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
         # declared, an integer of default 1 that no flag sets
         for name in ("replicas", "gpus"):
@@ -872,12 +950,12 @@ class Check:
         by name, then document order."""
         for ds in sorted(self.consumes):
             paths = sorted(self.consumes[ds], key=lambda q: q[1])  # stable: document order within an actor
-            first = "/".join(map(str, paths[0]))
+            first = self.shown(paths[0])
             for i, q in enumerate(paths):
                 loop = self.consume_varying.get(tuple(q))
                 if loop is not None:
                     self.err(q, f"a `consume` of `{ds}` under a loop whose count varies with an enclosing loop "
-                                f"({'/'.join(map(str, loop))}): its position is the row-major ordinal of the "
+                                f"({self.shown(loop)}): its position is the row-major ordinal of the "
                                 "enclosing loops at fixed counts, so a count that varies repeats positions and draws "
                                 "the same samples, a reuse the job does not have; give the loop a fixed count (the "
                                 "most it can be, with a `cond`, the builder's `when`, inside to skip the rest) (V6)")
@@ -897,7 +975,7 @@ class Check:
 
         def bind(name, path, field):
             if name in first:
-                self.err(path + field, f"`{name}` is bound already, at {'/'.join(map(str, first[name]))}: a name is bound once in a document (V38)")
+                self.err(path + field, f"`{name}` is bound already, at {self.shown(first[name])}: a name is bound once in a document (V38)")
             else:
                 first[name] = path
 

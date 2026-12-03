@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.33"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.35"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -943,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.34"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers
+    assert "direct" not in ast["params"] and ast["ast"] == "0.35"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -1037,7 +1037,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == ("0.34" if name.endswith("g4") else "0.33"), name     # 0.34: G4's answers (item 84's stage 2)
+        assert ast["ast"] == "0.35", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87)
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1745,7 +1745,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == ("0.34" if name.endswith("g4") else "0.33") and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.35" and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))
@@ -1829,3 +1829,27 @@ def test_the_scout_case_checks_vllms_startup_at_resolve():
     assert r.returncode == 1, r.stdout + r.stderr
     assert "constraint(s) not met at resolve, an invalid run, refused before any I/O: param.max_model_len * param.g1_token_bytes" in r.stderr
     assert "\nfingerprint " not in r.stdout
+
+
+def test_the_kv_abstracts_chunk_ops_are_a_group_at_the_same_place_in_both():
+    """Brief item 87: a request's calls on its chunks are one `group` in the caller's body (contract
+    0.35), so the G3 path and the G4 path, which write different statements, leave every draw
+    after them where it was, and the two abstracts' sessions and demand the same: each group stands
+    at the same path in both, and no padding stands in for statements the G4 path lacks (eight
+    `let`s did from 2026-12-02's stage 2 until the group)."""
+    def groups(x, path=()):
+        if isinstance(x, dict):
+            if isinstance(x.get("group"), dict) and "body" in x["group"]:      # a `publish`'s `group` is an expression
+                yield x["group"]["name"], path
+            for k, v in x.items():
+                yield from groups(v, path + (k,))
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                yield from groups(v, path + (i,))
+    found = {}
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        found[name] = dict(groups(ast))
+        assert not [w for w in walk(ast, "let") if re.search(r"pad\d+$", str(w.get("name")))], name
+    assert found["lmcache_local_disk_tiered"] == found["lmcache_local_disk_tiered_g4"]
+    assert set(found["lmcache_local_disk_tiered"]) == {"m_chunk", "ys_chunk", "ns_chunk"}     # the main agent's, and a sub-agent's in each arm

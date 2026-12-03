@@ -348,7 +348,7 @@ def shape(name, doc, g4):
     L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
 
     def chunk_ops4(c, tag, sq):
-        """`chunk_ops` with G3 and G4 together, G4 shared (brief item 84's stage 2; DESIGN_REVIEW.md
+        """`chunk_ops3` with G3 and G4 together, G4 shared (brief item 84's stage 2; DESIGN_REVIEW.md
         §3.100, the notes "The books and the gate of a shared cache: the rules", "Item 84's stage 2:
         D3 and D4 over a file a KV rank, decided", and "an op that branches on its answer"): on the
         shared adapter the storage's answers steer, as LMCache has it (0.5.5's source and the two-server
@@ -356,7 +356,7 @@ def shape(name, doc, g4):
         hit (`answered`, a key present when every rank's file is), a load whose `open` finds a file gone
         trims the hit to the leading run that loaded, the rest computed and stored again, and a store's
         `stat` of a rank's file decides that rank's write (`answer`). A walk nobody feeds answers by
-        G4's books, the plan `chunk_ops` makes; G3, a server's own directory, goes by its books as there."""
+        G4's books, the plan `chunk_ops3` makes; G3, a server's own directory, goes by its books as there."""
         n = c.let(tag + "nch", seq_len(sq) // P.per)
         h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         past = chunk_keys(sq, P.per, h2)
@@ -398,11 +398,6 @@ def shape(name, doc, g4):
             stores4(c, tag + "y", sq, n, when(f4 < n4, min_(h2 + h3, a4[f4]), h2 + h3))
         with c.otherwise():
             stores4(c, tag + "n", sq, n, h2)
-        # a draw is keyed by its statement's place, so what follows in the caller's body keeps its places
-        # (and the sessions their draws, the G3 abstract's) only if this writes as many statements there
-        # as `chunk_ops` does, 23: eight lets of nothing stand for the stores the arms above hold
-        for k in range(8):
-            c.let(tag + "pad%d" % k, 0)
 
     def stores4(c, tag, sq, n, hit):
         """What a request stores past its hit, with G4 shared: G2 every chunk it lacks, then each adapter
@@ -431,6 +426,17 @@ def shape(name, doc, g4):
                         native_write(c, tag + "wf4", kv4, chunk_key(sq, t2[j], P.per), r)
 
     def chunk_ops(c, tag, sq, gh):
+        """A request's chunks through the server, one `group` in the caller's body (contract 0.35,
+        brief item 87): a draw is keyed by its statement's place, and the group is one statement
+        whatever the path writes, so the G3 path and the G4 path, which write different statements,
+        leave the caller's draws (the sessions, and the demand) the same in both abstracts."""
+        with c.group(tag + "chunk"):
+            if g4:
+                chunk_ops4(c, tag, sq)
+            else:
+                chunk_ops3(c, tag, sq, gh)
+
+    def chunk_ops3(c, tag, sq, gh):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
         (its `distributed` controllers, read 2026-11-22: `store_policy.py`, `prefetch_policy.py`,
         `prefetch_controller.py`): the leading chunks in G2, then the chunks past them looked up in
@@ -440,8 +446,6 @@ def shape(name, doc, g4):
         not; every chunk G2 newly took is stored in each adapter that lacks it, each adapter's write
         on its own workers. The calls on a chunk file are `fs_native`'s, traced 2026-11-22 with two
         adapters (brief item 74); with one, the same adapter's code, read and not traced (item 70)."""
-        if g4:
-            return chunk_ops4(c, tag, sq)
         n = c.let(tag + "nch", seq_len(sq) // P.per)
         h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         # every chunk of that run is loaded, the ones the GPU holds too: the connector's lookup is the

@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "lmcache_local_disk_tiered",
-      "ast_sha256": "0a90c3bcff63c750ab2473ba367bad78b846b2c17aac249e8ede1d54d129261b",
+      "ast_sha256": "e6782c230f492de239d146e63fe0e6ff1176950388b4bd14a41340c9aea687c1",
       "params": "case.lock.json",
-      "params_sha256": "abd52849ba49789fa3377417d1f85c3d8ad059902d701c7375b8d906a3ac65a0",
+      "params_sha256": "04d3ab68eb62d03d6375b671c38db9efabc74ffe433a5f5bf20cbc2da379438c",
       "replicas": 1,
       "seeds": [
         1,
@@ -20,18 +20,18 @@
         "metadata",
         "skew"
       ],
-      "ops": 18364348,
+      "ops": 17711270,
       "counts": {
-        "close": 3553548,
+        "close": 3406776,
         "mkdir": 1,
-        "open": 3553548,
-        "read": 3414253,
-        "rename": 139295,
-        "stat": 7564408,
-        "write": 139295
+        "open": 3406776,
+        "read": 3278808,
+        "rename": 127968,
+        "stat": 7362973,
+        "write": 127968
       },
-      "bytes_read": 114563320119296,
-      "bytes_written": 4673964605440,
+      "bytes_read": 110018540077056,
+      "bytes_written": 4293893554176,
       "datasets": [],
       "attributes": {
         "run_length_read": {
@@ -55,13 +55,13 @@
           "class": "large"
         },
         "read_share": {
-          "value": 0.940424,
-          "spread": 0.0298404,
+          "value": 0.938112,
+          "spread": 0.0357941,
           "class": "read-mostly"
         },
         "metadata": {
-          "value": 4.16789,
-          "spread": 0.673468,
+          "value": 4.19884,
+          "spread": 0.698929,
           "class": "high"
         },
         "reads_own_writes": {
@@ -70,13 +70,13 @@
           "class": "yes"
         },
         "reread": {
-          "value": 0.990511,
-          "spread": 0.00611585,
+          "value": 0.990048,
+          "spread": 0.00782269,
           "class": "repeated"
         },
         "skew": {
-          "value": 0.240658,
-          "spread": 0.0517168,
+          "value": 0.23768,
+          "spread": 0.0398075,
           "class": "skewed"
         }
       }

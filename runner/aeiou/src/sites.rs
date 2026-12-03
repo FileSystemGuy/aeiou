@@ -6,7 +6,13 @@
 use crate::ast::*;
 use crate::rng::site_hash;
 
+///
+/// Once: `ast::parse` annotates and then splices the `group`s away (contract 0.35), after which
+/// a walk of the document's pointers would no longer find a group's draws where they stood.
 pub fn annotate(ast: &Ast) {
+    if ast.prev_names.get().is_some() {
+        return;
+    }
     let mut p = Path::default();
     for (name, param) in &ast.params {
         if let Some(d) = &param.default {
@@ -410,6 +416,12 @@ fn node(n: &Node, p: &mut Path) {
             if let Some(b) = otherwise {
                 p.with(&[k, "else"], |p| body(b, p));
             }
+        }
+        Node::Group { name, body: b } => {
+            // its draws keyed by its name and their path within it, wherever it stands
+            let outer = std::mem::replace(&mut p.parts, vec!["group".into(), escape(name)]);
+            p.with(&["body"], |p| body(b, p));
+            p.parts = outer;
         }
         Node::Phase { name, body: b } => {
             p.with(&[k, "name"], |p| expr(name, p));
