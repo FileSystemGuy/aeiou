@@ -38,7 +38,31 @@ RESERVED = ("replicas", "tp", "pp", "gpus")
 
 # Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved, not
 # an addition); its rows 0.30 and 0.31 below it.
-SINCE: list = []
+SINCE: list = [
+    ("0.34", "an `answered`", lambda ast: _any_node(ast, lambda k, a: k == "answered")),
+    ("0.34", "an `answer`", lambda ast: _any_node(ast, lambda k, a: k == "answer")),
+    ("0.34", "a `keep`", lambda ast: _any_node(ast, lambda k, a: k == "keep")),
+]
+
+
+def _any_node(ast: dict, test) -> bool:
+    """Whether `test` holds of a statement anywhere in the document, the bodies of a timeline's
+    caches' `on_evict` included. As the runner's `ast::any_node`."""
+    def walk(nodes):
+        for node in nodes:
+            kind, a = next(iter(node.items()))
+            if test(kind, a):
+                return True
+            if kind == "timeline" and any(walk(c["on_evict"]["body"]) for c in a.get("caches", []) if "on_evict" in c):
+                return True
+            if kind in ("loop", "parallel", "loader", "phase", "timeline", "submit", "answered", "span") and walk(a["body"]):
+                return True
+            if kind == "cond" and (walk(a["then"]) or walk(a.get("else", []))):
+                return True
+            if kind == "answer" and (walk([a["op"]]) or walk(a.get("then", [])) or walk(a.get("else", []))):
+                return True
+        return False
+    return any(walk(a["body"]) for a in ast.get("actors", {}).values())
 
 
 def version_key(v: str):
@@ -69,7 +93,7 @@ def version_error(ast: dict):
 
 CONTROL = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier",
            "compute", "cond", "phase", "trace", "timeline", "publish", "demand", "array",
-           "acquire", "release", "holds", "set", "touch", "store", "submit", "span"}
+           "acquire", "release", "holds", "set", "touch", "store", "submit", "answered", "answer", "keep", "span"}
 # V30: what a timeline's lanes may not hold: they are planned, never waiting on one another
 NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
 INDEX_BINDERS = {"loop", "parallel", "loader"}
@@ -374,14 +398,17 @@ def fed_names(nodes):
             kind, a = next(iter(node.items()))
             if kind in ("holds", "set"):
                 fed.add(a["bind"])
+            elif kind == "answered":
+                fed.add(a["bind"])
+                walk(a["body"])
             elif kind == "store":
                 fed.update(a[k] for k in ("found", "taken") if k in a)
             elif kind == "let":
                 lets.append((a["name"], a["value"]))
             elif kind in ("loop", "parallel", "phase", "span", "submit"):
                 walk(a["body"])
-            elif kind == "cond":
-                walk(a["then"])
+            elif kind in ("cond", "answer"):
+                walk(a.get("then", []))
                 walk(a.get("else", []))
     walk(nodes)
     while True:
@@ -450,7 +477,41 @@ def plan_reads(e, also):
 # V35: what an `on_evict` body may not hold: anything that plans time, holds, or changes a cache
 # or a timeline (a body issues its victim's ops at its tick)
 EVICT_BANS = {"compute", "holds", "touch", "store", "acquire", "release", "publish", "demand", "parallel",
-              "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "span"}
+              "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "answered", "span"}
+
+
+def expects(nodes) -> set:
+    """V39: the errors the ops of a body expect, through its loops and conditions: an op with
+    `expect` is an answering op (contract 0.34). As the runner's `expects`."""
+    out = set()
+    for node in nodes:
+        kind, a = next(iter(node.items()))
+        if not isinstance(a, dict):
+            continue
+        out.update(a.get("expect") or [])
+        if kind == "answer":
+            out |= expects([a["op"]])
+        for k in ("body", "then", "else"):
+            if isinstance(a.get(k), list):
+                out |= expects(a[k])
+    return out
+
+
+def nested_answered(nodes, p, at):
+    """V39: the `answered`s nested in a loop or a condition of a span's body statement at index
+    `at`, with their paths. As the runner's `nested_answered`."""
+    out = []
+    for k, node in enumerate(nodes):
+        kind, a = next(iter(node.items()))
+        np = p + [at + k, kind]
+        bodies = [("body", a["body"])] if kind in ("loop", "phase") else \
+            [("then", a["then"]), ("else", a.get("else", []))] if kind == "cond" else []
+        for key, b in bodies:
+            for i, n in enumerate(b):
+                if next(iter(n)) == "answered":
+                    out.append(np + [key, i, "answered"])
+            out += nested_answered(b, np + [key], 0)
+    return out
 
 
 def evict_bans(nodes, p, out):
@@ -466,6 +527,9 @@ def evict_bans(nodes, p, out):
         elif kind == "cond":
             evict_bans(a["then"], np + ["cond", "then"], out)
             evict_bans(a.get("else", []), np + ["cond", "else"], out)
+        elif kind == "answer":
+            evict_bans(a.get("then", []), np + ["answer", "then"], out)
+            evict_bans(a.get("else", []), np + ["answer", "else"], out)
 
 
 # V36: what a `span` may not hold: what moves the lane's planned clock or waits in planned time,
@@ -487,6 +551,9 @@ def span_bans(nodes, p, out):
         elif kind == "cond":
             span_bans(a["then"], np + ["cond", "then"], out)
             span_bans(a.get("else", []), np + ["cond", "else"], out)
+        elif kind == "answer":
+            span_bans(a.get("then", []), np + ["answer", "then"], out)
+            span_bans(a.get("else", []), np + ["answer", "else"], out)
 
 
 # V36 (contract 0.24): what a `span` outside a timeline may not hold: emulated compute, a wait
@@ -551,6 +618,7 @@ class Check:
         self.drawing = set()
         # V30: the enclosing timeline's name and the keys its `publish`es give
         self.timeline = None
+        self.timeline_order = None
         self.fed = set()                # V37: the enclosing timeline's names that follow the run
         # V33: the enclosing timeline's caches, each with its unit and what it does when full
         self.caches = {}
@@ -848,7 +916,9 @@ class Check:
                     bind(a["name"], p, ["name"])
                 elif kind in ("holds", "touch", "store"):
                     bind(a["keys"]["index"], p, ["keys", "index"])
-                if kind in ("holds", "set"):
+                elif kind == "answered":
+                    bind(a["index"], p, ["index"])
+                if kind in ("holds", "set", "answered"):
                     bind(a["bind"], p, ["bind"])
                 if kind == "store":
                     for k in ("found", "taken"):
@@ -1125,10 +1195,10 @@ class Check:
             p = path + [i, kind]
             if kind in ("channel", "loader"):
                 self.sites.setdefault(a["name"], []).append((path, in_loop))
-            if kind == "cond":
-                self.channel_sites(a["then"], p + ["then"], in_loop)
+            if kind in ("cond", "answer"):
+                self.channel_sites(a.get("then", []), p + ["then"], in_loop)
                 self.channel_sites(a.get("else", []), p + ["else"], in_loop)
-            elif kind in ("loop", "parallel", "loader", "phase", "submit", "span"):
+            elif kind in ("loop", "parallel", "loader", "phase", "submit", "answered", "span"):
                 self.channel_sites(a["body"], p + ["body"], in_loop or kind == "loop")
 
     # V26: a loader's workers run beside the actor, so a channel they put or take on that the
@@ -1265,6 +1335,78 @@ class Check:
         self.op_body = None
         self.span = outer
 
+    def n_answered(self, a, p, scope):
+        """V39 (contract 0.34): an `answered` runs its body once a key on workers of its
+        timeline, whose order follows the run, in a `span`, which waits for the bodies as a
+        joined `submit`'s; the body issues at least one answering op (one with `expect`) and
+        only ops; `plan` an array a `holds`, a `set`, or an `answered` bound; `bind` an array,
+        fed (V37). As the runner's `Node::Answered`."""
+        if self.timeline is None:
+            self.err(p, "answered: outside a timeline, where nothing is planned (V39)")
+        else:
+            t = self.timeline[0]
+            if self.timeline_order != "run":
+                self.err(p, f"answered: in timeline `{t}`, whose order is the plan's: no run answers it (V39)")
+            if a["workers"] not in self.workers:
+                self.err(p, f"answered: timeline `{t}` declares no workers `{a['workers']}` (V39)")
+            if self.span is None:
+                self.err(p, "answered: outside a `span`, which is what waits for its bodies (V39)")
+        if "plan" in a and a["plan"] not in scope.sets:
+            self.err(p + ["plan"], f"answered: `plan` `{a['plan']}` is no array a `holds`, a `set`, or an `answered` bound before it (V39)")
+        for k in ("from", "count"):
+            if k in a:
+                self.expr(a[k], p + [k], scope)
+                self.typed(a[k], p + [k], scope)
+        if not expects(a["body"]):
+            self.err(p, "answered: its body declares no answering op, one with `expect` (V39)")
+        bans = []
+        evict_bans(a["body"], p + ["body"], bans)
+        for bp, what in bans:
+            self.err(bp, f"a `{what}` in an `answered` body, which only issues its ops on a worker lane (V39)")
+        outer, self.span = self.span, None
+        self.op_body = ("an `answered` body", "V39")
+        self.body(a["body"], p + ["body"], scope.with_index(a["index"], True, None))
+        self.op_body = None
+        self.span = outer
+        self.set_bind("answered", a, p, scope)
+
+    def n_answer(self, a, p, scope):
+        """V39 (contract 0.34): an `answer` issues one op that declares `expect`, in a timeline
+        whose order follows the run, and walks `then` when the op's answer is an error `match`
+        names, each one the op expects, `else` otherwise, both holding only ops; `plan`, in a
+        walk nobody feeds, whether it matches. As the runner's `Node::Answer`."""
+        if self.timeline is None:
+            self.err(p, "answer: outside a timeline, where nothing is planned (V39)")
+        elif self.timeline_order != "run":
+            self.err(p, f"answer: in timeline `{self.timeline[0]}`, whose order is the plan's: no run answers it (V39)")
+        op, opp = a["op"], p + ["op"]
+        okind, oa = next(iter(op.items()))
+        if okind in CONTROL:
+            self.err(opp, f"answer: `op` is a `{okind}`, not one op (V39)")
+        else:
+            if okind in ("read", "write") and "repeat" in oa:
+                self.err(opp, f"answer: `op` is a `{okind}` of many ops, not one (V39)")
+            expected = oa.get("expect") or []
+            if not a["match"]["errno"]:
+                self.err(p + ["match"], "answer: `match` names no error (V39)")
+            for e in a["match"]["errno"]:
+                if e not in expected:
+                    self.err(p + ["match"], f"answer: `match` names {e}, which its `op` does not expect (V39)")
+            self.body([op], opp, scope)
+        self.expr(a["plan"], p + ["plan"], scope)
+        for k in ("then", "else"):
+            bans = []
+            evict_bans(a.get(k, []), p + [k], bans)
+            for bp, what in bans:
+                self.err(bp, f"a `{what}` in an `answer`'s `{k}`, which only issues ops (V39)")
+            self.body(a.get(k, []), p + [k], scope)
+
+    def n_keep(self, a, p, scope):
+        """V39 (contract 0.34): a `keep` stands in a cache's `on_evict` body, whose victim it keeps.
+        As the runner's `Node::Keep`."""
+        if not self.in_on_evict:
+            self.err(p, "keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)")
+
     def n_span(self, a, p, scope):
         """V36: a `span`, not in another. In a timeline it holds nothing planned, and the staging
         its reads draw on (contract 0.21) is its timeline's workers. Outside one (contract 0.24)
@@ -1289,6 +1431,16 @@ class Check:
         outer, self.span = self.span, a["name"]
         self.body(a["body"], p + ["body"], scope)
         self.span = outer
+        # an `answered` stands in the span's body and binds where the span stands (V39)
+        for i, node in enumerate(a["body"]):
+            kind, b = next(iter(node.items()))
+            if kind == "answered":
+                scope.arrays.add(b["bind"])
+                scope.taken.add(b["bind"])
+                scope.sets.add(b["bind"])
+            else:
+                for dp in nested_answered([node], p + ["body"], i):
+                    self.err(dp, f"answered: in a loop or a condition of span `{a['name']}`; it stands in the span's body, and binds where the span stands (V39)")
 
     def n_trace(self, a, p, scope):
         self.traces = True
@@ -1367,6 +1519,8 @@ class Check:
                 evict_bans(oe["body"], op + ["body"], bans)
                 for bp, what in bans:
                     self.err(bp, f"a `{what}` in an `on_evict` body, which only issues the victim's ops at its tick (V35)")
+                if "evict" not in t and _any_node({"actors": {"x": {"body": oe["body"]}}}, lambda k, x: k == "keep"):
+                    self.err(op, f"cache `{t['name']}`: a `keep` in its `on_evict` body, and no timed `evict` to take the victim again (V39)")
                 on_evict.append((oe["body"], op + ["body"]))
             declared[t["name"]] = (t.get("unit", "entries"), t.get("full", "skip"))
         self.caches = declared
@@ -1404,6 +1558,7 @@ class Check:
         holds(a["body"], self.holds)
         self.fed = fed_names(a["body"])
         self.timeline = (a["name"], keys)
+        self.timeline_order = a.get("order", "plan")
         # an eviction body sees what the timeline sees where it stands, and `victim`
         for b, bp in on_evict:
             self.in_on_evict, self.op_body = True, ("an `on_evict` body", "V35")
@@ -1411,6 +1566,7 @@ class Check:
             self.in_on_evict, self.op_body = False, None
         self.body(a["body"], p + ["body"], scope)
         self.timeline = None
+        self.timeline_order = None
         self.fed = set()
         self.caches = {}
         self.resources = set()

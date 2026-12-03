@@ -943,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.33"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.34"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -968,9 +968,11 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g4", "g1"]
     held = list(walk(ast, "holds"))
-    assert held and [h["cache"] for h in held] == ["g2", "g2", "g3", "g4"] * (len(held) // 4), [h["cache"] for h in held]
+    # since contract 0.34 (item 84's stage 2) a path's G4 holds are three: the lookup's plan (`b4`) and,
+    # in each arm, a store's plan of which keys G4 lacks (`yk4`, `nk4`), the storage answering in a run
+    assert held and [h["cache"] for h in held] == ["g2", "g2", "g3", "g4", "g4", "g4"] * (len(held) // 6), [h["cache"] for h in held]
     past = [h for h in held if "from" in h["keys"]]
-    assert len(past) == 3 * len(held) // 4 and all(
+    assert len(past) == len(held) // 2 and all(
         h["keys"]["from"]["min"][0]["run"]["array"].endswith("_h2") and h["keys"]["from"]["min"][0]["run"]["from"] == 0 for h in past), past[0]
     sets = list(walk(ast, "set"))
     assert [(x["op"], len(x["of"])) for x in sets[:3]] == [("union", 3), ("minus", 2), ("minus", 3)], sets[:3]
@@ -989,6 +991,19 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
         assert held == ({"stat"} if s["name"] == "lookup" else {"read"}), (s["name"], held)
         assert s.get("staging") == (None if s["name"] == "lookup" else "store")
         assert all(sub.get("join") for sub in walk(s["body"], "submit"))
+    # the storage's answers (contract 0.34, V39): the lookup's G4 stats and the load's G4 opens are
+    # `answered`, binding the keys found where the span stands; a store's stat an `answer` whose
+    # ENOENT writes that rank's file; an eviction's unlink an `answer` whose ENOENT keeps the victim
+    for s in spans:
+        bound = [a["bind"] for a in walk(s["body"], "answered")]
+        assert len(bound) == 1 and bound[0].endswith("_s4" if s["name"] == "lookup" else "_ok4"), (s["name"], bound)
+    answers = list(walk(ast, "answer"))
+    stores = [a for a in answers if "stat" in a["op"]]
+    assert stores and all(a["match"] == {"errno": ["ENOENT"]} and list(walk(a["then"], "write")) for a in stores)
+    g4 = next(c for t in walk(ast, "timeline") for c in t["caches"] if c["name"] == "g4")
+    unlinks = list(walk(g4["on_evict"]["body"], "answer"))
+    assert len(unlinks) == 1 and "unlink" in unlinks[0]["op"] and list(walk(unlinks[0]["then"], "keep")) == [{}]
+    assert ast["params"]["unlink_retry"]["default"] == 1
 
 
 def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
@@ -1022,7 +1037,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.33", name
+        assert ast["ast"] == ("0.34" if name.endswith("g4") else "0.33"), name     # 0.34: G4's answers (item 84's stage 2)
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1730,7 +1745,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.33" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == ("0.34" if name.endswith("g4") else "0.33") and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))

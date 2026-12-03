@@ -38,7 +38,8 @@ CONTEXTS = {"spanout": "`span`'s body outside a timeline", "outside": "An actor'
 
 # a refusal for where a statement stands, in either checker's words (the two word them alike)
 PLACEMENT = re.compile(r"inside a timeline|outside a timeline|in a `submit` body|in an `on_evict` body|in span `"
-                       r"|inside span `|inside timeline `|no timeline `tl` encloses|no timeline declares")
+                       r"|inside span `|inside timeline `|no timeline `tl` encloses|no timeline declares"
+                       r"|outside a `span`, which|outside a cache's `on_evict` body")         # V39's (contract 0.34)
 
 F = {"file": {"dataset": "d", "id": 1}}
 O = {"object": {"namespace": "o", "fields": {"k": 0}}}
@@ -93,7 +94,12 @@ INSTANCES = {
     "rmdir": {"dir": DIR},
     "rename": {"from": O, "to": {"object": {"namespace": "o", "fields": {"k": 1}}}},
     "readdir": {"dir": DIR, "repeat": "until_eof"},
+    # contract 0.34 (V39): the storage's answers, placed in a timeline whose order follows the run
+    "answered": {"index": "q", "count": 1, "workers": "w", "bind": "ab", "body": [{"stat": {"file": F, "expect": ["ENOENT"]}}]},
+    "answer": {"op": {"stat": {"file": F, "expect": ["ENOENT"]}}, "match": {"errno": ["ENOENT"]}, "plan": False, "then": [STAT]},
+    "keep": {},
 }
+ANSWERING = {"answered", "answer"}          # refused in a timeline of the plan's order (V39), whatever the context
 
 
 def tables(text: str):
@@ -125,7 +131,7 @@ def document(ctx: str, node: dict) -> dict:
     """An abstract with `node` in the context: a timeline with a cache, a resource, and workers,
     a hold `h0` taken for a `release` to give back."""
     ordered = {"name": "t", "order": [{"cached": "touched"}], "capacity": {"param": "n"}}
-    tl = {"name": "tl", "workers": [{"name": "w", "lanes": 1, "staging": 1024}],
+    tl = {"name": "tl", **({"order": "run"} if next(iter(node)) in ANSWERING else {}), "workers": [{"name": "w", "lanes": 1, "staging": 1024}],
           "resources": [{"name": "r", "capacity": 4}],
           "caches": [ordered, {"name": "u"}],
           "body": [{"publish": {"timeline": "tl", "values": {"a": 1}}}, {"acquire": {"resource": "r", "n": 1, "hold": "h0"}}]}

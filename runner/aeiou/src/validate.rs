@@ -54,7 +54,16 @@ pub struct Since {
 /// then, 0.24 to 0.28, is below it.
 /// Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved,
 /// not an addition); its rows 0.30 and 0.31 below it.
-pub const SINCE: &[Since] = &[];
+pub const SINCE: &[Since] = &[
+    Since { version: "0.34", what: "an `answered`", used: has_answered },
+    Since { version: "0.34", what: "an `answer`", used: |ast| ast.any_node(&|n| matches!(n, Node::Answer { .. })) },
+    Since { version: "0.34", what: "a `keep`", used: |ast| ast.any_node(&|n| matches!(n, Node::Keep { .. })) },
+];
+
+fn has_answered(ast: &Ast) -> bool {
+    ast.any_node(&|n| matches!(n, Node::Answered { .. }))
+}
+
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
 /// needs that version (`None` at the floor).
@@ -266,6 +275,8 @@ struct ActorState<'a> {
     sites: HashMap<&'a str, Vec<(P, bool)>>,
     /// V30: the enclosing timeline's name and the keys its `publish`es give.
     timeline: Option<(&'a str, BTreeSet<&'a str>)>,
+    /// V39: the enclosing timeline's order follows the run (contract 0.30, `order: "run"`).
+    run_order: bool,
     /// V37: the names of the enclosing timeline's body that hold what a cache held when a lane
     /// asked, or a value computed from one.
     fed: BTreeSet<&'a str>,
@@ -537,6 +548,10 @@ fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
                 Node::Holds { bind, .. } | Node::Set { bind, .. } => {
                     fed.insert(bind.as_str());
                 }
+                Node::Answered { bind, body, .. } => {
+                    fed.insert(bind.as_str());
+                    walk(body, fed, lets);
+                }
                 Node::Store { found, taken, .. } => fed.extend(found.iter().chain(taken.iter()).map(String::as_str)),
                 Node::Let { name, value: ExprLike::Expr(e) } => lets.push((name.as_str(), e)),
                 Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } | Node::Submit { body, .. } => walk(body, fed, lets),
@@ -545,6 +560,10 @@ fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
                     if let Some(b) = otherwise {
                         walk(b, fed, lets);
                     }
+                }
+                Node::Answer { then, otherwise, .. } => {
+                    walk(then, fed, lets);
+                    walk(otherwise, fed, lets);
                 }
                 _ => {}
             }
@@ -561,6 +580,58 @@ fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
     }
 }
 
+/// V39: the errors the ops of a body expect, through its loops and conditions: an op with
+/// `expect` is an answering op (contract 0.34). As check.py's `expects`.
+pub fn expects(nodes: &[Node]) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for n in nodes {
+        if let Some(e) = n.expect() {
+            out.extend(e.iter().map(String::as_str));
+        }
+        match n {
+            Node::Loop { body, .. } | Node::Phase { body, .. } => out.extend(expects(body)),
+            Node::Cond { then, otherwise, .. } => {
+                out.extend(expects(then));
+                if let Some(b) = otherwise {
+                    out.extend(expects(b));
+                }
+            }
+            Node::Answer { op, then, otherwise, .. } => {
+                out.extend(op.expect().unwrap_or_default().iter().map(String::as_str));
+                out.extend(expects(then));
+                out.extend(expects(otherwise));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// V39: the `answered`s nested in a statement of a span's body (at index `at`), with their paths.
+fn nested_answered(nodes: &[Node], pp: &P, at: usize, out: &mut Vec<P>) {
+    for (k, n) in nodes.iter().enumerate() {
+        let np = p(pp, &[&(at + k).to_string(), n.kind()]);
+        match n {
+            Node::Loop { body, .. } | Node::Phase { body, .. } => inner(body, &p(&np, &["body"]), out),
+            Node::Cond { then, otherwise, .. } => {
+                inner(then, &p(&np, &["then"]), out);
+                if let Some(b) = otherwise {
+                    inner(b, &p(&np, &["else"]), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn inner(nodes: &[Node], pp: &P, out: &mut Vec<P>) {
+        for (i, n) in nodes.iter().enumerate() {
+            if matches!(n, Node::Answered { .. }) {
+                out.push(p(pp, &[&i.to_string(), "answered"]));
+            }
+        }
+        nested_answered(nodes, pp, 0, out);
+    }
+}
+
 /// V35: the statements an `on_evict` body may not hold, with their paths: anything that plans
 /// time, holds, or changes a cache or a timeline (a body issues its victim's ops at its tick).
 fn evict_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
@@ -569,13 +640,17 @@ fn evict_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
         match n {
             Node::Compute { .. } | Node::Holds { .. } | Node::Touch { .. } | Node::Store { .. } | Node::Acquire { .. }
             | Node::Release { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Parallel { .. } | Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. }
-            | Node::Take { .. } | Node::Barrier { .. } | Node::Timeline { .. } | Node::Trace { .. } | Node::Submit { .. } | Node::Span { .. } => out.push((np, n.kind())),
+            | Node::Take { .. } | Node::Barrier { .. } | Node::Timeline { .. } | Node::Trace { .. } | Node::Submit { .. } | Node::Answered { .. } | Node::Span { .. } => out.push((np, n.kind())),
             Node::Loop { body, .. } | Node::Phase { body, .. } => evict_bans(body, &p(&np, &[n.kind(), "body"]), out),
             Node::Cond { then, otherwise, .. } => {
                 evict_bans(then, &p(&np, &["cond", "then"]), out);
                 if let Some(b) = otherwise {
                     evict_bans(b, &p(&np, &["cond", "else"]), out);
                 }
+            }
+            Node::Answer { then, otherwise, .. } => {
+                evict_bans(then, &p(&np, &["answer", "then"]), out);
+                evict_bans(otherwise, &p(&np, &["answer", "else"]), out);
             }
             _ => {}
         }
@@ -596,6 +671,10 @@ fn span_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
                 if let Some(b) = otherwise {
                     span_bans(b, &p(&np, &["cond", "else"]), out);
                 }
+            }
+            Node::Answer { then, otherwise, .. } => {
+                span_bans(then, &p(&np, &["answer", "then"]), out);
+                span_bans(otherwise, &p(&np, &["answer", "else"]), out);
             }
             _ => {}
         }
@@ -789,12 +868,16 @@ fn channel_sites<'a>(nodes: &'a [Node], path: &P, in_loop: bool, out: &mut HashM
                 channel_sites(body, &p(&pp, &["body"]), in_loop, out);
             }
             Node::Loop { body, .. } => channel_sites(body, &p(&pp, &["body"]), true, out),
-            Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => channel_sites(body, &p(&pp, &["body"]), in_loop, out),
+            Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } | Node::Span { body, .. } => channel_sites(body, &p(&pp, &["body"]), in_loop, out),
             Node::Cond { then, otherwise, .. } => {
                 channel_sites(then, &p(&pp, &["then"]), in_loop, out);
                 if let Some(b) = otherwise {
                     channel_sites(b, &p(&pp, &["else"]), in_loop, out);
                 }
+            }
+            Node::Answer { then, otherwise, .. } => {
+                channel_sites(then, &p(&pp, &["then"]), in_loop, out);
+                channel_sites(otherwise, &p(&pp, &["else"]), in_loop, out);
             }
             _ => {}
         }
@@ -1170,6 +1253,10 @@ impl<'a> Checker<'a> {
                         }
                     }
                     Node::Set { bind: b, .. } => bind(b, &pp, &["bind"], first, out),
+                    Node::Answered { index, bind: b, .. } => {
+                        bind(index, &pp, &["index"], first, out);
+                        bind(b, &pp, &["bind"], first, out);
+                    }
                     _ => {}
                 }
                 match node {
@@ -1181,12 +1268,16 @@ impl<'a> Checker<'a> {
                         }
                         walk(body, &p(&pp, &["body"]), first, out);
                     }
-                    Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => walk(body, &p(&pp, &["body"]), first, out),
+                    Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } | Node::Span { body, .. } => walk(body, &p(&pp, &["body"]), first, out),
                     Node::Cond { then, otherwise, .. } => {
                         walk(then, &p(&pp, &["then"]), first, out);
                         if let Some(b) = otherwise {
                             walk(b, &p(&pp, &["else"]), first, out);
                         }
+                    }
+                    Node::Answer { then, otherwise, .. } => {
+                        walk(then, &p(&pp, &["then"]), first, out);
+                        walk(otherwise, &p(&pp, &["else"]), first, out);
                     }
                     _ => {}
                 }
@@ -1580,6 +1671,23 @@ impl<'a> Checker<'a> {
                 let outer = st.span.replace(name.as_str());
                 self.body(body, &bp, scope, st);
                 st.span = outer;
+                // an `answered` stands in the span's body and binds where the span stands (V39)
+                for (i, n) in body.iter().enumerate() {
+                    match n {
+                        Node::Answered { bind, .. } => {
+                            scope.arrays.insert(bind);
+                            scope.taken.insert(bind);
+                            scope.sets.insert(bind);
+                        }
+                        _ => {
+                            let mut deep = Vec::new();
+                            nested_answered(std::slice::from_ref(n), &p(&bp, &[]), i, &mut deep);
+                            for dp in deep {
+                                self.err(&dp, format!("answered: in a loop or a condition of span `{name}`; it stands in the span's body, and binds where the span stands (V39)"));
+                            }
+                        }
+                    }
+                }
             }
             Node::Trace { sha256, .. } => {
                 self.traces = true;
@@ -1587,7 +1695,7 @@ impl<'a> Checker<'a> {
                     self.err(&p(pp, &["sha256"]), "not a lowercase hex sha256");
                 }
             }
-            Node::Timeline { name, caches, resources, workers, body, .. } => {
+            Node::Timeline { name, caches, resources, workers, order, body, .. } => {
                 if !is_ident(name) {
                     self.err(&p(pp, &["name"]), "not an identifier");
                 }
@@ -1688,6 +1796,9 @@ impl<'a> Checker<'a> {
                         for (bp2, what) in bans {
                             self.err(&bp2, format!("a `{what}` in an `on_evict` body, which only issues the victim's ops at its tick (V35)"));
                         }
+                        if t.evict.is_none() && crate::ast::any_node(&oe.body, &|n| matches!(n, Node::Keep { .. })) {
+                            self.err(&op, format!("cache `{}`: a `keep` in its `on_evict` body, and no timed `evict` to take the victim again (V39)", t.name));
+                        }
                         on_evict.push((&oe.body, bp));
                     }
                     declared.insert(t.name.as_str(), (t.unit, t.full));
@@ -1739,6 +1850,7 @@ impl<'a> Checker<'a> {
                 holds(body, &mut st.holds);
                 st.fed = fed_names(body);
                 st.timeline = Some((name.as_str(), keys));
+                st.run_order = !order.is_plan();
                 // an eviction body sees what the timeline sees where it stands, and `victim`
                 for (b, bp) in on_evict {
                     let mut inner = scope.child();
@@ -1750,11 +1862,102 @@ impl<'a> Checker<'a> {
                 }
                 self.body(body, &p(pp, &["body"]), scope, st);
                 st.timeline = None;
+                st.run_order = false;
                 st.fed.clear();
                 st.caches.clear();
                 st.resources.clear();
                 st.holds.clear();
                 st.workers.clear();
+            }
+            Node::Answered { index, from, count, workers, plan, bind, body } => {
+                // the storage's answers for a range of keys (contract 0.34); as check.py's `n_answered`
+                match &st.timeline {
+                    None => self.err(pp, "answered: outside a timeline, where nothing is planned (V39)"),
+                    Some((t, _)) => {
+                        let t = *t;
+                        if !st.run_order {
+                            self.err(pp, format!("answered: in timeline `{t}`, whose order is the plan's: no run answers it (V39)"));
+                        }
+                        if !st.workers.contains(workers.as_str()) {
+                            self.err(pp, format!("answered: timeline `{t}` declares no workers `{workers}` (V39)"));
+                        }
+                        if st.span.is_none() {
+                            self.err(pp, "answered: outside a `span`, which is what waits for its bodies (V39)");
+                        }
+                    }
+                }
+                if let Some(plan) = plan.as_ref().filter(|x| !scope.sets.contains(x.as_str())) {
+                    self.err(&p(pp, &["plan"]), format!("answered: `plan` `{plan}` is no array a `holds`, a `set`, or an `answered` bound before it (V39)"));
+                }
+                if !is_ident(index) {
+                    self.err(&p(pp, &["index"]), "not an identifier");
+                }
+                for (k, e) in [("from", from.as_ref()), ("count", Some(count))] {
+                    if let Some(e) = e {
+                        self.expr(e, &p(pp, &[k]), scope, st, None);
+                        self.int(e, &p(pp, &[k]), scope);
+                    }
+                }
+                if expects(body).is_empty() {
+                    self.err(pp, "answered: its body declares no answering op, one with `expect` (V39)");
+                }
+                let bp = p(pp, &["body"]);
+                let mut bans = Vec::new();
+                evict_bans(body, &bp, &mut bans);
+                for (bp2, what) in bans {
+                    self.err(&bp2, format!("a `{what}` in an `answered` body, which only issues its ops on a worker lane (V39)"));
+                }
+                let outer = st.span.take();
+                st.op_body = Some(("an `answered` body", "V39"));
+                let inner = scope.with_index(index, true, None);
+                self.body(body, &bp, &inner, st);
+                st.op_body = None;
+                st.span = outer;
+                self.set_bind("answered", bind, pp, scope);
+            }
+            Node::Keep {} => {
+                if !st.in_on_evict {
+                    self.err(pp, "keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)");
+                }
+            }
+            Node::Answer { op, on, plan, then, otherwise } => {
+                // an op that branches on its answer (contract 0.34); as check.py's `n_answer`
+                match &st.timeline {
+                    None => self.err(pp, "answer: outside a timeline, where nothing is planned (V39)"),
+                    Some((t, _)) if !st.run_order => {
+                        let t = *t;
+                        self.err(pp, format!("answer: in timeline `{t}`, whose order is the plan's: no run answers it (V39)"));
+                    }
+                    _ => {}
+                }
+                let opp = p(pp, &["op"]);
+                if op.is_control() {
+                    self.err(&opp, format!("answer: `op` is a `{}`, not one op (V39)", op.kind()));
+                } else {
+                    if matches!(&**op, Node::Read { repeat: Some(_), .. } | Node::Write { repeat: Some(_), .. }) {
+                        self.err(&opp, format!("answer: `op` is a `{}` of many ops, not one (V39)", op.kind()));
+                    }
+                    let expected = op.expect().unwrap_or_default();
+                    if on.errno.is_empty() {
+                        self.err(&p(pp, &["match"]), "answer: `match` names no error (V39)");
+                    }
+                    for e in &on.errno {
+                        if !expected.contains(e) {
+                            self.err(&p(pp, &["match"]), format!("answer: `match` names {e}, which its `op` does not expect (V39)"));
+                        }
+                    }
+                    self.body(std::slice::from_ref(&**op), &opp, scope, st);
+                }
+                self.expr(plan, &p(pp, &["plan"]), scope, st, None);
+                for (k, b) in [("then", then), ("else", otherwise)] {
+                    let bp = p(pp, &[k]);
+                    let mut bans = Vec::new();
+                    evict_bans(b, &bp, &mut bans);
+                    for (bp2, what) in bans {
+                        self.err(&bp2, format!("a `{what}` in an `answer`'s `{k}`, which only issues ops (V39)"));
+                    }
+                    self.body(b, &bp, scope, st);
+                }
             }
             Node::Holds { cache, index, keys, bind } => {
                 // every index of a key range a cache holds (contract 0.28); as check.py's `n_holds`

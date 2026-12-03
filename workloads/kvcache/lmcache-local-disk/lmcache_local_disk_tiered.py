@@ -145,6 +145,8 @@ def shape(name, doc, g4):
     w.param("g3_bytes", kind=int, unit="bytes", doc="G3: LMCache's L2 on node-local NVMe, the directory under test [WG]")
     if g4:
         w.param("g4_bytes", kind=int, unit="bytes", doc="G4: LMCache's second L2, on shared storage, a directory under test of its own [WG]")
+        w.param("unlink_retry", 1, unit="count", doc="1 when an evicted G4 chunk whose unlink found its file gone stays counted and "
+                "is unlinked again at every pass, as LMCache 0.5.5 does on a shared directory; 0 for a version that mends it [WG]")
     w.param("evict_lanes", 4, unit="count", doc="LMCache's delete workers (the connector's num_workers, 4 in 0.5.5)")
     w.param("store_lanes", 4, unit="count", doc="LMCache's store workers: a chunk's write queued to them, the forward step waiting only "
             "for its copy to host memory (0.5.5's local-disk path, read 2026-11-09, DESIGN_REVIEW.md §3.99 item 13 (4))")
@@ -345,6 +347,89 @@ def shape(name, doc, g4):
 
     L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
 
+    def chunk_ops4(c, tag, sq):
+        """`chunk_ops` with G3 and G4 together, G4 shared (brief item 84's stage 2; DESIGN_REVIEW.md
+        §3.100, the notes "The books and the gate of a shared cache: the rules", "Item 84's stage 2:
+        D3 and D4 over a file a KV rank, decided", and "an op that branches on its answer"): on the
+        shared adapter the storage's answers steer, as LMCache has it (0.5.5's source and the two-server
+        capture of 2026-11-29): G4's lookup is the `stat` of every rank's file of every key past G2's
+        hit (`answered`, a key present when every rank's file is), a load whose `open` finds a file gone
+        trims the hit to the leading run that loaded, the rest computed and stored again, and a store's
+        `stat` of a rank's file decides that rank's write (`answer`). A walk nobody feeds answers by
+        G4's books, the plan `chunk_ops` makes; G3, a server's own directory, goes by its books as there."""
+        n = c.let(tag + "nch", seq_len(sq) // P.per)
+        h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
+        past = chunk_keys(sq, P.per, h2)
+        s2 = c.holds(L("g2"), past, tag + "s2")
+        s3 = c.holds(L("g3"), past, tag + "s3")
+        b4 = c.holds(L("g4"), past, tag + "b4")                        # G4's books: the plan's answers
+        u2 = c.let(tag + "u2", L("g2").used)
+        with c.span("lookup"):
+            with c.loop(tag + "q3", min_(P.store_lanes, n - h2)) as q:
+                with c.submit("store", join=True):
+                    with c.loop(tag + "q3i", ceil_div(n - h2 - q, P.store_lanes)) as i:
+                        with c.loop(tag + "q3k", KVW) as r:
+                            c.stat(final(kv, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
+            # every key past G2's hit statted, each rank's file, on G4's workers, key k on lane k mod store_lanes
+            with c.answered(tag + "q4", n - h2, "store4", bind=tag + "s4", plan=b4, frm=h2) as (k4, s4):
+                with c.loop(tag + "q4k", KVW) as r:
+                    c.stat(final(kv4, chunk_key(sq, k4, P.per), r), expect=["ENOENT"])
+        h3 = c.let(tag + "h3", c.union(tag + "any", s2, s3, s4).run(h2))
+        a3 = c.minus(tag + "a3", s3, s2)
+        a4 = c.minus(tag + "a4", s4, s2, s3)
+        n3 = c.let(tag + "n3", a3.below(h2 + h3))
+        n4 = c.let(tag + "n4", a4.below(h2 + h3))
+        fits = c.let(tag + "fits", n3 + n4 <= G2_CHUNKS - u2)
+        with c.when(fits):
+            with c.span("load", staging="store"):
+                with c.loop(tag + "r3", min_(P.store_lanes, n3)) as q:
+                    with c.submit("store", join=True):
+                        with c.loop(tag + "r3i", ceil_div(n3 - q, P.store_lanes)) as i:
+                            with c.loop(tag + "r3k", KVW) as r:
+                                native_read(c, c.let(tag + "r3f", final(kv, chunk_key(sq, a3[q + i * P.store_lanes], P.per), r)))
+                # a load's `open` answers too: a rank's file another server unlinked since the lookup is gone
+                with c.answered(tag + "r4", n4, "store4", bind=tag + "ok4") as (j4, ok4):
+                    with c.loop(tag + "r4k", KVW) as r:
+                        native_read(c, c.let(tag + "r4f", final(kv4, chunk_key(sq, a4[j4], P.per), r)), expect=["ENOENT"])
+            c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=n3))
+            c.touch(L("g4"), chunk_keys(sq, P.per, chunks=a4, count=n4))
+            # the hit, to the first G4 load that failed (`prefetch_controller.py`: the leading run that loaded)
+            f4 = c.let(tag + "f4", ok4.run(0))
+            stores4(c, tag + "y", sq, n, when(f4 < n4, min_(h2 + h3, a4[f4]), h2 + h3))
+        with c.otherwise():
+            stores4(c, tag + "n", sq, n, h2)
+        # a draw is keyed by its statement's place, so what follows in the caller's body keeps its places
+        # (and the sessions their draws, the G3 abstract's) only if this writes as many statements there
+        # as `chunk_ops` does, 23: eight lets of nothing stand for the stores the arms above hold
+        for k in range(8):
+            c.let(tag + "pad%d" % k, 0)
+
+    def stores4(c, tag, sq, n, hit):
+        """What a request stores past its hit, with G4 shared: G2 every chunk it lacks, then each adapter
+        those G2 newly took; G3 by its books, a `stat` and the write of what it lacked; G4 a `stat` of
+        each rank's file and that rank's write when it answers ENOENT, every chunk counted in its books,
+        written or found (the two-server capture: a server whose `stat` finds the file writes nothing and
+        counts it)."""
+        hit = c.let(tag + "hit", hit)
+        t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
+        with c.loop(tag + "c3", t2.len) as j:
+            with c.submit("store"):
+                with c.loop(tag + "c3k", KVW) as r:
+                    c.stat(final(kv, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"])
+        t3 = c.store(L("g3"), chunk_keys(sq, P.per, chunks=t2), taken=tag + "t3")
+        with c.loop(tag + "w3", t3.len) as j:
+            with c.submit("store"):
+                with c.loop(tag + "w3k", KVW) as r:
+                    native_write(c, tag + "wf3", kv, chunk_key(sq, t2[t3[j]], P.per), r)
+        k4 = c.holds(L("g4"), chunk_keys(sq, P.per, chunks=t2), tag + "k4")       # the plan: what the books hold
+        c.store(L("g4"), chunk_keys(sq, P.per, chunks=t2))
+        with c.loop(tag + "c4", t2.len) as j:
+            with c.submit("store4"):
+                with c.loop(tag + "c4k", KVW) as r:
+                    with c.answer(lambda: c.stat(final(kv4, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"]),
+                                  errno="ENOENT", plan=k4.run(j) == 0):
+                        native_write(c, tag + "wf4", kv4, chunk_key(sq, t2[j], P.per), r)
+
     def chunk_ops(c, tag, sq, gh):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
         (its `distributed` controllers, read 2026-11-22: `store_policy.py`, `prefetch_policy.py`,
@@ -355,6 +440,8 @@ def shape(name, doc, g4):
         not; every chunk G2 newly took is stored in each adapter that lacks it, each adapter's write
         on its own workers. The calls on a chunk file are `fs_native`'s, traced 2026-11-22 with two
         adapters (brief item 74); with one, the same adapter's code, read and not traced (item 70)."""
+        if g4:
+            return chunk_ops4(c, tag, sq)
         n = c.let(tag + "nch", seq_len(sq) // P.per)
         h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         # every chunk of that run is loaded, the ones the GPU holds too: the connector's lookup is the
@@ -418,9 +505,10 @@ def shape(name, doc, g4):
                         native_write(c, tag + "wf" + tr, nsp, chunk_key(sq, t2[tk[j]], P.per), r)
 
 
-    def native_read(a, b):
-        """One chunk loaded by LMCache's `fs_native` adapter (the multi-process server, traced 2026-11-22)."""
-        a.open(b, "RDONLY")
+    def native_read(a, b, expect=None):
+        """One chunk loaded by LMCache's `fs_native` adapter (the multi-process server, traced 2026-11-22);
+        on a shared adapter its `open` may answer ENOENT, another server having unlinked it."""
+        a.open(b, "RDONLY", expect=expect)
         a.read(b, RB)
         a.close(b)
 
@@ -438,6 +526,15 @@ def shape(name, doc, g4):
         the loop named `tag`, an adapter's own: a name is bound once in an abstract (V38)."""
         with b.loop(tag, KVW) as r:
             b.unlink(chunk_file(nsp, victim(), "data", srv(r), r))
+
+    def unlink_shared(b, nsp, tag):
+        """An evicted chunk's rank files unlinked from a shared adapter, where another server may have unlinked
+        one first: the chunk stays counted and is taken again at the next pass when any rank's unlink answers
+        ENOENT (LMCache 0.5.5, captured 2026-11-29), behind `unlink_retry` (`keep`, contract 0.34)."""
+        with b.loop(tag, KVW) as r:
+            with b.answer(lambda: b.unlink(chunk_file(nsp, victim(), "data", 0, r), expect=["ENOENT"]), errno="ENOENT", plan=False):
+                with b.when(P.unlink_retry != 0):
+                    b.keep()
 
 
     def sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, join, pre):
@@ -480,7 +577,7 @@ def shape(name, doc, g4):
             workers = {"store": (P.store_lanes, P.g2_bytes)}
             if g4:                                                         # each adapter evicts by its own rule and has its own workers
                 LAYER["g4"] = cache("g4", lmc_order, capacity=G4_CHUNKS, evict=lmc_rule(G4_CHUNKS), count=SRV,
-                                on_evict=(P.evict_lanes, lambda b: unlink_ranks(b, kv4, lambda r: 0, "er4")))
+                                on_evict=(P.evict_lanes, lambda b: unlink_shared(b, kv4, "er4")))
                 workers["store4"] = (P.store_lanes, P.g2_bytes)
             LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=CPN)   # each engine's own blocks, declared last as it always was
             with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start

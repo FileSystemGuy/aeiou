@@ -281,19 +281,19 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
         self.vm.waiting()
     }
 
-    /// Record `seq`, a fed op, completed at `at` (ns from the timeline's start): the clock
-    /// its lane has for it.
-    pub fn feed(&mut self, seq: u64, at: i64) -> Result<i64> {
+    /// Record `seq`, a fed op, completed at `at` (ns from the timeline's start) answering
+    /// `answer` (contract 0.34): the clock its lane has for it.
+    pub fn feed(&mut self, seq: u64, at: i64, answer: Option<&str>) -> Result<i64> {
         let Some((lane, ..)) = self.flight.remove(&seq) else { bail!("op {seq} fed, which is not a fed op in the run") };
-        self.vm.feed(lane, at)
+        self.vm.feed(lane, at, answer)
     }
 
     /// Record `seq` completed at `at`: when it is a fed op its lane is fed, and its place among
     /// the fed ops in planned order and the log's number for it, the clock fed less its
     /// planned time, are given; `None` for any other op.
-    pub fn completed(&mut self, seq: u64, at: i64) -> Result<Option<(u64, i64)>> {
+    pub fn completed(&mut self, seq: u64, at: i64, answer: Option<&str>) -> Result<Option<(u64, i64)>> {
         let Some((lane, plan, ord)) = self.flight.remove(&seq) else { return Ok(None) };
-        Ok(Some((ord, self.vm.feed(lane, at)? - plan)))
+        Ok(Some((ord, self.vm.feed(lane, at, answer)? - plan)))
     }
 
     /// The fed ops planned so far: what a whole log holds when the walk has ended.

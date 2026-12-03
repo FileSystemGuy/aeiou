@@ -187,6 +187,19 @@ script's own lines (`lmcache_local_disk_tiered_g4`: the hit is `union(...).run(h
 per, chunks=arr, count=n)` takes the first `n` of an array's chunks. ~~An abstract with a `holds`
 or a set carries 0.28.~~
 
+The storage's answers (contract 0.34, 2026-12-02, rule V39; brief item 84's stage 2), in a
+timeline of `order="run"`. `with c.answered(index, count, workers, bind=..., plan=None, frm=None)
+as (k, got):`, directly in a `span`'s block, is a body run once a key on the workers, `k` the key;
+`got`, the `SetRef` of the keys whose every op declaring `expect` succeeded, is read after the
+span. `plan` (a `SetRef`) is what a dry run with no log of a run takes as present, every key when
+it is None; a failed `open` skips the ops on its handle. `with c.answer(lambda: c.stat(f,
+expect=["ENOENT"]), errno="ENOENT", plan=...):` issues one op and walks the block when its answer
+matches, and `with c.otherwise():` directly after it when not; a dry run with no log takes the
+truth `plan`. `b.keep()` in a cache's `on_evict` body (the cache with timed eviction) keeps the
+victim in its place, to be taken again: under `answer` on the storage's answer, under `when` on a
+parameter (`lmcache_local_disk_tiered_g4`: G4's lookup, its loads, a store's `stat` of each rank's file,
+and its unlinks).
+
 ~~`c.used(cache, tier, bind)` (contract 0.27, 2026-11-23) binds what a tier holds, in its unit,
 at the lane's planned instant, and returns the `Ref`; nothing is changed. It is what a lane
 decides by as an application's allocator does (`with c.when(n <= capacity - f):`), and an

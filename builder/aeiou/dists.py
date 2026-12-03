@@ -314,7 +314,8 @@ def cache(name: str, order=None, capacity=None, unit: str = "entries", full: str
     `count` (contract 0.31, parameters and literals): so many members, each a cache of its own
     with this declaration's capacity, order, and rules, named `cache[index]` (one engine's pool
     of a node's several, one server's tier); a timed member ticks by its own fill, its victims on
-    eviction lanes of its own."""
+    eviction lanes of its own. An `on_evict` body of a cache with timed eviction may `b.keep()`
+    (contract 0.34, rule V39): the victim stays in its place, to be taken again."""
     from .nodes import check_ident
     check_ident(name, "cache")
     if unit not in ("entries", "bytes"):

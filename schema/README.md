@@ -1,7 +1,7 @@
 # The AST contract
 
-Version `0.33`, 2026-12-02 (~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ `0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; the table `SINCE` below is empty until the next addition), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+Version `0.34`, 2026-12-02 (~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ `0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; ~~the table `SINCE` below is empty until the next addition~~ its first rows since, contract 0.34's `answered`, `answer`, and `keep`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -297,7 +297,7 @@ The schema cannot express these; `check.py` does, and so does the Rust validator
 (`runner/aeiou/src/validate.rs`, `aeiou check`), whose messages CI diffs with `check.py`'s over
 every committed AST; most messages name their rule. V5 holds by
 construction (the schema has no clock or counter to read), V9 is the builder's, V10 is the
-runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V38 (~~V1 to V27~~, ~~V1 to V32~~, ~~V1 to V33~~, ~~V1 to V34~~ until 2026-12-02, which left out V35 to V37), both
+runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V39 (~~V1 to V27~~, ~~V1 to V32~~, ~~V1 to V33~~, ~~V1 to V34~~ until 2026-12-02, which left out V35 to V37; ~~V1 to V38~~ until contract 0.34), both
 checkers enforce.
 
 - **V1 Names resolve.** Every `param`, dataset, namespace, channel, index, and `ref` is
@@ -651,6 +651,25 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   when its caller names none); `aeiou-build` refuses a script whose inner Python scope rebinds
   a name of an enclosing one, ~~or of `from aeiou import *`~~ and one with a star import
   (`builder/aeiou/scope.py`).
+- **V39 The storage's answers** (added 2026-12-02, contract 0.34; `DESIGN_REVIEW.md` §3.100,
+  the notes "Item 84's contract: designed and approved" (D3, D4), "Item 84's stage 2: D3 and D4
+  over a file a KV rank, decided", and "Item 84's stage 2: an op that branches on its answer,
+  decided"; brief item 84). An **answering op** is an op that declares `expect`. An `answered`
+  stands in a timeline whose `order` is `run`, directly in the body of a `span` (not in a loop
+  or a condition of it; its keys are bound where the span stands, since a run waits for its
+  bodies at the span's end), names workers the timeline declares, and its body holds an
+  answering op and none of what V36 bans in a `submit`'s; `from` and `count` are integers,
+  `plan`, when given, an array a `holds`, a `set`, or an `answered` bound, and `bind` an array
+  as a `holds`'s, which follows the run (V37). An `answer` stands in a timeline whose `order`
+  is `run`, on any lane; its `op` is one op (no statement, and no `read` or `write` with
+  `repeat`, which is many), `match`'s `errno` names at least one error and each one the op
+  expects, `plan` is a truth, and `then` and `else` hold none of what V36 bans in a `submit`'s
+  body. A `keep` stands in a cache's `on_evict` body, anywhere in it (under an `answer` or a
+  `cond`), and the cache has timed `evict`, which takes a kept victim again; it needs no run, a
+  `keep` under a `cond` on a parameter meaning the same in a planned walk. A dry run with no log of a run answers by `plan` (an `answered`'s
+  key present when `plan` holds it, every key when it has none; an `answer` matching when
+  `plan` holds); a run feeds the storage's answers, and its order
+  log holds them (`runner/REFERENCE.md` §2).
 - **V36 workers, submit, and span** (added 2026-11-13, contract 0.20; `DESIGN_REVIEW.md` §3.99, the
   note "The run side of timelines"). A timeline's `workers` names are distinct, and `lanes` and
   `staging` read only parameters and literals (positive when walked). A `submit` stands in a
@@ -1043,6 +1062,24 @@ side of the wall between plan and run, why it is not library, and its refusals.
   planner marks every body's end), where a later submission of the same instant could hold
   an earlier body's ops; no op set, fingerprint, or plan moved. Reasoning in
   `DESIGN_REVIEW.md` §3.100, the note "Contract 0.26".
+- **0.34** (2026-12-02): the storage's answers, rule V39 (brief item 84's stage 2; D3 and D4
+  designed and approved 2026-12-01, their reading over a file a KV rank and the `answer`
+  primitive decided by the user 2026-12-02, `DESIGN_REVIEW.md` §3.100). An addition, so the
+  floor stays 0.33 and `SINCE` gains three rows in both checkers. `answered {index, from,
+  count, workers, plan, bind, body}`: a body a key, each submitted with `join` to the workers
+  (key k on lane k mod `lanes`), the keys whose every answering op succeeded bound where the
+  span stands; a failed `open` skips the ops on its handle. `answer {op, match: {errno},
+  plan, then, else}`: one op, and the body its answer chooses. `keep {}`, in a cache's
+  `on_evict` body: the victim stays in its place, set aside while its body runs and put back
+  after, to be taken again (the user's choice of a statement over `on_evict` attributes `keep`
+  and `keep_if`, which the first draft had, 2026-12-02: the decision is an `answer`'s or a
+  `cond`'s, and a victim leaves by default, so no existing body changes). The order log is
+  `aeiou-order 2`, an op's line its number and, when it answered an error, the error's name.
+  The KV abstract with G3 and G4 (`lmcache_local_disk_tiered_g4`) uses all three on G4, the
+  shared adapter: its lookup, its loads, a store's `stat` of each rank's file, and its
+  evictions' unlinks, each rank's an `answer` whose ENOENT runs a `keep` under a `cond` on a
+  parameter `unlink_retry` (default 1); a walk nobody feeds is the
+  plan the abstract made before, its op counts and demand unchanged. No other abstract moved.
 - **0.33** (2026-12-02): one namespace, rule V38 (brief item 86; raised and decided by the user
   the same day, `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a
   document"). Not an addition, a restriction: the floor rises to 0.33 and `SINCE` stays empty

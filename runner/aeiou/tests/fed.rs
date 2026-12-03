@@ -5,7 +5,7 @@
 //! clocks, replayed, makes the same walk; a walk nobody feeds is the planned walk.
 
 use aeiou::eval::{build_model, Config, Model, Params};
-use aeiou::exec::{simulate, simulate_fed, Simulated, TimelineOpts};
+use aeiou::exec::{simulate, simulate_fed, simulate_fed_answering, Simulated, TimelineOpts};
 use aeiou::plan::{Plan, Planned, Record};
 use serde_json::{json, Value};
 
@@ -77,7 +77,7 @@ fn fed(body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>
 fn replay(body: Value, log: &[i64]) -> Vec<(String, i64)> {
     let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
     let mut it = log.to_vec().into_iter();
-    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    p.order_from_log(Box::new(move || it.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
     let mut out = Vec::new();
     while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
         if let Planned::Op(r) = x {
@@ -147,7 +147,7 @@ fn a_log_shorter_than_the_walk_is_refused() {
     let (_, log) = fed(two_lanes(), slow_first);
     let mut p = Plan::new(model_of(doc(Some("run"), two_lanes())), "gpu", 0, 1);
     let mut it = log[..2].to_vec().into_iter();
-    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    p.order_from_log(Box::new(move || it.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
     let e = loop {
         match p.next() {
             Ok(Some(_)) => {}
@@ -227,8 +227,8 @@ fn a_completion_seen_late_is_fed_past_the_walks_clock() {
     assert_eq!(seqs, [(0, 0), (1, 10), (2, 20)]);
     assert_eq!(p.waiting(), Some(None));
     // lane 1's completed at 15 and lane 0's at 12, both seen after the walk stepped at 20
-    assert_eq!(p.feed(1, 15).unwrap(), 21);
-    assert_eq!(p.feed(0, 12).unwrap(), 21);
+    assert_eq!(p.feed(1, 15, None).unwrap(), 21);
+    assert_eq!(p.feed(0, 12, None).unwrap(), 21);
     let mut next = Vec::new();
     while let Some(x) = p.next().unwrap() {
         if let Planned::Op(r) = x {
@@ -238,7 +238,7 @@ fn a_completion_seen_late_is_fed_past_the_walks_clock() {
     // at one clock the lanes go by their keys, lane 0 first, whichever was fed first
     assert_eq!(next, [("d/100".to_string(), 21), ("d/203".to_string(), 21)]);
     // a lane is not stepped before the wall clock reaches its clock
-    assert_eq!(p.feed(2, 60).unwrap(), 60);
+    assert_eq!(p.feed(2, 60, None).unwrap(), 60);
     assert!(p.next().unwrap().is_none());
     assert_eq!(p.waiting(), Some(Some(60)));
 }
@@ -277,13 +277,42 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
     if order_run {
-        set(&mut doc);
-        doc["ast"] = json!("0.33");
+        set(&mut doc);                  // its version the abstract's own: 0.34 since its answers (V39)
     }
     let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
     Box::leak(Box::new(build_model(ast, cfg, params).unwrap()))
+}
+
+/// Storage that answers as a file system does (contract 0.34, the storage's answers): it holds
+/// what was created or renamed into place and not unlinked since, empty at the start; a `stat`,
+/// an `open` that expects `ENOENT`, or an `unlink` of a name it lacks answers `ENOENT`; an `open`
+/// that does not expect it creates the name. Answered at completion, in completion order.
+fn file_system() -> impl FnMut(&Record) -> Option<&'static str> {
+    use aeiou::vm::OpKind;
+    let mut held = std::collections::HashSet::<std::sync::Arc<str>>::new();
+    move |r: &Record| {
+        let absent = !held.contains(&r.path);
+        let enoent = r.expect.iter().any(|e| e == "ENOENT");
+        match r.kind {
+            OpKind::Stat if absent && enoent => return Some("ENOENT"),
+            OpKind::Open if absent && enoent => return Some("ENOENT"),
+            OpKind::Open => {
+                held.insert(r.path.clone());
+            }
+            OpKind::Unlink if absent && enoent => return Some("ENOENT"),
+            OpKind::Unlink => {
+                held.remove(&r.path);
+            }
+            OpKind::Rename => {
+                held.remove(&r.path);
+                held.insert(r.path2.clone().expect("a rename names its target"));
+            }
+            _ => {}
+        }
+        None
+    }
 }
 
 /// How many ops of each (kind, path, offset, length).
@@ -305,7 +334,9 @@ fn by_kind(m: &std::collections::BTreeMap<(String, String, i64, i64), usize>) ->
 
 /// The KV abstract under run order. On storage that answers at once it is asked the ops of
 /// the plan. On storage with latency its loads, stores, and unlinks differ, and a walk given
-/// the run's log plans the ops the run issued, each at the time the run planned it.
+/// the run's log plans the ops the run issued, each at the time the run planned it. Since
+/// contract 0.34 the G4 adapter's ops are steered by the storage's answers, so the storage is
+/// a file system's (`file_system`), whose answers at no latency are the ones the plan assumed.
 #[test]
 fn the_kv_abstract_under_run_order() {
     let mut planned = Vec::new();
@@ -319,8 +350,8 @@ fn the_kv_abstract_under_run_order() {
     let opts = TimelineOpts { keep_going: true, ..Default::default() };
 
     let mut p = Plan::new(kv_model(true), "node", 0, 1);
-    let (ops, _, log) = simulate_fed(&mut p, &opts, |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
-    assert!(log.iter().all(|d| *d == 0));
+    let (ops, _, log) = simulate_fed_answering(&mut p, &opts, |_, _| 0, file_system()).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(log.iter().all(|d| d.delta == 0));
     assert_eq!(by_kind(&multiset(ops.iter().map(|o| &o.record))), by_kind(&planned));
     assert!(multiset(ops.iter().map(|o| &o.record)) == planned, "storage of no latency is asked the plan's ops");
 
@@ -328,7 +359,7 @@ fn the_kv_abstract_under_run_order() {
     let slow = |r: &Record, _: i64| if r.kind == aeiou::vm::OpKind::Read { 500_000_000 } else { 100_000 };
     let t0 = std::time::Instant::now();
     let mut p = Plan::new(kv_model(true), "node", 0, 1);
-    let (ops, st, log) = simulate_fed(&mut p, &opts, slow).unwrap_or_else(|e| panic!("{e:#}"));
+    let (ops, st, log) = simulate_fed_answering(&mut p, &opts, slow, file_system()).unwrap_or_else(|e| panic!("{e:#}"));
     let ran = multiset(ops.iter().map(|o| &o.record));
     eprintln!("{} ops fed in {:.1} s; planned {:?}; run {:?}; lateness max {} ns", ops.len(), t0.elapsed().as_secs_f64(), by_kind(&planned), by_kind(&ran), st.late_max_ns);
     // the log holds the timeline's ops: all but the node's `mkdir` of its G3 directory, before it
@@ -340,7 +371,7 @@ fn the_kv_abstract_under_run_order() {
 
     let mut p = Plan::new(kv_model(true), "node", 0, 1);
     let mut it = log.clone().into_iter();
-    p.order_from_log(Box::new(move || it.next().ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    p.order_from_log(Box::new(move || it.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
     let mut again = Vec::new();
     while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
         if let Planned::Op(r) = x {
@@ -448,7 +479,7 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
         assert!(took >= std::time::Duration::from_millis(200), "{posix}: {took:?}");
         let text = std::fs::read_to_string(log.join("gpu.0.order")).unwrap_or_else(|e| panic!("{posix}: {e}"));
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("aeiou-order 1 gpu 0"), "{posix}");
+        assert_eq!(lines.next(), Some("aeiou-order 2 gpu 0"), "{posix}");
         let fed: Vec<i64> = lines.map(|l| l.parse().unwrap_or_else(|_| panic!("{posix}: `{l}`"))).collect();
         assert_eq!(fed.len(), 18, "{posix}: {fed:?}");
         assert!(fed.iter().all(|d| *d > 0), "{posix}: a real op takes time: {fed:?}");
@@ -507,7 +538,7 @@ fn a_dry_run_given_a_log_walks_the_run() {
     // the log of `the_log_replays_the_run`: lane 0's `stat` completed 100 ns after it was planned
     let log = dir.join("log");
     std::fs::create_dir_all(&log).unwrap();
-    let write = |lines: &str| std::fs::write(log.join("gpu.0.order"), format!("aeiou-order 1 gpu 0\n{lines}")).unwrap();
+    let write = |lines: &str| std::fs::write(log.join("gpu.0.order"), format!("aeiou-order 2 gpu 0\n{lines}")).unwrap();
     let with = || out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
     write("100\n1\n1\n1\n");
     let run = with();
@@ -625,5 +656,5 @@ fn a_demand_is_read_at_the_floor() {
     let mut low = with.clone();
     low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.33` to `0.33`"), "{e}");
+    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.33` to `0.34`"), "{e}");
 }

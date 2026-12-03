@@ -3043,13 +3043,17 @@ fn barrier_scopes(ast: &Ast) -> Result<HashMap<String, Vec<String>>> {
                     out.insert(scope.clone());
                 }
                 Node::Loop { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } => walk(body, nested, out)?,
-                Node::Submit { body, .. } => walk(body, true, out)?,
+                Node::Submit { body, .. } | Node::Answered { body, .. } => walk(body, true, out)?,
                 Node::Parallel { body, .. } | Node::Loader { body, .. } => walk(body, true, out)?,
                 Node::Cond { then, otherwise, .. } => {
                     walk(then, nested, out)?;
                     if let Some(b) = otherwise {
                         walk(b, nested, out)?;
                     }
+                }
+                Node::Answer { then, otherwise, .. } => {
+                    walk(then, nested, out)?;
+                    walk(otherwise, nested, out)?;
                 }
                 _ => {}
             }
@@ -4008,9 +4012,15 @@ enum LaneJob {
 
 /// What a lane thread tells the driver: its buffers are ready, a record completed at `at`, or
 /// the error that ends the run.
+/// An op's answer as a timeline of run order is fed it (contract 0.34): the error's name, `None`
+/// when it succeeded. An error the op does not expect fails the run before it is fed.
+pub(crate) fn answer_of(res: &std::io::Result<i64>) -> Option<Arc<str>> {
+    res.as_ref().err().map(|e| Arc::from(crate::backend::errno_name(crate::object::errno_of(e).unwrap_or(0)).as_ref()))
+}
+
 enum LaneMsg {
     Ready,
-    Done { seq: u64, at: Instant },
+    Done { seq: u64, at: Instant, answer: Option<Arc<str>> },
     Failed(anyhow::Error),
 }
 
@@ -4033,6 +4043,7 @@ fn lane_thread(mut sink: Runner, jobs: mpsc::Receiver<LaneJob>, tx: mpsc::Sender
             match job {
                 LaneJob::Op(r) => {
                     let mut at = Instant::now();
+                    let mut answer = None;
                     let res = (|| {
                         if sink.sh.aborted.load(Ordering::Relaxed) {
                             return Err(sink.sh.abort_error());
@@ -4041,10 +4052,11 @@ fn lane_thread(mut sink: Runner, jobs: mpsc::Receiver<LaneJob>, tx: mpsc::Sender
                         sink.a.check_align(&sink.sh, &op)?;
                         let (res, ns) = issue_timed(&mut *sink.be, &sink.sh, &mut sink.a, &mut sink.rbuf, &mut sink.wbuf, &op);
                         at = Instant::now();
+                        answer = answer_of(&res);
                         sink.a.settle(&op, &r.ctx(), res, ns)
                     })();
                     let msg = match res {
-                        Ok(()) => LaneMsg::Done { seq: r.seq, at },
+                        Ok(()) => LaneMsg::Done { seq: r.seq, at, answer },
                         Err(e) => LaneMsg::Failed(e.context(format!("{} {} on timeline lane {}", r.op().kind.name(), r.path, r.lane))),
                     };
                     if tx.send(msg).is_err() {
@@ -4258,10 +4270,10 @@ impl Runner {
             for m in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
                 match m {
                     LaneMsg::Ready => {}
-                    LaneMsg::Done { seq, at } => {
+                    LaneMsg::Done { seq, at, answer } => {
                         let at = at.saturating_duration_since(t0).as_nanos() as i64;
                         ex.complete(seq, at);
-                        feed.completed(&mut plan, seq, at)?;
+                        feed.completed(&mut plan, seq, at, answer.as_deref())?;
                     }
                     LaneMsg::Failed(e) => return Err(e),
                 }

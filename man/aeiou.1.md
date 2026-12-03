@@ -790,9 +790,10 @@ turns it off, and the last one on the line wins.
 
   The order of a run whose abstract has a timeline of `order: run` (contract 0.30), to
   *DIR*: for each actor instance a file `TEMPLATE.ACTOR.order`, a first line naming it and
-  then one number for each operation of such a timeline in planned order, the clock the
+  then one line for each operation of such a timeline in planned order: the clock the
   operation's completion was fed to the walk as less the clock it was planned at, in
-  nanoseconds. Required for such an abstract: a run that leaves no log of its order cannot
+  nanoseconds, and, when the operation answered an error, the error's name (contract 0.34:
+  the answers that steer an `answered` or an `answer`). Required for such an abstract: a run that leaves no log of its order cannot
   be checked, so it does not start without one, nor where *DIR* cannot be written. For an
   abstract with no such timeline, a usage error from the command line and passed over from a
   lower layer. Each host writes its own instances' files. *Layered.*

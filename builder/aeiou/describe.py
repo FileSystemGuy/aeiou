@@ -33,7 +33,7 @@ OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
               "phase", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
-              "set", "touch", "store", "submit", "span") + OPS
+              "set", "touch", "store", "submit", "span", "answered", "answer", "keep") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
@@ -741,6 +741,21 @@ class Describer:
         if k == "submit":
             wait = ", the span waiting for it" if a.get("join") else ""
             return [pad + f"On a worker lane of `{a['workers']}`, at this lane's planned time{wait}:"] + self.body(a["body"], depth + 1)
+        if k == "answered":
+            planned = f"`{a['plan']}`" if "plan" in a else "every key"         # an array's name
+            return [pad + f"For each of the {self.value(a['count'], 'count')} keys `{a['index']}` from "
+                    f"`{self.sym(a.get('from', 0))}`, on a worker lane of `{a['workers']}`, the span waiting for them; "
+                    f"`{a['bind']}` is the keys whose every answering op succeeded (when no run answers: {planned}):"] + self.body(a["body"], depth + 1)
+        if k == "answer":
+            ok, oa = _only(a["op"])
+            errs = ", ".join(a["match"]["errno"])
+            out = [pad + f"{self.op(ok, oa)}, steered by its answer; when it answers {errs} "
+                   f"(when no run answers: `{self.sym(a['plan'])}`):"] + (self.body(a.get("then", []), depth + 1) or ["  " * (depth + 1) + "- Nothing."])
+            if a.get("else"):
+                out += [pad + "Otherwise:"] + self.body(a["else"], depth + 1)
+            return out
+        if k == "keep":
+            return [pad + "Keeps the victim in its place, to be taken again at a later pass."]
         if k == "span":
             draws = f", its reads drawing on the staging of `{a['staging']}`" if "staging" in a else ""
             what = "a request's own storage wait" if self._in_timeline else "the elapsed time of what follows, each time it is entered"
@@ -933,6 +948,14 @@ class Describer:
             return f"on a worker lane, {inner}" if inner else ""
         if k == "span":
             return self.gist(a["body"])
+        if k == "answered":
+            inner = self.gist(a["body"])
+            return f"on a worker lane, for each key, {inner}" if inner else ""
+        if k == "answer":
+            ok, oa = _only(a["op"])
+            inner, other = self.gist(a.get("then", [])), self.gist(a.get("else") or [])
+            s = f"{self.op_gist(ok, oa)}, and when it answers {', '.join(a['match']['errno'])}, {inner or 'nothing'}"
+            return s + (f", otherwise {other}" if other else "")
         if k == "cond":
             t = self.fold(a["if"])
             if isinstance(t, K):

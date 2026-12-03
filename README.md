@@ -589,7 +589,9 @@ note "Item 84's contract: designed and approved"): contract 0.31's caches and re
 instances, each with `copies_node` engines (their G1 and slots) and `servers_node` LMCache
 servers (their G2, a G3 directory of their own, made at the node's start, and their books of
 G4), session s on node s mod nodes (until item 85's stage B, below), its demand the same however the sessions are spread, by
-dry run. Not done: the answers that steer on a shared adapter (stage 2), several hosts (stage
+dry run. Not done: ~~the answers that steer on a shared adapter (stage 2)~~ (built 2026-12-02, contract
+0.34: `answered`, `answer`, and `keep`, the order log `aeiou-order 2`, the G4 abstract steered by
+its storage's answers; `DESIGN_REVIEW.md` §3.100, the note "Item 84's stage 2 built"), several hosts (stage
 3)~~, and the run's size in replicas (item 85)~~.
 
 The run's size in replicas (brief item 85, stage A, 2026-12-01; `DESIGN_REVIEW.md` §3.100, the

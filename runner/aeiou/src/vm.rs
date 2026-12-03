@@ -325,6 +325,10 @@ struct Tier<'a> {
     timed: bool,
     /// Whether its victims run an `on_evict` body (contract 0.19).
     on_evict: bool,
+    /// Its `on_evict` body holds a `keep` (contract 0.34), and the victims whose bodies have not
+    /// ended, set aside to be put back.
+    keep: bool,
+    aside: HashMap<i64, Ent>,
     used: i64,
     unheld: i64,
     stamp: i64,
@@ -504,6 +508,8 @@ enum Next<'a> {
     /// reads draw on (contract 0.21), or its body ended (contract 0.20).
     SpanBegin(&'a str, Option<&'a str>),
     SpanEnd,
+    /// An `answered` has submitted its keys' bodies (contract 0.34): the lane waits for them.
+    AnswerWait,
 }
 
 /// Where a timeline's event came from (`Vm::timeline_at`).
@@ -520,8 +526,35 @@ pub struct TlAt {
     pub fed: bool,
 }
 
-/// Where a walk's fed clocks come from, for its timelines of `order: "run"` (contract 0.30).
-pub type OrderLog = Box<dyn FnMut() -> Result<i64> + Send>;
+/// Where a walk's fed clocks come from, for its timelines of `order: "run"` (contract 0.30),
+/// and, since contract 0.34, each op's answer.
+pub type OrderLog = Box<dyn FnMut() -> Result<crate::order::Fed> + Send>;
+
+/// A body of an `answered` on its worker lane (contract 0.34): its key, whether the plan has it
+/// present, whether every answering op of it so far succeeded, and where its result goes.
+#[derive(Clone)]
+struct AnswerSlot {
+    value: i64,
+    planned: bool,
+    ok: bool,
+    results: Arc<Mutex<Vec<(i64, bool)>>>,
+}
+
+/// An `answer` whose op was issued (contract 0.34): the errors that match, its two bodies, and
+/// whether a walk nobody feeds takes it as matching.
+struct Branch<'a> {
+    errno: &'a [String],
+    then: &'a [Node],
+    otherwise: &'a [Node],
+    plan: bool,
+}
+
+/// An eviction lane of a cache whose `on_evict` body holds a `keep` (contract 0.34): the cache
+/// member, and whether a `keep` ran.
+struct KeepSlot<'a> {
+    w: Waitable<'a>,
+    kept: bool,
+}
 
 #[derive(Default)]
 enum OrderSrc {
@@ -578,6 +611,7 @@ enum LaneEv<'a> {
     Submit(&'a str, bool, &'a [Node]),
     SpanBegin(&'a str, Option<&'a str>),
     SpanEnd,
+    AnswerWait,
 }
 
 /// The op the last `Next::Op` describes; `next` lends it out as an `Op`. A `path` of `None`
@@ -637,6 +671,10 @@ enum Cont<'a> {
     /// A timeline lane's `span` body ended.
     SpanEnd,
     Io(IoSeq<'a>),
+    /// An `answered` (contract 0.34): its keys submitted one at a time, each with the frame of
+    /// its index pushed while it is (`framed`); then the lane waits for their bodies (`waited`)
+    /// and binds the keys that answered present.
+    Answered { index: &'a str, workers: &'a str, body: &'a [Node], bind: &'a str, from: i64, n: i64, k: i64, plan: Option<Arc<Vec<i64>>>, results: Arc<Mutex<Vec<(i64, bool)>>>, framed: bool, waited: bool },
 }
 
 /// A `parallel` or `loader` the driver has not answered yet.
@@ -780,9 +818,17 @@ impl<'m, 'a> TlRun<'m, 'a> {
     /// Lane `l`'s op completed at `at`: its clock is `at`, or just past the clock the walk
     /// has reached when that is later. Fed its own clock before another step, it goes on
     /// where it stands, as a walk nobody feeds. The clock given.
-    fn feed(&mut self, l: usize, at: i64) -> Result<i64> {
+    fn feed(&mut self, l: usize, at: i64, answer: Option<&str>) -> Result<i64> {
         let w = self.w;
-        let Some(vm) = self.lanes.get_mut(l).and_then(|x| x.vm.as_mut()) else { bail!("lane {l} fed, which is not a lane of the timeline or has ended") };
+        if self.lanes.get(l).and_then(|x| x.vm.as_ref()).is_none() {
+            bail!("lane {l} fed, which is not a lane of the timeline or has ended");
+        }
+        if self.await_feed != Some(l) && !self.lanes[l].flight {
+            bail!("lane {l} fed, which has no op in the run");
+        }
+        // its op's answer, before the lane steps again (contract 0.34)
+        let vm = self.lanes[l].vm.as_mut().unwrap();
+        vm.apply_answer(answer)?;
         if self.await_feed == Some(l) {
             self.await_feed = None;
             if at <= vm.clock {
@@ -820,6 +866,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
         let Some((snap, lanes)) = &e.body else { return };
         let (idx, batch, lanes, snap) = (e.idx, e.batches, *lanes, snap.clone());
         e.batches += 1;
+        let keep = self.shared.lock().unwrap().tiers.get(&w).is_some_and(|t| t.keep);
         if let Some(n) = &self.notes {
             let lanes = (0..(keys.len() as i64).min(lanes)).map(|i| (0, idx, i)).collect();
             n.lock().unwrap().push(TlNote::Evict { parent, lanes, plan: at });
@@ -833,6 +880,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.lane = self.lanes.len();
             kid.victim = Some(k);
             kid.victim_member = w.2;
+            kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
             self.lanes.push(Lane { vm: Some(kid), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
@@ -883,6 +931,9 @@ impl<'m, 'a> TlRun<'m, 'a> {
                 let v = t.entries.remove(&k).expect("a victim is held in the cache");
                 t.used -= v.size;
                 t.unheld -= v.size;
+                if t.keep {
+                    t.aside.insert(k, v);
+                }
                 gone.push(k);
             }
             let body = t.on_evict;
@@ -985,6 +1036,17 @@ pub struct Vm<'m, 'a> {
     holds: Vec<(&'a str, Hold<'a>)>,
     /// This lane's index in its timeline.
     lane: usize,
+    /// On a worker lane of an `answered` body (contract 0.34), and handed from an `answered` to
+    /// the body it submits next.
+    answer: Option<AnswerSlot>,
+    pending_answer: Option<AnswerSlot>,
+    /// The paths whose `open` answered an error (contract 0.34): the ops on their handles are
+    /// not issued, a `close` included.
+    failed: std::collections::HashSet<Arc<str>>,
+    /// An `answer` whose op was issued and whose answer has not come (contract 0.34).
+    branch: Option<Branch<'a>>,
+    /// On an eviction lane of a cache that keeps a victim (contract 0.34).
+    keep: Option<KeepSlot<'a>>,
 }
 
 /// The bounds of a VM's file geometry cache (`Vm::geom`): the files an actor interleaves
@@ -1038,6 +1100,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             notes: None,
             holds: Vec::new(),
             lane: 0,
+            answer: None,
+            pending_answer: None,
+            failed: Default::default(),
+            branch: None,
+            keep: None,
         }
     }
 
@@ -1081,6 +1148,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             notes: None,
             holds: Vec::new(),
             lane: 0,
+            answer: None,
+            pending_answer: None,
+            failed: Default::default(),
+            branch: None,
+            keep: None,
         }
     }
 
@@ -1205,6 +1277,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 Some(Next::Trace(t)) => Some((Event::Trace(t, self.ctx()), None)),
                 Some(Next::Block) => return Err(anyhow!("a lane waited outside a timeline (V34)")),
                 Some(Next::Submit(..)) => unreachable!("a `submit` outside a timeline is refused when walked"),
+                Some(Next::AnswerWait) => unreachable!("an `answered` outside a timeline is refused when walked"),
                 Some(Next::SpanBegin(name, _)) => Some((Event::Span(Some(name)), None)),
                 Some(Next::SpanEnd) => Some((Event::Span(None), None)),
             });
@@ -1228,6 +1301,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Some(Next::Submit(w, j, b)) => LaneEv::Submit(w, j, b),
             Some(Next::SpanBegin(n, w)) => LaneEv::SpanBegin(n, w),
             Some(Next::SpanEnd) => LaneEv::SpanEnd,
+            Some(Next::AnswerWait) => LaneEv::AnswerWait,
             Some(Next::Timeline) => unreachable!("a timeline inside a timeline is refused when entered"),
         })
     }
@@ -1246,9 +1320,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         if let Some(l) = run.await_feed {
             match &mut self.order_src {
                 OrderSrc::Log(next) => {
-                    let d = next()?;
-                    let at = run.lanes[l].vm.as_ref().map_or(0, |v| v.clock).saturating_add(d.max(0));
-                    run.feed(l, at)?;
+                    let f = next()?;
+                    let at = run.lanes[l].vm.as_ref().map_or(0, |v| v.clock).saturating_add(f.delta.max(0));
+                    run.feed(l, at, f.answer.as_deref())?;
                 }
                 _ => {
                     run.await_feed = None;
@@ -1295,6 +1369,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             let what = if c.is_empty() { format!("resource `{t}`") } else { format!("cache `{c}`") };
                             bail!("timeline `{}`: lanes wait on {what}, and no lane that could release it is left (V34)", g.name);
                         }
+                        // a lane not ended and in no queue would be dropped: never a walk's end
+                        if let Some((l, x)) = run.lanes.iter().enumerate().find(|(_, x)| x.vm.is_some()) {
+                            bail!("timeline `{}`: lane {l} has not ended and nothing will step it (waiting on {} bodies, {} sub-actors, parked {}, in flight {})",
+                                  g.name, x.bodies, x.wait, x.parked, x.flight);
+                        }
                         return Ok(TlStep::End);
                     }
                 },
@@ -1332,6 +1411,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 S::Op => {
                     if run.fed {
                         run.await_feed = Some(cur);
+                    } else {
+                        // nobody feeds the walk: the plan answers (contract 0.34)
+                        let vm = run.lanes[cur].vm.as_mut().unwrap();
+                        let a = vm.planned_answer();
+                        vm.apply_answer(a.as_deref())?;
                     }
                     return Ok(TlStep::Out(cur, TlOut::Op));
                 }
@@ -1407,6 +1491,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // submitted, and its worker lane is the ordinal mod `lanes`
                     let ord = run.workers[wi].3;
                     run.workers[wi].3 += 1;
+                    let slot = run.lanes[cur].vm.as_mut().unwrap().pending_answer.take();
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
                     let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, body);
@@ -1418,6 +1503,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     kid.lane = run.lanes.len();
                     // and the values a `prev` reads, as the lane holds them here
                     kid.prev_slots = prevs;
+                    kid.answer = slot;
                     kid.start(body);
                     let exec = (2, wi as i64, ord % run.workers[wi].1);
                     if let Some(n) = &run.notes {
@@ -1440,6 +1526,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::SpanBegin { lane: lane.exec, name: Arc::from(name), staging, plan: lane.vm.as_ref().unwrap().clock });
                     }
                 }
+                S::AnswerWait => {
+                    // an `answered` binds once its bodies have ended (contract 0.34): the lane
+                    // waits for the bodies its span joined so far, as at the span's end
+                    if run.lanes[cur].bodies > 0 {
+                        run.lanes[cur].span_wait = true;
+                        run.cur = None;
+                    }
+                }
                 S::SpanEnd => {
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
@@ -1458,6 +1552,29 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if let Some((h, _)) = lane.vm.as_ref().and_then(|v| v.holds.first()) {
                         let g = run.shared.lock().unwrap();
                         bail!("timeline `{}`: a lane ended holding `{h}`, which only its own `release` gives back (V34)", g.name);
+                    }
+                    if let Some(v) = lane.vm.as_ref() {
+                        if let Some(a) = &v.answer {
+                            a.results.lock().unwrap().push((a.value, a.ok));
+                        }
+                        if let Some(k) = &v.keep {
+                            // its victim back in its place when a `keep` ran
+                            let victim = v.victim.expect("an eviction lane has its victim");
+                            let mut g = run.shared.lock().unwrap();
+                            let t = g.tiers.get_mut(&k.w).expect("a keeping cache is declared");
+                            if let Some(e) = t.aside.remove(&victim) {
+                                if k.kept && !t.entries.contains_key(&victim) {
+                                    t.used += e.size;
+                                    if e.holds == 0 {
+                                        if let Some(o) = &e.ord {
+                                            t.victims.insert(o.clone(), victim);
+                                            t.unheld += e.size;
+                                        }
+                                    }
+                                    t.entries.insert(victim, e);
+                                }
+                            }
+                        }
                     }
                     let end = lane.vm.take().map_or(0, |v| v.clock);
                     if lane.class == 1 {
@@ -1546,9 +1663,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
     /// The op lane `lane` of the timeline issued completed at `at`; the clock the lane has
     /// for it, which a log of the run records.
-    pub fn feed(&mut self, lane: usize, at: i64) -> Result<i64> {
+    pub fn feed(&mut self, lane: usize, at: i64, answer: Option<&str>) -> Result<i64> {
         match self.tlrun.as_mut() {
-            Some(run) if run.fed => run.feed(lane, at),
+            Some(run) if run.fed => run.feed(lane, at, answer),
             _ => bail!("a lane fed outside a timeline whose order is the run's"),
         }
     }
@@ -2036,6 +2153,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             let v = t.entries.remove(&victim).expect("a victim is held in the cache");
             t.used -= v.size;
             t.unheld -= v.size;
+            if t.keep {
+                t.aside.insert(victim, v);
+            }
             gone.push(victim);
         }
         true
@@ -2854,8 +2974,77 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         return Ok(Some(n));
                     }
                 }
+                Cont::Answered { index, workers, body, from, n, k, plan, results, framed, waited, .. } => {
+                    if *framed {
+                        *framed = false;
+                        *k += 1;
+                        self.frames.pop();
+                        self.depth = self.frames.len();
+                        continue;
+                    }
+                    if *k < *n {
+                        // the key's body, its index a frame of its own while it is submitted
+                        let v = from.wrapping_add(*k);
+                        let (index, workers, body) = (*index, *workers, *body);
+                        let slot = AnswerSlot { value: v, planned: plan.as_ref().is_none_or(|p| p.binary_search(&v).is_ok()), ok: true, results: results.clone() };
+                        *framed = true;
+                        self.frames.push(Frame { name: index, idx: v, from: v, step: 1, iters: 1, loader: false });
+                        self.depth = self.frames.len();
+                        self.pending_answer = Some(slot);
+                        return Ok(Some(Next::Submit(workers, true, body)));
+                    }
+                    if !*waited {
+                        *waited = true;
+                        return Ok(Some(Next::AnswerWait));
+                    }
+                    let Some(Cont::Answered { bind, results, .. }) = self.stack.pop() else { unreachable!() };
+                    let mut got: Vec<i64> = results.lock().unwrap().iter().filter(|(_, ok)| *ok).map(|(v, _)| *v).collect();
+                    got.sort_unstable();
+                    // bound where its span stands (V39): the level below the span body's
+                    let n = self.scopes.len();
+                    self.scopes[n.saturating_sub(2)].arrays.insert(bind, got.into_iter().map(Value::Int).collect::<Vec<_>>().into());
+                }
             }
         }
+    }
+
+    /// What a walk nobody feeds answers the op just given (contract 0.34): an `answer`'s
+    /// `plan`, as its first error when it matches; in an `answered` body, a key the plan lacks
+    /// answers its op's first expected error; any other op succeeds.
+    fn planned_answer(&self) -> Option<String> {
+        if let Some(b) = &self.branch {
+            return b.plan.then(|| b.errno[0].clone());
+        }
+        match &self.answer {
+            Some(a) if !a.planned => self.pending.expect.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// The op just given answered `answer` (an error's name; `None` when it succeeded), one
+    /// its op expects: a failed `open`'s handle issues nothing more, an `answered` body's key
+    /// is absent, and an `answer` walks the body its match chooses (contract 0.34).
+    fn apply_answer(&mut self, answer: Option<&str>) -> Result<()> {
+        if let Some(e) = answer {
+            if !self.pending.expect.iter().any(|x| x == e) {
+                let path = self.pending.path.as_deref().unwrap_or("");
+                bail!("{} {path}: answered {e}, which it does not expect", self.pending.kind.name());
+            }
+            if self.pending.kind == OpKind::Open {
+                if let Some(p) = self.pending.path.clone() {
+                    self.open.remove(&p);
+                    self.failed.insert(p);
+                }
+            }
+            if let Some(a) = &mut self.answer {
+                a.ok = false;
+            }
+        }
+        if let Some(b) = self.branch.take() {
+            let hit = answer.is_some_and(|e| b.errno.iter().any(|x| x == e));
+            self.push_body(if hit { b.then } else { b.otherwise });
+        }
+        Ok(())
     }
 
     fn statement(&mut self, node: &'a Node) -> ER<Option<Next<'a>>> {
@@ -2907,6 +3096,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         }
                         None => None,
                     };
+                    // a victim whose body runs a `keep` stays (contract 0.34)
+                    let keeps = t.on_evict.as_ref().is_some_and(|oe| crate::ast::any_node(&oe.body, &|n| matches!(n, Node::Keep { .. })));
                     let body = match &t.on_evict {
                         Some(oe) => {
                             let lanes = self.expr(&oe.lanes)?.as_int()?;
@@ -2929,6 +3120,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         order: t.order.as_deref(),
                         timed: t.evict.is_some(),
                         on_evict: t.on_evict.is_some(),
+                        keep: keeps,
+                        aside: HashMap::new(),
                         used: 0,
                         unheld: 0,
                         stamp: 0,
@@ -3408,6 +3601,43 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Ok(Some(Next::Submit(workers, *join, body)))
             }
+            Node::Answered { index, from, count, workers, plan, bind, body } => {
+                if self.tl.is_none() {
+                    return other("answered: outside a timeline (V39)");
+                }
+                let from = match from {
+                    Some(e) => self.expr(e)?.as_int()?,
+                    None => 0,
+                };
+                let n = self.expr(count)?.as_int()?.max(0);
+                let plan = match plan {
+                    Some(p) => Some(Arc::new(self.set_of(p, "answered")?)),
+                    None => None,
+                };
+                self.stack.push(Cont::Answered { index, workers, body, bind, from, n, k: 0, plan, results: Arc::new(Mutex::new(Vec::new())), framed: false, waited: false });
+                Ok(None)
+            }
+            Node::Keep {} => match &mut self.keep {
+                Some(k) => {
+                    k.kept = true;
+                    Ok(None)
+                }
+                None => other("keep: outside a cache's `on_evict` body (V39)"),
+            },
+            Node::Answer { op, on, plan, then, otherwise } => {
+                if self.tl.is_none() {
+                    return other("answer: outside a timeline (V39)");
+                }
+                let plan = self.expr(plan)?.as_bool()?;
+                self.branch = Some(Branch { errno: &on.errno, then, otherwise, plan });
+                let next = self.op(op)?;
+                if next.is_none() {
+                    // an op on a handle whose open failed issues nothing: no answer to match
+                    let b = self.branch.take().expect("the branch just set");
+                    self.push_body(b.otherwise);
+                }
+                Ok(next)
+            }
             Node::Span { name, staging, body } => {
                 // the plan walks its body where it stands; its begin and end are marked for the
                 // run, which measures D over it: in a timeline's lane from its launch, outside
@@ -3542,6 +3772,29 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     fn op(&mut self, node: &'a Node) -> ER<Option<Next<'a>>> {
+        // an op on the handle of an `open` that answered an error issues nothing (contract 0.34)
+        if !self.failed.is_empty() {
+            let h = match node {
+                Node::Close(f) | Node::Fstat(f) | Node::Fsync(f) | Node::Fdatasync(f) => Some(&f.file),
+                Node::Read { file, .. } | Node::Write { file, .. } | Node::Lseek { file, .. } | Node::Ioctl { file, .. } | Node::Fadvise { file, .. }
+                | Node::Ftruncate { file, .. } | Node::Fallocate { file, .. } => Some(file),
+                Node::Readdir { dir, .. } => Some(dir),
+                _ => None,
+            };
+            if let Some(h) = h {
+                let path = self.target(h)?.path;
+                if self.failed.contains(&path) {
+                    if matches!(node, Node::Close(_)) {
+                        self.failed.remove(&path);
+                    }
+                    return Ok(None);
+                }
+            }
+            if let Node::Open { file, .. } = node {
+                let path = self.target(file)?.path;
+                self.failed.remove(&path);
+            }
+        }
         match node {
             Node::Open { file, flags, mode, expect } => {
                 let t = self.target(file)?;

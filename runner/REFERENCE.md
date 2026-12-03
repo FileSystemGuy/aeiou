@@ -350,13 +350,40 @@ each is a recorded decision and the golden tests pin them.
   order: the clock fed less the clock the op was planned at. A walk given it
   (`Vm::order_from_log`) feeds each op as it is planned and makes the walk of the run: the
   same ops at the same planned times, in the same order. The log's file (`order.rs`) is text,
-  `TEMPLATE.ACTOR.order` in the directory given: a first line `aeiou-order 1 TEMPLATE ACTOR`,
-  then a decimal a line; completions arrive out of planned order and the writer holds those
+  `TEMPLATE.ACTOR.order` in the directory given: a first line ~~`aeiou-order 1 TEMPLATE ACTOR`,
+  then a decimal a line~~ `aeiou-order 2 TEMPLATE ACTOR` (contract 0.34), then an op a line, the
+  decimal and, for an op that answered an error, a space and the error's name (a reader of 2
+  refuses a log of 1, which has no answers); completions arrive out of planned order and the writer holds those
   that came early, as many as the ops in the run at once; a timeline that ends with an op
   never fed fails the run, and a run stopped at a certain failure leaves the log it had. A
   lane of such a timeline takes its thread, under a blocking backend, when its first op is
   planned, which is when it is due. A walk told neither
   (`Vm::order_from_run`, `order_from_log`) steps the timeline as `plan`.
+- **The storage's answers** (contract 0.34, V39; brief item 84's stage 2; `DESIGN_REVIEW.md`
+  §3.100, the notes "Item 84's contract: designed and approved", D3 to D5, and "Item 84's stage
+  2: ..."; `vm.rs`'s `Vm::apply_answer`, `planned_answer`, `Cont::Answered`, and `Node::Answer`).
+  In a timeline whose order follows the run, an op's completion is fed with its answer: the
+  error's name, from the executor's result (`run.rs`'s `answer_of`), or nothing when it
+  succeeded; a log holds it, and a walk given the log is fed it. An answer the op does not
+  expect fails the run where the op settles, and the walk refuses one fed it ("answered E,
+  which it does not expect"). What an answer does, before the op's lane steps again: a failed
+  `open` puts its path among the lane's failed handles, so every later op on the handle,
+  `close` included, issues nothing, until the path is opened again; in a body of an
+  `answered`, any error makes the key absent; an `answer` walks `then` when the error is one `match`
+  names, `else` otherwise. **`answered`** submits its keys' bodies one at a time, each with its
+  index a frame of its own (so its ops carry the index as a loop's would) and `join`, worker
+  lane by the submission's ordinal; then the lane waits for the bodies its span has joined so
+  far, as at the span's end, and binds the keys present, ascending, in the scope where the span
+  stands. **`keep`**: a victim of a cache whose `on_evict` body holds a `keep` is set aside
+  rather than dropped, and when its eviction lane ends it is put back in its place in the
+  victim order if a `keep` ran (under an `answer` on the storage's answer, under a `cond` on a
+  parameter) and the key was not stored again meanwhile; otherwise it is dropped. While its body runs it is out of the cache:
+  a store may take its room, and the cache may then hold more than its capacity until the next
+  pass (LMCache's books never drop it; a stated limit). **A walk nobody feeds** answers by the
+  plan: an `answered` body's answering ops answer their op's first expected error when the key
+  is not in `plan` (every key is when there is none), an `answer` matches (its first error)
+  when `plan` holds, and every other op succeeds; so such a walk of an abstract written over
+  its books is the plan it made before.
 - **The demand fingerprint** (contract 0.30, V37; `vm.rs`'s `demand_hash` and `Vm::demand`).
   A `demand`'s hash is XXH3-64, seed `0x0f1e6e12de3a0000`, of: the actor instance (u64), the
   number of enclosing loops (u32) and each one's index (i64), outermost first, a `parallel`'s

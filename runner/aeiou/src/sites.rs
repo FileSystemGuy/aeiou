@@ -352,13 +352,26 @@ fn node(n: &Node, p: &mut Path) {
             p.with(&[k, "body"], |p| body(b, p))
         }
         Node::Submit { body: b, .. } | Node::Span { body: b, .. } => p.with(&[k, "body"], |p| body(b, p)),
+        Node::Answered { from, count, body: b, .. } => {
+            if let Some(e) = from {
+                p.with(&[k, "from"], |p| expr(e, p));
+            }
+            p.with(&[k, "count"], |p| expr(count, p));
+            p.with(&[k, "body"], |p| body(b, p));
+        }
+        Node::Answer { op, plan, then, otherwise, .. } => {
+            p.with(&[k, "op"], |p| node(op, p));
+            p.with(&[k, "plan"], |p| expr(plan, p));
+            p.with(&[k, "then"], |p| body(then, p));
+            p.with(&[k, "else"], |p| body(otherwise, p));
+        }
         Node::Acquire { n, index, .. } => {
             if let Some(e) = index {
                 p.with(&[k, "index"], |p| expr(e, p));
             }
             p.with(&[k, "n"], |p| expr(n, p))
         }
-        Node::Release { .. } | Node::Set { .. } => {}
+        Node::Release { .. } | Node::Set { .. } | Node::Keep {} => {}
         Node::Touch { keys, index, .. } | Node::Holds { keys, index, .. } => {
             if let Some(e) = index {
                 p.with(&[k, "index"], |p| expr(e, p));

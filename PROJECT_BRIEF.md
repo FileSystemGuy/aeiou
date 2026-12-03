@@ -2246,7 +2246,12 @@ numbers; the order is this note's.
     done: the model's architecture printed with every result.~~ *E3 built 2026-12-02:* the lock
     carries the case's `accelerator` and `model-architecture` (`attributes`, from `case.toml`),
     printed after the scale by `run` and `dry-run` and in the JSON report; no workload id moved.
-    Next: item 84's stages 2 and 3.
+    ~~Next: item 84's stages 2 and 3.~~ *Stage 2 built 2026-12-02* (the note "Item 84's stage 2
+    built"): contract 0.34, rule V39, `answered` (the keys a run's storage answers present,
+    bound where its span stands), `answer` (one op and the body its error name chooses), and
+    `keep` (an eviction body keeps its victim); the order log `aeiou-order 2`, an answer a line;
+    the G4 abstract's lookup, loads, stores, and unlinks steered by them, `unlink_retry` its
+    switch; its demand and ops by kind unchanged in a walk nobody feeds. Next: stage 3.
 
 86. **One namespace in an abstract: a name bound once (raised and decided by the user
     2026-12-02; `DESIGN_REVIEW.md` §3.100, the note "One namespace: a name is bound once in a
@@ -2260,6 +2265,20 @@ numbers; the order is this note's.
     unchanged. *Built 2026-12-02* (the note's "Built"), with the user's "Strict, no exceptions"
     for a key range's and an array's index: 385 reused names in nine abstracts renamed, every
     case's fingerprint and demand at seed 1 identical.
+
+87. **A `group` statement: sites that do not shift (raised by the user 2026-12-02, "Queue the
+    group statement"; queued, not started; `DESIGN_REVIEW.md` §3.100, the note "Item 84's stage
+    2 built").** A draw is keyed by its site, its statement's path, so a helper that writes more
+    or fewer statements inline (`chunk_ops`) moves every later draw of its caller's body: found
+    while building item 84's stage 2, where the G4 path wrote 15 statements for the G3 path's 23
+    and the sessions changed, mended for now by eight lets of nothing. Proposed (option 1 of
+    three put to the user): `group {name, body}`, one statement in its parent whatever it holds,
+    its contents' sites keyed by its name and their path within it, names unique in the
+    document, transparent to scope (what it binds visible after it, as inline statements are). An
+    addition; adopting it in the KV script shifts the sites after `chunk_ops` once, the KV demand
+    moving once and equally in both abstracts, and retires the padding. Set aside: a `let`'s draw
+    keyed by its name (every fingerprint moves, a rename moves draws), a `site` label on a draw
+    (per draw, opt-in).
 
 ## 7. Environment
 

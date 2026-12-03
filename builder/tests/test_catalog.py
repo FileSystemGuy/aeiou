@@ -374,6 +374,15 @@ def every_kind() -> dict:
             {"close": {"file": r("o")}}, {"unlink": {"file": r("o")}},
             {"mkdir": {"dir": r("h")}}, {"readdir": {"dir": r("h"), "repeat": "until_end"}}, {"rmdir": {"dir": r("h")}},
             {"rename": {"from": r("o"), "to": r("o")}}]}},
+        # contract 0.34: the storage's answers (V39 places them; the describer reads them anywhere)
+        {"answered": {"index": "ak", "from": 1, "count": 3, "workers": "wk", "plan": "s0", "bind": "ok", "body": [
+            {"stat": {"file": r("o"), "expect": ["ENOENT"]}}]}},
+        {"answered": {"index": "ak2", "count": 2, "workers": "wk", "bind": "ok2", "body": [
+            {"stat": {"file": r("o"), "expect": ["ENOENT"]}}]}},
+        {"answer": {"op": {"stat": {"file": r("o"), "expect": ["ENOENT"]}}, "match": {"errno": ["ENOENT"]}, "plan": True,
+                    "then": [{"write": {"file": r("o"), "len": 4096}}], "else": [{"fsync": {"file": r("o")}}]}},
+        {"answer": {"op": {"unlink": {"file": r("o"), "expect": ["ENOENT"]}}, "match": {"errno": ["ENOENT"]}, "plan": False}},
+        {"keep": {}},
     ]
     return {"ast": "0.33", "name": "every_kind", "doc": "Every kind.",
             "params": {"n": {"default": 8, "unit": "bytes"}, "on": {"default": False}, "arr": {"default": [1, 2, 3]}},
@@ -392,7 +401,9 @@ def test_every_kind_is_put_in_words():
     for words in ("the next sample of `ds` from the shuffle", "Zipf over the ids of `ds`", "90% of draws over the hottest 10%",
                   "a mixture: 25% none; 75% always 1", "Replays the captured trace",
                   "`rename` `o` to `o`", "For each of the 5 directories `i` of `ds`", "`fallocate`", "If `on` (false here: skipped)",
-                  "Otherwise (taken here)", "Waits at the barrier `pair`", "2 requests of 8 bytes (`n`) at offset 0"):
+                  "Otherwise (taken here)", "Waits at the barrier `pair`",
+                  "For each of the 3 keys `ak` from `1`, on a worker lane of `wk`", "(when no run answers: `s0`)",
+                  "(when no run answers: every key)", "steered by its answer; when it answers ENOENT", "Keeps the victim in its place", "2 requests of 8 bytes (`n`) at offset 0"):
         assert words in text, words
     # the compound dataset's directories: ceil(20 files / 4)
     assert d.dirs("ds") == 5

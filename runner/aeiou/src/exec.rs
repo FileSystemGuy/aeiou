@@ -1294,7 +1294,19 @@ pub fn simulate_with(plan: &mut Plan, horizon: i64, opts: &TimelineOpts, mut lat
 /// answers at once gives the planned walk. Returns the ops in the order issued, the
 /// executor's stats, and the run's log: for each op in planned order, the clock fed less its
 /// planned time.
-pub fn simulate_fed(plan: &mut Plan, opts: &TimelineOpts, mut latency: impl FnMut(&Record, i64) -> i64) -> Result<(Vec<Simulated>, Stats, Vec<i64>)> {
+pub fn simulate_fed(plan: &mut Plan, opts: &TimelineOpts, latency: impl FnMut(&Record, i64) -> i64) -> Result<(Vec<Simulated>, Stats, Vec<i64>)> {
+    let (out, st, log) = simulate_fed_answering(plan, opts, latency, |_| None)?;
+    Ok((out, st, log.into_iter().map(|f| f.delta).collect()))
+}
+
+/// `simulate_fed` on storage that answers each op `answer(record)`: an error's name, or `None`
+/// when it succeeds (contract 0.34). The log holds each op's answer.
+pub fn simulate_fed_answering(
+    plan: &mut Plan,
+    opts: &TimelineOpts,
+    mut latency: impl FnMut(&Record, i64) -> i64,
+    mut answer: impl FnMut(&Record) -> Option<&'static str>,
+) -> Result<(Vec<Simulated>, Stats, Vec<crate::order::Fed>)> {
     plan.order_from_run();
     let mut ex = Exec::new();
     ex.configure(opts);
@@ -1302,16 +1314,16 @@ pub fn simulate_fed(plan: &mut Plan, opts: &TimelineOpts, mut latency: impl FnMu
     let mut flight: BinaryHeap<Reverse<(i64, u64)>> = BinaryHeap::new();
     let mut issued: HashMap<u64, usize> = HashMap::new();
     let mut out: Vec<Simulated> = Vec::new();
-    let mut log: Vec<i64> = Vec::new();
+    let mut log: Vec<crate::order::Fed> = Vec::new();
     let mut keep = RETIRE_FLOOR;
     let mut peak = 0;
-    fn fed(plan: &mut Plan, log: &mut Vec<i64>, r: &Record, at: i64) -> Result<()> {
-        if let Some((ord, delta)) = plan.completed(r.seq, at)? {
+    fn fed(plan: &mut Plan, log: &mut Vec<crate::order::Fed>, r: &Record, at: i64, answer: Option<&'static str>) -> Result<()> {
+        if let Some((ord, delta)) = plan.completed(r.seq, at, answer)? {
             let i = ord as usize;
             if log.len() <= i {
-                log.resize(i + 1, 0);
+                log.resize(i + 1, 0.into());
             }
-            log[i] = delta;
+            log[i] = crate::order::Fed { delta, answer: answer.map(Arc::from) };
         }
         Ok(())
     }
@@ -1329,14 +1341,16 @@ pub fn simulate_fed(plan: &mut Plan, opts: &TimelineOpts, mut latency: impl FnMu
                 let i = issued.remove(&seq).expect("an op in flight was issued");
                 out[i].completed = now;
                 let r = out[i].record.clone();
-                fed(plan, &mut log, &r, now)?;
+                let a = answer(&r);
+                fed(plan, &mut log, &r, now, a)?;
                 moved = true;
             }
             for r in ex.poll(now) {
                 let lat = latency(&r, now).max(0);
                 if lat == 0 {
                     ex.complete(r.seq, now);
-                    fed(plan, &mut log, &r, now)?;
+                    let a = answer(&r);
+                    fed(plan, &mut log, &r, now, a)?;
                     out.push(Simulated { record: r, issued: now, completed: now });
                 } else {
                     flight.push(Reverse((now + lat, r.seq)));

@@ -15332,12 +15332,88 @@ files: a victim stays in its place when any of its ranks' unlinks answered `ENOE
 next pass unlinks every rank again. It matches the capture (another server unlinked the whole
 chunk, so every retry fails, every pass, to the end of the run) and overstates the retries only
 when ranks go in a race mid-eviction, a stated limit; books a rank file each, exact, would move
-every cache's plan and was not chosen. *The switch.* `on_evict` takes `keep: ["ENOENT"]` and
-`keep_if`, an expression over parameters, true when absent; the G4 abstract declares
+every cache's plan and was not chosen. *The switch.* ~~`on_evict` takes `keep: ["ENOENT"]` and
+`keep_if`, an expression over parameters, true when absent;~~ (replaced the same day by a `keep`
+statement, the note "Item 84's stage 2 built") the G4 abstract declares
 `unlink_retry`, default 1 (LMCache 0.5.5's behaviour), which a case sets to 0 for a version
 that mends it. *Proposed, not decided:* left out of stage 2, a private adapter's `stat` judged against its books (D3's "a
 disagreement an invalid run"), which needs an expected answer a key; for now its `expect`
 admits either answer, as today.
+
+**Item 84's stage 2: an op that branches on its answer, decided (2026-12-02; the user, "I like
+option 3, we're (IMHO) likely going to need that type of primitive operation in the future", a
+general match "versus non-match description", and "Yes, proceed with errno match and per rank
+file"; brief item 84).** Found while writing the G4 abstract against D3: LMCache's `stat` before a
+store and the write it decides are both the adapter's worker's, in sequence, and the request
+never waits for either (traced 2026-11-22; the two-server capture of 2026-11-29: a server whose
+`stat` found the file wrote nothing); D3's `answered` binds for the request lane, which waits at
+its span, so a store through it would wait where LMCache does not. Three ways were put: `answered`
+with a body after the answer and no join; `answered` as approved, the request waiting; a
+statement of its own. Decided: the third, as a primitive. `answer {op, match, plan, then, else}`:
+`op` one op that declares `expect` (no `read` or `write` with `repeat`, which is many ops); `match`
+an object, `{"errno": [...]}` its one key, each error one `op` expects; `then` walked when the
+answer matches, `else` otherwise (success or another expected error), each holding only ops; `plan`
+a truth expression, whether it matches in a walk nobody feeds. Only in a timeline whose order
+follows the run, on any of its lanes. The user asked for match against non-match, not `present`
+and `absent`, so that a test other than ENOENT may be written; tests on what an op returns (a
+`stat`'s size or times) were left out, objected to and agreed: a size steering the walk is the
+storage's state learned by the run, past the exception of 2026-11-27 and the invariant that no
+size is observed with `fstat`, every backend would have to return the stat buffer, and a walk
+nobody feeds has no size to compare; such a test would be a key of `match` of its own, decided
+against the invariant then. *Per rank file:* a G4 store's check is a `stat` of each rank's file,
+each deciding that rank's write, as LMCache stores each rank's object on its own. `answered`
+stays for the lookup and the loads, where the request waits and needs the set bound; its `plan`
+is optional (absent, every key answers present: a load the plan always finds). `keep` stays, a
+victim put back being a change to a cache, which an op-only body does not make.
+
+**Item 84's stage 2 built: contract 0.34, the storage's answers (2026-12-02; the user, "Yes,
+replace them with the keep statement", and "Queue the group statement, keep the padding for now,
+proceed"; brief item 84).** *The keep statement.* The user asked whether `keep` and `keep_if`, an
+`on_evict`'s attributes, could be an `answer` and an explicit evict instead. The inverse was
+recommended and taken: the victim leaves by default, as every eviction body has it, and a
+statement `keep {}` in an `on_evict` body keeps it, so the body says when with the statements it
+already has (`answer` on the unlink's `ENOENT`, then `when(P.unlink_retry != 0)`, `keep`); an
+evict statement would have had every existing body name the leaving it never named. A kept
+victim is put aside while its body runs and back in its place when the body ends, so it is out
+of the books meanwhile, a stated limit (a lookup in that window misses it). A cache whose
+`on_evict` holds `keep` and that has no timed `evict` is refused: nothing would take the victim
+again. *Binding where the span stands.* `answered` binds its set for the statements after its
+span (the request waits at the span; the loads read the set), so it stands directly in the span's
+body and binds in the scope the span stands in; one in a loop or a condition inside the span is
+refused (V39), both checkers. *The rule, V39:* `answered` only in a timeline whose order follows
+the run, in a span, with a body holding an answering op and none of the statements an eviction
+body may not hold; `answer` there too, its `op` one op that expects every error `match` names,
+`then` and `else` only ops; `keep` only in an `on_evict`. Fifteen refusals for `answered` and
+`answer` and two for `keep` in the shared `refusals.json`, the two checkers word for word.
+*The log.* An answer is part of what the run fed the walk, so the order log is `aeiou-order 2`,
+each line `DELTA` or `DELTA ERRNAME`, and `aeiou dry-run --order` replays both; a version-1 log is
+refused. Every POSIX backend's completion carries its error name (`run::answer_of`); a walk fed an
+error its op does not expect fails, naming the op. *A safety check found on the way:* a timeline
+whose lane has not ended and that nothing will step again fails with that lane named, where it
+once ended short with no word. *The G4 abstract.* A chunk's G4 path is its own function,
+`chunk_ops4`: the lookup's `answered` stats every rank of each key past the G2 hit, bound
+`s4`; the load, under `when(fits)`, reads the G3 hits and, through an `answered` whose `open`
+expects `ENOENT`, the G4 ones, bound `ok4`, and stores from the first G4 key that failed; each
+G4 store is a `stat` a rank, an `answer` whose `then` on `ENOENT` writes that rank's file. Its
+plan expressions are the stage-1 sets, so a walk nobody feeds plans as before. The new function
+has 15 top-level statements where the old path had 23, which moved every later draw's site and
+with it the demand (8393 statements to 8540; at 3 sessions 878 to 352); 8 `let`s pad it back to
+23, and a statement that holds a body without being counted in its parent's sites is queued as
+brief item 87 (`group`), not started. *Checked:* agentx-tiered-g4 at seed 1, one replica, planned
+before and after: 25,403,335 ops, by kind open 3,502,295, close 3,502,295, read 3,247,189, write
+255,106, stat 14,534,590, unlink 106,753, mkdir 1, rename 255,106, both; demand 950042ac4cb28bdc
+(8393 statements) both; fingerprint e275eb4c58fac5e1 to 92b91a2454bd5517, sites only. The G3
+abstract's canonical hash is unchanged (e16936a3…; its provenance names the new script). A small G4 run under every POSIX backend writes
+`aeiou-order 2` with its `ENOENT` lines and the dry run fed it reproduces its ops; a victim whose
+unlink answered `ENOENT` is unlinked again at the next pass, and not when `unlink_retry` is 0. Fed the
+answers of a file system (it holds what was created or renamed into place and not unlinked),
+at no latency the G4 case's walk at two sessions asks exactly the plan's ops (`tests/fed.rs`,
+`file_system`), so the plan's sets are what such storage answers; with latency they differ and
+the log replays them. Found by that test: storage that answered every op with success, as the
+test had, stores nothing to G4 (every key found), a reminder that a fed walk is only as right as
+the answers it is given.
+*Not done:* stage 3 (several hosts' order merged); a private adapter's `stat` judged against its
+books.
 
 ## 4. Plan changes
 

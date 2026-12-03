@@ -730,7 +730,7 @@ class _Frame:
 # V36 (contract 0.20): what a `submit` body may not hold (it only issues its ops on a worker
 # lane), and what a `span` may not (what moves or waits on the planned clock), as check.py
 SUBMIT_BANS = {"compute", "probe", "used", "holds", "touch", "store", "acquire", "release", "publish", "parallel",
-               "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "span"}
+               "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "answered", "span"}
 SPAN_BANS_OUTSIDE = {"compute", "barrier", "channel", "put", "take", "loader", "timeline", "trace"}   # outside a timeline (0.24)
 SPAN_BANS = {"compute", "parallel", "acquire"}       # and a store of present: touch, which may wait
 
@@ -1018,10 +1018,10 @@ class Cursor:
         for t in node.get("caches", []):
             if "on_evict" in t:
                 fn, ebody = t["on_evict"]["body"], []
-                t["on_evict"] = {"lanes": t["on_evict"]["lanes"], "body": ebody}
-                with self._push(ebody, "on_evict"):
+                t["on_evict"] = {**{k: v for k, v in t["on_evict"].items() if k != "body"}, "body": ebody}
+                with self._push(ebody, "on_evict", label=(name, set(workers or ()), tuple(caches), order)):
                     fn(self)
-        with self._push(body, "timeline", label=(name, set(workers or ()), tuple(caches))):
+        with self._push(body, "timeline", label=(name, set(workers or ()), tuple(caches), order)):
             yield Timeline(name)
 
     def demand(self, **values):
@@ -1060,6 +1060,91 @@ class Cursor:
         body: list = []
         self._emit({"submit": {"workers": workers, **({"join": True} if join else {}), "body": body}})
         with self._push(body, "submit"):
+            yield
+
+    def keep(self):
+        """In a cache's `on_evict` body (contract 0.34, rule V39): the victim stays in its place, to
+        be taken again at a later tick; under `answer` on the storage's answer, under `when` on a
+        parameter. The cache has timed eviction."""
+        if not any(f.kind == "on_evict" for f in self._frames):
+            raise BuildError("keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)")
+        self._emit({"keep": {}})
+
+    def _run_ordered(self, what: str):
+        """The enclosing timeline, whose order follows the run (V39); an `on_evict` body's, which is
+        written where the timeline stands, its own."""
+        tl = next((f for f in reversed(self._frames) if f.kind in ("timeline", "on_evict")), None)
+        if tl is None:
+            raise BuildError(f"{what}: outside a timeline, where nothing is planned (V39)")
+        if tl.label[3] != "run":
+            raise BuildError(f"{what}: in timeline `{tl.label[0]}`, whose order is the plan's: no run answers it (V39)")
+        return tl
+
+    @contextlib.contextmanager
+    def answered(self, index: str, count, workers: str, *, bind: str, plan=None, frm=None):
+        """The storage's answers for a range of keys (contract 0.34, rule V39; brief item 84's
+        stage 2): the block, a body that only issues ops, run once a key with `index` from `frm`
+        (0) for `count` keys, each submitted with `join` to the timeline's `workers`; the keys
+        whose every answering op (one declaring `expect`) succeeded are bound to `bind`,
+        ascending, once every body has ended, where the enclosing span stands. A failed `open`
+        skips the ops on its handle. A walk nobody feeds takes a key as present when `plan` (a
+        set a `holds`, a set operation, or an `answered` gave) holds it, every key when `plan` is
+        None. It stands directly in a `span` of a timeline whose order follows the run. Yields
+        `(index, the set)`; read the set after the span."""
+        tl = self._run_ordered("answered")
+        if workers not in tl.label[1]:
+            raise BuildError(f"answered: timeline `{tl.label[0]}` declares no workers `{workers}` (V39)")
+        if not any(f.kind == "span" for f in self._frames):
+            raise BuildError("answered: outside a `span`, which is what waits for its bodies (V39)")
+        if self._top.kind != "span":
+            raise BuildError(f"answered: in a loop or a condition of span `{next(f.label for f in reversed(self._frames) if f.kind == 'span')}`; "
+                             "it stands in the span's body, and binds where the span stands (V39)")
+        if plan is not None and not isinstance(plan, SetRef):
+            raise BuildError(f"answered: `plan` is a set a `holds`, a set operation, or an `answered` gave, not {type(plan).__name__} (V39)")
+        check_ident(bind, "binding")
+        if bind in self.wl._param_specs:
+            raise BuildError(f"answered: `bind` {bind!r} has the name of a parameter (V32)")
+        idx = self._new_index(index)
+        body: list = []
+        node = {"index": index}
+        if frm is not None:
+            node["from"] = ast_of(lift(frm, "answered from"))
+        node.update({"count": ast_of(lift(count, "answered count")), "workers": workers})
+        if plan is not None:
+            node["plan"] = plan.name
+        node.update({"bind": bind, "body": body})
+        self._emit({"answered": node})
+        with self._push(body, "submit", index=idx):
+            yield idx, SetRef(bind)
+        if not _expects(body):
+            raise BuildError("answered: its body declares no answering op, one with `expect` (V39)")
+
+    @contextlib.contextmanager
+    def answer(self, op, *, errno, plan):
+        """An op that branches on its answer (contract 0.34, rule V39; the note "an op that
+        branches on its answer"): `op`, a callable that writes one op declaring `expect`
+        (`lambda: c.stat(f, expect=["ENOENT"])`), issued; the block, ops alone, walked when its
+        answer is one of `errno` (each one the op expects), and `otherwise()` directly after it
+        when not. A walk nobody feeds takes `plan`, a truth, as whether it matches. In a
+        timeline whose order follows the run, on any lane."""
+        self._run_ordered("answer")
+        errno = [errno] if isinstance(errno, str) else list(errno)
+        if not errno:
+            raise BuildError("answer: `match` names no error (V39)")
+        got: list = []
+        with self._push(got, "submit"):
+            op()
+        if len(got) != 1 or next(iter(got[0])) in CONTROL_KINDS:
+            raise BuildError(f"answer: `op` writes {len(got)} statement(s); it writes one op (V39)")
+        kind, a = next(iter(got[0].items()))
+        if kind in ("read", "write") and "repeat" in a:
+            raise BuildError(f"answer: `op` is a `{kind}` of many ops, not one (V39)")
+        for e in errno:
+            if e not in (a.get("expect") or []):
+                raise BuildError(f"answer: `match` names {e}, which its `op` does not expect (V39)")
+        then: list = []
+        self._emit({"answer": {"op": got[0], "match": {"errno": errno}, "plan": ast_of(lift(plan, "answer plan")), "then": then}})
+        with self._push(then, "submit"):
             yield
 
     @contextlib.contextmanager
@@ -1323,11 +1408,18 @@ class Cursor:
 
     @contextlib.contextmanager
     def otherwise(self):
-        """The else branch of the immediately preceding `when`."""
+        """The else branch of the immediately preceding `when`, or of an `answer` (contract
+        0.34): walked when its op's answer does not match."""
         prev = self._top.body[-1] if self._top.body else None
+        if prev and "answer" in prev and "else" not in prev["answer"]:
+            body: list = []
+            prev["answer"]["else"] = body
+            with self._push(body, "submit"):
+                yield
+            return
         if not (prev and "cond" in prev and "else" not in prev["cond"]):
-            raise BuildError("otherwise() must directly follow a when() block")
-        body: list = []
+            raise BuildError("otherwise() must directly follow a when() or an answer() block")
+        body = []
         prev["cond"]["else"] = body
         with self._push(body, "else"):
             yield
@@ -1609,6 +1701,24 @@ class TimelineGroup:
         return Entry(self.name, index, key, self.gid)
 
 
+CONTROL_KINDS = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond", "phase",
+                 "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds", "set", "touch",
+                 "store", "submit", "answered", "answer", "keep", "span"}
+
+
+def _expects(nodes) -> bool:
+    """Whether a body holds an op that declares `expect` (V39): an answering op."""
+    for node in nodes:
+        kind, a = next(iter(node.items()))
+        if not isinstance(a, dict):
+            continue
+        if a.get("expect") or (kind == "answer"):
+            return True
+        if any(isinstance(a.get(k), list) and _expects(a[k]) for k in ("body", "then", "else")):
+            return True
+    return False
+
+
 def _binders(kind: str, a: dict):
     """The names a statement binds, each with what binds it (V38, contract 0.33): those an
     expression reads, as `schema/check.py`'s `v38_one_namespace` lists them."""
@@ -1623,7 +1733,9 @@ def _binders(kind: str, a: dict):
         out += [(a["index"], "array's index"), (a["name"], "array")]
     elif kind in ("holds", "touch", "store"):
         out.append((a["keys"]["index"], f"key range of the {kind}"))
-    if kind in ("holds", "set"):
+    elif kind == "answered":
+        out.append((a["index"], "answered's index"))
+    if kind in ("holds", "set", "answered"):
         out.append((a["bind"], f"{kind}'s bind"))
     if kind == "store":
         out += [(a[k], f"store's {k}") for k in ("found", "taken") if k in a]

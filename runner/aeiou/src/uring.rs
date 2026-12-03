@@ -1386,6 +1386,7 @@ impl<E: Engine> Loop<E> {
                 let r = rec.as_ref().expect("an executor lane's completion is of its record");
                 let op = r.op();
                 let res = done(&mut t.io, &op);
+                let answer = crate::run::answer_of(&res);
                 t.io.a.settle(&op, &r.ctx(), res, ns)?;
                 let seq = r.seq;
                 t.prog = Prog::XLane { coord, rec: None };
@@ -1394,7 +1395,7 @@ impl<E: Engine> Loop<E> {
                     let d = &mut **d;
                     let now = d.t0.elapsed().as_nanos() as i64;
                     d.ex.complete(seq, now);
-                    d.feed.completed(&mut d.plan, seq, now)?;
+                    d.feed.completed(&mut d.plan, seq, now, answer.as_deref())?;
                 }
                 self.ready(coord);
             }
@@ -1537,6 +1538,7 @@ impl<E: Engine> Loop<E> {
         io.a.check_align(&sh, &op)?;
         match issue(&mut self.io, &mut self.objects, &sh, io, &op)? {
             Issued::Done(res, ns) => {
+                let answer = crate::run::answer_of(&res);
                 io.a.settle(&op, &r.ctx(), res, ns)?;
                 let seq = r.seq;
                 *prog = Prog::XLane { coord, rec: None };
@@ -1544,7 +1546,7 @@ impl<E: Engine> Loop<E> {
                 let d = &mut **d;
                 let now = d.t0.elapsed().as_nanos() as i64;
                 d.ex.complete(seq, now);
-                d.feed.completed(&mut d.plan, seq, now)?;
+                d.feed.completed(&mut d.plan, seq, now, answer.as_deref())?;
                 Ok(true)
             }
             Issued::Pending => {

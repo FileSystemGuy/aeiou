@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.33";
-pub const AST_VERSION: &str = "0.33";
+pub const AST_VERSION: &str = "0.34";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -73,9 +73,10 @@ impl Ast {
         fn walk(nodes: &[Node]) -> bool {
             nodes.iter().any(|n| match n {
                 Node::Demand { .. } => true,
-                Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. }
+                Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. }
                 | Node::Span { body, .. } => walk(body),
                 Node::Cond { then, otherwise, .. } => walk(then) || otherwise.as_deref().is_some_and(walk),
+                Node::Answer { then, otherwise, .. } => walk(then) || walk(otherwise),
                 _ => false,
             })
         }
@@ -97,12 +98,16 @@ impl Ast {
                         out.insert(name.clone());
                         walk(body, out);
                     }
-                    Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } => walk(body, out),
+                    Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } => walk(body, out),
                     Node::Cond { then, otherwise, .. } => {
                         walk(then, out);
                         if let Some(o) = otherwise {
                             walk(o, out);
                         }
+                    }
+                    Node::Answer { then, otherwise, .. } => {
+                        walk(then, out);
+                        walk(otherwise, out);
                     }
                     _ => {}
                 }
@@ -122,8 +127,9 @@ pub fn any_node(nodes: &[Node], f: &dyn Fn(&Node) -> bool) -> bool {
     nodes.iter().any(|n| {
         f(n) || match n {
             Node::Timeline { caches, body, .. } => caches.iter().any(|c| c.on_evict.as_ref().is_some_and(|o| any_node(&o.body, f))) || any_node(body, f),
-            Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => any_node(body, f),
+            Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } | Node::Span { body, .. } => any_node(body, f),
             Node::Cond { then, otherwise, .. } => any_node(then, f) || otherwise.as_deref().is_some_and(|o| any_node(o, f)),
+            Node::Answer { op, then, otherwise, .. } => any_node(std::slice::from_ref(&**op), f) || any_node(then, f) || any_node(otherwise, f),
             _ => false,
         }
     })
@@ -150,7 +156,7 @@ pub fn body_has_run_order(nodes: &[Node]) -> bool {
 pub fn body_has_timeline(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Timeline { .. } => true,
-        Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Span { body, .. } => body_has_timeline(body),
+        Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } | Node::Span { body, .. } => body_has_timeline(body),
         Node::Cond { then, otherwise, .. } => body_has_timeline(then) || otherwise.as_deref().is_some_and(body_has_timeline),
         _ => false,
     })
@@ -1044,6 +1050,14 @@ pub enum BarrierScope {
 
 pub type Expect = Option<Vec<String>>;
 
+/// What an `answer` matches its op's answer against (contract 0.34): the errors named, each one
+/// the op expects.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerMatch {
+    pub errno: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileOp {
@@ -1141,6 +1155,41 @@ pub enum Node {
     /// ascending, bound to `bind` as an array; nothing changed (contract 0.28, rule V33; a
     /// cache one layer, with no tier, since 0.29).
     Holds { cache: String, #[serde(default)] index: Option<Expr>, keys: Keys, bind: String },
+    /// `body` run once a key, `index` bound to `from`, `from + 1`, ..., `count` of them, each a
+    /// body submitted with `join` to the timeline's `workers`; the keys whose every answering op
+    /// (one declaring `expect`) succeeded bound to `bind`, ascending, once every body has ended.
+    /// A failed `open` skips the ops on its handle. A walk nobody feeds answers a key present
+    /// when `plan`, an array a `holds`, a `set`, or an `answered` bound, holds it (contract
+    /// 0.34, rule V39; brief item 84's stage 2, D3).
+    Answered {
+        index: String,
+        #[serde(default)]
+        from: Option<Expr>,
+        count: Expr,
+        workers: String,
+        #[serde(default)]
+        plan: Option<String>,
+        bind: String,
+        body: Body,
+    },
+    /// `op`, one op that declares `expect`, issued; then `then` walked when its answer is one
+    /// `match` names, `else` otherwise. A walk nobody feeds takes `plan`, a truth, as whether it
+    /// matches (contract 0.34, rule V39; brief item 84's stage 2, the note "an op that branches
+    /// on its answer").
+    /// In an `on_evict` body of a cache with timed eviction: the victim stays in the cache in
+    /// its place, to be taken again at a later tick (contract 0.34, rule V39; brief item 84's
+    /// stage 2, D4: LMCache 0.5.5 keeps a chunk whose unlink found the file gone).
+    Keep {},
+    Answer {
+        op: Box<Node>,
+        #[serde(rename = "match")]
+        on: AnswerMatch,
+        plan: Expr,
+        #[serde(default)]
+        then: Body,
+        #[serde(default, rename = "else")]
+        otherwise: Body,
+    },
     /// Arrays a `holds` or a `set` bound, combined: `union`, `intersect`, or `minus` (the first
     /// less all the rest), bound to `bind`, ascending (contract 0.28, rule V33).
     Set { bind: String, op: String, of: Vec<String> },
@@ -1208,6 +1257,9 @@ impl Node {
             Node::Trace { .. } => "trace",
             Node::Timeline { .. } => "timeline",
             Node::Submit { .. } => "submit",
+            Node::Answered { .. } => "answered",
+            Node::Answer { .. } => "answer",
+            Node::Keep { .. } => "keep",
             Node::Span { .. } => "span",
             Node::Publish { .. } => "publish",
             Node::Demand { .. } => "demand",
@@ -1248,8 +1300,20 @@ impl Node {
                 | Node::Cond { .. } | Node::Phase { .. } | Node::Trace { .. }
                 | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Array { .. }
                 | Node::Acquire { .. } | Node::Release { .. } | Node::Holds { .. } | Node::Set { .. } | Node::Touch { .. } | Node::Store { .. }
-                | Node::Submit { .. } | Node::Span { .. }
+                | Node::Submit { .. } | Node::Answered { .. } | Node::Answer { .. } | Node::Keep { .. } | Node::Span { .. }
         )
+    }
+
+    /// The errors an op declares it may answer (`expect`); `None` for a statement that is no op
+    /// or declares none.
+    pub fn expect(&self) -> Option<&[String]> {
+        match self {
+            Node::Open { expect, .. } | Node::Read { expect, .. } | Node::Write { expect, .. } | Node::Ioctl { expect, .. } | Node::Fadvise { expect, .. }
+            | Node::Truncate { expect, .. } | Node::Ftruncate { expect, .. } | Node::Fallocate { expect, .. } | Node::Mkdir { expect, .. }
+            | Node::Rmdir { expect, .. } | Node::Rename { expect, .. } | Node::Readdir { expect, .. } => expect.as_deref(),
+            Node::Close(f) | Node::Fstat(f) | Node::Stat(f) | Node::Fsync(f) | Node::Fdatasync(f) | Node::Unlink(f) => f.expect.as_deref(),
+            _ => None,
+        }
     }
 }
 

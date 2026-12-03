@@ -117,7 +117,7 @@ STATEMENTS = [
      "channel 'c' already declared"),
     ("a put to no channel", lambda k, a: a.put("c", 0), "channel 'c' not declared in this actor"),
     ("a bad barrier group", lambda k, a: a.barrier("Global!"), "barrier group"),
-    ("otherwise without when", lambda k, a: _otherwise_alone(a), "otherwise() must directly follow a when() block"),
+    ("otherwise without when", lambda k, a: _otherwise_alone(a), "otherwise() must directly follow a when() or an answer() block"),
     ("choose without arms", lambda k, a: _choose_none(a), "choose() needs at least one arm"),
     ("choose of zero weight", lambda k, a: _choose_zero(a), "choose: total weight is zero"),
     ("a phase named by a number", lambda k, a: a.phase(3).__enter__(), "phase name must be a string or an expression"),

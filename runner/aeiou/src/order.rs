@@ -5,17 +5,35 @@
 //! nanoseconds. A run writes it (`--order-log DIR`, a file an instance); a walk given it
 //! (`Vm::order_from_log`) makes the walk of the run.
 //!
-//! The file is text: a first line `aeiou-order 1 TEMPLATE ACTOR`, then a decimal a line.
+//! The file is text: a first line `aeiou-order 2 TEMPLATE ACTOR`, then an op a line: the decimal,
+//! and, for an op that answered an error, a space and the error's name (contract 0.34, brief item
+//! 84's stage 2: the storage's answers a walk given the log is fed with; `aeiou-order 1` had the
+//! decimal alone, and a reader of 2 refuses it).
 //! Completions arrive out of planned order, so the writer holds those that came early: as
 //! many as the ops planned and not yet completed, never the run's.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 
-const MAGIC: &str = "aeiou-order 1";
+const MAGIC: &str = "aeiou-order 2";
+
+/// What the log holds for an op: the clock fed less the op's planned time, and its answer, the
+/// error it answered by name, `None` when it succeeded (contract 0.34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fed {
+    pub delta: i64,
+    pub answer: Option<Arc<str>>,
+}
+
+impl From<i64> for Fed {
+    fn from(delta: i64) -> Fed {
+        Fed { delta, answer: None }
+    }
+}
 
 /// The log's file for an actor instance, in the directory `--order-log` names.
 pub fn path(dir: &Path, template: &str, actor: i64) -> PathBuf {
@@ -26,7 +44,7 @@ pub struct Writer {
     out: std::io::BufWriter<std::fs::File>,
     file: PathBuf,
     next: u64,
-    held: BTreeMap<u64, i64>,
+    held: BTreeMap<u64, Fed>,
 }
 
 impl Writer {
@@ -39,11 +57,15 @@ impl Writer {
     }
 
     /// Op `ord` (its place among the instance's fed ops, in planned order) was fed `delta` ns
-    /// past its planned time.
-    pub fn put(&mut self, ord: u64, delta: i64) -> Result<()> {
-        self.held.insert(ord, delta);
-        while let Some(d) = self.held.remove(&self.next) {
-            writeln!(self.out, "{d}").with_context(|| format!("--order-log: {}", self.file.display()))?;
+    /// past its planned time, and answered `answer`.
+    pub fn put(&mut self, ord: u64, fed: Fed) -> Result<()> {
+        self.held.insert(ord, fed);
+        while let Some(f) = self.held.remove(&self.next) {
+            match &f.answer {
+                Some(a) => writeln!(self.out, "{} {a}", f.delta),
+                None => writeln!(self.out, "{}", f.delta),
+            }
+            .with_context(|| format!("--order-log: {}", self.file.display()))?;
             self.next += 1;
         }
         Ok(())
@@ -73,14 +95,15 @@ impl Feed {
         Feed { dir: dir.map(Path::to_path_buf), template: template.to_string(), actor, writer: None }
     }
 
-    /// Record `seq` completed at `at` ns from the timeline's start.
-    pub fn completed(&mut self, plan: &mut crate::plan::Plan, seq: u64, at: i64) -> Result<()> {
-        let Some((ord, delta)) = plan.completed(seq, at)? else { return Ok(()) };
+    /// Record `seq` completed at `at` ns from the timeline's start, answering `answer` (the
+    /// error's name; `None` when it succeeded).
+    pub fn completed(&mut self, plan: &mut crate::plan::Plan, seq: u64, at: i64, answer: Option<&str>) -> Result<()> {
+        let Some((ord, delta)) = plan.completed(seq, at, answer)? else { return Ok(()) };
         if self.writer.is_none() {
             let Some(dir) = &self.dir else { bail!("a timeline whose order follows the run is run with --order-log DIR: a run that leaves no log of the order cannot be checked") };
             self.writer = Some(Writer::create(dir, &self.template, self.actor)?);
         }
-        self.writer.as_mut().unwrap().put(ord, delta)
+        self.writer.as_mut().unwrap().put(ord, Fed { delta, answer: answer.map(Arc::from) })
     }
 
     /// The timeline ended with every op issued: the log is whole, or the run failed.
@@ -112,14 +135,20 @@ impl Reader {
         Ok(Reader { lines, file, read: 0 })
     }
 
-    /// The next op's number; an error once the log has ended.
-    pub fn next(&mut self) -> Result<i64> {
+    /// The next op's entry; an error once the log has ended.
+    pub fn next(&mut self) -> Result<Fed> {
         match self.lines.next() {
             None => Err(anyhow!("--order: {}: the log ends after {} ops, before the walk does: not the log of this workload's run", self.file.display(), self.read)),
             Some(Err(e)) => Err(anyhow!("--order: {}: {e}", self.file.display())),
             Some(Ok(l)) => {
                 self.read += 1;
-                l.trim().parse::<i64>().map_err(|_| anyhow!("--order: {}: line {}: `{l}` is not a number", self.file.display(), self.read + 1))
+                let mut it = l.split_whitespace();
+                let delta = it.next().and_then(|d| d.parse::<i64>().ok());
+                let answer = it.next();
+                match (delta, answer, it.next()) {
+                    (Some(delta), a, None) if a.is_none_or(|a| a.starts_with('E') && a.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())) => Ok(Fed { delta, answer: a.map(Arc::from) }),
+                    _ => Err(anyhow!("--order: {}: line {}: `{l}` is not a number and an error's name", self.file.display(), self.read + 1)),
+                }
             }
         }
     }
@@ -149,15 +178,16 @@ mod tests {
         let d = dir("order");
         let mut w = Writer::create(&d, "gpu", 3).unwrap();
         for (ord, delta) in [(2, 20), (0, 5), (3, 30), (1, 10)] {
-            w.put(ord, delta).unwrap();
+            let answer = (ord == 1).then(|| Arc::from("ENOENT"));
+            w.put(ord, Fed { delta, answer }).unwrap();
         }
         w.finish(4).unwrap();
-        assert_eq!(std::fs::read_to_string(path(&d, "gpu", 3)).unwrap(), "aeiou-order 1 gpu 3\n5\n10\n20\n30\n");
+        assert_eq!(std::fs::read_to_string(path(&d, "gpu", 3)).unwrap(), "aeiou-order 2 gpu 3\n5\n10 ENOENT\n20\n30\n");
         let mut r = Reader::open(&d, "gpu", 3).unwrap();
-        assert_eq!((0..3).map(|_| r.next().unwrap()).collect::<Vec<_>>(), [5, 10, 20]);
+        assert_eq!((0..3).map(|_| r.next().unwrap()).collect::<Vec<_>>(), [5.into(), Fed { delta: 10, answer: Some(Arc::from("ENOENT")) }, 20.into()]);
         assert!(format!("{:#}", r.finish().unwrap_err()).contains("the log goes on past the walk's 3 ops"));
         let mut r = Reader::open(&d, "gpu", 3).unwrap();
-        assert_eq!((0..4).map(|_| r.next().unwrap()).collect::<Vec<_>>(), [5, 10, 20, 30]);
+        assert_eq!((0..4).map(|_| r.next().unwrap().delta).collect::<Vec<_>>(), [5, 10, 20, 30]);
         r.finish().unwrap();
         let e = format!("{:#}", r.next().unwrap_err());
         assert!(e.contains("the log ends after 4 ops"), "{e}");
@@ -170,18 +200,23 @@ mod tests {
     fn a_log_not_whole_or_not_this_instances_is_refused() {
         let d = dir("refused");
         let mut w = Writer::create(&d, "gpu", 0).unwrap();
-        w.put(1, 7).unwrap();
+        w.put(1, 7.into()).unwrap();
         let e = format!("{:#}", w.finish(2).unwrap_err());
         assert!(e.contains("0 of 2 fed ops are in the log, and 1 wait behind one never fed"), "{e}");
         let mut w = Writer::create(&d, "gpu", 0).unwrap();
-        w.put(0, 7).unwrap();
+        w.put(0, 7.into()).unwrap();
         assert!(w.finish(2).is_err());
         assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("gpu.1.order"));
         std::fs::write(path(&d, "gpu", 1), "something else\n").unwrap();
         assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("not the order log of `gpu` instance 1"));
-        std::fs::write(path(&d, "gpu", 1), "aeiou-order 1 gpu 1\nx\n").unwrap();
+        std::fs::write(path(&d, "gpu", 1), "aeiou-order 2 gpu 1\nx\n1 enoent\n1 ENOENT x\n").unwrap();
         let mut r = Reader::open(&d, "gpu", 1).unwrap();
-        assert!(format!("{:#}", r.next().unwrap_err()).contains("line 2: `x` is not a number"));
+        for (line, text) in [(2, "x"), (3, "1 enoent"), (4, "1 ENOENT x")] {
+            assert!(format!("{:#}", r.next().unwrap_err()).contains(&format!("line {line}: `{text}` is not a number and an error's name")));
+        }
+        // a log of version 1, which has no answers, is not one this reader takes
+        std::fs::write(path(&d, "gpu", 1), "aeiou-order 1 gpu 1\n5\n").unwrap();
+        assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("not the order log of `gpu` instance 1"));
         let file = d.join("a-file");
         std::fs::write(&file, "x").unwrap();
         assert!(format!("{:#}", Writer::create(&file.join("under"), "gpu", 0).err().unwrap()).contains("--order-log"));

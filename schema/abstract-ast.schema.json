@@ -30,7 +30,8 @@
   "properties": {
     "ast": {
       "enum": [
-        "0.33"
+        "0.33",
+        "0.34"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.33 since 2026-12-02 (one namespace, rule V38, brief item 86; 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -2238,6 +2239,91 @@
           },
           "description": "`body` run on a worker lane of the enclosing timeline's `workers`, at this lane's planned instant (contract 0.20, rule V36): worker lane (submission ordinal mod `lanes`), never the first free one. Its ops are those it would issue where it stands, with the same enclosing indices, so the op set and fingerprint are the body's written inline; in a run its ops wait on its worker lane, not on this lane. The body only issues ops: no `compute`, cache or timeline statement, `acquire`, `release`, `parallel`, `submit`, or `span`, and (contract 0.22) no `published` or `entry`; `now` in it is the submission's planned instant."
         },
+        "answered": {
+          "type": "object",
+          "required": [
+            "index",
+            "count",
+            "workers",
+            "bind",
+            "body"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/ident"
+            },
+            "from": {
+              "$ref": "#/$defs/expr"
+            },
+            "count": {
+              "$ref": "#/$defs/expr"
+            },
+            "workers": {
+              "$ref": "#/$defs/ident"
+            },
+            "plan": {
+              "$ref": "#/$defs/ident"
+            },
+            "bind": {
+              "$ref": "#/$defs/ident"
+            },
+            "body": {
+              "$ref": "#/$defs/body"
+            }
+          },
+          "description": "The storage's answers for a range of keys (contract 0.34, rule V39; brief item 84's stage 2, D3): `body` run once a key, `index` bound to `from` (0 when absent), `from + 1`, ..., `count` of them, each a body submitted with `join` to the timeline's `workers` (the key's ordinal mod `lanes`), in a `span` of a timeline whose order follows the run. An answering op is one that declares `expect`; a key whose every answering op succeeded is present, and the present keys are bound to `bind`, ascending, an array as a `holds` binds, once every body has ended. A failed `open` skips the ops on its handle; every other op of the body is issued. A walk nobody feeds answers a key present when `plan`, an array a `holds`, a `set`, or an `answered` bound, holds it (every key when `plan` is absent: a load the plan always finds), and `ENOENT` at every answering op otherwise; a run feeds each op's answer, and its order log holds them. `bind` follows the run (V37). The body only issues ops, as a `submit`'s."
+        },
+        "keep": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "description": "In a cache's `on_evict` body, the cache with timed `evict` (contract 0.34, rule V39; brief item 84's stage 2, D4): the victim stays in its place, set aside while its body runs and put back when it ends, to be taken again at a later tick; with no `keep` run it leaves the cache as before. Under an `answer` it keeps on the storage's answer (LMCache 0.5.5 keeps a chunk whose unlink found the file gone), under a `cond` on a parameter."
+        },
+        "answer": {
+          "type": "object",
+          "required": [
+            "op",
+            "match",
+            "plan"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "$ref": "#/$defs/node",
+              "description": "One op that declares `expect`: not a statement, nor a `read` or `write` with `repeat`, which is many ops."
+            },
+            "match": {
+              "type": "object",
+              "required": [
+                "errno"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "errno": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The errors that match, each one `op` expects."
+                }
+              },
+              "description": "What the op's answer is matched against: errors by name, the one test so far; a test of what an op returns (a `stat`'s size) would be a key of its own, decided against the rule that nothing observed in a run but a timeline's order changes its ops."
+            },
+            "plan": {
+              "$ref": "#/$defs/expr",
+              "description": "In a walk nobody feeds, whether the answer matches: a truth."
+            },
+            "then": {
+              "$ref": "#/$defs/body"
+            },
+            "else": {
+              "$ref": "#/$defs/body"
+            }
+          },
+          "description": "An op that branches on its answer (contract 0.34, rule V39; brief item 84's stage 2): `op` issued, then `then` walked when its answer is an error `match` names, `else` otherwise (success, or another error it expects), each holding only ops, as a `submit`'s body. In a timeline whose order follows the run, on any of its lanes: the run feeds the answer and its order log holds it; a walk given the log takes it from there, and a walk nobody feeds takes `plan`. LMCache's `stat` before a store, on the adapter's worker: the file written when it answers `ENOENT`."
+        },
         "span": {
           "type": "object",
           "required": [
@@ -2539,7 +2625,7 @@
               "$ref": "#/$defs/body"
             }
           },
-          "description": "What each victim runs (contract 0.19, rule V35): `body`, with `victim` its key, on eviction lanes of the timeline, victim i of a batch on lane i mod `lanes`, at the planned instant of the tick or the store that evicted it, before any other lane's step at that instant. The body sees the bindings around the timeline and parameters; it holds no `compute`, `holds`, `touch`, `store`, `acquire`, `release`, `publish`, `parallel`, `loader`, channel, barrier, timeline, or trace, and (contract 0.22) reads no `published` or `entry`; `now` in it is the eviction's planned instant. `lanes` reads parameters and literals. Needs an `order`."
+          "description": "What each victim runs (contract 0.19, rule V35; a `keep` in it, contract 0.34, keeps the victim): `body`, with `victim` its key, on eviction lanes of the timeline, victim i of a batch on lane i mod `lanes`, at the planned instant of the tick or the store that evicted it, before any other lane's step at that instant. The body sees the bindings around the timeline and parameters; it holds no `compute`, `holds`, `touch`, `store`, `acquire`, `release`, `publish`, `parallel`, `loader`, channel, barrier, timeline, or trace, and (contract 0.22) reads no `published` or `entry`; `now` in it is the eviction's planned instant. `lanes` reads parameters and literals. Needs an `order`."
         }
       },
       "description": "A cache of a timeline (contracts 0.16, 0.18, and 0.19, rule V33), one layer (contract 0.29; from 0.16 to 0.28 a cache held `tiers` and a statement named a cache and a tier of it): at most `capacity` (counted in entries, the default, or bytes) of entries no lane holds evicted by `order`, at store or, with `evict`, at planned ticks; held entries are never victims; an entry larger than the cache is not stored. Two layers of one application are two caches, and what a lookup over both finds is the abstract's own lines, from `holds`, `set`, `run`, and `below`."

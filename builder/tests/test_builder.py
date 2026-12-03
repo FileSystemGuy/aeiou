@@ -2399,9 +2399,9 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     assert sorted(check.VERSIONS, key=check.version_key) == check.VERSIONS
     assert all(v in check.VERSIONS[1:] for v, _, _ in check.SINCE)       # nothing is "added" at the floor
     # the floor rose to 0.32 (2026-12-01, brief item 85, the run's scale reserved) and 0.33 (2026-12-02, brief item 86, V38): a change that is no
-    # addition empties the table, and 0.30's and 0.31's additions are the floor's
-    assert check.SINCE == []
-    assert check.VERSIONS == ["0.33"]
+    # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements
+    assert [(v, what) for v, what, _ in check.SINCE] == [("0.34", "an `answered`"), ("0.34", "an `answer`"), ("0.34", "a `keep`")]
+    assert check.VERSIONS == ["0.33", "0.34"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2472,7 +2472,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.33'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.33', '0.34'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -2830,3 +2830,94 @@ class C(object, metaclass=type):
     got = scope.shadowed(bad.replace("from aeiou import *\n", "from aeiou import s\n"), "t.py")
     want = [("a", "h()"), ("osp", "h()"), ("c", "h()"), ("d", "h()"), ("s", "h()"), ("C", "a lambda")]
     assert [(g.split("`")[1], g.split(" in ")[1].split(" is ")[0]) for g in got] == want, got
+
+
+# ---- contract 0.34: the storage's answers (brief item 84's stage 2, DESIGN_REVIEW.md §3.100) ----
+
+def _answers_wl(order="run"):
+    from aeiou.dists import timed, victim
+    w = Workload("t")
+    w.param("retry", 1)
+    kv = w.namespace("kv", pattern="kv/{key}", fields={"key": int}, size=1, seed=1)
+    def body(b):
+        with b.answer(lambda: b.unlink(kv.object(key=victim() % 1000), expect=["ENOENT"]), errno="ENOENT", plan=False):
+            with b.when(w.P.retry != 0):
+                b.keep()
+    c = cache("c", [cached("stored")], capacity=4, evict=timed(100, True, 1), on_evict=(1, body))
+    return w, kv, c
+
+
+def test_answered_answer_and_keep_serialize_and_validate():
+    """`answered` (a range of keys answered on workers, bound where its span stands), `answer`
+    (one op and a branch on its answer, `otherwise()` its `else`), and `keep` in an `on_evict`
+    body: contract 0.34, rule V39."""
+    w, kv, c = _answers_wl()
+    with w.actor("gpu", count=1) as a:
+        with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
+            h = a.holds(c, keys("k", 2, lambda k: k), "own")
+            with a.span("s"):
+                with a.answered("q", 2, "w", bind="got", plan=h, frm=0) as (q, got):
+                    a.stat(kv.object(key=q), expect=["ENOENT"])
+            with a.loop("i", got.len) as i:
+                with a.submit("w"):
+                    with a.answer(lambda: a.stat(kv.object(key=got[i]), expect=["ENOENT"]), errno="ENOENT", plan=i == 0):
+                        a.stat(kv.object(key=got[i] + 100))
+                    with a.otherwise():
+                        a.stat(kv.object(key=got[i] + 200))
+    ast = w.build()
+    assert ast["ast"] == "0.34"
+    tl = ast["actors"]["gpu"]["body"][0]["timeline"]
+    ev = tl["caches"][0]["on_evict"]["body"][0]["answer"]
+    assert ev["then"] == [{"cond": {"if": {"ne": [{"param": "retry"}, 0]}, "then": [{"keep": {}}]}}]
+    ans = tl["body"][1]["span"]["body"][0]["answered"]
+    assert (ans["index"], ans["plan"], ans["bind"], ans["from"]) == ("q", "own", "got", 0)
+    br = tl["body"][2]["loop"]["body"][0]["submit"]["body"][0]["answer"]
+    assert br["match"] == {"errno": ["ENOENT"]} and "stat" in br["op"] and len(br["then"]) == len(br["else"]) == 1
+
+
+def test_answered_and_answer_are_refused_where_they_mean_nothing():
+    """V39 where the builder can see it: outside a run-ordered timeline, a span, or its body;
+    workers not declared; a plan that is no set; an op that is not one op or does not expect
+    what it matches; a body with no answering op; `keep` outside an `on_evict` body."""
+    from aeiou.builder import BuildError
+    w, kv, c = _answers_wl()
+    with w.actor("gpu", count=1) as a:
+        with pytest.raises(BuildError, match=re.escape("answer: outside a timeline, where nothing is planned (V39)")):
+            with a.answer(lambda: a.stat(kv.object(key=1), expect=["ENOENT"]), errno="ENOENT", plan=True):
+                pass
+        with a.timeline("tp", workers={"w": (1, 4096)}):
+            with pytest.raises(BuildError, match=re.escape("whose order is the plan's: no run answers it (V39)")):
+                with a.answer(lambda: a.stat(kv.object(key=1), expect=["ENOENT"]), errno="ENOENT", plan=True):
+                    pass
+    w, kv, c = _answers_wl()
+    with w.actor("gpu", count=1) as a:
+        with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
+            h = a.holds(c, keys("k", 2, lambda k: k), "own")
+            with pytest.raises(BuildError, match=re.escape("answered: outside a `span`")):
+                with a.answered("q", 2, "w", bind="got", plan=h):
+                    pass
+            with a.span("s"):
+                with pytest.raises(BuildError, match=re.escape("declares no workers `x` (V39)")):
+                    with a.answered("q1", 2, "x", bind="g1"):
+                        pass
+                with pytest.raises(BuildError, match=re.escape("`plan` is a set")):
+                    with a.answered("q2", 2, "w", bind="g2", plan="own"):
+                        pass
+                with pytest.raises(BuildError, match=re.escape("its body declares no answering op")):
+                    with a.answered("q3", 2, "w", bind="g3"):
+                        a.stat(kv.object(key=1))
+                with a.loop("i", 2):
+                    with pytest.raises(BuildError, match=re.escape("in a loop or a condition of span `s`")):
+                        with a.answered("q4", 2, "w", bind="g4"):
+                            pass
+            for op, errno, needle in [(lambda: a.compute(1), "ENOENT", "a `compute` in a `submit` body"),
+                                      (lambda: (a.stat(kv.object(key=1), expect=["ENOENT"]), a.stat(kv.object(key=2), expect=["ENOENT"])), "ENOENT", "writes 2 statement(s); it writes one op"),
+                                      (lambda: None, "ENOENT", "writes 0 statement(s)"),
+                                      (lambda: a.stat(kv.object(key=1)), "ENOENT", "`match` names ENOENT, which its `op` does not expect"),
+                                      (lambda: a.stat(kv.object(key=1), expect=["ENOENT"]), [], "`match` names no error")]:
+                with pytest.raises(BuildError, match=re.escape(needle)):
+                    with a.answer(op, errno=errno, plan=True):
+                        pass
+    with w.actor("cpu", count=1) as a:
+        with pytest.raises(BuildError, match=re.escape("keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)")):
+            a.keep()
