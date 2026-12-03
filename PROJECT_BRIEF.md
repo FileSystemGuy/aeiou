@@ -2037,8 +2037,11 @@ numbers; the order is this note's.
     database work (item 81).
 
 83. **The KV workloads finished before the vector database work (queued by the user 2026-11-24,
-    `DESIGN_REVIEW.md` §3.100, the note "Is the KV model high-fidelity at scale?"; not started;
-    what "finished" means not yet defined).** The user asked whether the KV abstracts are, as
+    `DESIGN_REVIEW.md` §3.100, the note "Is the KV model high-fidelity at scale?"; ~~not started;
+    what "finished" means not yet defined~~ what "finished" means **decided 2026-12-03**, the note
+    "What "finished" means for the KV cache, decided": in (a), (b) without layer-wise mode, (d),
+    (e) without the steady-state writes' excess, (f) after a WG-fixed duration, (g) minimal, (i);
+    out, stated limits, (c) and (h); each with its acceptance test; next, (i)'s design).** The user asked whether the KV abstracts are, as
     training and checkpointing are, a high-fidelity model that scales out keeping its fidelity;
     the answer was no (the note). The user: "I'd like to 'finish' KVCache before moving on to
     VDB (where 'finish' means a level of feature support that we need to define and agree upon

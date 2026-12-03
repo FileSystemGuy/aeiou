@@ -15548,6 +15548,39 @@ refusal cases, the builder's three, `test_trace.py`'s check that the KV groups s
 paths in both abstracts with no padding, and `test_architecture.py`'s placement of `group` in
 every context (no effect of its own, `ARCHITECTURE.md` §5).
 
+**What "finished" means for the KV cache, decided (2026-12-03; the user's "Yes, draft the
+definition of finished" and "I accept your recommendations for the KV finished definition", the
+same day; brief item 83).** The bar: a WG member can run a KV use case on several real nodes at a
+load point the WG fixes and get a pass or fail against an SLA; comparable across systems under
+test by the demand fingerprint; its fidelity resting on at least one capture at the case's own
+deployment; everything else a stated limit. Item 83's gaps, as of 2026-12-03:
+(a) *scale-out*, **in**, mostly built (items 84, 85): accepted by a run of `agentx-scout-h100` at
+a reduced size on two or more real hosts, never `localhost`, the gate after the run passing and
+the demand fingerprint the same in two runs. (b) *engines larger than one GPU*, **in** for tensor
+parallelism (the Scout case is TP 8): accepted by a capture at TP 2 or more whose per-rank files'
+sizes and counts the dry run of the file-a-KV-rank model matches; LMCache's layer-wise mode
+**out**, a stated limit, unless that capture shows vLLM turns it on by default. (c) *what an
+engine holds derived from its pool* (item 24), **out**, a stated limit: the WG fixes the engine and
+its pool, so holds drawn at the reference configuration serve. (d) *one case held to a trace*,
+**in**: `agentx-scout-h100` made a use case with a capture `aeiou-trace compare --judge` accepts.
+(e) *the request stream at the WG's operating point* (item 74), **in**, since (d) needs it: the
+tolerance file, reads within two standard deviations of the pool model over eight or more seeds,
+ramp writes within ±7 %, the −9 % ramp writes fixed or a band stated for them; the steady-state
+writes' excess **out**, a stated limit. (f) *a run at the case's size in a lab*, **in**, after
+the case's duration becomes a WG-fixed parameter (a warm-up, then a bounded steady state; the
+plan at seed 1 was 51.9 hours, no benchmark run), its value the WG's: accepted by one load point
+at full size on the lab's rig within that duration. (g) *the shared path on the multi-process
+server*, **in**, minimal: either the G4 abstract shown to cover it, `lmcache-shared-fs`'s cases
+(the in-process connector's) retired to its kit as evidence, or the one mechanism with the
+sharing a parameter decided 2026-11-10; the retirement or the parameter recorded. (h) *G3.5 and
+Dynamo's tiers* (item 76), **out**: block ops in the language, not near-term. (i) *load points
+and the SLA*, **in**, the score chosen 2026-11-27: `aeiou run` judges one point (the sessions
+carried, every turn's user-visible latency against the SLA, several runs a point), the search
+over points the WG driver's, as other methodology is; with it the open finding that a miss costs
+no GPU time in the model. *The order of the work:* (i)'s design, for the user's decision; the
+Scout capture on the lab's rig, which settles (b), (d), and (e) together; (a) on real hosts;
+(f); (g) where it fits. Item 81 (the vector database) waits for all of the in items.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
