@@ -2,7 +2,7 @@
 //! `DESIGN_REVIEW.md` §3.100, the note "The planner fed by the run: designed and approved";
 //! brief item 83 (i)): for an actor instance, one number an op of such a timeline in planned
 //! order, the clock the op's completion was fed as less the clock the op was planned at, in
-//! nanoseconds. A run writes it (`--order-log DIR`, a file an instance); a walk given it
+//! nanoseconds. A run writes it (in `order/` of the run's directory, `--results`, a file an instance); a walk given it
 //! (`Vm::order_from_log`) makes the walk of the run.
 //!
 //! The file is text: a first line `aeiou-order 2 TEMPLATE ACTOR`, then an op a line: the decimal,
@@ -35,7 +35,7 @@ impl From<i64> for Fed {
     }
 }
 
-/// The log's file for an actor instance, in the directory `--order-log` names.
+/// The log's file for an actor instance, in the run's `order/` directory.
 pub fn path(dir: &Path, template: &str, actor: i64) -> PathBuf {
     dir.join(format!("{template}.{actor}.order"))
 }
@@ -49,10 +49,10 @@ pub struct Writer {
 
 impl Writer {
     pub fn create(dir: &Path, template: &str, actor: i64) -> Result<Writer> {
-        std::fs::create_dir_all(dir).with_context(|| format!("--order-log {}", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| format!("the order log {}", dir.display()))?;
         let file = path(dir, template, actor);
-        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).with_context(|| format!("--order-log: {}", file.display()))?);
-        writeln!(out, "{MAGIC} {template} {actor}").with_context(|| format!("--order-log: {}", file.display()))?;
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).with_context(|| format!("the order log: {}", file.display()))?);
+        writeln!(out, "{MAGIC} {template} {actor}").with_context(|| format!("the order log: {}", file.display()))?;
         Ok(Writer { out, file, next: 0, held: BTreeMap::new() })
     }
 
@@ -65,7 +65,7 @@ impl Writer {
                 Some(a) => writeln!(self.out, "{} {a}", f.delta),
                 None => writeln!(self.out, "{}", f.delta),
             }
-            .with_context(|| format!("--order-log: {}", self.file.display()))?;
+            .with_context(|| format!("the order log: {}", self.file.display()))?;
             self.next += 1;
         }
         Ok(())
@@ -74,9 +74,9 @@ impl Writer {
     /// The log is whole: every op planned was fed. `planned`: how many were.
     pub fn finish(mut self, planned: u64) -> Result<()> {
         if !self.held.is_empty() || self.next != planned {
-            bail!("--order-log: {}: {} of {planned} fed ops are in the log, and {} wait behind one never fed", self.file.display(), self.next, self.held.len());
+            bail!("the order log: {}: {} of {planned} fed ops are in the log, and {} wait behind one never fed", self.file.display(), self.next, self.held.len());
         }
-        self.out.flush().with_context(|| format!("--order-log: {}", self.file.display()))
+        self.out.flush().with_context(|| format!("the order log: {}", self.file.display()))
     }
 }
 
@@ -126,7 +126,7 @@ impl Feed {
         }
         let Some((ord, delta)) = plan.completed(seq, at, answer)? else { return Ok(()) };
         if self.writer.is_none() {
-            let Some(dir) = &self.dir else { bail!("a timeline whose order follows the run is run with --order-log DIR: a run that leaves no log of the order cannot be checked") };
+            let Some(dir) = &self.dir else { bail!("a timeline whose order follows the run is run with --results PREFIX: a run that leaves no log of the order cannot be checked") };
             self.writer = Some(Writer::create(dir, &self.template, self.actor)?);
         }
         self.writer.as_mut().unwrap().put(ord, Fed { delta, answer: answer.map(Arc::from) })
@@ -136,7 +136,7 @@ impl Feed {
     pub fn finish(&mut self, plan: &crate::plan::Plan) -> Result<()> {
         match self.writer.take() {
             Some(w) => w.finish(plan.fed()),
-            None if plan.fed() > 0 => bail!("--order-log: {} fed ops planned and none completed", plan.fed()),
+            None if plan.fed() > 0 => bail!("the order log: {} fed ops planned and none completed", plan.fed()),
             None => Ok(()),
         }
     }
@@ -245,7 +245,7 @@ mod tests {
         assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("not the order log of `gpu` instance 1"));
         let file = d.join("a-file");
         std::fs::write(&file, "x").unwrap();
-        assert!(format!("{:#}", Writer::create(&file.join("under"), "gpu", 0).err().unwrap()).contains("--order-log"));
+        assert!(format!("{:#}", Writer::create(&file.join("under"), "gpu", 0).err().unwrap()).contains("the order log"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

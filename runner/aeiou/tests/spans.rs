@@ -67,10 +67,10 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let report = dir.join(format!("{posix}.json"));
+        let res = crate::common::results("spans", posix);
         let t0 = std::time::Instant::now();
         let r = std::process::Command::new(aeiou)
-            .args(["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
+            .args(["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
             .output()
             .unwrap();
         let took = t0.elapsed().as_nanos() as i64;
@@ -78,7 +78,7 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(fingerprint(&r), fingerprint(&dry), "{posix}: the run's ops are the plan's");
         assert!(out.lines().any(|l| l.trim_start().starts_with("pass ") && l.trim_end().ends_with("n=4")), "{posix}: {out}");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let s = &doc["result"]["timeline"]["spans"]["pass"];
         assert_eq!(s["count"], 4, "{posix}: {}", doc["result"]["timeline"]);
         let (sum, max, p50) = (s["sum_ns"].as_i64().unwrap(), s["max_ns"].as_i64().unwrap(), s["p50_ns"].as_i64().unwrap());
@@ -108,13 +108,13 @@ fn a_span_in_a_parallels_sub_actors_is_timed_in_each() {
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let report = dir.join(format!("{posix}.json"));
+        let res = crate::common::results("spans", posix);
         let r = std::process::Command::new(aeiou)
-            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", report.to_str().unwrap()])
+            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
             .output()
             .unwrap();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let s = &doc["result"]["timeline"]["spans"]["query"];
         assert_eq!(s["count"], 6, "{posix}: {}", doc["result"]["timeline"]);
         assert!(s["p50_ns"].as_i64().unwrap() > 0, "{posix}: {s}");

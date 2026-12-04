@@ -73,7 +73,7 @@ fn every_missing_argument_is_listed_at_once_and_the_list_shrinks() {
     assert_eq!(
         message,
         format!(
-            "{MISSING}\n  --coordinator <HOST:PORT>  the coordinator's address: rank 0 listens on it, every rank connects to it\n                             (needed with --ranks 2)\n  --report-json <FILE>       the file the run's report is written to as JSON\n                             (needed by --report-takes)\n  --sqpoll <IDLE_MS>         a kernel submission thread per loop\n                             (needed by --sqpoll-shared, --sqpoll-shared from env AEIOU_SQPOLL_SHARED)"
+            "{MISSING}\n  --coordinator <HOST:PORT>  the coordinator's address: rank 0 listens on it, every rank connects to it\n                             (needed with --ranks 2)\n  --results <PREFIX>         the run's directory, PREFIX-<UTC time>/\n                             (needed by --report-takes)\n  --sqpoll <IDLE_MS>         a kernel submission thread per loop\n                             (needed by --sqpoll-shared, --sqpoll-shared from env AEIOU_SQPOLL_SHARED)"
         )
     );
     let (message, usage) = frame(&mut aeiou(&["dry-run"]), "aeiou dry-run");
@@ -228,7 +228,7 @@ fn an_option_narrowing_an_absent_one_is_a_usage_error() {
 
 /// A reader that goes away (`| head`) is no failure of the work (RC1 review, runner/REFERENCE.md
 /// §15): `check` and `run` panicked on the closed pipe (status 101), `dry-run` said `Broken
-/// pipe` with status 1, and a run's --report-json recorded the pipe as the run's error. Now
+/// pipe` with status 1, and a run's JSON report recorded the pipe as the run's error. Now
 /// every subcommand drops what it cannot print, says nothing, finishes, and exits 141; the
 /// run's report is whole, with no error.
 #[test]
@@ -250,10 +250,10 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     let root = std::env::temp_dir().join(format!("aeiou-usage-pipe-{}", std::process::id()));
     let r = root.to_str().unwrap();
     assert_eq!(gone(&mut aeiou(&[&["datagen", &ast, "--root", r, "--replicas", "2"], &small[..]].concat())), (Some(141), String::new()));
-    let json = root.join("r.json");
-    let j = json.to_str().unwrap();
-    assert_eq!(gone(&mut aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--report-json", j], &small[..]].concat())), (Some(141), String::new()));
-    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    let res = crate::common::results("usage", "pipe");
+    let j = res.prefix();
+    assert_eq!(gone(&mut aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--results", j.to_str().unwrap()], &small[..]].concat())), (Some(141), String::new()));
+    let doc = res.json();
     let v = &doc["verdict"];
     assert!(v["ok"] == true && v["error"].is_null() && v["fingerprint"].is_string(), "{v}");
     // the work's own failure keeps its status and its message
@@ -263,16 +263,16 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// A --report-json that cannot be written is a usage error before the run, not a failure found
+/// A run's directory that cannot be made is a usage error before the run, not a failure found
 /// after it (RC1 review: the run went to its end, then failed).
 #[test]
-fn an_unwritable_report_is_refused_before_the_run() {
+fn a_results_directory_that_cannot_be_made_is_refused_before_the_run() {
     let ast = example("file_per_sample.ast.json");
-    let mut c = aeiou(&["run", &ast, "--replicas", "1", "--root", "/nonexistent", "--report-json", "/nonexistent/r.json"]);
+    let mut c = aeiou(&["run", &ast, "--replicas", "1", "--root", "/nonexistent", "--results", "/nonexistent/r"]);
     let o = c.output().unwrap();
     assert!(o.stdout.is_empty(), "{}", String::from_utf8_lossy(&o.stdout));
     let (message, _) = frame(&mut c, "aeiou run");
-    assert!(message.starts_with("--report-json /nonexistent/r.json: cannot write the report there: "), "{message}");
+    assert_eq!(message, "--results /nonexistent/r: /nonexistent is not a directory");
 }
 
 /// RC1 review, runner messages: the io_uring refusal names the knobs given and blames no

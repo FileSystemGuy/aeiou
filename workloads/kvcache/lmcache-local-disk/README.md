@@ -90,8 +90,8 @@ Across seeds every case's `shape.json` has `stable = false`, `read_share`, `meta
 moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
 
 **Comparability.** Demand-level: every system under test is asked the same demand (`aeiou run
---expect-demand`), `aeiou run` needs `--order-log DIR` and writes each lane's clocks and the
-storage's answers, and `aeiou dry-run --order DIR` fed that log reproduces the run's ops and
+--expect-demand`), `aeiou run` needs `--results PREFIX` and writes each lane's clocks and the
+storage's answers in the run's directory, and `aeiou dry-run --order RUN` fed that log reproduces the run's ops and
 fingerprint. The gate after the run judges every `stat`, `open`, `unlink`, and `rename` answer
 against every host's changes of names: an answer no order of the calls explains, stale past
 `--stale-window` (default 60 s), makes the run invalid, a chunk found missing on a private G3
@@ -430,8 +430,8 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   runs when its KV is loaded). What every system under test is asked is the demand, stated
   where each prompt's turn ends (`demand`: its length, its reply, tool, and idle times, and
   the key of its last whole chunk, which names its blocks) and where each session ends (its
-  class). A run is given `--order-log DIR` and writes the clocks it fed; `aeiou dry-run
-  --order DIR` walks that run and gives its fingerprint; `aeiou run --expect-demand HEX` holds
+  class). A run is given `--results PREFIX` and writes the clocks it fed in its directory's
+  `order/`; `aeiou dry-run --order RUN` walks that run and gives its fingerprint; `aeiou run --expect-demand HEX` holds
   a run to the demand the dry run prints. A dry run with no log is the plan as before, the
   cases' fingerprints unmoved: the statements stand last in their bodies, since a draw's site
   is its place in the document. Results of two systems are compared by what they carried of

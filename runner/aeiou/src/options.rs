@@ -43,7 +43,7 @@ pub const ALL_OPTIONS: &[&str] = &[
     "files", "abstract", "param", "params-file", "case", "case-file", "case-run", "workloads", "expect-case-sha", "expect-workload-id", "replicas", "seed", "posix", "cache", "s3", "root", "endpoint", "threads", "buffer-mib", "write-compress", "time-scale",
     "iowq-max-workers", "sqpoll", "sqpoll-shared", "defer-taskrun", "coop-taskrun", "aio-depth", "mmap-mode", "mmap-consume", "object-threads", "object-part-mib", "rank", "ranks",
     "coordinator", "rank-rotate", "subset", "expect-fingerprint", "expect-dataset-id", "max-gap", "require-cold", "drop-caches", "clean-namespaces",
-    "ignore-limits", "ignore-space", "on-certain-failure", "lag-ceiling", "stale-window", "series", "order-log", "expect-demand", "report-json", "report-takes", "dedupe", "compress", "dataset", "gpu", "steps", "limit", "metrics", "metrics-block",
+    "ignore-limits", "ignore-space", "on-certain-failure", "lag-ceiling", "stale-window", "series", "expect-demand", "results", "report-takes", "dedupe", "compress", "dataset", "gpu", "steps", "limit", "metrics", "metrics-block",
     "metrics-json", "emit-trace", "order", "st-blksize", "writers", "progress-secs", "resume", "grow", "shrink", "settle", "config", "name", "where", "json",
 ];
 
@@ -750,7 +750,7 @@ mod tests {
     fn empty_and_non_utf8_values_and_the_toml_types() {
         use std::os::unix::ffi::OsStrExt;
         let d = tmp();
-        for (var, name) in [("AEIOU_ROOT", "root"), ("AEIOU_REPORT_JSON", "report-json")] {
+        for (var, name) in [("AEIOU_ROOT", "root"), ("AEIOU_RESULTS", "results")] {
             let mut l = Layers::with_env("run", None, env(&[(var, "")])).unwrap();
             let e = l.layered::<PathBuf>(name, None, None).unwrap_err();
             assert!(e.downcast_ref::<crate::usage::UsageError>().is_some());
@@ -762,18 +762,18 @@ mod tests {
         assert!(format!("{:#}", l.layered::<Vec<String>>("endpoint", None, None).unwrap_err()).starts_with("AEIOU_ENDPOINT: empty"));
         let e = Layers::with_env("run", None, env(&[("AEIOU_CONFIG", "")])).unwrap_err();
         assert!(format!("{e:#}").starts_with("AEIOU_CONFIG: empty"), "{e:#}");
-        let cfg = write(&d, "[run]\nroot = \"\"\ncoordinator = \"\"\nendpoint = [\"\"]\nreport-json = 3\nrequire-cold = 1\nmax-gap = \"5\"\n");
+        let cfg = write(&d, "[run]\nroot = \"\"\ncoordinator = \"\"\nendpoint = [\"\"]\nresults = 3\nrequire-cold = 1\nmax-gap = \"5\"\n");
         let mut l = Layers::with_env("run", Some(&cfg), env(&[])).unwrap();
         for (name, want) in [
             ("root", "[run] root: empty"),
             ("coordinator", "[run] coordinator: empty"),
             ("endpoint", "[run] endpoint: empty"),
-            ("report-json", "[run] report-json: expected a path string, got the integer 3"),
+            ("results", "[run] results: expected a path string, got the integer 3"),
             ("require-cold", "[run] require-cold: expected true or false, got the integer 1"),
             ("max-gap", "[run] max-gap: expected a number, got the string \"5\""),
         ] {
             let e = match name {
-                "root" | "report-json" => l.layered::<PathBuf>(name, None, None).map(|_| ()),
+                "root" | "results" => l.layered::<PathBuf>(name, None, None).map(|_| ()),
                 "coordinator" => l.layered::<String>(name, None, None).map(|_| ()),
                 "endpoint" => l.layered::<Vec<String>>(name, None, None).map(|_| ()),
                 "require-cold" => l.flag(name, None, false).map(|_| ()),

@@ -1,5 +1,5 @@
-//! The JSON report of `aeiou run --report-json FILE` (`runner/REFERENCE.md` §12): what the text
-//! report prints, for a tool. Format `aeiou_report: 1`.
+//! The JSON report of `aeiou run --results PREFIX`, `report.json` in the run's directory
+//! (`runner/REFERENCE.md` §12): what the text report prints, for a tool. Format `aeiou_report: 1`.
 //!
 //! Built after the run and its verdict, outside `elapsed`. Times are integer nanoseconds,
 //! sizes bytes; the fingerprint and the hashes are hex strings (a 64-bit fingerprint is
@@ -91,7 +91,7 @@ impl Doc {
 
     pub fn write(&self, path: &Path, error: Option<&str>) -> anyhow::Result<()> {
         let text = serde_json::to_string_pretty(&self.value(error))? + "\n";
-        std::fs::write(path, text).map_err(|e| anyhow::anyhow!("--report-json {}: {e}", path.display()))
+        std::fs::write(path, text).map_err(|e| anyhow::anyhow!("--results: {}: {e}", path.display()))
     }
 }
 

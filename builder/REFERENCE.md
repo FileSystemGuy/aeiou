@@ -260,7 +260,7 @@ the op completed, so what its caches hold when a lane asks follows the storage u
 `order="plan"`, the default, is every timeline until now and is not written, so an abstract
 without `order="run"` keeps its document and carries 0.29, and one with it carries 0.30. A
 dry run with no log of a run steps either as the plan. The runner's side is built under a
-run (`aeiou run --order-log DIR`) and its replay (`aeiou dry-run --order DIR`;
+run (`aeiou run --results PREFIX`, its log in the run's `order/`) and its replay (`aeiou dry-run --order RUN`;
 `runner/REFERENCE.md` §2). `c.demand(name=value, ...)` (contract 0.30, V37) states what a lane
 of a timeline asks at that point, integers by name, emitted in the order of the names; it
 issues nothing, and its hashes sum to the demand fingerprint the dry run prints and `aeiou run

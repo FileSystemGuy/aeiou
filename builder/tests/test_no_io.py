@@ -34,14 +34,14 @@ PSEUDO = ("/proc/", "/sys/", "/dev/")
 
 
 @needs_run
-def test_a_run_touches_no_file_system_of_its_own_between_the_gate_and_the_end(tmp_path):
+def test_a_run_touches_no_file_system_of_its_own_between_the_gate_and_the_end(tmp_path, results):
     root = (tmp_path / "root").resolve()
     shape = [str(AST), "--params-file", str(PARAMS), "--param", "samples=200"]
     subprocess.run([str(RUNNER), "datagen", *shape, "--root", str(root)], check=True, capture_output=True)
-    trace, report = tmp_path / "run.strace", tmp_path / "report.json"
+    trace = tmp_path / "run.strace"
     r = subprocess.run(["strace", "-f", "-y", "-qq", "-e", "trace=%file,write,pwrite64,writev,pwritev,pwritev2,ftruncate,fsync,fdatasync",
                         "-o", str(trace), str(RUNNER), "run", *shape, "--param", "steps=12", "--replicas", "2", "--root", str(root),
-                        "--time-scale", "0.01", "--report-json", str(report)], capture_output=True, text=True)
+                        "--time-scale", "0.01", "--results", str(results.prefix)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     lines = trace.read_text().splitlines()
     # the run's ops are its actors' threads; the main thread's stat of the first file before the
@@ -56,10 +56,16 @@ def test_a_run_touches_no_file_system_of_its_own_between_the_gate_and_the_end(tm
     for line in lines[first:last + 1]:
         for m in PATH.finditer(CWD.sub("AT_FDCWD", line)):
             p = m.group(1) or m.group(2)
-            if not (p == str(root) or p.startswith(str(root) + "/") or p.startswith(PSEUDO)):
+            # the run's directory is under /dev/shm (the `results` fixture), which is no pseudo file
+            pseudo = p.startswith(PSEUDO) and not p.startswith("/dev/shm/")
+            if not (p == str(root) or p.startswith(str(root) + "/") or pseudo):
                 own.append(line)
                 break
     assert not own, "calls on files of aeiou's own during the run:\n" + "\n".join(own[:20])
-    # and the report is written after it, from memory
-    writes = [i for i, line in enumerate(lines) if str(report) in line]
-    assert writes and min(writes) < first and max(writes) > last, "the report is made empty before the gate and written after the end"
+    # and the run's directory is made and its text begun before the gate, its report written
+    # after the end, from memory
+    run = str(results.runs()[-1])
+    writes = [i for i, line in enumerate(lines) if run in line]
+    report = [i for i, line in enumerate(lines) if run + "/report.json" in line]
+    assert writes and min(writes) < first, "the run's directory is made before the gate"
+    assert report and min(report) > last, "the report is written after the end"

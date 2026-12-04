@@ -111,7 +111,7 @@ root = "/mnt/sut"
 threads = 8
 buffer-mib = 16
 require-cold = true
-report-json = "/var/tmp/aeiou-run.json"
+results = "/var/tmp/aeiou/run"
 
 [datagen]
 root = "/mnt/sut"
@@ -161,7 +161,7 @@ turned on, and a wrapper script can append to a line it did not write. The help 
 pair as one row, `--[no-]x`, and says so once at its foot. In the environment and the file
 a boolean is a value under its own name. The cross-checks between booleans and the options
 they need (`--sqpoll-shared` needs `--sqpoll`, `--defer-taskrun` excludes it,
-`--report-takes` needs `--report-json`) are made on the resolved values, since the two
+`--report-takes` and `--series` need `--results`) are made on the resolved values, since the two
 sides may come from different layers.
 
 ## OPTIONS BY KIND
@@ -172,7 +172,7 @@ sides may come from different layers.
 `--time-scale`, the io_uring knobs (`--iowq-max-workers`, `--sqpoll`, `--sqpoll-shared`,
 `--defer-taskrun`, `--coop-taskrun`), `--aio-depth`, `--mmap-mode`, `--mmap-consume`,
 `--object-threads`, `--object-part-mib`, `--rank`, `--ranks`, `--coordinator`, `--rank-rotate`, `--max-gap`, `--require-cold`,
-`--drop-caches`, `--report-json`, `--report-takes`.
+`--drop-caches`, `--results`, `--series`, `--report-takes`.
 
 **aeiou datagen** and **aeiou-datagen.** Fixed: the abstract, `--replicas`, `--param`,
 `--params-file`, `--dedupe`, `--compress`, `--dataset` (the payload is part of what the

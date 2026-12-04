@@ -100,12 +100,58 @@ const EXIT_DID_NOT_PASS: i32 = 3;
 
 /// Standard output that outlives its reader (runner/REFERENCE.md §15): once the pipe refuses a
 /// write (EPIPE), that write and every later one is dropped, so the work goes on to its end, a
-/// run's measurement and its `--report-json` intact, and the command exits quietly with
-/// [`EXIT_PIPE`]. Every line the subcommands print to stdout goes through it.
+/// run's measurement and its report intact, and the command exits quietly with [`EXIT_PIPE`].
+/// Every line the subcommands print to stdout goes through it, and a run's also to its text in
+/// the run's directory (`--results`, [`tee`]).
 struct Out(std::io::Stdout);
 
 fn stdout() -> Out {
     Out(std::io::stdout())
+}
+
+/// A run's text kept for its directory: held from the run's first line until the directory is
+/// known (rank 0 makes it; another host learns it at `Welcome`), then written to
+/// `rank-R.txt` there with every line after.
+#[derive(Default)]
+struct Tee {
+    on: bool,
+    held: Vec<u8>,
+    file: Option<std::fs::File>,
+}
+
+static TEE: std::sync::Mutex<Tee> = std::sync::Mutex::new(Tee { on: false, held: Vec::new(), file: None });
+
+/// The run's directory, once it is known.
+static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Start holding what a run prints, for its directory.
+fn tee_hold() {
+    TEE.lock().unwrap_or_else(|p| p.into_inner()).on = true;
+}
+
+/// The run's directory is `dir` and this host's text goes to `file` in it: what was held, then
+/// every later line.
+fn tee_to(dir: &Path, file: &str) -> Result<()> {
+    let _ = RUN_DIR.set(dir.to_path_buf());
+    let mut t = TEE.lock().unwrap_or_else(|p| p.into_inner());
+    let mut f = std::fs::File::create(dir.join(file)).with_context(|| format!("--results: {}", dir.join(file).display()))?;
+    f.write_all(&t.held)?;
+    t.held = Vec::new();
+    t.file = Some(f);
+    Ok(())
+}
+
+fn tee(buf: &[u8]) {
+    let mut t = TEE.lock().unwrap_or_else(|p| p.into_inner());
+    if !t.on {
+        return;
+    }
+    match t.file.as_mut() {
+        Some(f) => {
+            let _ = f.write_all(buf);
+        }
+        None => t.held.extend_from_slice(buf),
+    }
 }
 
 impl Out {
@@ -123,9 +169,12 @@ impl Out {
 impl Write for Out {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if STDOUT_GONE.load(std::sync::atomic::Ordering::Relaxed) {
+            tee(buf);
             return Ok(buf.len());
         }
-        Out::gone(self.0.write(buf), buf.len())
+        let n = Out::gone(self.0.write(buf), buf.len())?;
+        tee(&buf[..n]);
+        Ok(n)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -655,26 +704,25 @@ struct RunCmd {
     /// and reported; one staler makes the run invalid. An identity option. Default 60.
     #[arg(long, allow_negative_numbers = true, value_name = "SECS", help_heading = "Timeline")]
     stale_window: Option<f64>,
-    /// Write the run's report to FILE as JSON (runner/REFERENCE.md §12): the configuration, the
-    /// results the text report prints with the latency histograms in full, and the verdict.
-    /// Written when the run fails too, with the error; rank 0 of several hosts writes the
-    /// merged report, every other rank its own.
-    #[arg(long, value_name = "FILE", help_heading = "Report")]
-    report_json: Option<PathBuf>,
-    /// A timeline's run, a second at a time, as JSON lines to FILE: for each instance, each second
-    /// of run time and of planned time, its ops by kind, creates, bytes, write latency, edge waits,
-    /// and lateness; of run time also live lanes, staging held, and the planner's lead; of planned
-    /// time eviction batches (runner/REFERENCE.md §2). Each host writes its own.
-    #[arg(long, value_name = "FILE", help_heading = "Report")]
-    series: Option<PathBuf>,
-    /// The order of a run whose abstract has a timeline of `order: run`, to DIR: for each actor
-    /// instance a file, one number an op of such a timeline in planned order, the clock the
-    /// op's completion was fed to the walk as less the clock the op was planned at, in
-    /// nanoseconds (runner/REFERENCE.md §2). Required for such an abstract: a run that leaves
-    /// no log of its order cannot be checked. Each host writes its own instances'.
-    #[arg(long, value_name = "DIR", help_heading = "Report")]
-    order_log: Option<PathBuf>,
-    /// With --report-json: every take of every instance (stall and compute), not only the sums.
+    /// Make the run's directory PREFIX-<UTC time>/ and write everything the run writes there
+    /// (runner/REFERENCE.md §12): `report.json` (rank 0's, the merged one of several hosts; every
+    /// other rank's `rank-R.report.json`), written when the run fails too, with the error; each
+    /// host's text, `rank-R.txt`; the order log of a timeline of `order: run`, `order/` (required
+    /// for such an abstract: a run that leaves no log of its order cannot be checked); with
+    /// --series, each host's `rank-R.series.jsonl`. Checked at the gate on every host: one
+    /// directory every host shares, apart from the storage under test.
+    #[arg(long, value_name = "PREFIX", help_heading = "Report")]
+    results: Option<PathBuf>,
+    /// With --results: a timeline's run, a second at a time, as JSON lines: for each instance, each
+    /// second of run time and of planned time, its ops by kind, creates, bytes, write latency, edge
+    /// waits, and lateness; of run time also live lanes, staging held, and the planner's lead; of
+    /// planned time eviction batches (runner/REFERENCE.md §2). Each host writes its own.
+    #[arg(long = "[no-]series", alias = "series", overrides_with_all = ["series", "no_series"], help_heading = "Report")]
+    series: bool,
+    #[arg(long = "no-series", hide = true, overrides_with_all = ["no_series", "series"])]
+    no_series: bool,
+    /// With --results: every take of every instance (stall and compute) in the report, not only
+    /// the sums.
     #[arg(long = "[no-]report-takes", alias = "report-takes", overrides_with_all = ["report_takes", "no_report_takes"], help_heading = "Report")]
     report_takes: bool,
     #[arg(long = "no-report-takes", hide = true, overrides_with_all = ["no_report_takes", "report_takes"])]
@@ -720,12 +768,11 @@ struct RunOptions {
     drop_caches: bool,
     clean_namespaces: bool,
     ignore_limits: bool,
-    report_json: Option<PathBuf>,
+    results: Option<PathBuf>,
     report_takes: bool,
     on_certain_failure: String,
     lag_ceiling: Option<f64>,
-    series: Option<PathBuf>,
-    order_log: Option<PathBuf>,
+    series: bool,
     /// The use case's lock, when the run names one (`--case`, `--case-file`).
     case: Option<Case>,
 }
@@ -811,12 +858,11 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         max_gap: l.layered("max-gap", a.max_gap, None)?,
         require_cold: l.flag("require-cold", neg(a.require_cold, a.no_require_cold), false)?,
         drop_caches: l.flag("drop-caches", neg(a.drop_caches, a.no_drop_caches), false)?,
-        report_json: l.layered("report-json", a.report_json, None)?,
+        results: l.layered("results", a.results, None)?,
         report_takes: l.flag("report-takes", neg(a.report_takes, a.no_report_takes), false)?,
         on_certain_failure: l.layered("on-certain-failure", a.on_certain_failure, Some("stop".to_string()))?.unwrap_or_else(|| "stop".into()),
         lag_ceiling: l.layered("lag-ceiling", a.lag_ceiling, None)?,
-        series: l.layered("series", a.series, None)?,
-        order_log: l.layered("order-log", a.order_log, None)?,
+        series: l.flag("series", neg(a.series, a.no_series), false)?,
         run: a.run,
         posix: a.posix,
         cache: a.cache,
@@ -843,7 +889,9 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         "the coordinator's address: rank 0 listens on it, every rank connects to it",
         Some(&because(&format!("needed with --ranks {}", o.ranks), &["ranks"])),
     );
-    miss.need(!(o.report_takes && o.report_json.is_none()), "--report-json <FILE>", "the file the run's report is written to as JSON", Some(&because("needed by --report-takes", &["report-takes"])));
+    let wants: Vec<&str> = [("report-takes", o.report_takes), ("series", o.series)].into_iter().filter_map(|(n, on)| on.then_some(n)).collect();
+    let by: Vec<String> = wants.iter().map(|n| format!("--{n}")).collect();
+    miss.need(wants.is_empty() || o.results.is_some(), "--results <PREFIX>", "the run's directory, PREFIX-<UTC time>/", Some(&because(&format!("needed by {}", by.join(" and ")), &wants)));
     miss.need(!(o.sqpoll_shared && o.sqpoll.is_none()), "--sqpoll <IDLE_MS>", "a kernel submission thread per loop", Some(&because("needed by --sqpoll-shared", &["sqpoll-shared"])));
     miss.check()?;
     l.finish()?;
@@ -925,11 +973,11 @@ struct DryRunArgs {
     /// Write the op stream to FILE as the runner's trace file (aeiou_trace: 1), for aeiou-trace digest and compare: a lane per context of each instance, the instances interleaved, one microsecond per line.
     #[arg(long, value_name = "FILE", help_heading = "Output")]
     emit_trace: Option<PathBuf>,
-    /// Walk the timelines of `order: run` as the run whose log is in DIR walked them (aeiou run
-    /// --order-log DIR): the ops and the fingerprint of that run, where a dry run with no log
-    /// gives those of the plan. A log that ends before the walk or goes on past it is not
-    /// this workload's run. Not with --metrics or --emit-trace.
-    #[arg(long, value_name = "DIR", help_heading = "Output")]
+    /// Walk the timelines of `order: run` as the run whose directory is RUN walked them (aeiou run
+    /// --results PREFIX made it, its log in RUN/order): the ops and the fingerprint of that run,
+    /// where a dry run with no log gives those of the plan. A log that ends before the walk or
+    /// goes on past it is not this workload's run. Not with --metrics or --emit-trace.
+    #[arg(long, value_name = "RUN", help_heading = "Output")]
     order: Option<PathBuf>,
 }
 
@@ -1458,36 +1506,41 @@ fn read_at_root(at: &str, flag: &str, n: Option<i64>, cfg: &Config) -> Result<se
 fn run_cmd(a: RunCmd, config: Option<&Path>) -> Result<()> {
     let (mut a, mut layers) = resolve_run(a, config)?;
     let mut doc = aeiou::report::Doc { full_takes: a.report_takes, ..Default::default() };
-    if let Some(path) = &a.report_json {
-        // never leave an earlier run's report where this run's is expected, and find a place
-        // the report cannot be written before the run, not after it: the file is made empty
-        // now and written when the run ends
-        if let Err(e) = std::fs::File::create(path) {
-            aeiou::usage!("--report-json {}: cannot write the report there: {e}{}", path.display(), layers.from(&["report-json"]));
+    if let Some(prefix) = &a.results {
+        // rank 0 (the only host on one) makes the run's directory now, so a run refused by a
+        // later check still leaves its report there; another host learns it at `Welcome`
+        tee_hold();
+        if a.rank == 0 {
+            let dir = aeiou::results::create(prefix).map_err(|e| usage::err(format!("{e:#}{}", layers.from(&["results"]))))?;
+            tee_to(&dir, &format!("rank-{}.txt", a.rank))?;
         }
     }
     // Ctrl-C or SIGTERM: the run is stopped, its report written with the error, and the
     // other hosts told why (runner/REFERENCE.md §12)
     run::catch_stop_signals();
-    std::thread::spawn({
-        let report = a.report_json.clone();
-        move || stop_watch(report)
-    });
+    let rank = a.rank;
+    std::thread::spawn(move || stop_watch(rank));
     let r = run_checked(&mut a, &mut layers, &mut doc);
     let r = match (r, run::stop_signal()) {
         (Err(_), Some(sig)) => Err(run::Interrupted(sig).into()),
         (r, _) => r,
     };
-    if let Some(path) = &a.report_json {
+    if let Some(path) = report_path(a.rank) {
         // a run that did not pass is a valid run: its report has the verdicts, and no error
         let error = r.as_ref().err().filter(|e| e.downcast_ref::<run::DidNotPass>().is_none()).map(|e| format!("{e:#}"));
-        match (doc.write(path, error.as_deref()), &r) {
+        match (doc.write(&path, error.as_deref()), &r) {
             (Ok(()), _) => writeln!(stdout(), "report {}", path.display())?,
             (Err(e), Ok(())) => return Err(e),
             (Err(e), Err(_)) => eprintln!("aeiou run: {e:#}"),
         }
     }
     r
+}
+
+/// Where this rank's JSON report goes in the run's directory, once it is known: rank 0's
+/// `report.json` (the merged report of several hosts), another's `rank-R.report.json`.
+fn report_path(rank: i64) -> Option<PathBuf> {
+    RUN_DIR.get().map(|d| d.join(if rank == 0 { "report.json".to_string() } else { format!("rank-{rank}.report.json") }))
 }
 
 /// What a stop signal stops in a run: its coordinator and abort flag, once it has them.
@@ -1499,7 +1552,7 @@ static RUN_STOP: std::sync::Mutex<Option<(Arc<dyn Coordinator>, Arc<AtomicBool>)
 /// interrupted (SIGINT)") and the run's abort flag is set: every actor, loader, barrier wait,
 /// and event loop polls it, the run ends with an error, and `run_cmd` writes the report.
 /// Before it, nothing polls: the report says so, and the process exits.
-fn stop_watch(report: Option<PathBuf>) {
+fn stop_watch(rank: i64) {
     let sig = loop {
         if let Some(sig) = run::stop_signal() {
             break sig;
@@ -1516,7 +1569,7 @@ fn stop_watch(report: Option<PathBuf>) {
         }
         None => {
             let reason = format!("{reason} before the run started");
-            if let Some(path) = &report {
+            if let Some(path) = &report_path(rank) {
                 if let Err(e) = aeiou::report::Doc::default().write(path, Some(&reason)) {
                     eprintln!("aeiou run: {e:#}");
                 }
@@ -1684,28 +1737,14 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     if a.lag_ceiling.is_some() && !loaded.ast.has_timeline() {
         aeiou::usage!("--lag-ceiling bounds a timeline's lanes' lag; the abstract has no timeline{}", layers.from(&["lag-ceiling"]));
     }
-    pass_over(layers, "series", &mut a.series, loaded.ast.has_timeline(), "the abstract has no timeline");
-    if let Some(p) = &a.series {
-        if !loaded.ast.has_timeline() {
-            aeiou::usage!("--series writes a timeline's seconds; the abstract has no timeline{}", layers.from(&["series"]));
-        }
-        // a place the series cannot be written is found before the run, as --report-json's
-        if let Err(e) = std::fs::File::create(p) {
-            aeiou::usage!("--series {}: cannot write the series there: {e}{}", p.display(), layers.from(&["series"]));
-        }
+    pass_over_flag(layers, "series", &mut a.series, loaded.ast.has_timeline(), "the abstract has no timeline");
+    if a.series && !loaded.ast.has_timeline() {
+        aeiou::usage!("--series writes a timeline's seconds; the abstract has no timeline{}", layers.from(&["series"]));
     }
-    // a timeline of run order (contract 0.30): its run writes the log of its order, or does
-    // not start
-    pass_over(layers, "order-log", &mut a.order_log, loaded.ast.has_run_order(), "the abstract has no timeline whose order follows the run");
-    match (&a.order_log, loaded.ast.has_run_order()) {
-        (Some(_), false) => aeiou::usage!("--order-log writes the order of a run; the abstract has no timeline whose order follows the run{}", layers.from(&["order-log"])),
-        (None, true) => aeiou::usage!("{}: a timeline whose order follows the run (`order: run`) is run with --order-log DIR: a run that leaves no log of its order cannot be checked", a.abstract_path.display()),
-        (Some(p), true) => {
-            if let Err(e) = std::fs::create_dir_all(p) {
-                aeiou::usage!("--order-log {}: cannot write the log there: {e}{}", p.display(), layers.from(&["order-log"]));
-            }
-        }
-        (None, false) => {}
+    // a timeline of run order (contract 0.30): its run writes the log of its order to the
+    // run's directory, or does not start
+    if loaded.ast.has_run_order() && a.results.is_none() {
+        aeiou::usage!("{}: a timeline whose order follows the run (`order: run`) is run with --results PREFIX, where the log of its order is written: a run that leaves no log of its order cannot be checked", a.abstract_path.display());
     }
     if loaded.ast.has_timeline() {
         if used.s3 {
@@ -2006,9 +2045,10 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             keep_going: a.on_certain_failure == "continue",
             lag_ceiling_ns: a.lag_ceiling.map(|s| (s * 1e9).round() as i64),
             watches: a.case.as_ref().map(|c| aeiou::case::watches(&c.lock)).unwrap_or_default(),
-            series: a.series.is_some(),
-            series_file: a.series.clone(),
-            order_log: a.order_log.clone(),
+            series: a.series,
+            // set once the run's directory is known (`results_gate`)
+            series_file: None,
+            order_log: None,
         },
     };
     let (lo, hi) = run::gpu_range(cfg.replicas, opts.ranks, opts.rank, opts.rank_rotate);
@@ -2060,7 +2100,14 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     let aborted = Arc::new(AtomicBool::new(false));
     let server = match &a.coordinator {
         Some(addr) if a.ranks > 1 && a.rank == 0 => {
-            let s = Server::start(addr, a.ranks)?;
+            // with --results, every host is given the run's directory and rank 0's token there
+            // with `Welcome`, to read back before it is ready (`aeiou::results`)
+            let s = Server::start_held(addr, a.ranks)?;
+            let given = match RUN_DIR.get() {
+                Some(dir) => serde_json::json!({"results": {"dir": dir, "token": aeiou::results::write_token(dir)?}}),
+                None => serde_json::Value::Null,
+            };
+            s.welcome(given);
             writeln!(out, "coordinator listening on {}", s.addr)?;
             out.flush()?;
             Some(s)
@@ -2095,7 +2142,22 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         _ => (Arc::new(Local::new(&participants)), None),
     };
     *RUN_STOP.lock().unwrap_or_else(|p| p.into_inner()) = Some((coord.clone(), aborted.clone()));
-    let r = run_connected(a, loaded, cfg, model, opts, coord, aborted, tcp.as_deref(), server.as_ref(), &mut out, doc, known);
+    let mut opts = opts;
+    // a refusal here reaches the other hosts as any failure of the run does, below
+    let r = (|| -> Result<()> {
+        if let Some(t) = &tcp {
+            results_given(a, t)?;
+        }
+        if let Some(dir) = RUN_DIR.get() {
+            opts.timeline.order_log = loaded.ast.has_run_order().then(|| dir.join("order"));
+            opts.timeline.series_file = a.series.then(|| dir.join(format!("rank-{}.series.jsonl", a.rank)));
+            if let Some(f) = &opts.timeline.series_file {
+                // a place the series cannot be written is found before the run
+                std::fs::File::create(f).with_context(|| format!("--series: {}", f.display()))?;
+            }
+        }
+        run_connected(a, loaded, cfg, model, opts, coord, aborted, tcp.as_deref(), server.as_ref(), &mut out, doc, known)
+    })();
     if let Err(e) = &r {
         // rank 0's own failure goes to every host from its server, under the state lock, before
         // this process can exit (a `Stop` its client sent might not be read in time; a gate
@@ -2112,6 +2174,50 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A host other than rank 0 takes the run's directory rank 0 made, given with `Welcome`, and
+/// reads rank 0's token there: the directory is shared only if it finds it. Every host gives
+/// --results or none does.
+fn results_given(a: &RunOptions, t: &Tcp) -> Result<()> {
+    let given = &t.welcome["results"];
+    match (a.rank, &a.results, given.is_null()) {
+        (0, _, _) | (_, None, true) => Ok(()),
+        (_, Some(_), true) => bail!("--results: rank 0 was not given --results, so it made no run directory; give every host --results or none"),
+        (_, None, false) => bail!("rank 0 was given --results and this host was not; give every host --results or none"),
+        (_, Some(_), false) => {
+            let dir = PathBuf::from(given["dir"].as_str().unwrap_or_default());
+            aeiou::results::check_token(&dir, given["token"].as_str().unwrap_or_default(), &run::hostname())?;
+            tee_to(&dir, &format!("rank-{}.txt", a.rank))
+        }
+    }
+}
+
+/// The roots of the storage under test this host uses: `--root`, and each endpoint's directory
+/// (an object store's none, recorded as not probed).
+fn sut_roots(opts: &RunOpts) -> Vec<(String, Option<PathBuf>)> {
+    let mut v = vec![("--root".to_string(), Some(opts.root.clone()))];
+    for p in opts.endpoints.placed() {
+        v.push((format!("--endpoint {}", p.names.join(",")), p.store.is_none().then(|| p.dir.clone())));
+    }
+    v
+}
+
+/// The gate's check of the run's directory on this host (`aeiou::results`): apart from every
+/// root of the storage under test, and, with several hosts, this host's verdict in its ready
+/// file for rank 0 to read before the gate opens.
+fn results_gate(a: &RunOptions, opts: &RunOpts, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
+    let Some(dir) = RUN_DIR.get() else { return Ok(()) };
+    let v = aeiou::results::probe_apart(dir, &sut_roots(opts), &run::hostname(), a.rank)?;
+    for w in v["warnings"].as_array().into_iter().flatten() {
+        writeln!(out, "results: WARNING: {}", w.as_str().unwrap_or_default())?;
+    }
+    writeln!(out, "results {}: apart from the storage under test ({} root(s) checked)", dir.display(), v["roots"].as_array().map_or(0, |r| r.len()))?;
+    if a.ranks > 1 {
+        aeiou::results::write_ready(dir, a.rank, &v)?;
+    }
+    doc.set("results", serde_json::json!({"dir": dir, "hosts": [v]}));
+    Ok(())
+}
+
 fn run_connected(
     a: &RunOptions,
     loaded: &'static aeiou::Loaded,
@@ -2212,6 +2318,10 @@ fn run_connected(
             judge_case(c, aeiou::case::When::Gate, &known, out, doc)?;
         }
     }
+    // the run's directory, on every host before the gate: apart from the storage under test,
+    // and with several hosts this host's verdict where rank 0 reads it before the gate opens
+    results_gate(a, &opts, out, doc)?;
+    out.flush()?;
     // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
     // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
     let gated = loaded.ast.has_run_order();
@@ -2229,6 +2339,9 @@ fn run_connected(
         started = t0;
         since = std::time::Instant::now();
         writeln!(out, "start gate: {} host(s) ready: {}", hosts.len(), hosts.join(", "))?;
+        if let (Some(s), Some(dir)) = (server, RUN_DIR.get()) {
+            doc.set("results", serde_json::json!({"dir": dir, "hosts": s.results_ready()}));
+        }
         if let Some(s) = server {
             // every host's options block came with its Hello: the report records them all,
             // and the options that differ between hosts are printed (rank always does)
@@ -2650,7 +2763,13 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             aeiou::usage!("--order is not combined with --metrics or --emit-trace yet: their walks are their own (brief item 83 (i))");
         }
     }
-    let mut report = dryrun::run_ordered(&model, threads, filter, metrics, a.order.as_deref())?;
+    let log = a.order.as_ref().map(|run| run.join("order"));
+    if let Some(l) = &log {
+        if !l.is_dir() {
+            aeiou::usage!("--order {}: not a run's directory (no order/ in it, which aeiou run --results makes for a timeline of `order: run`)", a.order.as_ref().unwrap().display());
+        }
+    }
+    let mut report = dryrun::run_ordered(&model, threads, filter, metrics, log.as_deref())?;
     let projections = aeiou::project::project_all(&model, threads)?;
     let elapsed = started.elapsed();
     if let Some(path) = &a.metrics_json {

@@ -431,7 +431,7 @@ def test_the_stream_writers_in_this_process_write_the_rust_writers_bytes(name, t
 
 @needs_runner
 @pytest.mark.parametrize("columns", [["b", "image"], ["a", "label"], ["label", "a", "b"]])
-def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_path):
+def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_path, results):
     """`read_all(columns=…)`, the projected `iter_batches`: per row group, one WILLNEED and one
     read per run of adjacent projected chunks, after the 64 KiB footer read; the bytes the
     run reads are the chunks' as pyarrow's footer places them in the files `aeiou datagen`
@@ -454,9 +454,9 @@ def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_p
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
     run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
-                          "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
+                          "--results", results.prefix], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
-    res = json.loads((tmp_path / "r.json").read_text())["result"]
+    res = results.report()["result"]
     names = [n for n, _ in cols]
     idx = sorted(names.index(c) for c in columns)
     runs = [r for r in fmt._column_runs(columns)]
@@ -477,7 +477,7 @@ def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_p
 
 
 @needs_runner
-def test_an_hdf5_row_smaller_than_the_sieve_reads_the_sieve_up_to_eof(tmp_path):
+def test_an_hdf5_row_smaller_than_the_sieve_reads_the_sieve_up_to_eof(tmp_path, results):
     """libhdf5 reads `min(sieve, EOF − offset)` for a row smaller than its 64 KiB sieve: the
     rows near the end of a file read to EOF and never past it (no committed abstract has such
     a row)."""
@@ -499,18 +499,18 @@ def test_an_hdf5_row_smaller_than_the_sieve_reads_the_sieve_up_to_eof(tmp_path):
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
     run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
-                          "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
+                          "--results", results.prefix], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     head = fmt.data_offset()
     eof = head + 16 * 768
     assert {p.stat().st_size for p in (tmp_path / "r" / "d").glob("*.h5")} == {eof}
     meta = sum(n for n, _ in fmt.META_READS)
     want = 4 * sum(min(fmt.sieve, eof - (head + i * 768)) for i in range(16)) + 64 * meta
-    assert json.loads((tmp_path / "r.json").read_text())["result"]["bytes_read"] == want
+    assert results.report()["result"]["bytes_read"] == want
 
 
 @needs_runner
-def test_the_webdataset_reader_protocol_runs_over_the_tars_aeiou_datagen_writes(tmp_path):
+def test_the_webdataset_reader_protocol_runs_over_the_tars_aeiou_datagen_writes(tmp_path, results):
     """`WebDataset.stream`, CPython's `tarfile` over `open()` (no committed abstract streams a
     tar): the fstat, the `TCGETS` ioctl a regular file answers ENOTTY, the lseek, and the reads
     to EOF, over each shard once; the run reads every byte of the corpus."""
@@ -528,9 +528,9 @@ def test_the_webdataset_reader_protocol_runs_over_the_tars_aeiou_datagen_writes(
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
     run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
-                          "--report-json", tmp_path / "r.json"], capture_output=True, text=True)
+                          "--results", results.prefix], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
-    res = json.loads((tmp_path / "r.json").read_text())["result"]
+    res = results.report()["result"]
     tars = sorted((tmp_path / "r" / "d").glob("*.tar"))
     assert len(tars) == 3 and res["bytes_read"] == sum(t.stat().st_size for t in tars)
     assert {k: res["by_kind"][k] for k in ("open", "fstat", "ioctl", "lseek", "close")} == {k: 3 for k in ("open", "fstat", "ioctl", "lseek", "close")}

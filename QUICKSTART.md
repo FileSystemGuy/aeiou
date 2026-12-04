@@ -40,14 +40,15 @@ W=workloads/input-pipeline/map/file-per-sample
 aeiou datagen $W/file_per_sample.ast.json --root /mnt/sut/aeiou \
     --params-file $W/params/smoke.params.json
 
-# 3. run it: 2 emulated GPUs, 50 steps, the JSON report in run.json
+# 3. run it: 2 emulated GPUs, 50 steps, its report and text in a directory of its own,
+#    /mnt/results/smoke-<UTC time>/ (on storage other than the one under test)
 aeiou run $W/file_per_sample.ast.json --root /mnt/sut/aeiou --replicas 2 --seed 1 \
-    --params-file $W/params/smoke.params.json --report-json run.json
+    --params-file $W/params/smoke.params.json --results /mnt/results/smoke
 
 # 4. the same run scaled out over two client hosts, one emulated GPU on each
 aeiou-launch node1 node2 -- $PWD/bin/aeiou run $PWD/$W/file_per_sample.ast.json \
     --root /mnt/sut/aeiou --replicas 2 --seed 1 \
-    --params-file $PWD/$W/params/smoke.params.json --report-json /tmp/run-2hosts.json
+    --params-file $PWD/$W/params/smoke.params.json --results /mnt/results/smoke-2hosts
 ```
 
 `--root` is the storage under test: a directory on the mount you want to measure. The
@@ -61,9 +62,12 @@ unpacked tarball at the same path as here. The paths are absolute because the re
 starts in the home directory, without this shell's `PATH`. The first host is the
 coordinator, and the others must reach it under the name given. Rank 0 prints the fingerprint
 of all the hosts under `--- all 2 hosts`, and it must equal the one step 3 printed: the same
-workload was executed, each host issuing its share. The first host writes the merged report
-and every other host its own, each to the `--report-json` path on its own disk, so give a
-local path, never one on the shared mount. See **aeiou-launch**(1) for longer host lists.
+workload was executed, each host issuing its share. The first host makes the run's directory
+and writes the merged report there, `report.json`, and every other host its own beside it, with
+each host's text, so `--results` must be on storage every host shares and must not be the
+storage under test (another mount, such as a home directory over NFS): every host checks both
+at the start gate and the run is refused otherwise. Keep a run's directory: a later reset of
+state a run modified reads its order log there. See **aeiou-launch**(1) for longer host lists.
 
 Each command prints the options it resolved and where each came from (command line,
 `AEIOU_*` environment, `--config` file, default) before it does anything, so the report

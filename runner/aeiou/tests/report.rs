@@ -1,4 +1,4 @@
-//! `aeiou run --report-json` (`report.rs`, `runner/REFERENCE.md` §12), through the binary: the
+//! `aeiou run --results`'s JSON report (`report.rs`, `runner/REFERENCE.md` §12), through the binary: the
 //! document of a passing run against its text report, of a failed verdict and of a run that
 //! never started, and of two ranks (rank 0 holds the merged report and its own, rank 1 its
 //! own with the run's fingerprint).
@@ -51,18 +51,18 @@ const SMALL: [&str; 6] = ["samples=600", "batch=4", "workers=2", "prefetch=2", "
 #[test]
 fn one_host_report_matches_the_text_and_failures_are_written() {
     let root = tmpdir("one");
-    let json = root.join("report.json");
+    let res = crate::common::results("report", "r1");
     let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
     let run = |extra: &[&str]| {
         let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
-        c.arg("--root").arg(&root).args(["--replicas", "2", "--seed", "7", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--seed", "7", "--time-scale", "0"]).arg("--results").arg(res.prefix()).args(extra);
         out(&mut c)
     };
 
     let (ok, text, err) = run(&["--report-takes"]);
     assert!(ok, "{text}\n{err}");
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!(d["aeiou_report"], 1);
     assert_eq!(d["abstract"]["name"], "file_per_sample");
     assert!(text.contains(&format!("sha256 {}", d["abstract"]["sha256"].as_str().unwrap())));
@@ -131,12 +131,12 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
     // without --report-takes the records are left out
     let (ok, _, _) = run(&[]);
     assert!(ok);
-    assert!(read(&json)["result"]["instances"][0].get("take_records").is_none());
+    assert!(read(&res.last_report())["result"]["instances"][0].get("take_records").is_none());
 
     // a failed verdict: the results are there, with the error
     let (ok, _, err) = run(&["--expect-fingerprint", "1234"]);
     assert!(!ok);
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!(d["verdict"]["ok"], false);
     assert!(err.contains(d["verdict"]["error"].as_str().unwrap()), "{err}");
     assert_eq!(d["verdict"]["expected_fingerprint"], "0000000000001234");
@@ -145,9 +145,9 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
 
     // a run that never starts replaces the earlier report: identity and error, no result
     let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
-    let (ok, _, _) = out(c.arg("--root").arg(root.join("nowhere")).args(["--replicas", "2"]).arg("--report-json").arg(&json));
+    let (ok, _, _) = out(c.arg("--root").arg(root.join("nowhere")).args(["--replicas", "2"]).arg("--results").arg(res.prefix()));
     assert!(!ok);
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!(d["verdict"]["ok"], false);
     assert!(d["verdict"]["error"].as_str().unwrap().contains("aeiou datagen"));
     assert_eq!(d["abstract"]["name"], "file_per_sample");
@@ -157,13 +157,14 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
 #[test]
 fn two_ranks_merged_on_rank_0_and_own_on_rank_1() {
     let root = tmpdir("two");
+    let res = crate::common::results("report", "two");
     let params = ["steps=4", "step_time=323000000", "ckpt_every=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "meta_bytes=65536"];
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut children = Vec::new();
     for rank in 0..2 {
         let mut c = aeiou("run", "dcp_save.ast.json", &params);
         c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0", "--ranks", "2"]).arg("--rank").arg(rank.to_string());
-        c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--report-json").arg(root.join(format!("report-{rank}.json")));
+        c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--results").arg(res.prefix());
         children.push(c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
         if rank == 0 {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -173,7 +174,7 @@ fn two_ranks_merged_on_rank_0_and_own_on_rank_1() {
         let o = c.wait_with_output().unwrap();
         assert!(o.status.success(), "{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     }
-    let (d0, d1) = (read(&root.join("report-0.json")), read(&root.join("report-1.json")));
+    let (d0, d1) = (read(&res.report()), read(&res.run().join("rank-1.report.json")));
     assert_eq!((&d0["scope"], &d1["scope"]), (&Value::from("run"), &Value::from("host")));
     assert!(d1.get("this_host").is_none());
     let u = |v: &Value| v.as_u64().unwrap();
@@ -202,7 +203,7 @@ fn two_ranks_merged_on_rank_0_and_own_on_rank_1() {
 #[test]
 fn the_declared_backend_is_the_default_and_another_is_named() {
     let root = tmpdir("declared");
-    let json = root.join("report.json");
+    let res = crate::common::results("report", "r2");
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
     let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
@@ -210,21 +211,21 @@ fn the_declared_backend_is_the_default_and_another_is_named() {
     assert!(dry.contains("declared posix mmap  cache per-open"), "{dry}");
     let run = |extra: &[&str]| {
         let mut c = aeiou("run", "safetensors_load.ast.json", &small);
-        c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--report-json").arg(&json).args(extra);
+        c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--results").arg(res.prefix()).args(extra);
         out(&mut c)
     };
     let (ok, text, err) = run(&[]);
     assert!(ok, "{text}\n{err}");
     assert!(text.contains("posix mmap  cache per-open  root"), "{text}");
     assert!(!text.contains("not the abstract's"), "{text}");
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!((d["posix"].as_str(), d["posix_declared"].as_str()), (Some("mmap"), Some("mmap")));
     let fp = d["fingerprint"].clone();
 
     let (ok, text, err) = run(&["--posix", "sync"]);
     assert!(ok, "{text}\n{err}");
     assert!(text.contains("posix sync  cache per-open is not the abstract's (posix mmap  cache per-open)"), "{text}");
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!((d["posix"].as_str(), d["posix_declared"].as_str()), (Some("sync"), Some("mmap")));
     assert_eq!(d["fingerprint"], fp, "the backend never changes the op stream");
 
@@ -243,7 +244,7 @@ fn the_declared_backend_is_the_default_and_another_is_named() {
 #[test]
 fn a_parallel_s_file_closes_when_the_abstract_closes_it_under_every_engine() {
     let root = tmpdir("forkclose");
-    let json = root.join("report.json");
+    let res = crate::common::results("report", "r3");
     let mut ast: Value = serde_json::from_str(&std::fs::read_to_string(crate::common::workload_ast("file_per_sample.ast.json")).unwrap()).unwrap();
     ast["actors"] = serde_json::json!({"gpu": {"body": [{"loop": {"index": "j", "to": 40, "body": [
         {"let": {"name": "f", "value": {"consume": "train"}}},
@@ -261,9 +262,9 @@ fn a_parallel_s_file_closes_when_the_abstract_closes_it_under_every_engine() {
     assert!(ok, "{err}");
     let mut fp = None;
     for posix in ["sync", "io_uring", "libaio"] {
-        let (ok, text, err) = out(cmd("run").args(["--posix", posix, "--time-scale", "0"]).arg("--report-json").arg(&json));
+        let (ok, text, err) = out(cmd("run").args(["--posix", posix, "--time-scale", "0"]).arg("--results").arg(res.prefix()));
         assert!(ok, "{posix}: {text}\n{err}");
-        let d = read(&json);
+        let d = read(&res.last_report());
         assert_eq!(d["result"]["counters"]["open_files_peak"], 1, "{posix}: {text}");
         assert_eq!(d["result"]["by_kind"]["read"], 80, "{posix}");
         let f = d["fingerprint"].clone();
@@ -277,16 +278,16 @@ fn a_parallel_s_file_closes_when_the_abstract_closes_it_under_every_engine() {
 #[test]
 fn busy_is_the_compute_slept_against_the_stall() {
     let root = tmpdir("busy");
-    let json = root.join("report.json");
+    let res = crate::common::results("report", "r4");
     let params = ["samples=200", "batch=4", "workers=2", "prefetch=2", "steps=4"];
     let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &params).arg("--root").arg(&root).args(["--replicas", "1"]));
     assert!(ok, "{err}");
     for scale in [0.0, 0.5, 2.0] {
         let mut c = aeiou("run", "file_per_sample.ast.json", &params);
-        c.arg("--root").arg(&root).args(["--replicas", "1", "--time-scale", &scale.to_string()]).arg("--report-json").arg(&json);
+        c.arg("--root").arg(&root).args(["--replicas", "1", "--time-scale", &scale.to_string()]).arg("--results").arg(res.prefix());
         let (ok, text, err) = out(&mut c);
         assert!(ok, "{text}\n{err}");
-        let t = &read(&json)["result"]["take_summary"];
+        let t = &read(&res.last_report())["result"]["take_summary"];
         let (compute, stall) = (t["compute_ns"].as_u64().unwrap(), t["stall_ns"].as_u64().unwrap());
         assert!(compute > 0, "compute_ns is recorded unscaled, even at scale {scale}");
         let slept = compute as f64 * scale;
@@ -307,7 +308,7 @@ fn busy_is_the_compute_slept_against_the_stall() {
 #[test]
 fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     let root = tmpdir("mmapfstat");
-    let json = root.join("report.json");
+    let res = crate::common::results("report", "r5");
     let mut ast: Value = serde_json::from_str(&std::fs::read_to_string(crate::common::workload_ast("file_per_sample.ast.json")).unwrap()).unwrap();
     ast["actors"] = serde_json::json!({"gpu": {"body": [{"loop": {"index": "j", "to": 30, "body": [
         {"let": {"name": "f", "value": {"consume": "train"}}},
@@ -324,9 +325,9 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     };
     let (ok, _, err) = out(&mut cmd("datagen"));
     assert!(ok, "{err}");
-    let (ok, text, err) = out(cmd("run").args(["--posix", "mmap", "--time-scale", "0"]).arg("--report-json").arg(&json));
+    let (ok, text, err) = out(cmd("run").args(["--posix", "mmap", "--time-scale", "0"]).arg("--results").arg(res.prefix()));
     assert!(ok, "{text}\n{err}");
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert_eq!(d["result"]["by_kind"]["read"], 60, "{text}");
     assert_eq!(d["result"]["mmap"]["fstat_calls"], 30, "one per open, not per read: {text}");
     assert!(text.contains("backend fstat 30"), "{text}");
@@ -335,9 +336,9 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
     let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
-    let (ok, text, err) = out(aeiou("run", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--report-json").arg(&json));
+    let (ok, text, err) = out(aeiou("run", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--results").arg(res.prefix()));
     assert!(ok, "{text}\n{err}");
-    let d = read(&json);
+    let d = read(&res.last_report());
     assert!(d["result"]["mmap"]["maps"].as_u64().unwrap() > 0, "{text}");
     assert_eq!(d["result"]["mmap"]["fstat_calls"], 0, "the abstract asks every size first: {text}");
     assert!(text.contains("backend fstat 0"), "{text}");

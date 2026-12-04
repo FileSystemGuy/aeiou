@@ -451,7 +451,7 @@ fn a_planned_lane_reads_what_a_joined_body_wrote() {
 }
 
 /// `aeiou run` feeds a timeline of run order with each op's completion and writes the clocks
-/// it fed to `--order-log DIR`, a file an actor instance: on every backend the run's ops are
+/// it fed to `order/` in the run's directory (`--results`), a file an actor instance: on every backend the run's ops are
 /// the plan's here (nothing in this abstract depends on a cache), issued no sooner than the
 /// sessions' arrivals, and the log holds a number an op.
 #[test]
@@ -468,10 +468,11 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
     assert!(fp(&dry).is_some());
     for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
         let root = dir.join(posix);
-        let log = dir.join(format!("{posix}.order"));
+        let res = crate::common::results("fed", posix);
         std::fs::create_dir_all(&root).unwrap();
         let t0 = std::time::Instant::now();
-        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()]);
+        let log = res.run().join("order");
         let took = t0.elapsed();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(fp(&r), fp(&dry), "{posix}: the run's ops are the plan's");
@@ -483,15 +484,16 @@ fn run_feeds_a_timeline_of_run_order_on_every_backend() {
         let fed: Vec<i64> = lines.map(|l| l.parse().unwrap_or_else(|_| panic!("{posix}: `{l}`"))).collect();
         assert_eq!(fed.len(), 18, "{posix}: {fed:?}");
         assert!(fed.iter().all(|d| *d > 0), "{posix}: a real op takes time: {fed:?}");
-        // the dry run given the run's log walks what the run issued
-        let again = out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
+        // the dry run given the run's directory walks what the run issued
+        let again = out(&["dry-run", a, "--replicas", "1", "--order", res.run().to_str().unwrap()]);
         assert!(again.status.success(), "{posix}: {}", String::from_utf8_lossy(&again.stderr));
         assert_eq!(fp(&again), fp(&r), "{posix}");
     }
 }
 
-/// A run of a timeline of run order writes its log or does not start; the option on an
-/// abstract with no such timeline is refused from the command line.
+/// A run of a timeline of run order writes its log to the run's directory or does not start;
+/// a directory that cannot be made is found before the run; an abstract with no such timeline
+/// writes no log there.
 #[test]
 fn a_run_of_run_order_needs_its_log() {
     let dir = crate::common::tmpdir("fed", "needs");
@@ -504,21 +506,21 @@ fn a_run_of_run_order_needs_its_log() {
     let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
-    assert!(err.contains("--order-log") && err.contains("order follows the run"), "{err}");
-    // a place the log cannot be written is found before the run
+    assert!(err.contains("--results PREFIX") && err.contains("order follows the run"), "{err}");
+    // a place the run's directory cannot be made is found before the run
     let file = dir.join("a-file");
     std::fs::write(&file, "x").unwrap();
-    let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--order-log", file.join("under").to_str().unwrap()]);
+    let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--results", file.join("under").to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
-    assert!(err.contains("--order-log") && err.contains("cannot write"), "{err}");
+    assert!(err.contains("--results") && err.contains("is not a directory"), "{err}");
     assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "nothing was issued");
     let plain = dir.join("p.ast.json");
     std::fs::write(&plain, sessions_doc(None)).unwrap();
-    let r = out(&["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--order-log", dir.join("log").to_str().unwrap()]);
-    let err = String::from_utf8_lossy(&r.stderr);
-    assert_eq!(r.status.code(), Some(2), "{err}");
-    assert!(err.contains("--order-log") && err.contains("no timeline whose order follows the run"), "{err}");
+    let res = crate::common::results("fed", "plain");
+    let r = out(&["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--results", res.prefix().to_str().unwrap()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(res.report().exists() && !res.run().join("order").exists());
 }
 
 /// `aeiou dry-run --order DIR` walks a timeline of run order as the run that wrote the log
@@ -536,10 +538,11 @@ fn a_dry_run_given_a_log_walks_the_run() {
     let plan = out(&["dry-run", a, "--replicas", "1"]);
     assert!(plan.status.success(), "{}", String::from_utf8_lossy(&plan.stderr));
     // the log of `the_log_replays_the_run`: lane 0's `stat` completed 100 ns after it was planned
-    let log = dir.join("log");
+    let run_dir = dir.join("run");
+    let log = run_dir.join("order");
     std::fs::create_dir_all(&log).unwrap();
     let write = |lines: &str| std::fs::write(log.join("gpu.0.order"), format!("aeiou-order 2 gpu 0\n{lines}")).unwrap();
-    let with = || out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
+    let with = || out(&["dry-run", a, "--replicas", "1", "--order", run_dir.to_str().unwrap()]);
     write("100\n1\n1\n1\n");
     let run = with();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
@@ -559,10 +562,15 @@ fn a_dry_run_given_a_log_walks_the_run() {
     // on an abstract with no such timeline the option is refused
     let plain = dir.join("p.ast.json");
     std::fs::write(&plain, doc(None, two_lanes())).unwrap();
-    let r = out(&["dry-run", plain.to_str().unwrap(), "--replicas", "1", "--order", log.to_str().unwrap()]);
+    let r = out(&["dry-run", plain.to_str().unwrap(), "--replicas", "1", "--order", run_dir.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("--order") && err.contains("no timeline whose order follows the run"), "{err}");
+    // a directory with no order/ in it is not a run's
+    let r = out(&["dry-run", a, "--replicas", "1", "--order", dir.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.status.code(), Some(2), "{err}");
+    assert!(err.contains("not a run's directory"), "{err}");
 }
 
 // ---------------------------------------------------------------- the demand
@@ -621,22 +629,23 @@ fn the_dry_run_and_the_run_state_the_demand() {
     let want = line(&dry).expect("the dry run states the demand");
     assert!(want.ends_with(" (3 statements)"), "{want}");
     for posix in ["io_uring", "sync"] {
-        let (root, log) = (dir.join(posix), dir.join(format!("{posix}.order")));
+        let (root, res) = (dir.join(posix), crate::common::results("fed", posix));
+        let log = res.prefix();
         std::fs::create_dir_all(&root).unwrap();
-        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", log.to_str().unwrap()]);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(line(&r).as_deref(), Some(want.as_str()), "{posix}");
-        let again = out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
+        let again = out(&["dry-run", a, "--replicas", "1", "--order", res.run().to_str().unwrap()]);
         assert_eq!(line(&again).as_deref(), Some(want.as_str()), "{posix}");
         // a run told the demand it is to carry checks it
         let hex = want.split(' ').nth(1).unwrap();
         let root2 = dir.join(format!("{posix}-2"));
         std::fs::create_dir_all(&root2).unwrap();
-        let ok = out(&["run", a, "--replicas", "1", "--root", root2.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", hex]);
+        let ok = out(&["run", a, "--replicas", "1", "--root", root2.to_str().unwrap(), "--posix", posix, "--results", log.to_str().unwrap(), "--expect-demand", hex]);
         assert!(ok.status.success() && String::from_utf8_lossy(&ok.stdout).contains("demand matches"), "{posix}: {}", String::from_utf8_lossy(&ok.stderr));
         let root3 = dir.join(format!("{posix}-3"));
         std::fs::create_dir_all(&root3).unwrap();
-        let bad = out(&["run", a, "--replicas", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
+        let bad = out(&["run", a, "--replicas", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--results", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
         assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("does not match the expected 0123456789abcdef"), "{posix}");
     }
     // an abstract with no `demand` prints no such line

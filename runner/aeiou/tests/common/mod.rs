@@ -225,6 +225,49 @@ pub fn tmpdir(module: &str, tag: &str) -> TempDir {
     TempDir(d)
 }
 
+/// A `--results` prefix for a test's run, under `/dev/shm`: another file system than the
+/// temporary directory's, where the tests put `--root`, as the gate requires (the run's
+/// directory apart from the storage under test, `aeiou::results`). Removed when dropped.
+pub struct Results(TempDir);
+
+pub fn results(module: &str, tag: &str) -> Results {
+    let d = PathBuf::from("/dev/shm").join(format!("aeiou-{module}-{}-{}-{tag}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Results(TempDir(d))
+}
+
+impl Results {
+    /// The prefix to give `--results`.
+    pub fn prefix(&self) -> PathBuf {
+        self.0.join("run")
+    }
+    /// The run directories made under the prefix, in name order (time order).
+    pub fn runs(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&*self.0).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("run-")).collect();
+        v.sort();
+        v
+    }
+    /// The one run directory made.
+    pub fn run(&self) -> PathBuf {
+        let v = self.runs();
+        assert_eq!(v.len(), 1, "one run directory under {}: {v:?}", self.0.display());
+        v[0].clone()
+    }
+    /// The latest run's JSON report, rank 0's: a test that runs several times under one prefix.
+    pub fn last_report(&self) -> PathBuf {
+        self.runs().last().expect("a run directory").join("report.json")
+    }
+    /// The one run's JSON report, rank 0's.
+    pub fn report(&self) -> PathBuf {
+        self.run().join("report.json")
+    }
+    /// The one run's report, read.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(self.report()).unwrap()).unwrap()
+    }
+}
+
 impl Drop for TempDir {
     fn drop(&mut self) {
         if std::env::var_os(KEEP_TEST_DIRS).is_some_and(|v| !v.is_empty() && v != "0") {

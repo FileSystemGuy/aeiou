@@ -213,7 +213,7 @@ every namespace root it wrote. On one host, and on rank 0 of several, a line set
 datasets' projected bytes against the hosts' memory: every host sends its memory, CPUs,
 kernel, and cgroup memory limit to rank 0 with its first message. These are facts, never a
 verdict: whether a ratio is enough is a methodology's rule, not the runner's.
-`--report-json` writes the same as one JSON document.
+`--results` writes the same as one JSON document, with the run's other files.
 
 ### cases
 
@@ -336,10 +336,10 @@ turns it off, and the last one on the line wins.
 
   With `--gpu`: stop printing after *N* operations. `--steps` or `--limit` without `--gpu`
   is a usage error.
-- **--order** *DIR*
+- **--order** *RUN*
 
-  Walk the timelines of `order: run` (contract 0.30) as the run whose log is in *DIR* walked
-  them (`aeiou run --order-log` *DIR*): the operations and the fingerprint of that run,
+  Walk the timelines of `order: run` (contract 0.30) as the run whose directory is *RUN* walked
+  them (`aeiou run --results` made it, its log in *RUN*`/order`): the operations and the fingerprint of that run,
   where a dry run with no log gives those of the plan, what storage that answers at once
   would be asked. The log of each actor instance must end where its walk does: one that ends
   sooner or goes on is not this workload's run, and neither is another instance's file. A
@@ -786,44 +786,52 @@ turns it off, and the last one on the line wins.
 
 **Report**
 
-- **--report-json** *FILE*
+- **--results** *PREFIX*
 
-  Write the run's report to *FILE* as JSON (format `aeiou_report: 1`): the configuration,
-  the results the text report prints with the latency histograms in full, and the verdict.
-  Written when the run fails too, with the error, and when Ctrl-C or `SIGTERM` stops it
-  (`interrupted (SIGINT)`). The file is created (empty) before the
-  run starts, so a place it cannot be written is a usage error, not a finding after the
-  run. Rank 0 of several hosts writes the merged report, every other rank its own.
-  *Layered.*
+  Make the run's directory, *PREFIX*`-`*YYYYMMDD*`T`*HHMMSS.mmm*`Z` (UTC), and write
+  everything the run writes there: `report.json`, the run's report as JSON (format
+  `aeiou_report: 1`: the configuration, the results the text report prints with the latency
+  histograms in full, and the verdict), rank 0's, the merged report of several hosts, and
+  every other rank's own as `rank-`*R*`.report.json`, written when the run fails too, with the
+  error, and when Ctrl-C or `SIGTERM` stops it (`interrupted (SIGINT)`); each host's text,
+  `rank-`*R*`.txt`, what it printed; the order log of a timeline of `order: run` (contract
+  0.30), `order/`, for each actor instance a file `TEMPLATE.ACTOR.order`, a first line naming
+  it and then one line for each operation of such a timeline in planned order (the clock the
+  operation's completion was fed to the walk as less the clock it was planned at, in
+  nanoseconds, and, when the operation answered an error, the error's name, contract 0.34),
+  and beside each its answers, `TEMPLATE.ACTOR.answers`, the file the gate after the run
+  judges (see **--stale-window**); with **--series**, each host's series. Required for an
+  abstract with such a timeline: a run that leaves no log of its order cannot be checked.
+  Rank 0 makes the directory before any check, so a refused run leaves its report there; its
+  parent must exist, and a directory of that name is never reused. Keep it until the state
+  the run modified is reset: the reset reads its order log.
+
+  Checked at the gate on every host, before any I/O: with several hosts, that every host
+  sees the one directory (rank 0 writes `gate.token` there and gives its value with the
+  coordinator's welcome; each host reads it back and writes `rank-`*R*`.ready`, which rank 0
+  reads before the gate opens), and on every host that the directory is apart from the
+  storage under test, against `--root` and each `--endpoint` directory: a file made in the
+  directory is linked into each root, and `EXDEV` says another file system (the WG's
+  `mlpstorage` probe), a link made or one device (`st_dev`, as a bind mount shows) the same
+  one, which refuses the run, as does any other error, since it cannot verify. The same mount
+  source in `/proc/self/mountinfo` (one export mounted twice) is a warning. An object store's
+  endpoint is recorded as not probed. Every host gives **--results** or none does. *Layered.*
+- **--[no-]series**
+
+  With **--results**: a timeline's run, a second at a time, as JSON lines in
+  `rank-`*R*`.series.jsonl`: for each instance, each second of run time (by when its
+  operations completed) and of planned time (by when they were planned), its operations by
+  kind, creates, bytes, write latency, edge waits, and lateness; of run time also live lanes
+  (session lanes, and worker and eviction lanes with work due), staging held, each workers'
+  backlog of writes not yet written, the eviction operations due, and the planner's lead; of
+  planned time eviction batches and the longest of them. A line is written once its second is
+  complete, so memory stays flat; the reports carry the peaks. Each host writes its own. For
+  an abstract with no timeline, refused on the command line and passed over from a lower
+  layer. *Layered.*
 - **--[no-]report-takes**
 
-  With `--report-json`: every take of every instance (stall and compute), not only the
-  sums. *Layered.*
-- **--order-log** *DIR*
-
-  The order of a run whose abstract has a timeline of `order: run` (contract 0.30), to
-  *DIR*: for each actor instance a file `TEMPLATE.ACTOR.order`, a first line naming it and
-  then one line for each operation of such a timeline in planned order: the clock the
-  operation's completion was fed to the walk as less the clock it was planned at, in
-  nanoseconds, and, when the operation answered an error, the error's name (contract 0.34:
-  the answers that steer an `answered` or an `answer`). Required for such an abstract: a run that leaves no log of its order cannot
-  be checked, so it does not start without one, nor where *DIR* cannot be written. For an
-  abstract with no such timeline, a usage error from the command line and passed over from a
-  lower layer. Each host writes its own instances' files, and beside each its answers,
-  `TEMPLATE.ACTOR.answers`, the file the gate after the run judges (see **--stale-window**).
-  *Layered.*
-- **--series** *FILE*
-
-  A timeline's run, a second at a time, as JSON lines to *FILE*: for each instance, each
-  second of run time (by when its operations completed) and of planned time (by when they
-  were planned), its operations by kind, creates, bytes, write latency, edge waits, and
-  lateness; of run time also live lanes (session lanes, and worker and eviction lanes with
-  work due), staging held, each workers' backlog of writes not yet written, the eviction
-  operations due, and the planner's lead; of planned time eviction batches and the longest
-  of them. A line is written once its second is complete, so memory stays flat;
-  the reports carry the peaks. Each host writes its own. For an abstract with no timeline,
-  refused on the command line and passed over from a lower layer; a place it cannot be
-  written is a usage error before the run. *Layered.*
+  With **--results**: every take of every instance (stall and compute) in the report, not
+  only the sums. *Layered.*
 
 ### aeiou cases
 
@@ -1054,7 +1062,7 @@ empties namespace roots: `--root` is the storage under test, shared by every hos
 
   Stopped by Ctrl-C (`SIGINT`, 130) or `SIGTERM` (143, what Slurm, systemd, docker, and
   `timeout` send) on this host. `run` stops its actors, prints `interrupted (SIGINT)` (or
-  `SIGTERM`), and writes its `--report-json` with that as the error; the other hosts of the
+  `SIGTERM`), and writes its JSON report with that as the error; the other hosts of the
   run fail with the interrupted rank and the reason and exit 1. `datagen` stops every host,
   and the manifest records what is finished; a host stopped by another host's signal exits
   130. A second signal exits at once.
@@ -1062,7 +1070,7 @@ empties namespace roots: `--root` is the storage under test, shared by every hos
 
   Standard output's reader went away (`| head`) and nothing else failed: the rest of the
   output is dropped, silently, and the work goes on to its end (a run measures and writes
-  its `--report-json` as it would have), as 128 + `SIGPIPE`, the status the shell shows for
+  its JSON report as it would have), as 128 + `SIGPIPE`, the status the shell shows for
   a tool that signal stopped.
 
 ## FACTS AND RESULTS
@@ -1122,7 +1130,7 @@ run to the dry run's fingerprint:
 ```
 aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
 aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 \
-    --param samples=4000 --param steps=50 --expect-fingerprint 3f1c... --report-json run.json
+    --param samples=4000 --param steps=50 --expect-fingerprint 3f1c... --results /mnt/results/jpeg-50m
 ```
 
 The first 2,600 files of that corpus (two whole directories of 1,300), the fingerprint the

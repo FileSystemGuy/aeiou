@@ -382,9 +382,9 @@ fn dry_fingerprint_cli_with(ast: &str, gpus: &str, params: &[&str], extra: &[&st
     text.lines().find_map(|l| l.strip_prefix("fingerprint ")).unwrap().split_whitespace().next().unwrap().to_string()
 }
 
-/// `aeiou run` on `ranks` processes. Every rank writes a `--report-json` (rank 0 the merged
-/// report, every other rank its own), so a rank other than 0 is given `FILE.rank<r>`: one
-/// path for all would leave whichever rank finished last.
+/// `aeiou run` on `ranks` processes, each given `extra` as it is: with `--results`, rank 0 makes
+/// the one run's directory and every rank writes its report there (rank 0 the merged report,
+/// every other rank its own, `rank-R.report.json`).
 fn run_ranks(ast: &str, root: &PathBuf, gpus: &str, params: &[&str], ranks: i64, extra: &[&str]) -> Vec<(bool, String, String)> {
     let port = free_port();
     let mut children = Vec::new();
@@ -395,8 +395,7 @@ fn run_ranks(ast: &str, root: &PathBuf, gpus: &str, params: &[&str], ranks: i64,
         for p in params {
             c.arg("--param").arg(p);
         }
-        let report = extra.iter().position(|a| *a == "--report-json").map(|i| i + 1);
-        c.args(extra.iter().enumerate().map(|(i, a)| if Some(i) == report && rank > 0 { format!("{a}.rank{rank}") } else { a.to_string() }));
+        c.args(extra);
         children.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
         if rank == 0 {
             // give the listener a moment; the clients retry anyway
@@ -1226,7 +1225,7 @@ fn ctrl_c_stops_every_host_and_leaves_a_true_manifest() {
 }
 
 /// A run stopped by Ctrl-C or SIGTERM (RC1 review, R47) stops promptly, says so on stderr,
-/// writes its `--report-json` with the error as the verdict, and exits 128 + the signal; on
+/// writes its JSON report with the error as the verdict, and exits 128 + the signal; on
 /// several hosts the others fail with the interrupted rank and the reason, not a connection
 /// closed. Under the thread runner and an event loop alike.
 #[test]
@@ -1236,12 +1235,13 @@ fn a_signal_stops_a_run_with_its_report_and_tells_the_other_hosts() {
     for (ranks, at, sig, posix) in [(1i64, 0usize, libc::SIGINT, "sync"), (1, 0, libc::SIGTERM, "io_uring"), (2, 1, libc::SIGINT, "sync")] {
         let port = free_port();
         let what = format!("{ranks} rank(s), signal {sig} on rank {at}, {posix}");
+        let res = crate::common::results("coord", &format!("signal-{ranks}-{sig}"));
         let mut children: Vec<std::process::Child> = (0..ranks).map(|rank| {
             let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
             c.arg("run").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&root).args(["--replicas", "2", "--posix", posix]);
             // 10 ms steps without end: only the signal stops it
             c.args(["--param", "samples=256", "--param", "batch=4", "--param", "steps=100000", "--param", "step_time=10000000"]);
-            c.arg("--report-json").arg(root.join(format!("signal-{rank}.json")));
+            c.arg("--results").arg(res.prefix());
             if ranks > 1 {
                 c.args(["--ranks", &ranks.to_string(), "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]);
             }
@@ -1277,7 +1277,7 @@ fn a_signal_stops_a_run_with_its_report_and_tells_the_other_hosts() {
         let (code, err) = &outs[at];
         assert_eq!(*code, Some(128 + sig), "{what}: {err}");
         assert_eq!(err.trim_end(), format!("aeiou run: {reason}"), "{what}");
-        let d: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(format!("signal-{at}.json"))).unwrap()).unwrap();
+        let d: serde_json::Value = serde_json::from_slice(&std::fs::read(res.run().join(if at == 0 { "report.json".to_string() } else { format!("rank-{at}.report.json") })).unwrap()).unwrap();
         assert_eq!((d["verdict"]["ok"].as_bool(), d["verdict"]["error"].as_str()), (Some(false), Some(reason.as_str())), "{what}");
         assert!(d["seed"].is_number(), "{what}: the run's header is in the report");
         if ranks > 1 {
@@ -1285,7 +1285,7 @@ fn a_signal_stops_a_run_with_its_report_and_tells_the_other_hosts() {
             let (code, err) = &outs[0];
             assert_eq!(*code, Some(1), "{what}: {err}");
             assert!(err.contains("rank 1 (") && err.contains(&format!("): {reason}")) && !err.contains("connection closed"), "{what}: {err}");
-            let d: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("signal-0.json")).unwrap()).unwrap();
+            let d: serde_json::Value = serde_json::from_slice(&std::fs::read(res.report()).unwrap()).unwrap();
             assert!(d["verdict"]["error"].as_str().is_some_and(|e| e.ends_with(&format!("): {reason}"))), "{what}: {}", d["verdict"]);
         }
     }
@@ -1303,8 +1303,9 @@ fn a_subset_runs_whole_directories_of_the_corpus() {
     let params = ["samples=2000", "steps=4"];
     let fp = dry_fingerprint_cli("file_per_sample.ast.json", "2", &["samples=2600", "steps=4"]);
     for ranks in [1i64, 2] {
-        let json = root.join(format!("report-{ranks}.json"));
-        let outs = run_ranks("file_per_sample.ast.json", &root, "2", &params, ranks, &["--subset", "--expect-fingerprint", &fp, "--report-json", json.to_str().unwrap()]);
+        let res = crate::common::results("coord", &format!("subset-{ranks}"));
+        let outs = run_ranks("file_per_sample.ast.json", &root, "2", &params, ranks, &["--subset", "--expect-fingerprint", &fp, "--results", res.prefix().to_str().unwrap()]);
+        let json = res.report();
         assert!(outs.iter().all(|(ok, _, _)| *ok), "{ranks} rank(s): {outs:?}");
         let text = &outs[0].1;
         assert!(text.contains("subset = train: samples = 2000 asked, rounded up to 2600 (whole directories of 1300 files), of the corpus's 3200  [cli]"), "{text}");
@@ -1327,8 +1328,9 @@ fn a_subset_runs_whole_directories_of_the_corpus() {
     assert!(outs.iter().all(|(ok, _, _)| *ok), "the whole corpus's inventory: {outs:?}");
     let fp = dry_fingerprint_cli("file_per_sample.ast.json", "2", &[&inv[..], &["samples=2600"]].concat());
     for (ranks, posix) in [(1i64, "sync"), (2, "sync"), (1, "io_uring"), (1, "libaio")] {
-        let json = root.join(format!("report-inv-{ranks}-{posix}.json"));
-        let outs = run_ranks("file_per_sample.ast.json", &root, "2", &[&inv[..], &["samples=2000"]].concat(), ranks, &["--subset", "--posix", posix, "--expect-fingerprint", &fp, "--report-json", json.to_str().unwrap()]);
+        let res = crate::common::results("coord", &format!("inv-{ranks}-{posix}"));
+        let outs = run_ranks("file_per_sample.ast.json", &root, "2", &[&inv[..], &["samples=2000"]].concat(), ranks, &["--subset", "--posix", posix, "--expect-fingerprint", &fp, "--results", res.prefix().to_str().unwrap()]);
+        let json = res.report();
         assert!(outs.iter().all(|(ok, _, _)| *ok), "{ranks} rank(s), {posix}: {outs:?}");
         let d: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
         assert_eq!(d["scope"].as_str(), Some("run"), "{ranks} rank(s), {posix}: the whole run's report");
@@ -1337,7 +1339,7 @@ fn a_subset_runs_whole_directories_of_the_corpus() {
         assert_eq!((ph["ops"].as_i64(), ph["bytes_read"].as_i64()), (Some(2 * (5 + 2)), Some(2 * 2600 * 24)), "{ranks} rank(s), {posix}: {ph}");
         if ranks > 1 {
             // rank 1's own report: its one GPU's read
-            let d: serde_json::Value = serde_json::from_slice(&std::fs::read(json.with_extension("json.rank1")).unwrap()).unwrap();
+            let d: serde_json::Value = serde_json::from_slice(&std::fs::read(res.run().join("rank-1.report.json")).unwrap()).unwrap();
             let ph = &d["result"]["phases"]["inventory"];
             assert_eq!((d["scope"].as_str(), ph["ops"].as_i64(), ph["bytes_read"].as_i64()), (Some("host"), Some(5 + 2), Some(2600 * 24)), "rank 1, {posix}: {ph}");
         }
@@ -1442,11 +1444,12 @@ fn the_merged_report_counts_every_hosts_event_loops() {
     datagen_one(&root, 500);
     let params = ["samples=500", "batch=4", "steps=3"];
     for (posix, block) in [("io_uring", "io_uring"), ("libaio", "libaio")] {
-        let json = root.join(format!("report-{posix}.json"));
-        let outs = run_ranks("file_per_sample.ast.json", &root, "3", &params, 2, &["--posix", posix, "--threads", "4", "--report-json", json.to_str().unwrap()]);
+        let res = crate::common::results("coord", &format!("loops-{posix}"));
+        let outs = run_ranks("file_per_sample.ast.json", &root, "3", &params, 2, &["--posix", posix, "--threads", "4", "--results", res.prefix().to_str().unwrap()]);
+        let json = res.report();
         assert!(outs.iter().all(|(ok, _, _)| *ok), "{posix}: {outs:?}");
         let d: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
-        let d1: serde_json::Value = serde_json::from_slice(&std::fs::read(json.with_extension("json.rank1")).unwrap()).unwrap();
+        let d1: serde_json::Value = serde_json::from_slice(&std::fs::read(res.run().join("rank-1.report.json")).unwrap()).unwrap();
         let (run, h0, h1) = (&d["result"][block], &d["this_host"][block], &d1["result"][block]);
         let n = |v: &serde_json::Value, k: &str| v[k].as_u64().unwrap_or_else(|| panic!("{posix}: no {k} in {v}"));
         assert_eq!((n(h0, "loops"), n(h1, "loops")), (2, 1), "{posix}: one loop per instance, at most 4: {h0} {h1}");

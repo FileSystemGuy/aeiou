@@ -43,6 +43,7 @@ pub mod plan;
 pub mod project;
 pub mod payload;
 pub mod report;
+pub mod results;
 pub mod requests;
 pub mod rng;
 pub mod run;

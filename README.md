@@ -360,7 +360,7 @@ and the builder's wheel, one for x86_64 Linux and one for aarch64) needs no Rust
 bin/aeiou cases                                                     # the use cases, and how to run each
 bin/aeiou dry-run --case jpeg-50m --replicas 8 --seed 1
 bin/aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
-bin/aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 --param samples=4000 --param steps=50 --report-json run.json
+bin/aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 --param samples=4000 --param steps=50 --results /mnt/results/jpeg-50m
 ```
 
 ### Building from source
@@ -556,7 +556,7 @@ staging its reads draw on while in flight, so staging counts loads beside pendin
 whose staging overflowed (a store would have been dropped) is invalid, and so is one whose host
 lateness p99 passes 10 ms; `--lag-ceiling SECS` and `--on-certain-failure stop|continue`
 (default stop: at a would-be drop, the ceiling, or a case's window constraint already lost, the
-run issues nothing more and reports where it stopped). `--series FILE`, a JSON line a second of
+run issues nothing more and reports where it stopped). ~~`--series FILE`~~ `--series` (with `--results`, since 2026-12-03), a JSON line a second of
 run time and of planned time for each instance (ops by kind, bytes, write latency, edge waits,
 lateness, live lanes, staging, the workers' backlog, the eviction backlog, the planner's lead,
 eviction batches), its peaks and the edge waits in the reports, with each workers' backlog peak
@@ -573,8 +573,8 @@ each op's completion, its log, and the log's replay (2026-11-29, `runner/REFEREN
 the two-adapter KV abstract with its tiers made small, storage that answers at once is asked
 the plan's ops, a read of 500 ms changes the loads, stores, and unlinks, and the log replays
 to the same ops at the same planned times. The same day: `aeiou run` feeds such a timeline
-under every POSIX backend and writes the clocks it fed (`--order-log DIR`, required for one);
-`aeiou dry-run --order DIR` walks the run from that log, to the run's fingerprint; the
+under every POSIX backend and writes the clocks it fed (~~`--order-log DIR`~~ `order/` in the run's directory, `--results`, since 2026-12-03, required for one);
+`aeiou dry-run --order` ~~DIR~~ RUN walks the run from that log, to the run's fingerprint; the
 `demand` statement (rule V37) states what a lane asks, its hashes summed to a demand
 fingerprint that the dry run and the run print and `aeiou run --expect-demand` checks; and
 both KV abstracts are opted in, their timeline of run order and every prompt and session
@@ -665,9 +665,14 @@ Not built, in rough order of interest:
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a
-  stored chunk found missing and~~ the count of "G2 has no room", load points and the SLA, and
-  ~~the multi-node question (brief item 84)~~ a run of the KV case on several real hosts (brief
-  item 84's stages built 2026-12-02).
+  stored chunk found missing and~~ the count of "G2 has no room", load points and the SLA
+  (decided 2026-12-03, `DESIGN_REVIEW.md` §3.100, the note "Load points and the SLA, under
+  debate"; built in stages: stage 1, a run's directory `--results PREFIX` in place of
+  `--report-json` and `--order-log`, checked at the gate on every host for being shared and
+  apart from the storage under test, built 2026-12-03; stages 2 to 6, contracts 0.36 to 0.38,
+  the KV generator and case, the canonical state and its reset, not yet), and ~~the multi-node
+  question (brief item 84)~~ a run of the KV case on several real hosts (brief item 84's stages
+  built 2026-12-02).
 
 - IO500 as a validation of aeiou outside AI (brief item 88, planned 2026-12-03, queued until
   the initial KV and vector database versions are finished): its components and whole run under

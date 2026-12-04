@@ -34,7 +34,7 @@ adapters; Llama 3.1 8B and one adapter alone were not traced.
 `9ca1eb8c072d9882` at seed 1 and one replica (`aeiou dry-run`, 2026-12-03); across seeds
 `stable = false`, `read_share`, `metadata`, and `skew` moving.
 
-**Comparability.** Demand-level, as the mechanism's: `--order-log`, `--expect-demand
+**Comparability.** Demand-level, as the mechanism's: `--results`, `--expect-demand
 625f8b5e2e2c5331` at seed 1 and one replica, the dry run fed the log, the gate after the run.
 
 **Limits.** G1 is 180 GiB less the weights, vLLM's `gpu_memory_utilization` and activations not
@@ -59,7 +59,7 @@ fingerprints are those of "Characteristics" above; those below are earlier sampl
 
 Since 2026-11-29 the abstract's timeline follows the run (`order: run`, contract 0.30; the
 mechanism's README, "The order follows the run, and the demand is stated"): `aeiou run` needs
-`--order-log DIR`, its operations follow the storage under test, and what a result is compared
+`--results PREFIX`, its operations follow the storage under test, and what a result is compared
 by is the demand, at seed 1 and one GPU `d801c1f5e4d28cd1` over 5,666 statements (`aeiou dry-run`'s
 `demand` line; `aeiou run --expect-demand`). The plan below, what storage that answers at once
 would be asked, is unchanged, its fingerprint `386f680859e89969`.

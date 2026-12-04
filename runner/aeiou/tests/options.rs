@@ -104,11 +104,11 @@ fn every_subcommand_prints_the_block_with_sources() {
     assert_eq!(row(&rows, "dedupe"), &("dedupe".into(), "1".into(), "default".into()));
     // run: the file turns require-cold on and sets the buffer, the command line turns it off
     // again; the report records the layers
-    let json = root.join("report.json");
+    let res = crate::common::results("options", "layers");
     let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL)
         .args(["--replicas", "2", "--time-scale", "0", "--require-cold", "--no-require-cold"])
-        .arg("--report-json")
-        .arg(&json)
+        .arg("--results")
+        .arg(res.prefix())
         .env("AEIOU_ROOT", &root)
         .env("AEIOU_CONFIG", &cfg));
     assert!(ok, "{text}\n{err}");
@@ -119,7 +119,7 @@ fn every_subcommand_prints_the_block_with_sources() {
     assert_eq!(row(&rows, "posix"), &("posix".into(), "the abstract's".into(), "default".into()));
     assert_eq!(row(&rows, "cache"), &("cache".into(), "the abstract's".into(), "default".into()));
     assert_eq!(row(&rows, "root").2, "env AEIOU_ROOT");
-    let doc = read(&json);
+    let doc = res.json();
     let layers = &doc["layers"];
     assert_eq!(layers["config"]["path"], cfg.display().to_string());
     assert_eq!(layers["config"]["sha256"].as_str().unwrap().len(), 64);
@@ -164,15 +164,15 @@ fn fixed_options_are_refused_from_the_environment_and_the_file() {
     assert!(!ok);
     assert!(err.lines().next().unwrap().ends_with("has one thread per actor"), "{err}");
     std::fs::write(&cfg, "[run]\naio-depth = 64\nsqpoll = 10\nmmap-mode = \"populate\"\nobject-threads = 4\nobject-part-mib = 16\n").unwrap();
-    let json = d.join("report.json");
+    let res = crate::common::results("options", "passed-over");
     let (ok, text, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL)
         .args(["--replicas", "2", "--time-scale", "0"])
         .arg("--root")
         .arg(&d)
         .arg("--config")
         .arg(&cfg)
-        .arg("--report-json")
-        .arg(&json)
+        .arg("--results")
+        .arg(res.prefix())
         .env("AEIOU_THREADS", "4")
         .env("AEIOU_DEFER_TASKRUN", "true"));
     // the run goes as far as the dataset, which is not there: no usage error
@@ -194,7 +194,7 @@ fn fixed_options_are_refused_from_the_environment_and_the_file() {
     for name in ["aio-depth", "sqpoll", "defer-taskrun", "threads", "mmap-mode", "object-threads", "object-part-mib"] {
         assert!(!rows.iter().any(|r| r.0 == name), "{name} passed over and still in the block: {rows:?}");
     }
-    let doc = read(&json);
+    let doc = res.json();
     assert!(doc["layers"]["options"].get("threads").is_none(), "{}", doc["layers"]);
     assert_eq!(doc["layers"]["warnings"].as_array().unwrap().len(), 7, "{}", doc["layers"]);
     // datagen, likewise, for the object engine's threads from the environment
@@ -214,11 +214,12 @@ fn fixed_options_are_refused_from_the_environment_and_the_file() {
 #[test]
 fn two_ranks_record_every_host_and_print_the_differences_and_a_mismatch_names_the_field() {
     let root = tmpdir("two");
+    let res = crate::common::results("options", "two");
     let params = ["steps=4", "step_time=323000000", "ckpt_every=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "meta_bytes=65536"];
     let spawn = |rank: i64, port: u16, extra: &[&str], seed: &str| {
         let mut c = aeiou("run", "dcp_save.ast.json", &params);
         c.arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0", "--ranks", "2", "--clean-namespaces"]).arg("--rank").arg(rank.to_string()).args(["--seed", seed]);
-        c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--report-json").arg(root.join(format!("report-{rank}.json"))).args(extra);
+        c.arg("--coordinator").arg(format!("127.0.0.1:{port}")).arg("--results").arg(res.prefix()).args(extra);
         c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
     };
     let collect = |children: Vec<std::process::Child>| -> Vec<(bool, String, String)> {
@@ -243,7 +244,7 @@ fn two_ranks_record_every_host_and_print_the_differences_and_a_mismatch_names_th
     assert!(!t0.contains("  time-scale:"), "{t0}");
     assert!(!outs[1].1.contains("options differing between hosts"), "{}", outs[1].1);
     // rank 0's report has every host's block; rank 1's its own only
-    let (d0, d1) = (read(&root.join("report-0.json")), read(&root.join("report-1.json")));
+    let (d0, d1) = (res.json(), read(&res.run().join("rank-1.report.json")));
     let hosts = d0["hosts"].as_array().unwrap();
     assert_eq!(hosts.len(), 2);
     assert_eq!(hosts[1]["rank"], 1);
@@ -430,7 +431,7 @@ fn odd_values_from_the_lower_layers_and_the_defaults_in_effect() {
     std::fs::write(&cfg, "[run]\nroot = \"\"\n").unwrap();
     let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--config").arg(&cfg).current_dir(&cwd));
     assert!(!ok && err.contains("[run] root: empty"), "{err}");
-    for var in ["AEIOU_REPORT_JSON", "AEIOU_ENDPOINT", "AEIOU_CONFIG"] {
+    for var in ["AEIOU_RESULTS", "AEIOU_ENDPOINT", "AEIOU_CONFIG"] {
         let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1"]).arg("--root").arg(&d).env(var, ""));
         assert!(!ok && err.starts_with(&format!("aeiou run: {var}: empty")), "{var}: {err}");
     }

@@ -2124,9 +2124,9 @@ numbers; the order is this note's.
         place of a minimum count; P7 the SLA a case's constraint, the lateness budget a
         constraint that invalidates, contracts 0.36 to 0.38, `--results PREFIX` a directory a run
         checked at the gate on every host for being shared and apart from the system under test.
-        **Build plan, approved by the user 2026-12-03, not started:** stage 0, Scout's architecture
+        **Build plan, approved by the user 2026-12-03, ~~not started~~ under way:** stage 0, Scout's architecture
         checked against its configuration (done the same day); 1, `--results` and the gate's
-        results check, for every workload; 2, contract 0.36, `group` with `measure` (`span`
+        results check, for every workload (built the same day, `runner/aeiou/src/results.rs`); 2, contract 0.36, `group` with `measure` (`span`
         retired, the floor 0.36), measured groups holding `acquire` and `compute` and nesting,
         `result.group.` and the bound's names, a constraint's `invalid`; 3, contract 0.37, the
         demand and recompute parts of `compute`, the demand clock an expression, a timeline's W,

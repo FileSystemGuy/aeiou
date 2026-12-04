@@ -432,7 +432,7 @@ fn a_blocking_timeline_over_many_paths_retires_them() {
 }
 
 /// A run reports each span's D and the body lanes' lag, in the text report and under
-/// `--report-json` (brief item 72 (7) step 5): three sessions each read in a span `load`, on the
+/// The JSON report (brief item 72 (7) step 5): three sessions each read in a span `load`, on the
 /// event loop and under a blocking backend alike.
 #[test]
 fn a_run_reports_its_spans_and_lag() {
@@ -451,16 +451,16 @@ fn a_run_reports_its_spans_and_lag() {
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let json_path = dir.join(format!("{posix}.json"));
+        let res = crate::common::results("timeline", posix);
         let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", json_path.to_str().unwrap()])
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
             .output().unwrap();
         let stdout = String::from_utf8_lossy(&r.stdout);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert!(stdout.contains("spans (D:"), "{posix}: {stdout}");
         assert!(stdout.lines().any(|l| l.trim_start().starts_with("load ") && l.contains("n=3")), "{posix}: {stdout}");
         assert!(stdout.contains("timeline lag (final L of 3 lanes)"), "{posix}: {stdout}");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let tl = &doc["result"]["timeline"];
         assert_eq!(tl["spans"]["load"]["count"], 3, "{posix}: {tl}");
         let p99 = tl["spans"]["load"]["p99_ns"].as_i64().unwrap();
@@ -502,13 +502,13 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let json_path = dir.join(format!("{posix}.json"));
+        let res = crate::common::results("timeline", posix);
         let r = std::process::Command::new(aeiou)
-            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", json_path.to_str().unwrap()])
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
             .output().unwrap();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(fp(&r), fp(&dry), "{posix}: the run's ops are the plan's");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let s = &doc["result"]["timeline"]["spans"]["load"];
         assert_eq!(s["count"], 3, "{posix}: {}", doc["result"]["timeline"]);
         // a span with no op of its own: its D is its joined loads' alone, and is not nothing
@@ -556,14 +556,14 @@ fn a_would_be_drop_makes_the_run_invalid() {
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let json_path = dir.join(format!("{posix}.json"));
+        let res = crate::common::results("timeline", posix);
         let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--report-json", json_path.to_str().unwrap()])
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
             .output().unwrap();
         let err = String::from_utf8_lossy(&r.stderr);
         assert_eq!(r.status.code(), Some(1), "{posix}: {err}");
         assert!(err.contains("staging of workers `store` held 8192 bytes, past its 4096, at 0.000 s into the timeline: a store would have been dropped"), "{posix}: {err}");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         assert_eq!(doc["verdict"]["ok"], false, "{posix}");
         assert!(doc["verdict"]["error"].as_str().unwrap().contains("a store would have been dropped"), "{posix}");
         assert_eq!(doc["result"]["timeline"]["staging"]["store"]["drops"], 1, "{posix}: {}", doc["result"]["timeline"]);
@@ -630,7 +630,7 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
     assert!(format!("{out}{err}").contains("--lag-ceiling from env AEIOU_LAG_CEILING is not used: the abstract has no timeline"), "{out}{err}");
 }
 
-/// `--series FILE` (brief item 72 (7) step 5, the user's choice of 2026-11-14): a JSON line a
+/// `--series` (brief item 72 (7) step 5, the user's choice of 2026-11-14): a JSON line a
 /// second of each clock for each instance, every op in one line of each; the reports carry its
 /// summary; refused for an abstract with no timeline, and a place it cannot be written is a usage
 /// error before the run.
@@ -650,14 +650,13 @@ fn a_run_writes_its_series() {
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let series = dir.join(format!("{posix}.jsonl"));
-        let json_path = dir.join(format!("{posix}.json"));
+                let res = crate::common::results("timeline", posix);
         let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--series", series.to_str().unwrap(), "--report-json", json_path.to_str().unwrap()])
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--series", "--results", res.prefix().to_str().unwrap()])
             .output().unwrap();
         let out = String::from_utf8_lossy(&r.stdout);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
-        let rows: Vec<Value> = std::fs::read_to_string(&series).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let rows: Vec<Value> = std::fs::read_to_string(res.run().join("rank-0.series.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let ops = |clock: &str| -> u64 { rows.iter().filter(|r| r["clock"] == clock).map(|r| r["ops"].as_object().unwrap().values().map(|v| v.as_u64().unwrap()).sum::<u64>()).sum() };
         assert_eq!((ops("run"), ops("planned")), (12, 12), "{posix}: {rows:?}");
         assert!(rows.iter().all(|r| r["actor"] == "gpu#0"), "{posix}");
@@ -666,19 +665,20 @@ fn a_run_writes_its_series() {
         assert_eq!(planned, [0, 1], "{posix}");
         assert!(out.contains("timeline series: ") && out.contains("peaks: read"), "{posix}: {out}");
         assert!(out.contains("timeline edge waits"), "{posix}: {out}");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         assert_eq!(doc["result"]["timeline"]["series"]["peak_write_bytes"]["bytes"].as_i64().unwrap() >= 4096, true, "{posix}");
     }
+    // --series writes into the run's directory, so it needs one
     let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-        .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("x").to_str().unwrap(), "--series", dir.join("no/such/dir/s.jsonl").to_str().unwrap()]).output().unwrap();
+        .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("x").to_str().unwrap(), "--series"]).output().unwrap();
     assert_eq!(r.status.code(), Some(2), "{}", String::from_utf8_lossy(&r.stderr));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("cannot write the series there"));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("--results <PREFIX>") && String::from_utf8_lossy(&r.stderr).contains("needed by --series"), "{}", String::from_utf8_lossy(&r.stderr));
     let plain = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}}).to_string();
     std::fs::write(&ast, plain).unwrap();
     let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-        .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("y").to_str().unwrap(), "--series", dir.join("p.jsonl").to_str().unwrap()]).output().unwrap();
+        .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("y").to_str().unwrap(), "--series", "--results", crate::common::results("timeline", "plain").prefix().to_str().unwrap()]).output().unwrap();
     assert_eq!(r.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&r.stderr).contains("--series writes a timeline's seconds; the abstract has no timeline"));
 }
@@ -711,10 +711,9 @@ fn a_run_reports_its_worker_and_eviction_lanes() {
     for posix in ["io_uring", "sync"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
-        let series = dir.join(format!("{posix}.jsonl"));
-        let json_path = dir.join(format!("{posix}.json"));
+                let res = crate::common::results("timeline", posix);
         let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--series", series.to_str().unwrap(), "--report-json", json_path.to_str().unwrap()])
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--series", "--results", res.prefix().to_str().unwrap()])
             .output().unwrap();
         let out = String::from_utf8_lossy(&r.stdout);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
@@ -723,14 +722,14 @@ fn a_run_reports_its_worker_and_eviction_lanes() {
         assert!(out.contains("timeline evictions: 2 batch(es), duration p50 "), "{posix}: {out}");
         assert!(out.contains("0 past the next batch's planned start"), "{posix}: {out}");
         assert!(out.contains(" live lanes at ") && out.contains("eviction backlog "), "{posix}: {out}");
-        let rows: Vec<Value> = std::fs::read_to_string(&series).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let rows: Vec<Value> = std::fs::read_to_string(res.run().join("rank-0.series.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let run = |k: &str| -> i64 { rows.iter().filter(|r| r["clock"] == "run").map(|r| r[k].as_i64().unwrap()).max().unwrap() };
         assert!(run("live_lanes") >= 1, "{posix}: {rows:?}");
         assert!(run("evict_queued") >= 1, "{posix}: {rows:?}");
         let backlog = rows.iter().filter(|r| r["clock"] == "run").map(|r| r["backlog"]["store"]["writes"].as_i64().unwrap_or(0)).max().unwrap();
         assert_eq!(backlog, 2, "{posix}: {rows:?}");
         assert!(rows.iter().filter(|r| r["clock"] == "planned").any(|r| r["eviction_max_ns"].as_i64().unwrap_or(0) > 0), "{posix}: {rows:?}");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let t = &doc["result"]["timeline"];
         assert_eq!(t["lag"]["lanes"], 0, "{posix}");
         assert_eq!((t["staging"]["store"]["backlog_peak_writes"].as_i64(), t["staging"]["store"]["backlog_peak_bytes"].as_i64()), (Some(2), Some(8192)), "{posix}: {t}");

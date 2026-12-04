@@ -124,3 +124,29 @@ def pytest_runtest_makereport(item, call):
             report.outcome = "failed"
             report.longrepr = f"skipped, but AEIOU_REQUIRE names `{cap}`: {reason}"
             return
+
+
+@pytest.fixture
+def results(tmp_path):
+    """A `--results` prefix for an `aeiou run`, under /dev/shm: another file system than
+    tmp_path's, where the tests put `--root`, as the run's gate requires (its directory apart
+    from the storage under test, runner/aeiou/src/results.rs). `results.report()` reads the
+    latest run's JSON report. Removed after the test."""
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    base = Path(tempfile.mkdtemp(prefix="aeiou-pytest-", dir="/dev/shm"))
+
+    class Results:
+        prefix = base / "run"
+
+        def runs(self):
+            return sorted(base.glob("run-*"))
+
+        def report(self):
+            return json.loads((self.runs()[-1] / "report.json").read_text())
+
+    yield Results()
+    shutil.rmtree(base, ignore_errors=True)

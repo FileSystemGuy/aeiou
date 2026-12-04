@@ -764,6 +764,9 @@ struct SState {
     /// Each rank's last `ClockReply`: its round, its clock, and this side's when it arrived.
     clock: BTreeMap<i64, (u64, f64, f64)>,
     clock_seq: u64,
+    /// With --results, every host's verdict on the run's directory, read from its ready file
+    /// before the gate opened (`results.rs`).
+    results_ready: Vec<Value>,
 }
 
 struct ServerState {
@@ -868,6 +871,12 @@ impl Server {
     pub fn hosts(&self) -> Vec<(i64, String, Value)> {
         let s = self.st.m.lock().unwrap();
         s.hosts.iter().map(|(r, h)| (*r, h.clone(), s.layers.get(r).cloned().unwrap_or(Value::Null))).collect()
+    }
+
+    /// With --results, every host's verdict on the run's directory, as rank 0 read them from
+    /// their ready files before the gate opened.
+    pub fn results_ready(&self) -> Vec<Value> {
+        self.st.m.lock().unwrap().results_ready.clone()
     }
 
     /// Every host's facts (`run::host_facts`, from its `Hello`), by rank.
@@ -1257,6 +1266,18 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
             Msg::Ready => {
                 s.ready.insert(rank);
                 if s.ready.len() as i64 == st.ranks {
+                    // with --results, every host's ready file read where it wrote it: one not
+                    // there is a host that does not share the run's directory (`results.rs`)
+                    if let Some(dir) = s.welcome.as_ref().and_then(|w| w["results"]["dir"].as_str()).map(std::path::PathBuf::from) {
+                        let hosts: Vec<(i64, String)> = s.hosts.iter().map(|(r, h)| (*r, h.clone())).collect();
+                        match crate::results::read_ready(&dir, &hosts) {
+                            Ok(v) => s.results_ready = v,
+                            Err(e) => {
+                                st.fail(&mut s, format!("{e:#}"));
+                                return Ok(());
+                            }
+                        }
+                    }
                     let t0 = unix_now();
                     s.started = Some(t0);
                     let hosts: Vec<String> = s.hosts.values().cloned().collect();

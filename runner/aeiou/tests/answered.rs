@@ -248,9 +248,10 @@ fn a_run_answers_and_its_log_replays_on_every_backend() {
     assert!(String::from_utf8_lossy(&dry.stdout).contains("by kind: open=2 close=2 write=2 stat=4"), "the plan binds no key");
     for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
         let root = dir.join(posix);
-        let log = dir.join(format!("{posix}.order"));
+        let res = crate::common::results("answered", posix);
         std::fs::create_dir_all(&root).unwrap();
-        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--order-log", log.to_str().unwrap()]);
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()]);
+        let log = res.run().join("order");
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert!(String::from_utf8_lossy(&r.stdout).contains("by kind: open=4 close=4 write=4 stat=4"), "{posix}: the run binds keys 1 and 2: {}", String::from_utf8_lossy(&r.stdout));
         assert!(root.join("kv/301").exists() && root.join("kv/302").exists(), "{posix}");
@@ -258,7 +259,7 @@ fn a_run_answers_and_its_log_replays_on_every_backend() {
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("aeiou-order 2 gpu 0"), "{posix}");
         assert_eq!(lines.filter(|l| l.ends_with(" ENOENT")).count(), 2, "{posix}: {text}");
-        let again = out(&["dry-run", a, "--replicas", "1", "--order", log.to_str().unwrap()]);
+        let again = out(&["dry-run", a, "--replicas", "1", "--order", res.run().to_str().unwrap()]);
         assert!(again.status.success(), "{posix}: {}", String::from_utf8_lossy(&again.stderr));
         assert_eq!(fp(&again), fp(&r), "{posix}");
         assert_ne!(fp(&again), fp(&dry), "{posix}");

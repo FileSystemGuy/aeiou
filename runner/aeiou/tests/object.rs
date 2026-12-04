@@ -920,14 +920,13 @@ fn a_store_throttling_is_retried_and_every_retry_reported() {
               {"close": {"file": {"ref": "f"}}}]}}}"#,
     )
     .unwrap();
-    let json = dir.join("report.json");
     let run = |url: &str, prefix: &str| {
+        let res = crate::common::results("object", prefix);
         let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--report-json", json.to_str().unwrap()]);
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--results", res.prefix().to_str().unwrap()]);
         c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
         let out = ok(&c.output().unwrap());
-        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
-        (out, report)
+        (out, res.json())
     };
     // straight to the server: none
     let (out, report) = run(&m.url, "calm");

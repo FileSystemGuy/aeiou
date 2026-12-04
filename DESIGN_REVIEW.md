@@ -16200,6 +16200,21 @@ routed experts 12.1B, the output head 1.0B, about 16.1B weights a token, 3.2×10
 local layers' attention (about 3×10⁹ at their mean window) 3.5×10¹⁰ in place of 3.7×10¹⁰, so b
 about 18 µs in place of 19 (P3 (d) amended); the KV a token of the global layers, 49,152 bytes,
 agrees with the case's `g1_token_bytes`.
+
+*Stage 1, built (2026-12-03).* `aeiou run --results PREFIX` (`runner/aeiou/src/results.rs`,
+`runner/REFERENCE.md` §12) in place of `--report-json FILE` and `--order-log DIR`, `--series`
+a switch writing `rank-R.series.jsonl` there, `dry-run --order RUN` reading `RUN/order`. Rank 0
+makes `PREFIX-YYYYMMDDTHHMMSS.mmmZ` (UTC, to the millisecond, so runs one after another never
+collide; a name that exists refused) before any check, so a refused run leaves its report;
+each host's text copied to `rank-R.txt` (held from its first line until the directory is known);
+the token and the ready files through the coordinator's existing `Welcome` document, no new
+message; rank 0's reading of every ready file in the server before `Start`. Found while
+building: a host's refusal before its run (`--results` on some hosts only) left rank 0 with
+"connection closed"; it now goes the way of any failure of the run, so every host hears why.
+The tests put `--results` under `/dev/shm`, another file system than the temporary directory's
+`--root`, on the laptop and in CI (`tests/common`'s `results`, the builder's `results`
+fixture); `test_no_io.py` holds the run to no I/O of its own between the gate and the end with
+the run's directory counted as its own, not as `/dev`.
 (g) *The k runs and the sweep are the driver's* (item 83's split: `aeiou run` judges one run). So
 the driver can check its k runs are one point, each report carries the workload id, the demand
 fingerprint, the state's identity (its manifest's hash), the seed, and the engines.

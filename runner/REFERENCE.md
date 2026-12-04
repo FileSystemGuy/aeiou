@@ -27,7 +27,7 @@ cargo test --release
 | `aeiou check FILES…` | Loads each AST, validates it (structure plus rules ~~V1–V27~~ V1–V29, V28 2026-10-22, V29 2026-11-02), prints its canonical SHA-256 and op-kind counts in the same format as `schema/check.py`. CI diffs the two outputs. |
 | `aeiou dry-run AST --replicas R [--seed S] [--params-file FILE]… [--param k=v]…` | Walks every actor instance without I/O: op counts by kind and phase, bytes read and written, emulated compute, barriers, and the **workload fingerprint**. `--ranks R` adds bytes per host against this host's DRAM. Then each dataset's projection: samples, files, directories, mean file, and total bytes, what `datagen` writes (`project.rs`, 2026-10-13). `--gpu g [--steps a..b] [--limit n]` prints one instance's op stream. `--[no-]metrics [--metrics-block BYTES] [--metrics-sample N] [--metrics-json FILE]` adds the locality metrics of the stream (§10). An option given without the one it narrows (`--steps`, `--limit` without `--gpu`; `--metrics-block`, `--metrics-sample` without `--metrics` or `--metrics-json`) is a usage error that lists what it needs (§15), never ignored. |
 | `aeiou datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--dedupe D] [--compress C] [--writers N] [--dataset NAME]… [--progress-secs S] [--[no-]ignore-space] [--ranks R --rank r --coordinator HOST:PORT]` | Writes every dataset the abstract declares under `DIR`, names, sizes, and chunks from the definition and the dataset seed, content per §5, in parallel by id with `O_DIRECT`, the manifest `.aeiou-dataset.json` at each dataset root first `writing`, rewritten every `--progress-secs` with what is not yet written, and `complete` at the end. On several hosts each rank claims runs of the ids from rank 0's queue and reports its progress, and rank 0 writes the manifests, `complete` once every rank has reported (§5). `--resume ROOT`, `--grow N ROOT`, `--shrink N ROOT`, `--settle ROOT` in place of the abstract finish, change, or settle the dataset at ROOT from its manifest (§5); Ctrl-C or `SIGTERM` stops every host, exit 130 (143). Refuses a non-empty root (datasets are read-only, V12), and, on rank 0 before anything is written, bytes to write beyond the free space `statvfs` reports at a directory root (`--ignore-space` writes anyway; §5, *Space*). Prints each dataset's id. |
-| `aeiou run AST --replicas R --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--series FILE] [--order-log DIR] [--expect-demand HEX] [--report-json FILE [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--report-json FILE` writes the same as JSON (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
+| `aeiou run AST --replicas R --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--expect-demand HEX] [--results PREFIX [--[no-]series] [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--results PREFIX` makes the run's directory, `PREFIX-<UTC time>/`, and writes the same there as JSON with the run's other files (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
 | `aeiou-launch [-p PORT] HOST… -- aeiou run ARGS…` | Starts rank *i* on the *i*-th host over ssh with `--ranks`, `--rank`, and `--coordinator HOST0:PORT` appended (§6). |
 
 Not yet: the other asynchronous backends (~~`libaio`, `posix-aio`, `mmap`,~~ **built
@@ -73,7 +73,8 @@ aeiou/src/
                `getrusage`, and the `mountstats` delta of the mount `--root` is on (§4)
   limits.rs    the limits before the gate: the estimate of open files and threads from a bounded walk,
                the soft limits raised, the refusal that names the limit (§11)
-  report.rs    `run --report-json`: the run's identity, results, and verdict as JSON (§12)
+  report.rs    `run --results`'s report: the run's identity, results, and verdict as JSON (§12)
+  results.rs   the run's directory (`--results`) and the gate's check that it is shared and apart from the storage under test (§12)
   payload.rs   positional content (SFC64 in 4 KiB pieces, `aeiou-positional/4`), the manifest
   datagen.rs   `aeiou datagen`: runs of ids from one queue, the manifest's progress, resume, grow,
                shrink, settle (§5)
@@ -327,8 +328,9 @@ each is a recorded decision and the golden tests pin them.
   `simulate_fed`; in `aeiou run` since stage 2, the same day, under every POSIX backend:
   `run.rs`'s `timeline_loop` and `uring.rs`'s `step_tl` pull the plan no further than the
   run's clock (`Plan::pull`), give it every completion (`order.rs`'s `Feed`), and write the
-  clocks fed to `--order-log DIR`, a file an actor instance, which such a run must be given
-  and must be able to write; in `aeiou dry-run` by `--order DIR` (stage 3, the same day:
+  clocks fed to ~~`--order-log DIR`~~ `order/` in the run's directory (`--results`, since
+  2026-12-03), a file an actor instance, which such a run must be given
+  and must be able to write; in `aeiou dry-run` by `--order` ~~DIR~~ RUN (stage 3, the same day:
   `vm.rs`'s `run_actor_ordered`), which walks each instance from its file there and refuses a
   log that ends before the walk or goes on past it, and without the option steps every
   timeline as the plan; not with `--metrics` or `--emit-trace`, whose walks are their own). The walk steps the lane of least (clock, kind, key) as before; what changes is
@@ -393,7 +395,7 @@ each is a recorded decision and the golden tests pin them.
   the answer, present or absent (`ENOENT`; another error is not judged), of a `stat`, an
   `open` without `O_CREAT`, an `unlink`, and a `rename`'s source, a record of 32 bytes (the
   path's XXH3-64, the interval, the op, the answer) in `TEMPLATE.ACTOR.answers` (a first line
-  `aeiou-answers 1 TEMPLATE ACTOR`) in the `--order-log` directory; and the changes of names, an
+  `aeiou-answers 1 TEMPLATE ACTOR`) in the run's `order/` directory; and the changes of names, an
   `open` with `O_CREAT` done, a `rename` done (its source removed, its target made), an `unlink`,
   a `mkdir`, and a `rmdir` done, kept with the path and sent with the host's report
   (`Stats::mutations`). Rank 0 measures each host's clock against its own before the gate and
@@ -609,7 +611,7 @@ each is a recorded decision and the golden tests pin them.
   report's `timeline` adds `lateness` (a histogram), `lateness_p99_max_ns`,
   `lag_ceiling_crossed`, `certain_failure`, and `stopped`. Stopping is per host: another host's
   timeline goes on (a coordinated stop is not built).
-- **The series and the edge waits** (2026-11-14, step 5). `--series FILE` (the user's choice:
+- **The series and the edge waits** (2026-11-14, step 5). ~~`--series FILE`~~ `--series`, `rank-R.series.jsonl` in the run's directory since 2026-12-03 (the user's choice:
   a file of its own, so the reports stay small and memory flat) writes, for each instance, a
   JSON line a second of **run time**, by when its ops completed, and a line a second of
   **planned time**, by when they were planned (`exec::SeriesRow`): `clock`, `actor`, `s`, `ops`
@@ -2204,11 +2206,38 @@ the first refuses (53 needed); with `ulimit -Sn 40` the soft limit is raised and
 
 ## 12. The JSON report (2026-10-01)
 
-`aeiou run … --report-json FILE [--[no-]report-takes]` writes what the text report prints as one
-JSON document, format `aeiou_report: 1`, for the tools that compare runs (`report.rs`; the
+~~`aeiou run … --report-json FILE [--[no-]report-takes]`~~ `aeiou run … --results PREFIX [--[no-]report-takes]` (since 2026-12-03) writes what the text report prints as one
+JSON document, `report.json` in the run's directory, format `aeiou_report: 1`, for the tools that compare runs (`report.rs`; the
 reasoning is in `DESIGN_REVIEW.md` §3.41). The text report is unchanged and stays the
 thing a person reads. **The choices below were made while building and confirmed by the user
 the same day (decided 2026-10-01).**
+
+**The run's directory** (`--results PREFIX`, `results.rs`; built 2026-12-03, `DESIGN_REVIEW.md`
+§3.100, the note "Load points and the SLA, under debate", P7 (f); brief item 83 (i)'s stage 1).
+Rank 0, the only host on one, makes `PREFIX-YYYYMMDDTHHMMSS.mmmZ` (UTC) first, before any check,
+under a parent that must exist, never one of a name that exists, so a refused run leaves its
+report there. In it: `report.json`, rank 0's report (the merged report of several hosts);
+`rank-R.report.json`, every other rank's own; `rank-R.txt`, all that host printed (held from
+its first line until the directory is known: another host learns it with the coordinator's
+`Welcome`); `order/`, a timeline of `order: run`'s log (§2), required for such an abstract;
+with `--series`, `rank-R.series.jsonl`; and, with several hosts, `gate.token` and
+`rank-R.ready`. The gate's check, on every host before any op: with several hosts, rank 0 writes
+a random token in `gate.token` and gives its value and the directory with `Welcome`; each host
+reads the token back (another or none: the directory is not shared, the run refused), checks
+the directory apart from the storage under test, and writes its verdict in `rank-R.ready`;
+rank 0, once every host is ready, reads every host's file where it wrote it, and a missing one
+fails the run before `Start`. Apart, each host for itself, against `--root` and each
+`--endpoint` directory (a root not made yet by its nearest existing ancestor, on whose file
+system it would be made): a file made with `O_EXCL` in the run's directory is `link()`ed into
+the root and both removed; `EXDEV`, apart; a link made, the same file system; one `st_dev`,
+the same (a bind mount, across which `link()` gives `EXDEV`); any other error refuses, since
+it cannot verify (the WG's `mlpstorage` probe, `benchmarks/fs_separation_probe.py`; never the
+FSID, which FUSE does not make unique). The same mount source and type at two mount points in
+`/proc/self/mountinfo` is a warning, printed and recorded, not a refusal. An object store's
+endpoint is recorded as not probed. The verdicts are the report's `results`: `dir` and, for
+each host, its method, paths, devices, mounts, each root's verdict, and the warnings. Every
+host gives `--results` or none does; a host that differs is refused, and the other hosts hear
+why. The check is the gate's, for every workload.
 
 ```
 { "aeiou_report": 1, "runner": "0.6.0",
@@ -2333,7 +2362,7 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   the end of §10). A change that removes or renames a field raises `aeiou_report`.
 
 ```
-aeiou run --case jpeg-50m --replicas 2 --seed 7 --root DIR --param samples=4000 --param steps=50 --report-json r.json
+aeiou run --case jpeg-50m --replicas 2 --seed 7 --root DIR --param samples=4000 --param steps=50 --results RESULTS/jpeg
 python3 -c 'import json; d = json.load(open("r.json")); print(d["verdict"]["ok"], d["result"]["latency"]["read"]["p99_ns"])'
 ```
 
@@ -2755,7 +2784,7 @@ and `--resume`, `--grow`, `--shrink`, `--settle`; for `dry-run` the identity and
 the output and metrics flags. A *layered* option may come from any layer: for `run` `--root`, `--endpoint`,
 `--threads`, `--buffer-mib`, `--write-compress`, `--time-scale`, the io_uring, libaio, and
 mmap knobs, `--object-threads`, `--object-part-mib`, `--rank`, `--ranks`, `--coordinator`, `--rank-rotate`, `--max-gap`,
-`--require-cold`, `--drop-caches`, `--on-certain-failure`, `--lag-ceiling`, `--series`, `--report-json`, `--report-takes`; for `datagen` `--root`, `--endpoint`,
+`--require-cold`, `--drop-caches`, `--on-certain-failure`, `--lag-ceiling`, `--results`, `--series`, `--report-takes`; for `datagen` `--root`, `--endpoint`,
 `--writers`, `--object-threads`, `--progress-secs`, `--rank`, `--ranks`, `--coordinator`; for `dry-run` `--threads` and `--ranks`. `--rank` from the environment is
 the case the layers exist for: a launcher sets `AEIOU_RANK` from its own rank variable and
 the same command line runs on every host. ("Replace" is the only merge rule: `--endpoint`, the one
@@ -2801,7 +2830,7 @@ negation too, for the regularity (nothing below the command line can turn them o
 their `AEIOU_NO_X` or `no-x` is refused as the command line's alone (`--no-x` there), never
 pointed at an `AEIOU_X=false` that would be refused in turn. Their
 cross-checks (`--sqpoll-shared` needs `--sqpoll`, `--defer-taskrun` excludes it,
-`--report-takes` needs `--report-json`) are made on the resolved values, since the two sides
+`--report-takes` and `--series` need `--results`) are made on the resolved values, since the two sides
 may come from different layers. Clap renders the row from a long name spelled `[no-]x` with
 `x` as its alias and a hidden `--no-x` twin that overrides it, so the column alignment is
 clap's own; `tests/options.rs` checks that every group's descriptions start in one column,
@@ -2901,7 +2930,7 @@ option layers resolve (§14), so `--root` supplied by `AEIOU_ROOT` or the config
 missing; an item that may come from a lower layer says so on its second line. What the
 options in effect make required joins the list with the reason, and the layer that set the
 condition when it was not the command line: `--coordinator <HOST:PORT>` with `--ranks` above
-1, `--report-json <FILE>` with `--report-takes`, `--sqpoll <IDLE_MS>` with
+1, `--results <PREFIX>` with `--report-takes` or `--series`, `--sqpoll <IDLE_MS>` with
 `--sqpoll-shared`; `aeiou-trace metrics` lists `--root <DIR>` once it has read the first
 line and found an strace rather than an exported trace file. At the parsers' level nothing is
 required any more: the positionals and `--replicas` are optional to clap and argparse, and the
@@ -2932,7 +2961,7 @@ subcommand's one-line help is also its own `--help`'s description, as clap's `ab
 **A reader that goes away (2026-10-15, RC1 review).** `aeiou check ... | head -1`: once
 standard output's pipe refuses a write (EPIPE), the runner drops that write and every later
 one, says nothing, and goes on to the end of the work, so a run still measures, checks, and
-writes its `--report-json` with no error from the pipe; it then exits 141 (128 + `SIGPIPE`,
+writes its JSON report with no error from the pipe; it then exits 141 (128 + `SIGPIPE`,
 what the shell shows for a tool that signal stopped) unless the work itself failed, whose
 status and message stand. Every subcommand prints through one writer (`Out` in `main.rs`),
 never `println!`, which panics on a closed pipe. The Python tools do the same (2026-10-15, RC1
@@ -3227,11 +3256,12 @@ rank 0, so nothing is stored per step and nothing is written during the run.
 **No I/O of aeiou's own during the run** (a rule, §3.78 point 16). Between the gate and the end
 of a run, nothing the runner writes for its own records touches a file system: the report,
 the step times, and the counters are held in memory and written after the end (the
-`--report-json` file is made empty before the gate, so a place it cannot be written is found
-then). `builder/tests/test_no_io.py` holds a run to it under `strace -f -y`: between its first
+run's directory is made before the gate, so a place it cannot be made is found then; a
+timeline's order log and series are written during the run, to that directory, which the gate
+holds apart from the storage under test). `builder/tests/test_no_io.py` holds a run to it under `strace -f -y`: between its first
 and last op on a dataset file, every path a call names and every file a write goes to is under
 `--root`, `/proc`, `/sys`, or `/dev`. Outside the runner's reach: a shell redirect of its
-output, and the `--report-json` path, belong off the system under test.
+output belongs off the system under test; `--results` is held there by the gate.
 
 ## 18. Listing the cases: `aeiou cases` (2026-10-23)
 

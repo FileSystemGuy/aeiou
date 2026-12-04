@@ -314,11 +314,11 @@ pub struct TimelineOpts {
     pub keep_going: bool,
     pub lag_ceiling_ns: Option<i64>,
     pub watches: Vec<Watch>,
-    /// Keep a per-second series, and the file it is written to (`--series FILE`; `simulate`
+    /// Keep a per-second series, and the file it is written to (`--series`, `rank-R.series.jsonl` in the run's directory; `simulate`
     /// keeps its rows and needs none).
     pub series: bool,
     pub series_file: Option<std::path::PathBuf>,
-    /// Where a run writes the fed clocks of its timelines of run order (`--order-log DIR`,
+    /// Where a run writes the fed clocks of its timelines of run order (`order/` in the run's directory, `--results`,
     /// `order.rs`), a file an actor instance.
     pub order_log: Option<std::path::PathBuf>,
 }

@@ -134,11 +134,11 @@ fn the_storage_reports_st_blksize_to_a_run_and_a_dry_run_is_told_it() {
     assert_eq!(code, 0, "{err}");
     use std::os::unix::fs::MetadataExt;
     let st = std::fs::metadata(root.join("d/f0000")).unwrap().blksize();
-    let report = dir.join("report.json");
-    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", r, "--report-json", report.to_str().unwrap()]);
+    let res = crate::common::results("cases", "r1");
+    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", r, "--results", res.prefix().to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `d`, stat of its first file)"));
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
     assert_eq!(doc["storage_reported"]["b"], json!({"from": "st_blksize", "of": "d", "value": st, "reported": true}));
     assert_eq!(doc["params"]["b"], json!(st), "the parameters in effect hold the number");
     // a dry run told the run's number has the run's fingerprint
@@ -216,11 +216,11 @@ fn an_output_namespace_reports_st_blksize_by_a_probe_file_it_removes() {
     let other = root.join("out/.aeiou-blksize-otherhost-1");
     std::fs::write(&other, b"").unwrap();
     let st = std::fs::metadata(&other).unwrap().blksize();
-    let report = dir.join("report.json");
-    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--report-json", report.to_str().unwrap()]);
+    let res = crate::common::results("cases", "r2");
+    let (code, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--results", res.prefix().to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of a probe file in its root)"));
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
     assert_eq!(doc["storage_reported"]["b"], json!({"from": "st_blksize", "of": "o", "value": st, "reported": true}));
     let mut names: Vec<String> = std::fs::read_dir(root.join("out")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
@@ -448,13 +448,13 @@ fn a_locks_constraints_are_judged_when_their_names_are_known() {
     let r = t.root.display().to_string();
     let (code, _, err) = t.aeiou("datagen", &["--root", &r]);
     assert_eq!(code, 0, "{err}");
-    let report = t.root.join("../report.json");
-    let (code, out, err) = t.aeiou("run", &["--replicas", "2", "--root", &r, "--report-json", report.to_str().unwrap()]);
+    let res = crate::common::results("cases", "r3");
+    let (code, out, err) = t.aeiou("run", &["--replicas", "2", "--root", &r, "--results", res.prefix().to_str().unwrap()]);
     assert_eq!(code, 3, "{out}\n{err}");
     assert!(line(&out, "constraint at the gate").starts_with("constraint at the gate: pass fact.dataset_bytes <= 10 * fact.sum_host_mem  (fact.dataset_bytes = 32768, fact.sum_host_mem = "), "{out}");
     assert!(line(&out, "constraint at after the run").starts_with("constraint at after the run: FAIL result.busy_fraction > 2  (result.busy_fraction = "), "{out}");
     assert!(err.contains("did not pass: result.busy_fraction > 2"), "{err}");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
     assert_eq!(doc["verdict"]["error"], Value::Null, "a valid run that did not pass: no error");
     let verdicts = doc["constraints"].as_array().unwrap();
     assert_eq!(verdicts.iter().map(|v| (v["when"].as_str().unwrap(), v["passed"].as_bool().unwrap())).collect::<Vec<_>>(), [("resolve", true), ("the gate", true), ("after the run", false)]);
@@ -638,11 +638,11 @@ fn a_result_prints_the_locks_accelerator_and_architecture_beside_the_scale() {
     assert_eq!(id_of(&out), id, "an attribute is not a parameter: the workload id is unmoved");
     let (code, _, err) = t.aeiou("datagen", &["--replicas", "1", "--root", t.root.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    let report = t.root.with_extension("json");
-    let (code, out, err) = t.aeiou("run", &["--replicas", "1", "--root", t.root.to_str().unwrap(), "--report-json", report.to_str().unwrap()]);
+    let res = crate::common::results("cases", "r4");
+    let (code, out, err) = t.aeiou("run", &["--replicas", "1", "--root", t.root.to_str().unwrap(), "--results", res.prefix().to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "seed ").contains("gpus 1  accelerator h100  model-architecture moe  params: "), "{out}");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
     assert_eq!(doc["attributes"], json!({"accelerator": "h100", "model-architecture": "moe"}));
 }
 
