@@ -2352,7 +2352,7 @@ host gives `--results` or none does; a host that differs is refused, and the oth
 why. The check is the gate's, for every workload.
 
 ```
-{ "aeiou_report": 1, "runner": "0.6.0",
+{ "aeiou_report": 1, "runner": "0.7.0",
   "abstract": {"name", "sha256"}, "seed", "gpus", "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
   "host", "rank", "ranks", "gpu_ids": [lo, hi],
   "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max},   this host's (2026-10-13)
