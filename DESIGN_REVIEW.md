@@ -16061,6 +16061,81 @@ requests an hour, so (b)'s 1,000 requests take about 26 minutes. The value rests
 constants: the Scout case carries one computed from them now, marked as such, and the WG's waits
 for the Scout capture.
 
+*Decided: P7, the SLA in a case and what a run reports (2026-12-03; the user's questions on
+merging `group` and `span`, the state at the canonical start, and a directory a run, then "Yes to
+all four, record P7").*
+(a) *The SLA, a case's constraint judged after the run* (a failure a valid run that did not pass,
+exit 3): `expr = "result.group.ttft.p99_c95_s <= 2.0"`, the threshold the WG's. A new family of
+names for a measured group's statistics, `pPP_cCC_s`, the distribution-free upper bound of P6 (b);
+in a timeline that declares a measured window, a measured group's statistics count only the
+instances whose demand-clock start lies in [W, W + M], the requests P2 judges. `ttft` is a measured
+group of the abstract, so nothing in the runner is KV's.
+(b) *The lateness budget, a constraint that makes a run invalid:* a constraint table gains
+`invalid = true`, its failure an invalid run (exit 1) rather than one that did not pass;
+`expr = "result.group.ttft.late_p99_s <= 0.05 * 2.0"`, the host's lateness on the judged requests
+(question 8's budget, f the WG's).
+(c) *The case checked when it is made, not in every run:* the ideal-storage floor needs the whole
+plan walked, a dry run's work, so it goes into the case's `shape.json`, and the catalog's check
+(CI's abstracts job) holds it under α × the threshold; a case whose `sessions_copy` does not fit
+its constants fails in CI, not in a submitter's run.
+(d) *Contract 0.36.* (1) **`group` and `span` merged** (the user's question): one statement,
+`group {name, measure, staging, body}`. Every group keys its draws as 0.35's `group` does (its name
+and their path within it, transparent to scope, spliced away after the sites are annotated), so
+measuring a part never moves a draw, which until now it did ("Wrapping statements in a span moves
+the site of any draw among them", `runner/REFERENCE.md`); `measure: true` is today's `span`, its D
+reported under `result.group.NAME.*` (`result.span.` renamed: no users yet); `staging` and the
+wait for joined `submit` bodies only on a measured group. The `span` node retired and the floor
+raised to 0.36 rather than read as a group (no users depend on it); `dcp_save`'s and `dcp_load`'s
+spans become measured groups, their fingerprints moving if a draw stands in one (to be checked,
+and recorded if so). (2) A measured group in a timeline may hold `acquire` and `compute`, and
+measured groups nest (the time to first token holds the slot's wait and the prefill, and its parts
+are groups within it); D from the launch to the last completion or the last compute. (3)
+`compute` split into its demand part and its recompute part (P3), the recompute's time an
+expression over the prefix a lookup found; only the demand part moves the demand clock. (4) A
+timeline's keys for W, M, and H: the measured window, the cut at steps (no step whose demand-clock
+start is at or past W + M is issued), and the history from −H. (5) The demand clock read by an
+expression. (6) Brief item 59's state, made before the run and modified by it, a declared kind of
+namespace with its dirty marker and its manifest, the largest piece. The KV demand fingerprint
+moves once.
+(e) *The state at time zero, all of it* (the user's question: the virtual warm-up leaves the
+state's variables at values, not zeros). The run's startup walk of the pre-history is the walk
+that gave `datagen` its list of files, so the two agree by construction, and it sets everything the
+plan holds at time zero: each cache's accounting, G3's and G4's included (the files hold bytes;
+the accounting decides evictions): its keys, fill, each entry's `order` values (LRU's last touch),
+and a timed eviction's phase; each session's place (its turn and step, its prompt so far, the
+state its generator carries: context length, the long-gap state); each lane's demand clock; the
+slots held and the staging's queues. Lateness and lag start at zero (nothing ran before time
+zero), as every count and histogram. A lane's first step is its first whose demand-clock start is
+at or after zero; a request in flight at time zero is completed in the accounting, its stores
+included, and W absorbs the transient. The state's manifest records the plan's identity (the
+demand fingerprint, the seed, the engines, H); the run computes it and refuses files made for
+another plan. **`datagen` sets each chunk file's mtime and atime to its age in the plan**, counted
+back from the fill (one `utimensat` a file, not timed), so a system that tiers by a file's age
+finds a state of natural ages, not one of files all made at once (the user: "I especially like
+setting the mtime/atime values to their (virtually) correct times").
+(f) *A directory a run* (the user's point, for the WG's driver): `--results PREFIX` replaces
+`--order-log DIR` and `--report-json FILE` (one flag a layer, no aliases); each run makes
+`PREFIX-<UTC timestamp>/` and refuses one that exists, never overwriting. In it: the JSON report
+with every verdict, the order log, the resolved options with their sources, the case's lock, and
+the text report. The order log's files stay named for the actor instance, not the rank
+(`TEMPLATE.ACTOR.order`, `TEMPLATE.ACTOR.answers`): a rank only selects which instances a host
+runs, `--rank-rotate` moves them, and the replay walks an instance from its own file; what a host
+writes of itself (its options, its text report) is named for its rank, and the report says which
+rank ran which instance. Rank 0 chooses the timestamp and sends it with `t0`. The dirty marker
+records the directory, so a reset finds the log unasked (P1 (e): the directory is what to keep
+until the state is reset); `aeiou dry-run --order` takes it. The driver runs k times with one
+prefix and reads k directories, nothing collected or cleared between.
+(g) *The k runs and the sweep are the driver's* (item 83's split: `aeiou run` judges one run). So
+the driver can check its k runs are one point, each report carries the workload id, the demand
+fingerprint, the state's identity (its manifest's hash), the seed, and the engines.
+(h) *What a run reports:* the identity of (g), `sessions_copy`, and whether the compute constants
+are interim; the time to first token over all judged requests and apart for the main agent and the
+sub-agents (count, p50, p90, p99, the bound, max) and in its parts (the loads' wait, recompute in
+tokens and GPU-seconds, the slot's wait, the demand's prefill); each request's latency added
+against the demand clock; the turns' latencies; G1's admission waits, the "G2 has no room" count,
+each cache's fill at W and at the end; the host's lateness share and the lag; the floor from
+`shape.json` with α's check.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
