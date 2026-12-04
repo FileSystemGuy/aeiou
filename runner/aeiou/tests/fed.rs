@@ -665,5 +665,5 @@ fn a_demand_is_read_at_the_floor() {
     let mut low = with.clone();
     low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.36`"), "{e}");
+    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.37`"), "{e}");
 }

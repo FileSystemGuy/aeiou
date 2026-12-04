@@ -38,7 +38,7 @@ DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "z
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
          "le", "gt", "ge", "and", "or", "not", "cond", "published", "entry", "prev", "fresh", "shared", "prefix", "cat",
-         "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim", "member")
+         "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member")
 HANDLES = ("ref", "file", "dir", "object", "inventory", "consume", "pick", "unit", "column")
 
 # The measured attributes in a few words each (the dictionary has their meanings in full).
@@ -322,6 +322,8 @@ class Describer:
             return f"seq_len({self.sym(a)})"
         if k == "now":
             return "now"
+        if k == "demand_now":
+            return "demand_now"
         if k == "cached":
             return f"cached.{a}"
         if k in ("used", "entries"):
@@ -699,7 +701,13 @@ class Describer:
                      "asks follows the storage under test. A dry run with no log of a run takes them in planned order.")
             keyed = (" Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws "
                      "the same on every instance." if a.get("keyed") == "lanes" else "")
-            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, " + order + caches + res + keyed]
+            window = ""
+            if "window" in a:
+                w = a["window"]
+                hist = f" Its lanes start {self.value(w['history'], 'ns')} before time zero; an op planned before zero is never issued." if "history" in w else ""
+                window = (f" Its judged window: a measured group counts when its demand-clock start lies from {self.value(w['warmup'], 'ns')} "
+                          f"for {self.value(w['measured'], 'ns')}." + hist)
+            out = [pad + f"A timeline `{a['name']}`: its lanes, this one and every parallel sub-actor in it, " + order + caches + res + keyed + window]
             for t in a.get("caches", []):
                 if "on_evict" in t:
                     out.append("  " * (depth + 1) + f"- Each victim of cache `{t['name']}`, on "
@@ -788,6 +796,9 @@ class Describer:
         if k == "barrier":
             return [pad + self.barrier(a["scope"]).capitalize() + "."]
         if k == "compute":
+            if "recompute" in a:
+                return [pad + f"Computes for {self.value(a['ns'], 'ns')} of its demand and {self.value(a['recompute'], 'ns')} recomputing "
+                        "what storage did not give (on the planned clock, not the demand clock), no I/O."]
             return [pad + f"Computes for {self.value(a['ns'], 'ns')}, no I/O."]
         if k == "cond":
             t = self.fold(a["if"])

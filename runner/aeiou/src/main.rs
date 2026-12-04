@@ -2388,8 +2388,12 @@ fn run_connected(
         if let Some(why) = run::staging_failure(&report.stats) {
             bail!("{why}");
         }
-        if let Some(why) = run::lateness_failure(&report.stats) {
-            bail!("{why}");
+        // a timeline with a window is judged by its case's lateness budget, a constraint
+        // that makes a run invalid (contract 0.37; DESIGN_REVIEW.md §3.100, P7 (b))
+        if !loaded.ast.has_window() {
+            if let Some(why) = run::lateness_failure(&report.stats) {
+                bail!("{why}");
+            }
         }
         if let Some(why) = &report.stats.certain {
             writeln!(out, "certain failure: {why}{}", if report.stats.stopped { "; the run stopped there" } else { "" })?;

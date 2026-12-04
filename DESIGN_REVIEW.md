@@ -16258,6 +16258,50 @@ against the demand clock; the turns' latencies; G1's admission waits, the "G2 ha
 each cache's fill at W and at the end; the host's lateness share and the lag; the floor from
 `shape.json` with α's check.
 
+*Stage 3's contract, decided before it was built (2026-12-03; Claude's six points, the user's
+"Yes, proceed").* The plan named the pieces of contract 0.37, not their syntax. (1) `compute {ns,
+recompute}`: `ns` the demand part, which in a timeline reads nothing that follows the run (V37's
+list); `recompute`, optional and a timeline's alone, may read what the run found and moves the
+planned clock alone. (2) `demand_now`, the lane's demand clock: every op and wait taking none, a
+`compute` adding its `ns`, a joined `parallel` the latest of its members; readable in `demand`
+values and `compute.ns`. **The cut at W + M is the abstract's**, a `cond` on `demand_now`
+around each step, since only the abstract knows what a step is; the runner has no generic
+place to cut (an op, a loop's iteration, and a measured group each cut a step in pieces). (3) A
+timeline's `window {history, warmup, measured}`: lanes start at −H, ops planned before zero
+never issued (counted apart by the dry run, out of the fingerprint), `demand`s counted at every
+time (P1 (c): the state at zero is part of the demand), measured groups judged when their
+demand-clock start lies in [W, W + M], `aeiou run` refusing H > 0 until stage 5. (4) The dry
+run reports each measured group's D as planned (the floor on ideal storage, the slots' waits
+in it) and on the demand clock, over the judged instances, so L̄ is a `session` group's mean
+and "session" stays out of the runner. (5) `result.group.MEASURE.late_pPP_s`: each instance's
+host lateness summed over the ops of its own lane, the name P7 (b)'s budget reads, which stage 2
+had not built. (6) The fixed 10 ms lateness gate dropped for a timeline that declares a
+`window`, the case's `invalid` constraint in its place (question 8), kept for every other
+timeline; stage 4's catalog check to require such a case to carry that constraint.
+
+*Stage 3, built (2026-12-03): contract 0.37.* An addition: the floor stays 0.36, `SINCE` gains
+three rows in both checkers (`recompute`, `demand_now`, `window`; the runner learns of a
+`demand_now` while `sites::annotate` walks the expressions, `Ast::demand_now`), rule V41, and
+nine refusals in the shared corpus (`runner/aeiou/tests/refusals.json`), both checkers agreeing
+word for word. The VM keeps `dclock` beside `clock` on every lane (`vm.rs`): a fork's
+sub-lanes, a submission's body, and an eviction lane start from their parent's; a joined
+parent goes on at the latest of its sub-lanes' (`Lane::duntil`); a resource's or a full
+cache's wake, a span's wait for its joined bodies, and a fed op's completion move `clock`
+alone. The timeline evaluates its window when the walk enters it (`TlShared::judged`); its
+first timed tick is the first k × `every` past −H, so tick instants do not move with H. A
+measured group's begin carries `judged` through `TlNote` and `Planned` to the executor, which
+keeps a judged instance alone in `Stats::spans`, now (planned start, D, lateness), the
+lateness summed over its lane's ops while it is open (`exec.rs`'s `OpenSpan`). The dry run
+takes each judged instance's (planned D, demand-clock D) from the walk (`TlShared::groups`,
+`Sink::groups`) and an op planned before zero through `Sink::history` (in `vm::drive` and the
+metrics walk alike), and prints `history:` and `group M:` lines. Found while building:
+`schema/README.md`'s header still named 0.35 and the floor 0.33 after stage 2; corrected. No
+committed abstract uses 0.37 yet, so none moved; the KV generator takes it in stage 4. Tests:
+`runner/aeiou/tests/window.rs` (the demand clock past a recompute and a slot's wait, the
+window by demand-clock start, the cut by `demand_now`, a join's latest clock, the history
+walked and never issued, a run's refusal of it, the executor's judged groups and lateness),
+`case.rs`'s names and values of `late_pPP_s`, the builder's and the describer's.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

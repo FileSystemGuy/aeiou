@@ -147,6 +147,17 @@ parameters, least evicted first (`lru()` is ~~`[cached("touched")]`~~ `[cached("
 `[cached("freed"), -cached("pos")]`), never a held entry; `full`, what a store finding no room
 and no victim does; `c.timeline(..., resources={"slots": 16})`; `c.acquire(resource, n, hold)`
 and `c.release(hold)` (V34); a `lookup`'s `hold`; and `now()`, the lane's planned time (V30).
+Since contract 0.37 (2026-12-03, V41; brief item 83 (i)'s stage 3): `c.compute(ns,
+recompute=r)`, in a timeline alone, `ns` the demand part and `r` the time recomputing what
+storage did not give, which may read what the run found and moves the planned clock alone;
+`demand_now()`, the lane's demand clock (its planned time with every op and wait taking none
+and a recompute none), the cut at the end of a judged window written as `with
+c.when(demand_now() < W + M):` around each step; and `c.timeline(..., window={"history": H,
+"warmup": W, "measured": M})`, nanoseconds of the demand clock, parameters and literals, the
+lanes starting at −H and a measured group judged when its demand-clock start lies in [W, W +
+M]. The builder refuses a `recompute` outside a timeline and a `window` with other keys or
+without `warmup` and `measured`; the checker, an `ns` in a timeline that reads what follows the
+run.
 The builder refuses `acquire` and `release` outside a timeline, an unknown `cached` attribute,
 and an `order` or `full` with no capacity.
 Since contract 0.19 (2026-11-13, `DESIGN_REVIEW.md` §3.99, the note "Contract 0.19 proposed"):

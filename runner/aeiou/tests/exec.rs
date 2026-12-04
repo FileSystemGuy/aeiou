@@ -300,7 +300,7 @@ fn a_span_measures_from_its_launch_to_its_last_completion() {
     assert_eq!(when(&ops), pairs(&[("d/1", 0), ("d/2", 50), ("d/3", 70), ("d/4", 1070)]));
     let load = &st.spans["load"];
     // (planned start, D): launch at 50, done at 90; launch at 1010 + 60, done at 1090
-    assert_eq!(load, &[(10, 40), (1010, 20)]);
+    assert_eq!(load, &[(10, 40, 0), (1010, 20, 0)]);
     assert_eq!(st.body_lag, [60]);
 }
 
@@ -314,7 +314,7 @@ fn a_span_includes_its_edge_waits() {
     let body = tl(json!([{"parallel": {"index": "k", "width": 2, "body": [{"cond": {"if": {"eq": [{"index": "k"}, 0]}, "then": wr, "else": rd}}]}}]));
     let (ops, st) = run(body, |r, _| if r.lane == 1 && r.kind == aeiou::vm::OpKind::Open { 30 } else { 5 });
     assert_eq!(when(&ops), pairs(&[("kv/1", 0), ("kv/1", 30), ("kv/1", 35), ("kv/1", 40)]));
-    assert_eq!(st.spans["load"], [(10, 35)]);
+    assert_eq!(st.spans["load"], [(10, 35, 0)]);
     assert_eq!(st.edge_waits, 1);
 }
 
@@ -323,9 +323,9 @@ fn a_span_includes_its_edge_waits() {
 #[test]
 fn span_summaries_are_by_window_of_planned_start() {
     use aeiou::exec::{summarize, WINDOW_NS};
-    let mut ds: Vec<(i64, i64)> = (0..100).map(|i| (i, i + 1)).collect();
-    ds.push((WINDOW_NS, 500));
-    ds.push((WINDOW_NS + 5, 7));
+    let mut ds: Vec<(i64, i64, i64)> = (0..100).map(|i| (i, i + 1, 0)).collect();
+    ds.push((WINDOW_NS, 500, 0));
+    ds.push((WINDOW_NS + 5, 7, 0));
     let s = summarize(&ds);
     assert_eq!((s.count, s.sum, s.p50, s.p99, s.max), (102, 5050 + 507, 50, 100, 500));
     assert_eq!(s.windows, [(0, 100, 99), (1, 2, 500)]);
@@ -421,29 +421,29 @@ fn a_span_waits_for_the_bodies_it_joined() {
     let body = json!([span("load", json!([joined(json!([stat(1)])), joined(json!([stat(2)]))])), stat(3)]);
     let (ops, st) = run26(2, body, lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 0), ("d/3", 50)]));
-    assert_eq!(st.spans["load"], [(0, 50)]);
+    assert_eq!(st.spans["load"], [(0, 50, 0)]);
     assert_eq!(st.body_lag, [50]);
     // one worker lane: the second body queues behind the first, done at 70
     let body = json!([span("load", json!([joined(json!([stat(1)])), joined(json!([stat(2)])), stat(4)])), stat(3)]);
     let (ops, st) = run26(1, body, lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/4", 0), ("d/2", 20), ("d/3", 70)]));
-    assert_eq!(st.spans["load"], [(0, 70)]);
+    assert_eq!(st.spans["load"], [(0, 70, 0)]);
     // not joined: the lane does not wait, and D is its own ops' alone
     let free = json!({"submit": {"workers": "w", "body": [stat(1)]}});
     let (ops, st) = run_at("0.36", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/4", 0), ("d/3", 5)]));
-    assert_eq!(st.spans["load"], [(0, 5)]);
+    assert_eq!(st.spans["load"], [(0, 5, 0)]);
     // a submission after the span at the same instant, on the same worker lane: the joined body
     // is not held behind it (its gate opens only once the span has ended, which waits for the
     // body: found by the two-adapter abstract, whose stores' checks follow its span)
     let after = json!({"submit": {"workers": "w", "body": [stat(2)]}});
     let (ops, st) = run26(1, json!([span("load", json!([joined(json!([stat(1)]))])), after, stat(3)]), lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 20), ("d/3", 20)]));
-    assert_eq!(st.spans["load"], [(0, 20)]);
+    assert_eq!(st.spans["load"], [(0, 20, 0)]);
     // a joined body with no op, and a span with none of its own: nothing to wait for
     let (ops, st) = run26(1, json!([span("load", json!([joined(json!([]))])), stat(3)]), lat);
     assert_eq!(when(&ops), pairs(&[("d/3", 0)]));
-    assert_eq!(st.spans["load"], [(0, 0)]);
+    assert_eq!(st.spans["load"], [(0, 0, 0)]);
 }
 
 /// A span after a span that joined bodies issues nothing until those bodies are done (the
@@ -461,8 +461,8 @@ fn a_span_after_a_span_waits_for_the_firsts_bodies() {
     let body = json!([lookup, span("load", json!([joined(json!([stat(4)])), joined(json!([stat(5)]))])), stat(3)]);
     let (ops, st) = run26(2, body, lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 0), ("d/4", 50), ("d/5", 50), ("d/3", 55)]));
-    assert_eq!(st.spans["lookup"], [(0, 50)]);
-    assert_eq!(st.spans["load"], [(0, 5)]);
+    assert_eq!(st.spans["lookup"], [(0, 50, 0)]);
+    assert_eq!(st.spans["load"], [(0, 5, 0)]);
     // in one span the first lane's load would follow its own stat at 20, the other's not yet done
     let one = json!([span("load", json!([joined(json!([stat(1)])), joined(json!([stat(2)])), joined(json!([stat(4)])), joined(json!([stat(5)]))])), stat(3)]);
     let (ops, _) = run26(2, one, lat);
@@ -484,11 +484,11 @@ fn a_joined_bodys_loads_draw_on_its_spans_staging() {
     let (_, st) = run26(2, body(true), |_, _| 10);
     assert_eq!((st.staging[0].peak, st.staging[0].held), (12000, 0));
     assert_eq!(st.staging[0].drops, [(10, 12000)]);
-    assert_eq!(st.spans["load"], [(0, 30)]);
+    assert_eq!(st.spans["load"], [(0, 30, 0)]);
     // one worker lane: one read in flight at a time
     let (_, st) = run26(1, body(true), |_, _| 10);
     assert_eq!(st.staging[0].peak, 6000);
-    assert_eq!(st.spans["load"], [(0, 60)]);
+    assert_eq!(st.spans["load"], [(0, 60, 0)]);
     // a span naming no staging: nothing held
     let (_, st) = run26(2, body(false), |_, _| 10);
     assert!(st.staging.iter().all(|s| s.peak == 0 && s.drops.is_empty()), "{:?}", st.staging);

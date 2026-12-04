@@ -183,6 +183,14 @@ def now() -> Expr:
     return Plain({"now": {}})
 
 
+def demand_now() -> Expr:
+    """This lane's demand clock in nanoseconds (contract 0.37, rule V41): its planned time with
+    every op and wait taking none and a `compute`'s `recompute` none, a function of the demand;
+    a `demand` and a `compute`'s `ns` may read it. Only in a timeline, and not positional."""
+    from .nodes import Plain
+    return Plain({"demand_now": {}})
+
+
 def victim() -> Expr:
     """The key of the entry an `on_evict` body runs for (contract 0.19, rule V35), as
     `chunk_key` gives it."""

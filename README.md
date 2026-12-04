@@ -669,7 +669,7 @@ Not built, in rough order of interest:
   (decided 2026-12-03, `DESIGN_REVIEW.md` §3.100, the note "Load points and the SLA, under
   debate"; built in stages: stage 1, a run's directory `--results PREFIX` in place of
   `--report-json` and `--order-log`, checked at the gate on every host for being shared and
-  apart from the storage under test, built 2026-12-03; stage 2, contract 0.36, a measured `group` in place of `span` with the confidence bound `pPP_cCC_s` and a constraint's `invalid`, built 2026-12-03; stages 3 to 6, contracts 0.37 and 0.38,
+  apart from the storage under test, built 2026-12-03; stage 2, contract 0.36, a measured `group` in place of `span` with the confidence bound `pPP_cCC_s` and a constraint's `invalid`, built 2026-12-03; stage 3, contract 0.37, a lane's demand clock (`demand_now`), a `compute`'s `recompute`, and a timeline's judged `window` and history, with each measured group's floor from the dry run and its host lateness `late_pPP_s`, built 2026-12-03; stages 4 to 6, contract 0.38,
   the KV generator and case, the canonical state and its reset, not yet), and ~~the multi-node
   question (brief item 84)~~ a run of the KV case on several real hosts (brief item 84's stages
   built 2026-12-02).

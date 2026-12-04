@@ -56,7 +56,11 @@ pub struct Since {
 /// not an addition); its rows 0.30 and 0.31 below it.
 /// Emptied when the floor rose to 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span`
 /// retired for a measured `group`, not an addition); its rows 0.34 and 0.35 below it.
-pub const SINCE: &[Since] = &[];
+pub const SINCE: &[Since] = &[
+    Since { version: "0.37", what: "a `compute`'s `recompute`", used: |ast| ast.any_node(&|n| matches!(n, Node::Compute { recompute: Some(_), .. })) },
+    Since { version: "0.37", what: "a `demand_now`", used: |ast| ast.demand_now.load(std::sync::atomic::Ordering::Relaxed) },
+    Since { version: "0.37", what: "a timeline's `window`", used: |ast| ast.has_window() },
+];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
 /// needs that version (`None` at the floor).
@@ -406,7 +410,7 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
             out.insert(name.as_str());
         }
         ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
+        | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
         ExprNode::Published(arg) => arg.group().into_iter().for_each(|g| expr_refs(g, out)),
         ExprNode::Entry { group, index, .. } => {
             group.iter().for_each(|g| expr_refs(g, out));
@@ -478,6 +482,7 @@ fn unpositional(v: &ExprLike) -> Option<&'static str> {
         let Expr::Node(n) = e else { return None };
         match n.as_ref() {
             ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Now(_) => Some("V30"),
+            ExprNode::DemandNow(_) => Some("V41"),
             ExprNode::Prev { .. } => Some("V31"),
             // what a cache holds as the step being walked sees it (contract 0.29: these stand
             // where a `probe` and a `used` bound a name)
@@ -771,6 +776,7 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::SeqLen(_) => Some("seq_len"),
         ExprNode::ChunkKey { .. } => Some("chunk_key"),
         ExprNode::Now(_) => Some("now"),
+        ExprNode::DemandNow(_) => Some("demand_now"),
     }
 }
 
@@ -1346,7 +1352,7 @@ impl<'a> Checker<'a> {
             Expr::Node(n) => n,
         };
         match &**n {
-            ExprNode::Index(_) | ExprNode::At { .. } | ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } | ExprNode::Now(_)
+            ExprNode::Index(_) | ExprNode::At { .. } | ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } | ExprNode::Now(_) | ExprNode::DemandNow(_)
             | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => true,
             ExprNode::Ref(name) => scope.is_varying(name),
             ExprNode::Draw(_) => !scope.indices.is_empty(),
@@ -1625,9 +1631,24 @@ impl<'a> Checker<'a> {
                     self.err(&p(pp, &["scope"]), "not `global`, `host`, or an identifier");
                 }
             }
-            Node::Compute { ns } => {
+            Node::Compute { ns, recompute } => {
                 self.expr(ns, &p(pp, &["ns"]), scope, st, None);
                 self.int(ns, &p(pp, &["ns"]), scope);
+                // contract 0.37: in a timeline the demand part moves the demand clock, so it is
+                // the demand's; what follows the run goes in `recompute`
+                if st.timeline.is_some() {
+                    if let Some(what) = fed_read(ns, &st.fed) {
+                        self.err(&p(pp, &["ns"]), format!("reads {what}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; what follows the run is its `recompute` (V41)"));
+                    }
+                }
+                if let Some(r) = recompute {
+                    let rp = p(pp, &["recompute"]);
+                    if st.timeline.is_none() {
+                        self.err(&rp, "recompute: outside a timeline, where no clock is the demand's (V41)");
+                    }
+                    self.expr(r, &rp, scope, st, None);
+                    self.int(r, &rp, scope);
+                }
             }
             Node::Cond { test, then, otherwise } => {
                 self.expr(test, &p(pp, &["if"]), scope, st, None);
@@ -1716,7 +1737,19 @@ impl<'a> Checker<'a> {
                     self.err(&p(pp, &["sha256"]), "not a lowercase hex sha256");
                 }
             }
-            Node::Timeline { name, caches, resources, workers, order, body, .. } => {
+            Node::Timeline { name, caches, resources, workers, order, window, body, .. } => {
+                if let Some(w) = window {
+                    for (k, e) in [("history", w.history.as_ref()), ("warmup", Some(&w.warmup)), ("measured", Some(&w.measured))] {
+                        let Some(e) = e else { continue };
+                        let fp = p(pp, &["window", k]);
+                        if let Some(r) = plan_reads(e, None) {
+                            self.err(&fp, format!("its window's `{k}` reads `{r}`; it reads only parameters and literals (V41)"));
+                            continue;
+                        }
+                        self.expr(e, &fp, scope, st, None);
+                        self.int(e, &fp, scope);
+                    }
+                }
                 if !is_ident(name) {
                     self.err(&p(pp, &["name"]), "not an identifier");
                 }
@@ -2538,7 +2571,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             },
             ExprNode::Index(_) | ExprNode::Actor(_) | ExprNode::Count(_) | ExprNode::Dirs(_) | ExprNode::Len(_) | ExprNode::Run { .. } | ExprNode::Below { .. } | ExprNode::Published(_) | ExprNode::Size(_)
-            | ExprNode::Offset(_) | ExprNode::UnitIndex(_) | ExprNode::Units(_) | ExprNode::Chunks(_) | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => Some("int"),
+            | ExprNode::Offset(_) | ExprNode::UnitIndex(_) | ExprNode::Units(_) | ExprNode::Chunks(_) | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => Some("int"),
             ExprNode::Eq(_) | ExprNode::Ne(_) | ExprNode::Lt(_) | ExprNode::Le(_) | ExprNode::Gt(_) | ExprNode::Ge(_) | ExprNode::And(_)
             | ExprNode::Or(_) | ExprNode::Not(_) => Some("bool"),
             ExprNode::Cond(c) => {
@@ -2883,6 +2916,13 @@ impl<'a> Checker<'a> {
             ExprNode::Now(_) => {
                 if st.timeline.is_none() {
                     self.err(path, "now: outside a timeline, where nothing is planned (V30)");
+                }
+            }
+            ExprNode::DemandNow(_) => {
+                if st.timeline.is_none() {
+                    self.err(path, "demand_now: outside a timeline, where nothing is planned (V41)");
+                } else if let Some((what, _)) = st.op_body {
+                    self.err(path, format!("demand_now: in {what}, a lane of ops alone with no demand clock of its own (V41)"));
                 }
             }
             ExprNode::Cached(a) => {

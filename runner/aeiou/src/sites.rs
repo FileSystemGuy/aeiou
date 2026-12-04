@@ -47,6 +47,7 @@ pub fn annotate(ast: &Ast) {
         });
     }
     // the `let`s a `prev` reads keep their last two values as they are evaluated (`vm.rs`)
+    ast.demand_now.store(p.demand_now, std::sync::atomic::Ordering::Relaxed);
     let _ = ast.prev_names.set(std::mem::take(&mut p.prev));
 }
 
@@ -55,6 +56,8 @@ struct Path {
     parts: Vec<String>,
     /// The names `prev` reads, anywhere in the document (contract 0.15).
     prev: std::collections::HashSet<String>,
+    /// An expression reads `demand_now` (contract 0.37).
+    demand_now: bool,
 }
 
 impl Path {
@@ -155,6 +158,7 @@ fn expr(e: &Expr, p: &mut Path) {
     match node {
         ExprNode::Param(_) | ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
         | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
+        ExprNode::DemandNow(_) => p.demand_now = true,
         ExprNode::Used(c) | ExprNode::Entries(c) => {
             if let Some(i) = c.index() {
                 let what = if matches!(node, ExprNode::Used(_)) { "used" } else { "entries" };
@@ -323,8 +327,20 @@ fn node(n: &Node, p: &mut Path) {
             p.with(&[k, "batches"], |p| expr(batches, p));
             p.with(&[k, "body"], |p| body(b, p));
         }
-        Node::Compute { ns } => p.with(&[k, "ns"], |p| expr(ns, p)),
-        Node::Timeline { caches, resources, workers, body: b, .. } => {
+        Node::Compute { ns, recompute } => {
+            p.with(&[k, "ns"], |p| expr(ns, p));
+            if let Some(r) = recompute {
+                p.with(&[k, "recompute"], |p| expr(r, p));
+            }
+        }
+        Node::Timeline { caches, resources, workers, window, body: b, .. } => {
+            if let Some(w) = window {
+                for (f, e) in [("history", w.history.as_ref()), ("warmup", Some(&w.warmup)), ("measured", Some(&w.measured))] {
+                    if let Some(e) = e {
+                        p.with(&[k, "window", f], |p| expr(e, p));
+                    }
+                }
+            }
             for (i, t) in caches.iter().enumerate() {
                 if let Some(e) = &t.capacity {
                     p.with(&[k, "caches", &i.to_string(), "capacity"], |p| expr(e, p));

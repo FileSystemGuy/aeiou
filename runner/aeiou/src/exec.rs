@@ -53,13 +53,25 @@ enum Item {
     End { plan: i64 },
     /// The lane enters span `name` (planned at `plan`), its reads drawing on the staging of
     /// workers `staging`, or leaves the one it entered last.
-    SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64 },
+    SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64, judged: bool },
     /// A span's end at its planned instant: past its last op when a `compute` ends it
     /// (contract 0.36).
     SpanEnd { plan: i64 },
     /// A worker lane: the body lane `parent` submitted with `join` ends here (contract 0.26); the
     /// span that waits for it counts it done at the lane's previous completion.
     Joined { parent: usize },
+}
+
+/// A span a lane is in: its name, planned start, launch, the workers whose staging its reads
+/// draw on, whether it is judged (contract 0.37), and the host's lateness on its lane's ops so
+/// far.
+struct OpenSpan {
+    name: Arc<str>,
+    plan: i64,
+    launch: i64,
+    staging: Option<usize>,
+    judged: bool,
+    late: i64,
 }
 
 #[derive(Default)]
@@ -87,9 +99,8 @@ struct Lane {
     gates_queued: usize,
     timer: Option<i64>,
     ended: bool,
-    /// The span it is in: name, planned start, launch, and the workers whose staging its reads
-    /// draw on.
-    spans: Vec<(Arc<str>, i64, i64, Option<usize>)>,
+    /// The spans it is in, innermost last.
+    spans: Vec<OpenSpan>,
     /// It has issued an op.
     issued: bool,
     /// The stagings of the spans pushed to it and not ended, and the bodies the innermost has
@@ -161,8 +172,9 @@ pub struct Stats {
     pub staging: Vec<Staging>,
     /// The most paths the planner held (`Plan::paths`), sampled as it retires them.
     pub paths_peak: usize,
-    /// Each span's (planned start, D) by name, ns, in the order they ended.
-    pub spans: BTreeMap<Arc<str>, Vec<(i64, i64)>>,
+    /// Each judged span's (planned start, D, the host's lateness summed over its lane's ops) by
+    /// name, ns, in the order they ended.
+    pub spans: BTreeMap<Arc<str>, Vec<(i64, i64, i64)>>,
     /// The final L of each lane of the timeline's body that issued an op (a session's; worker
     /// and eviction lanes' L is reported, never carried, so not here).
     pub body_lag: Vec<i64>,
@@ -558,7 +570,7 @@ impl Exec {
                 self.lane(lane).q.push_back(Item::End { plan });
                 self.dirty.push(lane);
             }
-            Planned::SpanBegin { lane, name, staging, plan } => {
+            Planned::SpanBegin { lane, name, staging, plan, judged } => {
                 *self.open_win.entry(plan.div_euclid(WINDOW_NS)).or_default() += 1;
                 if let Some((w, wname, bytes)) = &staging {
                     self.staging(*w, wname, *bytes);
@@ -567,7 +579,7 @@ impl Exec {
                 let l = self.lane(lane);
                 l.span_stagings.push(staging);
                 l.span_joins.push(0);
-                l.q.push_back(Item::SpanBegin { name, staging, plan });
+                l.q.push_back(Item::SpanBegin { name, staging, plan, judged });
                 self.dirty.push(lane);
             }
             Planned::SpanEnd { lane, plan } => {
@@ -681,6 +693,9 @@ impl Exec {
                         lane.l = lane.l.max(ready - r.plan);
                     }
                     self.stats.lateness.add((now - ready).max(0) as u64);
+                    for s in &mut lane.spans {
+                        s.late += (now - ready).max(0);
+                    }
                     if let (false, Some(c), None) = (lane.queue, self.ceiling_ns, self.stats.ceiling) {
                         if lane.l > c {
                             self.stats.ceiling = Some((now, l, lane.l));
@@ -715,7 +730,7 @@ impl Exec {
                     }
                     // a write's bytes were staged at its submission; a load's, a read in a span
                     // naming a staging, are from now until it completes
-                    let load = if r.kind == OpKind::Read { lane.spans.last().and_then(|s| s.3).or(lane.load_staging) } else { None };
+                    let load = if r.kind == OpKind::Read { lane.spans.last().and_then(|s| s.staging).or(lane.load_staging) } else { None };
                     let held = match load {
                         Some(w) => {
                             let st = &mut self.stats.staging[w];
@@ -798,8 +813,8 @@ impl Exec {
                 Item::SpanBegin { plan, .. } => {
                     // launched when the lane reaches it: its plan plus L, or its previous completion
                     let launch = (plan + if lane.queue { 0 } else { lane.l }).max(lane.last);
-                    let Some(Item::SpanBegin { name, staging, plan }) = lane.q.pop_front() else { unreachable!() };
-                    lane.spans.push((name, plan, launch, staging));
+                    let Some(Item::SpanBegin { name, staging, plan, judged }) = lane.q.pop_front() else { unreachable!() };
+                    lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0 });
                 }
                 Item::SpanEnd { plan: end } => {
                     // its end: its last op's completion, or, when a `compute` stands last in it
@@ -807,16 +822,19 @@ impl Exec {
                     // launch would be
                     let end = (*end + if lane.queue { 0 } else { lane.l }).max(lane.last);
                     lane.q.pop_front();
-                    let (name, plan, launch, _) = lane.spans.pop().expect("a span's end follows its begin");
+                    let OpenSpan { name, plan, launch, judged, late, .. } = lane.spans.pop().expect("a span's end follows its begin");
                     let d = end.max(launch) - launch;
                     let w = plan.div_euclid(WINDOW_NS);
                     if let Some(n) = self.open_win.get_mut(&w) {
                         *n -= 1;
                     }
+                    if !judged {
+                        continue;
+                    }
                     if self.watching {
                         self.win_d.entry((w, name.clone())).or_default().push(d);
                     }
-                    self.stats.spans.entry(name).or_default().push((plan, d));
+                    self.stats.spans.entry(name).or_default().push((plan, d, late));
                 }
                 Item::End { plan } => {
                     let plan = *plan;
@@ -1173,12 +1191,12 @@ pub fn quantile(sorted: &[i64], q: f64) -> i64 {
     sorted[rank - 1]
 }
 
-/// Summarize spans given as (planned start, D).
-pub fn summarize(ds: &[(i64, i64)]) -> SpanSummary {
-    let mut all: Vec<i64> = ds.iter().map(|(_, d)| *d).collect();
+/// Summarize spans given as (planned start, D, lateness).
+pub fn summarize(ds: &[(i64, i64, i64)]) -> SpanSummary {
+    let mut all: Vec<i64> = ds.iter().map(|(_, d, _)| *d).collect();
     all.sort_unstable();
     let mut by: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-    for (p, d) in ds {
+    for (p, d, _) in ds {
         by.entry(p.div_euclid(WINDOW_NS)).or_default().push(*d);
     }
     let windows: Vec<(i64, u64, i64)> = by

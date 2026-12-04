@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.36";
+pub const AST_VERSION: &str = "0.37";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -60,6 +60,10 @@ pub struct Ast {
     /// empty before, and then no `let` keeps its values for `prev`.
     #[serde(skip)]
     pub prev_names: std::sync::OnceLock<std::collections::HashSet<String>>,
+    /// Whether an expression anywhere reads `demand_now` (contract 0.37), filled by
+    /// `sites::annotate` as `prev_names` is.
+    #[serde(skip)]
+    pub demand_now: std::sync::atomic::AtomicBool,
     /// The document's `group`s (contract 0.35), filled by `parse` when it splices them into
     /// their parents once the sites are annotated: the statements past it never see one.
     #[serde(skip)]
@@ -194,6 +198,16 @@ impl Ast {
         self.actors.values().any(|a| body_has_timeline(&a.body))
     }
 
+    /// Whether a statement anywhere in the document is one `f` holds of.
+    pub fn any_node(&self, f: &dyn Fn(&Node) -> bool) -> bool {
+        self.actors.values().any(|a| any_node(&a.body, f))
+    }
+
+    /// Whether a timeline declares a `window` (contract 0.37) anywhere in the document.
+    pub fn has_window(&self) -> bool {
+        self.actors.values().any(|a| any_node(&a.body, &|n| matches!(n, Node::Timeline { window: Some(_), .. })))
+    }
+
     /// Whether a `demand` (contract 0.30) is anywhere in the document.
     pub fn has_demand(&self) -> bool {
         fn walk(nodes: &[Node]) -> bool {
@@ -259,13 +273,6 @@ pub fn any_node(nodes: &[Node], f: &dyn Fn(&Node) -> bool) -> bool {
             _ => false,
         }
     })
-}
-
-impl Ast {
-    /// Whether a statement anywhere in the document is one `f` holds of.
-    pub fn any_node(&self, f: &dyn Fn(&Node) -> bool) -> bool {
-        self.actors.values().any(|a| any_node(&a.body, f))
-    }
 }
 
 /// Whether a timeline whose order follows the run is anywhere in `nodes`.
@@ -575,6 +582,9 @@ pub enum ExprNode {
     ChunkKey { seq: Expr, chunk: Expr, per: Expr },
     /// This lane's planned time in nanoseconds (contract 0.18, rule V30).
     Now(NowArg),
+    /// This lane's demand clock in nanoseconds (contract 0.37, rule V41): its planned time with
+    /// every op and wait taking none and a `compute`'s `recompute` none, a function of the demand.
+    DemandNow(NowArg),
     /// An attribute of the entry a tier's `order` is computed for (contract 0.18, rule V33).
     Cached(CachedAttr),
     /// What a cache of the enclosing timeline holds at the lane's planned instant, in the
@@ -590,6 +600,18 @@ pub enum ExprNode {
     /// In an `on_evict` body, the member of the cache its victim was evicted from (contract
     /// 0.31; 0 for a cache declared without `count`).
     Member(NowArg),
+}
+
+/// A timeline's window (contract 0.37, rule V41), each in nanoseconds of the demand clock: its
+/// lanes start at `-history` (0 when absent), and a measured group is judged when its demand-clock
+/// start lies in `[warmup, warmup + measured]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    #[serde(default)]
+    pub history: Option<Expr>,
+    pub warmup: Expr,
+    pub measured: Expr,
 }
 
 /// `now` and `victim` take no argument: `{"now": {}}`.
@@ -1219,7 +1241,10 @@ pub enum Node {
     Take { channel: String },
     Loader { name: String, index: String, workers: Expr, prefetch: Expr, batches: Expr, #[serde(default)] ordered: Option<bool>, body: Body },
     Barrier { scope: String },
-    Compute { ns: Expr },
+    /// Emulated compute: `ns` its demand part, on the lane's demand clock as on its planned one;
+    /// `recompute` (contract 0.37, rule V41; in a timeline alone) a part that may read what the
+    /// run found, on the planned clock alone.
+    Compute { ns: Expr, #[serde(default)] recompute: Option<Expr> },
     Cond { #[serde(rename = "if")] test: Expr, then: Body, #[serde(default, rename = "else")] otherwise: Option<Body> },
     Phase { name: Expr, body: Body },
     /// Statements that are one in their parent (contract 0.35, rule V40): the draws in it keyed
@@ -1254,6 +1279,9 @@ pub enum Node {
         /// or, `lanes`, the seed, the site, and the loop indices alone.
         #[serde(default)]
         keyed: TlKeyed,
+        /// The judged window and the history before it (contract 0.37, rule V41).
+        #[serde(default)]
+        window: Option<Window>,
         body: Body,
     },
     /// `body` run on a worker lane of `workers` at this lane's planned instant: lane (submission
@@ -1648,5 +1676,74 @@ pub enum TlOrder {
 impl TlOrder {
     pub fn is_plan(&self) -> bool {
         *self == TlOrder::Plan
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn doc(body: Value) -> Ast {
+        parse(&json!({"ast": "0.36", "name": "t",
+            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
+            "actors": {"gpu": {"count": 1, "body": body}}}).to_string())
+        .unwrap_or_else(|e| panic!("{e:#}"))
+    }
+
+    fn stat(key: i64) -> Value {
+        json!({"stat": {"file": {"object": {"namespace": "kv", "fields": {"key": key}}}, "expect": ["ENOENT"]}})
+    }
+
+    /// The walks reach the bodies of a `cond`'s `else` and of an `answer`'s branches.
+    #[test]
+    fn the_walks_reach_every_branch() {
+        let a = doc(json!([{"cond": {"if": {"eq": [1, 1]}, "then": [], "else": [{"demand": {"values": {"lane": 0, "len": 1}}}]}}]));
+        assert!(a.has_demand());
+        let a = doc(json!([{"cond": {"if": {"eq": [1, 1]}, "then": [stat(0)]}}]));
+        assert!(!a.has_demand());
+        let a = doc(json!([{"answer": {"op": stat(0), "match": {"errno": ["ENOENT"]}, "plan": {"eq": [1, 1]},
+            "then": [{"group": {"name": "g1", "measure": "m1", "body": [stat(1)]}}],
+            "else": [{"group": {"name": "g2", "measure": "m2", "body": [stat(2)]}}]}}]));
+        assert_eq!(a.span_names().into_iter().collect::<Vec<_>>(), ["m1", "m2"]);
+        let body = &doc(json!([{"cond": {"if": {"eq": [1, 1]}, "then": [stat(0)], "else": [{"close": {"file": {"object": {"namespace": "kv", "fields": {"key": 3}}}, "expect": ["EBADF"]}}]}}])).actors["gpu"].body;
+        assert!(any_node(body, &|n| n.expect().is_some_and(|e| e == ["EBADF"])));
+        assert!(!any_node(body, &|n| matches!(n, Node::Keep { .. })));
+    }
+
+    /// Every word's name is the one it is read by.
+    #[test]
+    fn names_read_back() {
+        for k in ["int", "float", "bool", "str", "dist", "array"] {
+            assert_eq!(serde_json::from_value::<Kind>(json!(k)).unwrap().name(), k);
+        }
+        for c in ["stored", "touched", "freed", "hits", "pos", "size"] {
+            assert_eq!(serde_json::from_value::<CachedAttr>(json!(c)).unwrap().name(), c);
+        }
+        for f in ["skip", "wait", "fail"] {
+            assert_eq!(serde_json::from_value::<Full>(json!(f)).unwrap().name(), f);
+        }
+        for f in FallocFlag::ALL {
+            assert_eq!(FallocFlag::from_name(f.name()), Some(f));
+        }
+    }
+
+    #[test]
+    fn a_mode_fallocate_refuses() {
+        use FallocFlag::*;
+        assert_eq!(FallocFlag::refused(&[COLLAPSE_RANGE, KEEP_SIZE]).as_deref(), Some("COLLAPSE_RANGE with KEEP_SIZE: it takes no other flag"));
+        assert_eq!(FallocFlag::refused(&[ZERO_RANGE, KEEP_SIZE]), None);
+    }
+
+    #[test]
+    fn an_array_of_arrays_is_refused() {
+        let e = serde_json::from_value::<Param>(json!({"kind": "array", "items": "array"})).unwrap_err().to_string();
+        assert!(e.contains("`items` may not be `array`"), "{e}");
+    }
+
+    #[test]
+    fn a_fresh_clones_its_count() {
+        let f: Fresh = serde_json::from_value(json!(3)).unwrap();
+        assert_eq!(format!("{:?}", f.clone().n), format!("{:?}", f.n));
     }
 }

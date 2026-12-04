@@ -41,7 +41,20 @@ RESERVED = ("replicas", "tp", "pp", "gpus")
 # an addition); its rows 0.30 and 0.31 below it. Emptied when the floor rose to 0.36 (2026-12-03,
 # brief item 83 (i)'s stage 2: `span` retired for a measured `group`, not an addition); its rows
 # 0.34 and 0.35 below it.
-SINCE: list = []
+SINCE: list = [
+    ("0.37", "a `compute`'s `recompute`", lambda ast: _any_node(ast, lambda k, a: k == "compute" and "recompute" in a)),
+    ("0.37", "a `demand_now`", lambda ast: _has_key(ast.get("actors", {}), "demand_now")),
+    ("0.37", "a timeline's `window`", lambda ast: _any_node(ast, lambda k, a: k == "timeline" and "window" in a)),
+]
+
+
+def _has_key(v, key: str) -> bool:
+    """Whether an object anywhere in `v` has the key `key` alone: an expression of that kind."""
+    if isinstance(v, list):
+        return any(_has_key(x, key) for x in v)
+    if isinstance(v, dict):
+        return (len(v) == 1 and key in v) or any(_has_key(x, key) for x in v.values())
+    return False
 
 
 def _any_node(ast: dict, test) -> bool:
@@ -334,6 +347,8 @@ def unpositional(v):
     k, a = next(iter(v.items()))
     if k in ("published", "entry", "now"):
         return "V30"
+    if k == "demand_now":
+        return "V41"
     if k == "prev":
         return "V31"
     if k in ("run", "below", "used", "entries"):
@@ -1113,7 +1128,7 @@ class Check:
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
             return kinds.pop() if len(kinds) == 1 else None
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
-                 "seq_len", "chunk_key", "now", "cached", "used", "entries", "victim", "member"):
+                 "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member"):
             return "int"
         if k in ("fresh", "shared", "prefix", "cat"):
             return "seq"
@@ -1334,7 +1349,7 @@ class Check:
         if not isinstance(e, dict):
             return False
         k, a = next(iter(e.items()))
-        if k in ("index", "at", "published", "entry", "prev", "now", "cached", "used", "entries", "victim", "member"):
+        if k in ("index", "at", "published", "entry", "prev", "now", "demand_now", "cached", "used", "entries", "victim", "member"):
             return True
         if k == "fresh":                     # new blocks at every position, as a draw
             return bool(scope.indices) or self.varies(a, scope)
@@ -1387,6 +1402,17 @@ class Check:
     def n_compute(self, a, p, scope):
         self.expr(a["ns"], p + ["ns"], scope)
         self.typed(a["ns"], p + ["ns"], scope)
+        # contract 0.37: in a timeline the demand part moves the demand clock, so it is the
+        # demand's; what follows the run goes in `recompute`; as the runner's
+        if self.timeline is not None:
+            what = fed_read(a["ns"], self.fed)
+            if what:
+                self.err(p + ["ns"], f"reads {what}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; what follows the run is its `recompute` (V41)")
+        if "recompute" in a:
+            if self.timeline is None:
+                self.err(p + ["recompute"], "recompute: outside a timeline, where no clock is the demand's (V41)")
+            self.expr(a["recompute"], p + ["recompute"], scope)
+            self.typed(a["recompute"], p + ["recompute"], scope)
 
     def n_cond(self, a, p, scope):
         self.expr(a["if"], p + ["if"], scope)
@@ -1539,6 +1565,16 @@ class Check:
         if self.timeline is not None:
             self.err(p, f"a timeline inside timeline `{self.timeline[0]}`: lanes are planned in one timeline at a time (V30)")
             return
+        for k in ("history", "warmup", "measured"):
+            if k not in a.get("window", {}):
+                continue
+            e = a["window"][k]
+            r = plan_reads(e, None)
+            if r:
+                self.err(p + ["window", k], f"its window's `{k}` reads `{r}`; it reads only parameters and literals (V41)")
+                continue
+            self.expr(e, p + ["window", k], scope)
+            self.typed(e, p + ["window", k], scope)
         self.caches = {}
         on_evict = []
         # declared to the timeline's body only once every one is checked: a capacity or an order
@@ -2021,6 +2057,11 @@ class Check:
         elif k == "now":
             if self.timeline is None:
                 self.err(p, "now: outside a timeline, where nothing is planned (V30)")
+        elif k == "demand_now":
+            if self.timeline is None:
+                self.err(p, "demand_now: outside a timeline, where nothing is planned (V41)")
+            elif self.op_body:
+                self.err(p, f"demand_now: in {self.op_body[0]}, a lane of ops alone with no demand clock of its own (V41)")
         elif k == "cached":
             if not self.in_order:
                 self.err(p, f"cached `{a}`: outside a cache's `order` (V33)")

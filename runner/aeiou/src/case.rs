@@ -342,7 +342,14 @@ fn is_ident(s: &str) -> bool {
 fn span_name(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("result.group.")?;
     let (span, stat) = rest.split_once('.')?;
-    (is_ident(span) && (SPAN_STATS.iter().any(|(s, _)| *s == stat) || bound_stat(stat).is_some())).then_some((span, stat))
+    (is_ident(span) && (SPAN_STATS.iter().any(|(s, _)| *s == stat) || bound_stat(stat).is_some() || late_stat(stat).is_some())).then_some((span, stat))
+}
+
+/// The percentile of a lateness statistic, `late_pPP_s` (contract 0.37): of each judged
+/// instance's host lateness summed over its lane's ops, a whole percent from 1 to 99.
+pub fn late_stat(stat: &str) -> Option<u32> {
+    let p = stat.strip_prefix("late_p")?.strip_suffix("_s")?;
+    (!p.is_empty() && p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()) && !p.starts_with('0')).then(|| p.parse().ok()).flatten()
 }
 
 /// The percentile and confidence of a bound's statistic, `pPP_cCC_s`, each a whole percent
@@ -758,8 +765,15 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
     }
     for w in wanted {
         let Some((g, stat)) = span_name(w) else { continue };
-        let (Some((p, c)), Some(ds)) = (bound_stat(stat), report.stats.spans.get(g)) else { continue };
-        let mut d: Vec<i64> = ds.iter().map(|(_, d)| *d).collect();
+        let Some(ds) = report.stats.spans.get(g) else { continue };
+        if let Some(p) = late_stat(stat) {
+            let mut l: Vec<i64> = ds.iter().map(|x| x.2).collect();
+            l.sort_unstable();
+            out.insert(w.clone(), s(crate::exec::quantile(&l, p as f64 / 100.0)));
+            continue;
+        }
+        let Some((p, c)) = bound_stat(stat) else { continue };
+        let mut d: Vec<i64> = ds.iter().map(|x| x.1).collect();
         d.sort_unstable();
         out.insert(w.clone(), Num::F(bound_of(&d, p, c) / 1e9));
     }
@@ -781,10 +795,10 @@ mod tests {
     /// the runner defines; any other is not a name of the runner (brief item 72 (7) step 5).
     #[test]
     fn span_and_lag_names_are_results() {
-        for n in ["result.group.load.count", "result.group.load.sum_s", "result.group.load.p50_s", "result.group.load.p99_s", "result.group.load.max_s", "result.group.load.window_p99_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
+        for n in ["result.group.load.count", "result.group.load.sum_s", "result.group.load.p50_s", "result.group.load.p99_s", "result.group.load.max_s", "result.group.load.window_p99_s", "result.group.load.late_p99_s", "result.group.load.late_p5_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
             assert_eq!(when_of(n), Some(When::After), "{n}");
         }
-        for n in ["result.group.load", "result.group.load.p98_s", "result.group..p99_s", "result.lag.mean_s", "result.group.a.b.p99_s"] {
+        for n in ["result.group.load", "result.group.load.p98_s", "result.group..p99_s", "result.lag.mean_s", "result.group.a.b.p99_s", "result.group.load.late_p100_s", "result.group.load.late_p05_s", "result.group.load.late_p_s"] {
             assert_eq!(when_of(n), None, "{n}");
         }
     }
@@ -820,9 +834,9 @@ mod tests {
     fn a_runs_spans_and_lag_are_results() {
         let mut r = crate::run::Report::merge_all(vec![]);
         assert!(!results(&r, &[]).keys().any(|k| k.starts_with("result.group.") || k.starts_with("result.lag.")));
-        r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000), (crate::exec::WINDOW_NS, 3_000_000_000)]);
+        r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000, 4_000_000), (crate::exec::WINDOW_NS, 3_000_000_000, 1_000_000)]);
         r.stats.lane_lag = vec![0, 2_000_000_000];
-        let wanted = ["result.group.load.p50_c95_s".to_string(), "result.group.load.p99_c95_s".to_string(), "result.group.gone.p99_c95_s".to_string(), "result.elapsed_s".to_string()];
+        let wanted = ["result.group.load.late_p50_s".to_string(), "result.group.load.late_p99_s".to_string(), "result.group.load.p50_c95_s".to_string(), "result.group.load.p99_c95_s".to_string(), "result.group.gone.p99_c95_s".to_string(), "result.elapsed_s".to_string()];
         let got = results(&r, &wanted);
         // two values bound the median at 95 % only with the larger (P(X < 2) = 0.75 < 0.95: none)
         assert_eq!(got["result.group.load.p50_c95_s"], Num::F(f64::INFINITY));
@@ -840,6 +854,9 @@ mod tests {
         assert_eq!(f("result.group.load.window_p99_s"), 3.0);
         assert_eq!(f("result.lag.p50_s"), 0.0);
         assert_eq!(f("result.lag.max_s"), 2.0);
+        // each instance's host lateness, its nearest-rank percentile (contract 0.37)
+        assert_eq!(f("result.group.load.late_p50_s"), 0.001);
+        assert_eq!(f("result.group.load.late_p99_s"), 0.004);
     }
 
     /// The constraints a run watches, certain to fail once a window closes above them: a span's

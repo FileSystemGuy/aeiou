@@ -2128,9 +2128,9 @@ numbers; the order is this note's.
         checked against its configuration (done the same day); 1, `--results` and the gate's
         results check, for every workload (built the same day, `runner/aeiou/src/results.rs`); 2 (built the same day), contract 0.36, `group` with `measure` (`span`
         retired, the floor 0.36), measured groups holding `acquire` and `compute` and nesting,
-        `result.group.` and the bound's names, a constraint's `invalid`; 3, contract 0.37, the
-        demand and recompute parts of `compute`, the demand clock an expression, a timeline's W,
-        M, and H, the floor and L̄ from the dry run, `aeiou run` refusing H > 0; 4, the KV
+        `result.group.` and the bound's names, a constraint's `invalid`; 3 (built the same day, its six points decided before it, the note "Stage 3, built"), contract 0.37, the
+        demand and recompute parts of `compute`, the demand clock an expression (`demand_now`), a timeline's W,
+        M, and H (`window`), the floor and L̄ from the dry run (each measured group's D as planned and on the demand clock), `aeiou run` refusing H > 0, `late_pPP_s`, and the 10 ms gate dropped for a timeline with a window; 4, the KV
         generator (the classifier in `kit/`, turns of steps, P3's compute, the `ttft` group, the
         new `sessions_copy`) and the Scout case (its SLA and lateness constraints, the floor in
         `shape.json`, the catalog's α check), runs at H = 0; 5, contract 0.38, brief item 59's

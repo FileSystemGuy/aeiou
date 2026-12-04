@@ -593,10 +593,35 @@ each is a recorded decision and the golden tests pin them.
   refuses in it. Nothing stops a run early on it: a watched constraint is a timeline's. An
   actor whose body holds a timeline issues nothing outside it yet, and a span there is
   refused when the run plans (`plan.rs`).
+- **The demand clock and the window** (contract 0.37, V41, 2026-12-03; brief item 83 (i)'s
+  stage 3; `DESIGN_REVIEW.md` §3.100, "Stage 3, built"; `vm.rs`'s `Vm::dclock`, `TlShared::judged`
+  and `groups`, `exec.rs`'s `OpenSpan`, `dryrun.rs`'s `history` and `groups`). Each lane keeps a
+  **demand clock** beside its planned one: a `compute` moves it by `ns` alone (the planned clock
+  by `ns` plus `recompute`); an op, a fed op's completion, a wait for a resource or for room in
+  a full cache move it not at all; a forked, submitted, or evicted lane starts from its
+  parent's, and a joined `parallel`'s parent goes on at the latest of its members'. So it is a
+  function of the demand, the same on every system under test and in every run; `demand_now`
+  reads it. A timeline's `window {history, warmup, measured}` is evaluated when the walk enters
+  it: its lanes start at −H on both clocks (a timed cache's first tick the first k × `every`
+  past −H); a measured group's begin is **judged** when its demand-clock start lies in [W, W +
+  M], every one when the timeline declares no window, and only a judged instance enters the
+  run's `result.group.*` (the executor drops the rest at their end, so a window's p99 and the
+  bound count them alone) and the dry run's groups. The executor sums each open measured group's
+  host lateness over the ops its lane issues while it is open (nested groups each), the third
+  number of `Stats::spans`, read by `late_pPP_s`. The dry run sends an op planned before time
+  zero to `Sink::history`, counted apart (`history: ops N  read …  written …, planned before
+  time zero and never issued`) and out of the fingerprint and the metrics; a `demand` there
+  counts. It also reports each measured group's judged instances as planned: `group M: n=…
+  floor (planned D) p50 … p99 … max …  demand-clock D mean … p50 … p99 …`, the first the floor
+  ideal storage gives (the slots' waits in it), the second what the demand alone takes (a
+  `session` group's mean is L̄, P1). `aeiou run` refuses a history (H > 0) when its walk enters
+  the timeline, until the state at time zero is made (stage 5).
 - **Validity and stopping** (2026-11-14, step 5). Every timeline op's **lateness**, its issue
   less its `ready` (the host's, never the system under test's), is a histogram; a run whose
   lateness p99 passes 10 ms (`exec::LATENESS_P99_MAX_NS`, the user's choice) is invalid, exit 1:
-  the host could not issue the plan on time. A **certain failure** is a would-be drop, a body
+  the host could not issue the plan on time. Not for a run of an abstract whose timeline
+  declares a `window` (contract 0.37, question 8 of the note): its case's lateness budget, a
+  constraint with `invalid = true` over `late_pPP_s`, judges it in place of the fixed 10 ms. A **certain failure** is a would-be drop, a body
   lane's L past `--lag-ceiling SECS`, or a case's constraint `result.group.MEASURE.window_p99_s` or
   `.max_s` `<=` (or `<`) a number already lost (`case::watches`): the executor keeps D by window
   of planned start while one is watched, and a window **closes** once the planner is past its end
@@ -3224,6 +3249,7 @@ defined once here; a change of a definition is a recorded decision:
 | `result.group.MEASURE.count` | after | the measured groups of that `measure` that ended (`result.span.SPAN.` until contract 0.36, 2026-12-03), in a timeline's lanes (contract 0.20) or outside a timeline (contract 0.24; §2 "D and lag, reported"); SPAN must be a span of the abstract, checked when the lock is read |
 | `result.group.MEASURE.sum_s`, `.p50_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median and 99th percentile, and largest, in seconds |
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
+| `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' issue less their `ready`) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |
 | `result.group.MEASURE.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |
 | `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds |
 

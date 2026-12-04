@@ -2151,7 +2151,7 @@ def test_a_store_that_touches_holds_and_binds_what_it_found():
         t = cache("t", [cached("freed"), cached("pos")], capacity=P.n, full="wait")
         with a.timeline("tl", caches=[t]):
             f, tk = a.store(t, keys("j", 2, lambda j: j + 10, frm=3), present="touch", hold="p", found="f", taken="tk")
-            a.compute(f + tk.len)
+            a.compute(0, recompute=f + tk.len)        # what a store found follows the run (V41)
             a.release("p")
     ast = w.build()
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
@@ -2403,8 +2403,9 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements,
     # and 0.35 (2026-12-02, brief item 87) the group
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
-    assert check.SINCE == []
-    assert check.VERSIONS == ["0.36"]
+    # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window
+    assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`")]
+    assert check.VERSIONS == ["0.36", "0.37"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2475,7 +2476,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -2972,3 +2973,44 @@ def test_an_answered_stands_in_a_group_of_its_span():
     ast = w.build()
     assert ast["ast"] == "0.36"
     validate(ast)
+
+
+def test_a_recompute_demand_now_and_a_window_serialize_validate_and_are_contract_0_37():
+    """Contract 0.37, rule V41 (brief item 83 (i)'s stage 3): a `compute`'s `recompute`, moving
+    the planned clock alone; `demand_now()`, the lane's demand clock; and a timeline's `window`,
+    W and M judging the measured groups and H the history. Each makes a document 0.37's; the
+    builder refuses a recompute outside a timeline and a window with keys of its own, the
+    checker a demand part that reads what follows the run."""
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with a.timeline("tl", order="run", window={"history": 100, "warmup": 5, "measured": P.n}):
+            with a.loop("i", 3):
+                with a.when(demand_now() < 30):
+                    a.compute(10, recompute=5)
+                    a.stat(ds.file(1))
+    ast = w.build()
+    assert ast["ast"] == "0.37"
+    tl = ast["actors"]["gpu"]["body"][0]["timeline"]
+    assert tl["window"] == {"history": 100, "warmup": 5, "measured": {"param": "n"}}
+    cond = tl["body"][0]["loop"]["body"][0]["cond"]
+    assert cond["if"] == {"lt": [{"demand_now": {}}, 30]}
+    assert cond["then"][0] == {"compute": {"ns": 10, "recompute": 5}}
+    validate(ast)
+    # each alone makes 0.37's; none, 0.36's
+    for body, want in ((lambda a: a.compute(1, recompute=1), "0.37"), (lambda a: a.demand(t=demand_now()), "0.37"), (lambda a: a.compute(1), "0.36")):
+        w, P, ds = _wl()
+        with w.actor("gpu") as a:
+            with a.timeline("tl"):
+                body(a)
+        assert w.build()["ast"] == want
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        with pytest.raises(BuildError, match=r"compute: a recompute outside a timeline, where no clock is the demand's \(V41\)"):
+            a.compute(1, recompute=2)
+        with pytest.raises(BuildError, match=r"window takes `warmup` and `measured`, and `history`"):
+            with a.timeline("tl", window={"warmup": 1}):
+                pass
+    bad = json.loads(json.dumps(ast))
+    bad["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"][0]["cond"]["then"][0]["compute"]["ns"] = {"now": {}}
+    with pytest.raises(BuildError, match=r"reads `now`, which follows the run: a `compute`'s `ns` in a timeline is its demand part"):
+        validate(bad)

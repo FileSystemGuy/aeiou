@@ -641,7 +641,7 @@ pub struct Stats {
     /// A timeline's spans' (planned start, D) by name, and its body lanes' final L, ns (brief
     /// item 72 (7) step 5, `exec.rs`); concatenated over actors and hosts.
     #[serde(default)]
-    pub spans: BTreeMap<String, Vec<(i64, i64)>>,
+    pub spans: BTreeMap<String, Vec<(i64, i64, i64)>>,
     #[serde(default)]
     pub lane_lag: Vec<i64>,
     /// A timeline's workers' staging, by workers name (contract 0.20, 0.21).
@@ -1686,7 +1686,7 @@ impl ActorState {
             None => {
                 let (name, at) = self.spans.pop().expect("a span's end follows its begin");
                 let start = at.saturating_duration_since(sh.origin).as_nanos() as i64;
-                self.st.spans.entry(name.to_string()).or_default().push((start, at.elapsed().as_nanos() as i64));
+                self.st.spans.entry(name.to_string()).or_default().push((start, at.elapsed().as_nanos() as i64, 0));
             }
         }
     }

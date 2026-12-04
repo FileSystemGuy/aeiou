@@ -62,6 +62,13 @@ pub struct DryRun {
     /// The demand's fingerprint and its statements (contract 0.30, `Vm::demand`).
     pub demand: u64,
     pub demands: u64,
+    /// A timeline's ops planned before time zero, in its window's history (contract 0.37):
+    /// counted apart, never issued, not in the fingerprint.
+    pub history: Stats,
+    /// Each measured group's judged instances as planned, (D on the planned clock, D on the
+    /// demand clock), by measure (contract 0.37): the first the floor on ideal storage, the
+    /// slots' waits in it; the second what the demand alone takes.
+    pub groups: BTreeMap<String, Vec<(i64, i64)>>,
     pub compute_ns: i128,
     pub barriers: u64,
     pub takes: u64,
@@ -104,6 +111,10 @@ impl DryRun {
         self.fingerprint = self.fingerprint.wrapping_add(o.fingerprint);
         self.demand = self.demand.wrapping_add(o.demand);
         self.demands += o.demands;
+        self.history.merge(&o.history);
+        for (k, v) in &o.groups {
+            self.groups.entry(k.clone()).or_default().extend_from_slice(v);
+        }
         self.compute_ns += o.compute_ns;
         self.barriers += o.barriers;
         self.takes += o.takes;
@@ -159,6 +170,17 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
     fn demand(&mut self, sum: u64, n: u64) {
         self.demand = self.demand.wrapping_add(sum);
         self.demands += n;
+    }
+
+    fn groups(&mut self, groups: BTreeMap<String, Vec<(i64, i64)>>) {
+        for (k, v) in groups {
+            self.groups.entry(k).or_default().extend(v);
+        }
+    }
+
+    fn history(&mut self, op: &Op) -> Result<()> {
+        self.history.add(op);
+        Ok(())
     }
 
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()> {
@@ -382,6 +404,7 @@ pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>, gpus: 
     if r.total.demands > 0 {
         writeln!(out, "demand {:016x} ({} statements)", r.total.demand, r.total.demands)?;
     }
+    write_windowed(out, &r.total)?;
     if let Some(ranks) = ranks.map(|r| r.max(1)) {
         let per_host = (gpus + ranks - 1) / ranks;
         // instances are assigned to hosts by contiguous id range: host h owns [h·per_host, (h+1)·per_host)
@@ -416,6 +439,36 @@ pub fn write_projection(out: &mut impl Write, p: &crate::project::Projection) ->
         human_bytes(p.mean_file()),
         human_bytes(p.bytes)
     )
+}
+
+/// A window's history and the measured groups as planned (contract 0.37): each group's D on the
+/// planned clock, the floor ideal storage gives it with the slots' waits, and on the demand
+/// clock, what the demand alone takes, over its judged instances.
+fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
+    let h = &d.history;
+    if h.ops > 0 {
+        writeln!(out, "history: ops {}  read {}  written {}, planned before time zero and never issued", h.ops, human_bytes(h.bytes_read), human_bytes(h.bytes_written))?;
+    }
+    for (name, v) in &d.groups {
+        let (mut p, mut q): (Vec<i64>, Vec<i64>) = v.iter().copied().unzip();
+        p.sort_unstable();
+        q.sort_unstable();
+        let ms = |ns: i64| format!("{:.3} s", ns as f64 / 1e9);
+        let mean = if q.is_empty() { 0 } else { (q.iter().map(|&x| x as i128).sum::<i128>() / q.len() as i128) as i64 };
+        let qn = |x: &[i64], f: f64| ms(crate::exec::quantile(x, f));
+        writeln!(
+            out,
+            "group {name}: n={}  floor (planned D) p50 {}  p99 {}  max {}  demand-clock D mean {}  p50 {}  p99 {}",
+            v.len(),
+            qn(&p, 0.5),
+            qn(&p, 0.99),
+            ms(p.last().copied().unwrap_or(0)),
+            ms(mean),
+            qn(&q, 0.5),
+            qn(&q, 0.99)
+        )?;
+    }
+    Ok(())
 }
 
 fn write_stats(out: &mut impl Write, d: &DryRun, indent: &str) -> std::io::Result<()> {

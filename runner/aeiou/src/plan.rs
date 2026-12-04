@@ -97,7 +97,8 @@ pub enum Planned {
     End { lane: usize, plan: i64 },
     /// `lane` entered span `name` at `plan`, its reads drawing on the staging of workers
     /// `staging` (index, name, bytes; contract 0.21), or left the span it entered last.
-    SpanBegin { lane: usize, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64 },
+    /// `judged` (contract 0.37): it counts toward its measure's results.
+    SpanBegin { lane: usize, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
     SpanEnd { lane: usize, plan: i64 },
 }
 
@@ -347,7 +348,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
                 Planned::Evict { parent, lanes: lanes.into_iter().map(|k| p.lane(k)).collect(), plan }
             }
             TlNote::End { lane, plan } => Planned::End { lane: p.lane(lane), plan },
-            TlNote::SpanBegin { lane, name, staging, plan } => Planned::SpanBegin { lane: p.lane(lane), name, staging, plan },
+            TlNote::SpanBegin { lane, name, staging, plan, judged } => Planned::SpanBegin { lane: p.lane(lane), name, staging, plan, judged },
             TlNote::SpanEnd { lane, plan } => Planned::SpanEnd { lane: p.lane(lane), plan },
         }
     }

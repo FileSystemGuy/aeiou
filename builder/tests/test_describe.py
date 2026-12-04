@@ -168,3 +168,14 @@ def test_a_demand_is_described():
     d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
     lines = d.body([{"timeline": {"name": "tl", "body": [{"demand": {"values": {"len": 7, "turn": {"index": "i"}}}}]}}], 0)
     assert lines[-1].strip() == "- States its demand, the same whatever the run does: len = `7`, turn = `i`.", lines
+
+
+def test_a_recompute_and_a_window_are_described():
+    """Contract 0.37: a `compute`'s two parts, and a timeline's judged window and history."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    lines = d.body([{"timeline": {"name": "tl", "window": {"history": 100, "warmup": 5, "measured": 10},
+                                  "body": [{"compute": {"ns": 10, "recompute": {"demand_now": {}}}}]}}], 0)
+    assert "Its judged window: a measured group counts when its demand-clock start lies from" in lines[0], lines
+    assert "before time zero; an op planned before zero is never issued." in lines[0], lines
+    assert "recomputing what storage did not give (on the planned clock, not the demand clock)" in lines[-1], lines
+    assert "demand_now" in lines[-1], lines

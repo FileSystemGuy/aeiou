@@ -23,7 +23,7 @@
 //!   its index); `published` and `entry` read what the lanes published before the reading step.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -166,6 +166,13 @@ pub trait Sink<'m, 'a>: Sized {
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()>;
     /// The walk's demand when it has ended (`Vm::demand`): the sum and the statements.
     fn demand(&mut self, _sum: u64, _n: u64) {}
+    /// The measured groups' judged instances when the walk has ended (`Vm::take_groups`).
+    fn groups(&mut self, _groups: BTreeMap<String, Vec<(i64, i64)>>) {}
+    /// A timeline's op planned before time zero, in its window's history (contract 0.37): never
+    /// issued by a run, so neither in the fingerprint nor in what is counted.
+    fn history(&mut self, _op: &Op) -> Result<()> {
+        Ok(())
+    }
     fn control(&mut self, _c: Control<'a>, _ctx: &OpCtx) -> Result<()> {
         Ok(())
     }
@@ -596,7 +603,9 @@ pub enum TlNote {
     /// 0.20): what a run measures D over (`exec.rs`).
     /// Its reads draw on the staging of the timeline's workers `staging` (by declaration order,
     /// named, and its bytes) while in flight (contract 0.21).
-    SpanBegin { lane: Exec, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64 },
+    /// `judged` (contract 0.37): its demand-clock start lies in the timeline's judged window,
+    /// or the timeline declares none.
+    SpanBegin { lane: Exec, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
     SpanEnd { lane: Exec, plan: i64 },
 }
 
@@ -713,6 +722,12 @@ struct TlShared<'a> {
     /// The sum of the hashes of the `demand`s its lanes have walked, and how many (contract
     /// 0.30).
     demand: (u64, u64),
+    /// Its window's judged range of demand-clock starts, `[W, W + M]` (contract 0.37); every
+    /// start when it declares none.
+    judged: Option<(i64, i64)>,
+    /// Each measured group's judged instances, as the walk planned them: (its D on the planned
+    /// clock, its D on the demand clock), by measure (contract 0.37).
+    groups: BTreeMap<String, Vec<(i64, i64)>>,
 }
 
 /// A tier's eviction, as the driver of its timeline keeps it (contract 0.19): its timed rule
@@ -739,6 +754,8 @@ struct Lane<'m, 'a> {
     forks: i64,
     wait: i64,
     until: i64,
+    /// The latest demand clock of the sub-lanes of the fork it waits on (contract 0.37).
+    duntil: i64,
     /// Waiting on a tier or a resource (contract 0.18), out of the heap until woken.
     parked: bool,
     /// Its op is in the run and its completion not yet fed (contract 0.30): out of the heap.
@@ -880,12 +897,13 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.tl = Some(self.shared.clone());
             kid.lane_keys = self.lane_keys;
             kid.clock = at;
+            kid.dclock = at;
             kid.lane = self.lanes.len();
             kid.victim = Some(k);
             kid.victim_member = w.2;
             kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
+            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
             self.begin(l);
         }
@@ -1012,6 +1030,15 @@ pub struct Vm<'m, 'a> {
     /// hashes, with the actor instance left out.
     lane_keys: bool,
     clock: i64,
+    /// This lane's demand clock (contract 0.37): `clock` with every op and wait taking none and
+    /// a `compute`'s `recompute` none.
+    dclock: i64,
+    /// The demand part of the `compute` given last (contract 0.37), which a timeline's driver
+    /// moves the demand clock by.
+    compute_demand: i64,
+    /// The measured groups this lane is in, innermost last: their measure and their start on
+    /// the planned and the demand clock (contract 0.37).
+    gstack: Vec<(&'a str, i64, i64)>,
     /// A timeline this walk has entered and not finished.
     tlrun: Option<Box<TlRun<'m, 'a>>>,
     /// Who feeds its timelines of run order (contract 0.30), and the clock no lane of one is
@@ -1020,6 +1047,8 @@ pub struct Vm<'m, 'a> {
     bound: i64,
     /// The demand of the timelines this walk has finished (`demand`).
     demand: (u64, u64),
+    /// The measured groups of the timelines this walk has finished (`TlShared::groups`).
+    groups: BTreeMap<String, Vec<(i64, i64)>>,
     /// The values of the `let`s a `prev` reads, by definition.
     prev_slots: HashMap<usize, PrevSlot<'a>>,
     /// The chunk keys of the sequences this walk asked of last, by sequence and `per`.
@@ -1090,10 +1119,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             lane_keys: false,
             clock: 0,
+            dclock: 0,
+            compute_demand: 0,
+            gstack: Vec::new(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
             demand: (0, 0),
+            groups: BTreeMap::new(),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -1138,10 +1171,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             lane_keys: false,
             clock: 0,
+            dclock: 0,
+            compute_demand: 0,
+            gstack: Vec::new(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
             demand: (0, 0),
+            groups: BTreeMap::new(),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -1194,6 +1231,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         self.pending_fork = None;
         self.tl = None;
         self.clock = 0;
+        self.dclock = 0;
+        self.gstack.clear();
         self.tlrun = None;
         self.prev_slots.clear();
         self.key_memo.clear();
@@ -1259,8 +1298,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         }, at)));
                     }
                     TlStep::End => {
-                        let d = self.tlrun.take().map_or((0, 0), |r| r.shared.lock().unwrap().demand);
-                        self.demand = (self.demand.0.wrapping_add(d.0), self.demand.1 + d.1);
+                        if let Some(r) = self.tlrun.take() {
+                            let mut g = r.shared.lock().unwrap();
+                            let d = g.demand;
+                            self.demand = (self.demand.0.wrapping_add(d.0), self.demand.1 + d.1);
+                            for (k, v) in std::mem::take(&mut g.groups) {
+                                self.groups.entry(k).or_default().extend(v);
+                            }
+                        }
                     }
                 }
             }
@@ -1424,10 +1469,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 S::Ctl(Control::Compute { ns }) => {
                     let vm = run.lanes[cur].vm.as_mut().unwrap();
-                    if ns < 0 {
+                    if ns < 0 || vm.compute_demand < 0 {
                         return Err(vm.wrap(EvalError::Other(anyhow!("compute {ns}: a negative time in a timeline"))));
                     }
                     vm.clock = vm.clock.checked_add(ns).ok_or_else(|| anyhow!("a planned time past 2^63-1 ns"))?;
+                    // its demand part alone on the demand clock (contract 0.37)
+                    vm.dclock = vm.dclock.saturating_add(vm.compute_demand);
                     run.cur = None;
                     run.ready(cur);
                     return Ok(TlStep::Out(cur, TlOut::Control(Control::Compute { ns })));
@@ -1454,7 +1501,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let join = vm.pending_fork.as_ref().map_or(true, |f| f.join);
                     let snap = vm.snapshot();
                     vm.accept_fork();
-                    let clock = vm.clock;
+                    let (clock, dclock) = (vm.clock, vm.dclock);
                     let mut key = lane.key.clone();
                     key.push(lane.forks);
                     lane.forks += 1;
@@ -1468,12 +1515,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         kid.tl = Some(run.shared.clone());
                         kid.lane_keys = run.lane_keys;
                         kid.clock = clock;
+                        kid.dclock = dclock;
+                        kid.gstack.clear();
                         kid.lane = run.lanes.len();
                         kid.start_sub(k);
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
+                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1481,6 +1530,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if join && width > 0 {
                         run.lanes[cur].wait = width;
                         run.lanes[cur].until = clock;
+                        run.lanes[cur].duntil = dclock;
                         run.cur = None;
                     }
                 }
@@ -1498,7 +1548,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
                     let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, body);
-                    let (clock, prevs) = (vm.clock, vm.prev_slots.clone());
+                    let (clock, dclock, prevs) = (vm.clock, vm.dclock, vm.prev_slots.clone());
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
                     let memo = vm.key_memo.clone();
@@ -1507,6 +1557,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     kid.tl = Some(run.shared.clone());
                     kid.lane_keys = run.lane_keys;
                     kid.clock = clock;
+                    kid.dclock = dclock;
                     kid.lane = run.lanes.len();
                     // and the values a `prev` reads, as the lane holds them here
                     kid.prev_slots = prevs;
@@ -1517,7 +1568,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
+                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
                     let l = run.lanes.len() - 1;
                     if join {
                         run.lanes[l].span_parent = Some(cur);
@@ -1526,11 +1577,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     run.begin(l);
                 }
                 S::SpanBegin(name, staging) => {
+                    let judged = {
+                        let v = run.lanes[cur].vm.as_mut().unwrap();
+                        v.gstack.push((name, v.clock, v.dclock));
+                        let g = run.shared.lock().unwrap();
+                        g.judged.map_or(true, |(a, b)| (a..=b).contains(&v.dclock))
+                    };
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
                         // V36 holds that it names one of the timeline's workers
                         let staging = staging.and_then(|w| run.workers.iter().position(|x| x.0 == w).map(|i| (i, Arc::from(w), run.workers[i].2)));
-                        n.lock().unwrap().push(TlNote::SpanBegin { lane: lane.exec, name: Arc::from(name), staging, plan: lane.vm.as_ref().unwrap().clock });
+                        n.lock().unwrap().push(TlNote::SpanBegin { lane: lane.exec, name: Arc::from(name), staging, plan: lane.vm.as_ref().unwrap().clock, judged });
                     }
                 }
                 S::AnswerWait => {
@@ -1542,6 +1599,15 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                 }
                 S::SpanEnd => {
+                    {
+                        let v = run.lanes[cur].vm.as_mut().unwrap();
+                        if let Some((m, c, d)) = v.gstack.pop() {
+                            let mut g = run.shared.lock().unwrap();
+                            if g.judged.map_or(true, |(a, b)| (a..=b).contains(&d)) {
+                                g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
+                            }
+                        }
+                    }
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
                         n.lock().unwrap().push(TlNote::SpanEnd { lane: lane.exec, plan: lane.vm.as_ref().unwrap().clock });
@@ -1583,7 +1649,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             }
                         }
                     }
-                    let end = lane.vm.take().map_or(0, |v| v.clock);
+                    let (end, dend) = lane.vm.take().map_or((0, 0), |v| (v.clock, v.dclock));
                     if lane.class == 1 {
                         if let Some(n) = &run.notes {
                             n.lock().unwrap().push(TlNote::End { lane: lane.exec, plan: end });
@@ -1623,14 +1689,22 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let parent = &mut run.lanes[p];
                         parent.wait -= 1;
                         parent.until = parent.until.max(end);
+                        parent.duntil = parent.duntil.max(dend);
                         if parent.wait == 0 {
                             parent.vm.as_mut().unwrap().clock = parent.until;
+                            parent.vm.as_mut().unwrap().dclock = parent.duntil;
                             run.ready(p);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The measured groups' judged instances of the timelines this walk has finished, as
+    /// planned: (D on the planned clock, D on the demand clock) by measure (contract 0.37).
+    pub fn take_groups(&mut self) -> BTreeMap<String, Vec<(i64, i64)>> {
+        std::mem::take(&mut self.groups)
     }
 
     /// The demand this walk has stated so far (contract 0.30, `demand`): the sum of its
@@ -1873,6 +1947,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     return other("now: outside a timeline, where nothing is planned (V30)");
                 }
                 Value::Int(self.clock)
+            }
+            ExprNode::DemandNow(_) => {
+                self.positional_only("demand_now")?;
+                if self.tl.is_none() {
+                    return other("demand_now: outside a timeline, where nothing is planned (V41)");
+                }
+                Value::Int(self.dclock)
             }
             ExprNode::Cached(a) => match self.cached {
                 Some(v) => Value::Int(v[*a as usize]),
@@ -3065,9 +3146,31 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 level.bindings.insert(name.as_str(), Binding { value: v, body: level.body, def: value, walked: false });
                 Ok(None)
             }
-            Node::Timeline { name, caches, resources, workers, order, keyed, body } => {
+            Node::Timeline { name, caches, resources, workers, order, keyed, window, body } => {
                 if self.tl.is_some() {
                     return other(format!("timeline `{name}` inside a timeline (V30)"));
+                }
+                // its window (contract 0.37): the lanes start at -H, and a measured group is
+                // judged when its demand-clock start lies in [W, W + M]
+                let (history, judged) = match window {
+                    Some(w) => {
+                        let h = match &w.history {
+                            Some(e) => self.expr(e)?.as_int()?,
+                            None => 0,
+                        };
+                        let (a, m) = (self.expr(&w.warmup)?.as_int()?, self.expr(&w.measured)?.as_int()?);
+                        if h < 0 || a < 0 || m < 0 {
+                            return other(format!("timeline `{name}`: window history {h}, warmup {a}, measured {m}; none may be negative"));
+                        }
+                        (h, Some((a, a.checked_add(m).ok_or_else(|| anyhow!("timeline `{name}`: a window past 2^63-1 ns"))?)))
+                    }
+                    None => (0, None),
+                };
+                // a run starts from the state at time zero, which brief item 59's (stage 5 of
+                // item 83 (i)'s build) makes: until then a run of a history would issue
+                // ops on files that are not there
+                if history > 0 && matches!(self.order_src, OrderSrc::Run) {
+                    return other(format!("timeline `{name}`: a window's history of {history} ns is walked by a dry run alone; a run of one waits for the state it leaves at time zero (brief item 83 (i), stage 5)"));
                 }
                 let mut tiers = HashMap::new();
                 let mut evict = Vec::new();
@@ -3099,7 +3202,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             if every <= 0 {
                                 return other(format!("cache `{}`: evict every {every} ns, not positive", t.name));
                             }
-                            Some((ev, every, every))
+                            // its ticks at k × every, the first past -H
+                            Some((ev, every, (-history).div_euclid(every) * every + every))
                         }
                         None => None,
                     };
@@ -3168,15 +3272,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
-                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0) }));
+                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new() }));
                 let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());
                 let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
                 main.lane_keys = lane_keys;
+                main.clock = -history;
+                main.dclock = -history;
                 main.push_body(body);
-                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
                     fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: 0, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
@@ -3590,9 +3696,23 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             Node::Take { channel } => self.ctl(Control::Take { channel }),
             Node::Barrier { scope } => self.ctl(Control::Barrier { scope }),
-            Node::Compute { ns } => {
+            Node::Compute { ns, recompute } => {
                 let ns = self.expr(ns)?.as_int()?;
-                self.ctl(Control::Compute { ns })
+                let re = match recompute {
+                    Some(r) => {
+                        if self.tl.is_none() {
+                            return other("recompute: outside a timeline, where no clock is the demand's (V41)");
+                        }
+                        let r = self.expr(r)?.as_int()?;
+                        if r < 0 {
+                            return other(format!("compute: recompute {r}, a negative time"));
+                        }
+                        r
+                    }
+                    None => 0,
+                };
+                self.compute_demand = ns;
+                self.ctl(Control::Compute { ns: ns.saturating_add(re) })
             }
             Node::Cond { test, then, otherwise } => {
                 if self.expr(test)?.as_bool()? {
@@ -4050,7 +4170,11 @@ pub fn drive<'m, 'a: 'm, S: Sink<'m, 'a>>(vm: &mut Vm<'m, 'a>, sink: &mut S) -> 
                 if p.paths() >= DRY_PATHS {
                     p.retire(|_| true);
                 }
-                sink.op(&rec.op(), &ctx)?
+                if at.plan < 0 {
+                    sink.history(&rec.op())?
+                } else {
+                    sink.op(&rec.op(), &ctx)?
+                }
             }
             Some((Event::Op(op, ctx), None)) => sink.op(&op, &ctx)?,
             Some((Event::Control(c, ctx), _)) => sink.control(c, &ctx)?,
@@ -4079,6 +4203,7 @@ pub fn run_actor<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, template: &'
     drive(&mut vm, &mut sink).and_then(|_| sink.finish()).with_context(|| format!("actor `{template}` instance {actor}"))?;
     let (sum, n) = vm.demand();
     sink.demand(sum, n);
+    sink.groups(vm.take_groups());
     Ok(sink)
 }
 
@@ -4097,6 +4222,7 @@ pub fn run_actor_ordered<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, temp
     drive(&mut vm, &mut sink).and_then(|_| sink.finish()).and_then(|_| log.lock().unwrap().finish()).with_context(|| format!("actor `{template}` instance {actor}"))?;
     let (sum, n) = vm.demand();
     sink.demand(sum, n);
+    sink.groups(vm.take_groups());
     Ok(sink)
 }
 

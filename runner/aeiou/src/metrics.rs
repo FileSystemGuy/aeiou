@@ -1069,6 +1069,11 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                     _ => return Ok(false),
                 },
                 Some(Event::Span(_)) => {}
+                Some(Event::Op(op, _)) if at.is_some_and(|a| a.plan < 0) => {
+                    // planned before time zero, in a window's history (contract 0.37): never
+                    // issued, so not in the stream measured
+                    sink.history(&op)?;
+                }
                 Some(Event::Op(op, ctx)) => {
                     // a timeline's op: its executor lane, at its planned time
                     sink.lane = match at {
@@ -1183,6 +1188,7 @@ pub fn walk<'m, 'a: 'm>(model: &'m Model<'a>, template: &'a str, actor: i64, cou
     .with_context(|| format!("actor `{template}` instance {actor}"))?;
     let (sum, n) = main.vm.demand();
     crate::vm::Sink::demand(&mut sink, sum, n);
+    crate::vm::Sink::groups(&mut sink, main.vm.take_groups());
     sink.metrics = Some(m);
     Ok(sink)
 }

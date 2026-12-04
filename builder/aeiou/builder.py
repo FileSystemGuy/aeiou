@@ -964,7 +964,7 @@ class Cursor:
 
     @contextlib.contextmanager
     def timeline(self, name: str, caches: list | None = None, resources: dict | None = None,
-                 workers: dict | None = None, order: str = "plan", keyed: str = "actor"):
+                 workers: dict | None = None, order: str = "plan", keyed: str = "actor", window: dict | None = None):
         """Lanes planned together (contract 0.15, rule V30): this body's main line and every
         sub-actor of a `parallel` in it, each with a planned clock that `compute` moves; the
         lane planned soonest takes the next step. Yields the timeline, whose `published` and
@@ -1017,6 +1017,13 @@ class Cursor:
             node["order"] = order
         if keyed == "lanes":
             node["keyed"] = keyed
+        if window is not None:
+            # contract 0.37 (rule V41): the judged window [W, W + M] and the history from -H,
+            # nanoseconds of the demand clock, parameters and literals alone
+            bad = set(window) - {"history", "warmup", "measured"}
+            if bad or not {"warmup", "measured"} <= set(window):
+                raise BuildError(f"timeline {name!r}: window takes `warmup` and `measured`, and `history`, not {sorted(window)}")
+            node["window"] = {k: ast_of(lift(window[k], f"timeline {name} window {k}")) for k in ("history", "warmup", "measured") if k in window}
         node["body"] = body
         self._emit({"timeline": node})
         # an eviction body (contract 0.19): its statements written where the timeline stands
@@ -1368,13 +1375,21 @@ class Cursor:
             check_ident(scope, "barrier group")
         self._emit({"barrier": {"scope": scope}})
 
-    def compute(self, ns):
-        """Emulated compute of `ns` nanoseconds (an expression, or draw(dist))."""
+    def compute(self, ns, recompute=None):
+        """Emulated compute of `ns` nanoseconds (an expression, or draw(dist)). In a timeline
+        `ns` is the demand part, on the lane's demand clock (contract 0.37, rule V41), and
+        `recompute`, nanoseconds that may read what the run found (a lookup's prefix), moves the
+        planned clock alone: recomputing what storage did not give."""
         if isinstance(ns, Dist):
             ns = Draw(ns)
         elif isinstance(ns, Param) and self.wl._param_specs.get(ns.name, {}).get("kind") == "dist":
             ns = Draw(ns)
-        self._emit({"compute": {"ns": ast_of(lift(ns, "compute"))}})
+        node = {"ns": ast_of(lift(ns, "compute"))}
+        if recompute is not None:
+            if self._timeline_frame() is None:
+                raise BuildError("compute: a recompute outside a timeline, where no clock is the demand's (V41)")
+            node["recompute"] = ast_of(lift(recompute, "compute recompute"))
+        self._emit({"compute": node})
 
     @contextlib.contextmanager
     def when(self, test):

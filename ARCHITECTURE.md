@@ -174,7 +174,7 @@ in it.
 | Effect | Meaning | Statements |
 |---|---|---|
 | `op` | Issues an op to the system under test | The POSIX ops (`open` to `readdir`) |
-| `time` | Moves the lane's clock (planned, in a timeline; a real delay outside one) | `compute` |
+| `time` | Moves the lane's clock (planned, in a timeline; a real delay outside one) | `compute` (contract 0.37: its `ns` the demand clock too, its `recompute` the planned clock alone) |
 | `wait` | May wait in planned time for another lane | `acquire` |
 | `stall` | May wait in planned time for room in a cache (split from `wait` 2026-12-03, contract 0.36: a measured group allows one and not the other) | a store of `present: touch` (on a `full: wait` tier; ~~`lookup`~~, a builder function over it since contract 0.23) |
 | `read` | Reads timeline state | `holds`; the expressions `published`, `entry`, `used`, and `entries` |
@@ -193,7 +193,14 @@ carry an effect, and give it to the statement they stand in: `published` and `en
 timeline's log (contract 0.22; see "What the check found" below), and `used` and `entries` a
 cache's fill (contract 0.29; a statement `used` in 0.27 and 0.28, and until 0.29 a statement
 `probe` stood here too, which is now `holds` and the expression `run`). `now` carries none: it is the
-lane's own clock, accepted wherever a timeline encloses it.
+lane's own clock, accepted wherever a timeline encloses it. Neither does `demand_now` (contract
+0.37, V41), the lane's demand clock, its planned time with every op and wait taking none and
+a `recompute` none, a function of the demand; it is refused in a `submit` and an `on_evict`
+body, lanes of ops alone with no demand clock of their own. A timeline's `window` (the same
+contract) is a declaration of the `nest` that holds it: its lanes start at −H, an op planned
+before zero is never issued, and a measured group counts only when its demand-clock start lies
+in [W, W + M]. On the wall (§15) all three are plan: the demand clock is the plan's, and only
+`recompute` reads what follows the run, on the run's side of it, as timing alone.
 
 **The contexts.** Each context allows a set of effects. The reason is in the last column.
 

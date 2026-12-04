@@ -30,7 +30,8 @@
   "properties": {
     "ast": {
       "enum": [
-        "0.36"
+        "0.36",
+        "0.37"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -799,6 +800,11 @@
               "type": "object",
               "maxProperties": 0,
               "description": "This lane's planned time in nanoseconds (contract 0.18, rule V30): only in a timeline, and not positional (`@` and `prev` may not reach it)."
+            },
+            "demand_now": {
+              "type": "object",
+              "maxProperties": 0,
+              "description": "This lane's demand clock in nanoseconds (contract 0.37, rule V41): its planned time with every op and every wait (a resource's, a full cache's, a fed op's) taking none and a `compute`'s `recompute` none, a joined `parallel` the latest of its members; a function of the demand, so a `demand` and a `compute`'s `ns` may read it. Only in a timeline, never in a `submit` or `on_evict` body, and not positional."
             },
             "cached": {
               "enum": [
@@ -1635,7 +1641,11 @@
           "properties": {
             "ns": {
               "$ref": "#/$defs/expr",
-              "description": "Nanoseconds; scaled by --time-scale."
+              "description": "Nanoseconds; scaled by --time-scale. In a timeline, its demand part (contract 0.37, rule V41): it moves the lane's demand clock as its planned clock, and reads nothing that follows the run."
+            },
+            "recompute": {
+              "$ref": "#/$defs/expr",
+              "description": "Contract 0.37 (rule V41; in a timeline alone): nanoseconds that may read what the run found (a lookup's prefix), the time recomputing what storage did not give; it moves the lane's planned clock and not its demand clock. A non-negative integer."
             }
           }
         },
@@ -2127,6 +2137,29 @@
               ],
               "default": "actor",
               "description": "What its lanes' draws, and their `demand`s' hashes, are keyed by (contract 0.31): the actor instance with the site and the loop indices, as everywhere, or, `lanes`, the site and the loop indices alone, so a lane's draws are the same on every instance (a session's demand the same whatever node serves it)."
+            },
+            "window": {
+              "type": "object",
+              "required": [
+                "warmup",
+                "measured"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "history": {
+                  "$ref": "#/$defs/expr",
+                  "description": "H, nanoseconds (0 when absent): the lanes start at -H. An op planned before time zero is never issued: the dry run counts it apart, out of the fingerprint; a `demand` there counts. `aeiou run` refuses H > 0 until the state at time zero is made (brief item 83 (i), stage 5)."
+                },
+                "warmup": {
+                  "$ref": "#/$defs/expr",
+                  "description": "W, nanoseconds of the demand clock."
+                },
+                "measured": {
+                  "$ref": "#/$defs/expr",
+                  "description": "M, nanoseconds of the demand clock: a measured group is judged, counted in its `result.group.MEASURE.*`, when its demand-clock start lies in [W, W + M]."
+                }
+              },
+              "description": "The judged window and the history before it (contract 0.37, rule V41; DESIGN_REVIEW.md §3.100, P1, P4, P7 (d) (4)): each a non-negative integer of parameters and literals alone. A timeline with a window is judged for the host's lateness by its case's constraint (`result.group.MEASURE.late_pPP_s`, P7 (b)), not by the runner's fixed 10 ms. The cut at W + M is the abstract's, a `cond` on `demand_now` around each step."
             },
             "body": {
               "$ref": "#/$defs/body"
