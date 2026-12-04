@@ -15824,6 +15824,60 @@ their shapes from the transcripts and their scales the corpus's, giving think ti
 and steps per turn in the corpus's terms. Still open: P1, P2's judged number, P3's interim curve,
 P6, P7, and the corpus's extra seconds.
 
+*Step 3, the mixture, failed (2026-12-03).* Both fits were degenerate. Free, the human part shrank
+to 0.03 of the transcripts' scale and took the corpus's 3 to 10 s bulk (total variation 0.325,
+steps per turn a median 1). Held near the transcripts' scale, the tool part stretched eightfold and
+took nearly everything (total variation 0.215, steps per turn a median 34 against the transcripts'
+4). One user's shapes do not carry to the corpus. Three ways on were put to the user: (1) find a
+labelled corpus, (2) take the generator's timing from transcripts apart from the corpus's prompt
+structure, (3) collect the WG's `cc_timing.py` outputs. The user: "I agree with 1 now, 3 in
+parallel, and 2 as a fallback".
+
+*A labelled corpus, found (2026-12-03).* None of SemiAnalysis's corpora after April carries
+AIPerf's `input_types` and `stop`, `cc-traces-weka-062126` among them; the older
+`semianalysisai/cc-traces-0` (Hugging Face, 2026-04-16, Apache-2.0, 228 Claude Code sessions,
+96,543 requests, mostly `claude-opus-4-6`) carries both on every request: the input `text` or
+`tool_result`, the stop `end_turn` or `tool_use`. Its sub-agents' requests are in the session's one
+list, not nested as in `062126`, so a third of the gaps in list order are negative. The main agent
+was separated by a heuristic (an agent has one request in flight and its context only grows; the
+chain that starts first is the main agent): no negative gaps remain, but in some sessions it keeps
+only part of the main agent's requests (a median 85 % of a session's requests on the main chain),
+so the numbers are close, not exact. On the main chain, beside the transcripts:
+
+| Quantity | `cc-traces-0` | The user's transcripts |
+|---|---|---|
+| Tool gap (a tool's result after `tool_use`), s | p10 0.50, median 1.6, p90 8.2, p99 245 | p10 0.20, median 0.46, p90 14, p99 179 |
+| Think time (human text after `end_turn`), s | p10 8.6, median 68, p90 638 | p10 28, median 288, p90 2,764 |
+| Model requests a human turn | median 2, p90 15 | median 4, p90 26 |
+| Human text while the agent works | 1,484, a median 15 s after the request before | 9 % of inputs queued |
+
+The shapes agree with the transcripts' (tool gaps short with a long tail, think time minutes and
+heavy-tailed, a turn a few steps); the scales do not (this population answers about four times
+sooner and takes shorter turns). The tool gap, 1.6 s, lies between the transcripts' 0.46 s and
+`062126`'s peak near 3 s. Both corpora's `api_time` covers the reply (out ÷ `api_time` for the
+main Opus model a median 115 tokens a second in `cc-traces-0`, 137 in `062126`), so a difference
+in what `api_time` measures is not the extra seconds; different work (tools, model, harness
+version) or the later capture's recording remain, and neither corpus decides between them.
+
+*Proposed, not decided:* the generator's think time, tool time, and steps per turn from
+`cc-traces-0`'s labelled distributions; `062126` kept for the prompts and the KV structure (its
+sub-agents nested); the WG's `cc_timing.py` outputs to check the scales. Option 2 is then not
+needed.
+
+*Classifying `062126`'s gaps with the labelled shapes (the user's question, 2026-12-03, analysis
+only).* A naive Bayes classifier on what `062126` also records (the gap, the new input tokens,
+`in` less the previous request's `in` and `out`, and the previous reply's length, each in
+half-decade bins), trained on half of `cc-traces-0`'s sessions and tested on the other half: 91 %
+of gaps right, a human input found 72 % of the time and right 77 % of the time when called human
+(the gap alone 89 %, 62 %, 74 %; the token counts alone find 14 % of human inputs). Within one
+corpus, then, it works. Applied to `062126` it does not transfer: it calls 32 % of the gaps human
+(18 % in `cc-traces-0`), with a human gap's 10th percentile 3.5 s and steps per turn a median 1,
+because `062126`'s tool gaps sit seconds later and the classifier reads the shifted ones as human.
+It is step 3's failure again, a shape shifted between corpora. A classifier for `062126` would have
+to fit that shift, for example a mixture with the labelled shapes and a free scale for each,
+anchored by the token features, which do not move with the clock; it would be validated first on
+`cc-traces-0` with its tool gaps shifted by a known amount, to see whether it recovers the labels.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
