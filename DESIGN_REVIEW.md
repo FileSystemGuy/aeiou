@@ -15871,12 +15871,38 @@ half-decade bins), trained on half of `cc-traces-0`'s sessions and tested on the
 of gaps right, a human input found 72 % of the time and right 77 % of the time when called human
 (the gap alone 89 %, 62 %, 74 %; the token counts alone find 14 % of human inputs). Within one
 corpus, then, it works. Applied to `062126` it does not transfer: it calls 32 % of the gaps human
-(18 % in `cc-traces-0`), with a human gap's 10th percentile 3.5 s and steps per turn a median 1,
-because `062126`'s tool gaps sit seconds later and the classifier reads the shifted ones as human.
-It is step 3's failure again, a shape shifted between corpora. A classifier for `062126` would have
-to fit that shift, for example a mixture with the labelled shapes and a free scale for each,
-anchored by the token features, which do not move with the clock; it would be validated first on
-`cc-traces-0` with its tool gaps shifted by a known amount, to see whether it recovers the labels.
+(18 % in `cc-traces-0`), with a human gap's 10th percentile 3.5 s and steps per turn a median 1.
+~~because `062126`'s tool gaps sit seconds later and the classifier reads the shifted ones as
+human. It is step 3's failure again, a shape shifted between corpora. A classifier for `062126`
+would have to fit that shift, for example a mixture with the labelled shapes and a free scale for
+each, anchored by the token features, which do not move with the clock; it would be validated
+first on `cc-traces-0` with its tool gaps shifted by a known amount, to see whether it recovers the
+labels.~~ That diagnosis was wrong (found the same day, below): the token feature, not the clock,
+is what does not transfer.
+
+*Each session's gaps scaled by its median gap (the user's suggestion, 2026-12-03).* Tested against
+the absolute gap, each on `cc-traces-0` as it is, with its tool gaps ×3, and with them +2 s:
+
+| Classifier | Same corpus: right, human found, share called (true 17.8 %) | Tool gaps ×3: share called | Tool gaps +2 s: share called | `062126`: share called human |
+|---|---|---|---|---|
+| Absolute gap | 90 %, 74 %, 18.2 % | 22.6 % | 18.4 % | 22.5 % |
+| Absolute gap and new tokens | 90 %, 65 %, 16.0 % | | | 35.6 % |
+| Absolute gap, new tokens, reply length | 91 %, 75 %, 17.5 % | 20.1 % | 17.8 % | 32.8 % |
+| Scaled gap | 85 %, 33 %, 8.8 % | | | 13.2 % |
+| Scaled gap, new tokens, reply length | 90 %, 65 %, 15.0 % | 13.5 % | 13.2 % | 19.8 % |
+
+The scaling costs more than it buys: a session's median gap moves with how many of its gaps are
+human, not only with its tools' speed, so it blurs the boundary (a third of human inputs found),
+and the absolute gap already survives both shifts (a human's gap is mostly a minute or more, far
+past a tool's). What broke the transfer is the new-token count: `in` less the previous `in` and
+`out` is a median 161 tokens after a tool and 175 after a human in `cc-traces-0`, but in `062126` a
+median 397 with its 10th percentile −1,229, so `in` is counted differently there (the card's block
+overcount, or what a later capture counts), and the classifier learned a token pattern `062126`
+does not have. On the absolute gap alone `062126` reads plausibly: 22.5 % of gaps human (an
+overcall of about five points if its tools are three times slower, by the ×3 test), a human gap
+p10 26 s, median 111 s, p90 956 s; a tool gap median 3.7 s, p90 8.6 s; steps per turn a median 2,
+p90 10. Then `062126`'s tool gaps are about 2.3 times `cc-traces-0`'s (3.7 s against 1.6 s): the
+extra seconds are in its tools' gaps, still of unknown cause.
 
 ## 4. Plan changes
 
