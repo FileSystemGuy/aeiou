@@ -124,6 +124,9 @@ static TEE: std::sync::Mutex<Tee> = std::sync::Mutex::new(Tee { on: false, held:
 /// The run's directory, once it is known.
 static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// The state roots this host's check found before it connected (`state::check`), for marking.
+static STATE_ROOTS: std::sync::OnceLock<Vec<aeiou::state::Root>> = std::sync::OnceLock::new();
+
 /// Start holding what a run prints, for its directory.
 fn tee_hold() {
     TEE.lock().unwrap_or_else(|p| p.into_inner()).on = true;
@@ -1349,7 +1352,14 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     let object_threads = object_engine(&endpoints, object_threads, &mut l)?;
     let writers = writers.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
     l.show_default("writers", format!("{writers} (all cores)"));
-    let opts = DatagenOpts { root, endpoints, writers, dedupe, compress, datasets: a.datasets.clone(), rank, ranks, progress, resume, resize, settle, sigint: true, ignore_space };
+    // the state at time zero of the namespaces declared `state` (contract 0.38, brief item 59):
+    // made, reset, or moved to this plan's after the datasets, unless `--dataset` names some
+    let state = (resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty()).then(|| aeiou::datagen::StateWork { fill: aeiou::state::new_fill(ranks > 1), rotate: 0, out: Default::default() });
+    let opts = DatagenOpts { root, endpoints, writers, dedupe, compress, datasets: a.datasets.clone(), rank, ranks, progress, resume, resize, settle, sigint: true, ignore_space, state };
+    if let (Some(st), 0) = (&opts.state, rank) {
+        // rank 0's probe at each root, before the gate: each host learns which it shares
+        aeiou::state::place_probes(&loaded, &aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.compress }, &st.fill)?;
+    }
     let mut out = stdout();
     match &opts.resume {
         Some(m) if !m.progress["settle"].is_null() => {
@@ -1451,17 +1461,17 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
             writeln!(out, "dataset {}: {mine} at {}  id {}  (manifest by rank 0)", r.name, r.root.display(), r.id)?;
         }
     }
-    // the state at time zero of the namespaces declared `state` (contract 0.38, brief item 59):
-    // made, reset, or moved to this plan's after the datasets, unless `--dataset` names some
-    if opts.resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty() {
-        if ranks > 1 {
-            anyhow::bail!("a state on several hosts is not made yet (brief item 83 (i), stage 5): run datagen on one host");
-        }
-        let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
-        let t0 = std::time::Instant::now();
-        let made = aeiou::state::make(&loaded, &cfg, &model, &place, ranks, rank, 0, &mut out)?;
-        for line in made.lines {
-            writeln!(out, "{line}  in {:.2?}", t0.elapsed())?;
+    // the state: every host made its share in the datagen; rank 0 writes the manifests of the
+    // roots it shares with the others, and of its own
+    if let Some(st) = &opts.state {
+        let (fill, parts) = st.out.lock().unwrap().clone();
+        if rank == 0 {
+            let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.compress };
+            for line in aeiou::state::finish(&loaded, &cfg, &place, ranks, st.rotate, &fill, &parts)? {
+                writeln!(out, "{line}")?;
+            }
+        } else {
+            writeln!(out, "state: this host's share made (fill {}); rank 0 writes the manifests of the roots it shares", fill["id"].as_str().unwrap_or("?"))?;
         }
     }
     Ok(())
@@ -2108,6 +2118,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         }),
     );
     doc.set("gpu_ids", serde_json::json!([lo, hi]));
+    // the state at time zero (contract 0.38, brief item 59): each host checks the roots it sees
+    // before it connects, so its fills go in the identity every host must share
+    let state_roots = aeiou::state::check(loaded, cfg, model, &aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.write_compress }, a.ranks, a.rank, a.rank_rotate)?;
+    let state_fills = aeiou::state::fills(&state_roots);
+    let _ = STATE_ROOTS.set(state_roots);
     let facts = run::host_facts();
     doc.set("facts", facts.clone());
     let datasets: Vec<serde_json::Value> = checks.iter().map(|c| serde_json::json!({"name": c.name, "root": c.root, "id": c.id, "payload": c.payload, "files": c.files, "subset": c.subset.as_ref().map(|s| s.json())})).collect();
@@ -2153,6 +2168,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 "stale_window": a.stale_window,
                 "write_compress": a.write_compress,
                 "drop_caches": a.drop_caches,
+                "state_fills": state_fills,
             });
             let hash = aeiou::canon::sha256_hex(&identity);
             let t = Arc::new(Tcp::connect(addr, a.rank, a.ranks, &run::hostname(), &identity, &layers.json(), &participants, aborted.clone())?);
@@ -2295,29 +2311,7 @@ fn run_connected(
         for c in &cleaned {
             writeln!(out, "namespace root {c}/ emptied")?;
         }
-        // the state at time zero (contract 0.38, brief item 59): this plan's, made by datagen,
-        // and not changed since; marked dirty, with the run's directory, before the first op
-        if !aeiou::state::roots(&loaded.ast)?.is_empty() {
-            if a.ranks > 1 {
-                anyhow::bail!("a state on several hosts is not run yet (brief item 83 (i), stage 5): run it on one host");
-            }
-            let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.write_compress };
-            let roots = aeiou::state::check(loaded, cfg, model, &place)?;
-            aeiou::state::mark(&roots, RUN_DIR.get().map(|p| p.as_path()))?;
-            // the time between the fill and this run is the submitter's, and reported: what a
-            // system did to the state in it (dedupe, tiering by age) is its own (WGRulesToDo 42)
-            let now = aeiou::datagen::now_f64();
-            let mut rows = Vec::new();
-            for (dir, fill) in &roots {
-                let what = match fill {
-                    None => "empty, as this plan's state at time zero is".to_string(),
-                    Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
-                };
-                writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", dir.display())?;
-                rows.push(serde_json::json!({"root": dir, "fill": fill, "gap_s": fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
-            }
-            doc.set("state", serde_json::json!(rows));
-        }
+
         if a.clean_namespaces {
             for t in traces.iter() {
                 let n = aeiou::trace::clean(t, &opts)?;
@@ -2326,6 +2320,23 @@ fn run_connected(
                 }
             }
         }
+    }
+    // the state: checked before connecting; marked dirty now, with the run's directory, before
+    // the first op (rank 0 the roots every host shares, each host its own). The time between
+    // the fill and this run is the submitter's, and reported: what a system did to the state in
+    // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
+    if let Some(roots) = STATE_ROOTS.get() {
+        let now = aeiou::datagen::now_f64();
+        let mut rows = Vec::new();
+        for x in aeiou::state::mark(roots, a.rank, RUN_DIR.get().map(|p| p.as_path()))? {
+            let what = match &x.fill {
+                None => "empty, as this plan's state at time zero is".to_string(),
+                Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
+            };
+            writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", x.dir.display())?;
+            rows.push(serde_json::json!({"root": x.dir, "fill": x.fill, "shared": x.shared, "gap_s": x.fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
+        }
+        doc.set("state", serde_json::json!(rows));
     }
     // the paths a trace creates are checked absent by rank 0 alone, after its clean: the other
     // hosts would race it (they check what rank 0 does not prepare, the inputs)

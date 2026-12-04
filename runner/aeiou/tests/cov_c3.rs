@@ -350,7 +350,7 @@ fn dg(text: &str, root: &std::path::Path) -> (&'static aeiou::Loaded, &'static a
     let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
-    let opts = aeiou::datagen::DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true };
+    let opts = aeiou::datagen::DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true, state: None };
     (loaded, cfg, params, model, opts)
 }
 

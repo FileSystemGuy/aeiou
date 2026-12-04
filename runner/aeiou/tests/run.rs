@@ -33,7 +33,7 @@ fn leaked_model(name: &str, cfg: Config) -> (&'static aeiou::Loaded, &'static Co
 
 fn gen(loaded: &aeiou::Loaded, cfg: &Config, model: &Model<'_>, root: &PathBuf) {
     let params = Params::new(&loaded.ast, cfg).unwrap();
-    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 4, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 4, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     let mut log = Vec::new();
     let written = datagen(loaded, cfg, &params, model, &opts, None, &mut log).unwrap();
     // the projection is what datagen writes: its files (chunks and an array's one file) and
@@ -133,7 +133,7 @@ fn manifest_mismatch_and_missing_are_refused() {
     // datagen refuses a non-empty root
     let (loaded3, cfg3, model3) = leaked_model("file_per_sample", config(1, 1, &crate::common::file_per_sample(&[("samples", "50")])));
     let params = Params::new(&loaded3.ast, cfg3).unwrap();
-    let o = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let o = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     let mut log = Vec::new();
     assert!(datagen(loaded3, cfg3, &params, model3, &o, None, &mut log).is_err());
 }
@@ -201,7 +201,7 @@ fn endpoints_place_a_dataset_and_a_namespace_apart_from_the_root() {
     let (loaded, cfg, model) = leaked_model("lmcache_shared_fs", config(1, 5, &crate::common::lmcache(&params)));
     let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("sysp={}", sys.display()), format!("kv={}", kv.display())]).unwrap();
     let dparams = Params::new(&loaded.ast, cfg).unwrap();
-    let dopts = DatagenOpts { root: root.clone(), endpoints: endpoints.clone(), writers: 4, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let dopts = DatagenOpts { root: root.clone(), endpoints: endpoints.clone(), writers: 4, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     datagen(loaded, cfg, &dparams, model, &dopts, None, &mut Vec::new()).unwrap();
     assert!(sys.join("0000/blk_0000").exists() && sys.join(".aeiou-dataset.json").exists());
     assert!(kv.join("sub/.aeiou-dataset.json").exists());
@@ -753,7 +753,7 @@ fn block_dedupe(root: &std::path::Path) -> f64 {
 fn datagen_into(name: &str, params: &[(&str, &str)], dedupe: u64, root: &std::path::Path) -> &'static Model<'static> {
     let (l, c, m) = leaked_model(name, config(1, 1, params));
     let p = Params::new(&l.ast, c).unwrap();
-    let opts = DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let opts = DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     datagen(l, c, &p, m, &opts, None, &mut Vec::new()).unwrap();
     m
 }
@@ -832,7 +832,7 @@ fn a_corpus_larger_than_the_free_space_is_refused_before_anything_is_written() {
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     let p = aeiou::project::project(&model.datasets[0], 2).unwrap();
     assert_eq!((p.samples, p.files, p.directories, p.bytes), (1_000_000, 1_000_000, 1000, 1_000_000 << 40));
-    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     let Err(e) = datagen(loaded, cfg, params, model, &opts, None, &mut Vec::new()) else { panic!("written") };
     let e = format!("{e:#}");
     assert!(e.contains("space: dataset(s) `big`: 976.56 PiB to write,") && e.contains("the corpus does not fit (--ignore-space writes anyway"), "{e}");

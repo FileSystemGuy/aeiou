@@ -672,8 +672,7 @@ Not built, in rough order of interest:
   apart from the storage under test, built 2026-12-03; stage 2, contract 0.36, a measured `group` in place of `span` with the confidence bound `pPP_cCC_s` and a constraint's `invalid`, built 2026-12-03; stage 3, contract 0.37, a lane's demand clock (`demand_now`), a `compute`'s `recompute`, and a timeline's judged `window` and history, with each measured group's floor from the dry run and its host lateness `late_pPP_s`, built 2026-12-03; stage 4, the KV generator at a load point (turns of steps from `062126`'s gaps classified by `kit/gaps.py`, P3's interim compute, the `ttft` measured group, `sessions_copy` the sessions alive at W) and the Scout case's SLA (a placeholder 4.0 s), lateness budget, `alpha`, and the floor in `shape.json` held by the catalog, built 2026-12-04; stage 5, contract 0.38, brief item 59's state on one host (a namespace's `state`, made by
   `aeiou datagen` as the history before time zero leaves it, with each file's ages; a run at
   H > 0 walking the history in memory; the run's check and dirty marker; the reset from the run's
-  order log; the difference to another plan; `--drop-caches` on by default), built 2026-12-04, its
-  several hosts not yet; stage 6, the report's remaining fields and the docs, not yet), and ~~the multi-node
+  order log; the difference to another plan; `--drop-caches` on by default), built 2026-12-04, on several hosts the same day; stage 6, the report's remaining fields and the docs, not yet), and ~~the multi-node
   question (brief item 84)~~ a run of the KV case on several real hosts (brief item 84's stages
   built 2026-12-02).
 

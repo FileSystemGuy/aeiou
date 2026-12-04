@@ -181,18 +181,18 @@ fn the_run_checks_the_state_at_the_gate() {
     let root = common_tmp("check");
     let endpoints = aeiou::endpoint::Endpoints::default();
     let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
-    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("run `aeiou datagen`"), "{e}");
     let none = plan(1, &[("hist", "0")]);
-    assert_eq!(state::check(none.loaded, none.cfg, none.model, &place).unwrap().len(), 1);
+    assert_eq!(state::check(none.loaded, none.cfg, none.model, &place, 1, 0, 0).unwrap().len(), 1);
     make(&p, &root);
-    let ok = state::check(p.loaded, p.cfg, p.model, &place).unwrap();
+    let ok = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
     assert_eq!(ok.len(), 1);
     let other = plan(1, &[("meas", "2000")]);
-    let e = format!("{:#}", state::check(other.loaded, other.cfg, other.model, &place).err().unwrap());
+    let e = format!("{:#}", state::check(other.loaded, other.cfg, other.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("another plan") && e.contains("meas"), "{e}");
-    state::mark(&ok, Some(Path::new("/results/run-x"))).unwrap();
-    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    state::mark(&ok, 0, Some(Path::new("/results/run-x"))).unwrap();
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("not reset since") && e.contains("/results/run-x"), "{e}");
 }
 
@@ -349,11 +349,11 @@ fn the_refusals_of_the_run_and_of_datagen() {
     let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
     std::fs::create_dir_all(root.join("ks")).unwrap();
     std::fs::write(root.join("ks/stray"), b"x").unwrap();
-    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("cannot be known"), "{e}");
     std::fs::remove_file(root.join("ks/stray")).unwrap();
     make(&p, &root);
-    assert_eq!(state::check(p.loaded, p.cfg, p.model, &place).unwrap().len(), 2);
+    assert_eq!(state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap().len(), 2);
     let edit = |rel: &str, f: &dyn Fn(&mut Value)| {
         let path = root.join(rel).join(state::MANIFEST);
         let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -361,10 +361,10 @@ fn the_refusals_of_the_run_and_of_datagen() {
         std::fs::write(&path, m.to_string()).unwrap();
     };
     edit("ks", &|m| m["fill"]["id"] = json!("other"));
-    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("made by 2 datagens"), "{e}");
     edit("kv", &|m| m["status"] = json!("writing"));
-    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("did not finish"), "{e}");
     // datagen redoes an unfinished one whole
     let mut log = Vec::new();
@@ -435,7 +435,7 @@ fn a_reset_of_a_planned_timeline_needs_no_log() {
 fn the_storage_s_refusals_are_named() {
     let p = plan(1, &[]);
     let endpoints = aeiou::endpoint::Endpoints::default();
-    let check = |root: &Path| format!("{:#}", state::check(p.loaded, p.cfg, p.model, &Place { root, endpoints: &endpoints, writers: 1, compress: 1 }).err().unwrap());
+    let check = |root: &Path| format!("{:#}", state::check(p.loaded, p.cfg, p.model, &Place { root, endpoints: &endpoints, writers: 1, compress: 1 }, 1, 0, 0).err().unwrap());
     let mk = |root: &Path| state::make(p.loaded, p.cfg, p.model, &Place { root, endpoints: &endpoints, writers: 1, compress: 1 }, 1, 0, 0, &mut std::io::sink()).map(|_| ()).map_err(|e| format!("{e:#}"));
     let root = common_tmp("refuse");
     std::fs::create_dir_all(root.join("kv").join(state::DIRTY)).unwrap();
@@ -474,5 +474,116 @@ fn the_storage_s_refusals_are_named() {
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, p.cfg, Box::leak(Box::new(Params::new(&loaded.ast, p.cfg).unwrap()))).unwrap()));
     let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
     assert!(state::make(loaded, p.cfg, model, &place, 1, 0, 0, &mut std::io::sink()).unwrap().lines.is_empty());
-    assert!(state::check(loaded, p.cfg, model, &place).unwrap().is_empty());
+    assert!(state::check(loaded, p.cfg, model, &place, 1, 0, 0).unwrap().is_empty());
+}
+
+/// `aeiou CMD` on two ranks of this machine at once, rank r given `extra(r)` too; each rank's
+/// status and output.
+fn two(cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut kids = Vec::new();
+    for rank in 0..2i64 {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg(cmd).args(args).args(extra(rank)).args(["--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).env_remove("AEIOU_CONFIG");
+        kids.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
+        if rank == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    kids.into_iter().map(|k| {
+        let o = k.wait_with_output().unwrap();
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    }).collect()
+}
+
+fn s(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+fn all_ok(v: &[(bool, String)]) {
+    let tail = |o: &str| o.lines().filter(|l| !l.contains("  [")).collect::<Vec<_>>().join("\n");
+    assert!(v.iter().all(|(ok, _)| *ok), "{}", v.iter().enumerate().map(|(r, (_, o))| format!("rank {r}:\n{}", tail(o))).collect::<Vec<_>>().join("\n"));
+}
+
+/// Two hosts over one root every host sees (the shared tier, G4's kind): each makes its own
+/// instances' files, rank 0 writes one manifest of both, and the run on both checks it, rank 0
+/// marking it; a reset on both from the run's log.
+#[test]
+fn two_hosts_share_a_root() {
+    let dir = common_tmp("shared");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap().to_string(), dir.join("root"));
+    let r = root.to_str().unwrap().to_string();
+    let res = crate::common::results("state", "shared");
+    let prefix = res.prefix().to_str().unwrap().to_string();
+    let base = |cmd: &str| -> Vec<String> {
+        let mut v = vec![a.clone(), "--root".into(), r.clone(), "--replicas".into(), "2".into(), "--param".into(), "unit=1000000".into()];
+        if cmd == "run" {
+            v.extend(["--results".into(), prefix.clone()]);
+        }
+        v
+    };
+    let args = |cmd: &str| base(cmd);
+    let dg = args("datagen");
+    let got = two("datagen", &dg.iter().map(String::as_str).collect::<Vec<_>>(), &|_| vec![]);
+    all_ok(&got);
+    assert!(got[0].1.contains("shared by all 2 hosts") && got[0].1.contains("6 files"), "{}", got[0].1);
+    let p = plan(2, &[("unit", "1000000")]);
+    holds(&root, &table(&p));
+    let m = manifest(&root);
+    assert_eq!((m["shared"].as_bool(), m["hosts"].as_array().map(Vec::len)), (Some(true), Some(2)), "{m}");
+    assert!(std::fs::read_dir(root.join("kv")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(state::PROBE)), "the probe is gone");
+    let run = args("run");
+    let got = two("run", &run.iter().map(String::as_str).collect::<Vec<_>>(), &|_| vec![]);
+    all_ok(&got);
+    assert!(got[0].1.contains("marked dirty") && !got[1].1.contains("marked dirty"), "rank 0 marks the shared root:\n{}\n{}", got[0].1, got[1].1);
+    let got = two("datagen", &dg.iter().map(String::as_str).collect::<Vec<_>>(), &|_| vec![]);
+    all_ok(&got);
+    holds(&root, &table(&p));
+}
+
+/// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
+/// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
+/// read another host's root is refused, and so is one over roots of two fills.
+#[test]
+fn two_hosts_each_own_a_root() {
+    let dir = common_tmp("private");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let a = ast.to_str().unwrap().to_string();
+    let r = dir.join("root").to_str().unwrap().to_string();
+    let own = |rank: i64| dir.join(format!("local{rank}"));
+    let ep = move |rank: i64| vec!["--endpoint".to_string(), format!("kv={}", own(rank).display())];
+    let res = crate::common::results("state", "private");
+    let prefix = res.prefix().to_str().unwrap().to_string();
+    let dg: Vec<String> = vec![a.clone(), "--root".into(), r.clone(), "--replicas".into(), "2".into(), "--param".into(), "unit=1000000".into()];
+    let mut run = dg.clone();
+    run.extend(["--results".into(), prefix.clone()]);
+    for rank in 0..2 {
+        std::fs::create_dir_all(own(rank)).unwrap();
+    }
+    let got = two("datagen", &s(&dg), &ep);
+    all_ok(&got);
+    assert!(got[0].1.contains("rank 0's own"), "{}", got[0].1);
+    for rank in 0..2 {
+        let m: Value = serde_json::from_str(&std::fs::read_to_string(own(rank).join(state::MANIFEST)).unwrap()).unwrap();
+        assert_eq!((m["shared"].as_bool(), m["rank"].as_i64(), m["files"].as_u64()), (Some(false), Some(rank), Some(3)), "{m}");
+    }
+    // the other host's root: refused
+    let swapped = move |rank: i64| vec!["--endpoint".to_string(), format!("kv={}", own(1 - rank).display())];
+    let got = two("run", &s(&run), &swapped);
+    assert!(got.iter().any(|(ok, out)| !ok && out.contains("not this host's")), "{got:?}");
+    let got = two("run", &s(&run), &ep);
+    all_ok(&got);
+    assert!(got[0].1.contains("marked dirty") && got[1].1.contains("marked dirty"), "each host marks its own");
+    // reset on both; then rank 1's root alone made again by another datagen: two fills
+    all_ok(&two("datagen", &s(&dg), &ep));
+    let other = common_tmp("private2");
+    std::fs::create_dir_all(other.join("x")).unwrap();
+    let ep2 = |rank: i64| vec!["--endpoint".to_string(), format!("kv={}", if rank == 0 { other.join("x") } else { dir.join("local1") }.display())];
+    // rank 0's root made again by another datagen alone, beside rank 1's of the first
+    all_ok(&two("datagen", &s(&dg), &ep2));
+    let got = two("run", &s(&run), &ep);
+    assert!(got.iter().any(|(ok, out)| !ok && out.contains("state_fills")), "{got:?}");
 }

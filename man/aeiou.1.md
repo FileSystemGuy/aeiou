@@ -201,7 +201,9 @@ command resets a root a run left dirty (`.aeiou-state.dirty`), from the order lo
 directory the marker names, so keep that directory until then; without it every path the plan
 names is checked, with a warning. Given another plan (more replicas, another window, another
 seed), it writes and unlinks only the difference. A root with entries and no manifest is
-refused. One host only, for now.
+refused. On several hosts each makes its own instances' files; a root every host sees (a probe
+rank 0 leaves before the gate tells) gets one manifest from rank 0, and a root a host alone sees
+its own, which a run must then use on the same hosts in the same ranks.
 
 ### run
 

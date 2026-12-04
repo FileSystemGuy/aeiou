@@ -108,6 +108,20 @@ pub struct DatagenOpts {
     pub sigint: bool,
     /// `--ignore-space`: write a corpus larger than the free space (`check_space`).
     pub ignore_space: bool,
+    /// The state at time zero (contract 0.38, `state.rs`), made on each host after its datasets
+    /// and before its part goes to rank 0; `None` when the abstract has none or this datagen
+    /// writes only some datasets.
+    pub state: Option<StateWork>,
+}
+
+/// A state made inside the datagen: rank 0's fill (`state::new_fill`), given every host at the
+/// gate, the run's rotation, and what came of it: the fill every host made, and each host's
+/// part by rank (rank 0's, all of them).
+#[derive(Debug, Clone, Default)]
+pub struct StateWork {
+    pub fill: Value,
+    pub rotate: i64,
+    pub out: Arc<Mutex<(Value, BTreeMap<i64, Value>)>>,
 }
 
 impl DatagenOpts {
@@ -1912,6 +1926,15 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
             }
         }
+        // the state's fill goes with the headers, under a key no dataset's name can be
+        let share = match (&opts.state, share) {
+            (Some(st), v) => {
+                let mut m = v.as_object().cloned().unwrap_or_default();
+                m.insert(".state".into(), st.fill.clone());
+                Value::Object(m)
+            }
+            (None, v) => v,
+        };
         if let Some(server) = hosts.and_then(|h| h.server) {
             server.share(share);
         }
@@ -1999,6 +2022,11 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if rank != 0 {
             take_headers(&mut plans, &shared)?;
         }
+        if let Some(st) = &opts.state {
+            st.out.lock().unwrap().0 = shared[".state"].clone();
+        }
+    } else if let Some(st) = &opts.state {
+        st.out.lock().unwrap().0 = st.fill.clone();
     }
 
     // the writes, with a progress window beside them, a watch for Ctrl-C and for another host
@@ -2079,10 +2107,23 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 written.push(w?);
             }
             flush(opts)?;
+            // this host's share of the state at time zero, after its datasets (contract 0.38)
+            let state = match &opts.state {
+                Some(st) if !halt.load(Ordering::Relaxed) => {
+                    let fill = st.out.lock().unwrap().0.clone();
+                    let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
+                    let mut said = Vec::new();
+                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, &mut said)?;
+                    log_m.lock().unwrap().write_all(&said)?;
+                    part
+                }
+                _ => Value::Null,
+            };
             let mine = json!({
                 "host": host,
                 "halted": halt.load(Ordering::Relaxed),
                 "datasets": plans.iter().zip(&written).map(|(p, w)| (p.name.to_string(), part_json(rank, &host, w, &p.mode))).collect::<serde_json::Map<_, _>>(),
+                "state": state,
             });
             match hosts {
                 None => {
@@ -2096,6 +2137,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                         parts = server.gathered().context("gathering every rank's part")?;
                     }
                 }
+            }
+            if let Some(st) = &opts.state {
+                st.out.lock().unwrap().1 = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
             }
             Ok(())
         })();

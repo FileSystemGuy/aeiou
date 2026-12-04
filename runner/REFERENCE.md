@@ -1448,9 +1448,27 @@ as root). The same runs on the loopback NFS mount are §7.
   system's background work on the state in it (dedupe, tiering by age) its own (`WGRulesToDo.md`
   42); a snapshot restored in place of a reset cannot be seen. `aeiou dry-run` of a plan with a
   history prints each root's files and bytes at time zero, a walk of its own (`state walk took`).
-  **Not built yet:** a state on several hosts (both `datagen` and `run` refuse `--ranks` above 1
-  with one); its fill id and host list across the coordinator, the probe of which roots every host
-  sees, and the run's refusal of other hosts on a root not shared are the next step of stage 5.
+  **Several hosts (2026-12-04, built the same day).** `aeiou datagen --ranks R` makes a state
+  inside its own run of the datasets (`DatagenOpts::state`, `datagen::StateWork`): rank 0 draws
+  the fill (`state::new_fill`: its id, its start, and a probe's name), leaves the probe
+  `.aeiou-state-probe-ID` at each state root it sees before the gate (`place_probes`), and gives
+  the fill to every host with the gate (the headers' share, under `.state`). Each host makes its
+  share after its datasets (`host_part`: the instances it runs, `run::gpu_range` as the run splits
+  them), and a root where it does not find rank 0's probe is its own: it writes that root's
+  manifest (`shared: false`, its `rank`, its host) and clears its marker. Its part (each root, the
+  probe seen or not, files, bytes, fingerprint, what it did) goes to rank 0 in its one `Done`, so
+  nothing races the datasets' parts. Rank 0 (`finish`) writes each root every other host saw one
+  manifest of every host's files and every host (`shared: true`), its own roots one manifest of
+  its own, and refuses a root some hosts see and others do not; the probes go. *The run* checks
+  the state on every host before it connects (`state::check`, a static for the marking), so each
+  host's fills (`state::fills`) go in the run's identity, which the coordinator holds equal on
+  every host: roots of two datagens are refused there. A root not shared, or made by one host and
+  not probed (`shared: null`), must have been made by this host (hostname and `/etc/machine-id`),
+  at this rank, among as many hosts, at this rotation; the message says to run datagen on the
+  run's own hosts in the same ranks. A shared root's marker is rank 0's alone to judge and write
+  (another host may check it after rank 0 marked it for this very run); every host marks its own
+  roots. `datagen` has no `--rank-rotate`: its state is made at rotation 0, so a run of a root not
+  shared at another rotation is refused (a stated limit).
 - **Containers** are written by the Python side: `aeiou-datagen` (`builder/REFERENCE.md` §6)
   writes every dataset that has a format class, with the same names, sizes, payload, and
   manifest form (its `format` block records the class and writer library); ~~`aeiou datagen`

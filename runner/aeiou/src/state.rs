@@ -518,19 +518,75 @@ fn marked_run(dirty: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
     (run, order)
 }
 
-/// `aeiou datagen` for the abstract's state roots on this host (`rank` of `ranks`, the run's
-/// split rotated by `rotate`): fill, reset, or move each to this plan's state, then write its
-/// manifest. A single host writes every root's manifest.
+/// A new fill: its id, its start (ns since the epoch), and, with several hosts, the name of the
+/// probe rank 0 leaves at each root before the gate (`probe`), so each host learns which roots
+/// it shares with rank 0.
+pub fn new_fill(several: bool) -> Value {
+    let id = format!("{:016x}", rand_u64());
+    json!({"id": id, "start": unix_ns().to_string(), "probe": several.then(|| format!("{PROBE}{id}"))})
+}
+
+/// The probe's prefix (`.aeiou`, so no workload's name, V13).
+pub const PROBE: &str = ".aeiou-state-probe-";
+
+/// Rank 0, before the gate: the probe at each state root it sees.
+pub fn place_probes(loaded: &crate::Loaded, place: &Place<'_>, fill: &Value) -> Result<()> {
+    let Some(name) = fill["probe"].as_str() else { return Ok(()) };
+    for r in roots(&loaded.ast)? {
+        let dir = place.endpoints.path(place.root, &r);
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        std::fs::write(dir.join(name), b"").with_context(|| format!("{}", dir.join(name).display()))?;
+    }
+    Ok(())
+}
+
+fn fill_start(fill: &Value) -> i128 {
+    fill["start"].as_str().and_then(|s| s.parse().ok()).unwrap_or_else(unix_ns)
+}
+
+/// The manifest of one root.
 #[allow(clippy::too_many_arguments)]
-pub fn make(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, log: &mut impl Write) -> Result<Made> {
+fn manifest(ident: &Value, r: &str, fill: &Value, end: i128, ranks: i64, rotate: i64, rank: Option<i64>, shared: Option<bool>, hosts: Vec<Value>, files: u64, bytes: u64, fp: u64, done: &Value) -> Value {
+    json!({
+        "aeiou_state": FORMAT,
+        "status": "complete",
+        "root": r,
+        "plan": ident,
+        "fill": {"id": fill["id"], "start": fill_start(fill) as f64 / 1e9, "end": end as f64 / 1e9},
+        "ranks": ranks, "rank_rotate": rotate,
+        // shared by every host (true), one host's own (false, `rank` names it), or made by one
+        // host and not probed (null)
+        "shared": shared, "rank": rank,
+        "hosts": hosts,
+        "files": files, "bytes": bytes,
+        "fingerprint": format!("{fp:016x}"),
+        "done": done,
+    })
+}
+
+/// Write a root's manifest and clear its marker.
+fn settle(dir: &Path, m: &Value) -> Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    write_json(&dir.join(MANIFEST), m)?;
+    match std::fs::remove_file(dir.join(DIRTY)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("{}", dir.join(DIRTY).display())),
+    }
+}
+
+/// `aeiou datagen` for one host's share of the state roots (`rank` of `ranks`, the run's split
+/// rotated by `rotate`) in `fill`: fill, reset, or move each to this plan's state. A root this
+/// host does not share with rank 0 (rank 0's probe is not there) is its own, and it writes that
+/// root's manifest; rank 0 writes the rest (`finish`). Returns this host's part, for rank 0.
+#[allow(clippy::too_many_arguments)]
+pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, fill: &Value, log: &mut impl Write) -> Result<Value> {
     let roots = roots(&loaded.ast)?;
-    let mut lines = Vec::new();
     if roots.is_empty() {
-        return Ok(Made { lines });
+        return Ok(json!({"host": host_record(rank), "roots": []}));
     }
     let ident = identity(loaded, cfg, place.compress)?;
-    let start = unix_ns();
-    let fill_id = format!("{:016x}", rand_u64());
+    let start = fill_start(fill);
     // what each root is, and the refusals that alone decides, before any walk
     let mut found = Vec::new();
     for r in &roots {
@@ -594,38 +650,77 @@ pub fn make(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
     }
     let done = converge(place, &roots, &want, &have, &named, start)?;
     let end = unix_ns();
+    let mut parts = Vec::new();
     for (r, dir, _) in &found {
         let (files, bytes) = want.count(&roots, r);
+        let fp = want.fingerprint(&roots, r);
         let d = done.get(r.as_str()).cloned().unwrap_or_default();
-        let m = json!({
-            "aeiou_state": FORMAT,
-            "status": "complete",
-            "root": r,
-            "plan": ident,
-            "fill": {"id": fill_id, "start": start as f64 / 1e9, "end": end as f64 / 1e9},
-            "ranks": ranks, "rank_rotate": rotate,
-            "hosts": [host_record(rank)],
-            "files": files, "bytes": bytes,
-            "fingerprint": format!("{:016x}", want.fingerprint(&roots, r)),
-            "done": {"written": d.written, "bytes_written": d.bytes, "unlinked": d.unlinked, "retimed": d.retimed},
-        });
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        write_json(&dir.join(MANIFEST), &m)?;
-        match std::fs::remove_file(dir.join(DIRTY)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("{}", dir.join(DIRTY).display())),
+        let dj = json!({"written": d.written, "bytes_written": d.bytes, "unlinked": d.unlinked, "retimed": d.retimed});
+        let saw = fill["probe"].as_str().is_some_and(|p| dir.join(p).exists());
+        if rank != 0 && !saw {
+            settle(dir, &manifest(&ident, r, fill, end, ranks, rotate, Some(rank), Some(false), vec![host_record(rank)], files, bytes, fp, &dj))?;
         }
+        parts.push(json!({"root": r, "dir": dir, "saw": saw, "files": files, "bytes": bytes, "fingerprint": fp.to_string(), "done": dj, "end": end.to_string()}));
+    }
+    Ok(json!({"host": host_record(rank), "roots": parts}))
+}
+
+/// Rank 0, once every host's part is in (`parts`, by rank): each root every other host shares
+/// gets one manifest of every host's files; a root no other host shares is rank 0's own; a root
+/// some share and some do not is refused. The probes go. Returns a line a root.
+pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i64, rotate: i64, fill: &Value, parts: &BTreeMap<i64, Value>) -> Result<Vec<String>> {
+    let ident = identity(loaded, cfg, place.compress)?;
+    let mine = parts.get(&0).ok_or_else(|| anyhow!("rank 0's own part of the state is missing"))?;
+    let hosts: Vec<Value> = parts.values().map(|p| p["host"].clone()).collect();
+    let mut lines = Vec::new();
+    for root in mine["roots"].as_array().into_iter().flatten() {
+        let r = root["root"].as_str().unwrap_or_default();
+        let dir = place.endpoints.path(place.root, r);
+        let of = |p: &Value| p["roots"].as_array().and_then(|v| v.iter().find(|x| x["root"] == root["root"]).cloned()).unwrap_or(Value::Null);
+        let others: Vec<Value> = parts.iter().filter(|(k, _)| **k != 0).map(|(_, p)| of(p)).collect();
+        let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+        let shared = match (others.iter().filter(|o| o["saw"] == true).count(), others.len()) {
+            (_, 0) => None,
+            (s, o) if s == o => Some(true),
+            (0, _) => Some(false),
+            (s, o) => bail!("state root {}: {s} of the {o} other hosts see it and the rest do not: a root is shared by every host or by none", dir.display()),
+        };
+        let all: Vec<&Value> = std::iter::once(root).chain(others.iter()).collect();
+        let (with, hosts_of) = if shared == Some(true) { (all.clone(), hosts.clone()) } else { (vec![root], vec![mine["host"].clone()]) };
+        let files: u64 = with.iter().map(|v| n(v, "files")).sum();
+        let bytes: u64 = with.iter().map(|v| n(v, "bytes")).sum();
+        let fp = with.iter().fold(0u64, |a, v| a.wrapping_add(v["fingerprint"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)));
+        let sum = |k: &str| with.iter().map(|v| n(&v["done"], k)).sum::<u64>();
+        let dj = json!({"written": sum("written"), "bytes_written": sum("bytes_written"), "unlinked": sum("unlinked"), "retimed": sum("retimed")});
+        let end = with.iter().filter_map(|v| v["end"].as_str().and_then(|s| s.parse::<i128>().ok())).max().unwrap_or_else(unix_ns);
+        let rank = (shared == Some(false)).then_some(0);
+        settle(&dir, &manifest(&ident, r, fill, end, ranks, rotate, rank, shared, hosts_of, files, bytes, fp, &dj))?;
+        if let Some(p) = fill["probe"].as_str() {
+            let _ = std::fs::remove_file(dir.join(p));
+        }
+        let whose = match shared {
+            Some(true) => format!("shared by all {ranks} hosts"),
+            Some(false) => "rank 0's own; each other host wrote its own".to_string(),
+            None => "one host's".to_string(),
+        };
         lines.push(format!(
-            "state {}: {files} files, {} at time zero; {} written ({}), {} unlinked, {} given their times only",
+            "state {} ({whose}): {files} files, {} at time zero; {} written ({}), {} unlinked, {} given their times only",
             dir.display(),
             crate::dryrun::human_bytes(bytes),
-            d.written,
-            crate::dryrun::human_bytes(d.bytes),
-            d.unlinked,
-            d.retimed
+            n(&dj, "written"),
+            crate::dryrun::human_bytes(n(&dj, "bytes_written")),
+            n(&dj, "unlinked"),
+            n(&dj, "retimed")
         ));
     }
+    Ok(lines)
+}
+
+/// `aeiou datagen` of the state on one host: `host_part` and `finish`.
+pub fn make(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, log: &mut impl Write) -> Result<Made> {
+    let fill = new_fill(false);
+    let part = host_part(loaded, cfg, model, place, ranks, rank, rotate, &fill, log)?;
+    let lines = finish(loaded, cfg, place, ranks, rotate, &fill, &BTreeMap::from([(0, part)]))?;
     Ok(Made { lines })
 }
 
@@ -635,21 +730,38 @@ fn rand_u64() -> u64 {
     std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_or(unix_ns() as u64, |_| u64::from_le_bytes(b))
 }
 
-/// At `aeiou run`'s gate, on this host: each state root holds a complete state of this plan and
-/// no dirty marker, or is empty when the plan's state is (no window has a history); returns the
-/// roots' fill ids. Then `mark` makes them dirty.
-pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>) -> Result<Vec<(PathBuf, Option<Value>)>> {
+/// A state root as the run's check found it: where, the fill that made it (`None`, an empty root
+/// of a plan with no history), and whether every host shares it (`Some(false)`: this host's own;
+/// `None`: made by one host and not probed).
+#[derive(Debug, Clone)]
+pub struct Root {
+    pub dir: PathBuf,
+    pub fill: Option<Value>,
+    pub shared: Option<bool>,
+}
+
+/// At `aeiou run`'s gate, on each host (`rank` of `ranks`, rotated by `rotate`): each state root
+/// it sees holds a complete state of this plan and no dirty marker, or is empty when the plan's
+/// state is (no window has a history); a root that is one host's own (or made by one host and not
+/// probed) was made by this host, at this rank, among as many hosts, at this rotation; one fill
+/// among all of them. Then `mark` makes them dirty. Every host's fills go in the run's identity,
+/// which the coordinator holds equal on every host.
+#[allow(clippy::too_many_arguments)]
+pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64) -> Result<Vec<Root>> {
     let roots = roots(&loaded.ast)?;
     let ident = identity(loaded, cfg, place.compress)?;
     let history = crate::vm::window_history(model)? > 0;
+    let me = host_record(rank);
     let mut out = Vec::new();
     for r in &roots {
         let dir = place.endpoints.path(place.root, r);
         match inspect(&dir)? {
-            Found::Empty if !history => out.push((dir, None)),
+            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true) }),
             Found::Empty => bail!("state root {}: empty, and this plan's state at time zero is not: run `aeiou datagen` with this abstract and these options first", dir.display()),
             Found::Unknown(n) => bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display()),
-            Found::Manifest { dirty: Some(d), .. } => bail!(
+            // a shared root's marker is rank 0's to judge, as rank 0 alone writes it: another
+            // host may come to its check after rank 0 has marked it for this very run
+            Found::Manifest { dirty: Some(d), m } if !(rank != 0 && m["shared"] == true) => bail!(
                 "state root {}: changed by the run in {}, and not reset since: run `aeiou datagen` with this abstract and these options to reset it",
                 dir.display(),
                 d["run"].as_str().unwrap_or("an unnamed directory")
@@ -663,23 +775,55 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
                     crate::payload::diff(&m["plan"], &ident, "", &mut diffs);
                     bail!("state root {}: made for another plan ({}): run `aeiou datagen` with this abstract and these options, which writes only the difference", dir.display(), diffs.join("; "));
                 }
-                out.push((dir, Some(m["fill"].clone())));
+                let shared = m["shared"].as_bool();
+                if shared != Some(true) {
+                    // one host's files: this host's, at this place among these hosts
+                    let maker = &m["hosts"][0];
+                    let at = m["rank"].as_i64().unwrap_or(0);
+                    let same = maker["host"] == me["host"] && maker["machine_id"] == me["machine_id"] && at == rank && m["ranks"].as_i64() == Some(ranks) && m["rank_rotate"].as_i64() == Some(rotate);
+                    if !same {
+                        bail!(
+                            "state root {}: holds the files of {} (machine {}) as rank {at} of {} at rotation {}, not this host's ({}) as rank {rank} of {ranks} at rotation {rotate}: a root not every host sees is made by `aeiou datagen` on the run's own hosts, in the same ranks",
+                            dir.display(),
+                            maker["host"].as_str().unwrap_or("?"),
+                            maker["machine_id"].as_str().unwrap_or("?"),
+                            m["ranks"],
+                            m["rank_rotate"],
+                            me["host"].as_str().unwrap_or("?")
+                        );
+                    }
+                }
+                out.push(Root { dir, fill: Some(m["fill"].clone()), shared });
             }
         }
     }
-    let ids: HashSet<&str> = out.iter().filter_map(|(_, f)| f.as_ref().and_then(|f| f["id"].as_str())).collect();
+    let ids: HashSet<&str> = out.iter().filter_map(|x| x.fill.as_ref().and_then(|f| f["id"].as_str())).collect();
     if ids.len() > 1 {
         bail!("the state roots were made by {} datagens, not one (fill ids {}): run `aeiou datagen` over all of them", ids.len(), ids.into_iter().collect::<Vec<_>>().join(", "));
     }
     Ok(out)
 }
 
-/// Mark each state root dirty before the run's first op: the run's directory, which holds its
-/// order log, so a reset finds it unasked.
-pub fn mark(dirs: &[(PathBuf, Option<Value>)], run_dir: Option<&Path>) -> Result<()> {
-    for (dir, _) in dirs {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        write_json(&dir.join(DIRTY), &json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "at": unix_ns() as f64 / 1e9}))?;
+/// The fill ids a host's check found, for the run's identity: equal on every host.
+pub fn fills(roots: &[Root]) -> Vec<String> {
+    let mut v: Vec<String> = roots.iter().filter_map(|x| x.fill.as_ref().and_then(|f| f["id"].as_str()).map(String::from)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Mark each state root this host is to mark dirty before the run's first op (rank 0 the shared
+/// ones, every host its own): the run's directory, which holds its order log, so a reset finds
+/// it unasked.
+pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Vec<&'r Root>> {
+    let mut marked = Vec::new();
+    for x in roots {
+        if x.shared == Some(true) && rank != 0 {
+            continue;
+        }
+        std::fs::create_dir_all(&x.dir).with_context(|| format!("creating {}", x.dir.display()))?;
+        write_json(&x.dir.join(DIRTY), &json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "rank": rank, "at": unix_ns() as f64 / 1e9}))?;
+        marked.push(x);
     }
-    Ok(())
+    Ok(marked)
 }

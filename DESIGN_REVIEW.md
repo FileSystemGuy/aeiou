@@ -16502,17 +16502,38 @@ without the runner's own names. **Measured, Scout on one node (`agentx-scout-h10
 seed 1; `life_s` from `kit/agentx.py life` at each H + W: 4,389 s, 13,046 s, 30,046 s):** H = 1 h,
 79,920 files and 468 GiB at time zero, the state walk 12.5 s, the dry run's peak RSS 328 MB; H = 6 h,
 245,552 files and 1.41 TiB, 22.4 s, 374 MB; H = 24 h, 608,288 files and 3.48 TiB, 113.8 s, 573 MB (the history 41.7M ops, 48 TiB read and 3.5 TiB written in the plan, never issued); at H = 0, after the fix of (a), every plan and demand as before. A fill writes those bytes at the
-rate of Rust datagen on the system under test (not measured here: a few TiB a node). **Not built
-yet, the next step of stage 5:** several hosts, both commands refusing `--ranks` above 1 with a
-state: the fill id and host list over the coordinator, the token probe of which roots every host
-sees, each host's manifests of its private roots, and the run's refusal of other hosts on a root
-not shared. Tests: `tests/state.rs` (the fill against the dry run's history with one time base;
+rate of Rust datagen on the system under test (not measured here: a few TiB a node). ~~**Not built yet, the next step of stage 5:** several hosts, both commands refusing `--ranks`
+above 1 with a state: the fill id and host list over the coordinator, the token probe of which
+roots every host sees, each host's manifests of its private roots, and the run's refusal of other
+hosts on a root not shared.~~ Built the same day (the user's "Then start the multi-host part of
+stage 5"), below. Tests: `tests/state.rs` (the fill against the dry run's history with one time base;
 a root that cannot be known; a reset without the log; the run's check; differences of engines and
 W, engines and M, engines, H, and M, lanes and H, and a seed; the whole cycle through the binaries,
 datagen, a run at H > 0, a refused second run, the reset from the order log, a run again; the
 dry run's state line), `window.rs` (a run walks the history and issues the plan from zero, its log
 the issued ops alone and replayed; a joined body in the history), `usage.rs` (the default drop),
 the builder's and the describer's, and the refusal corpus.
+
+*Stage 5 on several hosts, built (2026-12-04).* As point (4) and R1.5 decided, with three choices
+of mechanism. (1) *The state is made inside datagen's own run of the datasets*, each host's part
+going to rank 0 in its one `Done`: a second round of `Done` after the datasets' would race them
+(a fast host's state part overwriting its dataset part before rank 0 gathered the slow host's),
+and the coordinator needs no new message. Rank 0's fill (id, start, the probe's name) goes to
+every host with the gate, beside the containers' headers. (2) *Which roots are shared is a probe
+rank 0 leaves at each root before the gate* (`.aeiou-state-probe-ID`), the same test as the run's
+directory's; a host that does not find it owns that root and writes its manifest; rank 0 writes
+one manifest of every host's files for a root every other host saw, refuses one some see and some
+do not, and removes the probes. (3) *One fill across every host is the coordinator's identity
+check*: each host checks its state before it connects and puts its fill ids in the run's identity,
+so roots of two datagens are refused before anything is marked; a root one host owns must have
+been made by that host (hostname, `/etc/machine-id`), at its rank, among as many hosts, at its
+rotation. Found while building: rank 0 marked a shared root dirty for the run before another host
+had checked it, which then refused it; a shared root's marker is now rank 0's alone to judge, as
+it is rank 0's alone to write. A stated limit: `datagen` has no `--rank-rotate`, so a state is made
+at rotation 0. Tests: two ranks on one machine (`tests/state.rs`), a root both share (one manifest
+of both, rank 0 marking it, a reset on both from the run's log) and a root each owns through its
+own `--endpoint` (each host's manifest; a run reading the other host's root refused; roots of two
+fills refused by the identity).
 
 ## 4. Plan changes
 

@@ -223,7 +223,7 @@ fn fadvise_runs_and_is_fingerprinted() {
     let cfg: &'static Config = Box::leak(Box::new(config(1)));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
-    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false };
+    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
     datagen(loaded, cfg, params, model, &opts, None, &mut Vec::new()).unwrap();
     let dry = dryrun::run(model, 1, None).unwrap();
     assert_eq!(dry.total.total.ops, 4 * 6);
@@ -312,7 +312,7 @@ fn datagen_left(text: &str, tag: &str) -> (Option<String>, Vec<String>) {
     let cfg: &'static Config = Box::leak(Box::new(config(1)));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
-    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true };
+    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true, state: None };
     let err = datagen(loaded, cfg, params, model, &opts, None, &mut Vec::new()).err().map(|e| format!("{e:#}"));
     let mut left: Vec<String> = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -449,7 +449,7 @@ fn container_datagen_reads_back_to_the_dry_run_fingerprint() {
         let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
         let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
         let ds = &model.datasets[0];
-        let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true };
+        let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true, state: None };
         datagen(loaded, cfg, params, model, &opts, None, &mut Vec::new()).unwrap_or_else(|e| panic!("{tag}: {e:#}"));
         let files = tree_bytes(&root);
         assert_eq!(files.len() as i64, ds.files(), "{tag}");

@@ -2138,9 +2138,8 @@ numbers; the order is this note's.
         new `sessions_copy`) and the Scout case (its SLA and lateness constraints, the floor in
         `shape.json`, the catalog's α check), runs at H = 0; the placeholder threshold 4.0 s, not
         2.0 (the user, 2026-12-04: the demand's own prefill is about 1.9 s at p99), Scout's
-        `sessions_copy` 13; 5 (on one host built 2026-12-04, its points decided before it with
-        the user's four rounds, the notes "Stage 5's points" and "Stage 5, built"; several hosts
-        next), contract 0.38, brief item 59's
+        `sessions_copy` 13; 5 (built 2026-12-04, on one host and then on several, its points decided before it with
+        the user's four rounds, the notes "Stage 5's points" and "Stage 5, built"; the user's acceptance of the run's names alive at zero), contract 0.38, brief item 59's
         state, `datagen`'s canonical fill with ages and its reset from the order log, the
         refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
         `datagen` or the runner, tested on a toy abstract); 6, the report's fields and the
