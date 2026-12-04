@@ -265,6 +265,9 @@ fn datagen_run_and_reset_through_the_binaries() {
     // the report gives the fill and the time since it (WGRulesToDo 42)
     let j: Value = serde_json::from_str(&std::fs::read_to_string(res.last_report()).unwrap()).unwrap();
     assert!(j["state"][0]["gap_s"].as_f64().is_some_and(|g| g >= 0.0) && j["state"][0]["fill"]["id"].is_string(), "{}", j["state"]);
+    // and the state's identity, its manifest's hash, among the run's (P7 (g))
+    let sha = aeiou::canon::sha256_hex(&manifest(&root));
+    assert_eq!((&j["state"][0]["manifest_sha256"], &j["identity"]["state"][0]["manifest_sha256"]), (&json!(sha), &json!(sha)), "{}", j["identity"]);
     assert!(root.join("kv").join(state::DIRTY).exists());
     // the run changed it: files of the plan from zero on are there that the history did not leave
     assert_ne!(snapshot(&root).keys().collect::<Vec<_>>(), table(&p).files.keys().collect::<Vec<_>>());

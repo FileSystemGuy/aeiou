@@ -324,9 +324,15 @@ pub const SPAN_STATS: &[(&str, &str)] = &[
     ("count", "the spans of that name that ended"),
     ("sum_s", "their D summed"),
     ("p50_s", "D's nearest-rank median"),
+    ("p90_s", "D's nearest-rank 90th percentile"),
     ("p99_s", "D's nearest-rank 99th percentile"),
     ("max_s", "D's largest"),
     ("window_p99_s", "the largest, over the 5-minute windows of planned start, of a window's p99"),
+    ("late_share", "the host's lateness summed over them, a fraction of their D summed"),
+    ("added_p50_s", "in a timeline, what each took past its D on the demand clock, nearest-rank median"),
+    ("added_p90_s", "the same, nearest-rank 90th percentile"),
+    ("added_p99_s", "the same, nearest-rank 99th percentile"),
+    ("added_max_s", "the same, largest"),
 ];
 
 /// The lag of a timeline's body lanes that issued ops, `result.lag.<stat>`: their final L, in
@@ -759,9 +765,17 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         out.insert(format!("result.group.{name}.count"), Num::I(m.count as i64));
         out.insert(format!("result.group.{name}.sum_s"), s(m.sum));
         out.insert(format!("result.group.{name}.p50_s"), s(m.p50));
+        out.insert(format!("result.group.{name}.p90_s"), s(m.p90));
         out.insert(format!("result.group.{name}.p99_s"), s(m.p99));
         out.insert(format!("result.group.{name}.max_s"), s(m.max));
         out.insert(format!("result.group.{name}.window_p99_s"), s(m.window_p99));
+        out.insert(format!("result.group.{name}.late_share"), Num::F(m.late_share));
+        if let Some(x) = m.added_max {
+            out.insert(format!("result.group.{name}.added_p50_s"), s(m.added_p50));
+            out.insert(format!("result.group.{name}.added_p90_s"), s(m.added_p90));
+            out.insert(format!("result.group.{name}.added_p99_s"), s(m.added_p99));
+            out.insert(format!("result.group.{name}.added_max_s"), s(x));
+        }
     }
     for w in wanted {
         let Some((g, stat)) = span_name(w) else { continue };
@@ -787,6 +801,41 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
     out
 }
 
+/// The case's floor and its α check, for the run's report (stage 6 of brief item 83 (i), P7
+/// (h)): each measured group's D as planned on ideal storage, from the `shape.json` beside the
+/// lock (the run of `ast_sha256` at `replicas`), and, where the case's `case.toml` has an `alpha`
+/// and the lock an SLA (`result.group.MEASURE.pPP_cCC_s` at most a number), whether the floor at
+/// that percentile is under alpha × the threshold. Copied, not recomputed: the catalog's check
+/// holds it in CI, and neither file is in the lock's hash. `None` without a shape of this run.
+pub fn floor(lock: &Lock, dir: &Path, ast_sha256: &str, replicas: i64) -> Option<Value> {
+    let shape: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("shape.json")).ok()?).ok()?;
+    let run = shape["runs"].as_array()?.iter().find(|r| r["ast_sha256"] == ast_sha256 && r["replicas"] == replicas)?;
+    let groups = run["groups"].as_object()?;
+    let alpha = std::fs::read_to_string(dir.join("case.toml")).ok().and_then(|t| t.parse::<toml::Table>().ok()).and_then(|t| t.get("alpha").and_then(|a| a.as_float().or_else(|| a.as_integer().map(|i| i as f64))));
+    // the SLA: a constraint `result.group.M.pPP_cCC_s <= T` (or `<`)
+    let sla = lock.constraints.iter().find_map(|c| {
+        let (op, args) = c.expr.as_object()?.iter().next()?;
+        let [l, r] = args.as_array()?.as_slice() else { return None };
+        if op != "le" && op != "lt" {
+            return None;
+        }
+        let name = format!("result.{}", l["result"].as_str()?);
+        let (m, stat) = span_name(&name)?;
+        let (p, _) = bound_stat(stat)?;
+        Some((m.to_string(), p, r.as_f64()?))
+    });
+    let check = match (alpha, sla) {
+        (Some(alpha), Some((m, p, threshold))) => {
+            let at = groups.get(&m).and_then(|g| g["planned_ns"][format!("p{p}")].as_f64());
+            json!({"measure": m, "percentile": p, "threshold_s": threshold, "alpha": alpha, "floor_s": at.map(|x| x / 1e9),
+                "fits": at.map(|x| x / 1e9 <= alpha * threshold)})
+        }
+        _ => Value::Null,
+    };
+    Some(json!({"source": "shape.json beside the lock, checked by the catalog in CI, not in the lock's hash", "seeds": run["seeds"],
+        "groups": groups.iter().map(|(k, g)| (k.clone(), json!({"n": g["n"], "planned_ns": g["planned_ns"]}))).collect::<Map<_, _>>(), "alpha": alpha, "alpha_check": check}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,12 +844,41 @@ mod tests {
     /// the runner defines; any other is not a name of the runner (brief item 72 (7) step 5).
     #[test]
     fn span_and_lag_names_are_results() {
-        for n in ["result.group.load.count", "result.group.load.sum_s", "result.group.load.p50_s", "result.group.load.p99_s", "result.group.load.max_s", "result.group.load.window_p99_s", "result.group.load.late_p99_s", "result.group.load.late_p5_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
+        for n in ["result.group.load.count", "result.group.load.sum_s", "result.group.load.p50_s", "result.group.load.p99_s", "result.group.load.max_s", "result.group.load.window_p99_s", "result.group.load.late_p99_s", "result.group.load.p90_s", "result.group.load.late_share", "result.group.load.added_p99_s", "result.group.load.added_max_s", "result.group.load.late_p5_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
             assert_eq!(when_of(n), Some(When::After), "{n}");
         }
         for n in ["result.group.load", "result.group.load.p98_s", "result.group..p99_s", "result.lag.mean_s", "result.group.a.b.p99_s", "result.group.load.late_p100_s", "result.group.load.late_p05_s", "result.group.load.late_p_s"] {
             assert_eq!(when_of(n), None, "{n}");
         }
+    }
+
+    /// The floor a run reports, from the shape beside the lock, and the α check against the
+    /// case's SLA (P7 (h)); nothing without a shape of this abstract at these replicas.
+    #[test]
+    fn the_floor_comes_from_the_shape_beside_the_lock() {
+        let dir = std::env::temp_dir().join(format!("aeiou-floor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = |cs: Vec<Constraint>| Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null, constraints: cs };
+        let c = |e: Value| Constraint { text: "c".into(), expr: e, names: vec![], doc: None, invalid: false };
+        let sla = c(json!({"le": [{"result": "group.ttft.p99_c95_s"}, 4.0]}));
+        assert_eq!(floor(&lock(vec![]), &dir, "aa", 1), None);
+        let shape = json!({"runs": [{"ast_sha256": "aa", "replicas": 1, "seeds": [1], "groups": {"ttft": {"n": 5, "planned_ns": {"p99": 1.5e9}}}}]});
+        std::fs::write(dir.join("shape.json"), shape.to_string()).unwrap();
+        assert_eq!(floor(&lock(vec![]), &dir, "bb", 1), None);
+        assert_eq!(floor(&lock(vec![]), &dir, "aa", 2), None);
+        // no alpha: the groups alone
+        let f = floor(&lock(vec![sla.clone()]), &dir, "aa", 1).unwrap();
+        assert_eq!((&f["groups"]["ttft"]["n"], &f["alpha_check"]), (&json!(5), &Value::Null));
+        std::fs::write(dir.join("case.toml"), "alpha = 0.5\n").unwrap();
+        let f = floor(&lock(vec![c(json!({"ge": [{"result": "group.ttft.count"}, 1]})), sla.clone()]), &dir, "aa", 1).unwrap();
+        assert_eq!(f["alpha_check"], json!({"measure": "ttft", "percentile": 99, "threshold_s": 4.0, "alpha": 0.5, "floor_s": 1.5, "fits": true}));
+        std::fs::write(dir.join("case.toml"), "alpha = 0.25\n").unwrap();
+        let f = floor(&lock(vec![c(json!({"lt": [{"result": "group.ttft.p99_c95_s"}, 4]}))]), &dir, "aa", 1).unwrap();
+        assert_eq!(f["alpha_check"]["fits"], json!(false));
+        // an SLA on a group the shape does not have: no floor to judge
+        let f = floor(&lock(vec![c(json!({"le": [{"result": "group.gone.p99_c95_s"}, 4]}))]), &dir, "aa", 1).unwrap();
+        assert_eq!(f["alpha_check"]["fits"], Value::Null);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// P6 (b)'s bound: the rank of the order statistic, from the binomial, as the design note
@@ -834,7 +912,7 @@ mod tests {
     fn a_runs_spans_and_lag_are_results() {
         let mut r = crate::run::Report::merge_all(vec![]);
         assert!(!results(&r, &[]).keys().any(|k| k.starts_with("result.group.") || k.starts_with("result.lag.")));
-        r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000, 4_000_000), (crate::exec::WINDOW_NS, 3_000_000_000, 1_000_000)]);
+        r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000, 4_000_000, 600_000_000), (crate::exec::WINDOW_NS, 3_000_000_000, 1_000_000, 1_000_000_000)]);
         r.stats.lane_lag = vec![0, 2_000_000_000];
         let wanted = ["result.group.load.late_p50_s".to_string(), "result.group.load.late_p99_s".to_string(), "result.group.load.p50_c95_s".to_string(), "result.group.load.p99_c95_s".to_string(), "result.group.gone.p99_c95_s".to_string(), "result.elapsed_s".to_string()];
         let got = results(&r, &wanted);
@@ -857,6 +935,13 @@ mod tests {
         // each instance's host lateness, its nearest-rank percentile (contract 0.37)
         assert_eq!(f("result.group.load.late_p50_s"), 0.001);
         assert_eq!(f("result.group.load.late_p99_s"), 0.004);
+        // P7 (h): p90, the lateness's share of D, and what each took past its demand-clock D
+        assert_eq!(f("result.group.load.p90_s"), 3.0);
+        assert_eq!(f("result.group.load.late_share"), 0.00125);
+        assert_eq!((f("result.group.load.added_p50_s"), f("result.group.load.added_max_s")), (0.4, 2.0));
+        // outside a timeline (no demand clock) nothing added is a result
+        r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000, 0, -1)]);
+        assert!(!results(&r, &[]).contains_key("result.group.load.added_p99_s"));
     }
 
     /// The constraints a run watches, certain to fail once a window closes above them: a span's

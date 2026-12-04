@@ -99,7 +99,8 @@ pub enum Planned {
     /// `staging` (index, name, bytes; contract 0.21), or left the span it entered last.
     /// `judged` (contract 0.37): it counts toward its measure's results.
     SpanBegin { lane: usize, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
-    SpanEnd { lane: usize, plan: i64 },
+    /// `demand`: the span's D on its lane's demand clock (P7 (h)).
+    SpanEnd { lane: usize, plan: i64, demand: i64 },
 }
 
 /// A path's ops not yet retired: its last change and each lane's latest read since.
@@ -324,6 +325,11 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
         self.next()
     }
 
+    /// See `Vm::take_tally`.
+    pub fn take_tally(&mut self) -> crate::vm::Tally {
+        self.vm.take_tally()
+    }
+
     /// See `Vm::demand`.
     pub fn demand(&self) -> (u64, u64) {
         self.vm.demand()
@@ -344,7 +350,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
             TlNote::Evict { parent, lanes, plan } => TlNote::Evict { parent, lanes, plan: plan.max(0) },
             TlNote::End { lane, plan } => TlNote::End { lane, plan: plan.max(0) },
             TlNote::SpanBegin { lane, name, staging, plan, judged } => TlNote::SpanBegin { lane, name, staging, plan: plan.max(0), judged },
-            TlNote::SpanEnd { lane, plan } => TlNote::SpanEnd { lane, plan: plan.max(0) },
+            TlNote::SpanEnd { lane, plan, demand } => TlNote::SpanEnd { lane, plan: plan.max(0), demand },
         };
         match n {
             // a parent numbered before the lanes it starts
@@ -363,7 +369,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
             }
             TlNote::End { lane, plan } => Planned::End { lane: p.lane(lane), plan },
             TlNote::SpanBegin { lane, name, staging, plan, judged } => Planned::SpanBegin { lane: p.lane(lane), name, staging, plan, judged },
-            TlNote::SpanEnd { lane, plan } => Planned::SpanEnd { lane: p.lane(lane), plan },
+            TlNote::SpanEnd { lane, plan, demand } => Planned::SpanEnd { lane: p.lane(lane), plan, demand },
         }
     }
 

@@ -810,7 +810,9 @@ turns it off, and the last one on the line wins.
   Make the run's directory, *PREFIX*`-`*YYYYMMDD*`T`*HHMMSS.mmm*`Z` (UTC), and write
   everything the run writes there: `report.json`, the run's report as JSON (format
   `aeiou_report: 1`: the configuration, the results the text report prints with the latency
-  histograms in full, and the verdict), rank 0's, the merged report of several hosts, and
+  histograms in full, the verdict, and `identity`, the workload id, abstract hash, demand,
+  seed, scale, hosts, and state manifests' hashes in one object for a driver comparing runs),
+  rank 0's, the merged report of several hosts, and
   every other rank's own as `rank-`*R*`.report.json`, written when the run fails too, with the
   error, and when Ctrl-C or `SIGTERM` stops it (`interrupted (SIGINT)`); each host's text,
   `rank-`*R*`.txt`, what it printed; the order log of a timeline of `order: run` (contract
@@ -1113,8 +1115,8 @@ The names a lock's constraints read (contract 0.11), each defined here and in
   over every take of every instance but each instance's first.
 - **result.min_gpu_busy_fraction** (after): the least, over the instances that take, of
   that busy fraction.
-- **result.group.**_MEASURE_**.count**, **.sum_s**, **.p50_s**, **.p99_s**, **.max_s**,
-  **.window_p99_s**, **.p**_PP_**_c**_CC_**_s**, **.late_p**_PP_**_s** (after; `result.span.` until contract 0.36): a measured group's D (**_c**_CC_: the upper bound of a _CC_ % confidence interval for its _PP_th percentile, distribution-free, infinite when too few; **late_p**_PP_, contract 0.37: the _PP_th percentile of each instance's host lateness summed over its lane's ops), in a timeline its judged instances alone (a `window`'s, contract 0.37) from its launch to its last op's
+- **result.group.**_MEASURE_**.count**, **.sum_s**, **.p50_s**, **.p90_s**, **.p99_s**, **.max_s**,
+  **.window_p99_s**, **.p**_PP_**_c**_CC_**_s**, **.late_p**_PP_**_s**, **.late_share**, **.added_p50_s**, **.added_p90_s**, **.added_p99_s**, **.added_max_s** (after; `result.span.` until contract 0.36): a measured group's D (**_c**_CC_: the upper bound of a _CC_ % confidence interval for its _PP_th percentile, distribution-free, infinite when too few; **late_p**_PP_, contract 0.37: the _PP_th percentile of each instance's host lateness summed over its lane's ops; **late_share**: that lateness summed, a fraction of D summed; **added_**: in a timeline, what each instance took past its D on its lane's demand clock, absent outside one), in a timeline its judged instances alone (a `window`'s, contract 0.37) from its launch to its last op's
   completion, outside one (contract 0.24) the elapsed time of its body: how many, summed,
   nearest-rank median and 99th percentile, largest, and the worst 5-minute window's p99 by
   start (planned in a timeline, the run's clock outside one), in seconds. _SPAN_ must be a span of the

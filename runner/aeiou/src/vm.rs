@@ -355,6 +355,45 @@ struct Res {
 /// 0.31). Until contract 0.29 the first was a cache and one of its tiers.
 type Waitable<'a> = (&'a str, &'a str, i64);
 
+/// A cache's fill at an instant (P7 (h)): its used (bytes, or entries when it counts them), its
+/// entries, and its capacity, summed over the copies a report merges.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CacheFill {
+    pub used: i64,
+    pub entries: u64,
+    pub capacity: Option<i64>,
+    pub bytes: bool,
+}
+
+/// What a timeline's walk tallies for the run's report (stage 6 of brief item 83 (i), P7 (h)):
+/// the recompute part of its `compute`s planned at or after time zero, and how many had one;
+/// each cache's fill when the walk first issued an op planned at or past W (none without a
+/// window; a lane whose op planned before W has not completed has not yet done what follows it)
+/// and at its end, by name (`NAME[i]` for a member of a counted cache).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tally {
+    pub recompute_ns: i64,
+    pub recomputes: u64,
+    pub at_w: BTreeMap<String, CacheFill>,
+    pub at_end: BTreeMap<String, CacheFill>,
+}
+
+impl Tally {
+    /// Another walk's (another copy's, another host's) added in.
+    pub fn add(&mut self, o: &Tally) {
+        self.recompute_ns += o.recompute_ns;
+        self.recomputes += o.recomputes;
+        for (mine, theirs) in [(&mut self.at_w, &o.at_w), (&mut self.at_end, &o.at_end)] {
+            for (k, f) in theirs {
+                let m = mine.entry(k.clone()).or_insert(CacheFill { capacity: Some(0), bytes: f.bytes, ..Default::default() });
+                m.used += f.used;
+                m.entries += f.entries;
+                m.capacity = m.capacity.zip(f.capacity).map(|(a, b)| a + b);
+            }
+        }
+    }
+}
+
 /// What a lane holds under a name (contract 0.18): a tier's entries, or a resource's units.
 #[derive(Clone)]
 enum Hold<'a> {
@@ -607,7 +646,7 @@ pub enum TlNote {
     /// `judged` (contract 0.37): its demand-clock start lies in the timeline's judged window,
     /// or the timeline declares none.
     SpanBegin { lane: Exec, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
-    SpanEnd { lane: Exec, plan: i64 },
+    SpanEnd { lane: Exec, plan: i64, demand: i64 },
 }
 
 /// What a lane's step gave `tl_step`.
@@ -729,6 +768,22 @@ struct TlShared<'a> {
     /// Each measured group's judged instances, as the walk planned them: (its D on the planned
     /// clock, its D on the demand clock), by measure (contract 0.37).
     groups: BTreeMap<String, Vec<(i64, i64)>>,
+    /// The report's tally (`Tally`); `w_taken` once the caches' fill at W is in it.
+    tally: Tally,
+    w_taken: bool,
+}
+
+impl TlShared<'_> {
+    /// Each cache's fill now, by name, a counted cache's members `NAME[i]`.
+    fn fills(&self) -> BTreeMap<String, CacheFill> {
+        self.tiers
+            .iter()
+            .map(|((name, _, i), t)| {
+                let key = if self.members.get(&(*name, "", 0)).copied().unwrap_or(1) > 1 { format!("{name}[{i}]") } else { name.to_string() };
+                (key, CacheFill { used: t.used, entries: t.entries.len() as u64, capacity: t.capacity, bytes: t.bytes })
+            })
+            .collect()
+    }
 }
 
 /// A tier's eviction, as the driver of its timeline keeps it (contract 0.19): its timed rule
@@ -1050,6 +1105,8 @@ pub struct Vm<'m, 'a> {
     demand: (u64, u64),
     /// The measured groups of the timelines this walk has finished (`TlShared::groups`).
     groups: BTreeMap<String, Vec<(i64, i64)>>,
+    /// The tally of the timelines this walk has finished (`Tally`).
+    tally: Tally,
     /// The values of the `let`s a `prev` reads, by definition.
     prev_slots: HashMap<usize, PrevSlot<'a>>,
     /// The chunk keys of the sequences this walk asked of last, by sequence and `per`.
@@ -1128,6 +1185,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             bound: i64::MAX,
             demand: (0, 0),
             groups: BTreeMap::new(),
+            tally: Tally::default(),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -1180,6 +1238,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             bound: i64::MAX,
             demand: (0, 0),
             groups: BTreeMap::new(),
+            tally: Tally::default(),
             prev_slots: HashMap::new(),
             key_memo: Vec::new(),
             cached: None,
@@ -1290,6 +1349,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let tl = self.tlrun.as_ref().unwrap();
                         let lane = tl.lanes[l].vm.as_ref().unwrap();
                         let at = Some(TlAt { exec: tl.lanes[l].exec, plan: lane.clock, lane: l, fed: fed && tl.fed && lane.clock >= 0 });
+                        {
+                            // the caches' fill as the walk first issues an op planned at or past W
+                            let mut g = tl.shared.lock().unwrap();
+                            if let (false, Some((w, _))) = (g.w_taken, g.judged) {
+                                if lane.clock >= w && matches!(out, TlOut::Op) {
+                                    g.w_taken = true;
+                                    g.tally.at_w = g.fills();
+                                }
+                            }
+                        }
                         return Ok(Some((match out {
                             TlOut::Op => {
                                 let (op, ctx) = lane.current();
@@ -1303,6 +1372,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             let mut g = r.shared.lock().unwrap();
                             let d = g.demand;
                             self.demand = (self.demand.0.wrapping_add(d.0), self.demand.1 + d.1);
+                            g.tally.at_end = g.fills();
+                            self.tally.add(&g.tally);
                             for (k, v) in std::mem::take(&mut g.groups) {
                                 self.groups.entry(k).or_default().extend(v);
                             }
@@ -1476,6 +1547,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if ns < 0 || vm.compute_demand < 0 {
                         return Err(vm.wrap(EvalError::Other(anyhow!("compute {ns}: a negative time in a timeline"))));
                     }
+                    if vm.clock >= 0 && ns > vm.compute_demand {
+                        let mut g = run.shared.lock().unwrap();
+                        g.tally.recompute_ns += ns - vm.compute_demand;
+                        g.tally.recomputes += 1;
+                    }
                     vm.clock = vm.clock.checked_add(ns).ok_or_else(|| anyhow!("a planned time past 2^63-1 ns"))?;
                     // its demand part alone on the demand clock (contract 0.37)
                     vm.dclock = vm.dclock.saturating_add(vm.compute_demand);
@@ -1603,18 +1679,18 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                 }
                 S::SpanEnd => {
-                    {
+                    let demand = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
-                        if let Some((m, c, d)) = v.gstack.pop() {
-                            let mut g = run.shared.lock().unwrap();
-                            if g.judged.map_or(true, |(a, b)| (a..=b).contains(&d)) {
-                                g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
-                            }
+                        let (m, c, d) = v.gstack.pop().expect("a span's end follows its begin");
+                        let mut g = run.shared.lock().unwrap();
+                        if g.judged.map_or(true, |(a, b)| (a..=b).contains(&d)) {
+                            g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
                         }
-                    }
+                        v.dclock - d
+                    };
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
-                        n.lock().unwrap().push(TlNote::SpanEnd { lane: lane.exec, plan: lane.vm.as_ref().unwrap().clock });
+                        n.lock().unwrap().push(TlNote::SpanEnd { lane: lane.exec, plan: lane.vm.as_ref().unwrap().clock, demand });
                     }
                     // the lane goes on when the bodies its span joined have ended, as the run
                     // does; under planned order too (2026-11-29), or an op the lane plans next on
@@ -1709,6 +1785,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// planned: (D on the planned clock, D on the demand clock) by measure (contract 0.37).
     pub fn take_groups(&mut self) -> BTreeMap<String, Vec<(i64, i64)>> {
         std::mem::take(&mut self.groups)
+    }
+
+    /// The tally of the timelines this walk has finished (`Tally`), taken.
+    pub fn take_tally(&mut self) -> Tally {
+        std::mem::take(&mut self.tally)
     }
 
     /// The demand this walk has stated so far (contract 0.30, `demand`): the sum of its
@@ -3285,7 +3366,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
-                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new() }));
+                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
                 let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);

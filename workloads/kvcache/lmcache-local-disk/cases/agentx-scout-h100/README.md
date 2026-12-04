@@ -45,7 +45,11 @@ at seed 1) the 737 judged requests' time to first token has p50 0.080 s and p99 
 demand's own prefill 1.927 s of it at p99 (a request's new tokens, a + b·n + c·n·(p + n/2) at
 P3's interim constants): no threshold under about 1.9 s can be met at α 0.5 by any load.
 `sessions_copy` 13 is the largest whose floor stays under α × T = 2.0 s (14: 2.433 s, the slots'
-waits starting; 20: 30.6 s, saturated), interim with the constants.
+waits starting; 20: 30.6 s, saturated), interim with the constants. A run of the case reports
+(stage 6, 2026-12-04) the time to first token's p50, p90, p99, and the p99's 95 % bound, what
+the storage added to each request past its demand, the host's lateness share, the recompute
+time, each cache's fill at W and at the end, this floor with its α check, and an `identity`
+object a driver compares to know its k runs are one point; not the turns' latencies.
 
 **Comparability.** Demand-level, as the mechanism's.
 

@@ -468,6 +468,20 @@ fn a_run_reports_its_spans_and_lag() {
         assert_eq!(tl["groups"]["load"]["windows"][0]["window"], 0, "{posix}: {tl}");
         assert_eq!(tl["groups"]["load"]["windows"][0]["count"], 3, "{posix}: {tl}");
         assert_eq!(tl["lag"]["lanes"], 3, "{posix}: {tl}");
+        // stage 6 of brief item 83 (i), P7 (g) and (h): p90, the p99's bound (none of 3), the
+        // host's lateness share, what each took past its D on the demand clock (no compute in
+        // the group: all of it), the recompute, and the run's identity in one object
+        let g = &tl["groups"]["load"];
+        assert!(g["p90_ns"].as_i64().unwrap() <= p99 && g["p99_c95_ns"].is_null(), "{posix}: {g}");
+        assert!(g["late_share"].as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)), "{posix}: {g}");
+        assert_eq!(g["added"]["max_ns"], g["max_ns"], "{posix}: {g}");
+        assert_eq!(tl["recompute"], json!({"computes": 0, "sum_ns": 0}), "{posix}: {tl}");
+        assert_eq!(tl["caches"], json!({"at_w": {}, "at_end": {}}), "{posix}: {tl}");
+        assert!(stdout.lines().any(|l| l.trim_start().starts_with("load ") && l.contains("added p50")), "{posix}: {stdout}");
+        let id = &doc["identity"];
+        assert_eq!((&id["seed"], &id["replicas"], &id["ranks"], &id["state"]), (&json!(0), &json!(1), &json!(1), &json!([])), "{posix}: {id}");
+        assert_eq!(id["abstract_sha256"], doc["abstract"]["sha256"], "{posix}: {id}");
+        assert!(id["workload_id"].is_null() && id["demand"].is_null(), "{posix}: {id}");
     }
 }
 

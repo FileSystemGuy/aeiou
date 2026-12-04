@@ -149,7 +149,7 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
     assert!(!ok);
     let d = read(&res.last_report());
     assert_eq!(d["verdict"]["ok"], false);
-    assert!(d["verdict"]["error"].as_str().unwrap().contains("aeiou datagen"));
+    assert!(d["verdict"]["error"].as_str().unwrap().contains("aeiou datagen"), "{:?}: {}", res.runs(), d["verdict"]);
     assert_eq!(d["abstract"]["name"], "file_per_sample");
     assert!(d["result"].is_null() && d["scope"].is_null() && d["verdict"]["fingerprint"].is_null());
 }

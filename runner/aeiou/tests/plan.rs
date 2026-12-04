@@ -378,7 +378,7 @@ fn lane_events_come_before_the_ops_they_order() {
         Planned::Evict { parent, lanes, plan } => format!("evict {parent:?} {lanes:?} {plan}"),
         Planned::End { lane, plan } => format!("end {lane} {plan}"),
         Planned::SpanBegin { lane, name, plan, .. } => format!("span {lane} {name} {plan}"),
-        Planned::SpanEnd { lane, plan } => format!("span end {lane} {plan}"),
+        Planned::SpanEnd { lane, plan, .. } => format!("span end {lane} {plan}"),
         Planned::BodyEnd { parent, worker, plan } => format!("body end {parent:?} {worker} {plan}"),
     }).collect();
     // the root (lane 0) forks lanes 1 and 2 and waits; at 10 lane 2's stat; then the root goes on

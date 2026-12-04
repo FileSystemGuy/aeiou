@@ -98,6 +98,14 @@ aeiou datagen --case diskann-search/sift1m-nocache --root /mnt/sut/aeiou-diskann
 aeiou run --case diskann-search/sift1m-nocache --replicas 1 --root /mnt/sut/aeiou-diskann
 ```
 
+A case's constraints are judged in the run: one that fails after the run is a valid run that
+did not pass (exit 3), and one marked `invalid` (the KV cases' host lateness budget) an invalid
+run (exit 1). A KV case's report gives its time to first token over the judged requests with
+the 95 % bound of its p99 that its SLA reads, what the storage added to each request past its
+demand, the host's lateness share, each cache's fill at the measured window's start and at the
+end, and the case's floor on ideal storage; its `identity` object is what to compare to know two
+runs are the same load point.
+
 ## Other workloads
 
 Every `workloads/**/*.ast.json` runs the same way. Most abstracts require the values of a

@@ -2142,8 +2142,8 @@ numbers; the order is this note's.
         the user's four rounds, the notes "Stage 5's points" and "Stage 5, built"; the user's acceptance of the run's names alive at zero), contract 0.38, brief item 59's
         state, `datagen`'s canonical fill with ages and its reset from the order log, the
         refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
-        `datagen` or the runner, tested on a toy abstract); 6, the report's fields and the
-        documents. Each stage tests first, coverage over 90 %, the full check.
+        `datagen` or the runner, tested on a toy abstract); 6 (built 2026-12-04, the notes "Stage 6's points" and "Stage 6, built"; the user's "I agree on 5 and 7, proceed"), the report's fields (the run's `identity`, each measured group's p90, p99 bound, lateness share, and latency added past its demand-clock D, recompute time, the caches' fill at W and at the end, the case's floor and α check) and the
+        documents (`WGRulesToDo.md` 45 to 50); not built: the turns' latencies (a `turn` group needs the session's loop restructured and moves the demand; deferred by the user 2026-12-04 to the next change that moves the demand, the Scout capture's constants) and the count of "G2 has no room" with recompute in tokens (a counter statement, deferred). Each stage tests first, coverage over 90 %, the full check.
     *G3's visibility is not assumed (the user, 2026-11-24):* "G3 assumes that the G3 cache is
     visible to only a single system (ie: 8 GPUs), while G4 is visible to all the systems in a pod.
     There are some systems that can bring node-local NVMe drive(s) into visibility for the whole

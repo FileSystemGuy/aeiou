@@ -2373,6 +2373,12 @@ why. The check is the gate's, for every workload.
   "case": {name, file, file_sha256, run, workload_id, params: {name: {value, state, source}},
            options: {seed, posix, cache, s3, time_scale, rank_rotate, write_compress}, lock: {…the file…}},
   "constraints": [{expr, doc, when, passed, numbers: {name: value}}],   a run of a lock (§17)
+  "floor": {source, seeds, groups {measure: {n, planned_ns {mean, p50, p90, p95, p99, p999, max}}}, alpha,
+            alpha_check {measure, percentile, threshold_s, alpha, floor_s, fits} | null},
+                                              a run of a lock with a shape of this run (2026-12-04, below)
+  "state": [{root, fill, shared, manifest_sha256, gap_s}],   a run over state roots (contract 0.38, §5)
+  "identity": {workload_id, abstract_sha256, demand, demand_scope, seed, replicas, tp, pp, ranks,
+               state [{root, manifest_sha256}]},   one object for the driver (2026-12-04, below)
   "started", "finished",                      Unix seconds, the gate and the end of the run
   "scope": "run" | "host", "result": {…}, "this_host": {…},
   "verdict": {"ok", "error", "fingerprint", "fingerprint_scope", "expected_fingerprint"} }
@@ -2398,19 +2404,45 @@ counters {…§4…}, io_uring, libaio, mmap (null unless that backend ran), col
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
 take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_ns, stall_p99_ns, stall_max_ns, busy,
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},
-timeline {window_s, spans {name: {count, sum_ns, p50_ns, p99_ns, max_ns, window_p99_ns,
-          windows [{window, start_s, count, p99_ns}]}}, lag {lanes, p50_ns, p99_ns, max_ns},
+timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99_c95_ns | null, max_ns, window_p99_ns,
+          windows [{window, start_s, count, p99_ns}], late_sum_ns, late_share,
+          added {p50_ns, p90_ns, p99_ns, max_ns} | null}}, lag {lanes, p50_ns, p99_ns, max_ns},
           staging {workers: {capacity_bytes, peak_bytes, drops, first_drop {at_ns, held_bytes} | null,
                              backlog_peak_writes, backlog_peak_bytes}},
           evictions {batches, duration {p50_ns, p99_ns, max_ns}, overage {batches, max_ns, sum_ns}},
           lateness {…a latency histogram…}, lateness_p99_max_ns, lag_ceiling_crossed {at_ns, lag_ns} | null,
           certain_failure, stopped, edge_waits {ops, sum_ns},
+          recompute {computes, sum_ns}, caches {at_w {name: fill}, at_end {name: fill}},
           series {seconds, peak_read_bytes {s, bytes}, peak_write_bytes {s, bytes}, peak_ops {s, ops},
                   peak_live_lanes {s, lanes}, peak_backlog {s, writes}, peak_evict_queued {s, ops}} | null}
           (only for a run with a timeline; §2 "D and lag, reported", 2026-11-14),
 instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_records [[stall_ns, compute_ns], …]}]
 ```
 
+- **What a load point's run reports (2026-12-04, stage 6 of brief item 83 (i); `DESIGN_REVIEW.md`
+  §3.100, P7 (g) and (h), "Stage 6's points").** `identity` gathers in one object what a driver
+  compares to know its k runs are one point: the case's workload id (null without a lock), the
+  abstract's hash, the demand fingerprint of `result` (`demand_scope` the result's scope; null
+  without `demand` statements), the seed, the scale, the hosts, and each state root's manifest
+  hash (`state.rs`, the sha256 of the manifest's canonical JSON, read at the run's check).
+  Each measured group of a timeline (`timeline.groups`, `spans` until contract 0.36) carries,
+  beside its D: `p90_ns`; `p99_c95_ns`, the 95 % upper bound of its p99 (`case::bound_of`), null
+  under 299 instances; `late_sum_ns` and `late_share`, the host's lateness summed and its share of
+  D summed; and `added`, what each instance took past its D on its lane's demand clock (the
+  demand parts of its `compute`s), the latency the storage and the run's order added, null
+  outside a timeline. `recompute` sums the recompute parts of the `compute`s planned at or after
+  time zero, and counts those that had one. `caches` gives each cache's fill (`{used, entries,
+  capacity, bytes}`, `NAME[i]` a member of a counted cache, summed over the copies and hosts the
+  result merges) when the walk first issued an op planned at or past W (empty without a
+  `window`) and at its end. `floor` copies, for a run of a lock, the ideal-storage D of each
+  measured group from the `shape.json` beside the lock (its run of this abstract's hash at these
+  replicas), and the α check: the floor at the SLA's percentile against `alpha` (the case's
+  `case.toml`) × the threshold (its constraint `result.group.MEASURE.pPP_cCC_s <= T`); neither
+  file is in the lock's hash, and the catalog's check holds it in CI, so the run copies it and
+  never recomputes it. The text report prints the same: each measured group's p90, its p99's
+  bound, what it added, and its lateness share; `recompute:`; `caches at W:` and `caches at the
+  end:`; and `floor:` with the α check. Token counts of recompute and how often G2 had no room
+  need a counter statement in the contract and are deferred (the user, 2026-12-04).
 - **The hosts' facts and the memory block (2026-10-13, `DESIGN_REVIEW.md` §3.74).** `facts` is
   what a host brings (`run::host_facts`): `memory` is `MemTotal`, `cpus` the CPUs this
   process may run on and `cpus_online` the host's, `cgroup_memory_max` the tightest
@@ -3334,7 +3366,9 @@ defined once here; a change of a definition is a recorded decision:
 | `result.busy_fraction` | after | compute × time-scale / (compute × time-scale + stall) over every take of every instance but each instance's first, which waits on the pipeline filling |
 | `result.min_gpu_busy_fraction` | after | the least, over the instances that take, of that busy fraction |
 | `result.group.MEASURE.count` | after | the measured groups of that `measure` that ended (`result.span.SPAN.` until contract 0.36, 2026-12-03), in a timeline's lanes (contract 0.20) or outside a timeline (contract 0.24; §2 "D and lag, reported"); SPAN must be a span of the abstract, checked when the lock is read |
-| `result.group.MEASURE.sum_s`, `.p50_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median and 99th percentile, and largest, in seconds |
+| `result.group.MEASURE.sum_s`, `.p50_s`, `.p90_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median, 90th (since 2026-12-04, stage 6 of brief item 83 (i)) and 99th percentile, and largest, in seconds |
+| `result.group.MEASURE.added_p50_s`, `.added_p90_s`, `.added_p99_s`, `.added_max_s` | after | stage 6 of brief item 83 (i), P7 (h): in a timeline, what each instance took past its D on its lane's demand clock (its `compute`s' demand parts; §2), the latency the storage and the run's order added to it, nearest-rank, in seconds; absent outside a timeline |
+| `result.group.MEASURE.late_share` | after | P7 (h): the host's lateness summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
 | `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' issue less their `ready`) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |
 | `result.group.MEASURE.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |

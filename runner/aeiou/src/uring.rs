@@ -1469,11 +1469,12 @@ impl<E: Engine> Loop<E> {
                 if ended && d.ex.idle() {
                     // the last windows close with the plan
                     d.ex.certain_failure(&topts.watches, true);
-                    let (feed, plan) = (&mut d.feed, &d.plan);
+                    let (feed, plan) = (&mut d.feed, &mut d.plan);
                     feed.finish(plan)?;
                     let (sum, n) = plan.demand();
                     t.io.a.st.demand = t.io.a.st.demand.wrapping_add(sum);
                     t.io.a.st.demands += n;
+                    t.io.a.st.tally.add(&plan.take_tally());
                     let (file, changes) = feed.take_gate(self.sh.opts.rank)?;
                     t.io.a.st.answer_files.extend(file);
                     t.io.a.st.mutations.extend(changes);

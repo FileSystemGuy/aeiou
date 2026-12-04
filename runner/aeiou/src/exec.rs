@@ -55,8 +55,8 @@ enum Item {
     /// workers `staging`, or leaves the one it entered last.
     SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64, judged: bool },
     /// A span's end at its planned instant: past its last op when a `compute` ends it
-    /// (contract 0.36).
-    SpanEnd { plan: i64 },
+    /// (contract 0.36); `demand` its D on the demand clock, -1 outside a timeline.
+    SpanEnd { plan: i64, demand: i64 },
     /// A worker lane: the body lane `parent` submitted with `join` ends here (contract 0.26); the
     /// span that waits for it counts it done at the lane's previous completion.
     Joined { parent: usize },
@@ -172,9 +172,9 @@ pub struct Stats {
     pub staging: Vec<Staging>,
     /// The most paths the planner held (`Plan::paths`), sampled as it retires them.
     pub paths_peak: usize,
-    /// Each judged span's (planned start, D, the host's lateness summed over its lane's ops) by
-    /// name, ns, in the order they ended.
-    pub spans: BTreeMap<Arc<str>, Vec<(i64, i64, i64)>>,
+    /// Each judged span's (planned start, D, the host's lateness summed over its lane's ops, D
+    /// on the demand clock) by name, ns, in the order they ended.
+    pub spans: BTreeMap<Arc<str>, Vec<(i64, i64, i64, i64)>>,
     /// The final L of each lane of the timeline's body that issued an op (a session's; worker
     /// and eviction lanes' L is reported, never carried, so not here).
     pub body_lag: Vec<i64>,
@@ -582,7 +582,7 @@ impl Exec {
                 l.q.push_back(Item::SpanBegin { name, staging, plan, judged });
                 self.dirty.push(lane);
             }
-            Planned::SpanEnd { lane, plan } => {
+            Planned::SpanEnd { lane, plan, demand } => {
                 let l = self.lane(lane);
                 l.span_stagings.pop();
                 // the bodies it submitted with `join`: the span ends, and the lane goes on, once
@@ -591,7 +591,7 @@ impl Exec {
                 if kids > 0 {
                     l.q.push_back(Item::Join { plan, kids });
                 }
-                l.q.push_back(Item::SpanEnd { plan });
+                l.q.push_back(Item::SpanEnd { plan, demand });
                 self.dirty.push(lane);
             }
         }
@@ -816,7 +816,8 @@ impl Exec {
                     let Some(Item::SpanBegin { name, staging, plan, judged }) = lane.q.pop_front() else { unreachable!() };
                     lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0 });
                 }
-                Item::SpanEnd { plan: end } => {
+                Item::SpanEnd { plan: end, demand } => {
+                    let demand = *demand;
                     // its end: its last op's completion, or, when a `compute` stands last in it
                     // (contract 0.36), its planned end plus the lane's lag, as the next op's
                     // launch would be
@@ -834,7 +835,7 @@ impl Exec {
                     if self.watching {
                         self.win_d.entry((w, name.clone())).or_default().push(d);
                     }
-                    self.stats.spans.entry(name).or_default().push((plan, d, late));
+                    self.stats.spans.entry(name).or_default().push((plan, d, late, demand));
                 }
                 Item::End { plan } => {
                     let plan = *plan;
@@ -1147,10 +1148,20 @@ pub struct SpanSummary {
     pub count: u64,
     pub sum: i64,
     pub p50: i64,
+    pub p90: i64,
     pub p99: i64,
     pub max: i64,
     pub windows: Vec<(i64, u64, i64)>,
     pub window_p99: i64,
+    /// The host's lateness summed, and its share of D summed (P7 (h)).
+    pub late_sum: i64,
+    pub late_share: f64,
+    /// What each instance took past its D on the demand clock, nearest-rank; the maximum `None`
+    /// outside a timeline, where there is no demand clock.
+    pub added_p50: i64,
+    pub added_p90: i64,
+    pub added_p99: i64,
+    pub added_max: Option<i64>,
 }
 
 /// Eviction batches summarized: their count, their durations' nearest-rank p50 and p99 and
@@ -1191,13 +1202,13 @@ pub fn quantile(sorted: &[i64], q: f64) -> i64 {
     sorted[rank - 1]
 }
 
-/// Summarize spans given as (planned start, D, lateness).
-pub fn summarize(ds: &[(i64, i64, i64)]) -> SpanSummary {
-    let mut all: Vec<i64> = ds.iter().map(|(_, d, _)| *d).collect();
+/// Summarize spans given as (planned start, D, lateness, D on the demand clock or -1).
+pub fn summarize(ds: &[(i64, i64, i64, i64)]) -> SpanSummary {
+    let mut all: Vec<i64> = ds.iter().map(|x| x.1).collect();
     all.sort_unstable();
     let mut by: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-    for (p, d, _) in ds {
-        by.entry(p.div_euclid(WINDOW_NS)).or_default().push(*d);
+    for x in ds {
+        by.entry(x.0.div_euclid(WINDOW_NS)).or_default().push(x.1);
     }
     let windows: Vec<(i64, u64, i64)> = by
         .into_iter()
@@ -1206,14 +1217,25 @@ pub fn summarize(ds: &[(i64, i64, i64)]) -> SpanSummary {
             (w, v.len() as u64, quantile(&v, 0.99))
         })
         .collect();
+    let sum: i64 = all.iter().sum();
+    let late_sum: i64 = ds.iter().map(|x| x.2).sum();
+    let mut added: Vec<i64> = ds.iter().filter(|x| x.3 >= 0).map(|x| (x.1 - x.3).max(0)).collect();
+    added.sort_unstable();
     SpanSummary {
         count: all.len() as u64,
-        sum: all.iter().sum(),
+        sum,
         p50: quantile(&all, 0.5),
+        p90: quantile(&all, 0.9),
         p99: quantile(&all, 0.99),
         max: all.last().copied().unwrap_or(0),
         window_p99: windows.iter().map(|w| w.2).max().unwrap_or(0),
         windows,
+        late_sum,
+        late_share: if sum > 0 { late_sum as f64 / sum as f64 } else { 0.0 },
+        added_p50: quantile(&added, 0.5),
+        added_p90: quantile(&added, 0.9),
+        added_p99: quantile(&added, 0.99),
+        added_max: added.last().copied(),
     }
 }
 

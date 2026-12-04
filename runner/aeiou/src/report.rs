@@ -70,6 +70,10 @@ impl Doc {
                 m.insert("result".into(), Value::Null);
             }
         }
+        if !self.header.is_empty() {
+            let id = identity(&self.header, &m["result"], &m["scope"]);
+            m.insert("identity".into(), id);
+        }
         let hex = |v: Option<u64>| v.map(|f| json!(format!("{f:016x}"))).unwrap_or(Value::Null);
         m.insert(
             "verdict".into(),
@@ -93,6 +97,23 @@ impl Doc {
         let text = serde_json::to_string_pretty(&self.value(error))? + "\n";
         std::fs::write(path, text).map_err(|e| anyhow::anyhow!("--results: {}: {e}", path.display()))
     }
+}
+
+/// The run's identity in one object (stage 6 of brief item 83 (i), P7 (g)), so a driver checks
+/// that its k runs are one point by comparing it alone: the case's workload id, the abstract's
+/// hash, the demand the result covers (`demand_scope` which), the seed, the scale, the hosts,
+/// and each state root's manifest hash, from the fields the report holds elsewhere.
+fn identity(header: &Map<String, Value>, result: &Value, scope: &Value) -> Value {
+    let h = |k: &str| header.get(k).cloned().unwrap_or(Value::Null);
+    let state: Vec<Value> = header.get("state").and_then(|s| s.as_array()).map_or(Vec::new(), |rows| rows.iter().map(|r| json!({"root": r["root"], "manifest_sha256": r["manifest_sha256"]})).collect());
+    json!({
+        "workload_id": header.get("case").map_or(Value::Null, |c| c["workload_id"].clone()),
+        "abstract_sha256": header.get("abstract").map_or(Value::Null, |a| a["sha256"].clone()),
+        "demand": result.get("demand").cloned().unwrap_or(Value::Null),
+        "demand_scope": if result.get("demand").is_some() { scope.clone() } else { Value::Null },
+        "seed": h("seed"), "replicas": h("replicas"), "tp": h("tp"), "pp": h("pp"), "ranks": h("ranks"),
+        "state": state,
+    })
 }
 
 /// A latency histogram: the moments, the quantiles the text report prints and two more, and
@@ -166,7 +187,7 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
 /// without one: each span name's D (count, sum, nearest-rank p50 and p99, maximum, the worst
 /// 5-minute window's p99, and each window by planned start), and the lanes' final L.
 fn timeline(s: &Stats) -> Option<Value> {
-    if s.spans.is_empty() && s.lane_lag.is_empty() && s.staging.is_empty() && s.lateness.count == 0 && s.evictions.is_empty() {
+    if s.spans.is_empty() && s.lane_lag.is_empty() && s.staging.is_empty() && s.lateness.count == 0 && s.evictions.is_empty() && s.tally == crate::vm::Tally::default() {
         return None;
     }
     let staging: Map<String, Value> = s
@@ -184,7 +205,14 @@ fn timeline(s: &Stats) -> Option<Value> {
         .map(|(name, ds)| {
             let m = crate::exec::summarize(ds);
             let windows: Vec<Value> = m.windows.iter().map(|(w, n, p99)| json!({"window": w, "start_s": w * (crate::exec::WINDOW_NS / 1_000_000_000), "count": n, "p99_ns": p99})).collect();
-            (name.clone(), json!({"count": m.count, "sum_ns": m.sum, "p50_ns": m.p50, "p99_ns": m.p99, "max_ns": m.max, "window_p99_ns": m.window_p99, "windows": windows}))
+            // P7 (h): the p99's 95 % upper bound (null below 299 instances), the host's
+            // lateness and its share of D, and what each took past its D on the demand clock
+            let mut d: Vec<i64> = ds.iter().map(|x| x.1).collect();
+            d.sort_unstable();
+            let bound = crate::case::bound_of(&d, 99, 95);
+            let added = m.added_max.map(|x| json!({"p50_ns": m.added_p50, "p90_ns": m.added_p90, "p99_ns": m.added_p99, "max_ns": x}));
+            (name.clone(), json!({"count": m.count, "sum_ns": m.sum, "p50_ns": m.p50, "p90_ns": m.p90, "p99_ns": m.p99, "p99_c95_ns": bound.is_finite().then_some(bound as i64),
+                "max_ns": m.max, "window_p99_ns": m.window_p99, "windows": windows, "late_sum_ns": m.late_sum, "late_share": m.late_share, "added": added}))
         })
         .collect();
     let mut l = s.lane_lag.clone();
@@ -198,6 +226,8 @@ fn timeline(s: &Stats) -> Option<Value> {
         "lateness": hist(&s.lateness), "lateness_p99_max_ns": crate::exec::LATENESS_P99_MAX_NS,
         "lag_ceiling_crossed": lag_ceiling, "certain_failure": s.certain, "stopped": s.stopped,
         "edge_waits": {"ops": s.edge_waits, "sum_ns": s.edge_wait_ns}, "evictions": evictions,
+        "recompute": {"computes": s.tally.recomputes, "sum_ns": s.tally.recompute_ns},
+        "caches": {"at_w": &s.tally.at_w, "at_end": &s.tally.at_end},
         "series": s.series.as_ref().map_or(Value::Null, |p| json!({"seconds": p.seconds,
             "peak_read_bytes": {"s": p.read_bytes.0, "bytes": p.read_bytes.1}, "peak_write_bytes": {"s": p.write_bytes.0, "bytes": p.write_bytes.1},
             "peak_ops": {"s": p.ops.0, "ops": p.ops.1}, "peak_live_lanes": {"s": p.live_lanes.0, "lanes": p.live_lanes.1},

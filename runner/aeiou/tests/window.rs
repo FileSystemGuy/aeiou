@@ -215,7 +215,7 @@ fn the_executor_judges_the_window_and_sums_lateness() {
     let (_, stats) = aeiou::exec::simulate(&mut plan, 1_000_000, |_, _| 1).unwrap();
     let r = &stats.spans["r"];
     assert_eq!(r.len(), 2);
-    assert!(r.iter().all(|&(_, d, late)| d == 1 && late == 0), "{r:?}");
+    assert!(r.iter().all(|&(_, d, late, _)| d == 1 && late == 0), "{r:?}");
 }
 
 /// `dry-run --metrics-json` carries each measured group's judged count and its D as planned and
@@ -232,4 +232,37 @@ fn the_metrics_json_carries_the_groups() {
     assert_eq!(j["ttft"]["demand_ns"]["p90"], 10);
     let h = aeiou::dryrun::history_json(&r.total);
     assert_eq!(h["ops"], 0);
+}
+
+/// What a run reports of a timeline beyond its groups (stage 6 of brief item 83 (i), P7 (h)):
+/// the recompute part of its computes from time zero on, and each cache's fill as the walk
+/// first issues an op planned at or past W and at its end. Two lanes store a key a step after
+/// its op, four keys each, a compute of 100 and a recompute of 7 a step: when the first op at
+/// 300 is issued each lane has stored two.
+#[test]
+fn a_run_tallies_recompute_and_the_caches_fill() {
+    let key = json!({"add": [{"mul": [{"index": "s"}, 100]}, {"mod": [{"index": "i"}, 4]}]});
+    let doc = json!({"ast": "0.37", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl",
+            "window": {"warmup": 300, "measured": 1000},
+            "caches": [{"name": "c", "order": [{"cached": "touched"}], "capacity": 8}],
+            "body": [{"parallel": {"index": "s", "width": 2, "body": [
+                {"loop": {"index": "i", "to": 10, "body": [
+                    {"compute": {"ns": 100, "recompute": 7}},
+                    {"let": {"name": "k", "value": key}},
+                    stat(json!({"ref": "k"})),
+                    {"store": {"cache": "c", "keys": {"index": "j", "count": 1, "key": {"ref": "k"}}}}]}}]}}]}}]}}});
+    let m = model_of(doc);
+    let mut plan = aeiou::plan::Plan::new(m, "gpu", 0, 1);
+    aeiou::exec::simulate(&mut plan, 1_000_000, |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
+    let t = plan.take_tally();
+    assert_eq!((t.recomputes, t.recompute_ns), (20, 140));
+    let fill = |used, entries| aeiou::vm::CacheFill { used, entries, capacity: Some(8), bytes: false };
+    assert_eq!(t.at_w["c"], fill(4, 4));
+    assert_eq!(t.at_end["c"], fill(8, 8));
+    // two copies' added: summed
+    let mut two = t.clone();
+    two.add(&t);
+    assert_eq!((two.recompute_ns, two.at_end["c"]), (280, aeiou::vm::CacheFill { used: 16, entries: 16, capacity: Some(16), bytes: false }));
 }

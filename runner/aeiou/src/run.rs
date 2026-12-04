@@ -612,6 +612,9 @@ pub struct Stats {
     pub demand: u64,
     #[serde(default)]
     pub demands: u64,
+    /// Its timelines' tally (`vm::Tally`): recompute time and the caches' fill (P7 (h)).
+    #[serde(default)]
+    pub tally: crate::vm::Tally,
     /// The changes of names a run-ordered timeline's ops made (`gate.rs`), every host's once
     /// merged: what rank 0 gives every host to judge its answers by (brief item 84's stage 3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -641,7 +644,7 @@ pub struct Stats {
     /// A timeline's spans' (planned start, D) by name, and its body lanes' final L, ns (brief
     /// item 72 (7) step 5, `exec.rs`); concatenated over actors and hosts.
     #[serde(default)]
-    pub spans: BTreeMap<String, Vec<(i64, i64, i64)>>,
+    pub spans: BTreeMap<String, Vec<(i64, i64, i64, i64)>>,
     #[serde(default)]
     pub lane_lag: Vec<i64>,
     /// A timeline's workers' staging, by workers name (contract 0.20, 0.21).
@@ -803,6 +806,7 @@ impl Stats {
         self.fingerprint = self.fingerprint.wrapping_add(o.fingerprint);
         self.demand = self.demand.wrapping_add(o.demand);
         self.demands += o.demands;
+        self.tally.add(&o.tally);
         self.mutations.extend(o.mutations.iter().cloned());
         self.answer_files.extend(o.answer_files.iter().cloned());
         for (k, h) in &o.lat {
@@ -1686,7 +1690,7 @@ impl ActorState {
             None => {
                 let (name, at) = self.spans.pop().expect("a span's end follows its begin");
                 let start = at.saturating_duration_since(sh.origin).as_nanos() as i64;
-                self.st.spans.entry(name.to_string()).or_default().push((start, at.elapsed().as_nanos() as i64, 0));
+                self.st.spans.entry(name.to_string()).or_default().push((start, at.elapsed().as_nanos() as i64, 0, -1));
             }
         }
     }
@@ -3484,11 +3488,42 @@ fn us(ns: u64) -> String {
 fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
     let t = |ns: i64| us(ns.max(0) as u64);
     if !s.spans.is_empty() {
-        writeln!(out, "measured groups (D: sum/p50/p99/max; the worst {}-minute window's p99 by start, planned in a timeline, the run's clock outside one):", crate::exec::WINDOW_NS / 60_000_000_000)?;
+        writeln!(out, "measured groups (D: sum/p50/p90/p99/max; the worst {}-minute window's p99 by start, planned in a timeline, the run's clock outside one; in a timeline, what each took past its D on the demand clock, and the host's lateness's share of D):", crate::exec::WINDOW_NS / 60_000_000_000)?;
         for (name, ds) in &s.spans {
             let m = crate::exec::summarize(ds);
-            writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}", name, t(m.sum), t(m.p50), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;
+            let added = match m.added_max {
+                Some(x) => format!("   added p50 {} p99 {} max {}   late {:.2}%", t(m.added_p50), t(m.added_p99), t(x), 100.0 * m.late_share),
+                None => String::new(),
+            };
+            // the p99's 95 % upper bound, where there are enough instances to give one
+            let mut d: Vec<i64> = ds.iter().map(|x| x.1).collect();
+            d.sort_unstable();
+            let b = crate::case::bound_of(&d, 99, 95);
+            let bound = if b.is_finite() { format!("   p99 bound (95 %) {}", t(b as i64)) } else { String::new() };
+            let added = bound + &added;
+            writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}{added}", name, t(m.sum), t(m.p50), t(m.p90), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;
         }
+    }
+    if s.tally.recomputes > 0 {
+        writeln!(out, "recompute: {} compute(s) with a recompute part, {} in all", s.tally.recomputes, us(s.tally.recompute_ns.max(0) as u64))?;
+    }
+    for (when, fills) in [("at W", &s.tally.at_w), ("at the end", &s.tally.at_end)] {
+        if fills.is_empty() {
+            continue;
+        }
+        let row: Vec<String> = fills
+            .iter()
+            .map(|(k, f)| {
+                let used = if f.bytes { crate::dryrun::human_bytes(f.used.max(0) as u64) } else { format!("{}", f.used) };
+                let cap = match f.capacity {
+                    Some(c) if f.bytes => format!(" of {}", crate::dryrun::human_bytes(c.max(0) as u64)),
+                    Some(c) => format!(" of {c}"),
+                    None => String::new(),
+                };
+                format!("{k} {used}{cap} ({} entries)", f.entries)
+            })
+            .collect();
+        writeln!(out, "caches {when}: {}", row.join(", "))?;
     }
     if s.lateness.count > 0 {
         writeln!(out, "timeline edge waits (an op waiting on another lane's op on its path): {} ops, {} in all", s.edge_waits, us(s.edge_wait_ns.max(0) as u64))?;
@@ -4267,6 +4302,7 @@ impl Runner {
                 let (sum, n) = plan.demand();
                 self.a.st.demand = self.a.st.demand.wrapping_add(sum);
                 self.a.st.demands += n;
+                self.a.st.tally.add(&plan.take_tally());
                 feed.finish(&plan)?;
                 let (file, changes) = feed.take_gate(self.sh.opts.rank)?;
                 self.a.st.answer_files.extend(file);

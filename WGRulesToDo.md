@@ -81,7 +81,8 @@ is proposed, or is open. Nothing below is built.
 ## 5. What a run reports beside the score
 
 25. The times the rule "G2 has no room, so nothing is loaded" fired, and the tokens each would
-    recompute. *(Agreed.)*
+    recompute. *(Agreed. Recompute's time is reported since 2026-12-04; the count and the tokens
+    need a counter statement in the contract, deferred the same day.)*
 26. The time requests waited at admission for HBM blocks held by loads in flight. *(Agreed, a
     diagnostic.)*
 27. The run's loads and stores per tier beside the zero-latency plan's. *(Proposed.)*
@@ -165,5 +166,39 @@ is proposed, or is open. Nothing below is built.
 44. A state on storage that not every host sees (G3 on node-local flash) is made and reset by the
     hosts that will run it, in the same ranks; a run on others is refused. *(Decided 2026-12-04,
     a consequence of item 40.)*
+45. The SLA is a case's constraint on the time to first token of the judged requests (those
+    whose start on the demand clock lies in the measured window): the upper bound of a
+    confidence interval for its percentile, distribution-free, at most a threshold
+    (`result.group.ttft.p99_c95_s <= T`). **The threshold T, the percentile, and the confidence
+    are the WG's**: the Scout case carries p99, 95 %, and a placeholder of 4.0 s (the demand's own
+    prefill takes about 1.9 s at p99 on ideal storage). The bound assumes independent requests
+    and is somewhat optimistic; item 47 offsets it. *(Decided 2026-12-03 in form, item 12's values
+    with it; built 2026-12-04.)*
+46. α, compute's share of T: a case's load an engine (`sessions_copy`) is the largest whose
+    time to first token on ideal storage (the dry run's floor) is at the SLA's percentile under α ×
+    T, so storage is given the rest and a system fails when its storage, not compute, takes the
+    percentile past T. **α is the WG's**, 0.5 to start; the catalog's check holds every case to it
+    in CI, and every run reports the floor and the check. *(Decided 2026-12-03; built 2026-12-04.)*
+47. A load point is k runs at the WG's one seed, each from the canonical state the reset gives,
+    and it passes only if all k pass; each run's percentile, the spread, and the lateness share
+    are reported, and the driver checks the k are one point by the report's `identity` (workload
+    id, demand, seed, scale, hosts, the state's manifest). **k is the WG's**, 3 proposed. The k
+    runs' requests are not pooled to reach a count: they repeat the same demand. *(Decided
+    2026-12-03; the driver's, item 13 in form.)*
+48. A submission runs the one published seed. An audit may run a seed not disclosed, since a
+    published demand could be tuned to (chunks known to be hot placed ahead); the rules should
+    reserve it, say who chooses it and when, and that it costs nearly a full refill of the state.
+    *(Decided 2026-12-03 as the design's; the rule the WG's.)*
+49. The run's results directory (`--results`) is shared by every host and apart from the system
+    under test, checked by every host at the gate (a sentinel linked across, `EXDEV` apart, the
+    same device refused, the same mount source a warning): a system may manage node-local storage
+    every host sees, so no host is assumed to have storage of its own outside it. One export
+    mounted twice under paths a server hides is left to review. *(Decided and built 2026-12-03;
+    the WG's existing results rule, made a check.)*
+50. The host's lateness on the judged requests (a request's ops' issue less their planned
+    readiness, summed) is held at the percentile under a fraction f of T, a constraint whose
+    failure makes the run invalid, not a run that did not pass (`late_p99_s <= f × T`, the Scout
+    case 5 %); its share of the requests' latency is reported. **f is the WG's.** *(Decided
+    2026-12-03; built 2026-12-04; item 23's host limit for this workload.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

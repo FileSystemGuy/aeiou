@@ -738,6 +738,9 @@ pub struct Root {
     pub dir: PathBuf,
     pub fill: Option<Value>,
     pub shared: Option<bool>,
+    /// The sha256 of its manifest's canonical JSON, the state's identity in the run's report
+    /// (P7 (g)); `None` for an empty root.
+    pub manifest_sha256: Option<String>,
 }
 
 /// At `aeiou run`'s gate, on each host (`rank` of `ranks`, rotated by `rotate`): each state root
@@ -756,7 +759,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
     for r in &roots {
         let dir = place.endpoints.path(place.root, r);
         match inspect(&dir)? {
-            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true) }),
+            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true), manifest_sha256: None }),
             Found::Empty => bail!("state root {}: empty, and this plan's state at time zero is not: run `aeiou datagen` with this abstract and these options first", dir.display()),
             Found::Unknown(n) => bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display()),
             // a shared root's marker is rank 0's to judge, as rank 0 alone writes it: another
@@ -793,7 +796,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
                         );
                     }
                 }
-                out.push(Root { dir, fill: Some(m["fill"].clone()), shared });
+                out.push(Root { dir, fill: Some(m["fill"].clone()), shared, manifest_sha256: Some(crate::canon::sha256_hex(&m)) });
             }
         }
     }

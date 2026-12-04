@@ -223,6 +223,8 @@ struct ShapeArgs {
 struct Case {
     lock: aeiou::case::Lock,
     run: aeiou::case::LockRun,
+    /// The directory the lock is in, where its `shape.json` and `case.toml` are.
+    dir: std::path::PathBuf,
 }
 
 /// `--case`/`--case-file`: the lock and its run, the abstract's path put where ABSTRACT goes
@@ -261,7 +263,8 @@ fn resolve_case(shape: &mut ShapeArgs) -> Result<Option<Case>> {
     let run = lock.run(shape.case_run.as_deref())?.clone();
     let workloads = aeiou::case::workloads_dir(shape.workloads.as_deref())?;
     shape.abstract_path = Some(workloads.join(&run.abstract_rel));
-    Ok(Some(Case { lock, run }))
+    let dir = path.parent().map_or_else(|| std::path::PathBuf::from("."), |d| d.to_path_buf());
+    Ok(Some(Case { lock, run, dir }))
 }
 
 /// An identity option of a lock's run (§3.78 point 3): the value a run gives (`given`), else
@@ -1975,6 +1978,15 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
+        // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
+        if let Some(f) = aeiou::case::floor(&c.lock, &c.dir, &loaded.sha256, sc.replicas) {
+            let ch = &f["alpha_check"];
+            if let (Some(m), Some(fl)) = (ch["measure"].as_str(), ch["floor_s"].as_f64()) {
+                let fits = if ch["fits"] == true { "under" } else { "NOT under" };
+                writeln!(out, "floor: {m} p{} {fl:.3} s on ideal storage, {fits} alpha {} × the SLA's {} s (shape.json, checked in CI)", ch["percentile"], ch["alpha"], ch["threshold_s"])?;
+            }
+            doc.set("floor", f);
+        }
     }
     let apis = |b: BackendKind, s: S3Api| -> String {
         let mut parts = Vec::new();
@@ -2334,7 +2346,7 @@ fn run_connected(
                 Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
             };
             writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", x.dir.display())?;
-            rows.push(serde_json::json!({"root": x.dir, "fill": x.fill, "shared": x.shared, "gap_s": x.fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
+            rows.push(serde_json::json!({"root": x.dir, "fill": x.fill, "shared": x.shared, "manifest_sha256": x.manifest_sha256, "gap_s": x.fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
         }
         doc.set("state", serde_json::json!(rows));
     }

@@ -16535,6 +16535,56 @@ of both, rank 0 marking it, a reset on both from the run's log) and a root each 
 own `--endpoint` (each host's manifest; a run reading the other host's root refused; roots of two
 fills refused by the identity).
 
+*Stage 6's points (2026-12-04; Claude's ten points against P7 (g) and (h), the user's "I agree on
+5 and 7, proceed").* What a run already reported: the demand fingerprint, the abstract's hash, the
+seed, the scale, the workload id, each measured group's count, p50, p99, and max, a constraint's
+`pPP_cCC_s` and `late_pPP_s`, the lag, the lateness histogram, and each state root's fill. Added:
+(1) one `identity` object for the driver, each state root's manifest hash among it; (2) each
+measured group's p90 and its p99's 95 % bound in the report, not only when a constraint asks;
+(3) what each instance added past its D on its lane's demand clock (the executor keeps each
+instance's demand-clock D beside its D); (4) the host's lateness share of D; (5) the recompute
+time, in seconds; **its tokens and the count of "G2 has no room" deferred** (the user's choice of
+Claude's recommendation): the runner can count neither without a counter statement in the
+contract, a 0.39 of its own; (6) each cache's fill at W and at the end; (7) the turns' latencies,
+a measured group `turn` in the generator, agreed (but see "Stage 6, built"); (8) the case's floor
+from its `shape.json` and its α check, copied, not recomputed; (9) the text report's lines for
+the same; (10) the docs: README's Status, `QUICKSTART.md`, the man page, the reference,
+`WGRulesToDo.md` (items 45 to 50: the threshold, the percentile and confidence, α, k, the audit
+seed, the separation rule, the lateness fraction); a release only if the user wants one.
+
+*Stage 6, built (2026-12-04).* (1) `report.rs`'s `identity`, built from the fields the document
+holds (the case's workload id, the abstract's hash, `result`'s demand with its scope, the seed,
+the scale, the hosts, each state root's manifest hash: `state::Root::manifest_sha256`, the sha256
+of the manifest's canonical JSON read at the run's check). (2)–(4) The executor's `Stats::spans`
+holds each judged instance as (planned start, D, lateness, demand-clock D), the walk's `SpanEnd`
+carrying the last from the lane's demand clock (−1 outside a timeline, where nothing added is
+reported); `exec::summarize` gives p90, the lateness summed and its share, and the added
+latency's p50, p90, p99, and max; the case's names `result.group.MEASURE.p90_s`, `.late_share`,
+and `.added_p50_s` to `.added_max_s`; the report's groups `p99_c95_ns` (null under 299). One
+thing the test found and the reference now says: on the executor's simulated clock an op's wait
+overlaps a `compute` planned after it (the next op launches at the later of its plan plus the lag
+and the last completion), so a group's D there can be less than its op and compute summed; a run
+fed by its own completions plans the compute after the op, and its D holds both. (5), (6) The
+walk's `vm::Tally`: the recompute part of each `compute` planned at or after time zero, and each
+cache's fill (used, entries, capacity, `NAME[i]` a counted cache's member) when the walk first
+issues an op planned at or past W, and at its end; summed over actor instances and hosts as the
+report merges them. The fill "at W" is at the first op so planned, not at an instant: a lane
+whose store follows an op not yet completed has not stored, a few entries of a cache of millions.
+(8) `case::floor`: the `shape.json` beside the lock, its run of this abstract's hash at these
+replicas, each measured group's planned D, and, with the `case.toml`'s `alpha` and the lock's SLA
+constraint, the floor at the SLA's percentile against α × T; printed as `floor:` and reported as
+`floor`; neither file is in the lock's hash, so it is labelled as copied. (9) The text table's
+p90, p99 bound, added, and lateness share; `recompute:`; `caches at W:` and `caches at the end:`.
+**(7) not built: Claude's claim that the `turn` group moves no draw was wrong.** A turn is several
+iterations of the session's step loop (a step a model request, a turn the steps between human
+inputs, their count drawn when a turn starts and carried by `prev`), and a group wraps statements,
+so measuring a turn means restructuring the loop into turns of steps; and every group keys its
+draws by its name and their path within it (P7 (d) (1)), so the draws inside it move, and with
+them the demand fingerprint, every KV shape, and Scout's floor and `sessions_copy`. Put back to
+the user, who chose to defer it (2026-12-04, Claude's recommendation): the generator is to be
+restructured with the next change that moves the demand anyway (the Scout capture's compute
+constants), so the shapes and the floor are measured again once.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
