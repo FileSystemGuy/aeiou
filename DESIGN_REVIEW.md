@@ -16125,6 +16125,34 @@ rank ran which instance. Rank 0 chooses the timestamp and sends it with `t0`. Th
 records the directory, so a reset finds the log unasked (P1 (e): the directory is what to keep
 until the state is reset); `aeiou dry-run --order` takes it. The driver runs k times with one
 prefix and reads k directories, nothing collected or cleared between.
+*Where the results live, checked at the gate (the user's points: `--results` must be shared, and a
+system under test may manage node-local storage visible to every host, so a host may have no
+storage of its own outside it; then "Yes to both").* Every host writes its order log straight into
+`--results` during the run; no local scratch (Claude's first idea, dropped: on such a system the
+local disk is the system under test). So `--results` must be shared by every host and must not be
+on the system under test, the WG's rule for results already, and the run checks both on every host
+at the gate, before any I/O. (1) *Shared*, a run of several hosts: rank 0 writes a token file of a
+random value in the run's directory and sends its value with `t0`; each host reads it there,
+compares, and writes `host-<rank>.ready`; rank 0 sees every host's file before the gate opens.
+(2) *Apart from the system under test, each host for itself* (on one host the results' path may be
+that host's node-local storage, part of the system, and rank 0 alone would miss it), against every
+root of the system under test it uses (`--root`, each `--endpoint` directory): the WG's
+`mlpstorage` probe (`benchmarks/fs_separation_probe.py`, its issue #601), a sentinel
+`.aeiou-sep-<nonce>` (a name no workload makes, V13) made with `O_EXCL` in one and `link()`ed into
+the other, then removed: the link made, refused; `EXDEV`, apart; any other error, refused, since
+it cannot verify. Not the FSID, which FUSE does not make unique. Beside it, the same `st_dev`,
+refused: one file system's instance even through a bind mount, across which `link()` gives
+`EXDEV` though nothing is crossed; FUSE gives each mount its own device, so it is never a false
+alarm. And the same mount source in `/proc/self/mountinfo` (one `server:/export` mounted twice), a
+warning recorded in the report, not a refusal, since different FUSE file systems often show one
+source name. An object store's endpoint has no path to probe and is recorded as not probed.
+(3) *Recorded:* each host's method, real paths, and verdict in the report, the WG's checker
+reading them from the run's directory as `mlpstorage`'s sidecar. Left to rules and review: one
+export mounted twice under different paths by a server that hides it, which (2) warns of.
+*Built once for every workload* (the user: "build this just once and use it everywhere"): the
+check belongs to the gate, not to KV, in one module every subcommand that writes a run's results
+over several hosts calls (`aeiou run`, and `aeiou datagen` and `aeiou-trace capture` when they
+take `--results`); every workload has it without asking.
 (g) *The k runs and the sweep are the driver's* (item 83's split: `aeiou run` judges one run). So
 the driver can check its k runs are one point, each report carries the workload id, the demand
 fingerprint, the state's identity (its manifest's hash), the seed, and the engines.
