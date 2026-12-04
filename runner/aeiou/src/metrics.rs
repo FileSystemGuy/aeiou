@@ -1189,6 +1189,7 @@ pub fn walk<'m, 'a: 'm>(model: &'m Model<'a>, template: &'a str, actor: i64, cou
     let (sum, n) = main.vm.demand();
     crate::vm::Sink::demand(&mut sink, sum, n);
     crate::vm::Sink::groups(&mut sink, main.vm.take_groups());
+    crate::vm::Sink::tally(&mut sink, main.vm.take_tally());
     sink.metrics = Some(m);
     Ok(sink)
 }

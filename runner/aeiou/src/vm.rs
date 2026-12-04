@@ -168,6 +168,8 @@ pub trait Sink<'m, 'a>: Sized {
     fn demand(&mut self, _sum: u64, _n: u64) {}
     /// The measured groups' judged instances when the walk has ended (`Vm::take_groups`).
     fn groups(&mut self, _groups: BTreeMap<String, Vec<(i64, i64)>>) {}
+    /// What the walk's timelines tallied (`Tally`), once it has ended.
+    fn tally(&mut self, _t: Tally) {}
     /// A timeline's op planned before time zero, in its window's history (contract 0.37): never
     /// issued by a run, so neither in the fingerprint nor in what is counted.
     /// `plan`, its planned time (negative): `aeiou datagen` makes a state's files from these.
@@ -376,6 +378,20 @@ pub struct Tally {
     pub recomputes: u64,
     pub at_w: BTreeMap<String, CacheFill>,
     pub at_end: BTreeMap<String, CacheFill>,
+    /// Each `count`'s sum (contract 0.39), and each keyed measured group's judged instances
+    /// that nothing closed (a turn the cut at W + M left open), by measure.
+    #[serde(default)]
+    pub counts: BTreeMap<String, Count>,
+    #[serde(default)]
+    pub open: BTreeMap<String, u64>,
+}
+
+/// A `count`'s sum from time zero on, and its part where the lane's demand clock was in the
+/// judged window (contract 0.39), every instant without a window, as a measured group's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Count {
+    pub total: i64,
+    pub judged: i64,
 }
 
 impl Tally {
@@ -383,6 +399,14 @@ impl Tally {
     pub fn add(&mut self, o: &Tally) {
         self.recompute_ns += o.recompute_ns;
         self.recomputes += o.recomputes;
+        for (k, c) in &o.counts {
+            let m = self.counts.entry(k.clone()).or_default();
+            m.total += c.total;
+            m.judged += c.judged;
+        }
+        for (k, n) in &o.open {
+            *self.open.entry(k.clone()).or_default() += n;
+        }
         for (mine, theirs) in [(&mut self.at_w, &o.at_w), (&mut self.at_end, &o.at_end)] {
             for (k, f) in theirs {
                 let m = mine.entry(k.clone()).or_insert(CacheFill { capacity: Some(0), bytes: f.bytes, ..Default::default() });
@@ -552,8 +576,9 @@ enum Next<'a> {
     /// 0.26), and its body.
     Submit(&'a str, bool, &'a [Node]),
     /// A `span` of a timeline's lane was entered, by name and the workers whose staging its
-    /// reads draw on (contract 0.21), or its body ended (contract 0.20).
-    SpanBegin(&'a str, Option<&'a str>),
+    /// reads draw on (contract 0.21), and a keyed one's key and close (contract 0.39), or its
+    /// body ended (contract 0.20).
+    SpanBegin(&'a str, Option<&'a str>, Option<(i64, bool)>),
     SpanEnd,
     /// An `answered` has submitted its keys' bodies (contract 0.34): the lane waits for them.
     AnswerWait,
@@ -645,7 +670,7 @@ pub enum TlNote {
     /// named, and its bytes) while in flight (contract 0.21).
     /// `judged` (contract 0.37): its demand-clock start lies in the timeline's judged window,
     /// or the timeline declares none.
-    SpanBegin { lane: Exec, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
+    SpanBegin { lane: Exec, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool, key: Option<(i64, bool)> },
     SpanEnd { lane: Exec, plan: i64, demand: i64 },
 }
 
@@ -658,7 +683,7 @@ enum LaneEv<'a> {
     Block,
     End,
     Submit(&'a str, bool, &'a [Node]),
-    SpanBegin(&'a str, Option<&'a str>),
+    SpanBegin(&'a str, Option<&'a str>, Option<(i64, bool)>),
     SpanEnd,
     AnswerWait,
 }
@@ -1094,7 +1119,10 @@ pub struct Vm<'m, 'a> {
     compute_demand: i64,
     /// The measured groups this lane is in, innermost last: their measure and their start on
     /// the planned and the demand clock (contract 0.37).
-    gstack: Vec<(&'a str, i64, i64)>,
+    gstack: Vec<(&'a str, i64, i64, Option<(i64, bool)>)>,
+    /// A keyed measured group's open instance on this lane (contract 0.39), by measure and key:
+    /// its first start on the planned and the demand clock, and whether that start is judged.
+    keyed: HashMap<(&'a str, i64), (i64, i64, bool)>,
     /// A timeline this walk has entered and not finished.
     tlrun: Option<Box<TlRun<'m, 'a>>>,
     /// Who feeds its timelines of run order (contract 0.30), and the clock no lane of one is
@@ -1180,6 +1208,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
+            keyed: HashMap::new(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
@@ -1233,6 +1262,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
+            keyed: HashMap::new(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
@@ -1293,6 +1323,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         self.clock = 0;
         self.dclock = 0;
         self.gstack.clear();
+        self.keyed.clear();
         self.tlrun = None;
         self.prev_slots.clear();
         self.key_memo.clear();
@@ -1398,7 +1429,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 Some(Next::Block) => return Err(anyhow!("a lane waited outside a timeline (V34)")),
                 Some(Next::Submit(..)) => unreachable!("a `submit` outside a timeline is refused when walked"),
                 Some(Next::AnswerWait) => unreachable!("an `answered` outside a timeline is refused when walked"),
-                Some(Next::SpanBegin(name, _)) => Some((Event::Span(Some(name)), None)),
+                Some(Next::SpanBegin(name, _, _)) => Some((Event::Span(Some(name)), None)),
                 Some(Next::SpanEnd) => Some((Event::Span(None), None)),
             });
         }
@@ -1419,7 +1450,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Some(Next::Trace(_)) => LaneEv::Trace,
             Some(Next::Block) => LaneEv::Block,
             Some(Next::Submit(w, j, b)) => LaneEv::Submit(w, j, b),
-            Some(Next::SpanBegin(n, w)) => LaneEv::SpanBegin(n, w),
+            Some(Next::SpanBegin(n, w, k)) => LaneEv::SpanBegin(n, w, k),
             Some(Next::SpanEnd) => LaneEv::SpanEnd,
             Some(Next::AnswerWait) => LaneEv::AnswerWait,
             Some(Next::Timeline) => unreachable!("a timeline inside a timeline is refused when entered"),
@@ -1597,6 +1628,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         kid.clock = clock;
                         kid.dclock = dclock;
                         kid.gstack.clear();
+                        kid.keyed.clear();
                         kid.lane = run.lanes.len();
                         kid.start_sub(k);
                         let mut kkey = key.clone();
@@ -1656,18 +1688,23 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     run.begin(l);
                 }
-                S::SpanBegin(name, staging) => {
+                S::SpanBegin(name, staging, keyed) => {
                     let judged = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
-                        v.gstack.push((name, v.clock, v.dclock));
+                        v.gstack.push((name, v.clock, v.dclock, keyed));
                         let g = run.shared.lock().unwrap();
-                        g.judged.map_or(true, |(a, b)| (a..=b).contains(&v.dclock))
+                        let now = g.judged.map_or(true, |(a, b)| (a..=b).contains(&v.dclock));
+                        // a keyed group's instances are one, judged by the first's start (contract 0.39)
+                        match keyed {
+                            Some((k, _)) => v.keyed.entry((name, k)).or_insert((v.clock, v.dclock, now)).2,
+                            None => now,
+                        }
                     };
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
                         // V36 holds that it names one of the timeline's workers
                         let staging = staging.and_then(|w| run.workers.iter().position(|x| x.0 == w).map(|i| (i, Arc::from(w), run.workers[i].2)));
-                        n.lock().unwrap().push(TlNote::SpanBegin { lane: lane.exec, name: Arc::from(name), staging, plan: lane.vm.as_ref().unwrap().clock, judged });
+                        n.lock().unwrap().push(TlNote::SpanBegin { lane: lane.exec, name: Arc::from(name), staging, plan: lane.vm.as_ref().unwrap().clock, judged, key: keyed });
                     }
                 }
                 S::AnswerWait => {
@@ -1681,9 +1718,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 S::SpanEnd => {
                     let demand = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
-                        let (m, c, d) = v.gstack.pop().expect("a span's end follows its begin");
+                        let (m, c, d, keyed) = v.gstack.pop().expect("a span's end follows its begin");
                         let mut g = run.shared.lock().unwrap();
-                        if g.judged.map_or(true, |(a, b)| (a..=b).contains(&d)) {
+                        // a keyed group (contract 0.39): its instances one, counted when one closes it,
+                        // from the first's start; its D on the demand clock over the whole
+                        let (c, d, judged) = match keyed {
+                            None => (c, d, g.judged.map_or(true, |(a, b)| (a..=b).contains(&d))),
+                            Some((k, true)) => v.keyed.remove(&(m, k)).expect("a keyed group's first instance began it"),
+                            Some((_, false)) => (c, d, false),
+                        };
+                        if judged {
                             g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
                         }
                         v.dclock - d
@@ -1705,6 +1749,15 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if let Some((h, _)) = lane.vm.as_ref().and_then(|v| v.holds.first()) {
                         let g = run.shared.lock().unwrap();
                         bail!("timeline `{}`: a lane ended holding `{h}`, which only its own `release` gives back (V34)", g.name);
+                    }
+                    // a keyed group nothing closed (contract 0.39): not counted, its judged ones reported
+                    if let Some(v) = lane.vm.as_ref().filter(|v| !v.keyed.is_empty()) {
+                        let mut g = run.shared.lock().unwrap();
+                        for ((m, _), (_, _, judged)) in &v.keyed {
+                            if *judged {
+                                *g.tally.open.entry(m.to_string()).or_default() += 1;
+                            }
+                        }
                     }
                     if let Some(v) = lane.vm.as_ref() {
                         if let Some(a) = &v.answer {
@@ -3382,6 +3435,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 self.tlrun = Some(Box::new(run));
                 Ok(Some(Next::Timeline))
             }
+            Node::Count { name, n } => {
+                let Some(tl) = self.tl.clone() else { return other("count: outside a timeline (V44)") };
+                let n = self.expr(n)?.as_int()?;
+                if n < 0 {
+                    return other(format!("count {name}: {n}, below zero"));
+                }
+                // from time zero on, and apart where the lane's demand clock is in the judged window
+                if self.clock >= 0 {
+                    let mut g = tl.lock().unwrap();
+                    let judged = g.judged.map_or(true, |(a, b)| (a..=b).contains(&self.dclock));
+                    let c = g.tally.counts.entry(name.clone()).or_default();
+                    c.total += n;
+                    if judged {
+                        c.judged += n;
+                    }
+                }
+                Ok(None)
+            }
             Node::Demand { values } => {
                 let Some(tl) = self.tl.clone() else { return other("demand: outside a timeline, where no order follows the run (V37)") };
                 let mut got = Vec::with_capacity(values.len());
@@ -3859,13 +3930,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Ok(next)
             }
-            Node::Span { name, staging, body } => {
+            Node::Span { name, staging, key, close, body } => {
                 // the plan walks its body where it stands; its begin and end are marked for the
                 // run, which measures D over it: in a timeline's lane from its launch, outside
                 // one (contract 0.24) from this instant
+                let keyed = match (key, close) {
+                    (Some(k), Some(c)) => Some((self.expr(k)?.as_int()?, self.expr(c)?.as_bool()?)),
+                    _ => None,
+                };
                 self.stack.push(Cont::SpanEnd);
                 self.push_body(body);
-                Ok(Some(Next::SpanBegin(name, staging.as_deref())))
+                Ok(Some(Next::SpanBegin(name, staging.as_deref(), keyed)))
             }
             Node::Phase { name, body } => {
                 let label: Arc<str> = match self.expr(name)? {
@@ -4298,6 +4373,7 @@ pub fn run_actor<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, template: &'
     let (sum, n) = vm.demand();
     sink.demand(sum, n);
     sink.groups(vm.take_groups());
+    sink.tally(vm.take_tally());
     Ok(sink)
 }
 
@@ -4317,6 +4393,7 @@ pub fn run_actor_ordered<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, temp
     let (sum, n) = vm.demand();
     sink.demand(sum, n);
     sink.groups(vm.take_groups());
+    sink.tally(vm.take_tally());
     Ok(sink)
 }
 

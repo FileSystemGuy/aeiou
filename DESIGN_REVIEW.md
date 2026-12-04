@@ -16583,7 +16583,120 @@ draws by its name and their path within it (P7 (d) (1)), so the draws inside it 
 them the demand fingerprint, every KV shape, and Scout's floor and `sessions_copy`. Put back to
 the user, who chose to defer it (2026-12-04, Claude's recommendation): the generator is to be
 restructured with the next change that moves the demand anyway (the Scout capture's compute
-constants), so the shapes and the floor are measured again once.
+constants), so the shapes and the floor are measured again once. ~~Deferred~~ Built the same day,
+at the user's word, without moving the demand (below).
+
+*Stage 6's deferred work: the points (2026-12-04; the user's "let's do the work we just deferred in
+stage 6", Claude's seven points, and "I agree to both your recommendations, proceed").* (1)
+Contract 0.39, a measured group's `key` and `close`: a lane's instances of one key one instance,
+from the first's launch to the end of the one whose `close` holds, judged by the first's start;
+in the contract rather than by restructuring the session's loop, which would rewrite how a
+prompt's state is carried across steps by `prev`. (2) The generator's `turn`: a main-agent step's
+request in it, its key the turn, closed by `human`. (3) **A turn the cut at W + M leaves open is
+not counted, and how many is reported** (the user's choice of Claude's recommendation): dropping
+them leans the count toward short turns near the window's end, so the number shows it; a cut by
+turn would have undone round 2's cut by step. (4) Contract 0.39's `count {name, n}`: summed from
+time zero and apart in the judged window, in neither fingerprint, `result.count.NAME[.judged]`.
+(5) **The counters `g2_no_room`, `recompute_tokens`, and `requests`** (the user's choice). (6) The
+demand to move once, the shapes and Scout's floor and `sessions_copy` to be measured again; or,
+the draws in nested groups keyed by their own names, not at all, measured rather than assumed.
+(7) Tests, both checkers, the builder, the docs, `WGRulesToDo.md`.
+
+*Stage 6's deferred work, built (2026-12-04).* The runner: `Node::Group` and `Node::Span` take
+`key` and `close`, evaluated where the group begins (`Next::SpanBegin` carries them); the walk
+keeps each lane's open keyed instances (`Vm::keyed`: the first's start on both clocks and its
+judgment), records the merged instance in the dry run's groups when one closes it, and at a
+lane's end counts the judged ones left open (`Tally::open`); the executor keeps the same per lane
+(`Lane::keyed`), sums the instances' lateness, and records the merged D at the close, never in a
+window's watch. `Node::Count` adds to `Tally::counts` from time zero, and to the judged part when
+the lane's demand clock is in the window (every instant without one, as a measured group's). The
+case's names `result.count.NAME[.judged]` (checked against the abstract's counts when the lock is
+read) and `result.group.MEASURE.open`; the report's `timeline.counts` and `.open`; the dry run's
+text and `--metrics-json`'s groups (`open`), the catalog's shapes. Rules V43 and V44 in both
+checkers, `SINCE`'s two rows, nine refusal rows, the builder's `group(key=, close=)` and `count()`,
+`describe.py`. **Point (6) as built: no draw moved.** The first build wrapped a step's request,
+decode, and `finish` in the group and bound the turn's number with a `let` before the step: that
+shifted the sub-agents' `parallel` in the step's body, and with it their draws, and Scout's demand
+moved (5,431 statements to 5,465) and its floor with it, the ttft p99 from 1.944 s to 2.433 s, past
+α × T = 2.0 s, so `sessions_copy` 13 would have failed the catalog's check. Two changes kept every
+draw: a key begins again once closed, so key 0 serves every turn of a lane and no number is needed;
+and the group stands for the request's own group, one statement for one, so the turn runs from the
+human's input to the first token of the turn's last request, not its last decode (the time the
+answer starts, as the SLA's time to first token is; the earlier steps' decodes, sub-agents, and
+tools are in it). The counts stand last in the request's group. Every KV case's demand and plan
+fingerprints are 0.38's (`60e7a718e0ca2d3b` and `df7a5c0716be3169` Scout's; `82bf35b206736a5d`,
+`9b75559d195c86b3` and `5448473a5c6b0be4` the tiered cases'), and the floors with them. At seed 1
+Scout judges 71 turns (p50 11.1 s, p99 1,397 s on ideal storage, a turn's tools and sub-agents
+dominating) and leaves 9 open; 737 requests, no load skipped for want of G2's room, and no token
+recomputed in the window on ideal storage (61,312 from time zero). Found while building: the
+metrics walk (`metrics.rs`), the catalog's, took the walk's groups and not its tally, so a shape's
+`open` was 0; it takes both now, with a test through the binary.
+
+**Draw sites named by their binding: proposed, not decided (2026-12-04; the user's question whether
+a draw's sensitivity to its place is a weakness, and "yes, write up option 1 and queue the
+calibration").** *The weakness.* A draw's key is `(seed, actor, site, loop indices)`, and its
+site is the hash of its node's JSON pointer (§3.18, 2026-09-30: "no site ids", so no author names
+a draw and two builds cannot disagree). That makes a draw a function of its place: a statement
+added, removed, or wrapped before it in the same body gives it another pointer, so another value,
+with the meaning unchanged. Item 87's `group` narrowed it (in a group the pointer starts from the
+group's name, so what stands outside moves nothing in it) but did not end it: a change in a group,
+or in the body a group stands in, still moves what follows. It is not silent in a committed
+abstract (every moved draw moves the op or demand fingerprint, which the locks and tests pin),
+but nothing says that an edit meant to change nothing moved the sample: it was found by hand,
+item 87's padding first and stage 6's deferred work today (Scout's demand 5,431 statements to
+5,465, its ttft floor at p99 1.944 s to 2.433 s). Determinism is untouched: the same document
+draws the same values on any host, thread count, or timing. What is fragile is the sample's
+identity across edits of the document.
+*Its reach today.* Of the fifteen committed abstracts, nine have no draw, `pick`, or `fresh`, so
+no site: their fingerprints do not depend on the rule. The two KV abstracts have 166 draws each,
+every one a `let`'s or an `array`'s value, and 20 `fresh`; `lmcache_shared_fs` and its reader 12
+draws (one a `compute`'s `ns`, one in a `cond`'s `else`) and 2 `pick`s; `diskann_search` 4 `pick`s
+and a draw in a loop's `to`; `faiss_ivf_ondisk` a `pick`. Dataset contents are keyed by the
+dataset seed and id, no site, so no corpus depends on it.
+*The proposal (option 1).* A draw's site is its binding's name, not its place: for a draw, `pick`,
+or `fresh` in the value of a `let` or an `array`, `site = xxh3_64("binding" ‖ name ‖ pointer
+within the value)`, the value's own pointer distinguishing two draws of one binding (`when(c,
+draw(a), draw(b))`). Since contract 0.33 (V38) a name is bound once in a document, so the site
+is unique by construction; the loop indices key it as now, so a draw in a loop still draws anew
+each iteration, and `x @ i` recomputes it as now. Then adding, removing, or wrapping statements
+moves no draw; renaming a binding, changing its expression, or moving it into another loop does,
+each a change an author makes on purpose. `group` would key no draw (a binding's name is already
+unique), though it stays for what else it does.
+*Decisions it needs.* (a) **How a document says which rule it uses.** Recommended: an opt-in key,
+`sites: "binding"` at the document's top (contract 0.40, an addition; `path`, today's rule, when
+absent), the builder writing it whenever a document has a site, so the six abstracts above move
+once and the other nine not at all, and the floor stays; a later floor raise can make it the only
+rule. The other course, a floor raise now, regenerates and re-locks every abstract for no change
+in nine of them. (b) **A draw outside a binding's value** (a `compute`'s `ns`, a loop's `to`, a
+`cond`'s branch, a handle's `pick` in an op): recommended refused under `sites: "binding"` (a rule
+V45 in both checkers), the builder asking for a name (`c.draw(name, dist)`, which exists, in place
+of a distribution passed inline), so every site has a name an author chose; five in the committed
+scripts: `lmcache_shared_fs`'s (a `compute`'s `ns`, and a draw and two `pick`s in a `cond`'s
+branch, in both its abstracts) and `diskann_search`'s (a loop's `to`). The other course falls back
+to the pointer there, keeping the weakness in exactly the places nobody looks. (c) **Names that
+are themselves positional.** The KV generator names many draws from a running counter (`inv`'s
+`q%d`, `chance`'s `u%d`), the order its helpers are called in, so one new call renames every
+later one: under the new rule that is the same weakness one level up. The generator would name
+each from its caller's tag and purpose (`m_think`, `s_tool`), in the same change; no checker can
+see a counter, so the builder's reference says it, and the guard of (d) catches a slip. (d) **A
+guard for any edit meant to change nothing**, cheap and independent of the rule: `aeiou-build
+--expect-demand HEX` and `--expect-fingerprint HEX` (or the same in the catalog's check per case),
+refusing a build whose demand or plan moved; a refactor states that it moves nothing and the tool
+holds it to that.
+*Cost and risk.* The runner's change is small (`sites.rs` computes every site in one walk; the
+checkers compute none); the builder's is the names; the generator's is (c). It moves the six
+abstracts' fingerprints and the three KV cases' demands once, so their locks, shapes, and Scout's
+floor and `sessions_copy` are measured again (with brief item 90, which this would be a good time
+to do). Tests: a statement inserted before, after, and around a bound draw moves no value; two
+draws of one binding, and one binding in two iterations, draw apart; a draw outside a binding
+refused under `sites: "binding"`; the golden fingerprints of the six abstracts recorded anew,
+the other nine unchanged. Risk low to moderate: the golden tests catch an accident, and the rule
+is easier to state than the one it replaces.
+*Found with it: the floor is a small-sample number.* The same demand reshuffled moved Scout's
+floor at p99 by a quarter: the p99 of 737 judged requests is about the 7th slowest, so
+`sessions_copy` 13 rests on one seed's 7th-slowest request, and a seed not disclosed (an audit's,
+WGRulesToDo 48) could move it as much. That is sampling, not the site rule, and is queued as
+brief item 90.
 
 ## 4. Plan changes
 

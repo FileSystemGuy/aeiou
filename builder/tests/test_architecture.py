@@ -68,6 +68,7 @@ INSTANCES = {
     "timeline": {"name": "t2", "body": []},
     "publish": {"timeline": "tl", "values": {"a": 1}},
     "demand": {"values": {"a": 1}},
+    "count": {"name": "c", "n": 1},
     "holds": {**CACHE, "bind": "b"},
     "set": {"bind": "x", "op": "union", "of": ["s0", "s0"]},
     "touch": {**CACHE},

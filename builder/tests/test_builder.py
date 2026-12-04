@@ -809,6 +809,37 @@ def test_a_state_namespace_is_contract_0_38_and_v42_holds():
     validate(ast)
 
 
+def test_a_keyed_group_and_a_count_are_contract_0_39_and_v43_v44_hold():
+    """Contract 0.39 (stage 6's deferred work of brief item 83 (i)): `group(key=, close=)` makes a
+    measured group's instances of one key one (V43), `count(name, n)` adds to a run's counter
+    (V44); both a timeline's, and stamp 0.39."""
+    w = Workload("v43")
+    ns = w.namespace("kv", pattern="kv/{k}", fields={"k": int}, size=1, seed=1)
+    with w.actor("gpu", count=1) as a:
+        with pytest.raises(BuildError, match="V43"):
+            with a.group("g0", measure="turn", key=1, close=True):
+                pass
+        with pytest.raises(BuildError, match="V44"):
+            a.count("c", 1)
+        with a.timeline("tl"):
+            with a.loop("i", 4) as i:
+                with pytest.raises(BuildError, match="go together"):
+                    with a.group("g1", measure="turn", key=i // 2):
+                        pass
+                with pytest.raises(BuildError, match="no `measure`"):
+                    with a.group("g2", key=i // 2, close=True):
+                        pass
+                with a.group("g3", measure="turn", key=i // 2, close=i % 2 == 1):
+                    a.stat(ns.object(k=i))
+                a.count("steps", 1)
+    ast = w.build()
+    assert ast["ast"] == "0.39"
+    body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"]
+    assert body[0]["group"]["key"] == {"div": [{"index": "i"}, 2]} and "close" in body[0]["group"]
+    assert body[1] == {"count": {"name": "steps", "n": 1}}
+    validate(ast)
+
+
 def test_build_refuses_two_workloads_of_one_name(tmp_path):
     """An abstract's name is its file's: two Workloads of one name, in one script or in two
     scripts written to one directory, are refused, never one silently written over the other."""
@@ -2430,10 +2461,12 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # and 0.35 (2026-12-02, brief item 87) the group
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
     # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window;
-    # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace
+    # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace;
+    # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count
     assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
-                                                  ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace")]
-    assert check.VERSIONS == ["0.36", "0.37", "0.38"]
+                                                  ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace"),
+                                                  ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`")]
+    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2504,7 +2537,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"

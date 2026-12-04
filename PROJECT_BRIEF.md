@@ -2143,7 +2143,7 @@ numbers; the order is this note's.
         state, `datagen`'s canonical fill with ages and its reset from the order log, the
         refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
         `datagen` or the runner, tested on a toy abstract); 6 (built 2026-12-04, the notes "Stage 6's points" and "Stage 6, built"; the user's "I agree on 5 and 7, proceed"), the report's fields (the run's `identity`, each measured group's p90, p99 bound, lateness share, and latency added past its demand-clock D, recompute time, the caches' fill at W and at the end, the case's floor and α check) and the
-        documents (`WGRulesToDo.md` 45 to 50); not built: the turns' latencies (a `turn` group needs the session's loop restructured and moves the demand; deferred by the user 2026-12-04 to the next change that moves the demand, the Scout capture's constants) and the count of "G2 has no room" with recompute in tokens (a counter statement, deferred). Each stage tests first, coverage over 90 %, the full check.
+        documents (`WGRulesToDo.md` 45 to 50); ~~not built: the turns' latencies (a `turn` group needs the session's loop restructured and moves the demand; deferred by the user 2026-12-04 to the next change that moves the demand, the Scout capture's constants) and the count of "G2 has no room" with recompute in tokens (a counter statement, deferred)~~ and its deferred work the same day (the notes "Stage 6's deferred work: the points" and "…, built"; the user's "I agree to both your recommendations, proceed"), contract 0.39: a measured group's `key` and `close` (V43), the KV generator's `turn` from a human's input to the first token of the turn's last request, a turn the cut leaves open reported, not counted, and the `count` statement (V44), `requests`, `recompute_tokens`, `g2_no_room`; no KV draw moved. Each stage tests first, coverage over 90 %, the full check.
     *G3's visibility is not assumed (the user, 2026-11-24):* "G3 assumes that the G3 cache is
     visible to only a single system (ie: 8 GPUs), while G4 is visible to all the systems in a pod.
     There are some systems that can bring node-local NVMe drive(s) into visibility for the whole
@@ -2365,6 +2365,32 @@ numbers; the order is this note's.
     state and comparability holds, while the SUT's tiering, dedupe, and fragmentation happen as
     they would have live; its cost every byte the history wrote, a multiple of the state. For the
     WG to weigh against the gap between the fill and the run (stage 5's reported gap).
+
+90. **A load point's knob calibrated over several seeds (raised 2026-12-04 while building stage
+    6's deferred work of item 83 (i); queued by the user the same day, "queue the calibration";
+    not started; `DESIGN_REVIEW.md` §3.100, "Draw sites named by their binding: proposed").** A
+    case's `sessions_copy` is the largest whose ideal-storage floor at the SLA's percentile is
+    under α × T (P6 (d)), measured today at one seed: Scout's 13 has a ttft floor of 1.944 s at
+    p99 against 2.0 s, from 737 judged requests, the p99 about the 7th slowest. The same demand
+    reshuffled (a draw moved by an edit) gave 2.433 s, so the knob rests on one sample's tail, and
+    an audit's undisclosed seed (WGRulesToDo 48) could fail a case the WG published. To weigh: the
+    floor required under α × T at every seed of a small fixed set, or its upper confidence bound
+    over them (the run's own `pPP_cCC_s` applied to the floor), or a longer M so the percentile
+    rests on more requests; the catalog's α check (`_check_load_point`) and `shape.json`, which
+    already measure three seeds and judge the first, judging the rule chosen; and Scout's value
+    found again. The WG's choice in the end (α, the percentile, and the knob are theirs); the
+    tooling to show the spread is ours.
+
+91. **Draw sites named by their binding (proposed 2026-12-04 at the user's word, "write up option
+    1"; not decided, not started; `DESIGN_REVIEW.md` §3.100, "Draw sites named by their binding:
+    proposed").** A draw's site is its JSON pointer, so an edit that moves no meaning (a statement
+    added, removed, or wrapped before it) moves its value, found by hand twice (item 87's padding,
+    stage 6's deferred work). The proposal: a site the hash of the binding's name (unique since
+    V38) and the draw's place within its value, opted into by a document's `sites: "binding"`
+    (contract 0.40, an addition) so only the six abstracts with draws move; a draw outside a
+    binding refused there (V45); the KV generator's counter-named draws renamed for their purpose;
+    and a guard, `aeiou-build --expect-demand` and `--expect-fingerprint`, for any edit meant to
+    move nothing. Decisions (a) to (d) of the note are the user's before any of it is built.
 
 ## 7. Environment
 

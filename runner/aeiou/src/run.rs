@@ -3504,6 +3504,12 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
             writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}{added}", name, t(m.sum), t(m.p50), t(m.p90), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;
         }
     }
+    for (name, c) in &s.tally.counts {
+        writeln!(out, "count {name}: {} from time zero, {} in the judged window", c.total, c.judged)?;
+    }
+    for (name, n) in &s.tally.open {
+        writeln!(out, "measured group {name}: {n} judged instance(s) nothing closed (left open by the cut), not counted")?;
+    }
     if s.tally.recomputes > 0 {
         writeln!(out, "recompute: {} compute(s) with a recompute part, {} in all", s.tally.recomputes, us(s.tally.recompute_ns.max(0) as u64))?;
     }

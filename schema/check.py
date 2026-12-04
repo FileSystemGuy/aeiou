@@ -48,6 +48,8 @@ SINCE: list = [
     ("0.37", "a store of `present: touch` in a measured group", lambda ast: _any_node(ast, lambda k, a: k == "group" and "measure" in a and _any_node(
         {"actors": {"x": {"body": a["body"]}}}, lambda k2, a2: k2 == "store" and a2.get("present") == "touch"))),
     ("0.38", "a `state` namespace", lambda ast: any(n.get("state") for n in ast.get("namespaces", {}).values())),
+    ("0.39", "a measured group's `key` or `close`", lambda ast: _any_node(ast, lambda k, a: k == "group" and ("key" in a or "close" in a))),
+    ("0.39", "a `count`", lambda ast: _any_node(ast, lambda k, a: k == "count")),
 ]
 
 
@@ -107,7 +109,7 @@ def version_error(ast: dict):
             f"version that holds what it uses, `{need}`")
 
 CONTROL = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier",
-           "compute", "cond", "phase", "group", "trace", "timeline", "publish", "demand", "array",
+           "compute", "cond", "phase", "group", "trace", "timeline", "publish", "demand", "count", "array",
            "acquire", "release", "holds", "set", "touch", "store", "submit", "answered", "answer", "keep", "span"}
 # V30: what a timeline's lanes may not hold: they are planned, never waiting on one another
 NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
@@ -493,7 +495,7 @@ def plan_reads(e, also):
 
 # V35: what an `on_evict` body may not hold: anything that plans time, holds, or changes a cache
 # or a timeline (a body issues its victim's ops at its tick)
-EVICT_BANS = {"compute", "holds", "touch", "store", "acquire", "release", "publish", "demand", "parallel",
+EVICT_BANS = {"compute", "holds", "touch", "store", "acquire", "release", "publish", "demand", "count", "parallel",
               "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "answered", "span"}
 
 
@@ -619,7 +621,7 @@ def splice_groups(ast: dict):
     for each statement the splice moved, its spliced path and its path in the document."""
     doc = copy.deepcopy(ast)
     named, remap = [], {}
-    unmeasured_staging = []
+    unmeasured_staging, unmeasured_key = [], []
 
     def expand(nodes, orig, out):
         for i, node in enumerate(nodes):
@@ -630,13 +632,16 @@ def splice_groups(ast: dict):
                 # named by its `measure`; its body spliced in turn
                 named.append((a.get("name"), at + ["group"]))
                 span = {"name": a["measure"], "body": a.get("body", [])}
-                if "staging" in a:
-                    span["staging"] = a["staging"]
+                for k in ("staging", "key", "close"):
+                    if k in a:
+                        span[k] = a[k]
                 out.append(({"span": span}, at, "group"))
             elif kind == "group" and isinstance(a, dict):
                 named.append((a.get("name"), at + ["group"]))
                 if "staging" in a:
                     unmeasured_staging.append(at + ["group"])
+                if "key" in a or "close" in a:
+                    unmeasured_key.append(at + ["group"])
                 expand(a.get("body", []), at + ["group", "body"], out)
             else:
                 out.append((node, at, kind))
@@ -669,7 +674,7 @@ def splice_groups(ast: dict):
         if isinstance(actor, dict) and isinstance(actor.get("body"), list):
             root = ["actors", aname, "body"]
             actor["body"] = splice(actor["body"], root, root)
-    return doc, named, remap, unmeasured_staging
+    return doc, named, remap, (unmeasured_staging, unmeasured_key)
 
 
 class Check:
@@ -677,7 +682,7 @@ class Check:
         # the rules judge the document with its `group`s spliced away (contract 0.35), and name
         # the document's paths; the version and the integer range judge it as written
         self.doc = ast
-        ast, self.groups, self.remap, self.unmeasured_staging = splice_groups(ast)
+        ast, self.groups, self.remap, (self.unmeasured_staging, self.unmeasured_key) = splice_groups(ast)
         self.ast, self.name, self.errors = ast, name, []
         self.params = set(ast.get("params", {}))
         self.datasets = ast.get("datasets", {})
@@ -802,6 +807,9 @@ class Check:
         for at in self.unmeasured_staging:
             self.errors.append(f"{self.name}: {'/'.join(at)}/staging: a group with no `measure` draws on no staging; "
                                "`staging` is a measured part's (V36)")
+        for at in self.unmeasured_key:
+            self.errors.append(f"{self.name}: {'/'.join(at)}: a group with no `measure` has no instances to make one; "
+                               "`key` and `close` are a measured group's (V43)")
 
     def layout_fields(self, d: dict, path: list):
         """V20 (the fields each layout takes) and V21 (access), contract 0.8."""
@@ -1563,6 +1571,21 @@ class Check:
                 self.err(p, f"measured group `{a['name']}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
         elif "staging" in a and a["staging"] not in self.workers:
             self.err(p, f"measured group `{a['name']}`: timeline `{self.timeline[0]}` declares no workers `{a['staging']}` (V36)")
+        # contract 0.39: a keyed measured group's instances on a lane are one by `key`, the one
+        # whose `close` holds ending it; both the demand's, read where it begins; as the runner's
+        if "key" in a and "close" in a:
+            if self.timeline is None:
+                self.err(p, f"measured group `{a['name']}`: `key` and `close` outside a timeline, whose lanes alone make one instance of several (V43)")
+            self.expr(a["key"], p + ["key"], scope)
+            self.typed(a["key"], p + ["key"], scope)
+            self.expr(a["close"], p + ["close"], scope)
+            self.typed(a["close"], p + ["close"], scope, "a condition", self.NOT_CONDITION)
+            for k in ("key", "close"):
+                what = fed_read(a[k], self.fed)
+                if what:
+                    self.err(p + [k], f"reads {what}, which follows the run: a measured group's `{k}` says which requests are one, the demand's, the same for every system under test (V43)")
+        elif "key" in a or "close" in a:
+            self.err(p, f"measured group `{a['name']}`: `key` and `close` go together: the instances of one key are one until the one that closes it (V43)")
         bans = []
         if self.timeline is None:
             span_bans_outside(a["body"], p + ["body"], bans)
@@ -1847,6 +1870,15 @@ class Check:
             self.typed(a["group"], p + ["group"], scope)
         for k, e in a["values"].items():
             self.expr(e, p + ["values", k], scope)
+
+    def n_count(self, a, p, scope):
+        """V44 (contract 0.39): a count of what the run did, a timeline's alone (its judged window
+        by the lane's demand clock). As the runner's `Node::Count`; a name that is no identifier
+        is the schema's."""
+        if self.timeline is None:
+            self.err(p, f"count `{a['name']}` outside a timeline: a count is a timeline's, judged by its lanes' demand clock (V44)")
+        self.expr(a["n"], p + ["n"], scope)
+        self.typed(a["n"], p + ["n"], scope)
 
     def n_demand(self, a, p, scope):
         if self.timeline is None:

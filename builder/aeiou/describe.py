@@ -32,7 +32,7 @@ from .pattern import Pattern
 OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "stat", "fsync", "fdatasync",
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
-              "phase", "group", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
+              "phase", "group", "trace", "timeline", "publish", "demand", "count", "array", "acquire", "release", "holds",
               "set", "touch", "store", "submit", "answered", "answer", "keep") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
@@ -771,6 +771,10 @@ class Describer:
             # contract 0.36, in place of 0.20's `span`: a measured part, reported under `measure`
             draws = f", its reads drawing on the staging of `{a['staging']}`" if "staging" in a else ""
             what = "a request's own time" if self._in_timeline else "the elapsed time of what follows, each time it is entered"
+            if "key" in a:
+                # contract 0.39: the instances of one key on a lane are one
+                what = (f"one instance for every `{self.sym(a['key'])}` on this lane, from the first to the end of the one where "
+                        f"`{self.sym(a['close'])}` holds, with what stands between them")
             return [pad + f"Measured as `{a['measure']}`, {what}{draws}:"] + self.body(a["body"], depth + 1)
         if k == "publish":
             vals = ", ".join(f"{n} = `{self.sym(v)}`" for n, v in a["values"].items())
@@ -779,6 +783,8 @@ class Describer:
         if k == "demand":
             vals = ", ".join(f"{n} = `{self.sym(v)}`" for n, v in a["values"].items())
             return [pad + f"States its demand, the same whatever the run does: {vals}."]
+        if k == "count":
+            return [pad + f"Counts `{self.sym(a['n'])}` toward `{a['name']}`, what the run did, reported after it."]
         if k == "array":
             return [pad + f"An array `{a['name']}` of {self.value(a['count'], 'count')} values, "
                     f"each `{self.sym(a['value'])}` at its `{a['index']}`."]
@@ -987,7 +993,7 @@ class Describer:
             return f"put an item on `{a['channel']}`"
         if k == "compute":
             return "" if self.const(a["ns"]) == 0 else f"compute for {self.bare(a['ns'], 'ns')}"
-        if k == "demand":
+        if k in ("demand", "count"):
             return ""
         if k == "barrier":
             return {"global": "a barrier with every GPU", "host": "a barrier with its host's GPUs"}.get(a["scope"], f"barrier `{a['scope']}`")

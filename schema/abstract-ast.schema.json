@@ -32,7 +32,8 @@
       "enum": [
         "0.36",
         "0.37",
-        "0.38"
+        "0.38",
+        "0.39"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -1711,6 +1712,14 @@
               "$ref": "#/$defs/ident",
               "description": "A measured group's (contract 0.21 as a span's): the timeline's workers whose staging its reads draw on while in flight, loads into the pool the pending stores hold; past its size, a would-be drop (rule V36: one of the timeline's `workers`; refused on a group with no `measure`)."
             },
+            "key": {
+              "$ref": "#/$defs/expr",
+              "description": "Contract 0.39 (rule V43; a measured group in a timeline, with `close`): the instances of its `measure` on one lane with this integer key are one instance, from the first's launch to the end of the one whose `close` holds, judged by the first's demand-clock start, the time between them (the lane's other statements, a tool's time) in its D. Read where the group begins; the demand's, never what follows the run."
+            },
+            "close": {
+              "$ref": "#/$defs/expr",
+              "description": "Contract 0.39 (rule V43; with `key`): a condition read where the group begins; the instance where it holds ends the one of its key. A key nothing closes (a turn the cut at W + M left open) is not counted, and its judged instances are reported apart (`result.group.MEASURE.open`)."
+            },
             "body": {
               "$ref": "#/$defs/body"
             }
@@ -2217,6 +2226,23 @@
             }
           },
           "description": "What this lane of a timeline asks at this point (contract 0.30, rule V37, DESIGN_REVIEW.md §3.100): integers by name. Issues nothing and changes nothing. Each is hashed with its actor instance and the indices of the loops it stands in, and the hashes are summed into the walk's demand fingerprint, which a dry run prints and a run computes again (`aeiou run --expect-demand`): a timeline of `order: run` has operations that follow the storage under test, and a demand that does not. No value reads what follows the run: a cache's fill (`used`, `entries`), the lane's clock (`now`), what a `holds`, a `set`, or a store's `found` or `taken` bound, or a `let` computed from one."
+        },
+        "count": {
+          "type": "object",
+          "required": [
+            "name",
+            "n"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/ident"
+            },
+            "n": {
+              "$ref": "#/$defs/expr"
+            }
+          },
+          "description": "Contract 0.39 (rule V44; in a timeline alone): adds `n`, a non-negative integer that may read what follows the run, to the run's counter `name`. Summed from time zero on, and apart where the lane's demand clock lies in the judged window (every instant without a window), reported as `result.count.NAME` and `result.count.NAME.judged`. Issues nothing, changes nothing, and is in neither fingerprint: a count of what the run did (a load skipped for want of room, the tokens recomputed), not of the demand."
         },
         "array": {
           "type": "object",

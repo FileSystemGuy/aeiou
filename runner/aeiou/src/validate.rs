@@ -62,6 +62,8 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.37", what: "a timeline's `window`", used: |ast| ast.has_window() },
     Since { version: "0.37", what: "a store of `present: touch` in a measured group", used: |ast| ast.touch_in_measured() },
     Since { version: "0.38", what: "a `state` namespace", used: |ast| ast.namespaces.values().any(|n| n.state == Some(true)) },
+    Since { version: "0.39", what: "a measured group's `key` or `close`", used: |ast| !ast.groups.unmeasured_key.is_empty() || ast.any_node(&|n| matches!(n, Node::Span { key: Some(_), .. } | Node::Span { close: Some(_), .. })) },
+    Since { version: "0.39", what: "a `count`", used: |ast| ast.any_node(&|n| matches!(n, Node::Count { .. })) },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -639,7 +641,7 @@ fn evict_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
         let np = p(pp, &[&i.to_string()]);
         match n {
             Node::Compute { .. } | Node::Holds { .. } | Node::Touch { .. } | Node::Store { .. } | Node::Acquire { .. }
-            | Node::Release { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Parallel { .. } | Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. }
+            | Node::Release { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Count { .. } | Node::Parallel { .. } | Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. }
             | Node::Take { .. } | Node::Barrier { .. } | Node::Timeline { .. } | Node::Trace { .. } | Node::Submit { .. } | Node::Answered { .. } | Node::Span { .. } => out.push((np, n.kind())),
             Node::Loop { body, .. } | Node::Phase { body, .. } => evict_bans(body, &p(&np, &[n.kind(), "body"]), out),
             Node::Cond { then, otherwise, .. } => {
@@ -981,6 +983,9 @@ impl<'a> Checker<'a> {
         }
         for at in &self.ast.groups.unmeasured_staging {
             self.errors.push(format!("{name}: {}/staging: a group with no `measure` draws on no staging; `staging` is a measured part's (V36)", at.join("/")));
+        }
+        for at in &self.ast.groups.unmeasured_key {
+            self.errors.push(format!("{name}: {}: a group with no `measure` has no instances to make one; `key` and `close` are a measured group's (V43)", at.join("/")));
         }
     }
 
@@ -1725,9 +1730,30 @@ impl<'a> Checker<'a> {
                 st.op_body = None;
                 st.span = outer;
             }
-            Node::Span { name, staging, body } => {
+            Node::Span { name, staging, key, close, body } => {
                 if !is_ident(name) {
                     self.err(&p(pp, &["measure"]), "not an identifier");
+                }
+                // contract 0.39: a keyed measured group's instances on a lane are one by `key`, the
+                // one whose `close` holds ending it; both the demand's, read where it begins
+                match (key, close) {
+                    (None, None) => {}
+                    (Some(k), Some(c)) => {
+                        if st.timeline.is_none() {
+                            self.err(pp, format!("measured group `{name}`: `key` and `close` outside a timeline, whose lanes alone make one instance of several (V43)"));
+                        }
+                        let (kp, cp) = (p(pp, &["key"]), p(pp, &["close"]));
+                        self.expr(k, &kp, scope, st, None);
+                        self.int(k, &kp, scope);
+                        self.expr(c, &cp, scope, st, None);
+                        self.typed(c, &cp, scope, "a condition", NOT_CONDITION);
+                        for (e, at, what) in [(k, &kp, "key"), (c, &cp, "close")] {
+                            if let Some(r) = fed_read(e, &st.fed) {
+                                self.err(at, format!("reads {r}, which follows the run: a measured group's `{what}` says which requests are one, the demand's, the same for every system under test (V43)"));
+                            }
+                        }
+                    }
+                    _ => self.err(pp, format!("measured group `{name}`: `key` and `close` go together: the instances of one key are one until the one that closes it (V43)")),
                 }
                 match (&st.timeline, staging) {
                     (None, Some(_)) => self.err(pp, format!("measured group `{name}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")),
@@ -2159,6 +2185,18 @@ impl<'a> Checker<'a> {
                     }
                     self.expr(e, &vp, scope, st, None);
                 }
+            }
+            Node::Count { name, n } => {
+                // contract 0.39: a count of what the run did, a timeline's alone (its judged
+                // window by the lane's demand clock)
+                if !is_ident(name) {
+                    self.err(&p(pp, &["name"]), "not an identifier");
+                }
+                if st.timeline.is_none() {
+                    self.err(pp, format!("count `{name}` outside a timeline: a count is a timeline's, judged by its lanes' demand clock (V44)"));
+                }
+                self.expr(n, &p(pp, &["n"]), scope, st, None);
+                self.int(n, &p(pp, &["n"]), scope);
             }
             Node::Demand { values } => {
                 if st.timeline.is_none() {

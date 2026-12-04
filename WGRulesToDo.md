@@ -81,8 +81,10 @@ is proposed, or is open. Nothing below is built.
 ## 5. What a run reports beside the score
 
 25. The times the rule "G2 has no room, so nothing is loaded" fired, and the tokens each would
-    recompute. *(Agreed. Recompute's time is reported since 2026-12-04; the count and the tokens
-    need a counter statement in the contract, deferred the same day.)*
+    recompute. *(Agreed. Recompute's time is reported since 2026-12-04; ~~the count and the tokens
+    need a counter statement in the contract, deferred the same day~~ the count and the tokens
+    reported the same day, contract 0.39's `count`: `result.count.g2_no_room`,
+    `result.count.recompute_tokens`, each from time zero and in the judged window.)*
 26. The time requests waited at admission for HBM blocks held by loads in flight. *(Agreed, a
     diagnostic.)*
 27. The run's loads and stores per tier beside the zero-latency plan's. *(Proposed.)*
@@ -200,5 +202,12 @@ is proposed, or is open. Nothing below is built.
     failure makes the run invalid, not a run that did not pass (`late_p99_s <= f × T`, the Scout
     case 5 %); its share of the requests' latency is reported. **f is the WG's.** *(Decided
     2026-12-03; built 2026-12-04; item 23's host limit for this workload.)*
+51. A turn's latency (item 12's form) is reported, not judged: from the human's input to the
+    first token of the turn's last request, the decodes, sub-agents, and tool times between in
+    it, each turn judged by its start, `result.group.turn.*`; a turn the cut at W + M leaves open
+    is not counted and the count of them is reported (`result.group.turn.open`), since dropping
+    them leans the turns toward short ones near the window's end. The SLA stays on each request's
+    time to first token (item 45). Whether the rules judge a turn too, and at what, is the WG's.
+    *(Decided 2026-12-04, contract 0.39; built.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

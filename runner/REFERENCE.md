@@ -2413,6 +2413,7 @@ timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99
           lateness {…a latency histogram…}, lateness_p99_max_ns, lag_ceiling_crossed {at_ns, lag_ns} | null,
           certain_failure, stopped, edge_waits {ops, sum_ns},
           recompute {computes, sum_ns}, caches {at_w {name: fill}, at_end {name: fill}},
+          counts {name: {total, judged}}, open {measure: n},
           series {seconds, peak_read_bytes {s, bytes}, peak_write_bytes {s, bytes}, peak_ops {s, ops},
                   peak_live_lanes {s, lanes}, peak_backlog {s, writes}, peak_evict_queued {s, ops}} | null}
           (only for a run with a timeline; §2 "D and lag, reported", 2026-11-14),
@@ -2442,7 +2443,15 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   never recomputes it. The text report prints the same: each measured group's p90, its p99's
   bound, what it added, and its lateness share; `recompute:`; `caches at W:` and `caches at the
   end:`; and `floor:` with the α check. Token counts of recompute and how often G2 had no room
-  need a counter statement in the contract and are deferred (the user, 2026-12-04).
+  ~~need a counter statement in the contract and are deferred (the user, 2026-12-04)~~ are
+  the abstract's own `count`s since contract 0.39 (the same day): `counts` gives each `count`'s
+  sum from time zero and in the judged window (the text `count NAME:`), and `open` each keyed
+  measured group's judged instances nothing closed (the text `measured group NAME: N judged
+  instance(s) nothing closed`). A keyed measured group (contract 0.39, V43) is one instance a
+  key on a lane: the executor holds its first instance's planned start, launch, and judgment,
+  sums the lateness of its instances, and reports it at the end of the one that closes it, D
+  from the first's launch, its demand-clock D the walk's over the same span; it is never
+  watched by window, its windows having closed before it may.
 - **The hosts' facts and the memory block (2026-10-13, `DESIGN_REVIEW.md` §3.74).** `facts` is
   what a host brings (`run::host_facts`): `memory` is `MemTotal`, `cpus` the CPUs this
   process may run on and `cpus_online` the host's, `cgroup_memory_max` the tightest
@@ -3368,6 +3377,8 @@ defined once here; a change of a definition is a recorded decision:
 | `result.group.MEASURE.count` | after | the measured groups of that `measure` that ended (`result.span.SPAN.` until contract 0.36, 2026-12-03), in a timeline's lanes (contract 0.20) or outside a timeline (contract 0.24; §2 "D and lag, reported"); SPAN must be a span of the abstract, checked when the lock is read |
 | `result.group.MEASURE.sum_s`, `.p50_s`, `.p90_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median, 90th (since 2026-12-04, stage 6 of brief item 83 (i)) and 99th percentile, and largest, in seconds |
 | `result.group.MEASURE.added_p50_s`, `.added_p90_s`, `.added_p99_s`, `.added_max_s` | after | stage 6 of brief item 83 (i), P7 (h): in a timeline, what each instance took past its D on its lane's demand clock (its `compute`s' demand parts; §2), the latency the storage and the run's order added to it, nearest-rank, in seconds; absent outside a timeline |
+| `result.group.MEASURE.open` | after | contract 0.39 (V43): a keyed measured group's judged instances that nothing closed (a turn the cut at W + M left open), counted in none of the other statistics |
+| `result.count.NAME`, `result.count.NAME.judged` | after | contract 0.39 (V44): a `count`'s sum from time zero on, and its part where the lane's demand clock was in the judged window (every instant without a window); NAME must be a `count` of the abstract, checked when the lock is read |
 | `result.group.MEASURE.late_share` | after | P7 (h): the host's lateness summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
 | `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' issue less their `ready`) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |

@@ -69,6 +69,9 @@ pub struct DryRun {
     /// demand clock), by measure (contract 0.37): the first the floor on ideal storage, the
     /// slots' waits in it; the second what the demand alone takes.
     pub groups: BTreeMap<String, Vec<(i64, i64)>>,
+    /// Its timelines' tally (`vm::Tally`): the `count`s and the keyed groups left open
+    /// (contract 0.39), as the plan has them.
+    pub tally: crate::vm::Tally,
     pub compute_ns: i128,
     pub barriers: u64,
     pub takes: u64,
@@ -115,6 +118,7 @@ impl DryRun {
         for (k, v) in &o.groups {
             self.groups.entry(k.clone()).or_default().extend_from_slice(v);
         }
+        self.tally.add(&o.tally);
         self.compute_ns += o.compute_ns;
         self.barriers += o.barriers;
         self.takes += o.takes;
@@ -176,6 +180,10 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
         for (k, v) in groups {
             self.groups.entry(k).or_default().extend(v);
         }
+    }
+
+    fn tally(&mut self, t: crate::vm::Tally) {
+        self.tally.add(&t);
     }
 
     fn history(&mut self, op: &Op, _plan: i64) -> Result<()> {
@@ -472,6 +480,12 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
             qn(&q, 0.99)
         )?;
     }
+    for (name, n) in &d.tally.open {
+        writeln!(out, "group {name}: {n} judged instance(s) nothing closed (left open by the cut), not counted")?;
+    }
+    for (name, c) in &d.tally.counts {
+        writeln!(out, "count {name}: {} from time zero, {} in the judged window, as planned", c.total, c.judged)?;
+    }
     Ok(())
 }
 
@@ -492,7 +506,7 @@ pub fn groups_json(d: &DryRun) -> serde_json::Value {
             .iter()
             .map(|(name, v)| {
                 let (p, q): (Vec<i64>, Vec<i64>) = v.iter().copied().unzip();
-                (name.clone(), serde_json::json!({"n": v.len(), "planned_ns": stats(p), "demand_ns": stats(q)}))
+                (name.clone(), serde_json::json!({"n": v.len(), "open": d.tally.open.get(name).copied().unwrap_or(0), "planned_ns": stats(p), "demand_ns": stats(q)}))
             })
             .collect(),
     )

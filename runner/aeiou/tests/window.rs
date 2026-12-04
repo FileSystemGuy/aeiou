@@ -27,7 +27,14 @@ fn doc(window: Option<Value>, lanes: i64, body: Value) -> Value {
     }
     // the lowest version that holds what it uses (brief item 80)
     let t = tl.to_string();
-    let v = if ["recompute", "demand_now", "window"].iter().any(|k| t.contains(&format!("\"{k}\""))) { "0.37" } else { "0.36" };
+    // contract 0.39: a keyed group (its `close`) or a `count` statement (not an actor's count)
+    let v = if t.contains("\"close\":") || t.contains("\"count\":{\"n\"") {
+        "0.39"
+    } else if ["recompute", "demand_now", "window"].iter().any(|k| t.contains(&format!("\"{k}\""))) {
+        "0.37"
+    } else {
+        "0.36"
+    };
     json!({"ast": v, "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}})
@@ -265,4 +272,110 @@ fn a_run_tallies_recompute_and_the_caches_fill() {
     let mut two = t.clone();
     two.add(&t);
     assert_eq!((two.recompute_ns, two.at_end["c"]), (280, aeiou::vm::CacheFill { used: 16, entries: 16, capacity: Some(16), bytes: false }));
+}
+
+/// A keyed measured group (contract 0.39, rule V43): the instances of one key on a lane are one,
+/// from the first's start to the end of the one whose `close` holds, the gaps between them in
+/// it. Steps 0 to 4, a turn of two steps each (`key` i div 2, `close` i mod 2 = 1), a step 10 ns
+/// in the group and a gap of 5 after it: the two whole turns are 25 ns each as planned and on the
+/// demand clock; the fifth step's turn, never closed, is not counted and is reported open.
+#[test]
+fn a_keyed_group_is_one_from_its_first_instance_to_the_one_that_closes_it() {
+    let i = json!({"index": "i"});
+    let step = json!([
+        {"group": {"name": crate::common::gname(), "measure": "turn", "key": {"div": [i, 2]}, "close": {"eq": [{"mod": [i, 2]}, 1]},
+            "body": [{"compute": {"ns": 10}}, stat(i.clone())]}},
+        {"compute": {"ns": 5}}]);
+    let body = json!([{"loop": {"index": "i", "to": 5, "body": step}}]);
+    let r = dry(doc(None, 1, body.clone()));
+    assert_eq!(groups(&r, "turn"), [(25, 25), (25, 25)]);
+    assert_eq!(r.total.tally.open.get("turn"), Some(&1));
+    // the executor: each stat 20 behind, so a turn's D holds more than its demand (on the
+    // simulated clock a compute overlaps the wait of the op before it, so not all of both waits)
+    let m = model_of(doc(None, 1, body));
+    let mut plan = aeiou::plan::Plan::new(m, "gpu", 0, 1);
+    let (_, st) = aeiou::exec::simulate(&mut plan, 1_000_000, |_, _| 20).unwrap_or_else(|e| panic!("{e:#}"));
+    let t = &st.spans["turn"];
+    assert_eq!(t.len(), 2, "{t:?}");
+    assert!(t.iter().all(|x| x.1 > 25 && x.3 == 25), "{t:?}");
+    assert_eq!(plan.take_tally().open.get("turn"), Some(&1));
+    // a key begins again once closed: one key for every turn is the same turns (the KV generator's)
+    let step0 = json!([
+        {"group": {"name": crate::common::gname(), "measure": "turn", "key": 0, "close": {"eq": [{"mod": [i, 2]}, 1]},
+            "body": [{"compute": {"ns": 10}}, stat(i.clone())]}},
+        {"compute": {"ns": 5}}]);
+    let r = dry(doc(None, 1, json!([{"loop": {"index": "i", "to": 5, "body": step0}}])));
+    assert_eq!(groups(&r, "turn"), [(25, 25), (25, 25)]);
+    assert_eq!(r.total.tally.open.get("turn"), Some(&1));
+}
+
+/// A `count` (contract 0.39, rule V44) sums its `n` from time zero on, and apart where the lane's
+/// demand clock is in the judged window: four steps 100 ns apart, n the step's index plus one, W
+/// 150 and M 100 judge the third (its demand clock 200).
+#[test]
+fn a_count_sums_from_time_zero_and_in_the_judged_window() {
+    let body = json!([{"loop": {"index": "i", "to": 4, "body": [
+        {"count": {"name": "c", "n": {"add": [{"index": "i"}, 1]}}}, {"compute": {"ns": 100}}]}}]);
+    let r = dry(doc(Some(json!({"warmup": 150, "measured": 100})), 1, body.clone()));
+    assert_eq!(r.total.tally.counts["c"], aeiou::vm::Count { total: 10, judged: 3 });
+    // without a window every instant is judged, as a measured group's
+    let r = dry(doc(None, 1, body));
+    assert_eq!(r.total.tally.counts["c"], aeiou::vm::Count { total: 10, judged: 10 });
+    // a negative count is refused when walked
+    let neg = json!([{"count": {"name": "c", "n": -1}}]);
+    let e = aeiou::dryrun::run(model_of(doc(None, 1, neg)), 1, None).err().unwrap();
+    assert!(format!("{e:#}").contains("below zero"), "{e:#}");
+}
+
+/// `dry-run --metrics-json`, the catalog's shapes, carries a keyed group's open instances and the
+/// counts beside its groups (contract 0.39): its walk hands the sink the walk's tally too.
+#[test]
+fn the_metrics_json_carries_the_open_turns() {
+    let i = json!({"index": "i"});
+    let step = json!([
+        {"group": {"name": crate::common::gname(), "measure": "turn", "key": 0, "close": {"eq": [{"mod": [i, 2]}, 1]},
+            "body": [{"compute": {"ns": 10}}, stat(i.clone())]}},
+        {"count": {"name": "steps", "n": 1}}, {"compute": {"ns": 5}}]);
+    let text = crate::common::bound_once_text(&doc(None, 1, json!([{"loop": {"index": "i", "to": 5, "body": step}}])).to_string());
+    let dir = crate::common::tmpdir("window", "metrics-open");
+    let (ast, out) = (dir.join("t.ast.json"), dir.join("m.json"));
+    std::fs::write(&ast, text).unwrap();
+    let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+        .args(["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--metrics-json", out.to_str().unwrap()]).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!((&j["groups"]["turn"]["n"], &j["groups"]["turn"]["open"]), (&json!(2), &json!(1)), "{}", j["groups"]);
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert!(stdout.contains("count steps: 5 from time zero, 5 in the judged window, as planned"), "{stdout}");
+    assert!(stdout.contains("group turn: 1 judged instance(s) nothing closed"), "{stdout}");
+}
+
+/// `aeiou run` reports the counts and the turns left open (contract 0.39) in its text and under
+/// its JSON report's `timeline`, and a turn's D as a measured group's.
+#[test]
+fn a_run_reports_its_counts_and_open_turns() {
+    let i = json!({"index": "i"});
+    let step = json!([
+        {"group": {"name": crate::common::gname(), "measure": "turn", "key": 0, "close": {"eq": [{"mod": [i, 2]}, 1]},
+            "body": [{"compute": {"ns": 1_000_000}}, {"stat": {"file": {"object": {"namespace": "kv", "fields": {"key": i}}}, "expect": ["ENOENT"]}}]}},
+        {"count": {"name": "steps", "n": 1}}, {"compute": {"ns": 1_000_000}}]);
+    let text = crate::common::bound_once_text(&doc(None, 1, json!([{"loop": {"index": "i", "to": 5, "body": step}}])).to_string());
+    let dir = crate::common::tmpdir("window", "run-counts");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, text).unwrap();
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let res = crate::common::results("window", "counts");
+    let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+        .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", "sync", "--results", res.prefix().to_str().unwrap()])
+        .output().unwrap();
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert!(r.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&r.stderr));
+    assert!(stdout.contains("count steps: 5 from time zero, 5 in the judged window"), "{stdout}");
+    assert!(stdout.contains("measured group turn: 1 judged instance(s) nothing closed"), "{stdout}");
+    let j = res.json();
+    let tl = &j["result"]["timeline"];
+    assert_eq!(tl["counts"]["steps"], json!({"total": 5, "judged": 5}), "{tl}");
+    assert_eq!(tl["open"]["turn"], 1, "{tl}");
+    assert_eq!(tl["groups"]["turn"]["count"], 2, "{tl}");
 }

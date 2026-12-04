@@ -187,3 +187,17 @@ def test_a_state_namespace_is_described_as_one():
     d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
     out = d.namespace("kv", {"pattern": "kv/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 7, "state": True})
     assert "objects a state, made before the run by `aeiou datagen`" in out[0] and "empty at the start" not in out[0], out
+
+
+def test_a_keyed_group_and_a_count_are_described():
+    """Contract 0.39: a measured group whose instances of one key are one (a turn), and a count of
+    what the run did; a count says nothing in a gist."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    st = {"stat": {"file": {"file": {"dataset": "d", "id": 1}}}}
+    lines = d.body([{"timeline": {"name": "tl", "body": [
+        {"group": {"name": "tg", "measure": "turn", "key": {"index": "i"}, "close": {"ref": "last"}, "body": [st]}},
+        {"count": {"name": "skipped", "n": 1}}]}}], 0)
+    assert lines[1].strip() == ("- Measured as `turn`, one instance for every `i` on this lane, from the first to the end of the one "
+                                "where `last` holds, with what stands between them:"), lines
+    assert lines[-1].strip() == "- Counts `1` toward `skipped`, what the run did, reported after it.", lines
+    assert d.gist([{"count": {"name": "skipped", "n": 1}}]) == "", d.gist([{"count": {"name": "skipped", "n": 1}}])

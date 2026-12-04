@@ -383,12 +383,21 @@ def shape(name, doc, g4):
 
     WM = (P.warmup_s + P.measured_s) * 1_000_000_000                # the cut, W + M, on the demand clock
 
-    def step(c, tag, who, ln, kept, out, gp, sq, dem, then=None):
+    def step(c, tag, who, ln, kept, out, gp, sq, dem, then=None, turn=None):
         """One step (stage 4, points (3) to (5)), issued when its demand-clock start is before W + M:
         the request to its first token (`ttft`), LMCache's touches and stores, the decode, `then` (the
-        main agent's sub-agents), and the gap after it."""
+        main agent's sub-agents), and the gap after it. With `turn`, whether this step ends its turn,
+        the request is a part of the measured group `turn` (contract 0.39): a human's turn, from its
+        first request to its last one's first token, the decodes, sub-agents, and tools between in it,
+        the think time after it not; one the cut at W + M leaves open is reported, not counted. Its
+        key is 0: a turn's parts are one until the step that ends it, and the next turn begins anew.
+        The group stands for the request's own group, one statement for one, so no draw moves."""
         with c.when(demand_now() < WM):
-            chunk_ops(c, tag, who, sq, out, kept, dem)
+            if turn is None:
+                chunk_ops(c, tag, who, sq, out, kept, dem)
+            else:
+                with c.group(tag + "turn", measure="turn", key=0, close=turn):
+                    chunk_ops(c, tag, who, sq, out, kept, dem)
             c.compute(out * P.decode_ns)
             finish(c, sq)
             if then is not None:
@@ -466,7 +475,7 @@ def shape(name, doc, g4):
             c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=l3))
             c.touch(L("g4"), chunk_keys(sq, P.per, chunks=a4, count=l4))
             stores4(c, tag + "y", sq, n, hit)
-        return hit, post4
+        return hit, post4, fits, n3 + n4
 
     def stores4(c, tag, sq, n, hit):
         """What a request stores past its hit, with G4 shared: G2 every chunk it lacks, then each adapter
@@ -509,12 +518,17 @@ def shape(name, doc, g4):
                 with c.group(tag + "ttftw", measure="ttft_" + who):
                     with c.group(tag + "admit", measure="admit"):
                         gh = admit(c, tag, sq, out)
-                    hit, post = (lookup_load4 if g4 else lookup_load3)(c, tag, sq)
+                    hit, post, fits, want = (lookup_load4 if g4 else lookup_load3)(c, tag, sq)
                     found = c.let(tag + "found", max_(gh * BL, hit * P.per * BL))
                     r = c.let(tag + "rc", max_(0, kept * BL - found))
                     with c.group(tag + "prefill", measure="prefill"):
                         c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
             post()
+            # what the run did (contract 0.39), last in the group so no draw moves: the request, the
+            # tokens it recomputed, and a load skipped whole because G2 had not the room (WGRulesToDo 25)
+            c.count("requests", 1)
+            c.count("recompute_tokens", r)
+            c.count("g2_no_room", when(~fits & (want > 0), 1, 0))
 
     def lookup_load3(c, tag, sq):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
@@ -580,7 +594,7 @@ def shape(name, doc, g4):
             for (tt, _, _), ta, tc in zip(ADAPTERS, loads, live):
                 c.touch(L(tt), chunk_keys(sq, P.per, chunks=ta, count=tc))
             stores3(c, tag, sq, n, hit)
-        return hit, post3
+        return hit, post3, fits, functools.reduce(lambda x, y: x + y, counts)
 
     def stores3(c, tag, sq, n, hit):
         """What a request stores past its hit: G2 every chunk it lacks, then each adapter those G2 newly
@@ -734,7 +748,8 @@ def shape(name, doc, g4):
                                     sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, True, "y")
                                 with bt.when((pos == i) & ~sess.bsync[bt.index]):
                                     sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, False, "n")
-                        step(sess, 'm_', 'main', ln, kept, out, gp, sq, dem, batches)
+                        # the step that ends a turn: the human's think time follows it (`gap`)
+                        step(sess, 'm_', 'main', ln, kept, out, gp, sq, dem, batches, turn=sess.ref("m_human"))
                         demand(sess, ln, kept, out, gp, sq)
                     sess.demand(cls=cls)                                      # the session's class, last for the same reason
 

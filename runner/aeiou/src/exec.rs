@@ -53,7 +53,7 @@ enum Item {
     End { plan: i64 },
     /// The lane enters span `name` (planned at `plan`), its reads drawing on the staging of
     /// workers `staging`, or leaves the one it entered last.
-    SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64, judged: bool },
+    SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64, judged: bool, key: Option<(i64, bool)> },
     /// A span's end at its planned instant: past its last op when a `compute` ends it
     /// (contract 0.36); `demand` its D on the demand clock, -1 outside a timeline.
     SpanEnd { plan: i64, demand: i64 },
@@ -72,6 +72,8 @@ struct OpenSpan {
     staging: Option<usize>,
     judged: bool,
     late: i64,
+    /// A keyed measured group's key and close (contract 0.39).
+    key: Option<(i64, bool)>,
 }
 
 #[derive(Default)]
@@ -101,6 +103,10 @@ struct Lane {
     ended: bool,
     /// The spans it is in, innermost last.
     spans: Vec<OpenSpan>,
+    /// A keyed measured group's instances so far, one instance (contract 0.39), by measure and
+    /// key: the first's planned start, its launch, and whether it is judged, and the lateness
+    /// summed over the instances ended.
+    keyed: HashMap<(Arc<str>, i64), (i64, i64, bool, i64)>,
     /// It has issued an op.
     issued: bool,
     /// The stagings of the spans pushed to it and not ended, and the bodies the innermost has
@@ -570,7 +576,7 @@ impl Exec {
                 self.lane(lane).q.push_back(Item::End { plan });
                 self.dirty.push(lane);
             }
-            Planned::SpanBegin { lane, name, staging, plan, judged } => {
+            Planned::SpanBegin { lane, name, staging, plan, judged, key } => {
                 *self.open_win.entry(plan.div_euclid(WINDOW_NS)).or_default() += 1;
                 if let Some((w, wname, bytes)) = &staging {
                     self.staging(*w, wname, *bytes);
@@ -579,7 +585,7 @@ impl Exec {
                 let l = self.lane(lane);
                 l.span_stagings.push(staging);
                 l.span_joins.push(0);
-                l.q.push_back(Item::SpanBegin { name, staging, plan, judged });
+                l.q.push_back(Item::SpanBegin { name, staging, plan, judged, key });
                 self.dirty.push(lane);
             }
             Planned::SpanEnd { lane, plan, demand } => {
@@ -813,8 +819,11 @@ impl Exec {
                 Item::SpanBegin { plan, .. } => {
                     // launched when the lane reaches it: its plan plus L, or its previous completion
                     let launch = (plan + if lane.queue { 0 } else { lane.l }).max(lane.last);
-                    let Some(Item::SpanBegin { name, staging, plan, judged }) = lane.q.pop_front() else { unreachable!() };
-                    lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0 });
+                    let Some(Item::SpanBegin { name, staging, plan, judged, key }) = lane.q.pop_front() else { unreachable!() };
+                    if let Some((k, _)) = key {
+                        lane.keyed.entry((name.clone(), k)).or_insert((plan, launch, judged, 0));
+                    }
+                    lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0, key });
                 }
                 Item::SpanEnd { plan: end, demand } => {
                     let demand = *demand;
@@ -823,16 +832,31 @@ impl Exec {
                     // launch would be
                     let end = (*end + if lane.queue { 0 } else { lane.l }).max(lane.last);
                     lane.q.pop_front();
-                    let OpenSpan { name, plan, launch, judged, late, .. } = lane.spans.pop().expect("a span's end follows its begin");
-                    let d = end.max(launch) - launch;
+                    let OpenSpan { name, plan, launch, judged, late, key, .. } = lane.spans.pop().expect("a span's end follows its begin");
                     let w = plan.div_euclid(WINDOW_NS);
                     if let Some(n) = self.open_win.get_mut(&w) {
                         *n -= 1;
                     }
+                    // a keyed group's instances are one (contract 0.39): from the first's launch to
+                    // the end of the one that closes it, their lateness summed; never watched by
+                    // window, its windows having closed before it may
+                    let (plan, launch, judged, late) = match key {
+                        None => (plan, launch, judged, late),
+                        Some((k, close)) => {
+                            let acc = lane.keyed.get_mut(&(name.clone(), k)).expect("a keyed group's first instance began it");
+                            acc.3 += late;
+                            if !close {
+                                continue;
+                            }
+                            let (p0, l0, j0, sum) = lane.keyed.remove(&(name.clone(), k)).unwrap();
+                            (p0, l0, j0, sum)
+                        }
+                    };
+                    let d = end.max(launch) - launch;
                     if !judged {
                         continue;
                     }
-                    if self.watching {
+                    if self.watching && key.is_none() {
                         self.win_d.entry((w, name.clone())).or_default().push(d);
                     }
                     self.stats.spans.entry(name).or_default().push((plan, d, late, demand));

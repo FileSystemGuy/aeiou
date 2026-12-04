@@ -1116,11 +1116,14 @@ The names a lock's constraints read (contract 0.11), each defined here and in
 - **result.min_gpu_busy_fraction** (after): the least, over the instances that take, of
   that busy fraction.
 - **result.group.**_MEASURE_**.count**, **.sum_s**, **.p50_s**, **.p90_s**, **.p99_s**, **.max_s**,
-  **.window_p99_s**, **.p**_PP_**_c**_CC_**_s**, **.late_p**_PP_**_s**, **.late_share**, **.added_p50_s**, **.added_p90_s**, **.added_p99_s**, **.added_max_s** (after; `result.span.` until contract 0.36): a measured group's D (**_c**_CC_: the upper bound of a _CC_ % confidence interval for its _PP_th percentile, distribution-free, infinite when too few; **late_p**_PP_, contract 0.37: the _PP_th percentile of each instance's host lateness summed over its lane's ops; **late_share**: that lateness summed, a fraction of D summed; **added_**: in a timeline, what each instance took past its D on its lane's demand clock, absent outside one), in a timeline its judged instances alone (a `window`'s, contract 0.37) from its launch to its last op's
+  **.window_p99_s**, **.p**_PP_**_c**_CC_**_s**, **.late_p**_PP_**_s**, **.late_share**, **.added_p50_s**, **.added_p90_s**, **.added_p99_s**, **.added_max_s**, **.open** (after; `result.span.` until contract 0.36): a measured group's D (**_c**_CC_: the upper bound of a _CC_ % confidence interval for its _PP_th percentile, distribution-free, infinite when too few; **late_p**_PP_, contract 0.37: the _PP_th percentile of each instance's host lateness summed over its lane's ops; **late_share**: that lateness summed, a fraction of D summed; **added_**: in a timeline, what each instance took past its D on its lane's demand clock, absent outside one; **open**, contract 0.39: a keyed group's judged instances nothing closed, counted in no other), in a timeline its judged instances alone (a `window`'s, contract 0.37) from its launch to its last op's
   completion, outside one (contract 0.24) the elapsed time of its body: how many, summed,
   nearest-rank median and 99th percentile, largest, and the worst 5-minute window's p99 by
   start (planned in a timeline, the run's clock outside one), in seconds. _SPAN_ must be a span of the
   abstract.
+- **result.count.**_NAME_, **result.count.**_NAME_**.judged** (after; contract 0.39): a `count`'s
+  sum from time zero on, and its part where the lane's demand clock was in the judged window;
+  _NAME_ must be a `count` of the abstract.
 - **result.lag.p50_s**, **.p99_s**, **.max_s** (after): the final lag L of a timeline's body
   lanes that issued ops, in seconds.
 

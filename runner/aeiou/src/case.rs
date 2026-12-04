@@ -333,6 +333,7 @@ pub const SPAN_STATS: &[(&str, &str)] = &[
     ("added_p90_s", "the same, nearest-rank 90th percentile"),
     ("added_p99_s", "the same, nearest-rank 99th percentile"),
     ("added_max_s", "the same, largest"),
+    ("open", "a keyed measured group's judged instances that nothing closed, never counted in the rest (contract 0.39: a turn the cut at W + M left open)"),
 ];
 
 /// The lag of a timeline's body lanes that issued ops, `result.lag.<stat>`: their final L, in
@@ -342,6 +343,18 @@ pub const LAG_STATS: &[(&str, &str)] = &[("p50_s", "the lanes' final L, nearest-
 fn is_ident(s: &str) -> bool {
     let mut c = s.chars();
     c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
+}
+
+/// The counter a `result.count.<name>` or `result.count.<name>.judged` reads (contract 0.39),
+/// and whether it is the judged window's part.
+pub fn count_name(name: &str) -> Option<(&str, bool)> {
+    let rest = name.strip_prefix("result.count.")?;
+    let (n, judged) = match rest.split_once('.') {
+        Some((n, "judged")) => (n, true),
+        Some(_) => return None,
+        None => (rest, false),
+    };
+    is_ident(n).then_some((n, judged))
 }
 
 /// The measured group a `result.group.<measure>.<stat>` name reads, with the statistic.
@@ -404,7 +417,7 @@ pub fn when_of(name: &str) -> Option<When> {
     if name.strip_prefix("param.").is_some_and(is_ident) {
         return Some(When::Resolve);
     }
-    if span_name(name).is_some() || name.strip_prefix("result.lag.").is_some_and(|s| LAG_STATS.iter().any(|(x, _)| *x == s)) {
+    if span_name(name).is_some() || count_name(name).is_some() || name.strip_prefix("result.lag.").is_some_and(|s| LAG_STATS.iter().any(|(x, _)| *x == s)) {
         return Some(When::After);
     }
     None
@@ -446,6 +459,22 @@ pub fn check_span_names(lock: &Lock, spans: &BTreeSet<String>) -> Result<()> {
                 if !spans.contains(span) {
                     let have = if spans.is_empty() { "none".to_string() } else { spans.iter().cloned().collect::<Vec<_>>().join(", ") };
                     bail!("constraint `{}`: the abstract measures no group `{span}` (its measured groups: {have})", c.text);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every constraint's `result.count.NAME` names a `count` of the abstract (contract 0.39), checked
+/// when the lock is read, as the measured groups are.
+pub fn check_count_names(lock: &Lock, counts: &BTreeSet<String>) -> Result<()> {
+    for c in &lock.constraints {
+        for n in names_in(&c.expr) {
+            if let Some((name, _)) = count_name(&n) {
+                if !counts.contains(name) {
+                    let have = if counts.is_empty() { "none".to_string() } else { counts.iter().cloned().collect::<Vec<_>>().join(", ") };
+                    bail!("constraint `{}`: the abstract counts no `{name}` (its counts: {have})", c.text);
                 }
             }
         }
@@ -504,7 +533,7 @@ impl Constraint {
             w = w.max(when_of(&n).ok_or_else(|| {
                 let span: Vec<&str> = SPAN_STATS.iter().map(|(s, _)| *s).collect();
                 let lag: Vec<&str> = LAG_STATS.iter().map(|(s, _)| *s).collect();
-                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.group.MEASURE.{{{},pPP_cCC_s}}, result.lag.{{{}}})", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","))
+                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.group.MEASURE.{{{},pPP_cCC_s}}, result.lag.{{{}}}, result.count.NAME[.judged])", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","))
             })?);
         }
         Ok(w)
@@ -776,6 +805,16 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
             out.insert(format!("result.group.{name}.added_p99_s"), s(m.added_p99));
             out.insert(format!("result.group.{name}.added_max_s"), s(x));
         }
+        out.insert(format!("result.group.{name}.open"), Num::I(report.stats.tally.open.get(name.as_str()).copied().unwrap_or(0) as i64));
+    }
+    // a keyed group whose every judged instance was left open has no D, its count alone
+    for (name, n) in &report.stats.tally.open {
+        out.entry(format!("result.group.{name}.open")).or_insert(Num::I(*n as i64));
+    }
+    // each `count` (contract 0.39): from time zero on, and the judged window's part
+    for (name, c) in &report.stats.tally.counts {
+        out.insert(format!("result.count.{name}"), Num::I(c.total));
+        out.insert(format!("result.count.{name}.judged"), Num::I(c.judged));
     }
     for w in wanted {
         let Some((g, stat)) = span_name(w) else { continue };
@@ -850,6 +889,34 @@ mod tests {
         for n in ["result.group.load", "result.group.load.p98_s", "result.group..p99_s", "result.lag.mean_s", "result.group.a.b.p99_s", "result.group.load.late_p100_s", "result.group.load.late_p05_s", "result.group.load.late_p_s"] {
             assert_eq!(when_of(n), None, "{n}");
         }
+    }
+
+    /// Contract 0.39's names: a `count`'s `result.count.NAME` and `.judged`, and a keyed group's
+    /// `result.group.MEASURE.open`; a count the abstract does not make is refused with the lock.
+    #[test]
+    fn counts_and_open_turns_are_results() {
+        assert_eq!(count_name("result.count.g2_no_room"), Some(("g2_no_room", false)));
+        assert_eq!(count_name("result.count.g2_no_room.judged"), Some(("g2_no_room", true)));
+        for bad in ["result.count.a.total", "result.count.", "result.count.a-b", "result.counts.a"] {
+            assert_eq!(count_name(bad), None, "{bad}");
+        }
+        assert_eq!(when_of("result.count.requests.judged"), Some(When::After));
+        assert_eq!(when_of("result.group.turn.open"), Some(When::After));
+        let mut r = crate::run::Report::merge_all(vec![]);
+        r.stats.tally.counts.insert("requests".into(), crate::vm::Count { total: 9, judged: 7 });
+        r.stats.tally.open.insert("turn".into(), 2);
+        r.stats.spans.insert("ttft".into(), vec![(0, 1, 0, 1)]);
+        let got = results(&r, &[]);
+        assert_eq!((got["result.count.requests"], got["result.count.requests.judged"]), (Num::I(9), Num::I(7)));
+        assert_eq!((got["result.group.turn.open"], got["result.group.ttft.open"]), (Num::I(2), Num::I(0)));
+        let c = |e: Value| Constraint { text: "c".into(), expr: e, names: vec![], doc: None, invalid: false };
+        let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null,
+            constraints: vec![c(json!({"le": [{"result": "count.g2_no_room.judged"}, 0]}))] };
+        assert!(check_count_names(&lock, &BTreeSet::from(["g2_no_room".to_string()])).is_ok());
+        let e = check_count_names(&lock, &BTreeSet::new()).unwrap_err().to_string();
+        assert!(e.contains("the abstract counts no `g2_no_room` (its counts: none)"), "{e}");
+        let e = check_count_names(&lock, &BTreeSet::from(["requests".to_string()])).unwrap_err().to_string();
+        assert!(e.contains("(its counts: requests)"), "{e}");
     }
 
     /// The floor a run reports, from the shape beside the lock, and the α check against the

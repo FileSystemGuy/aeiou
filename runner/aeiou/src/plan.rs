@@ -98,7 +98,8 @@ pub enum Planned {
     /// `lane` entered span `name` at `plan`, its reads drawing on the staging of workers
     /// `staging` (index, name, bytes; contract 0.21), or left the span it entered last.
     /// `judged` (contract 0.37): it counts toward its measure's results.
-    SpanBegin { lane: usize, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool },
+    /// `key`: a keyed measured group's key and close (contract 0.39).
+    SpanBegin { lane: usize, name: Arc<str>, staging: Option<(usize, Arc<str>, i64)>, plan: i64, judged: bool, key: Option<(i64, bool)> },
     /// `demand`: the span's D on its lane's demand clock (P7 (h)).
     SpanEnd { lane: usize, plan: i64, demand: i64 },
 }
@@ -349,7 +350,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
             TlNote::BodyEnd { parent, worker, plan } => TlNote::BodyEnd { parent, worker, plan: plan.max(0) },
             TlNote::Evict { parent, lanes, plan } => TlNote::Evict { parent, lanes, plan: plan.max(0) },
             TlNote::End { lane, plan } => TlNote::End { lane, plan: plan.max(0) },
-            TlNote::SpanBegin { lane, name, staging, plan, judged } => TlNote::SpanBegin { lane, name, staging, plan: plan.max(0), judged },
+            TlNote::SpanBegin { lane, name, staging, plan, judged, key } => TlNote::SpanBegin { lane, name, staging, plan: plan.max(0), judged, key },
             TlNote::SpanEnd { lane, plan, demand } => TlNote::SpanEnd { lane, plan: plan.max(0), demand },
         };
         match n {
@@ -368,7 +369,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
                 Planned::Evict { parent, lanes: lanes.into_iter().map(|k| p.lane(k)).collect(), plan }
             }
             TlNote::End { lane, plan } => Planned::End { lane: p.lane(lane), plan },
-            TlNote::SpanBegin { lane, name, staging, plan, judged } => Planned::SpanBegin { lane: p.lane(lane), name, staging, plan, judged },
+            TlNote::SpanBegin { lane, name, staging, plan, judged, key } => Planned::SpanBegin { lane: p.lane(lane), name, staging, plan, judged, key },
             TlNote::SpanEnd { lane, plan, demand } => Planned::SpanEnd { lane: p.lane(lane), plan, demand },
         }
     }

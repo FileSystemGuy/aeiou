@@ -178,7 +178,7 @@ in it.
 | `wait` | May wait in planned time for another lane | `acquire` |
 | `stall` | May wait in planned time for room in a cache (split from `wait` 2026-12-03, contract 0.36: a measured group allows one and not the other) | a store of `present: touch` (on a `full: wait` tier; ~~`lookup`~~, a builder function over it since contract 0.23) |
 | `read` | Reads timeline state | `holds`; the expressions `published`, `entry`, `used`, and `entries` |
-| `write` | Changes timeline state | `publish`, `demand` (contract 0.30: the timeline's demand, a sum no lane reads), `touch`, `store`, `release` |
+| `write` | Changes timeline state | `publish`, `demand` (contract 0.30: the timeline's demand, a sum no lane reads), `count` (contract 0.39: the run's counts, sums no lane reads), `touch`, `store`, `release` |
 | `fork` | Starts lanes that plan their own time | `parallel` (joined, or with `join: false`) |
 | `hand` | Hands ops to a worker lane | `submit` |
 | `measure` | Marks a measured region | ~~`span`~~ a group with a measure (contract 0.36; 0.20's span until then) |

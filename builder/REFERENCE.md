@@ -278,6 +278,16 @@ issues nothing, and its hashes sum to the demand fingerprint the dry run prints 
 --expect-demand` checks. Outside a timeline, or with no values, it is refused when called; a
 value that reads what follows the run (a cache's `used` or `entries`, `now`, what a `holds`,
 a `set`, or a store's `found` or `taken` bound, a `let` computed from one) by the checker.
+Since contract 0.39 (2026-12-04, V43 and V44): `with c.group(NAME, measure=m, key=k, close=c):`
+in a timeline makes the instances of `m` on a lane with one key one instance, from the first to
+the end of the one where `close` holds, what stands between them in it; a key begins again once
+closed, so `key=0` with `close` the step that ends a turn measures every turn of a lane (the KV
+generator's `turn`). The builder refuses `key` without `close` or the other way, either on a group
+with no `measure`, and either outside a timeline; the checker one that reads what follows the
+run. `c.count(name, n=1)` adds `n` to the run's counter `name`, in a timeline alone, which may
+read what follows the run (a load skipped for want of room), reported after the run as
+`result.count.NAME` and `.judged`, in neither fingerprint. Put a count last in a group, or after
+every draw of its body, so that adding one moves no draw.
 Since contract 0.24 (2026-11-22, the note "Suggestion 4 built"): `with c.span(name):` (since contract 0.36 `with c.group(NAME, measure=name):`) outside a
 timeline, the elapsed time of its body each time it is entered (a model's load, a checkpoint's
 write, one query), around ops and a joined `parallel`; the builder refuses a `staging` there and a

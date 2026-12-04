@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.38";
+pub const AST_VERSION: &str = "0.39";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -79,6 +79,9 @@ pub struct Groups {
     /// The groups that name a `staging` with no `measure` (contract 0.36), by path: only a
     /// measured part draws on staging.
     pub unmeasured_staging: Vec<Vec<String>>,
+    /// The groups that name a `key` or a `close` with no `measure` (contract 0.39), by path:
+    /// only a measured group's instances are one by key.
+    pub unmeasured_key: Vec<Vec<String>>,
     remap: std::collections::HashMap<Vec<String>, Vec<String>>,
 }
 
@@ -139,14 +142,17 @@ impl Ast {
                 let mut at = orig.to_vec();
                 at.push(i.to_string());
                 match n {
-                    Node::Group { name, measure: Some(measure), staging, body } => {
+                    Node::Group { name, measure: Some(measure), staging, key, close, body } => {
                         groups.named.push((name, [&at[..], &["group".to_string()]].concat()));
-                        out.push((Node::Span { name: measure, staging, body }, at, "group"));
+                        out.push((Node::Span { name: measure, staging, key, close, body }, at, "group"));
                     }
-                    Node::Group { name, measure: None, staging, body } => {
+                    Node::Group { name, measure: None, staging, key, close, body } => {
                         at.push("group".into());
                         if staging.is_some() {
                             groups.unmeasured_staging.push(at.clone());
+                        }
+                        if key.is_some() || close.is_some() {
+                            groups.unmeasured_key.push(at.clone());
                         }
                         groups.named.push((name, at.clone()));
                         at.push("body".into());
@@ -186,7 +192,7 @@ impl Ast {
             let root = vec!["actors".to_string(), name.clone(), "body".to_string()];
             splice(&mut a.body, &root, &root, &mut groups);
         }
-        if !groups.named.is_empty() || !groups.unmeasured_staging.is_empty() {
+        if !groups.named.is_empty() || !groups.unmeasured_staging.is_empty() || !groups.unmeasured_key.is_empty() {
             self.groups = groups;
         }
     }
@@ -237,23 +243,37 @@ impl Ast {
 
     /// The names of the `span`s anywhere in the document (contract 0.20).
     pub fn span_names(&self) -> std::collections::BTreeSet<String> {
-        fn walk(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
+        self.names_of(&|n| match n {
+            Node::Span { name, .. } => Some(name),
+            _ => None,
+        })
+    }
+
+    /// The names of the `count`s anywhere in the document (contract 0.39).
+    pub fn count_names(&self) -> std::collections::BTreeSet<String> {
+        self.names_of(&|n| match n {
+            Node::Count { name, .. } => Some(name),
+            _ => None,
+        })
+    }
+
+    fn names_of(&self, pick: &dyn Fn(&Node) -> Option<&String>) -> std::collections::BTreeSet<String> {
+        fn walk(nodes: &[Node], pick: &dyn Fn(&Node) -> Option<&String>, out: &mut std::collections::BTreeSet<String>) {
             for n in nodes {
+                if let Some(name) = pick(n) {
+                    out.insert(name.clone());
+                }
                 match n {
-                    Node::Span { name, body, .. } => {
-                        out.insert(name.clone());
-                        walk(body, out);
-                    }
-                    Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } => walk(body, out),
+                    Node::Span { body, .. } | Node::Timeline { body, .. } | Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Phase { body, .. } | Node::Submit { body, .. } | Node::Answered { body, .. } => walk(body, pick, out),
                     Node::Cond { then, otherwise, .. } => {
-                        walk(then, out);
+                        walk(then, pick, out);
                         if let Some(o) = otherwise {
-                            walk(o, out);
+                            walk(o, pick, out);
                         }
                     }
                     Node::Answer { then, otherwise, .. } => {
-                        walk(then, out);
-                        walk(otherwise, out);
+                        walk(then, pick, out);
+                        walk(otherwise, pick, out);
                     }
                     _ => {}
                 }
@@ -261,7 +281,7 @@ impl Ast {
         }
         let mut out = std::collections::BTreeSet::new();
         for a in self.actors.values() {
-            walk(&a.body, &mut out);
+            walk(&a.body, pick, &mut out);
         }
         out
     }
@@ -1263,14 +1283,26 @@ pub enum Node {
     /// in place of 0.20's `span`), a measured part of a lane as well: the run reports its D
     /// under `measure`, which several groups may share; `parse` makes it a `Span` with its
     /// body spliced, and `staging` is a measured group's alone.
+    /// `key` and `close` (contract 0.39, rule V43; a measured group in a timeline, together):
+    /// the instances of its `measure` on a lane with one `key` are one, from the first's launch
+    /// to the end of the one whose `close` holds, judged by the first's start; both evaluated
+    /// where the group begins.
     Group {
         name: String,
         #[serde(default)]
         measure: Option<String>,
         #[serde(default)]
         staging: Option<String>,
+        #[serde(default)]
+        key: Option<Expr>,
+        #[serde(default)]
+        close: Option<Expr>,
         body: Body,
     },
+    /// Adds `n` to the run's counter `name` (contract 0.39, rule V44; in a timeline alone): a
+    /// count of what the run did, from time zero on and apart in the judged window, never demand
+    /// and in neither fingerprint.
+    Count { name: String, n: Expr },
     Trace { file: String, sha256: String },
     /// Lanes planned together, taken in planned order (contract 0.15, rule V30).
     Timeline {
@@ -1315,6 +1347,11 @@ pub enum Node {
         name: String,
         #[serde(default)]
         staging: Option<String>,
+        /// A keyed measured group's `key` and `close` (contract 0.39).
+        #[serde(default)]
+        key: Option<Expr>,
+        #[serde(default)]
+        close: Option<Expr>,
         body: Body,
     },
     /// An entry of the named timeline: these values at this lane's planned time (rule V30).
@@ -1445,6 +1482,7 @@ impl Node {
             Node::Span { .. } => "group",
             Node::Publish { .. } => "publish",
             Node::Demand { .. } => "demand",
+            Node::Count { .. } => "count",
             Node::Array { .. } => "array",
             Node::Acquire { .. } => "acquire",
             Node::Release { .. } => "release",
@@ -1480,7 +1518,7 @@ impl Node {
             Node::Let { .. } | Node::Loop { .. } | Node::Parallel { .. } | Node::Channel { .. } | Node::Put { .. }
                 | Node::Take { .. } | Node::Loader { .. } | Node::Barrier { .. } | Node::Compute { .. }
                 | Node::Cond { .. } | Node::Phase { .. } | Node::Group { .. } | Node::Trace { .. }
-                | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Array { .. }
+                | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Count { .. } | Node::Array { .. }
                 | Node::Acquire { .. } | Node::Release { .. } | Node::Holds { .. } | Node::Set { .. } | Node::Touch { .. } | Node::Store { .. }
                 | Node::Submit { .. } | Node::Answered { .. } | Node::Answer { .. } | Node::Keep { .. } | Node::Span { .. }
         )

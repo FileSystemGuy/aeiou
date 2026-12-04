@@ -228,6 +228,7 @@ fn timeline(s: &Stats) -> Option<Value> {
         "edge_waits": {"ops": s.edge_waits, "sum_ns": s.edge_wait_ns}, "evictions": evictions,
         "recompute": {"computes": s.tally.recomputes, "sum_ns": s.tally.recompute_ns},
         "caches": {"at_w": &s.tally.at_w, "at_end": &s.tally.at_end},
+        "counts": &s.tally.counts, "open": &s.tally.open,
         "series": s.series.as_ref().map_or(Value::Null, |p| json!({"seconds": p.seconds,
             "peak_read_bytes": {"s": p.read_bytes.0, "bytes": p.read_bytes.1}, "peak_write_bytes": {"s": p.write_bytes.0, "bytes": p.write_bytes.1},
             "peak_ops": {"s": p.ops.0, "ops": p.ops.1}, "peak_live_lanes": {"s": p.live_lanes.0, "lanes": p.live_lanes.1},

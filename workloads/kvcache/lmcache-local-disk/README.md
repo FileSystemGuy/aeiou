@@ -125,10 +125,13 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   load; item 74), and the score by load point at an SLA (brief item 83 (i))~~ the WG's threshold,
   α, W, M, and H (the Scout case's are placeholders: T 4.0 s, α 0.5, W and M 1,800 s, H 0), ~~the
   state at time zero (stage 5), and the report's remaining fields (stage 6)~~ (both built
-  2026-12-04), the turns' latencies (a turn is several steps of the session's loop; a measured
+  2026-12-04), ~~the turns' latencies (a turn is several steps of the session's loop; a measured
   group over it means restructuring that loop, which moves the demand), and the count of "G2 has
   no room" with the tokens recomputed (a counter statement, deferred; recompute's time is
-  reported). The agentx-tiered
+  reported)~~ (both built the same day, contract 0.39, no draw moved: the measured group `turn`,
+  from a human's input to the first token of the turn's last request, a turn the cut at W + M
+  leaves open reported and not counted; the counts `requests`, `recompute_tokens`, and
+  `g2_no_room`). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute.
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill as if alone (never

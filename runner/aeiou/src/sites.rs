@@ -373,7 +373,16 @@ fn node(n: &Node, p: &mut Path) {
             }
             p.with(&[k, "body"], |p| body(b, p))
         }
-        Node::Submit { body: b, .. } | Node::Span { body: b, .. } => p.with(&[k, "body"], |p| body(b, p)),
+        Node::Submit { body: b, .. } => p.with(&[k, "body"], |p| body(b, p)),
+        Node::Span { key, close, body: b, .. } => {
+            for (f, e) in [("key", key), ("close", close)] {
+                if let Some(e) = e {
+                    p.with(&[k, f], |p| expr(e, p));
+                }
+            }
+            p.with(&[k, "body"], |p| body(b, p))
+        }
+        Node::Count { n, .. } => p.with(&[k, "n"], |p| expr(n, p)),
         Node::Answered { from, count, body: b, .. } => {
             if let Some(e) = from {
                 p.with(&[k, "from"], |p| expr(e, p));

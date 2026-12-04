@@ -1061,6 +1061,18 @@ class Cursor:
             raise BuildError("demand: no values (V37)")
         self._emit({"demand": {"values": {check_ident(k, "demand value"): ast_of(lift(v, f"demand {k}")) for k, v in sorted(values.items())}}})
 
+    def count(self, name: str, n=1):
+        """Add `n` (a non-negative integer, which may read what follows the run) to the run's
+        counter `name` (contract 0.39, rule V44; in a timeline alone): summed from time zero on,
+        and apart where this lane's demand clock is in the judged window, reported as
+        `result.count.NAME` and `result.count.NAME.judged`. Issues nothing and is in neither
+        fingerprint: a count of what the run did (a load skipped for want of room), not of the
+        demand."""
+        check_ident(name, "count")
+        if self._timeline_frame() is None:
+            raise BuildError(f"count `{name}` outside a timeline: a count is a timeline's, judged by its lanes' demand clock (V44)")
+        self._emit({"count": {"name": name, "n": ast_of(lift(n, f"count {name}"))}})
+
     def _timeline_frame(self):
         return next((f for f in reversed(self._frames) if f.kind == "timeline"), None)
 
@@ -1467,7 +1479,7 @@ class Cursor:
             yield
 
     @contextlib.contextmanager
-    def group(self, name: str, measure: str | None = None, staging: str | None = None):
+    def group(self, name: str, measure: str | None = None, staging: str | None = None, key=None, close=None):
         """Statements that are one in their parent (contract 0.35, rule V40): the statements
         after the group keep their sites whatever it holds, and a draw in it is keyed by `name`
         and its path within it, wherever the group stands. Transparent to scope: what it binds
@@ -1484,7 +1496,15 @@ class Cursor:
         the fingerprint. Never in a `submit` body; never a `parallel` in it, nor a `store` of
         `present: touch`; measured groups nest. With `staging`, the timeline's workers whose
         staging its reads draw on while in flight, loads into the pool the pending stores hold
-        (contract 0.21)."""
+        (contract 0.21).
+
+        With `key` and `close` (contract 0.39, rule V43; a measured group in a timeline): the
+        instances of `measure` on this lane with one integer `key` are one, from the first's
+        launch to the end of the one where `close` holds, judged by the first's start, what
+        stands between them in its D (a turn of a session's steps, keyed by its number and
+        closed by its last step). Both read where the group begins, and never what follows the
+        run; a key nothing closes is not counted, its judged instances reported as
+        `result.group.MEASURE.open`."""
         check_ident(name, "group")
         if name in self.wl._groups:
             raise BuildError(f"group `{name}` is named twice in the abstract; a group's name keys the draws in it (V40)")
@@ -1498,9 +1518,18 @@ class Cursor:
                     raise BuildError(f"measured group `{measure}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
             elif staging is not None and staging not in tl.label[1]:
                 raise BuildError(f"measured group `{measure}`: timeline `{tl.label[0]}` declares no workers `{staging}` (V36)")
+        if (key is None) != (close is None):
+            raise BuildError(f"group `{name}`: `key` and `close` go together: the instances of one key are one until the one that closes it (V43)")
+        if key is not None:
+            if measure is None:
+                raise BuildError(f"group `{name}`: a group with no `measure` has no instances to make one; `key` and `close` are a measured group's (V43)")
+            if self._timeline_frame() is None:
+                raise BuildError(f"measured group `{measure}`: `key` and `close` outside a timeline, whose lanes alone make one instance of several (V43)")
         self.wl._groups.add(name)
         body: list = []
         extra = {} if measure is None else {"measure": measure, **({"staging": staging} if staging is not None else {})}
+        if key is not None:
+            extra.update(key=ast_of(lift(key, "group key")), close=ast_of(lift(close, "group close")))
         self._emit({"group": {"name": name, **extra, "body": body}})
         with self._push(body, "group" if measure is None else "span", label=measure):
             yield

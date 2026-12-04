@@ -1976,6 +1976,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         // the constraints known at resolve, before anything else: one that fails is an invalid run
         known = resolve_facts_of(c, model)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
+        aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
         // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
@@ -2918,6 +2919,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
         known.extend(aeiou::case::param_facts(&params));
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
+        aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, &mut verdicts)?;
     }

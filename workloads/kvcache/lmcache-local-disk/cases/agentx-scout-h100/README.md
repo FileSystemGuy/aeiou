@@ -49,7 +49,12 @@ waits starting; 20: 30.6 s, saturated), interim with the constants. A run of the
 (stage 6, 2026-12-04) the time to first token's p50, p90, p99, and the p99's 95 % bound, what
 the storage added to each request past its demand, the host's lateness share, the recompute
 time, each cache's fill at W and at the end, this floor with its α check, and an `identity`
-object a driver compares to know its k runs are one point; not the turns' latencies.
+object a driver compares to know its k runs are one point; ~~not the turns' latencies~~ and,
+since contract 0.39 (the same day), each turn's latency (`result.group.turn.*`, from the human's
+input to the first token of the turn's last request; at seed 1 on ideal storage 71 turns judged,
+p50 11.1 s, p99 1,397 s, the turns' tools and sub-agents most of it, and 9 left open by the cut,
+`result.group.turn.open`) and the counts `requests` (737 judged), `recompute_tokens`, and
+`g2_no_room` (`result.count.NAME[.judged]`). Neither moved the demand or the floor.
 
 **Comparability.** Demand-level, as the mechanism's.
 
