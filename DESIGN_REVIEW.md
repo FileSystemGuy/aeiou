@@ -15967,6 +15967,59 @@ fraction f of the TTFT threshold. Reported, not judged: the time to first token 
 loads' wait, recompute, the slot's wait, the demand's prefill), each request's latency added
 against the demand clock, the turns' latencies, and their counts.
 
+*Decided: P1, the load and the state a run starts from (2026-12-03; the user's three questions on
+`users_copy`, the reset, and a missing log, then "Yes, record P1").* What changed the first round:
+`062126`'s sessions are long against any run (main agent: p10 16 min, median 2.8 h, mean 16 h, p90
+47 h, p99 8 days); gaps past an hour hold 82 % of the sessions' time and precede 0.9 % of the
+requests. They carry little traffic, but an idle session's KV holds G3 and G4 for hours, and that
+pressure decides what active sessions find; a run from empty caches with every session at its
+start measures a cold system, a large G4 never fills nor evicts and flatters the system the more
+the larger it is, and a timed warm-up to steady state would take hours to days.
+(a) *The knob.* `sessions_copy` keeps its name (the first round's `users_copy` withdrawn: the
+unit is the concurrent session, decided 2026-11-09, sessions a user unmeasured) and now means the
+sessions alive at once a copy, idle ones included, under ideal storage; the arrival rate follows,
+N ÷ L̄ (Little). Users only as a reported figure, sessions divided by the reader's own ratio.
+(b) *A pre-history.* Arrivals uniform over [−H, W + M], keyed by session id as now (session *i*
+the same at every N, a larger N adds sessions), N × (H + W + M) ÷ E[min(L, H)] of them, so that
+about N are alive at time zero; H, the history horizon, the WG's (24 h for example); a session
+begun before −H left out, the share of retained bytes that leaves out reported by the dry run.
+(c) *The state at time zero is canonical:* the ideal plan's, part of the demand, the same for
+every system under test and in the demand fingerprint, never the pre-history played out on the
+system under test (that would make the start depend on the system, learning from a part of the
+run not even judged). The drift from a played-out state is in the youngest chunks, reordering
+moving ops by seconds against gaps of minutes to hours, and the run rewrites and evicts those
+during W. G3 and G4 are brief item 59's state (§3.94), made by `aeiou datagen` from the dry run
+alone (no order log needed, so the first run of a set of arguments costs one full fill), in place
+of item 71 (4)'s "filling the tier to just under its watermark". G1 and G2, accounting only in the
+runner, are set at startup by an in-memory walk of the pre-history, no I/O, so W absorbs only what
+cannot be computed (requests in flight at time zero) and is minutes.
+(d) *The reset* undoes the run's write set, from its order log (which `aeiou run` requires for a
+timeline ordered by the run): unlink the chunks it made outside the canonical set, recreate the
+canonical chunks it unlinked, regenerate the canonical chunks it stored again (the same size, but
+a run's content carries its nonce, item 77, a pre-filled chunk the dataset seed alone). Nothing
+else is touched or stat'ed. A sweep over N resets from one point's state to the next point's
+canonical state, writing and unlinking only the difference (the state's manifest names its case,
+N, seed, and H); in increasing N the difference is likely small.
+(e) *What a user must not clean up, and the cases* (the user's point: keep the order log):
+
+| The state's root | The order log | What happens |
+|---|---|---|
+| Empty, no manifest | not needed | `aeiou datagen` writes the canonical state |
+| Dirty marker | present | the exact reset from the log |
+| Dirty marker | missing | the reset by a `stat` of every key the run could have touched, slower, with a warning that the log the marker records was not found |
+| Not empty, no manifest | — | `datagen` and `run` refuse: what is there cannot be known; empty it or name another root |
+| Clean manifest, chunks changed by hand | — | the run starts; the gate after the run (brief item 84, stage 3) finds answers no order explains, and the run is invalid |
+
+The dirty marker records the order log's path and hash, so a reset finds the log unasked and is
+never given another run's. `aeiou-datagen`'s page, the runner's reference, and the quickstart say
+to keep a run's order log until its state is reset: losing it slows the reset, and deleting
+chunks, markers, or manifests by hand gives a refusal or an invalid run, never a wrong result. No
+tree walk (§3.94 item 2): a stray file is read by nothing, and the caches' capacities are the
+application's accounting, fixed by the WG, not the file system's free space; an overwrite of the
+same size is found only by `aeiou-verify`'s sample, as for every state.
+(f) *Unchanged:* arrivals open and fixed before the run; L̄ reported by the dry run, fixed by the
+WG for a case; M long enough for P2's count of judged requests, the dry run reporting how long.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
