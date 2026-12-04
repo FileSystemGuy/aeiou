@@ -15859,7 +15859,7 @@ main Opus model a median 115 tokens a second in `cc-traces-0`, 137 in `062126`),
 in what `api_time` measures is not the extra seconds; different work (tools, model, harness
 version) or the later capture's recording remain, and neither corpus decides between them.
 
-*Proposed, not decided:* the generator's think time, tool time, and steps per turn from
+*Proposed, not decided (superseded the same day, below):* the generator's think time, tool time, and steps per turn from
 `cc-traces-0`'s labelled distributions; `062126` kept for the prompts and the KV structure (its
 sub-agents nested); the WG's `cc_timing.py` outputs to check the scales. Option 2 is then not
 needed.
@@ -15903,6 +15903,18 @@ overcall of about five points if its tools are three times slower, by the ×3 te
 p10 26 s, median 111 s, p90 956 s; a tool gap median 3.7 s, p90 8.6 s; steps per turn a median 2,
 p90 10. Then `062126`'s tool gaps are about 2.3 times `cc-traces-0`'s (3.7 s against 1.6 s): the
 extra seconds are in its tools' gaps, still of unknown cause.
+
+*Decided: the generator's timing is `062126`'s own, classified (2026-12-03; the user's "use
+062126's own classified timing").* Each gap of `062126`'s main agent is labelled human or tool by a
+classifier on the absolute gap alone, trained on `cc-traces-0`'s labels; think time, tool time, and
+steps per turn come from `062126` so labelled, matching the prompts and the KV structure they
+belong to. `cc-traces-0`'s labelled distributions are the check, and the WG's `cc_timing.py`
+outputs a second one. This supersedes the proposal above to take the timing from `cc-traces-0`.
+Not built: the classifier and its training are scratch analysis; it is to be committed to the
+mechanism's `kit/` with its tests (the labels' source and the classifier's measured accuracy, 90 %,
+a human input found 74 % of the time, recorded with it) when the generator takes the timing. The
+extra seconds in `062126`'s tool gaps are kept as the corpus measured them, part of the demand,
+until a cause shows they are not.
 
 ## 4. Plan changes
 
