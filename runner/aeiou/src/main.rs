@@ -386,6 +386,12 @@ fn judge_case(c: &Case, when: aeiou::case::When, known: &std::collections::BTree
     if failed.is_empty() {
         return Ok(());
     }
+    // a constraint marked `invalid` (P7 (b): the host's lateness budget) makes the run invalid
+    // after it too, not a valid run that did not pass
+    let invalid: Vec<String> = verdicts.iter().filter(|v| !v.passed && v.invalid).map(|v| v.text.clone()).collect();
+    if when == When::After && !invalid.is_empty() {
+        bail!("lock {}: constraint(s) not met after the run that make it invalid: {}", c.lock.name, invalid.join("; "));
+    }
     if when == When::After {
         return Err(run::DidNotPass(failed.join("; ")).into());
     }
@@ -2429,7 +2435,7 @@ fn run_connected(
     let after = |out: &mut dyn Write, doc: &mut aeiou::report::Doc, report: &Report| -> Result<()> {
         let Some(c) = &a.case else { return Ok(()) };
         let mut all = known.clone();
-        all.extend(aeiou::case::results(report));
+        all.extend(aeiou::case::results(report, &aeiou::case::constraint_names(&c.lock)));
         judge_case(c, aeiou::case::When::After, &all, out, doc)
     };
     match (tcp, server) {

@@ -470,7 +470,7 @@ def test_trace_of_the_runner_matches_its_dry_run(tmp_path, name, seed, params):
     assert r.returncode == 0, r.stderr
     sha = next(line.split()[1] for line in r.stdout.splitlines() if line.startswith("sha256 "))
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.33", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.36", "name": f"trace_{name}", "doc": "the exported trace", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": exported.name, "sha256": sha}}]}}}))
     node_dry = tmp_path / "node.dry.json"
     r = run(RUNNER, "dry-run", node_ast, "--replicas", "1", "--metrics-json", node_dry)
@@ -821,14 +821,14 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.35"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.36"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
     held = list(walk(ast, "holds"))
     assert held and [h["cache"] for h in held] == ["g2", "g2", "g3"] * (len(held) // 3)
-    spans = list(walk(ast, "span"))
-    assert spans and [s["name"] for s in spans] == ["lookup", "load"] * (len(spans) // 2)
+    spans = [g for g in walk(ast, "group") if "measure" in g]
+    assert spans and [s["measure"] for s in spans] == ["lookup", "load"] * (len(spans) // 2)
     assert not [s for s in walk(ast, "store") if s.get("present") == "renew"]
 
 
@@ -943,7 +943,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.35"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups
+    assert "direct" not in ast["params"] and ast["ast"] == "0.36"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -984,19 +984,19 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     # the loads are submitted only once every adapter's lookup has answered (the server's load
     # phase, its source read 2026-11-23): two spans in turn, `lookup` holding every stat a span
     # waits for and `load` every read, the second reached only when the first has ended
-    spans = list(walk(ast, "span"))
-    assert spans and [s["name"] for s in spans] == ["lookup", "load"] * (len(spans) // 2), [s["name"] for s in spans]
+    spans = [g for g in walk(ast, "group") if "measure" in g]
+    assert spans and [s["measure"] for s in spans] == ["lookup", "load"] * (len(spans) // 2), [s["measure"] for s in spans]
     for s in spans:
         held = {k for k in ("stat", "read") if list(walk(s["body"], k))}
-        assert held == ({"stat"} if s["name"] == "lookup" else {"read"}), (s["name"], held)
-        assert s.get("staging") == (None if s["name"] == "lookup" else "store")
+        assert held == ({"stat"} if s["measure"] == "lookup" else {"read"}), (s["measure"], held)
+        assert s.get("staging") == (None if s["measure"] == "lookup" else "store")
         assert all(sub.get("join") for sub in walk(s["body"], "submit"))
     # the storage's answers (contract 0.34, V39): the lookup's G4 stats and the load's G4 opens are
     # `answered`, binding the keys found where the span stands; a store's stat an `answer` whose
     # ENOENT writes that rank's file; an eviction's unlink an `answer` whose ENOENT keeps the victim
     for s in spans:
         bound = [a["bind"] for a in walk(s["body"], "answered")]
-        assert len(bound) == 1 and bound[0].endswith("_s4" if s["name"] == "lookup" else "_ok4"), (s["name"], bound)
+        assert len(bound) == 1 and bound[0].endswith("_s4" if s["measure"] == "lookup" else "_ok4"), (s["measure"], bound)
     answers = list(walk(ast, "answer"))
     stores = [a for a in answers if "stat" in a["op"]]
     assert stores and all(a["match"] == {"errno": ["ENOENT"]} and list(walk(a["then"], "write")) for a in stores)
@@ -1037,7 +1037,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.35", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87)
+        assert ast["ast"] == "0.36", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87)
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1250,7 +1250,7 @@ def test_the_runner_loads_an_export_whose_first_line_did_not_start_first(tmp_pat
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.36", "name": "trace_started_first", "doc": "a call that returned last started first", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -1548,7 +1548,7 @@ def test_the_runner_loads_an_export_that_mkdirs_its_root(tmp_path):
     out = tmp_path / "app.jsonl"
     sha = write_export(str(out), h, ev)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.36", "name": "trace_root", "doc": "calls on the root itself", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -1592,7 +1592,7 @@ def test_a_short_or_failed_write_moves_what_it_returned(tmp_path):
 def test_the_trace_nodes_dry_run_moves_what_a_short_write_returned(tmp_path):
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.36", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     dry = tmp_path / "node.dry.json"
     r = subprocess.run([str(RUNNER), "dry-run", str(node_ast), "--replicas", "1", "--metrics-json", str(dry)], capture_output=True, text=True)
@@ -1609,7 +1609,7 @@ def test_the_trace_nodes_run_leaves_the_file_a_short_write_left(tmp_path):
     backend, the sync one's `write(2)` at the file position included."""
     _, _, out, sha = _short_write_export(tmp_path)
     node_ast = tmp_path / "node.ast.json"
-    node_ast.write_text(json.dumps({"ast": "0.33", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
+    node_ast.write_text(json.dumps({"ast": "0.36", "name": "trace_short_write", "doc": "a short and a failed write", "params": {}, "datasets": {},
                                     "actors": {"app": {"count": 1, "body": [{"trace": {"file": out.name, "sha256": sha}}]}}}))
     for backend in ("sync", "io_uring", "libaio"):
         root = tmp_path / ("root-" + backend)
@@ -1745,7 +1745,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.35" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.36" and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))
@@ -1839,7 +1839,8 @@ def test_the_kv_abstracts_chunk_ops_are_a_group_at_the_same_place_in_both():
     `let`s did from 2026-12-02's stage 2 until the group)."""
     def groups(x, path=()):
         if isinstance(x, dict):
-            if isinstance(x.get("group"), dict) and "body" in x["group"]:      # a `publish`'s `group` is an expression
+            # a `publish`'s `group` is an expression; a measured group (contract 0.36) is its lane's measurement, not the chunk ops
+            if isinstance(x.get("group"), dict) and "body" in x["group"] and "measure" not in x["group"]:
                 yield x["group"]["name"], path
             for k, v in x.items():
                 yield from groups(v, path + (k,))

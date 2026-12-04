@@ -5,7 +5,7 @@
     {
       "name": "file_per_sample",
       "abstract": "input-pipeline/map/file-per-sample/file_per_sample.ast.json",
-      "ast_sha256": "e6c5437006bf54d04e359a79c1374cbd6326a3caf84b59031ef7456d9f9887cc",
+      "ast_sha256": "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28",
       "params": {
         "batch": {"default": 16},
         "files_per_directory": {"default": 1300},

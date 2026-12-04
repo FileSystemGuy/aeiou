@@ -175,16 +175,17 @@ in it.
 |---|---|---|
 | `op` | Issues an op to the system under test | The POSIX ops (`open` to `readdir`) |
 | `time` | Moves the lane's clock (planned, in a timeline; a real delay outside one) | `compute` |
-| `wait` | May wait in planned time for another lane | `acquire`; a store of `present: touch` (on a `full: wait` tier; ~~`lookup`~~, a builder function over it since contract 0.23) |
+| `wait` | May wait in planned time for another lane | `acquire` |
+| `stall` | May wait in planned time for room in a cache (split from `wait` 2026-12-03, contract 0.36: a measured group allows one and not the other) | a store of `present: touch` (on a `full: wait` tier; ~~`lookup`~~, a builder function over it since contract 0.23) |
 | `read` | Reads timeline state | `holds`; the expressions `published`, `entry`, `used`, and `entries` |
 | `write` | Changes timeline state | `publish`, `demand` (contract 0.30: the timeline's demand, a sum no lane reads), `touch`, `store`, `release` |
 | `fork` | Starts lanes that plan their own time | `parallel` (joined, or with `join: false`) |
 | `hand` | Hands ops to a worker lane | `submit` |
-| `measure` | Marks a measured region | `span` |
+| `measure` | Marks a measured region | ~~`span`~~ a group with a measure (contract 0.36; 0.20's span until then) |
 | `sync` | Waits on another actor in real time | `channel`, `put`, `take`, `barrier`, `loader` |
 | `nest` | Opens a scope of its own | `timeline`, `trace` |
 | `answer` | Steered by the storage's answer to an op, which a run feeds the walk (contract 0.34; only a timeline whose order follows the run has one) | `answer`, `answered` |
-| `await` | Hands ops to workers its `span` waits for, binding the keys they answered present (contract 0.34) | `answered` |
+| `await` | Hands ops to workers its measured group waits for, binding the keys they answered present (contract 0.34) | `answered` |
 | `keep` | Keeps an eviction's victim in its place (contract 0.34) | `keep` |
 
 `let`, `loop`, `cond`, `phase`, `group`, `array`, and `set` have no effect of their own (a `group`, contract 0.35, is one statement in its parent for the draws' keys alone: its statements stand where it stands, and its effects are theirs). Four expressions
@@ -199,15 +200,15 @@ lane's own clock, accepted wherever a timeline encloses it.
 | Context | Allows | Why |
 |---|---|---|
 | An actor's body outside a timeline | `op`, `time`, `fork` (joined), `sync`, `nest`, `measure` | No shared order exists, so no timeline state; `measure` since contract 0.24 |
-| A `span`'s body outside a timeline | `op`, `fork` (joined) | Contract 0.24: its D is the elapsed time of its own ops and a joined `parallel`'s, so no emulated compute and no wait on another actor in it |
-| A timeline's lane | `op`, `time`, `wait`, `read`, `write`, `fork` (joined or not), `hand`, `measure`, `answer` | Lanes wait on one another only in planned time, so no `sync`; one planned order, so no `nest`; no `await`, since only a span waits for what it hands |
-| A `span`'s body | `op`, `read`, `write`, `hand`, `answer`, `await` | Its D is a storage wait, so nothing in it may move or wait on the planned clock |
+| A measured group's body outside a timeline | `op`, `fork` (joined), `measure` | Contract 0.24: its D is the elapsed time of its own ops and a joined `parallel`'s, so no emulated compute and no wait on another actor in it; measured groups nest since contract 0.36 |
+| A timeline's lane | `op`, `time`, `wait`, `stall`, `read`, `write`, `fork` (joined or not), `hand`, `measure`, `answer` | Lanes wait on one another only in planned time, so no `sync`; one planned order, so no `nest`; no `await`, since only a measured group waits for what it hands |
+| A measured group's body | `op`, `time`, `wait`, `read`, `write`, `hand`, `measure`, `answer`, `await` | ~~Its D is a storage wait, so nothing in it may move or wait on the planned clock~~ Contract 0.36: its D is a lane's own time, a request's wait for its slot and its compute included, and measured groups nest; never a fork of the lane, nor a stall for room |
 | A `submit`'s body | `op`, `answer` | A worker's ops stand at the submitting lane's instant: it plans no time, and neither reads nor changes the timeline's state; an answer chooses only which of its ops are issued |
 | A cache's `on_evict` body | `op`, `answer`, `keep` | The same, at the eviction's instant; `keep` since contract 0.34, the one change to a cache it makes |
 
 Read against `schema/README.md` §4, this table gives V30's list (a timeline's lane lacks `sync`
 and `nest`), V35's (an eviction body allows `op` alone), V36's for `submit` (the same) and for
-`span` (no `time`, `wait`, or `fork`, and no `measure`, so no span in a span), and V34's rule that
+~~`span` (no `time`, `wait`, or `fork`, and no `measure`, so no span in a span)~~ a measured group (since contract 0.36 no `fork` and no `stall`), and V34's rule that
 `acquire` and `release` stand only in a timeline.
 
 **Held to the checker (2026-11-14).** Each of 26 statements (every control statement, one op,

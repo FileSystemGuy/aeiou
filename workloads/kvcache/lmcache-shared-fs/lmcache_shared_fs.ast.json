@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "lmcache_shared_fs",
   "doc": "One engine per actor in front of a store with no index (LMCache fs://): stat lookups, chunks written to a temporary name and renamed.",
   "params": {
@@ -2291,10 +2291,10 @@
     "generator": {
       "script": "lmcache_shared_fs.py",
       "sha256": "6907a17ad25af55ec008b5b8a24d0ac1bd3cd89617477c55458d6b34ffe79d04",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "ba33b8581f0175a46adc946a6c010d6342dc38f8fcdd5c13ec450e1627a9a92c"
+    "ast_sha256": "b56c6fc8e2cb366e8ae6107725a431cf1865c2a050b0b48a55a2e4a44349231d"
   }
 }

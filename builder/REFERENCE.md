@@ -168,7 +168,7 @@ timeline, an `evict` with no capacity or order, an `on_evict` with no order ~~, 
 Since contract 0.20 (2026-11-13, `DESIGN_REVIEW.md` §3.99, the note "The run side of
 timelines"): `c.timeline(..., workers={"store": (lanes, staging)})`, a timeline's store workers;
 `with c.submit("store"):`, a body run on a worker lane at this lane's planned time (its ops
-those it would issue here, so the fingerprint does not move); and `with c.span("load"):`, the
+those it would issue here, so the fingerprint does not move); and ~~`with c.span("load"):`~~ `with c.group("main_load", measure="load"):` (contract 0.36, `span` retired), the
 part of a lane whose D a run measures (V36). The builder refuses a `submit` or `span` outside a
 timeline, a `submit` naming workers its timeline does not declare, a span inside a span, a
 `compute`, `parallel`, `acquire`, or a store that touches (a `lookup`) in a span, and in a `submit` body anything but ops
@@ -267,7 +267,7 @@ issues nothing, and its hashes sum to the demand fingerprint the dry run prints 
 --expect-demand` checks. Outside a timeline, or with no values, it is refused when called; a
 value that reads what follows the run (a cache's `used` or `entries`, `now`, what a `holds`,
 a `set`, or a store's `found` or `taken` bound, a `let` computed from one) by the checker.
-Since contract 0.24 (2026-11-22, the note "Suggestion 4 built"): `with c.span(name):` outside a
+Since contract 0.24 (2026-11-22, the note "Suggestion 4 built"): `with c.span(name):` (since contract 0.36 `with c.group(NAME, measure=name):`) outside a
 timeline, the elapsed time of its body each time it is entered (a model's load, a checkpoint's
 write, one query), around ops and a joined `parallel`; the builder refuses a `staging` there and a
 `compute`, `barrier`, channel, `loader`, `timeline`, or `trace` in it. A script names no contract
@@ -303,7 +303,7 @@ Since contract 0.22 (2026-11-14) a `submit` body and an eviction body read no `t
 and no `tl.entry(...)`, refused by the checker when the abstract is built (V35, V36): bind the
 value with `c.let` before the `submit` and read that; `now()` in either is the body's planned
 instant.
-Since contract 0.21 (2026-11-14): `with c.span("load", staging="store"):`, a span whose reads
+Since contract 0.21 (2026-11-14): `with c.span("load", staging="store"):` (since contract 0.36 `with c.group(NAME, measure="load", staging="store"):`), a span whose reads
 draw on the store workers' staging while in flight, loads into the pool the pending stores hold;
 the builder refuses workers the timeline does not declare.
 

@@ -54,7 +54,9 @@ enum Item {
     /// The lane enters span `name` (planned at `plan`), its reads drawing on the staging of
     /// workers `staging`, or leaves the one it entered last.
     SpanBegin { name: Arc<str>, staging: Option<usize>, plan: i64 },
-    SpanEnd,
+    /// A span's end at its planned instant: past its last op when a `compute` ends it
+    /// (contract 0.36).
+    SpanEnd { plan: i64 },
     /// A worker lane: the body lane `parent` submitted with `join` ends here (contract 0.26); the
     /// span that waits for it counts it done at the lane's previous completion.
     Joined { parent: usize },
@@ -93,7 +95,9 @@ struct Lane {
     /// The stagings of the spans pushed to it and not ended, and the bodies the innermost has
     /// submitted with `join` (contract 0.26): its end waits for them.
     span_stagings: Vec<Option<usize>>,
-    span_joins: usize,
+    /// For each span pushed and not ended, innermost last, the bodies it submitted with `join`
+    /// (contract 0.36: measured groups nest, each waiting for its own).
+    span_joins: Vec<usize>,
     /// A worker lane: the staging the reads of the body at its head draw on, its span's.
     load_staging: Option<usize>,
     /// A worker lane: the gates of the submissions whose bodies have not begun to arrive, in
@@ -514,7 +518,9 @@ impl Exec {
                 p.q.push_back(Item::Spawn { gate: g, plan });
                 // V36 holds that a joined submission is in a span
                 let loads = if join { p.span_stagings.last().copied().flatten() } else { None };
-                p.span_joins += join as usize;
+                if let Some(n) = p.span_joins.last_mut() {
+                    *n += join as usize;
+                }
                 self.queue(worker);
                 let w = self.lane(worker);
                 w.workers = Some(workers);
@@ -560,6 +566,7 @@ impl Exec {
                 let staging = staging.map(|s| s.0);
                 let l = self.lane(lane);
                 l.span_stagings.push(staging);
+                l.span_joins.push(0);
                 l.q.push_back(Item::SpanBegin { name, staging, plan });
                 self.dirty.push(lane);
             }
@@ -568,11 +575,11 @@ impl Exec {
                 l.span_stagings.pop();
                 // the bodies it submitted with `join`: the span ends, and the lane goes on, once
                 // they have (a span holds no fork, so the lane's count of ended kids is theirs)
-                let kids = std::mem::take(&mut l.span_joins);
+                let kids = l.span_joins.pop().unwrap_or(0);
                 if kids > 0 {
                     l.q.push_back(Item::Join { plan, kids });
                 }
-                l.q.push_back(Item::SpanEnd);
+                l.q.push_back(Item::SpanEnd { plan });
                 self.dirty.push(lane);
             }
         }
@@ -794,10 +801,14 @@ impl Exec {
                     let Some(Item::SpanBegin { name, staging, plan }) = lane.q.pop_front() else { unreachable!() };
                     lane.spans.push((name, plan, launch, staging));
                 }
-                Item::SpanEnd => {
+                Item::SpanEnd { plan: end } => {
+                    // its end: its last op's completion, or, when a `compute` stands last in it
+                    // (contract 0.36), its planned end plus the lane's lag, as the next op's
+                    // launch would be
+                    let end = (*end + if lane.queue { 0 } else { lane.l }).max(lane.last);
                     lane.q.pop_front();
                     let (name, plan, launch, _) = lane.spans.pop().expect("a span's end follows its begin");
-                    let d = lane.last.max(launch) - launch;
+                    let d = end.max(launch) - launch;
                     let w = plan.div_euclid(WINDOW_NS);
                     if let Some(n) = self.open_win.get_mut(&w) {
                         *n -= 1;
@@ -1018,7 +1029,7 @@ impl Exec {
                     let v = if x.max { max } else { p99 };
                     if x.lost(v) && why.is_none() {
                         let what = if x.max { "a D of" } else { "a p99 of" };
-                        why = Some(format!("constraint `{}` lost: span `{name}`'s window {w} (planned {} s to {} s) closed with {what} {:.3} s over {n} spans", x.text, w * (WINDOW_NS / 1_000_000_000), (w + 1) * (WINDOW_NS / 1_000_000_000), v as f64 / 1e9));
+                        why = Some(format!("constraint `{}` lost: measured group `{name}`'s window {w} (planned {} s to {} s) closed with {what} {:.3} s over {n} of them", x.text, w * (WINDOW_NS / 1_000_000_000), (w + 1) * (WINDOW_NS / 1_000_000_000), v as f64 / 1e9));
                     }
                 }
             }
@@ -1071,7 +1082,7 @@ impl Exec {
             Item::Gate { gate, .. } => format!("gate {gate}, never opened"),
             Item::Join { kids, .. } => format!("its {} sub-lanes, {} ended", kids, l.kids_done),
             Item::End { .. } => "its end".into(),
-            Item::SpanBegin { .. } | Item::SpanEnd => "a span's mark".into(),
+            Item::SpanBegin { .. } | Item::SpanEnd { .. } => "a span's mark".into(),
             Item::Joined { parent } => format!("the end of a body lane {parent} joined"),
         };
         let mut out = format!("lane {i} waits on {what}");

@@ -16215,6 +16215,38 @@ The tests put `--results` under `/dev/shm`, another file system than the tempora
 `--root`, on the laptop and in CI (`tests/common`'s `results`, the builder's `results`
 fixture); `test_no_io.py` holds the run to no I/O of its own between the gate and the end with
 the run's directory counted as its own, not as `/dev`.
+
+*P7 (d) (1) amended before stage 2 was built (2026-12-03; the user's "I agree, proceed").* A
+`group`'s name is used once in a document, since it keys the draws in it (V40), but a measured
+part's name repeats: each KV abstract has `lookup` and `load` three times each, summed under one
+result, and P2 judges the main agent's and the sub-agents' requests together as one `ttft`. So
+`measure` is not a flag but the name of the result: `group {name, measure, staging, body}`,
+`name` unique and keying the draws as before, `measure` naming what is reported
+(`result.group.MEASURE.*`), repeatable, several groups summed into one result; no `measure`, a
+group of structure alone. And: the confidence bound (`pPP_cCC_s`) is read from the measurement's
+histogram, the upper edge of the bucket its rank falls in, so it rounds up by at most a bucket
+and can only make a pass harder; the JSON report's `spans` becomes `groups` and the text's `span`
+lines `group`, one name everywhere. *Corrected while building:* the runner keeps every measured
+group's durations, not only a histogram, so the bound is exact, the order statistic itself, with
+no rounding up.
+
+*Stage 2, built (2026-12-03): contract 0.36.* `group {name, measure, staging, body}`; `span`
+retired and the floor raised to 0.36 (`SINCE` emptied in both checkers, every committed abstract
+regenerated, no fingerprint moved, `dcp_save`'s and `dcp_load`'s included). `parse` splices a
+measured group into the runner's measured part (`Node::Span`, named by its `measure`, its kind
+`group` in messages and paths), and `check.py` the same; `staging` on a group with no `measure`
+refused (V36). Measured groups nest and hold `compute` and `acquire` (V36 relaxed in both
+checkers and the builder); the executor keeps a measured group's joins per group, innermost
+first, and ends its D at the later of its last completion and its planned end plus the lane's
+lag, so a `compute` that ends it counts. `result.group.MEASURE.*` in place of `result.span.`,
+and `pPP_cCC_s`, the exact order statistic (`case::bound_rank`, the binomial summed in
+logarithms; 299 values the least at p99 and 95 %, 1,000 the 996th, 10,000 the 9,917th), computed
+for the names a lock's constraints read. A constraint's `invalid = true` (case `[[constraint]]`
+and rules file, carried by the lock), its failure after the run an invalid run (exit 1). The
+report's `spans` is `groups`, the text's `spans (D:` `measured groups (D:`. `ARCHITECTURE.md`
+§5's tables: `wait` split into `wait` (`acquire`) and `stall` (a store of `present: touch`),
+since a measured group allows the first and not the second; its row allows `time`, `wait`, and
+`measure`. The KV generator measures `lookup` and `load` as groups named by their caller's tag.
 (g) *The k runs and the sweep are the driver's* (item 83's split: `aeiou run` judges one run). So
 the driver can check its k runs are one point, each report carries the workload id, the demand
 fingerprint, the state's identity (its manifest's hash), the seed, and the engines.

@@ -729,11 +729,12 @@ class _Frame:
 
 
 # V36 (contract 0.20): what a `submit` body may not hold (it only issues its ops on a worker
-# lane), and what a `span` may not (what moves or waits on the planned clock), as check.py
+# lane), and what a measured group may not (contract 0.36: a fork of the lane, or a touch that
+# waits; a `compute` and an `acquire` it may), as check.py. A measured group's frame is "span".
 SUBMIT_BANS = {"compute", "probe", "used", "holds", "touch", "store", "acquire", "release", "publish", "parallel",
                "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "answered", "span"}
 SPAN_BANS_OUTSIDE = {"compute", "barrier", "channel", "put", "take", "loader", "timeline", "trace"}   # outside a timeline (0.24)
-SPAN_BANS = {"compute", "parallel", "acquire"}       # and a store of present: touch, which may wait
+SPAN_BANS = {"parallel"}       # and a store of present: touch, which may wait
 
 
 class Cursor:
@@ -764,22 +765,25 @@ class Cursor:
 
     def _emit(self, node: dict):
         kind = next(iter(node))
+        if kind == "group" and "measure" in node["group"]:
+            kind = "span"
         for f in reversed(self._frames):
             if f.kind == "submit":
                 if kind in SUBMIT_BANS:
-                    raise BuildError(f"a `{kind}` in a `submit` body, which only issues its ops on a worker lane (V36)")
+                    raise BuildError(f"a `{'group' if kind == 'span' else kind}` in a `submit` body, which only issues its ops on a worker lane (V36)")
                 break
             if f.kind == "span":
                 if self._timeline_frame() is None:
                     if kind in SPAN_BANS_OUTSIDE:
-                        raise BuildError(f"a `{kind}` in span `{f.label}`: outside a timeline a span measures its own ops and a joined "
+                        raise BuildError(f"a `{kind}` in measured group `{f.label}`: outside a timeline it measures its own ops and a joined "
                                          "`parallel`'s, never compute or a wait on another actor (V36)")
                 elif kind in SPAN_BANS or (kind == "store" and node["store"].get("present") == "touch"):
-                    raise BuildError(f"a `{kind}` in span `{f.label}`: a span measures storage waits, never planned time (V36)")
+                    raise BuildError(f"a `{kind}` in measured group `{f.label}`: it measures a lane's own time, never a fork of it or a touch "
+                                     "that waits (V36)")
                 break
             if f.kind in ("timeline", "on_evict"):
                 break
-        self._claim(kind, node[kind])
+        self._claim(next(iter(node)), next(iter(node.values())))
         self._top.body.append(node)
 
     def _claim(self, kind: str, a: dict):
@@ -801,7 +805,7 @@ class Cursor:
         indices = top.indices + ((index,) if index is not None else ())
         # bindings are lexically scoped (V11), a group's its parent's (contract 0.35); channels
         # and the written set are per actor, as in schema/check.py
-        self._frames.append(_Frame(body, indices, top.bindings if kind == "group" else dict(top.bindings), top.channels,
+        self._frames.append(_Frame(body, indices, top.bindings if kind in ("group", "span") else dict(top.bindings), top.channels,
                                    top.written, kind, label))
         try:
             yield
@@ -1057,7 +1061,7 @@ class Cursor:
         if workers not in tl.label[1]:
             raise BuildError(f"submit: timeline `{tl.label[0]}` declares no workers `{workers}` (V36)")
         if join and not any(f.kind == "span" for f in self._frames):
-            raise BuildError("submit: `join` outside a `span`, which is what waits for the body (V36)")
+            raise BuildError("submit: `join` outside a measured group, which is what waits for the body (V36)")
         body: list = []
         self._emit({"submit": {"workers": workers, **({"join": True} if join else {}), "body": body}})
         with self._push(body, "submit"):
@@ -1096,10 +1100,10 @@ class Cursor:
         if workers not in tl.label[1]:
             raise BuildError(f"answered: timeline `{tl.label[0]}` declares no workers `{workers}` (V39)")
         if not any(f.kind == "span" for f in self._frames):
-            raise BuildError("answered: outside a `span`, which is what waits for its bodies (V39)")
+            raise BuildError("answered: outside a measured group, which is what waits for its bodies (V39)")
         if next(f for f in reversed(self._frames) if f.kind != "group").kind != "span":
-            raise BuildError(f"answered: in a loop or a condition of span `{next(f.label for f in reversed(self._frames) if f.kind == 'span')}`; "
-                             "it stands in the span's body, and binds where the span stands (V39)")
+            raise BuildError(f"answered: in a loop or a condition of measured group `{next(f.label for f in reversed(self._frames) if f.kind == 'span')}`; "
+                             "it stands in the group's body, and binds where the group stands (V39)")
         if plan is not None and not isinstance(plan, SetRef):
             raise BuildError(f"answered: `plan` is a set a `holds`, a set operation, or an `answered` gave, not {type(plan).__name__} (V39)")
         check_ident(bind, "binding")
@@ -1146,32 +1150,6 @@ class Cursor:
         then: list = []
         self._emit({"answer": {"op": got[0], "match": {"errno": errno}, "plan": ast_of(lift(plan, "answer plan")), "then": then}})
         with self._push(then, "submit"):
-            yield
-
-    @contextlib.contextmanager
-    def span(self, name: str, staging: str | None = None):
-        """A measured part of this lane (contract 0.20, rule V36): a run reports its D by
-        `name`, from its launch (planned time plus the lane's lag on entry) to its last op's
-        completion, a request's own storage wait. Outside a timeline (contract 0.24): the elapsed
-        time of its body each time it is entered, its own ops and a joined `parallel`'s, with no
-        `staging`, no `compute`, and no wait on another actor (`barrier`, a channel, a `loader`)
-        in it. Nothing in the plan or the fingerprint. Never
-        in another span or a `submit` body; never a `compute`, `parallel`, `acquire`, or
-        `lookup` in it. With `staging`, the timeline's workers whose staging its reads draw on
-        while in flight, loads into the pool the pending stores hold (contract 0.21)."""
-        check_ident(name, "span")
-        tl = self._timeline_frame()
-        if tl is None:
-            if staging is not None:
-                raise BuildError(f"span `{name}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
-        elif staging is not None and staging not in tl.label[1]:
-            raise BuildError(f"span `{name}`: timeline `{tl.label[0]}` declares no workers `{staging}` (V36)")
-        body: list = []
-        self._emit({"span": {"name": name, **({"staging": staging} if staging is not None else {}), "body": body}})
-        outer = next((f for f in reversed(self._frames) if f.kind in ("span", "submit")), None)
-        if outer is not None and outer.kind == "span":
-            raise BuildError(f"a span inside span `{outer.label}`: a lane's wait is measured once (V36)")
-        with self._push(body, "span", label=name):
             yield
 
     def publish(self, timeline, **values):
@@ -1463,19 +1441,42 @@ class Cursor:
             yield
 
     @contextlib.contextmanager
-    def group(self, name: str):
+    def group(self, name: str, measure: str | None = None, staging: str | None = None):
         """Statements that are one in their parent (contract 0.35, rule V40): the statements
         after the group keep their sites whatever it holds, and a draw in it is keyed by `name`
         and its path within it, wherever the group stands. Transparent to scope: what it binds
         is read after it. Wrap a helper's statements in one so that writing more or fewer of
-        them moves no draw of its caller. `name` is used once in the abstract."""
+        them moves no draw of its caller. `name` is used once in the abstract.
+
+        With `measure` (contract 0.36, in place of 0.20's `span`), also a measured part of this
+        lane: a run reports its D under `measure`, which several groups may share
+        (`result.group.MEASURE.*`), from its launch (planned time plus the lane's lag on entry)
+        to its last op's completion or, when a `compute` ends it, its planned end plus the lag.
+        Outside a timeline (contract 0.24): the elapsed time of its body each time it is
+        entered, its own ops and a joined `parallel`'s, with no `staging`, no `compute`, and no
+        wait on another actor (`barrier`, a channel, a `loader`) in it. Nothing in the plan or
+        the fingerprint. Never in a `submit` body; never a `parallel` in it, nor a `store` of
+        `present: touch`; measured groups nest. With `staging`, the timeline's workers whose
+        staging its reads draw on while in flight, loads into the pool the pending stores hold
+        (contract 0.21)."""
         check_ident(name, "group")
         if name in self.wl._groups:
             raise BuildError(f"group `{name}` is named twice in the abstract; a group's name keys the draws in it (V40)")
+        if measure is None and staging is not None:
+            raise BuildError(f"group `{name}`: a group with no `measure` draws on no staging; `staging` is a measured part's (V36)")
+        if measure is not None:
+            check_ident(measure, "measure")
+            tl = self._timeline_frame()
+            if tl is None:
+                if staging is not None:
+                    raise BuildError(f"measured group `{measure}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
+            elif staging is not None and staging not in tl.label[1]:
+                raise BuildError(f"measured group `{measure}`: timeline `{tl.label[0]}` declares no workers `{staging}` (V36)")
         self.wl._groups.add(name)
         body: list = []
-        self._emit({"group": {"name": name, "body": body}})
-        with self._push(body, "group"):
+        extra = {} if measure is None else {"measure": measure, **({"staging": staging} if staging is not None else {})}
+        self._emit({"group": {"name": name, **extra, "body": body}})
+        with self._push(body, "group" if measure is None else "span", label=measure):
             yield
 
     def trace(self, file: str, sha256: str):
@@ -1720,7 +1721,7 @@ class TimelineGroup:
 
 CONTROL_KINDS = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond", "phase", "group",
                  "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds", "set", "touch",
-                 "store", "submit", "answered", "answer", "keep", "span"}
+                 "store", "submit", "answered", "answer", "keep"}
 
 
 def _expects(nodes) -> bool:

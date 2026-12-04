@@ -38,13 +38,10 @@ RESERVED = ("replicas", "tp", "pp", "gpus")
 
 
 # Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved, not
-# an addition); its rows 0.30 and 0.31 below it.
-SINCE: list = [
-    ("0.34", "an `answered`", lambda ast: _any_node(ast, lambda k, a: k == "answered")),
-    ("0.34", "an `answer`", lambda ast: _any_node(ast, lambda k, a: k == "answer")),
-    ("0.34", "a `keep`", lambda ast: _any_node(ast, lambda k, a: k == "keep")),
-    ("0.35", "a `group`", lambda ast: _any_node(ast, lambda k, a: k == "group")),
-]
+# an addition); its rows 0.30 and 0.31 below it. Emptied when the floor rose to 0.36 (2026-12-03,
+# brief item 83 (i)'s stage 2: `span` retired for a measured `group`, not an addition); its rows
+# 0.34 and 0.35 below it.
+SINCE: list = []
 
 
 def _any_node(ast: dict, test) -> bool:
@@ -523,7 +520,7 @@ def evict_bans(nodes, p, out):
         kind, a = next(iter(node.items()))
         np = p + [i]
         if kind in EVICT_BANS:
-            out.append((np, kind))
+            out.append((np, "group" if kind == "span" else kind))     # a measured group (contract 0.36)
         elif kind in ("loop", "phase"):
             evict_bans(a["body"], np + [kind, "body"], out)
         elif kind == "cond":
@@ -537,7 +534,7 @@ def evict_bans(nodes, p, out):
 # V36: what a `span` may not hold: what moves the lane's planned clock or waits in planned time,
 # which D, a storage wait, must not include (a `submit`'s body is a worker's, not the span's); a
 # `store` of `present: touch` may wait for its cache (contract 0.23)
-SPAN_BANS = {"compute", "parallel", "acquire"}
+SPAN_BANS = {"parallel"}          # contract 0.36: a `compute` and an `acquire` it may hold
 
 
 def span_bans(nodes, p, out):
@@ -604,26 +601,38 @@ def splice_groups(ast: dict):
     for each statement the splice moved, its spliced path and its path in the document."""
     doc = copy.deepcopy(ast)
     named, remap = [], {}
+    unmeasured_staging = []
 
     def expand(nodes, orig, out):
         for i, node in enumerate(nodes):
             kind, a = next(iter(node.items()))
             at = orig + [str(i)]
-            if kind == "group" and isinstance(a, dict):
+            if kind == "group" and isinstance(a, dict) and "measure" in a:
+                # a measured group (contract 0.36) stays one statement, the run's measured part,
+                # named by its `measure`; its body spliced in turn
                 named.append((a.get("name"), at + ["group"]))
+                span = {"name": a["measure"], "body": a.get("body", [])}
+                if "staging" in a:
+                    span["staging"] = a["staging"]
+                out.append(({"span": span}, at, "group"))
+            elif kind == "group" and isinstance(a, dict):
+                named.append((a.get("name"), at + ["group"]))
+                if "staging" in a:
+                    unmeasured_staging.append(at + ["group"])
                 expand(a.get("body", []), at + ["group", "body"], out)
             else:
-                out.append((node, at))
+                out.append((node, at, kind))
 
     def splice(body, flat, orig):
         items = []
         expand(body, orig, items)
         new = []
-        for k, (node, at) in enumerate(items):
+        for k, (node, at, okind) in enumerate(items):
             here = flat + [str(k)]
-            if here != at:
-                remap[tuple(here)] = at
             kind, a = next(iter(node.items()))
+            if here != at or kind != okind:
+                remap[tuple(here + [kind])] = at + [okind]
+                remap[tuple(here)] = at
             if isinstance(a, dict):
                 seg = []
                 if kind == "timeline":
@@ -634,7 +643,7 @@ def splice_groups(ast: dict):
                         o["body"] = splice(o["body"], here + [kind] + s, at + [kind] + s)
                 for key in ("body", "then", "else"):
                     if isinstance(a.get(key), list):
-                        a[key] = splice(a[key], here + [kind, key], at + [kind, key])
+                        a[key] = splice(a[key], here + [kind, key], at + [okind, key])
             new.append(node)
         return new
 
@@ -642,7 +651,7 @@ def splice_groups(ast: dict):
         if isinstance(actor, dict) and isinstance(actor.get("body"), list):
             root = ["actors", aname, "body"]
             actor["body"] = splice(actor["body"], root, root)
-    return doc, named, remap
+    return doc, named, remap, unmeasured_staging
 
 
 class Check:
@@ -650,7 +659,7 @@ class Check:
         # the rules judge the document with its `group`s spliced away (contract 0.35), and name
         # the document's paths; the version and the integer range judge it as written
         self.doc = ast
-        ast, self.groups, self.remap = splice_groups(ast)
+        ast, self.groups, self.remap, self.unmeasured_staging = splice_groups(ast)
         self.ast, self.name, self.errors = ast, name, []
         self.params = set(ast.get("params", {}))
         self.datasets = ast.get("datasets", {})
@@ -772,6 +781,9 @@ class Check:
                                    "a group's name keys the draws in it (V40)")
             else:
                 first[g] = at
+        for at in self.unmeasured_staging:
+            self.errors.append(f"{self.name}: {'/'.join(at)}/staging: a group with no `measure` draws on no staging; "
+                               "`staging` is a measured part's (V36)")
 
     def layout_fields(self, d: dict, path: list):
         """V20 (the fields each layout takes) and V21 (access), contract 0.8."""
@@ -1398,7 +1410,7 @@ class Check:
         """V36: a `submit` names workers of its timeline; its body only issues ops; with `join`
         (contract 0.26) it is in a span, which waits for it."""
         if a.get("join") and self.timeline is not None and self.span is None:
-            self.err(p, "submit: `join` outside a `span`, which is what waits for the body (V36)")
+            self.err(p, "submit: `join` outside a measured group, which is what waits for the body (V36)")
         if self.timeline is None:
             self.err(p, "submit: outside a timeline, where nothing is planned (V36)")
         elif a["workers"] not in self.workers:
@@ -1428,7 +1440,7 @@ class Check:
             if a["workers"] not in self.workers:
                 self.err(p, f"answered: timeline `{t}` declares no workers `{a['workers']}` (V39)")
             if self.span is None:
-                self.err(p, "answered: outside a `span`, which is what waits for its bodies (V39)")
+                self.err(p, "answered: outside a measured group, which is what waits for its bodies (V39)")
         if "plan" in a and a["plan"] not in scope.sets:
             self.err(p + ["plan"], f"answered: `plan` `{a['plan']}` is no array a `holds`, a `set`, or an `answered` bound before it (V39)")
         for k in ("from", "count"):
@@ -1491,21 +1503,20 @@ class Check:
         it takes no staging and holds no compute and no wait on another actor."""
         if self.timeline is None:
             if "staging" in a:
-                self.err(p, f"span `{a['name']}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
+                self.err(p, f"measured group `{a['name']}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")
         elif "staging" in a and a["staging"] not in self.workers:
-            self.err(p, f"span `{a['name']}`: timeline `{self.timeline[0]}` declares no workers `{a['staging']}` (V36)")
-        if self.span is not None:
-            self.err(p, f"a span inside span `{self.span}`: a lane's wait is measured once (V36)")
+            self.err(p, f"measured group `{a['name']}`: timeline `{self.timeline[0]}` declares no workers `{a['staging']}` (V36)")
         bans = []
         if self.timeline is None:
             span_bans_outside(a["body"], p + ["body"], bans)
             for bp, what in bans:
-                self.err(bp, f"a `{what}` in span `{a['name']}`: outside a timeline a span measures its own ops and a joined "
+                self.err(bp, f"a `{what}` in measured group `{a['name']}`: outside a timeline it measures its own ops and a joined "
                              "`parallel`'s, never compute or a wait on another actor (V36)")
         else:
             span_bans(a["body"], p + ["body"], bans)
             for bp, what in bans:
-                self.err(bp, f"a `{what}` in span `{a['name']}`: a span measures storage waits, never planned time (V36)")
+                self.err(bp, f"a `{what}` in measured group `{a['name']}`: it measures a lane's own time, never a fork of it or a touch "
+                             "that waits (V36)")
         outer, self.span = self.span, a["name"]
         self.body(a["body"], p + ["body"], scope)
         self.span = outer
@@ -1518,7 +1529,8 @@ class Check:
                 scope.sets.add(b["bind"])
             else:
                 for dp in nested_answered([node], p + ["body"], i):
-                    self.err(dp, f"answered: in a loop or a condition of span `{a['name']}`; it stands in the span's body, and binds where the span stands (V39)")
+                    self.err(dp, f"answered: in a loop or a condition of measured group `{a['name']}`; it stands in the group's body, "
+                             "and binds where the group stands (V39)")
 
     def n_trace(self, a, p, scope):
         self.traces = True

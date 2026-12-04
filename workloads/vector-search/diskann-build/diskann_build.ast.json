@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "diskann_build",
   "doc": "Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample.",
   "params": {
@@ -3578,10 +3578,10 @@
     "generator": {
       "script": "diskann_build.py",
       "sha256": "518d91db2b6ca55448cd92726a7ab6e18c42e37e47885b94740609973bd755b5",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "b395da8b612d04f972e4922ebf1590706bcc45252502ad50ecf059765ae25023"
+    "ast_sha256": "1cc2ae9ea21d0743df4e86daed484069fa94a459b1204eb69af1ccb6b6d75c4b"
   }
 }

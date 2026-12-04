@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "diskann_search",
-      "ast_sha256": "5a2c4b1a489e8b39e1b68905d707eeab54931f894bc73955f1ff1c582bba9892",
+      "ast_sha256": "ece9a3305571c74194cb5801e84ae8e8aa4b4165afe19b0971d1e94bbce6ccb4",
       "params": "case.lock.json",
-      "params_sha256": "7a459507d65c3dcba93f40201ce39bfa677b7c4a6da9c057b9e797bc97ada91c",
+      "params_sha256": "3ae6476b65cf11893c5b0068c166f2f0ada4effc318bbff8aa8e96e029f677be",
       "replicas": 1,
       "seeds": [
         1,

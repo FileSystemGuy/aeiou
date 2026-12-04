@@ -489,3 +489,11 @@ pub fn bound_once(mut doc: Value) -> Value {
 pub fn bound_once_text(text: &str) -> String {
     bound_once(serde_json::from_str(text).unwrap()).to_string()
 }
+
+/// A name for a test's measured `group` (contract 0.36), unique in the process: a group's name
+/// keys its draws and is used once in a document, while its `measure`, the result's name, may
+/// repeat.
+pub fn gname() -> String {
+    static G: AtomicUsize = AtomicUsize::new(0);
+    format!("m{}", G.fetch_add(1, Ordering::Relaxed))
+}

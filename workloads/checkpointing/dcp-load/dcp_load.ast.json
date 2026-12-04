@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "dcp_load",
   "doc": "DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`).",
   "params": {
@@ -204,8 +204,9 @@
             "name": "restore",
             "body": [
               {
-                "span": {
+                "group": {
                   "name": "load",
+                  "measure": "load",
                   "body": [
                     {
                       "let": {
@@ -1492,11 +1493,11 @@
   "provenance": {
     "generator": {
       "script": "dcp_load.py",
-      "sha256": "088aa954322bd0907c6266c504c8dd4487481e0c3add6a3229ae850471755466",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "sha256": "8f6d39c52a96199bd77cac53d301f8568dce1d43584194a2bfea6fa13b869433",
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "bfaf9b29ebb250433b093449073a44438b6d000152ca29510d94c78f1b802bf8"
+    "ast_sha256": "de086ee6c86ab4fb28736fc140ff56b0cffa2d61b8d25e89b41e34d11515ce71"
   }
 }

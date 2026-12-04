@@ -54,17 +54,9 @@ pub struct Since {
 /// then, 0.24 to 0.28, is below it.
 /// Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved,
 /// not an addition); its rows 0.30 and 0.31 below it.
-pub const SINCE: &[Since] = &[
-    Since { version: "0.34", what: "an `answered`", used: has_answered },
-    Since { version: "0.34", what: "an `answer`", used: |ast| ast.any_node(&|n| matches!(n, Node::Answer { .. })) },
-    Since { version: "0.34", what: "a `keep`", used: |ast| ast.any_node(&|n| matches!(n, Node::Keep { .. })) },
-    Since { version: "0.35", what: "a `group`", used: |ast| !ast.groups.named.is_empty() || ast.any_node(&|n| matches!(n, Node::Group { .. })) },
-];
-
-fn has_answered(ast: &Ast) -> bool {
-    ast.any_node(&|n| matches!(n, Node::Answered { .. }))
-}
-
+/// Emptied when the floor rose to 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span`
+/// retired for a measured `group`, not an addition); its rows 0.34 and 0.35 below it.
+pub const SINCE: &[Since] = &[];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
 /// needs that version (`None` at the floor).
@@ -665,7 +657,9 @@ fn span_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
     for (i, n) in nodes.iter().enumerate() {
         let np = p(pp, &[&i.to_string()]);
         match n {
-            Node::Compute { .. } | Node::Parallel { .. } | Node::Acquire { .. } | Node::Store { present: Present::Touch, .. } => out.push((np, n.kind())),
+            // contract 0.36: a measured group may hold a `compute` and an `acquire` (a request's
+            // time to first token holds its slot's wait and its prefill)
+            Node::Parallel { .. } | Node::Store { present: Present::Touch, .. } => out.push((np, n.kind())),
             Node::Loop { body, .. } | Node::Phase { body, .. } => span_bans(body, &p(&np, &[n.kind(), "body"]), out),
             Node::Cond { then, otherwise, .. } => {
                 span_bans(then, &p(&np, &["cond", "then"]), out);
@@ -975,6 +969,9 @@ impl<'a> Checker<'a> {
             } else {
                 first.insert(g, at);
             }
+        }
+        for at in &self.ast.groups.unmeasured_staging {
+            self.errors.push(format!("{name}: {}/staging: a group with no `measure` draws on no staging; `staging` is a measured part's (V36)", at.join("/")));
         }
     }
 
@@ -1646,7 +1643,7 @@ impl<'a> Checker<'a> {
             }
             Node::Submit { workers, join, body } => {
                 if *join && st.timeline.is_some() && st.span.is_none() {
-                    self.err(pp, "submit: `join` outside a `span`, which is what waits for the body (V36)");
+                    self.err(pp, "submit: `join` outside a measured group, which is what waits for the body (V36)");
                 }
                 match &st.timeline {
                     None => self.err(pp, "submit: outside a timeline, where nothing is planned (V36)"),
@@ -1669,17 +1666,14 @@ impl<'a> Checker<'a> {
             }
             Node::Span { name, staging, body } => {
                 if !is_ident(name) {
-                    self.err(&p(pp, &["name"]), "not an identifier");
+                    self.err(&p(pp, &["measure"]), "not an identifier");
                 }
                 match (&st.timeline, staging) {
-                    (None, Some(_)) => self.err(pp, format!("span `{name}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")),
+                    (None, Some(_)) => self.err(pp, format!("measured group `{name}`: `staging` names a timeline's workers, and no timeline encloses it (V36)")),
                     (Some((t, _)), Some(w)) if !st.workers.contains(w.as_str()) => {
-                        self.err(pp, format!("span `{name}`: timeline `{t}` declares no workers `{w}` (V36)"));
+                        self.err(pp, format!("measured group `{name}`: timeline `{t}` declares no workers `{w}` (V36)"));
                     }
                     _ => {}
-                }
-                if let Some(outer) = st.span {
-                    self.err(pp, format!("a span inside span `{outer}`: a lane's wait is measured once (V36)"));
                 }
                 let bp = p(pp, &["body"]);
                 let mut bans = Vec::new();
@@ -1687,12 +1681,12 @@ impl<'a> Checker<'a> {
                     // contract 0.24: outside a timeline, the elapsed time of its own ops
                     span_bans_outside(body, &bp, &mut bans);
                     for (bp2, what) in bans {
-                        self.err(&bp2, format!("a `{what}` in span `{name}`: outside a timeline a span measures its own ops and a joined `parallel`'s, never compute or a wait on another actor (V36)"));
+                        self.err(&bp2, format!("a `{what}` in measured group `{name}`: outside a timeline it measures its own ops and a joined `parallel`'s, never compute or a wait on another actor (V36)"));
                     }
                 } else {
                     span_bans(body, &bp, &mut bans);
                     for (bp2, what) in bans {
-                        self.err(&bp2, format!("a `{what}` in span `{name}`: a span measures storage waits, never planned time (V36)"));
+                        self.err(&bp2, format!("a `{what}` in measured group `{name}`: it measures a lane's own time, never a fork of it or a touch that waits (V36)"));
                     }
                 }
                 let outer = st.span.replace(name.as_str());
@@ -1710,7 +1704,7 @@ impl<'a> Checker<'a> {
                             let mut deep = Vec::new();
                             nested_answered(std::slice::from_ref(n), &p(&bp, &[]), i, &mut deep);
                             for dp in deep {
-                                self.err(&dp, format!("answered: in a loop or a condition of span `{name}`; it stands in the span's body, and binds where the span stands (V39)"));
+                                self.err(&dp, format!("answered: in a loop or a condition of measured group `{name}`; it stands in the group's body, and binds where the group stands (V39)"));
                             }
                         }
                     }
@@ -1909,7 +1903,7 @@ impl<'a> Checker<'a> {
                             self.err(pp, format!("answered: timeline `{t}` declares no workers `{workers}` (V39)"));
                         }
                         if st.span.is_none() {
-                            self.err(pp, "answered: outside a `span`, which is what waits for its bodies (V39)");
+                            self.err(pp, "answered: outside a measured group, which is what waits for its bodies (V39)");
                         }
                     }
                 }

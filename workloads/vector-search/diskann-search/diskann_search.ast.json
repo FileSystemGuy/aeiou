@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "diskann_search",
   "doc": "Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query.",
   "posix": "libaio",
@@ -600,10 +600,10 @@
     "generator": {
       "script": "diskann_search.py",
       "sha256": "f2a9ce44ab1b7d2303484cd2874d49a2c9c133c25cc64046cfa1132c5a213200",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "f0e32c6320f6a07212b9d7053a1c5ce80b9ab1dfb069a7dbb72fbc28ba38ff9c"
+    "ast_sha256": "9cd7346f7d67807c7d89c4a35e4114b1eab764501293473977297c31b4fa84cb"
   }
 }

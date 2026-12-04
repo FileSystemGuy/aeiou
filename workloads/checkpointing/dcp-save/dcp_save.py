@@ -45,7 +45,7 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
             gpu.barrier("global")                                   # collective before save
             c = gpu.let("c", ckpt.object(step=step, rank=gpu_id))   # bound above both phases
             with gpu.phase("ckpt_write"):
-                with gpu.span("shard"):                             # a rank's shard file, mkdir to close: its elapsed time (0.24)
+                with gpu.group("shard", measure="shard"):                             # a rank's shard file, mkdir to close: its elapsed time (0.24)
                     gpu.mkdir(ckpt_dir.object(step=step), expect=["EEXIST"])
                     gpu.stat(ckpt_meta.object(step=step, name=".metadata"), expect=["ENOENT"])   # is there a checkpoint here already
                     gpu.open(c, "WRONLY|CREAT|TRUNC|CLOEXEC")

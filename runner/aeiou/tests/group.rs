@@ -28,7 +28,7 @@ fn doc(version: &str, body: Value) -> String {
 
 fn ops(body: Value) -> Vec<String> {
     // the lowest version that holds it: a group needs 0.35
-    let version = if body.to_string().contains("\"group\"") { "0.35" } else { "0.33" };
+    let version = if body.to_string().contains("\"group\"") { "0.36" } else { "0.36" };
     let mut p = Plan::new(model_of(doc(version, body)), "gpu", 0, 1);
     let mut out = Vec::new();
     while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
@@ -116,20 +116,38 @@ fn refused(text: String) -> Vec<String> {
 /// no op, so it is not an `answer`'s. An error in a group names the document's path.
 #[test]
 fn the_rule_and_the_paths_of_errors_in_a_group() {
-    assert_eq!(refused(doc("0.35", json!([{"group": {"name": "G-1", "body": []}}]))), ["t: actors/gpu/body/0/group/name: not an identifier"]);
+    assert_eq!(refused(doc("0.36", json!([{"group": {"name": "G-1", "body": []}}]))), ["t: actors/gpu/body/0/group/name: not an identifier"]);
     let twice = json!([{"group": {"name": "g", "body": [pad("a")]}}, {"loop": {"index": "i", "to": 1, "body": [{"group": {"name": "g", "body": [pad("b")]}}]}}]);
-    assert_eq!(refused(doc("0.35", twice)), [
+    assert_eq!(refused(doc("0.36", twice)), [
         "t: actors/gpu/body/1/loop/body/0/group/name: group `g` is named twice in the document (also actors/gpu/body/0/group); a group's name keys the draws in it (V40)"]);
     let deep = json!([pad("a"), {"group": {"name": "g", "body": [pad("b"), {"group": {"name": "h", "body": [{"let": {"name": "Bad", "value": 1}}]}}]}}]);
-    assert_eq!(refused(doc("0.35", deep)), ["t: actors/gpu/body/1/group/body/1/group/body/0/let/name: not an identifier"]);
+    assert_eq!(refused(doc("0.36", deep)), ["t: actors/gpu/body/1/group/body/1/group/body/0/let/name: not an identifier"]);
     // after a group the parent's paths are the document's, not the spliced body's
     let after = json!([{"group": {"name": "g", "body": [pad("a"), pad("b")]}}, {"let": {"name": "Bad", "value": 1}}]);
-    assert_eq!(refused(doc("0.35", after)), ["t: actors/gpu/body/1/let/name: not an identifier"]);
+    assert_eq!(refused(doc("0.36", after)), ["t: actors/gpu/body/1/let/name: not an identifier"]);
     // one namespace (V38) across a group
     let rebound = json!([{"group": {"name": "g", "body": [pad("a")]}}, pad("a")]);
-    let errs = refused(doc("0.35", rebound));
+    let errs = refused(doc("0.36", rebound));
     assert!(errs.iter().any(|e| e.contains("actors/gpu/body/1/let") && e.contains("V38")), "{errs:?}");
-    // a group needs contract 0.35
-    assert_eq!(refused(doc("0.34", json!([{"group": {"name": "g", "body": []}}]))),
-        ["t: ast: version `0.34`, but the document holds a `group`, which contract `0.35` added: it carries `0.35`"]);
+    // contract 0.36: `staging` is a measured group's alone, and `measure` an identifier
+    assert_eq!(refused(doc("0.36", json!([{"group": {"name": "g", "staging": "w", "body": []}}]))),
+        ["t: actors/gpu/body/0/group/staging: a group with no `measure` draws on no staging; `staging` is a measured part's (V36)"]);
+}
+
+/// Contract 0.36: a measured group stays one statement, the run's measured part, its body spliced
+/// in turn; an error in it, or in a plain group inside it, is named by the document's path, and it
+/// keys its draws as any group does.
+#[test]
+fn a_measured_group_keeps_its_place_and_the_documents_paths() {
+    let inner = json!([{"group": {"name": "g2", "body": [{"let": {"name": "Bad", "value": 1}}]}}]);
+    let body = json!([{"group": {"name": "g1", "body": [pad("a"), {"group": {"name": "m", "measure": "load", "body": inner}}]}}, pad("b")]);
+    assert_eq!(refused(doc("0.36", body)), ["t: actors/gpu/body/0/group/body/1/group/body/0/group/body/0/let/name: not an identifier"]);
+    let ok = json!([{"group": {"name": "g1", "body": [{"group": {"name": "m", "measure": "load", "body": [pad("a")]}}]}}, pad("b")]);
+    let ast = aeiou::ast::parse(&doc("0.36", ok)).expect("parses");
+    assert!(aeiou::validate::check(&ast).is_empty());
+    assert_eq!(ast.groups.named.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["g1", "m"]);
+    assert_eq!(ast.span_names().into_iter().collect::<Vec<_>>(), ["load"]);
+    // a name not an identifier, at the document's `measure`
+    let bad = json!([{"group": {"name": "m", "measure": "a b", "body": []}}]);
+    assert_eq!(refused(doc("0.36", bad)), ["t: actors/gpu/body/0/group/measure: not an identifier"]);
 }

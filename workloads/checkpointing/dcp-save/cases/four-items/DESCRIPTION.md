@@ -47,7 +47,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - Waits at a barrier with every actor on every host.
     - `c` is the object of `ckpt` named by step = `step`, rank = `actor id`.
     - Phase `ckpt_write`:
-      - Measured as span `shard`, the elapsed time of what follows, each time it is entered:
+      - Measured as `shard`, the elapsed time of what follows, each time it is entered:
         - `mkdir` the object of `ckpt_dir` named by step = `step` (may fail with EEXIST).
         - `stat` the object of `ckpt_meta` named by step = `step`, name = `.metadata` (may fail with ENOENT).
         - `open` `c` (WRONLY|CREAT|TRUNC|CLOEXEC).

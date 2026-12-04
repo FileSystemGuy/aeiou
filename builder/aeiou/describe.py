@@ -33,7 +33,7 @@ OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
               "phase", "group", "trace", "timeline", "publish", "demand", "array", "acquire", "release", "holds",
-              "set", "touch", "store", "submit", "span", "answered", "answer", "keep") + OPS
+              "set", "touch", "store", "submit", "answered", "answer", "keep") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
@@ -695,7 +695,7 @@ class Describer:
             order = ("planned together and taken in planned order." if a.get("order", "plan") == "plan" else
                      "planned together and taken in the order of the run: a lane's clock after an op is the time the op "
                      "completed, the bodies of one worker lane and the victims of one eviction lane go one after another, "
-                     "and a lane leaving a span waits for the bodies the span joined, so what its caches hold when a lane "
+                     "and a lane leaving a measured group waits for the bodies it joined, so what its caches hold when a lane "
                      "asks follows the storage under test. A dry run with no log of a run takes them in planned order.")
             keyed = (" Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws "
                      "the same on every instance." if a.get("keyed") == "lanes" else "")
@@ -739,12 +739,12 @@ class Describer:
         if k == "release":
             return [pad + f"Releases `{a['hold']}`."]
         if k == "submit":
-            wait = ", the span waiting for it" if a.get("join") else ""
+            wait = ", the measured group waiting for it" if a.get("join") else ""
             return [pad + f"On a worker lane of `{a['workers']}`, at this lane's planned time{wait}:"] + self.body(a["body"], depth + 1)
         if k == "answered":
             planned = f"`{a['plan']}`" if "plan" in a else "every key"         # an array's name
             return [pad + f"For each of the {self.value(a['count'], 'count')} keys `{a['index']}` from "
-                    f"`{self.sym(a.get('from', 0))}`, on a worker lane of `{a['workers']}`, the span waiting for them; "
+                    f"`{self.sym(a.get('from', 0))}`, on a worker lane of `{a['workers']}`, the measured group waiting for them; "
                     f"`{a['bind']}` is the keys whose every answering op succeeded (when no run answers: {planned}):"] + self.body(a["body"], depth + 1)
         if k == "answer":
             ok, oa = _only(a["op"])
@@ -756,10 +756,11 @@ class Describer:
             return out
         if k == "keep":
             return [pad + "Keeps the victim in its place, to be taken again at a later pass."]
-        if k == "span":
+        if k == "group" and "measure" in a:
+            # contract 0.36, in place of 0.20's `span`: a measured part, reported under `measure`
             draws = f", its reads drawing on the staging of `{a['staging']}`" if "staging" in a else ""
-            what = "a request's own storage wait" if self._in_timeline else "the elapsed time of what follows, each time it is entered"
-            return [pad + f"Measured as span `{a['name']}`, {what}{draws}:"] + self.body(a["body"], depth + 1)
+            what = "a request's own time" if self._in_timeline else "the elapsed time of what follows, each time it is entered"
+            return [pad + f"Measured as `{a['measure']}`, {what}{draws}:"] + self.body(a["body"], depth + 1)
         if k == "publish":
             vals = ", ".join(f"{n} = `{self.sym(v)}`" for n, v in a["values"].items())
             g = f", group `{self.sym(a['group'])}`" if "group" in a else ""
@@ -951,8 +952,6 @@ class Describer:
         if k == "submit":
             inner = self.gist(a["body"])
             return f"on a worker lane, {inner}" if inner else ""
-        if k == "span":
-            return self.gist(a["body"])
         if k == "answered":
             inner = self.gist(a["body"])
             return f"on a worker lane, for each key, {inner}" if inner else ""

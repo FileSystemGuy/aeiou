@@ -5,7 +5,7 @@
     {
       "name": "dcp_load",
       "abstract": "checkpointing/dcp-load/dcp_load.ast.json",
-      "ast_sha256": "bfaf9b29ebb250433b093449073a44438b6d000152ca29510d94c78f1b802bf8",
+      "ast_sha256": "de086ee6c86ab4fb28736fc140ff56b0cffa2d61b8d25e89b41e34d11515ce71",
       "params": {
         "buf": {"default": {"from": "st_blksize", "of": "ckpt", "fallback": 1048576}},
         "eocd_scan": {"default": 4096},

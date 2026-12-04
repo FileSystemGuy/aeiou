@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "dcp_load",
-      "ast_sha256": "c6edee41857ed056670f07b29eae6fc5234ec3ebd2e260979ccd89dd7f33f40c",
+      "ast_sha256": "46655107bb177e4d689f5ad329998e1e92cc1a52cf40ae060a323a3c52443c63",
       "params": "case.lock.json",
-      "params_sha256": "eb87ce756933426d194de16b0873a6c60536ed37ac8058f91bd7008c4813dfcd",
+      "params_sha256": "af042bba264579c48f63f3c9535e1eba4f3576b4491130a2d42c07d55ede44eb",
       "replicas": 2,
       "seeds": [
         1,

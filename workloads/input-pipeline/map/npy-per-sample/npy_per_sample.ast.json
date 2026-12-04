@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "npy_per_sample",
   "doc": "np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back.",
   "params": {
@@ -1072,10 +1072,10 @@
     "generator": {
       "script": "npy_per_sample.py",
       "sha256": "c00ca8d80ac0620e6ece0e782f20cfc1f0c9912c577cb4183e8bee58998507c4",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "39f431854b71292ca6a97b088ce1ce41789c07d5448c7258f079aa6385a0dcb3"
+    "ast_sha256": "647b74c1e925eaecd23fd8516b9f5e96f2b31bf78aa851ca2ab80d627ec6f5ce"
   }
 }

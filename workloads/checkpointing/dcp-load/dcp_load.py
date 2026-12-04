@@ -58,7 +58,7 @@ ckpt_meta = w.namespace("ckpt_meta", pattern="ckpt/step_{step:06}/{name}", field
 
 with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP saves (contract 0.32, E7)
     with gpu.phase("restore"):
-        with gpu.span("load"):                                                      # a rank's restore, to its shard's close: its elapsed time (0.24)
+        with gpu.group("load", measure="load"):                                                      # a rank's restore, to its shard's close: its elapsed time (0.24)
             m = gpu.let("m", ckpt_meta.object(step=P.restore_step, name=".metadata"))
             gpu.open(m, "RDONLY|CLOEXEC")
             gpu.fstat(m)

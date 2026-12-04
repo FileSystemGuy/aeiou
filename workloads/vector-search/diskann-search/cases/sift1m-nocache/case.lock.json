@@ -5,7 +5,7 @@
     {
       "name": "diskann_search",
       "abstract": "vector-search/diskann-search/diskann_search.ast.json",
-      "ast_sha256": "f0e32c6320f6a07212b9d7053a1c5ce80b9ab1dfb069a7dbb72fbc28ba38ff9c",
+      "ast_sha256": "9cd7346f7d67807c7d89c4a35e4114b1eab764501293473977297c31b4fa84cb",
       "params": {
         "beam": {"default": 4},
         "cache_batch": {"default": 8},

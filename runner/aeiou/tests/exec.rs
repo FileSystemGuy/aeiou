@@ -9,7 +9,7 @@ use aeiou::plan::{Plan, Record};
 use serde_json::{json, Value};
 
 fn model(body: Value) -> &'static Model<'static> {
-    let doc = crate::common::bound_once(json!({"ast": "0.33", "name": "t",
+    let doc = crate::common::bound_once(json!({"ast": "0.36", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": body}}})).to_string();
@@ -285,7 +285,7 @@ fn agentx_tiered_g4_through_the_executor() {
 }
 
 fn span(name: &str, body: Value) -> Value {
-    json!({"span": {"name": name, "body": body}})
+    json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}})
 }
 
 /// A span's D runs from its launch (its plan at entry plus the lane's L, or the lane's previous
@@ -341,10 +341,10 @@ fn span_summaries_are_by_window_of_planned_start() {
 #[test]
 fn a_spans_loads_draw_on_its_staging() {
     let load = |staging: Option<&str>| {
-        let mut s = json!({"span": {"name": "load", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
+        let mut s = json!({"group": {"name": crate::common::gname(), "measure": "load", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
             {"read": {"file": r("f"), "len": 6000}}, {"close": {"file": r("f")}}]}});
         if let Some(w) = staging {
-            s["span"]["staging"] = json!(w);
+            s["group"]["staging"] = json!(w);
         }
         s
     };
@@ -368,7 +368,7 @@ fn a_spans_loads_draw_on_its_staging() {
 fn stores_and_loads_share_the_staging() {
     let body = tl(json!([obj("g", 2), {"submit": {"workers": "w", "body": [{"open": {"file": r("g"), "flags": ["WRONLY", "CREAT"]}},
         {"write": {"file": r("g"), "len": 4096}}, {"close": {"file": r("g")}}]}},
-        {"span": {"name": "load", "staging": "w", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
+        {"group": {"name": crate::common::gname(), "measure": "load", "staging": "w", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
             {"read": {"file": r("f"), "len": 6000}}, {"close": {"file": r("f")}}]}}]));
     // the write takes 100; the read issues at 1 (after the span's open) while it is in flight
     let (_, st) = run(body, |r, _| if r.kind == aeiou::vm::OpKind::Write { 100 } else { 1 });
@@ -378,7 +378,7 @@ fn stores_and_loads_share_the_staging() {
 
 /// A timeline of contract 0.26 with workers `w` of `lanes` lanes, its staging 8192.
 fn run26(lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
-    run_at("0.33", lanes, body, latency)
+    run_at("0.36", lanes, body, latency)
 }
 
 fn run_at(version: &str, lanes: i64, body: Value, latency: impl FnMut(&Record, i64) -> i64) -> (Vec<Simulated>, Stats) {
@@ -430,7 +430,7 @@ fn a_span_waits_for_the_bodies_it_joined() {
     assert_eq!(st.spans["load"], [(0, 70)]);
     // not joined: the lane does not wait, and D is its own ops' alone
     let free = json!({"submit": {"workers": "w", "body": [stat(1)]}});
-    let (ops, st) = run_at("0.33", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
+    let (ops, st) = run_at("0.36", 1, json!([span("load", json!([free, stat(4)])), stat(3)]), lat);
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/4", 0), ("d/3", 5)]));
     assert_eq!(st.spans["load"], [(0, 5)]);
     // a submission after the span at the same instant, on the same worker lane: the joined body
@@ -475,9 +475,9 @@ fn a_span_after_a_span_waits_for_the_firsts_bodies() {
 fn a_joined_bodys_loads_draw_on_its_spans_staging() {
     let load = |key: i64| joined(json!([obj("f", key), {"open": {"file": r("f"), "flags": ["RDONLY"]}}, {"read": {"file": r("f"), "len": 6000}}, {"close": {"file": r("f")}}]));
     let body = |staging: bool| {
-        let mut s = json!({"span": {"name": "load", "body": [load(1), load(2)]}});
+        let mut s = json!({"group": {"name": crate::common::gname(), "measure": "load", "body": [load(1), load(2)]}});
         if staging {
-            s["span"]["staging"] = json!("w");
+            s["group"]["staging"] = json!("w");
         }
         json!([s])
     };
@@ -526,7 +526,7 @@ fn the_lag_ceiling_stops_a_run_unless_told_to_keep_going() {
     assert!(st.certain.is_some());
 }
 
-/// A watched constraint (`result.span.S.window_p99_s <= C`) is lost once a window closes with a
+/// A watched constraint (`result.group.S.window_p99_s <= C`) is lost once a window closes with a
 /// p99 above C: the run stops at the window's close, not at the span; a window within C, or one
 /// not closed, does not stop it; `.max_s` is judged on the window's largest D.
 #[test]
@@ -535,14 +535,14 @@ fn a_watched_constraint_stops_the_run_when_a_window_closes_above_it() {
     // a span each window: the first's read takes 10, the second's 5000, a third window after
     let body = tl(json!([span("load", json!([stat(1)])), compute(w), span("load", json!([stat(2)])), compute(w), span("load", json!([stat(3)])), compute(w), stat(4)]));
     let lat = |r: &Record, _: i64| if &*r.path == "d/2" { 5000 } else { 10 };
-    let watch = |limit_ns: i64, max: bool| aeiou::exec::Watch { span: "load".into(), max, limit_ns, strict: false, text: "result.span.load.window_p99_s <= C".into() };
+    let watch = |limit_ns: i64, max: bool| aeiou::exec::Watch { span: "load".into(), max, limit_ns, strict: false, text: "result.group.load.window_p99_s <= C".into() };
     let opts = aeiou::exec::TimelineOpts { watches: vec![watch(1000, false)], ..Default::default() };
     let (ops, st) = run_with(body.clone(), &opts, lat);
     // window 1 closes when the planner passes 2w (d/3's span planned there): d/3 is not issued
     assert_eq!(when(&ops).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["d/1", "d/2"]);
     assert!(st.stopped);
     let c = st.certain.unwrap();
-    assert!(c.starts_with("constraint `result.span.load.window_p99_s <= C` lost: span `load`'s window 1 (planned 300 s to 600 s) closed with a p99 of 0.000 s over 1 spans"), "{c}");
+    assert!(c.starts_with("constraint `result.group.load.window_p99_s <= C` lost: measured group `load`'s window 1 (planned 300 s to 600 s) closed with a p99 of 0.000 s over 1 of them"), "{c}");
     // within its limit, the whole run
     let opts = aeiou::exec::TimelineOpts { watches: vec![watch(10_000, true)], ..Default::default() };
     let (ops, st) = run_with(body, &opts, lat);
@@ -553,7 +553,7 @@ fn a_watched_constraint_stops_the_run_when_a_window_closes_above_it() {
 /// A would-be drop is a certain failure: the run stops at it.
 #[test]
 fn a_would_be_drop_stops_the_run() {
-    let load = json!({"span": {"name": "load", "staging": "w", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
+    let load = json!({"group": {"name": crate::common::gname(), "measure": "load", "staging": "w", "body": [obj("f", 1), {"open": {"file": r("f"), "flags": ["RDONLY"]}},
         {"read": {"file": r("f"), "len": 6000}}, {"close": {"file": r("f")}}]}});
     let body = tl(json!([{"parallel": {"index": "k", "width": 2, "body": [load, compute(100), stat(9)]}}]));
     let (ops, st) = run_with(body, &Default::default(), |_, _| 10);

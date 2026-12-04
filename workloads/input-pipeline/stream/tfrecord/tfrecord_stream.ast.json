@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "tfrecord_stream",
   "doc": "tf.data over TFRecord shards: cycle shards streamed concurrently, positioned reads of the buffer size to EOF.",
   "params": {
@@ -299,10 +299,10 @@
     "generator": {
       "script": "tfrecord_stream.py",
       "sha256": "9587d3278e6195ec3455b6472007bee4cf1f5bfcd18c8e4f95c47b3d7e6727cd",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "4edc99f0a05339a04d26c694cd1501366b31ca5f97939e5d00da08db7aaff2f5"
+    "ast_sha256": "61e5fbd3be7d6dba73ab6aec1318736112c9270d43d953171654bdc29df6a1b9"
   }
 }

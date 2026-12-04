@@ -5,7 +5,7 @@
     {
       "name": "faiss_ivf_ondisk",
       "abstract": "vector-search/faiss-ivf-ondisk/faiss_ivf_ondisk.ast.json",
-      "ast_sha256": "d62544af515386f53ac36bd4fdfb4d79951a395a198aa43a587f7d07ca73e2b1",
+      "ast_sha256": "2dd174b805205e82907056c947fb174b7311fd7760df88c67631b544a3e4bdac",
       "params": {
         "batch": {"default": 1},
         "calls": {"default": 20},

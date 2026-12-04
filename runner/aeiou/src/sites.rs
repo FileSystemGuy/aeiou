@@ -417,7 +417,7 @@ fn node(n: &Node, p: &mut Path) {
                 p.with(&[k, "else"], |p| body(b, p));
             }
         }
-        Node::Group { name, body: b } => {
+        Node::Group { name, body: b, .. } => {
             // its draws keyed by its name and their path within it, wherever it stands
             let outer = std::mem::replace(&mut p.parts, vec!["group".into(), escape(name)]);
             p.with(&["body"], |p| body(b, p));

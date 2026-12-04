@@ -28,7 +28,7 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(body: Value) -> String {
-    json!({"ast": "0.33", "name": "t", "params": {"n": {"default": 2}},
+    json!({"ast": "0.36", "name": "t", "params": {"n": {"default": 2}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"body": body}}}).to_string()
 }
@@ -88,7 +88,7 @@ fn submit(body: Value) -> Value {
 }
 
 fn span(name: &str, body: Value) -> Value {
-    json!({"span": {"name": name, "body": body}})
+    json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}})
 }
 
 /// A timeline with workers `w` (`lanes`, `staging`) around `body`.
@@ -231,7 +231,7 @@ fn the_validator_holds_workers_submit_and_span_to_their_rules() {
     for (n, what) in [
         (compute(1), "compute"),
         (submit(json!([])), "submit"),
-        (span("s", json!([])), "span"),
+        (span("s", json!([])), "group"),
         (json!({"parallel": {"index": "k", "width": 1, "body": []}}), "parallel"),
         (json!({"publish": {"timeline": "tl", "values": {"a": 1}}}), "publish"),
         (json!({"acquire": {"resource": "r", "n": 1, "hold": "h"}}), "acquire"),
@@ -245,18 +245,15 @@ fn the_validator_holds_workers_submit_and_span_to_their_rules() {
             "on_evict": {"lanes": 1, "body": [submit(json!([]))]}}], "body": []}}]);
     has(&refused(ev), "a `submit` in an `on_evict` body, which only issues the victim's ops at its tick (V35)");
 
-    // span
-    // outside a timeline a span is contract 0.24's (tests/spans.rs), accepted at the floor since it rose to 0.29
+    // a measured group (contract 0.36, in place of 0.20's span)
+    // outside a timeline it is contract 0.24's (tests/spans.rs), accepted at the floor since it rose to 0.29
     assert_eq!(refused(json!([span("load", json!([]))])), Vec::<String>::new());
     has(&refused(tl(json!([span("a b", json!([]))]))), "not an identifier");
-    has(&refused(tl(json!([span("a", json!([span("b", json!([]))]))]))), "a span inside span `a`: a lane's wait is measured once (V36)");
-    for (n, what) in [
-        (compute(1), "compute"),
-        (json!({"parallel": {"index": "k", "width": 1, "body": []}}), "parallel"),
-        (json!({"acquire": {"resource": "r", "n": 1, "hold": "h"}}), "acquire"),
-    ] {
+    // measured groups nest, and one holds a `compute` and an `acquire` (a request's time to first token)
+    assert_eq!(refused(tl(json!([span("a", json!([span("b", json!([compute(1)]))]))]))), Vec::<String>::new());
+    for (n, what) in [(json!({"parallel": {"index": "k", "width": 1, "body": []}}), "parallel")] {
         has(&refused(tl(json!([span("load", json!([{"cond": {"if": true, "then": [n]}}]))]))),
-            &format!("a `{what}` in span `load`: a span measures storage waits, never planned time (V36)"));
+            &format!("a `{what}` in measured group `load`: it measures a lane's own time, never a fork of it or a touch that waits (V36)"));
     }
-    has(&refused(tl(json!([submit(json!([span("s", json!([]))]))]))), "a `span` in a `submit` body");
+    has(&refused(tl(json!([submit(json!([span("s", json!([]))]))]))), "a `group` in a `submit` body");
 }

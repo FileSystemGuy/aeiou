@@ -47,7 +47,7 @@ def parse_constraint(text: str, *, params: bool = False) -> tuple[dict, list[str
     `-`; `*`, `div`, `mod` (integer division and remainder, as the AST's); unary `-`; numbers;
     `min(a, b)`, `max(a, b)`; parentheses; and the names `fact.NAME` and `result.NAME`, as
     `{"fact": NAME}` and `{"result": NAME}`, a NAME dotted where the runner's is (a timeline
-    span's `result.span.SPAN.STAT`). Nothing else is a name: a rules file names no
+    measured group's `result.group.MEASURE.STAT`). Nothing else is a name: a rules file names no
     parameter (§3.78 point 6). A case's own constraint (`params`, brief item 85, E6) may read its
     parameters too, `param.NAME` as `{"param": NAME}`."""
     toks, pos = [], 0
@@ -180,8 +180,9 @@ def load_rules(path) -> dict:
         if FREEZE.get(k) != v:
             raise BuildError(f"{path.name}: freeze: `{k}: {json.dumps(v)}` is not one of " + ", ".join(f"{a}: {b}" for a, b in FREEZE.items()))
     for c in doc.get("constraints", []):
-        if not isinstance(c, dict) or set(c) - {"expr", "doc"} or not isinstance(c.get("expr"), str):
-            raise BuildError(f"{path.name}: a constraint is {{\"expr\": TEXT, \"doc\": TEXT}}, got {json.dumps(c)}")
+        if not isinstance(c, dict) or set(c) - {"expr", "doc", "invalid"} or not isinstance(c.get("expr"), str) \
+                or not isinstance(c.get("invalid", False), bool):
+            raise BuildError(f"{path.name}: a constraint is {{\"expr\": TEXT, \"doc\": TEXT, \"invalid\": BOOL}}, got {json.dumps(c)}")
         parse_constraint(c["expr"])
     return doc
 
@@ -224,12 +225,14 @@ def read_case_attributes(case_dir) -> dict:
 
 def read_case_constraints(case_dir) -> list[dict]:
     """A case's own constraints (brief item 85, E6, 2026-12-01: vLLM's startup check judged at
-    resolve), its `case.toml`'s `[[constraint]]` tables, each `expr` and `doc`."""
+    resolve), its `case.toml`'s `[[constraint]]` tables, each `expr` and `doc`, and `invalid`
+    (contract 0.36's stage, P7 (b)): true when its failure makes the run invalid, not a valid run
+    that did not pass (the host's lateness budget)."""
     f = pathlib.Path(case_dir) / "case.toml"
     out = tomllib.loads(f.read_text(encoding="utf-8")).get("constraint", [])
-    if not isinstance(out, list) or not all(isinstance(c, dict) and isinstance(c.get("expr"), str) and set(c) <= {"expr", "doc"}
-                                            and isinstance(c.get("doc", ""), str) for c in out):
-        raise BuildError(f"{f}: a constraint is `expr` and `doc` ([[constraint]], `expr` its text)")
+    if not isinstance(out, list) or not all(isinstance(c, dict) and isinstance(c.get("expr"), str) and set(c) <= {"expr", "doc", "invalid"}
+                                            and isinstance(c.get("doc", ""), str) and isinstance(c.get("invalid", False), bool) for c in out):
+        raise BuildError(f"{f}: a constraint is `expr`, `doc`, and `invalid` ([[constraint]], `expr` its text, `invalid` true or false)")
     return out
 
 
@@ -372,7 +375,8 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
             expr, names = parse_constraint(c["expr"], params=own)
             if own:
                 check_param_names(c["expr"], names, asts)
-            lock["constraints"].append({"text": c["expr"], "expr": expr, "names": names, **({"doc": c["doc"]} if "doc" in c else {})})
+            lock["constraints"].append({"text": c["expr"], "expr": expr, "names": names, **({"doc": c["doc"]} if "doc" in c else {}),
+                                        **({"invalid": True} if c.get("invalid") else {})})
     frags = sorted({_rel(f, workloads): f for r in read_case(case_dir) for f in r["fragments"]}.items())
     lock["provenance"] = {
         "tool": "aeiou-params lock",

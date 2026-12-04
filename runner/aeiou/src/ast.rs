@@ -15,8 +15,8 @@ use serde::Deserialize;
 /// from the floor to its own. A document carries the lowest that holds what it uses
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
-pub const AST_FLOOR: &str = "0.33";
-pub const AST_VERSION: &str = "0.35";
+pub const AST_FLOOR: &str = "0.36";
+pub const AST_VERSION: &str = "0.36";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -72,6 +72,9 @@ pub struct Ast {
 #[derive(Debug, Default)]
 pub struct Groups {
     pub named: Vec<(String, Vec<String>)>,
+    /// The groups that name a `staging` with no `measure` (contract 0.36), by path: only a
+    /// measured part draws on staging.
+    pub unmeasured_staging: Vec<Vec<String>>,
     remap: std::collections::HashMap<Vec<String>, Vec<String>>,
 }
 
@@ -124,36 +127,49 @@ fn bodies_mut(n: &mut Node) -> Vec<(Vec<String>, &mut Body)> {
 impl Ast {
     /// Splice every `group` into its parent (contract 0.35): its statements stand where it
     /// stood, in order, so what it binds is read after it; their sites were annotated before.
+    /// A measured group (contract 0.36, `measure`) stays one statement, the run's measured part
+    /// (`Node::Span`, named by its `measure`), its body spliced in turn.
     pub fn splice_groups(&mut self) {
-        fn expand(nodes: Body, orig: &[String], groups: &mut Groups, out: &mut Vec<(Node, Vec<String>)>) {
+        fn expand(nodes: Body, orig: &[String], groups: &mut Groups, out: &mut Vec<(Node, Vec<String>, &'static str)>) {
             for (i, n) in nodes.into_iter().enumerate() {
                 let mut at = orig.to_vec();
                 at.push(i.to_string());
                 match n {
-                    Node::Group { name, body } => {
+                    Node::Group { name, measure: Some(measure), staging, body } => {
+                        groups.named.push((name, [&at[..], &["group".to_string()]].concat()));
+                        out.push((Node::Span { name: measure, staging, body }, at, "group"));
+                    }
+                    Node::Group { name, measure: None, staging, body } => {
                         at.push("group".into());
+                        if staging.is_some() {
+                            groups.unmeasured_staging.push(at.clone());
+                        }
                         groups.named.push((name, at.clone()));
                         at.push("body".into());
                         expand(body, &at, groups, out);
                     }
-                    n => out.push((n, at)),
+                    n => {
+                        let kind = n.kind();
+                        out.push((n, at, kind))
+                    }
                 }
             }
         }
         fn splice(body: &mut Body, flat: &[String], orig: &[String], groups: &mut Groups) {
             let mut items = Vec::new();
             expand(std::mem::take(body), orig, groups, &mut items);
-            for (k, (mut n, at)) in items.into_iter().enumerate() {
+            for (k, (mut n, at, okind)) in items.into_iter().enumerate() {
                 let mut here = flat.to_vec();
                 here.push(k.to_string());
-                if here != at {
+                let kind = n.kind();
+                if here != at || kind != okind {
+                    groups.remap.insert([&here[..], &[kind.to_string()]].concat(), [&at[..], &[okind.to_string()]].concat());
                     groups.remap.insert(here.clone(), at.clone());
                 }
-                let kind = n.kind();
                 for (seg, b) in bodies_mut(&mut n) {
                     let (mut f, mut o) = (here.clone(), at.clone());
                     f.push(kind.into());
-                    o.push(kind.into());
+                    o.push(okind.into());
                     f.extend(seg.iter().cloned());
                     o.extend(seg);
                     splice(b, &f, &o, groups);
@@ -166,7 +182,7 @@ impl Ast {
             let root = vec!["actors".to_string(), name.clone(), "body".to_string()];
             splice(&mut a.body, &root, &root, &mut groups);
         }
-        if !groups.named.is_empty() {
+        if !groups.named.is_empty() || !groups.unmeasured_staging.is_empty() {
             self.groups = groups;
         }
     }
@@ -1208,8 +1224,18 @@ pub enum Node {
     Phase { name: Expr, body: Body },
     /// Statements that are one in their parent (contract 0.35, rule V40): the draws in it keyed
     /// by `name` and their path within it, wherever it stands; transparent to scope. Spliced
-    /// into its parent by `parse` once the sites are annotated.
-    Group { name: String, body: Body },
+    /// into its parent by `parse` once the sites are annotated. With `measure` (contract 0.36,
+    /// in place of 0.20's `span`), a measured part of a lane as well: the run reports its D
+    /// under `measure`, which several groups may share; `parse` makes it a `Span` with its
+    /// body spliced, and `staging` is a measured group's alone.
+    Group {
+        name: String,
+        #[serde(default)]
+        measure: Option<String>,
+        #[serde(default)]
+        staging: Option<String>,
+        body: Body,
+    },
     Trace { file: String, sha256: String },
     /// Lanes planned together, taken in planned order (contract 0.15, rule V30).
     Timeline {
@@ -1243,7 +1269,10 @@ pub enum Node {
     /// A measured part of a lane: the run measures its D, a request's own storage wait, from its
     /// launch to its last op's completion (contract 0.20, rule V36). Nothing in the plan. Its
     /// reads draw on the staging of the timeline's workers `staging` while in flight, loads into
-    /// the pool the pending stores hold (contract 0.21).
+    /// the pool the pending stores hold (contract 0.21). Never in a document since contract
+    /// 0.36: a measured `group` becomes one when `parse` splices the groups, named by its
+    /// `measure`.
+    #[serde(skip_deserializing)]
     Span {
         name: String,
         #[serde(default)]
@@ -1375,7 +1404,7 @@ impl Node {
             Node::Answered { .. } => "answered",
             Node::Answer { .. } => "answer",
             Node::Keep { .. } => "keep",
-            Node::Span { .. } => "span",
+            Node::Span { .. } => "group",
             Node::Publish { .. } => "publish",
             Node::Demand { .. } => "demand",
             Node::Array { .. } => "array",

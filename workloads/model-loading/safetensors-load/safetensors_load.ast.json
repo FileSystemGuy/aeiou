@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "safetensors_load",
   "doc": "Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G).",
   "posix": "mmap",
@@ -615,10 +615,10 @@
     "generator": {
       "script": "safetensors_load.py",
       "sha256": "292a5d38ede1eb6eda29ea53ddf224bca41c92ba58dbc8225fd597101d744486",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "1ac969a616b764b9032c29b4d79797b8fd0d9e92f63802656675800fd9f03e35"
+    "ast_sha256": "83a080bffb9094f5197b702cc98050d387998ad22b42cbf6859b2f5aa85ece3d"
   }
 }

@@ -194,7 +194,7 @@ fn timeline(s: &Stats) -> Option<Value> {
     let evictions = json!({"batches": e.batches, "duration": {"p50_ns": e.p50, "p99_ns": e.p99, "max_ns": e.max},
         "overage": {"batches": e.late, "max_ns": e.late_max, "sum_ns": e.late_sum}});
     let lag_ceiling = s.lag_ceiling.map_or(Value::Null, |(at, l)| json!({"at_ns": at, "lag_ns": l}));
-    Some(json!({"window_s": crate::exec::WINDOW_NS / 1_000_000_000, "spans": spans, "lag": lag, "staging": staging,
+    Some(json!({"window_s": crate::exec::WINDOW_NS / 1_000_000_000, "groups": spans, "lag": lag, "staging": staging,
         "lateness": hist(&s.lateness), "lateness_p99_max_ns": crate::exec::LATENESS_P99_MAX_NS,
         "lag_ceiling_crossed": lag_ceiling, "certain_failure": s.certain, "stopped": s.stopped,
         "edge_waits": {"ops": s.edge_waits, "sum_ns": s.edge_wait_ns}, "evictions": evictions,

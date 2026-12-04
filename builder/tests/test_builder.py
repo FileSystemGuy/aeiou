@@ -135,7 +135,7 @@ def test_a_required_parameter_in_an_at_offset_is_judged_when_given():
             a.let("x", when(d <= r, a.ref("x").at(r - d), 0))
             a.stat(ds.file(a.ref("x")))
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     assert ast["params"]["gap"] == {"kind": "dist"}
     assert not check.Check(copy.deepcopy(ast), "t").run()
     assert AP.given_rules(ast, {}) == []                                   # a fragment that leaves it to another
@@ -343,7 +343,7 @@ def test_an_inventory_is_a_constant_name_in_a_consumed_datasets_root():
             g.write(inv, 1)
         g.close(inv)
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     assert ast["datasets"]["train"]["inventory"] == {"name": "inventory.txt", "entry": {"param": "entry"}}
     assert ast["actors"]["gpu"]["body"][0]["let"]["value"] == {"inventory": "train"}
     _, check = _load()
@@ -391,7 +391,7 @@ def test_a_parameter_is_required_scale_or_storage_reported():
             g.open(f, "RDONLY"); g.read(f, w.P.hdr_read, repeat="until_eof"); g.close(f)
         g.compute(w.P.step_time)
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     assert ast["params"]["batch"] == {"kind": "int", "unit": "count"}
     assert ast["params"]["step_time"] == {"kind": "dist", "unit": "ns"}
     assert ast["params"]["sizes"] == {"kind": "array", "items": "int"}
@@ -426,7 +426,7 @@ def test_a_storage_reported_value_may_name_a_namespace():
         o = g.let("o", out.object(n=0))
         g.open(o, "WRONLY|CREAT|TRUNC"); g.write(o, w.P.buf); g.close(o)
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     assert ast["params"]["buf"]["default"] == {"from": "st_blksize", "of": "out", "fallback": 1 * MiB}
     _, check = _load()
     assert not check.Check(copy.deepcopy(ast), "x").run()
@@ -489,7 +489,7 @@ def test_a_sub_actor_positions_its_ops_on_an_inherited_handle():
     from aeiou.validate import _load
     _, check = _load()
     f = {"file": {"dataset": "d", "id": 0}}
-    ast = {"ast": "0.33", "name": "t",
+    ast = {"ast": "0.36", "name": "t",
            "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 1,
                               "size": {"const": 4096}, "seed": 1}},
            "actors": {"gpu": {"body": [
@@ -892,7 +892,7 @@ def test_check_py_v12_refuses_mkdir_and_rmdir_on_a_dataset_directory():
     import copy
     from aeiou.validate import _load
     _, check = _load()
-    base = {"ast": "0.33", "name": "m", "params": {},
+    base = {"ast": "0.36", "name": "m", "params": {},
             "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "map",
                                "count": 8, "size": {"const": 4096}, "seed": 1}},
             "actors": {"gpu": {"count": 1, "body": []}}}
@@ -907,7 +907,7 @@ def test_check_py_v12_refuses_mkdir_and_rmdir_on_a_dataset_directory():
 def _v3_chain(dist, params=None):
     """The `x @ i - d` loop of the rule V3 review (RC1, bug 30), `d` drawn from `dist`."""
     return {
-        "ast": "0.33", "name": "v3_chain", "params": params or {},
+        "ast": "0.36", "name": "v3_chain", "params": params or {},
         "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 4,
                            "size": {"const": 4096}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"loop": {"index": "i", "to": 4, "body": [
@@ -1014,7 +1014,7 @@ def test_a_dataset_size_is_never_below_zero():
         d = {"layout": layout, "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": size, "seed": 1}
         if layout == "array":
             d.update(pattern="d/all", slot=64)
-        ast = {"ast": "0.33", "name": "t", "params": params or {}, "datasets": {"d": d},
+        ast = {"ast": "0.36", "name": "t", "params": params or {}, "datasets": {"d": d},
                "actors": {"gpu": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": 0}}}}]}}}
         return check.Check(ast, "t").run()
 
@@ -1112,7 +1112,7 @@ def test_at_names_the_one_binding_of_its_name():
 
     def doc(outer, inner):
         return {
-            "ast": "0.33", "name": "shadow",
+            "ast": "0.36", "name": "shadow",
             "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": 1, "seed": 3}},
             "actors": {"gpu": {"count": 1, "body": [{"loop": {"index": "i", "to": 3, "body": [
                 {"let": {"name": outer, "value": {"mul": [{"index": "i"}, 1000]}}},
@@ -1218,7 +1218,7 @@ def test_a_consume_is_under_loops_of_fixed_count(tmp_path):
 def _size_errs(size):
     from aeiou.validate import _load
     _, check = _load()
-    ast = {"ast": "0.33", "name": "t",
+    ast = {"ast": "0.36", "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4,
                               "size": size, "seed": 1}},
            "actors": {"gpu": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": 0}}}}]}}}
@@ -1292,7 +1292,7 @@ def test_a_channel_or_loader_inside_a_fork_is_refused():
     _, check = _load()
 
     def errs(*body):
-        return check.Check({"ast": "0.33", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
+        return check.Check({"ast": "0.36", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
 
     chan = {"channel": {"name": "c", "capacity": 2}}
 
@@ -1384,7 +1384,7 @@ def test_a_channel_a_loaders_workers_use_is_declared_once_or_beside_it():
     _, check = _load()
 
     def errs(*body):
-        return check.Check({"ast": "0.33", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
+        return check.Check({"ast": "0.36", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
 
     chan = {"channel": {"name": "c", "capacity": 2}}
 
@@ -1439,7 +1439,7 @@ def test_a_value_of_a_kind_the_runner_refuses_is_refused_at_check():
         if count is not None:
             actor["count"] = count
         return check.Check({
-            "ast": "0.33", "name": "v27",
+            "ast": "0.36", "name": "v27",
             "params": {"s": {"default": "x"}, "n": {"default": 2}, "d": {"default": {"uniform": {"lo": 1, "hi": 4}}},
                        "a": {"default": [1, 2]}},
             "datasets": {"ds": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": 10, "seed": 1}},
@@ -1492,7 +1492,7 @@ def test_a_take_inside_a_loader_body_is_refused():
     _, check = _load()
 
     def errs(*body):
-        return check.Check({"ast": "0.33", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
+        return check.Check({"ast": "0.36", "name": "v26", "actors": {"gpu": {"body": list(body)}}}, "v26").run()
 
     chan = {"channel": {"name": "c", "capacity": 4}}
 
@@ -1561,7 +1561,7 @@ def test_a_parameter_defined_through_itself_is_refused_with_its_cycle(tmp_path):
     returned. Both checkers refuse every parameter on a cycle, with the cycle, the same path
     and message, and judge the document no further; a parameter naming another is accepted."""
     def doc(params):
-        return json.dumps({"ast": "0.33", "name": "cyc", "params": params,
+        return json.dumps({"ast": "0.36", "name": "cyc", "params": params,
                            "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4,
                                               "size": {"param": "pa"}, "seed": 1}},
                            "actors": {"gpu": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": {"draw": {"param": "pa"}}}}}}]}}})
@@ -1601,7 +1601,7 @@ def test_a_draw_of_a_kind_the_runner_refuses_is_refused_at_check(tmp_path):
     U = {"uniform": {"lo": 1, "hi": 4}}
 
     def doc(size, *body):
-        return {"ast": "0.33", "name": "v27",
+        return {"ast": "0.36", "name": "v27",
                 "params": {"n": {"default": 3}, "d": {"default": U}, "cd": {"default": {"const": {"param": "d"}}},
                            "cn": {"default": {"const": {"param": "n"}}}, "cs": {"default": {"const": "x"}}},
                 "datasets": {"ds": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": size, "seed": 1}},
@@ -1682,7 +1682,7 @@ def test_a_comparison_or_array_read_the_runner_refuses_is_refused_at_check(tmp_p
     _, check = _load()
 
     def doc(body):
-        return {"ast": "0.33", "name": "v27",
+        return {"ast": "0.36", "name": "v27",
                 "params": {"n": {"default": 3}, "s": {"default": "x"}, "z": {"default": None}, "arr": {"default": [1, 2.5]},
                            "sarr": {"default": ["a", "b"]}, "d": {"default": {"uniform": {"lo": 1, "hi": 4}}}},
                 "datasets": {"ds": {"layout": "whole", "access": "indexed", "pattern": "d/f{id:04}", "count": 4, "size": 10, "seed": 1}},
@@ -1786,7 +1786,7 @@ def test_a_timeline_its_publishes_reads_prev_and_an_array_serialize_and_validate
                 a.stat(ds.file(when(x > 0, tl.entry(x - 1, "v"), 0)))
     ast = w.build()
     body = ast["actors"]["gpu"]["body"][0]["timeline"]
-    assert body["name"] == "tl" and ast["ast"] == "0.33"
+    assert body["name"] == "tl" and ast["ast"] == "0.36"
     arr, par, loop = body["body"]
     assert arr == {"array": {"name": "bs", "count": 3, "index": "b", "value": {"draw": {"uniform": {"lo": 1, "hi": 9}}}}}
     assert par["parallel"]["join"] is False
@@ -1850,7 +1850,7 @@ def test_a_seq_a_cache_and_a_lookup_serialize_and_validate():
                     a.stat(ds.file(chunk_key(s, c, 4) % 1000))
     ast = w.build()
     t = ast["actors"]["gpu"]["body"][0]["timeline"]
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     # a cache is one layer (contract 0.29): the list is the caches, with no `tiers` under them
     assert t["caches"] == [{"name": "disk", "order": [{"cached": "touched"}, {"cached": "pos"}], "capacity": {"param": "n"}}, {"name": "all"}]
     body = t["body"][0]["loop"]["body"]
@@ -1915,7 +1915,7 @@ def test_an_order_holds_a_resource_and_now_serialize_and_validate():
                 s.release("slot")
     ast = w.build()
     t = ast["actors"]["gpu"]["body"][0]["timeline"]
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     assert t["caches"] == [{"name": "hbm", "order": [{"cached": "freed"}, {"neg": {"cached": "pos"}}],
                             "capacity": {"param": "n"}, "full": "wait"}]
     assert t["resources"] == [{"name": "slots", "capacity": 2}]
@@ -2006,7 +2006,7 @@ def test_a_caches_fill_is_two_expressions_of_the_cache_object():
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
     assert body[2] == {"let": {"name": "room", "value": {"sub": [{"param": "n"}, {"used": "g2"}]}}}
     assert body[3]["cond"]["if"] == {"ge": [{"ref": "room"}, {"entries": "g3"}]}
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     validate(ast)
     # the same cache twice, or something that is no cache, in a timeline's list
     w, P, ds = _wl()
@@ -2032,7 +2032,7 @@ def test_workers_submit_and_span_serialize_and_validate():
     with w.actor("gpu") as a:
         with a.timeline("tl", workers={"store": (4, P.n * MiB)}):
             with a.loop("i", 3) as i:
-                with a.span("load"):
+                with a.group("mg0", measure="load"):
                     a.stat(ds.file(i))
                 with a.submit("store"):
                     f = a.let("f", ds.file(i + 10))
@@ -2042,10 +2042,10 @@ def test_workers_submit_and_span_serialize_and_validate():
     t = ast["actors"]["gpu"]["body"][0]["timeline"]
     assert t["workers"] == [{"name": "store", "lanes": 4, "staging": {"mul": [{"param": "n"}, MiB]}}]
     body = t["body"][0]["loop"]["body"]
-    assert body[0] == {"span": {"name": "load", "body": [{"stat": {"file": {"file": {"dataset": "d", "id": {"index": "i"}}}}}]}}
+    assert body[0] == {"group": {"name": "mg0", "measure": "load", "body": [{"stat": {"file": {"file": {"dataset": "d", "id": {"index": "i"}}}}}]}}
     assert body[1]["submit"]["workers"] == "store"
     assert [next(iter(n)) for n in body[1]["submit"]["body"]] == ["let", "stat"]
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     validate(ast)
 
 
@@ -2055,13 +2055,13 @@ def test_a_span_names_the_staging_its_loads_draw_on():
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with a.timeline("tl", workers={"store": (4, P.n * MiB)}):
-            with a.span("load", staging="store"):
+            with a.group("mg1", measure="load", staging="store"):
                 a.stat(ds.file(1))
-            with pytest.raises(BuildError, match=r"span `x`: timeline `tl` declares no workers `w` \(V36\)"):
-                with a.span("x", staging="w"):
+            with pytest.raises(BuildError, match=r"measured group `x`: timeline `tl` declares no workers `w` \(V36\)"):
+                with a.group("mg2", measure="x", staging="w"):
                     pass
     ast = w.build()
-    assert ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["span"] == {"name": "load", "staging": "store", "body": [{"stat": {"file": {"file": {"dataset": "d", "id": 1}}}}]}
+    assert ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["group"] == {"name": "mg1", "measure": "load", "staging": "store", "body": [{"stat": {"file": {"file": {"dataset": "d", "id": 1}}}}]}
     validate(ast)
 
 
@@ -2072,21 +2072,21 @@ def test_a_submit_its_span_waits_for_serializes_and_is_refused_outside_a_span():
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with a.timeline("tl", workers={"io": (4, P.n * MiB)}):
-            with a.span("load", staging="io"):
+            with a.group("mg3", measure="load", staging="io"):
                 with a.loop("i", 3) as i:
                     with a.submit("io", join=True):
                         a.stat(ds.file(i))
             with a.submit("io"):
                 a.stat(ds.file(9))
-            with pytest.raises(BuildError, match=r"submit: `join` outside a `span`, which is what waits for the body \(V36\)"):
+            with pytest.raises(BuildError, match=r"submit: `join` outside a measured group, which is what waits for the body \(V36\)"):
                 with a.submit("io", join=True):
                     pass
     ast = w.build()
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
-    sub = body[0]["span"]["body"][0]["loop"]["body"][0]["submit"]
+    sub = body[0]["group"]["body"][0]["loop"]["body"][0]["submit"]
     assert sub["join"] is True and sub["workers"] == "io" and list(sub) == ["workers", "join", "body"]
     assert "join" not in body[1]["submit"]
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     validate(ast)
 
 
@@ -2096,19 +2096,20 @@ def test_workers_submit_and_span_refused_where_they_cannot_be():
         with pytest.raises(BuildError, match=r"submit: outside a timeline.*\(V36\)"):
             with a.submit("store"):
                 pass
-        with pytest.raises(BuildError, match=r"span `load`: `staging` names a timeline's workers, and no timeline encloses it \(V36\)"):
-            with a.span("load", staging="store"):                  # outside a timeline a span is contract 0.24's, with no staging
+        with pytest.raises(BuildError, match=r"measured group `load`: `staging` names a timeline's workers, and no timeline encloses it \(V36\)"):
+            with a.group("mg4", measure="load", staging="store"):                  # outside a timeline a span is contract 0.24's, with no staging
                 pass
         with a.timeline("tl", workers={"store": (1, 1)}):
             with pytest.raises(BuildError, match=r"submit: timeline `tl` declares no workers `x` \(V36\)"):
                 with a.submit("x"):
                     pass
-            with a.span("a"):
-                with pytest.raises(BuildError, match=r"a span inside span `a`.*\(V36\)"):
-                    with a.span("b"):
-                        pass
-                with pytest.raises(BuildError, match=r"a `compute` in span `a`.*\(V36\)"):
+            with a.group("mg5", measure="a"):
+                # contract 0.36: measured groups nest, and one holds a `compute`
+                with a.group("mg6", measure="b"):
                     a.compute(1)
+                with pytest.raises(BuildError, match=r"a `parallel` in measured group `a`.*\(V36\)"):
+                    with a.parallel("pk", 1):
+                        pass
             with a.submit("store"):
                 with pytest.raises(BuildError, match=r"a `compute` in a `submit` body.*\(V36\)"):
                     a.compute(1)
@@ -2166,11 +2167,11 @@ def test_a_store_that_touches_holds_and_binds_what_it_found():
     with pytest.raises(BuildError, match="waits when full, which only a store of `present: touch` decides"):
         w.build()
     w, P, ds = _wl()
-    with pytest.raises(BuildError, match="a `store` in span `load`"):
+    with pytest.raises(BuildError, match="a `store` in measured group `load`"):
         with w.actor("gpu") as a:
             t = cache("t", lru(), capacity=4)
             with a.timeline("tl", caches=[t]):
-                with a.span("load"):
+                with a.group("mg7", measure="load"):
                     a.store(t, keys("j", 1, 0), present="touch")
     # a store's `bind` and `present="renew"` went with contract 0.29
     w, P, ds = _wl()
@@ -2252,7 +2253,7 @@ def test_entries_in_groups_serialize_and_validate():
                 s.stat(ds.file(when(g.published > 0, g.entry(g.published - 1, "v"), 0)))
             a.stat(ds.file(tl.published))
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     par = ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["parallel"]["body"]
     assert par[0] == {"publish": {"timeline": "tl", "group": {"index": "s"}, "values": {"v": {"index": "s"}}}}
     got = par[1]["stat"]["file"]["file"]["id"]["cond"]
@@ -2395,14 +2396,15 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     stamps that version; a document carrying another, lower or higher, is refused."""
     from aeiou.validate import _load
     schema, check = _load()
-    assert check.VERSIONS == schema["properties"]["ast"]["enum"] and check.FLOOR == check.VERSIONS[0] == "0.33"
+    assert check.VERSIONS == schema["properties"]["ast"]["enum"] and check.FLOOR == check.VERSIONS[0] == "0.36"
     assert sorted(check.VERSIONS, key=check.version_key) == check.VERSIONS
     assert all(v in check.VERSIONS[1:] for v, _, _ in check.SINCE)       # nothing is "added" at the floor
     # the floor rose to 0.32 (2026-12-01, brief item 85, the run's scale reserved) and 0.33 (2026-12-02, brief item 86, V38): a change that is no
     # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements,
     # and 0.35 (2026-12-02, brief item 87) the group
-    assert [(v, what) for v, what, _ in check.SINCE] == [("0.34", "an `answered`"), ("0.34", "an `answer`"), ("0.34", "a `keep`"), ("0.35", "a `group`")]
-    assert check.VERSIONS == ["0.33", "0.34", "0.35"]
+    # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
+    assert check.SINCE == []
+    assert check.VERSIONS == ["0.36"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2411,9 +2413,9 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     synced = _versioned(True).build()
     assert synced["ast"] == "0.99"
     validate(plain), validate(synced)
-    with pytest.raises(BuildError, match=r"v: ast: version `0.33`, but the document holds an `fsync`, which contract `0.99` added"):
-        validate({**synced, "ast": "0.33"})
-    with pytest.raises(BuildError, match=r"v: ast: version `0.99`, but the document holds nothing past contract `0.33`: "
+    with pytest.raises(BuildError, match=r"v: ast: version `0.36`, but the document holds an `fsync`, which contract `0.99` added"):
+        validate({**synced, "ast": "0.36"})
+    with pytest.raises(BuildError, match=r"v: ast: version `0.99`, but the document holds nothing past contract `0.36`: "
                                          r"an abstract carries the lowest version that holds what it uses"):
         validate({**plain, "ast": "0.99"})
     with pytest.raises(BuildError, match="v: ast: "):                    # a version outside the range: the schema's refusal
@@ -2448,7 +2450,7 @@ def _span_outside(body=None, **kw):
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with a.loop("i", 3):
-            with a.span("load", **kw):
+            with a.group("mg8", measure="load", **kw):
                 (body or (lambda a: a.stat(ds.file(1))))(a)
     return w
 
@@ -2465,15 +2467,15 @@ def test_a_timeline_of_run_order_serializes_and_validates():
                 a.stat(ds.file(1))
         return w.build()
     plain = build()
-    assert plain["ast"] == "0.33" and "order" not in plain["actors"]["gpu"]["body"][0]["timeline"]
+    assert plain["ast"] == "0.36" and "order" not in plain["actors"]["gpu"]["body"][0]["timeline"]
     assert build(order="plan") == plain
     ast = build(order="run")
-    assert ast["ast"] == "0.33" and ast["actors"]["gpu"]["body"][0]["timeline"]["order"] == "run"
+    assert ast["ast"] == "0.36" and ast["actors"]["gpu"]["body"][0]["timeline"]["order"] == "run"
     validate(ast)
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.33', '0.34', '0.35'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -2492,7 +2494,7 @@ def test_a_demand_serializes_validates_and_is_contract_0_30():
                 a.demand(turn=i, len=7)
                 a.stat(ds.file(1))
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     d = ast["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"][0]
     assert d == {"demand": {"values": {"len": 7, "turn": {"index": "i"}}}}
     validate(ast)
@@ -2501,7 +2503,7 @@ def test_a_demand_serializes_validates_and_is_contract_0_30():
     with w.actor("gpu") as a:
         with a.timeline("tl"):
             a.demand(n=1)
-    assert w.build()["ast"] == "0.33"
+    assert w.build()["ast"] == "0.36"
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with pytest.raises(BuildError, match=r"demand: outside a timeline, where no order follows the run \(V37\)"):
@@ -2523,23 +2525,23 @@ def test_a_span_outside_a_timeline_serializes_validates_and_is_contract_0_24():
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with a.loop("i", 3):
-            with a.span("load"):
+            with a.group("mg9", measure="load"):
                 a.stat(ds.file(1))
                 with a.parallel("k", 2) as s:
                     with s.phase("part"):
                         s.stat(ds.file(s.index))
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     sp = ast["actors"]["gpu"]["body"][0]["loop"]["body"][0]
-    assert sp["span"]["name"] == "load" and [next(iter(n)) for n in sp["span"]["body"]] == ["stat", "parallel"]
+    assert sp["group"]["measure"] == "load" and [next(iter(n)) for n in sp["group"]["body"]] == ["stat", "parallel"]
     validate(ast)
     # a span in a timeline, as it was
     w, P, ds = _wl()
     with w.actor("gpu") as a:
         with a.timeline("tl"):
-            with a.span("load"):
+            with a.group("mg10", measure="load"):
                 a.stat(ds.file(1))
-    assert w.build()["ast"] == "0.33"
+    assert w.build()["ast"] == "0.36"
 
 
 @pytest.mark.parametrize("body, what", [
@@ -2550,20 +2552,19 @@ def test_a_span_outside_a_timeline_serializes_validates_and_is_contract_0_24():
     (lambda a: a.trace("t.jsonl", "0" * 64), "trace"),
 ])
 def test_a_span_outside_a_timeline_holds_no_compute_and_no_wait_on_another_actor(body, what):
-    with pytest.raises(BuildError, match=rf"a `{what}` in span `load`: outside a timeline a span measures its own ops and a joined "
+    with pytest.raises(BuildError, match=rf"a `{what}` in measured group `load`: outside a timeline it measures its own ops and a joined "
                                          r"`parallel`'s, never compute or a wait on another actor \(V36\)"):
         _span_outside(body).build()
 
 
 def test_a_span_outside_a_timeline_takes_no_staging_and_no_span():
-    with pytest.raises(BuildError, match=r"span `load`: `staging` names a timeline's workers, and no timeline encloses it \(V36\)"):
+    with pytest.raises(BuildError, match=r"measured group `load`: `staging` names a timeline's workers, and no timeline encloses it \(V36\)"):
         _span_outside(staging="store").build()
     def nested(a):
         with a.parallel("k", 2) as s:
-            with s.span("inner"):
+            with s.group("mg11", measure="inner"):
                 pass
-    with pytest.raises(BuildError, match="a span inside span `load`"):
-        _span_outside(nested).build()
+    _span_outside(nested).build()                       # contract 0.36: measured groups nest
 
 
 # ---- contract 0.28: what a cache holds of a key range, as a set (DESIGN_REVIEW.md §3.100) ----
@@ -2592,7 +2593,7 @@ def test_holds_and_sets_serialize_validate_and_are_contract_0_28():
                 a.stat(ds.file(s3[j]))
             a.compute(10)
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
     assert body[1]["holds"]["cache"] == "g3" and body[1]["holds"]["bind"] == "s3" and "keys" in body[1]["holds"]
     assert body[3] == {"set": {"bind": "any", "op": "union", "of": ["s3", "s4"]}}
@@ -2650,8 +2651,8 @@ def test_two_committed_abstracts_time_a_region_with_a_span_outside_a_timeline():
     def spans(nodes, out):
         for n in nodes:
             (kind, v), = n.items()
-            if kind == "span":
-                out.append((v["name"], json.dumps(v["body"])))
+            if kind == "group" and "measure" in v:
+                out.append((v["measure"], json.dumps(v["body"])))
             if isinstance(v, dict):
                 for key in ("body", "then", "else"):
                     if isinstance(v.get(key), list):
@@ -2661,7 +2662,7 @@ def test_two_committed_abstracts_time_a_region_with_a_span_outside_a_timeline():
         doc = json.loads(ast_path(name).read_text())
         found = spans(doc["actors"]["gpu"]["body"], [])
         assert [n for n, _ in found] == [span], name
-        assert doc["ast"] == "0.33", name
+        assert doc["ast"] == "0.36", name
         assert '"compute"' not in found[0][1] and '"barrier"' not in found[0][1] and '"timeline"' not in json.dumps(doc), name
 
 
@@ -2682,7 +2683,7 @@ def test_members_a_strided_parallel_and_lane_keys_serialize_validate_and_are_con
                 s.stat(ds.file(g1[eng].used + h.len))
                 s.release("h")
     ast = w.build()
-    assert ast["ast"] == "0.33"
+    assert ast["ast"] == "0.36"
     tl = ast["actors"]["gpu"]["body"][0]["timeline"]
     assert tl["keyed"] == "lanes"
     assert tl["caches"][0]["count"] == {"param": "n"}
@@ -2700,7 +2701,7 @@ def test_members_a_strided_parallel_and_lane_keys_serialize_validate_and_are_con
         with a.timeline("tl", caches=[cache("g1", lru(), capacity=4)]):
             with a.parallel("s", 3, join=False) as s:
                 s.stat(ds2.file(s.index))
-    assert w2.build()["ast"] == "0.33"
+    assert w2.build()["ast"] == "0.36"
 
 
 def test_the_builder_refuses_a_key_that_is_neither_the_actors_nor_the_lanes():
@@ -2856,7 +2857,7 @@ def test_answered_answer_and_keep_serialize_and_validate():
     with w.actor("gpu", count=1) as a:
         with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
             h = a.holds(c, keys("k", 2, lambda k: k), "own")
-            with a.span("s"):
+            with a.group("mg12", measure="s"):
                 with a.answered("q", 2, "w", bind="got", plan=h, frm=0) as (q, got):
                     a.stat(kv.object(key=q), expect=["ENOENT"])
             with a.loop("i", got.len) as i:
@@ -2866,11 +2867,11 @@ def test_answered_answer_and_keep_serialize_and_validate():
                     with a.otherwise():
                         a.stat(kv.object(key=got[i] + 200))
     ast = w.build()
-    assert ast["ast"] == "0.34"
+    assert ast["ast"] == "0.36"
     tl = ast["actors"]["gpu"]["body"][0]["timeline"]
     ev = tl["caches"][0]["on_evict"]["body"][0]["answer"]
     assert ev["then"] == [{"cond": {"if": {"ne": [{"param": "retry"}, 0]}, "then": [{"keep": {}}]}}]
-    ans = tl["body"][1]["span"]["body"][0]["answered"]
+    ans = tl["body"][1]["group"]["body"][0]["answered"]
     assert (ans["index"], ans["plan"], ans["bind"], ans["from"]) == ("q", "own", "got", 0)
     br = tl["body"][2]["loop"]["body"][0]["submit"]["body"][0]["answer"]
     assert br["match"] == {"errno": ["ENOENT"]} and "stat" in br["op"] and len(br["then"]) == len(br["else"]) == 1
@@ -2894,10 +2895,10 @@ def test_answered_and_answer_are_refused_where_they_mean_nothing():
     with w.actor("gpu", count=1) as a:
         with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
             h = a.holds(c, keys("k", 2, lambda k: k), "own")
-            with pytest.raises(BuildError, match=re.escape("answered: outside a `span`")):
+            with pytest.raises(BuildError, match=re.escape("answered: outside a measured group")):
                 with a.answered("q", 2, "w", bind="got", plan=h):
                     pass
-            with a.span("s"):
+            with a.group("mg13", measure="s"):
                 with pytest.raises(BuildError, match=re.escape("declares no workers `x` (V39)")):
                     with a.answered("q1", 2, "x", bind="g1"):
                         pass
@@ -2908,7 +2909,7 @@ def test_answered_and_answer_are_refused_where_they_mean_nothing():
                     with a.answered("q3", 2, "w", bind="g3"):
                         a.stat(kv.object(key=1))
                 with a.loop("i", 2):
-                    with pytest.raises(BuildError, match=re.escape("in a loop or a condition of span `s`")):
+                    with pytest.raises(BuildError, match=re.escape("in a loop or a condition of measured group `s`")):
                         with a.answered("q4", 2, "w", bind="g4"):
                             pass
             for op, errno, needle in [(lambda: a.compute(1), "ENOENT", "a `compute` in a `submit` body"),
@@ -2934,7 +2935,7 @@ def test_a_group_serializes_binds_where_it_stands_and_validates():
                 x = a.draw("x", uniform(0, 9))
             a.stat(ds.file(x))
     ast = w.build()
-    assert ast["ast"] == "0.35"
+    assert ast["ast"] == "0.36"
     loop = ast["actors"]["gpu"]["body"][0]["loop"]
     assert loop["body"][0] == {"group": {"name": "chunk", "body": [{"let": {"name": "x", "value": {"draw": {"uniform": {"lo": 0, "hi": 9}}}}}]}}
     assert loop["body"][1]["stat"]["file"]["file"]["id"] == {"ref": "x"}
@@ -2962,12 +2963,12 @@ def test_an_answered_stands_in_a_group_of_its_span():
     with w.actor("gpu", count=1) as a:
         with a.timeline("tl", caches=[c], workers={"w": (1, 4096)}, order="run"):
             h = a.holds(c, keys("k", 2, lambda k: k), "own")
-            with a.span("s"):
+            with a.group("mg14", measure="s"):
                 with a.group("look"):
                     with a.answered("q", 2, "w", bind="got", plan=h, frm=0) as (q, got):
                         a.stat(kv.object(key=q), expect=["ENOENT"])
             with a.loop("i", got.len) as i:
                 a.stat(kv.object(key=got[i] + 100))
     ast = w.build()
-    assert ast["ast"] == "0.35"
+    assert ast["ast"] == "0.36"
     validate(ast)

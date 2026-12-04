@@ -40,7 +40,7 @@ fn stat_enoent(f: Value) -> Value {
 /// A timeline of run order with cache `t` (capacity 8), two worker lanes, and `extra` keys, and
 /// a namespace `kv` of 1-byte objects named by their key.
 fn doc(params: Value, caches: Value, body: Value) -> String {
-    json!({"ast": "0.34", "name": "t", "params": params,
+    json!({"ast": "0.36", "name": "t", "params": params,
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "order": "run", "caches": caches,
             "workers": [{"name": "w", "lanes": 2, "staging": 8192}], "body": body}}]}}})
@@ -64,7 +64,7 @@ fn lookup() -> Value {
         {"store": {"cache": "t", "keys": {"index": "a", "from": 1, "count": 1, "key": key(ix("a"))}}},
         {"store": {"cache": "t", "keys": {"index": "b", "from": 3, "count": 1, "key": key(ix("b"))}}},
         {"holds": {"cache": "t", "keys": {"index": "k", "from": 0, "count": 4, "key": key(ix("k"))}, "bind": "own"}},
-        {"span": {"name": "lookup", "body": [{"answered": {"index": "q", "count": 4, "workers": "w", "plan": "own", "bind": "got", "body": [
+        {"group": {"name": crate::common::gname(), "measure": "lookup", "body": [{"answered": {"index": "q", "count": 4, "workers": "w", "plan": "own", "bind": "got", "body": [
             stat_enoent(obj(add(json!(10), ix("q")))),
             {"let": {"name": "f", "value": f}},
             {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"], "expect": ["ENOENT"]}},
@@ -189,20 +189,20 @@ fn answered_and_keep_are_refused_where_they_mean_nothing() {
     let base = lookup();
     // outside a span
     let mut b = base.clone();
-    let ans = b[3]["span"]["body"][0].clone();
+    let ans = b[3]["group"]["body"][0].clone();
     b[3] = ans.clone();
-    has(&refused(doc(json!({}), cache(), b)), "answered: outside a `span`, which is what waits for its bodies (V39)");
+    has(&refused(doc(json!({}), cache(), b)), "answered: outside a measured group, which is what waits for its bodies (V39)");
     // workers not declared
     let mut b = base.clone();
-    b[3]["span"]["body"][0]["answered"]["workers"] = json!("nope");
+    b[3]["group"]["body"][0]["answered"]["workers"] = json!("nope");
     has(&refused(doc(json!({}), cache(), b)), "answered: timeline `tl` declares no workers `nope` (V39)");
     // plan not an array of keys
     let mut b = base.clone();
-    b[3]["span"]["body"][0]["answered"]["plan"] = json!("nope");
+    b[3]["group"]["body"][0]["answered"]["plan"] = json!("nope");
     has(&refused(doc(json!({}), cache(), b)), "answered: `plan` `nope` is no array a `holds`, a `set`, or an `answered` bound before it (V39)");
     // no answering op
     let mut b = base.clone();
-    b[3]["span"]["body"][0]["answered"]["body"] = json!([{"stat": {"file": obj(ix("q"))}}]);
+    b[3]["group"]["body"][0]["answered"]["body"] = json!([{"stat": {"file": obj(ix("q"))}}]);
     has(&refused(doc(json!({}), cache(), b)), "answered: its body declares no answering op, one with `expect` (V39)");
     // a timeline whose order is the plan's
     let planned = doc(json!({}), cache(), base).replace("\"order\":\"run\"", "\"order\":\"plan\"");
@@ -211,7 +211,7 @@ fn answered_and_keep_are_refused_where_they_mean_nothing() {
     let untimed = evicting(1).replace("\"evict\":{\"count\":1,\"every\":100,\"when\":{\"ge\":[{\"entries\":\"t\"},1]}},", "");
     has(&refused(untimed), "cache `t`: a `keep` in its `on_evict` body, and no timed `evict` to take the victim again (V39)");
     let mut b = lookup();
-    b[3]["span"]["body"][0]["answered"]["body"] = json!([stat_enoent(obj(ix("q"))), {"keep": {}}]);
+    b[3]["group"]["body"][0]["answered"]["body"] = json!([stat_enoent(obj(ix("q"))), {"keep": {}}]);
     has(&refused(doc(json!({}), cache(), b)), "keep: outside a cache's `on_evict` body, where there is no victim to keep (V39)");
 }
 
@@ -231,7 +231,7 @@ fn a_run_answers_and_its_log_replays_on_every_backend() {
     let mut body: Vec<Value> = write(1).into_iter().chain(write(2)).collect();
     body.extend([
         json!({"holds": {"cache": "t", "keys": {"index": "k", "from": 0, "count": 4, "key": key(ix("k"))}, "bind": "own"}}),
-        json!({"span": {"name": "lookup", "body": [{"answered": {"index": "q", "count": 4, "workers": "w", "plan": "own", "bind": "got", "body": [stat_enoent(obj(ix("q")))]}}]}}),
+        json!({"group": {"name": crate::common::gname(), "measure": "lookup", "body": [{"answered": {"index": "q", "count": 4, "workers": "w", "plan": "own", "bind": "got", "body": [stat_enoent(obj(ix("q")))]}}]}}),
         json!({"loop": {"index": "i", "to": {"len": "got"}, "body": write(300).into_iter().map(|v| {
             let s = v.to_string().replace("\"key\":300", "\"key\":{\"add\":[300,{\"elem\":{\"array\":\"got\",\"index\":{\"index\":\"i\"}}}]}");
             serde_json::from_str::<Value>(&s).unwrap()
@@ -301,7 +301,7 @@ fn an_answer_branches_on_its_ops_answer() {
 #[test]
 fn an_answered_with_no_plan_plans_every_key_present() {
     let mut body = lookup();
-    body[3]["span"]["body"][0]["answered"].as_object_mut().unwrap().remove("plan");
+    body[3]["group"]["body"][0]["answered"].as_object_mut().unwrap().remove("plan");
     let mut p = Plan::new(model_of(doc(json!({}), cache(), body)), "gpu", 0, 1);
     let ops = ops_of(&mut p);
     assert_eq!(ops.iter().filter(|o| o.starts_with("read ")).count(), 4, "{ops:?}");

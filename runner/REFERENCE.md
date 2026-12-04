@@ -577,7 +577,7 @@ each is a recorded decision and the golden tests pin them.
   and lags are kept whole (each span's two numbers) and concatenated over actors and hosts, so a
   merged report's quantiles are exact. In the text report `spans (D: …)` (~~`timeline spans`~~ until 2026-11-22) and `timeline
   lag (final L of N lanes)`; in the JSON report `timeline` (§12); for a case's constraints
-  `result.span.SPAN.*` and `result.lag.*` (§17).
+  `result.group.MEASURE.*` (`result.span.SPAN.*` until contract 0.36) and `result.lag.*` (§17).
 - **A span outside a timeline** (contract 0.24, V36; `vm.rs`'s `Event::Span`, `run.rs`'s
   `ActorState::span`). The walk marks its begin and its end to the driver; the dry run times
   nothing. A run notes the instant the actor (or the sub-actor of a `parallel` or a `loader`
@@ -597,7 +597,7 @@ each is a recorded decision and the golden tests pin them.
   less its `ready` (the host's, never the system under test's), is a histogram; a run whose
   lateness p99 passes 10 ms (`exec::LATENESS_P99_MAX_NS`, the user's choice) is invalid, exit 1:
   the host could not issue the plan on time. A **certain failure** is a would-be drop, a body
-  lane's L past `--lag-ceiling SECS`, or a case's constraint `result.span.SPAN.window_p99_s` or
+  lane's L past `--lag-ceiling SECS`, or a case's constraint `result.group.MEASURE.window_p99_s` or
   `.max_s` `<=` (or `<`) a number already lost (`case::watches`): the executor keeps D by window
   of planned start while one is watched, and a window **closes** once the planner is past its end
   (or has ended) and every span planned in it has ended; one closing above the number decides
@@ -3221,9 +3221,10 @@ defined once here; a change of a definition is a recorded decision:
 | `result.elapsed_s` | after | seconds from the start gate to the end of the run |
 | `result.busy_fraction` | after | compute × time-scale / (compute × time-scale + stall) over every take of every instance but each instance's first, which waits on the pipeline filling |
 | `result.min_gpu_busy_fraction` | after | the least, over the instances that take, of that busy fraction |
-| `result.span.SPAN.count` | after | the spans named SPAN that ended, in a timeline's lanes (contract 0.20) or outside a timeline (contract 0.24; §2 "D and lag, reported"); SPAN must be a span of the abstract, checked when the lock is read |
-| `result.span.SPAN.sum_s`, `.p50_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median and 99th percentile, and largest, in seconds |
-| `result.span.SPAN.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |
+| `result.group.MEASURE.count` | after | the measured groups of that `measure` that ended (`result.span.SPAN.` until contract 0.36, 2026-12-03), in a timeline's lanes (contract 0.20) or outside a timeline (contract 0.24; §2 "D and lag, reported"); SPAN must be a span of the abstract, checked when the lock is read |
+| `result.group.MEASURE.sum_s`, `.p50_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median and 99th percentile, and largest, in seconds |
+| `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
+| `result.group.MEASURE.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |
 | `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds |
 
 A constraint is checked at the latest time of the names it reads, with integer arithmetic and

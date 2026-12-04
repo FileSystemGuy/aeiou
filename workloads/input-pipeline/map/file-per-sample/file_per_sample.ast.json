@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "file_per_sample",
   "doc": "PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery.",
   "params": {
@@ -444,10 +444,10 @@
     "generator": {
       "script": "file_per_sample.py",
       "sha256": "8039094bacffd1613412b6ef256bfa5f6178e101dacbd2a63fdf3cc1dcf69333",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "e6c5437006bf54d04e359a79c1374cbd6326a3caf84b59031ef7456d9f9887cc"
+    "ast_sha256": "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28"
   }
 }

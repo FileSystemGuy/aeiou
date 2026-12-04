@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "lmcache_shared_fs_reader",
   "doc": "A cold engine in front of the store a lmcache_shared_fs run filled: every lookup hits, every chunk it does not hold is read, nothing is written.",
   "params": {
@@ -1995,10 +1995,10 @@
     "generator": {
       "script": "lmcache_shared_fs.py",
       "sha256": "6907a17ad25af55ec008b5b8a24d0ac1bd3cd89617477c55458d6b34ffe79d04",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "9b6e7756018443f9d1ae0adb96b73f06361107c4ed7f5816171b961c89906417"
+    "ast_sha256": "82be827be003ed1d4c8a7c7beef3df7f1e276b09c704cfbd1fa1cda215f99673"
   }
 }

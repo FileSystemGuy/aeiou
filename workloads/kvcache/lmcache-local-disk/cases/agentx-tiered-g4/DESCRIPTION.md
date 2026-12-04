@@ -83,7 +83,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 - Once (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`), `srv` = 0 to 0:
   - `mkdir` the object of `kvdir` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + srv`.
-- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in the order of the run: a lane's clock after an op is the time the op completed, the bodies of one worker lane and the victims of one eviction lane go one after another, and a lane leaving a span waits for the bodies the span joined, so what its caches hold when a lane asks follows the storage under test. A dry run with no log of a run takes them in planned order. Its caches: cache `g2`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 28,610 entries; a store past it is dropped; cache `g4`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g4.used × 10 ≥ (g4_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g4.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its workers `store4`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws the same on every instance.
+- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in the order of the run: a lane's clock after an op is the time the op completed, the bodies of one worker lane and the victims of one eviction lane go one after another, and a lane leaving a measured group waits for the bodies it joined, so what its caches hold when a lane asks follows the storage under test. A dry run with no log of a run takes them in planned order. Its caches: cache `g2`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 28,610 entries; a store past it is dropped; cache `g4`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g4.used × 10 ≥ (g4_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g4.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its workers `store4`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws the same on every instance.
   - Each victim of cache `g3`, on 4 (`evict_lanes`) eviction lanes at its eviction's planned time:
     - Once (`(if mla ≠ 0 then pp else tp × pp)`), `er` = 0 to 0:
       - `unlink` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + (member + (er × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `er`, key = `victim`, ext = `data`.
@@ -270,13 +270,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_s3` is the indices, of the `max(0, (seq_len(m_seq) div per) − min(run(m_h2 from 0), seq_len(m_seq) div per))` keys `chunk_key(m_seq, j_3, per)`, `j_3` from `min(run(m_h2 from 0), seq_len(m_seq) div per)`, whose keys cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
       - `m_b4` is the indices, of the `max(0, (seq_len(m_seq) div per) − min(run(m_h2 from 0), seq_len(m_seq) div per))` keys `chunk_key(m_seq, j_4, per)`, `j_4` from `min(run(m_h2 from 0), seq_len(m_seq) div per)`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
       - `m_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
-      - Measured as span `lookup`, a request's own storage wait:
+      - Measured as `lookup`, a request's own time:
         - For `m_q3` from 0 while below `min(store_lanes, m_nch − run(m_h2 from 0))`:
-          - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+          - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
             - For `m_q3i` from 0 while below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`:
               - Once (`(if mla ≠ 0 then pp else tp × pp)`), `m_q3k` = 0 to 0:
                 - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_q3k`, key = `chunk_key(m_seq, run(m_h2 from 0) + m_q3 + m_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
-        - For each of the `m_nch − run(m_h2 from 0)` keys `m_q4` from `run(m_h2 from 0)`, on a worker lane of `store4`, the span waiting for them; `m_s4` is the keys whose every answering op succeeded (when no run answers: `m_b4`):
+        - For each of the `m_nch − run(m_h2 from 0)` keys `m_q4` from `run(m_h2 from 0)`, on a worker lane of `store4`, the measured group waiting for them; `m_s4` is the keys whose every answering op succeeded (when no run answers: `m_b4`):
           - Once (`(if mla ≠ 0 then pp else tp × pp)`), `m_q4k` = 0 to 0:
             - `stat` the object of `kv4` named by rank = `m_q4k`, key = `chunk_key(m_seq, m_q4, per)`, ext = `data` (may fail with ENOENT).
       - `m_any` is the indices any of `m_s2`, `m_s3`, `m_s4` holds, ascending.
@@ -287,16 +287,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_n4` = `below(m_a4, run(m_h2 from 0) + m_h3)`.
       - `m_fits` = `m_n3 + m_n4 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − m_u2`.
       - If `m_fits`:
-        - Measured as span `load`, a request's own storage wait, its reads drawing on the staging of `store`:
+        - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
           - For `m_r3` from 0 while below `min(store_lanes, m_n3)`:
-            - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+            - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
               - For `m_r3i` from 0 while below `⌈(m_n3 − m_r3) / store_lanes⌉`:
                 - Once (`(if mla ≠ 0 then pp else tp × pp)`), `m_r3k` = 0 to 0:
                   - `m_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_r3k`, key = `chunk_key(m_seq, m_a3[m_r3 + m_r3i × store_lanes], per)`, ext = `data`.
                   - `open` `m_r3f` (RDONLY).
                   - `read` `m_r3f`: 32 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
                   - `close` `m_r3f`.
-          - For each of the `m_n4` keys `m_r4` from `0`, on a worker lane of `store4`, the span waiting for them; `m_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
+          - For each of the `m_n4` keys `m_r4` from `0`, on a worker lane of `store4`, the measured group waiting for them; `m_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
             - Once (`(if mla ≠ 0 then pp else tp × pp)`), `m_r4k` = 0 to 0:
               - `m_r4f` is the object of `kv4` named by rank = `m_r4k`, key = `chunk_key(m_seq, m_a4[m_r4], per)`, ext = `data`.
               - `open` `m_r4f` (RDONLY) (may fail with ENOENT).
@@ -533,13 +533,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ys_s3` is the indices, of the `max(0, (seq_len(ys_seq) div per) − min(run(ys_h2 from 0), seq_len(ys_seq) div per))` keys `chunk_key(ys_seq, j_19, per)`, `j_19` from `min(run(ys_h2 from 0), seq_len(ys_seq) div per)`, whose keys cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
               - `ys_b4` is the indices, of the `max(0, (seq_len(ys_seq) div per) − min(run(ys_h2 from 0), seq_len(ys_seq) div per))` keys `chunk_key(ys_seq, j_20, per)`, `j_20` from `min(run(ys_h2 from 0), seq_len(ys_seq) div per)`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
               - `ys_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
-              - Measured as span `lookup`, a request's own storage wait:
+              - Measured as `lookup`, a request's own time:
                 - For `ys_q3` from 0 while below `min(store_lanes, ys_nch − run(ys_h2 from 0))`:
-                  - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+                  - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
                     - For `ys_q3i` from 0 while below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`:
                       - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ys_q3k` = 0 to 0:
                         - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_q3k`, key = `chunk_key(ys_seq, run(ys_h2 from 0) + ys_q3 + ys_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
-                - For each of the `ys_nch − run(ys_h2 from 0)` keys `ys_q4` from `run(ys_h2 from 0)`, on a worker lane of `store4`, the span waiting for them; `ys_s4` is the keys whose every answering op succeeded (when no run answers: `ys_b4`):
+                - For each of the `ys_nch − run(ys_h2 from 0)` keys `ys_q4` from `run(ys_h2 from 0)`, on a worker lane of `store4`, the measured group waiting for them; `ys_s4` is the keys whose every answering op succeeded (when no run answers: `ys_b4`):
                   - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ys_q4k` = 0 to 0:
                     - `stat` the object of `kv4` named by rank = `ys_q4k`, key = `chunk_key(ys_seq, ys_q4, per)`, ext = `data` (may fail with ENOENT).
               - `ys_any` is the indices any of `ys_s2`, `ys_s3`, `ys_s4` holds, ascending.
@@ -550,16 +550,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ys_n4` = `below(ys_a4, run(ys_h2 from 0) + ys_h3)`.
               - `ys_fits` = `ys_n3 + ys_n4 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ys_u2`.
               - If `ys_fits`:
-                - Measured as span `load`, a request's own storage wait, its reads drawing on the staging of `store`:
+                - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
                   - For `ys_r3` from 0 while below `min(store_lanes, ys_n3)`:
-                    - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
                       - For `ys_r3i` from 0 while below `⌈(ys_n3 − ys_r3) / store_lanes⌉`:
                         - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ys_r3k` = 0 to 0:
                           - `ys_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_r3k`, key = `chunk_key(ys_seq, ys_a3[ys_r3 + ys_r3i × store_lanes], per)`, ext = `data`.
                           - `open` `ys_r3f` (RDONLY).
                           - `read` `ys_r3f`: 32 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
                           - `close` `ys_r3f`.
-                  - For each of the `ys_n4` keys `ys_r4` from `0`, on a worker lane of `store4`, the span waiting for them; `ys_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
+                  - For each of the `ys_n4` keys `ys_r4` from `0`, on a worker lane of `store4`, the measured group waiting for them; `ys_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
                     - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ys_r4k` = 0 to 0:
                       - `ys_r4f` is the object of `kv4` named by rank = `ys_r4k`, key = `chunk_key(ys_seq, ys_a4[ys_r4], per)`, ext = `data`.
                       - `open` `ys_r4f` (RDONLY) (may fail with ENOENT).
@@ -795,13 +795,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ns_s3` is the indices, of the `max(0, (seq_len(ns_seq) div per) − min(run(ns_h2 from 0), seq_len(ns_seq) div per))` keys `chunk_key(ns_seq, j_35, per)`, `j_35` from `min(run(ns_h2 from 0), seq_len(ns_seq) div per)`, whose keys cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
               - `ns_b4` is the indices, of the `max(0, (seq_len(ns_seq) div per) − min(run(ns_h2 from 0), seq_len(ns_seq) div per))` keys `chunk_key(ns_seq, j_36, per)`, `j_36` from `min(run(ns_h2 from 0), seq_len(ns_seq) div per)`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
               - `ns_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
-              - Measured as span `lookup`, a request's own storage wait:
+              - Measured as `lookup`, a request's own time:
                 - For `ns_q3` from 0 while below `min(store_lanes, ns_nch − run(ns_h2 from 0))`:
-                  - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+                  - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
                     - For `ns_q3i` from 0 while below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`:
                       - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ns_q3k` = 0 to 0:
                         - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_q3k`, key = `chunk_key(ns_seq, run(ns_h2 from 0) + ns_q3 + ns_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
-                - For each of the `ns_nch − run(ns_h2 from 0)` keys `ns_q4` from `run(ns_h2 from 0)`, on a worker lane of `store4`, the span waiting for them; `ns_s4` is the keys whose every answering op succeeded (when no run answers: `ns_b4`):
+                - For each of the `ns_nch − run(ns_h2 from 0)` keys `ns_q4` from `run(ns_h2 from 0)`, on a worker lane of `store4`, the measured group waiting for them; `ns_s4` is the keys whose every answering op succeeded (when no run answers: `ns_b4`):
                   - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ns_q4k` = 0 to 0:
                     - `stat` the object of `kv4` named by rank = `ns_q4k`, key = `chunk_key(ns_seq, ns_q4, per)`, ext = `data` (may fail with ENOENT).
               - `ns_any` is the indices any of `ns_s2`, `ns_s3`, `ns_s4` holds, ascending.
@@ -812,16 +812,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ns_n4` = `below(ns_a4, run(ns_h2 from 0) + ns_h3)`.
               - `ns_fits` = `ns_n3 + ns_n4 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ns_u2`.
               - If `ns_fits`:
-                - Measured as span `load`, a request's own storage wait, its reads drawing on the staging of `store`:
+                - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
                   - For `ns_r3` from 0 while below `min(store_lanes, ns_n3)`:
-                    - On a worker lane of `store`, at this lane's planned time, the span waiting for it:
+                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
                       - For `ns_r3i` from 0 while below `⌈(ns_n3 − ns_r3) / store_lanes⌉`:
                         - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ns_r3k` = 0 to 0:
                           - `ns_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div sessions_copy) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_r3k`, key = `chunk_key(ns_seq, ns_a3[ns_r3 + ns_r3i × store_lanes], per)`, ext = `data`.
                           - `open` `ns_r3f` (RDONLY).
                           - `read` `ns_r3f`: 32 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
                           - `close` `ns_r3f`.
-                  - For each of the `ns_n4` keys `ns_r4` from `0`, on a worker lane of `store4`, the span waiting for them; `ns_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
+                  - For each of the `ns_n4` keys `ns_r4` from `0`, on a worker lane of `store4`, the measured group waiting for them; `ns_ok4` is the keys whose every answering op succeeded (when no run answers: every key):
                     - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ns_r4k` = 0 to 0:
                       - `ns_r4f` is the object of `kv4` named by rank = `ns_r4k`, key = `chunk_key(ns_seq, ns_a4[ns_r4], per)`, ext = `data`.
                       - `open` `ns_r4f` (RDONLY) (may fail with ENOENT).

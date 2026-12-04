@@ -171,7 +171,7 @@ def test_a_cases_own_constraints_read_its_parameters(tmp_path):
         with pytest.raises(BuildError, match=re.escape(needle)):
             _lock(case)
     (case / "case.toml").write_text(toml + '\n[[constraint]]\nexpr = "param.batch >= 1"\nwhy = "x"\n')
-    with pytest.raises(BuildError, match=re.escape("a constraint is `expr` and `doc`")):
+    with pytest.raises(BuildError, match=re.escape("a constraint is `expr`, `doc`, and `invalid`")):
         _lock(case)
     rules.write_text(json.dumps({"rules_version": 1, "constraints": [{"expr": "param.batch >= 1"}]}))
     with pytest.raises(BuildError, match="a rules file names no parameter"):

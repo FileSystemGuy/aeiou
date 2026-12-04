@@ -364,7 +364,7 @@ def shape(name, doc, g4):
         s3 = c.holds(L("g3"), past, tag + "s3")
         b4 = c.holds(L("g4"), past, tag + "b4")                        # G4's books: the plan's answers
         u2 = c.let(tag + "u2", L("g2").used)
-        with c.span("lookup"):
+        with c.group(tag + "lookup", measure="lookup"):
             with c.loop(tag + "q3", min_(P.store_lanes, n - h2)) as q:
                 with c.submit("store", join=True):
                     with c.loop(tag + "q3i", ceil_div(n - h2 - q, P.store_lanes)) as i:
@@ -381,7 +381,7 @@ def shape(name, doc, g4):
         n4 = c.let(tag + "n4", a4.below(h2 + h3))
         fits = c.let(tag + "fits", n3 + n4 <= G2_CHUNKS - u2)
         with c.when(fits):
-            with c.span("load", staging="store"):
+            with c.group(tag + "load", measure="load", staging="store"):
                 with c.loop(tag + "r3", min_(P.store_lanes, n3)) as q:
                     with c.submit("store", join=True):
                         with c.loop(tag + "r3i", ceil_div(n3 - q, P.store_lanes)) as i:
@@ -475,7 +475,7 @@ def shape(name, doc, g4):
         # two spans in turn: the loads are submitted only once every adapter's lookup has answered
         # (`prefetch_controller.py`, `_transition_to_load_phase`, read 2026-11-23, not traced), so a
         # slow adapter's lookup holds the other's loads; a run reports each span's wait by its name
-        with c.span("lookup"):
+        with c.group(tag + "lookup", measure="lookup"):
             # the lookup: every key past G2's hit statted in each adapter, whatever the other holds
             # (0.5.5's storage_manager.py), a key it lacks ENOENT
             for t, nsp, wk in ADAPTERS:
@@ -486,7 +486,7 @@ def shape(name, doc, g4):
                             with c.loop(tag + tg + "k", KVW) as r:           # a lookup a rank (E5)
                                 c.stat(final(nsp, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
         with c.when(fits):
-            with c.span("load", staging="store"):
+            with c.group(tag + "load", measure="load", staging="store"):
                 for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, counts):
                     tg = "r" + t[1]
                     with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:

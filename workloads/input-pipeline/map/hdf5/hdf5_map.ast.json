@@ -1,5 +1,5 @@
 {
-  "ast": "0.33",
+  "ast": "0.36",
   "name": "hdf5_map",
   "doc": "DataLoader over HDF5 containers of fixed-size rows: open, metadata reads, one positioned row read, close per sample.",
   "params": {
@@ -319,10 +319,10 @@
     "generator": {
       "script": "hdf5_map.py",
       "sha256": "b61dbf40e6c8dbb078b09e317c81a874f0f37a7187b53522e515e0d5cacd056c",
-      "builder_version": "0.5.0",
-      "git": "922e0344402d-dirty"
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d"
     },
     "python": "3.12.13",
-    "ast_sha256": "70e3a59d47664a501d05d904a224870ce459b50bd3b0491d62fe70a86ae324b8"
+    "ast_sha256": "2d3007ef03dc75dc7c601767ab4cac8f5cb3c91a5eb63a0f5614fc77fd4da3d8"
   }
 }

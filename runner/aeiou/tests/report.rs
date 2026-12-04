@@ -336,9 +336,10 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     let small = ["shard_bytes=4194304", "hdr_len=[4096, 4096]", "off=[4104, 1052680, 4104, 1052680, 2101256]", "bytes=[1048576, 1048576, 1048576, 1048576, 16384]", "rows=[1, 64, 1, 64, 1]", "row_bytes=[1048576, 16384, 1048576, 16384, 16384]"];
     let (ok, _, err) = out(aeiou("datagen", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2"]));
     assert!(ok, "{err}");
+    let res = crate::common::results("report", "st");
     let (ok, text, err) = out(aeiou("run", "safetensors_load.ast.json", &small).arg("--root").arg(&root).args(["--replicas", "2", "--time-scale", "0"]).arg("--results").arg(res.prefix()));
     assert!(ok, "{text}\n{err}");
-    let d = read(&res.last_report());
+    let d = read(&res.report());
     assert!(d["result"]["mmap"]["maps"].as_u64().unwrap() > 0, "{text}");
     assert_eq!(d["result"]["mmap"]["fstat_calls"], 0, "the abstract asks every size first: {text}");
     assert!(text.contains("backend fstat 0"), "{text}");

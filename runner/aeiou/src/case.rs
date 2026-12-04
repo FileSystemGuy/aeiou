@@ -45,6 +45,9 @@ pub struct Constraint {
     pub expr: Value,
     pub names: Vec<String>,
     pub doc: Option<String>,
+    /// Its failure makes the run invalid, not a valid run that did not pass (P7 (b), the host's
+    /// lateness budget; `invalid = true` in the case).
+    pub invalid: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +133,7 @@ impl Lock {
                 expr: c.get("expr").cloned().ok_or_else(|| anyhow!("constraints/{i}: `expr` missing"))?,
                 names: c.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default(),
                 doc: c.get("doc").and_then(Value::as_str).map(str::to_string),
+                invalid: c.get("invalid").and_then(Value::as_bool).unwrap_or(false),
             });
         }
         Ok(Lock { path: path.to_string(), sha256, name, attributes, runs, identity_frozen, constraints, doc })
@@ -309,9 +313,13 @@ pub const NAMES: &[(&str, When, &str)] = &[
     ("result.min_gpu_busy_fraction", When::After, "the least, over the instances that take, of the busy fraction of that instance's takes but its first"),
 ];
 
-/// A span's statistics, `result.span.<span>.<stat>` (brief item 72 (7) step 5; outside a
-/// timeline since contract 0.24): D's count, sum, nearest-rank p50 and p99, and maximum, and the
-/// worst 5-minute window's p99 by start (planned, or the run's clock outside a timeline), in seconds.
+/// A measured group's statistics, `result.group.<measure>.<stat>` (brief item 72 (7) step 5;
+/// outside a timeline since contract 0.24; `result.span.` until contract 0.36): D's count, sum,
+/// nearest-rank p50 and p99, and maximum, and the worst 5-minute window's p99 by start (planned,
+/// or the run's clock outside a timeline), in seconds. And `pPP_cCC_s` (contract 0.36, P6 (b)):
+/// the upper bound of a CC % confidence interval for D's PPth percentile, distribution-free,
+/// the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) >= CC/100;
+/// infinite (no bound) when no rank up to the count reaches it.
 pub const SPAN_STATS: &[(&str, &str)] = &[
     ("count", "the spans of that name that ended"),
     ("sum_s", "their D summed"),
@@ -330,11 +338,48 @@ fn is_ident(s: &str) -> bool {
     c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
 }
 
-/// The span a `result.span.<span>.<stat>` name reads, with the statistic.
+/// The measured group a `result.group.<measure>.<stat>` name reads, with the statistic.
 fn span_name(name: &str) -> Option<(&str, &str)> {
-    let rest = name.strip_prefix("result.span.")?;
+    let rest = name.strip_prefix("result.group.")?;
     let (span, stat) = rest.split_once('.')?;
-    (is_ident(span) && SPAN_STATS.iter().any(|(s, _)| *s == stat)).then_some((span, stat))
+    (is_ident(span) && (SPAN_STATS.iter().any(|(s, _)| *s == stat) || bound_stat(stat).is_some())).then_some((span, stat))
+}
+
+/// The percentile and confidence of a bound's statistic, `pPP_cCC_s`, each a whole percent
+/// from 1 to 99.
+pub fn bound_stat(stat: &str) -> Option<(u32, u32)> {
+    let (p, c) = stat.strip_prefix('p')?.strip_suffix("_s")?.split_once("_c")?;
+    let num = |x: &str| (!x.is_empty() && x.len() <= 2 && x.bytes().all(|b| b.is_ascii_digit()) && !x.starts_with('0')).then(|| x.parse::<u32>().ok()).flatten();
+    Some((num(p)?, num(c)?))
+}
+
+/// The rank, from 1, of the order statistic that bounds the `p`th quantile above with
+/// confidence `conf`, distribution-free, among `n` values: the least r with
+/// P(Binomial(n, p) < r) >= conf; `None` when no r up to n does (too few values).
+pub fn bound_rank(n: usize, p: f64, conf: f64) -> Option<usize> {
+    // the binomial's cumulative from k = 0, in logarithms: its terms underflow at a large n
+    let (lp, lq) = (p.ln(), (1.0 - p).ln());
+    let mut term = n as f64 * lq; // ln P(X = 0)
+    let mut cum = term;
+    let target = conf.ln();
+    for k in 0..n {
+        // cum is ln P(X <= k) = ln P(X < k + 1)
+        if cum >= target {
+            return Some(k + 1);
+        }
+        term += ((n - k) as f64).ln() - ((k + 1) as f64).ln() + lp - lq;
+        cum = cum.max(term) + (-(cum - term).abs()).exp().ln_1p();
+    }
+    None
+}
+
+/// The bound of `pPP_cCC_s` over D's values sorted ascending, in nanoseconds; infinite when the
+/// values are too few to bound it.
+pub fn bound_of(sorted: &[i64], p: u32, c: u32) -> f64 {
+    match bound_rank(sorted.len(), p as f64 / 100.0, c as f64 / 100.0) {
+        Some(r) => sorted[r - 1] as f64,
+        None => f64::INFINITY,
+    }
 }
 
 pub fn when_of(name: &str) -> Option<When> {
@@ -353,7 +398,7 @@ pub fn when_of(name: &str) -> Option<When> {
 }
 
 /// The constraints certain to fail once a window of planned start closes above them (the user's
-/// choice of 2026-11-14): of the form `result.span.SPAN.window_p99_s <= C` (or `<`), or `.max_s`,
+/// choice of 2026-11-14): of the form `result.group.MEASURE.window_p99_s <= C` (or `<`), or `.max_s`,
 /// a maximum over windows, so one window above C decides it. Others are judged after the run.
 pub fn watches(lock: &Lock) -> Vec<crate::exec::Watch> {
     let mut out = Vec::new();
@@ -379,15 +424,15 @@ pub fn watches(lock: &Lock) -> Vec<crate::exec::Watch> {
     out
 }
 
-/// Every constraint's `result.span.<span>.` names a span the abstract declares (`spans`):
-/// checked when the lock is read, so a misspelled span fails before the run, not after it.
+/// Every constraint's `result.group.<measure>.` names a measured group the abstract declares
+/// (`spans`): checked when the lock is read, so a misspelled one fails before the run, not after.
 pub fn check_span_names(lock: &Lock, spans: &BTreeSet<String>) -> Result<()> {
     for c in &lock.constraints {
         for n in names_in(&c.expr) {
             if let Some((span, _)) = span_name(&n) {
                 if !spans.contains(span) {
                     let have = if spans.is_empty() { "none".to_string() } else { spans.iter().cloned().collect::<Vec<_>>().join(", ") };
-                    bail!("constraint `{}`: the abstract declares no span `{span}` (its spans: {have})", c.text);
+                    bail!("constraint `{}`: the abstract measures no group `{span}` (its measured groups: {have})", c.text);
                 }
             }
         }
@@ -446,7 +491,7 @@ impl Constraint {
             w = w.max(when_of(&n).ok_or_else(|| {
                 let span: Vec<&str> = SPAN_STATS.iter().map(|(s, _)| *s).collect();
                 let lag: Vec<&str> = LAG_STATS.iter().map(|(s, _)| *s).collect();
-                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.span.SPAN.{{{}}}, result.lag.{{{}}})", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","))
+                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.group.MEASURE.{{{},pPP_cCC_s}}, result.lag.{{{}}})", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","))
             })?);
         }
         Ok(w)
@@ -584,6 +629,8 @@ pub fn eval(e: &Value, get: &dyn Fn(&str) -> Option<Num>) -> Result<Num> {
 pub struct Verdict {
     pub text: String,
     pub doc: Option<String>,
+    /// A failure of it makes the run invalid.
+    pub invalid: bool,
     pub when: When,
     pub passed: bool,
     /// Each name it read with its number.
@@ -602,7 +649,7 @@ impl Verdict {
     }
 
     pub fn json(&self) -> Value {
-        json!({"expr": self.text, "doc": self.doc, "when": self.when.name(), "passed": self.passed, "numbers": self.numbers.iter().map(|(n, v)| (n.clone(), Value::String(v.clone()))).collect::<Map<_, _>>()})
+        json!({"expr": self.text, "doc": self.doc, "when": self.when.name(), "passed": self.passed, "invalid": self.invalid, "numbers": self.numbers.iter().map(|(n, v)| (n.clone(), Value::String(v.clone()))).collect::<Map<_, _>>()})
     }
 }
 
@@ -615,7 +662,7 @@ pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>) -> Resu
         }
         let v = eval(&c.expr, get).with_context(|| format!("constraint `{}`", c.text))?;
         let numbers = names_in(&c.expr).into_iter().collect::<BTreeSet<_>>().into_iter().map(|n| { let v = get(&n).map(Num::show).unwrap_or_default(); (n, v) }).collect();
-        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), when, passed: v.truth(), numbers });
+        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), invalid: c.invalid, when, passed: v.truth(), numbers });
     }
     Ok(out)
 }
@@ -677,7 +724,14 @@ pub fn gate_facts(hosts: &[Value], replicas: i64) -> BTreeMap<String, Num> {
 
 /// The results known after the run, from the (merged) report: `result.elapsed_s`, and the busy
 /// fractions over every take but each instance's first, which waits on the pipeline filling.
-pub fn results(report: &crate::run::Report) -> BTreeMap<String, Num> {
+/// Every name a lock's constraints read.
+pub fn constraint_names(lock: &Lock) -> Vec<String> {
+    lock.constraints.iter().flat_map(|c| names_in(&c.expr)).collect()
+}
+
+/// The run's results: every fixed name, and of `wanted` (the names a lock's constraints read)
+/// each measured group's bound, `pPP_cCC_s`, which has no fixed list.
+pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<String, Num> {
     let mut out = BTreeMap::new();
     out.insert("result.elapsed_s".into(), Num::F(report.elapsed.as_secs_f64()));
     let busy = |takes: &[crate::run::TakeRec]| {
@@ -695,12 +749,19 @@ pub fn results(report: &crate::run::Report) -> BTreeMap<String, Num> {
     let s = |ns: i64| Num::F(ns as f64 / 1e9);
     for (name, ds) in &report.stats.spans {
         let m = crate::exec::summarize(ds);
-        out.insert(format!("result.span.{name}.count"), Num::I(m.count as i64));
-        out.insert(format!("result.span.{name}.sum_s"), s(m.sum));
-        out.insert(format!("result.span.{name}.p50_s"), s(m.p50));
-        out.insert(format!("result.span.{name}.p99_s"), s(m.p99));
-        out.insert(format!("result.span.{name}.max_s"), s(m.max));
-        out.insert(format!("result.span.{name}.window_p99_s"), s(m.window_p99));
+        out.insert(format!("result.group.{name}.count"), Num::I(m.count as i64));
+        out.insert(format!("result.group.{name}.sum_s"), s(m.sum));
+        out.insert(format!("result.group.{name}.p50_s"), s(m.p50));
+        out.insert(format!("result.group.{name}.p99_s"), s(m.p99));
+        out.insert(format!("result.group.{name}.max_s"), s(m.max));
+        out.insert(format!("result.group.{name}.window_p99_s"), s(m.window_p99));
+    }
+    for w in wanted {
+        let Some((g, stat)) = span_name(w) else { continue };
+        let (Some((p, c)), Some(ds)) = (bound_stat(stat), report.stats.spans.get(g)) else { continue };
+        let mut d: Vec<i64> = ds.iter().map(|(_, d)| *d).collect();
+        d.sort_unstable();
+        out.insert(w.clone(), Num::F(bound_of(&d, p, c) / 1e9));
     }
     if !report.stats.lane_lag.is_empty() {
         let mut l = report.stats.lane_lag.clone();
@@ -720,12 +781,37 @@ mod tests {
     /// the runner defines; any other is not a name of the runner (brief item 72 (7) step 5).
     #[test]
     fn span_and_lag_names_are_results() {
-        for n in ["result.span.load.count", "result.span.load.sum_s", "result.span.load.p50_s", "result.span.load.p99_s", "result.span.load.max_s", "result.span.load.window_p99_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
+        for n in ["result.group.load.count", "result.group.load.sum_s", "result.group.load.p50_s", "result.group.load.p99_s", "result.group.load.max_s", "result.group.load.window_p99_s", "result.lag.p50_s", "result.lag.p99_s", "result.lag.max_s"] {
             assert_eq!(when_of(n), Some(When::After), "{n}");
         }
-        for n in ["result.span.load", "result.span.load.p98_s", "result.span..p99_s", "result.lag.mean_s", "result.span.a.b.p99_s"] {
+        for n in ["result.group.load", "result.group.load.p98_s", "result.group..p99_s", "result.lag.mean_s", "result.group.a.b.p99_s"] {
             assert_eq!(when_of(n), None, "{n}");
         }
+    }
+
+    /// P6 (b)'s bound: the rank of the order statistic, from the binomial, as the design note
+    /// tabled it (299 values the least at p99 and 95 %, its slowest; 1,000 the 996th); a
+    /// statistic's name `pPP_cCC_s`, whole percents 1 to 99.
+    #[test]
+    fn the_bound_is_the_order_statistic_the_binomial_names() {
+        assert_eq!(bound_rank(298, 0.99, 0.95), None);
+        assert_eq!(bound_rank(299, 0.99, 0.95), Some(299));
+        assert_eq!(bound_rank(1000, 0.99, 0.95), Some(996));
+        assert_eq!(bound_rank(10_000, 0.99, 0.95), Some(9917));
+        // a large count, where the terms underflow as plain numbers
+        assert!(bound_rank(1_000_000, 0.99, 0.95).is_some_and(|r| (990_160..=990_170).contains(&r)));
+        assert_eq!(bound_rank(0, 0.5, 0.5), None);
+        assert_eq!(bound_rank(1, 0.5, 0.5), Some(1));
+        let v: Vec<i64> = (1..=1000).collect();
+        assert_eq!(bound_of(&v, 99, 95), 996.0);
+        assert_eq!(bound_of(&v[..10], 99, 95), f64::INFINITY);
+        assert_eq!(bound_stat("p99_c95_s"), Some((99, 95)));
+        assert_eq!(bound_stat("p9_c5_s"), Some((9, 5)));
+        for bad in ["p100_c95_s", "p0_c95_s", "p09_c95_s", "p99_c95", "p99c95_s", "p_c95_s", "q99_c95_s", "p99_c_s", "p9x_c95_s"] {
+            assert_eq!(bound_stat(bad), None, "{bad}");
+        }
+        assert_eq!(when_of("result.group.ttft.p99_c95_s"), Some(When::After));
+        assert_eq!(when_of("result.group.ttft.p99_c100_s"), None);
     }
 
     /// The results of a run with spans: each span name's statistics in seconds, the worst
@@ -733,20 +819,25 @@ mod tests {
     #[test]
     fn a_runs_spans_and_lag_are_results() {
         let mut r = crate::run::Report::merge_all(vec![]);
-        assert!(!results(&r).keys().any(|k| k.starts_with("result.span.") || k.starts_with("result.lag.")));
+        assert!(!results(&r, &[]).keys().any(|k| k.starts_with("result.group.") || k.starts_with("result.lag.")));
         r.stats.spans.insert("load".into(), vec![(0, 1_000_000_000), (crate::exec::WINDOW_NS, 3_000_000_000)]);
         r.stats.lane_lag = vec![0, 2_000_000_000];
-        let got = results(&r);
+        let wanted = ["result.group.load.p50_c95_s".to_string(), "result.group.load.p99_c95_s".to_string(), "result.group.gone.p99_c95_s".to_string(), "result.elapsed_s".to_string()];
+        let got = results(&r, &wanted);
+        // two values bound the median at 95 % only with the larger (P(X < 2) = 0.75 < 0.95: none)
+        assert_eq!(got["result.group.load.p50_c95_s"], Num::F(f64::INFINITY));
+        assert_eq!(got["result.group.load.p99_c95_s"], Num::F(f64::INFINITY));
+        assert!(!got.contains_key("result.group.gone.p99_c95_s"));
         let f = |n: &str| match got[n] {
             Num::F(x) => x,
             Num::I(x) => x as f64,
         };
-        assert_eq!(f("result.span.load.count"), 2.0);
-        assert_eq!(f("result.span.load.sum_s"), 4.0);
-        assert_eq!(f("result.span.load.p50_s"), 1.0);
-        assert_eq!(f("result.span.load.p99_s"), 3.0);
-        assert_eq!(f("result.span.load.max_s"), 3.0);
-        assert_eq!(f("result.span.load.window_p99_s"), 3.0);
+        assert_eq!(f("result.group.load.count"), 2.0);
+        assert_eq!(f("result.group.load.sum_s"), 4.0);
+        assert_eq!(f("result.group.load.p50_s"), 1.0);
+        assert_eq!(f("result.group.load.p99_s"), 3.0);
+        assert_eq!(f("result.group.load.max_s"), 3.0);
+        assert_eq!(f("result.group.load.window_p99_s"), 3.0);
         assert_eq!(f("result.lag.p50_s"), 0.0);
         assert_eq!(f("result.lag.max_s"), 2.0);
     }
@@ -755,13 +846,13 @@ mod tests {
     /// `window_p99_s` or `max_s` at most (or below) a number; any other form is judged after.
     #[test]
     fn window_and_max_constraints_are_watched() {
-        let c = |t: &str, e: Value| Constraint { text: t.into(), expr: e, names: vec![], doc: None };
+        let c = |t: &str, e: Value| Constraint { text: t.into(), expr: e, names: vec![], doc: None, invalid: false };
         let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null, constraints: vec![
-            c("a", json!({"le": [{"result": "span.load.window_p99_s"}, 2]})),
-            c("b", json!({"lt": [{"result": "span.load.max_s"}, 0.5]})),
-            c("c", json!({"le": [{"result": "span.load.p99_s"}, 2]})),
-            c("d", json!({"ge": [{"result": "span.load.max_s"}, 2]})),
-            c("e", json!({"le": [2, {"result": "span.load.max_s"}]})),
+            c("a", json!({"le": [{"result": "group.load.window_p99_s"}, 2]})),
+            c("b", json!({"lt": [{"result": "group.load.max_s"}, 0.5]})),
+            c("c", json!({"le": [{"result": "group.load.p99_s"}, 2]})),
+            c("d", json!({"ge": [{"result": "group.load.max_s"}, 2]})),
+            c("e", json!({"le": [2, {"result": "group.load.max_s"}]})),
             c("f", json!({"le": [{"result": "elapsed_s"}, 2]})),
         ] };
         let w = watches(&lock);
@@ -775,13 +866,13 @@ mod tests {
     /// never after a long run.
     #[test]
     fn a_constraint_over_an_undeclared_span_is_refused() {
-        let c = |t: &str, n: &str| Constraint { text: t.into(), expr: json!({"le": [{"result": n}, 2]}), names: vec![format!("result.{n}")], doc: None };
+        let c = |t: &str, n: &str| Constraint { text: t.into(), expr: json!({"le": [{"result": n}, 2]}), names: vec![format!("result.{n}")], doc: None, invalid: false };
         let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false,
-            constraints: vec![c("result.span.load.p99_s <= 2", "span.load.p99_s"), c("result.elapsed_s <= 2", "elapsed_s")], doc: Value::Null };
+            constraints: vec![c("result.group.load.p99_s <= 2", "group.load.p99_s"), c("result.elapsed_s <= 2", "elapsed_s")], doc: Value::Null };
         let mut spans = BTreeSet::new();
         spans.insert("load".to_string());
         check_span_names(&lock, &spans).unwrap();
         let e = check_span_names(&lock, &BTreeSet::from(["store".to_string()])).unwrap_err().to_string();
-        assert!(e.contains("constraint `result.span.load.p99_s <= 2`: the abstract declares no span `load` (its spans: store)"), "{e}");
+        assert!(e.contains("constraint `result.group.load.p99_s <= 2`: the abstract measures no group `load` (its measured groups: store)"), "{e}");
     }
 }

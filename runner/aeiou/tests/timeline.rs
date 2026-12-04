@@ -24,7 +24,7 @@ impl<'m, 'a> Sink<'m, 'a> for Rec {
 }
 
 fn doc(params: Value, body: Value) -> String {
-    crate::common::bound_once(json!({"ast": "0.33", "name": "t", "params": params,
+    crate::common::bound_once(json!({"ast": "0.36", "name": "t", "params": params,
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"body": body}}})).to_string()
 }
@@ -308,7 +308,7 @@ fn run_issues_a_timeline_on_every_backend() {
         json!({"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}}),
         json!({"submit": {"workers": "w", "body": write}}), json!({"compute": {"ns": 50_000_000}})];
     session.extend(read.as_array().unwrap().iter().cloned());
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
             "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
@@ -343,7 +343,7 @@ fn run_issues_a_timeline_on_every_backend() {
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("a timeline's planned clock is the workload"), "{err}");
     // an op outside the timeline of an actor whose body has one is not issued yet
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [
             {"let": {"name": "g", "value": {"object": {"namespace": "kv", "fields": {"key": 9}}}}},
@@ -370,7 +370,7 @@ fn blocking_timeline_lanes_reuse_their_threads() {
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}},
         {"compute": {"ns": 300_000_000}}]);
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl",
             "body": [{"loop": {"index": "k", "to": 5, "body": [{"parallel": {"index": "j", "width": 1, "body": session}}]}}]}}]}}}).to_string();
@@ -391,7 +391,7 @@ fn blocking_timeline_lanes_reuse_their_threads() {
 #[test]
 fn a_failing_op_on_a_blocking_timeline_lane_ends_the_run() {
     let rf = |n: &str| json!({"ref": n});
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 2, "body": [
             {"compute": {"ns": {"mul": [{"index": "k"}, 50_000_000]}}},
@@ -416,7 +416,7 @@ fn a_failing_op_on_a_blocking_timeline_lane_ends_the_run() {
 #[test]
 fn a_blocking_timeline_over_many_paths_retires_them() {
     let rf = |n: &str| json!({"ref": n});
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 0, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"loop": {"index": "k", "to": 1500, "body": [
             {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
@@ -441,8 +441,8 @@ fn a_run_reports_its_spans_and_lag() {
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}},
         {"compute": {"ns": 20_000_000}},
-        {"span": {"name": "load", "body": [{"open": {"file": rf("f"), "flags": ["RDONLY"]}}, {"read": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]);
-    let text = json!({"ast": "0.33", "name": "t",
+        {"group": {"name": crate::common::gname(), "measure": "load", "body": [{"open": {"file": rf("f"), "flags": ["RDONLY"]}}, {"read": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]);
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "spans");
@@ -457,16 +457,16 @@ fn a_run_reports_its_spans_and_lag() {
             .output().unwrap();
         let stdout = String::from_utf8_lossy(&r.stdout);
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
-        assert!(stdout.contains("spans (D:"), "{posix}: {stdout}");
+        assert!(stdout.contains("measured groups (D:"), "{posix}: {stdout}");
         assert!(stdout.lines().any(|l| l.trim_start().starts_with("load ") && l.contains("n=3")), "{posix}: {stdout}");
         assert!(stdout.contains("timeline lag (final L of 3 lanes)"), "{posix}: {stdout}");
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
         let tl = &doc["result"]["timeline"];
-        assert_eq!(tl["spans"]["load"]["count"], 3, "{posix}: {tl}");
-        let p99 = tl["spans"]["load"]["p99_ns"].as_i64().unwrap();
-        assert!(p99 > 0 && p99 <= tl["spans"]["load"]["max_ns"].as_i64().unwrap(), "{posix}: {tl}");
-        assert_eq!(tl["spans"]["load"]["windows"][0]["window"], 0, "{posix}: {tl}");
-        assert_eq!(tl["spans"]["load"]["windows"][0]["count"], 3, "{posix}: {tl}");
+        assert_eq!(tl["groups"]["load"]["count"], 3, "{posix}: {tl}");
+        let p99 = tl["groups"]["load"]["p99_ns"].as_i64().unwrap();
+        assert!(p99 > 0 && p99 <= tl["groups"]["load"]["max_ns"].as_i64().unwrap(), "{posix}: {tl}");
+        assert_eq!(tl["groups"]["load"]["windows"][0]["window"], 0, "{posix}: {tl}");
+        assert_eq!(tl["groups"]["load"]["windows"][0]["count"], 3, "{posix}: {tl}");
         assert_eq!(tl["lag"]["lanes"], 3, "{posix}: {tl}");
     }
 }
@@ -486,9 +486,9 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
     session.extend(write("f").as_array().unwrap().iter().cloned());
     session.extend(write("g").as_array().unwrap().iter().cloned());
     session.push(json!({"compute": {"ns": 20_000_000}}));
-    session.push(json!({"span": {"name": "load", "staging": "w", "body": [load("f"), load("g")]}}));
+    session.push(json!({"group": {"name": crate::common::gname(), "measure": "load", "staging": "w", "body": [load("f"), load("g")]}}));
     session.push(json!({"stat": {"file": rf("f")}}));
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
             "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]}}]}}}).to_string();
@@ -509,7 +509,7 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         assert_eq!(fp(&r), fp(&dry), "{posix}: the run's ops are the plan's");
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
-        let s = &doc["result"]["timeline"]["spans"]["load"];
+        let s = &doc["result"]["timeline"]["groups"]["load"];
         assert_eq!(s["count"], 3, "{posix}: {}", doc["result"]["timeline"]);
         // a span with no op of its own: its D is its joined loads' alone, and is not nothing
         assert!(s["p50_ns"].as_i64().unwrap() > 0, "{posix}: {s}");
@@ -518,13 +518,13 @@ fn a_run_waits_in_a_span_for_the_bodies_it_joined_on_every_backend() {
 }
 
 /// The spans an abstract declares, wherever its timelines' lanes hold them: in a loop, a branch of
-/// a `cond`, a `parallel`, or a `phase` (what a constraint's `result.span.SPAN.` is
+/// a `cond`, a `parallel`, or a `phase` (what a constraint's `result.group.SPAN.` is
 /// checked against when the lock is read).
 #[test]
 fn an_abstracts_span_names_are_found_anywhere_in_its_timelines() {
     let st = json!({"stat": {"file": {"file": {"dataset": "d", "id": 1}}}});
-    let sp = |n: &str| json!({"span": {"name": n, "body": [st.clone()]}});
-    let text = json!({"ast": "0.33", "name": "t",
+    let sp = |n: &str| json!({"group": {"name": crate::common::gname(), "measure": n, "body": [st.clone()]}});
+    let text = json!({"ast": "0.36", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 10, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [
             {"loop": {"index": "i", "to": 2, "body": [sp("a")]}},
@@ -547,7 +547,7 @@ fn a_would_be_drop_makes_the_run_invalid() {
         {"submit": {"workers": "store", "body": [{"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]);
     let mut body: Vec<Value> = store(1).as_array().unwrap().clone();
     body.extend(store(2).as_array().unwrap().iter().cloned());
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "store", "lanes": 2, "staging": 4096}], "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "drop");
@@ -584,7 +584,7 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
         body.push(json!({"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": k}}}}}));
         body.extend([json!({"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}), json!({"write": {"file": rf("f"), "len": 4096}}), json!({"close": {"file": rf("f")}})]);
     }
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": body}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "ceiling");
@@ -613,7 +613,7 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
     assert_eq!(code, Some(2), "{err}");
     assert!(err.contains("--lag-ceiling 0: a number of seconds above 0"), "{err}");
     // no timeline: passed over
-    let plain = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+    let plain = json!({"ast": "0.36", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}}).to_string();
     std::fs::write(&ast, plain).unwrap();
@@ -641,7 +641,7 @@ fn a_run_writes_its_series() {
         {"compute": {"ns": {"mul": [{"index": "k"}, 400_000_000]}}},
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
         {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]);
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 4, "body": session}}]}}]}}}).to_string();
     let dir = crate::common::tmpdir("timeline", "series");
@@ -673,7 +673,7 @@ fn a_run_writes_its_series() {
         .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("x").to_str().unwrap(), "--series"]).output().unwrap();
     assert_eq!(r.status.code(), Some(2), "{}", String::from_utf8_lossy(&r.stderr));
     assert!(String::from_utf8_lossy(&r.stderr).contains("--results <PREFIX>") && String::from_utf8_lossy(&r.stderr).contains("needed by --series"), "{}", String::from_utf8_lossy(&r.stderr));
-    let plain = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+    let plain = json!({"ast": "0.36", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("f")}}]}}}).to_string();
     std::fs::write(&ast, plain).unwrap();
@@ -701,7 +701,7 @@ fn a_run_reports_its_worker_and_eviction_lanes() {
     body.extend(store(1).as_array().unwrap().iter().cloned());
     body.extend(store(2).as_array().unwrap().iter().cloned());
     body.push(json!({"compute": {"ns": 1_000_000_000}}));
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "caches": tiers,
             "workers": [{"name": "store", "lanes": 1, "staging": 1 << 20}], "body": body}}]}}}).to_string();
@@ -768,7 +768,7 @@ fn run_reads_each_tiers_hits_from_its_own_namespace() {
         {"set": {"bind": "any", "op": "union", "of": ["a3", "s4"]}}, {"let": {"name": "h", "value": {"run": {"array": "any", "from": 0}}}},
         {"set": {"bind": "a4", "op": "minus", "of": ["s4", "a3"]}},
         read("kv", "a3"), read("kv4", "a4")]);
-    let text = json!({"ast": "0.33", "name": "t",
+    let text = json!({"ast": "0.36", "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1},
                        "kv4": {"pattern": "kv4/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 2}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "caches": [tier("g3"), tier("g4")], "body": body}}]}}}).to_string();

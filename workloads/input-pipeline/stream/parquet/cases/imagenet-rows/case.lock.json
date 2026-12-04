@@ -5,7 +5,7 @@
     {
       "name": "parquet_stream",
       "abstract": "input-pipeline/stream/parquet/parquet_stream.ast.json",
-      "ast_sha256": "808848cd3925188b766e66555092731549af523e6c879a68357144004e4cad2f",
+      "ast_sha256": "1122c815c00e1a923a7bb699eb5c7eda20b502420260425edb169e3bb539f1bb",
       "params": {
         "batch": {"default": 256},
         "cycle": {"default": 4},

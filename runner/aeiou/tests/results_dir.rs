@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 /// One write of one file: a run that takes a moment and writes under `--root`.
 fn plain(dir: &std::path::Path) -> std::path::PathBuf {
     let ast = dir.join("t.ast.json");
-    let doc = json!({"ast": "0.33", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+    let doc = json!({"ast": "0.36", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
             {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}}});
     std::fs::write(&ast, doc.to_string()).unwrap();

@@ -3481,7 +3481,7 @@ fn us(ns: u64) -> String {
 fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
     let t = |ns: i64| us(ns.max(0) as u64);
     if !s.spans.is_empty() {
-        writeln!(out, "spans (D: sum/p50/p99/max; the worst {}-minute window's p99 by start, planned in a timeline, the run's clock outside one):", crate::exec::WINDOW_NS / 60_000_000_000)?;
+        writeln!(out, "measured groups (D: sum/p50/p99/max; the worst {}-minute window's p99 by start, planned in a timeline, the run's clock outside one):", crate::exec::WINDOW_NS / 60_000_000_000)?;
         for (name, ds) in &s.spans {
             let m = crate::exec::summarize(ds);
             writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}", name, t(m.sum), t(m.p50), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;

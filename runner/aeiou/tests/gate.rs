@@ -23,7 +23,7 @@ fn doc(wait: i64) -> String {
                         json!({"close": {"file": f}})]}}),
                     json!({"demand": {"values": {"lane": {"actor": "id"}}}}),
                     json!({"compute": {"ns": wait}}), stat(json!(1)), stat(json!(2))];
-    json!({"ast": "0.33", "name": "gate", "params": {},
+    json!({"ast": "0.36", "name": "gate", "params": {},
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 1}},
         "actors": {"gpu": {"body": [{"timeline": {"name": "tl", "order": "run", "body": lane}}]}}})
     .to_string()

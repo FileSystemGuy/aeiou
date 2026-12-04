@@ -24,7 +24,7 @@ fn doc(order: Option<&str>, body: Value) -> String {
     if let Some(o) = order {
         tl["order"] = json!(o);
     }
-    json!({"ast": if order == Some("run") { "0.33" } else { "0.33" }, "name": "t",
+    json!({"ast": if order == Some("run") { "0.36" } else { "0.36" }, "name": "t",
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
 }
@@ -199,9 +199,9 @@ fn a_worker_lanes_bodies_are_walked_one_after_another() {
 fn the_order_key_is_checked() {
     let bad = doc(Some("run"), json!([])).replace("\"run\"", "\"clock\"");
     assert!(aeiou::load_str(&bad).is_err());
-    let low = doc(Some("run"), json!([])).replace("\"0.33\"", "\"0.31\"");
+    let low = doc(Some("run"), json!([])).replace("\"0.36\"", "\"0.31\"");
     let e = format!("{:#}", aeiou::load_str(&low).err().expect("refused"));
-    assert!(e.contains("0.33"), "{e}");
+    assert!(e.contains("0.36"), "{e}");
     // `order: "plan"` is the default spelled out, which the floor's documents may carry
     let plan = doc(Some("plan"), json!([]));
     aeiou::load_str(&plan).unwrap_or_else(|e| panic!("{e:#}"));
@@ -392,7 +392,7 @@ fn the_kv_abstract_under_run_order() {
 fn a_lane_waits_for_the_bodies_its_span_joined() {
     let body = json!([{"parallel": {"index": "w", "width": 2, "join": false, "body": [
         compute(json!({"mul": [{"index": "w"}, 10]})),
-        {"span": {"name": "load", "body": [{"submit": {"workers": "w", "join": true, "body": [stat(json!({"index": "w"}))]}}]}},
+        {"group": {"name": crate::common::gname(), "measure": "load", "body": [{"submit": {"workers": "w", "join": true, "body": [stat(json!({"index": "w"}))]}}]}},
         lk("h"),
         stat(json!({"add": [{"add": [100, {"mul": [{"index": "w"}, 100]}]}, {"ref": "h"}]})),
     ]}}]);
@@ -419,14 +419,14 @@ fn sessions_doc(order: Option<&str>) -> String {
     let session = json!([
         {"compute": {"ns": {"mul": [{"index": "k"}, 100_000_000]}}},
         {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"index": "k"}}}}}},
-        {"span": {"name": "store", "body": [{"submit": {"workers": "w", "join": true, "body": write}}]}},
+        {"group": {"name": crate::common::gname(), "measure": "store", "body": [{"submit": {"workers": "w", "join": true, "body": write}}]}},
         {"open": {"file": rf("f"), "flags": ["RDONLY"]}}, {"read": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]);
     let mut tl = json!({"name": "tl", "workers": [{"name": "w", "lanes": 2, "staging": 1 << 20}],
         "body": [{"parallel": {"index": "k", "width": 3, "body": session}}]});
     if let Some(o) = order {
         tl["order"] = json!(o);
     }
-    json!({"ast": if order == Some("run") { "0.33" } else { "0.33" }, "name": "t",
+    json!({"ast": if order == Some("run") { "0.36" } else { "0.36" }, "name": "t",
         "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": tl}]}}}).to_string()
 }
@@ -658,12 +658,12 @@ fn the_dry_run_and_the_run_state_the_demand() {
 /// raised the floor past it); one below the floor is refused.
 #[test]
 fn a_demand_is_read_at_the_floor() {
-    let with = json!({"ast": "0.33", "name": "t",
+    let with = json!({"ast": "0.36", "name": "t",
         "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
         "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": [{"demand": {"values": {"n": 1}}}]}}]}}});
     aeiou::load_str(&with.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let mut low = with.clone();
     low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.33` to `0.35`"), "{e}");
+    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.36`"), "{e}");
 }

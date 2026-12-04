@@ -33,13 +33,13 @@ EXPRS = {"published": {"published": "tl"}, "entry": {"entry": {"timeline": "tl",
 
 # the contexts, by the words of the table's first column
 # a row is the first context whose words it holds, so the longer names go first
-CONTEXTS = {"spanout": "`span`'s body outside a timeline", "outside": "An actor's body outside a timeline",
-            "lane": "A timeline's lane", "span": "`span`'s body", "submit": "`submit`'s body", "evict": "`on_evict` body"}
+CONTEXTS = {"spanout": "measured group's body outside a timeline", "outside": "An actor's body outside a timeline",
+            "lane": "A timeline's lane", "span": "measured group's body", "submit": "`submit`'s body", "evict": "`on_evict` body"}
 
 # a refusal for where a statement stands, in either checker's words (the two word them alike)
-PLACEMENT = re.compile(r"inside a timeline|outside a timeline|in a `submit` body|in an `on_evict` body|in span `"
-                       r"|inside span `|inside timeline `|no timeline `tl` encloses|no timeline declares"
-                       r"|outside a `span`, which|outside a cache's `on_evict` body")         # V39's (contract 0.34)
+PLACEMENT = re.compile(r"inside a timeline|outside a timeline|in a `submit` body|in an `on_evict` body|in measured group `"
+                       r"|inside timeline `|no timeline `tl` encloses|no timeline declares"
+                       r"|outside a measured group, which|outside a cache's `on_evict` body")         # V39's (contract 0.34)
 
 F = {"file": {"dataset": "d", "id": 1}}
 O = {"object": {"namespace": "o", "fields": {"k": 0}}}
@@ -75,7 +75,6 @@ INSTANCES = {
     "acquire": {"resource": "r", "n": 1, "hold": "h"},
     "release": {"hold": "h0"},
     "submit": {"workers": "w", "body": [STAT]},
-    "span": {"name": "sp", "body": [STAT]},
     "open": {"file": F, "flags": ["RDONLY"]},
     "close": {"file": F},
     "read": {"file": F, "len": 1},
@@ -139,14 +138,14 @@ def document(ctx: str, node: dict) -> dict:
     if ctx == "lane":
         tl["body"].append(node)
     elif ctx == "span":
-        tl["body"].append({"span": {"name": "outer", "body": [node]}})
+        tl["body"].append({"group": {"name": "outer", "measure": "outer", "body": [node]}})
     elif ctx == "submit":
         tl["body"].append({"submit": {"workers": "w", "body": [node]}})
     elif ctx == "evict":
         ordered["on_evict"] = {"lanes": 1, "body": [node]}
     if not (ctx == "lane" and "release" in node):
         tl["body"].append({"release": {"hold": "h0"}})
-    body = [node] if ctx == "outside" else [{"span": {"name": "outer", "body": [node]}}] if ctx == "spanout" else [{"timeline": tl}]
+    body = [node] if ctx == "outside" else [{"group": {"name": "outer", "measure": "outer", "body": [node]}}] if ctx == "spanout" else [{"timeline": tl}]
     doc = {"ast": check.FLOOR, "name": "t", "params": {"n": {"default": 3}},
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 10, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 2}},
@@ -163,6 +162,8 @@ def placements():
     yield "parallel join:false", {"parallel": {**INSTANCES["parallel"], "join": False}}
     # a store that touches what it finds decides, on a tier that waits, before it changes anything
     yield "store present:touch", {"store": {**copy.deepcopy(INSTANCES["store"]), "present": "touch", "found": "b"}}
+    # a group with a `measure` (contract 0.36, in place of 0.20's `span`) marks a measured region
+    yield "group measure", {"group": {"name": "gm", "measure": "gm", "body": [copy.deepcopy(STAT)]}}
     for name, e in sorted(EXPRS.items()):
         yield f"{name} (expression)", {"stat": {"file": {"file": {"dataset": "d", "id": e}}}}
 
@@ -173,7 +174,9 @@ def by_table(name, node, ctx, effects, allows, joined_only):
     if name.endswith(" (expression)"):
         eff |= effects[name.split()[0]]
     if name == "store present:touch":
-        eff.add("wait")
+        eff.add("stall")
+    if name == "group measure":
+        eff.add("measure")
     if kind in ("submit", "span", "loop", "cond", "phase", "group"):
         eff.add("op")                                   # the `stat` in its body
     if name == "parallel join:false" and joined_only[ctx]:
@@ -236,8 +239,8 @@ def test_now_is_read_in_every_context_of_a_timeline(ctx):
 
 
 @pytest.mark.parametrize("old, new, found", [
-    # the span's row gaining `time`: a `compute` in a span, which V36 refuses
-    ("| A `span`'s body | `op`, ", "| A `span`'s body | `op`, `time`, ", "`compute` in context `span`: the table allows it, the checker refuses it"),
+    # the measured group's row gaining `fork`: a `parallel` in one, which V36 refuses
+    ("| A measured group's body | `op`, ", "| A measured group's body | `op`, `fork`, ", "`parallel` in context `span`: the table allows it, the checker refuses it"),
     # `holds` taken out of the first table: unclassified, so allowed everywhere by the table
     ("| `read` | Reads timeline state | `holds`; the expressions `published`, `entry`, `used`, and `entries` |", "| `read` | Reads timeline state | the expressions `published`, `entry`, `used`, and `entries` |", "`holds` in context `outside`: the table allows it, the checker refuses it"),
     # `entry` taken out: its op allowed in a `submit` body by the table
@@ -245,7 +248,7 @@ def test_now_is_read_in_every_context_of_a_timeline(ctx):
     # a cache's fill taken out: read in an eviction body by the table
     ("the expressions `published`, `entry`, `used`, and `entries` |", "the expressions `published` and `entry` |", "`used (expression)` in context `evict`: the table allows it, the checker refuses it"),
     # the lane's row losing `write`
-    ("`wait`, `read`, `write`, `fork` (joined or not)", "`wait`, `read`, `fork` (joined or not)", "`publish` in context `lane`: the table refuses it, the checker allows it"),
+    ("`stall`, `read`, `write`, `fork` (joined or not)", "`stall`, `read`, `fork` (joined or not)", "`publish` in context `lane`: the table refuses it, the checker allows it"),
 ])
 def test_a_wrong_table_is_caught(old, new, found):
     text = DOC.read_text(encoding="utf-8")

@@ -30,11 +30,9 @@
   "properties": {
     "ast": {
       "enum": [
-        "0.33",
-        "0.34",
-        "0.35"
+        "0.36"
       ],
-      "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.33 since 2026-12-02 (one namespace, rule V38, brief item 86; 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
+      "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
     "name": {
       "$ref": "#/$defs/ident"
@@ -68,7 +66,7 @@
     },
     "params": {
       "type": "object",
-      "description": "Named parameters, overridable from the CLI. `gpus` is reserved: the runner sets it from --replicas. A name has no dot (`ident`), so no parameter takes the name of a runner fact or result (`fact.\u2026`, `result.\u2026`; contract 0.11).",
+      "description": "Named parameters, overridable from the CLI. `gpus` is reserved: the runner sets it from --replicas. A name has no dot (`ident`), so no parameter takes the name of a runner fact or result (`fact.…`, `result.…`; contract 0.11).",
       "propertyNames": {
         "$ref": "#/$defs/ident"
       },
@@ -795,7 +793,7 @@
                   "$ref": "#/$defs/expr"
                 }
               },
-              "description": "The key of whole chunk `chunk` (from 0) of `per` blocks of a `seq`, a non-negative integer: the chained hash of every block to the chunk's end (runner/REFERENCE.md \u00a72), so two sequences give one key exactly when they hold the same blocks up to it (contract 0.16)."
+              "description": "The key of whole chunk `chunk` (from 0) of `per` blocks of a `seq`, a non-negative integer: the chained hash of every block to the chunk's end (runner/REFERENCE.md §2), so two sequences give one key exactly when they hold the same blocks up to it (contract 0.16)."
             },
             "now": {
               "type": "object",
@@ -948,7 +946,7 @@
         },
         "inventory": {
           "$ref": "#/$defs/ident",
-          "description": "The inventory of the named dataset (contract 0.9): the one file its `inventory` declares in its root, of size `count \u00d7 entry`."
+          "description": "The inventory of the named dataset (contract 0.9): the one file its `inventory` declares in its root, of size `count × entry`."
         },
         "consume": {
           "$ref": "#/$defs/ident",
@@ -1090,7 +1088,7 @@
             "framing": {
               "type": "object",
               "additionalProperties": false,
-              "description": "The container framing (v0.2; `layout` until 0.8): file = file_header \u2016 units \u2016 file_footer, aligned; unit = unit_header \u2016 column chunks \u2016 unit_footer, aligned; column chunk = header \u2016 rows, aligned; row = row_header \u2016 fixed \u2016 share of the sample \u2016 row_footer, aligned. Every field is an expression over parameters; absent means 0 (alignments 1). No framing is the packed framing: samples back to back.",
+              "description": "The container framing (v0.2; `layout` until 0.8): file = file_header ‖ units ‖ file_footer, aligned; unit = unit_header ‖ column chunks ‖ unit_footer, aligned; column chunk = header ‖ rows, aligned; row = row_header ‖ fixed ‖ share of the sample ‖ row_footer, aligned. Every field is an expression over parameters; absent means 0 (alignments 1). No framing is the packed framing: samples back to back.",
               "properties": {
                 "unit": {
                   "$ref": "#/$defs/expr",
@@ -1195,7 +1193,7 @@
             },
             "entry": {
               "$ref": "#/$defs/expr",
-              "description": "Bytes per item of `count`: the inventory's size is `count \u00d7 entry`."
+              "description": "Bytes per item of `count`: the inventory's size is `count × entry`."
             }
           },
           "description": "A file list of the dataset (contract 0.9), written by datagen as payload and read through the `inventory` handle in place of a walk. Only a consumed dataset (`map` or `stream`) has one (V22). Under `run --subset` its reads are issued no further than its size at the run's count."
@@ -1690,11 +1688,19 @@
               "$ref": "#/$defs/ident",
               "description": "Keys the draws in it: one group of the name in the document (rule V40)."
             },
+            "measure": {
+              "$ref": "#/$defs/ident",
+              "description": "Contract 0.36 (in place of 0.20's `span`): the group is also a measured part of its lane, reported under this name, `result.group.MEASURE.*`; several groups may share it, their D summed into one result. Absent, the group is structure alone."
+            },
+            "staging": {
+              "$ref": "#/$defs/ident",
+              "description": "A measured group's (contract 0.21 as a span's): the timeline's workers whose staging its reads draw on while in flight, loads into the pool the pending stores hold; past its size, a would-be drop (rule V36: one of the timeline's `workers`; refused on a group with no `measure`)."
+            },
             "body": {
               "$ref": "#/$defs/body"
             }
           },
-          "description": "Statements that are one in their parent (contract 0.35, rule V40; brief item 87): the statements after it keep their sites whatever it holds, and a draw in it is keyed by `name` and its path within it, wherever the group stands, so a helper that writes more or fewer statements moves no draw outside it. Transparent to scope: what it binds is read after it, as inline statements' bindings are, and its statements stand where it stands for every rule (a `let` in a group of a loop's body is one of that body, as `at` reads it). No effect on the ops beyond the draws' keys."
+          "description": "Statements that are one in their parent (contract 0.35, rule V40; brief item 87): the statements after it keep their sites whatever it holds, and a draw in it is keyed by `name` and its path within it, wherever the group stands, so a helper that writes more or fewer statements moves no draw outside it. Transparent to scope: what it binds is read after it, as inline statements' bindings are, and its statements stand where it stands for every rule (a `let` in a group of a loop's body is one of that body, as `at` reads it). No effect on the ops beyond the draws' keys. With `measure` (contract 0.36, 2026-12-03, in place of 0.20's `span`, retired, which raised the floor): a measured part of a lane as well. In a timeline its D, from its launch (planned time plus the lane's lag on entry) to its last op's completion or, when a `compute` ends it, its planned end plus the lag, is reported under `measure`; it may hold a `compute` and an `acquire`, and measured groups nest, but never a `parallel` or a `store` of `present: touch`, and never in a `submit` body. Outside a timeline (contract 0.24): the elapsed time of its body each time it is entered, its own ops and a joined `parallel`'s; there it takes no `staging` and holds no `compute`, `barrier`, `channel`, `put`, `take`, `loader`, `timeline`, or `trace`. No effect on the plan or the fingerprint beyond the draws' keys, as any group's."
         },
         "trace": {
           "type": "object",
@@ -1924,7 +1930,7 @@
         },
         "truncate": {
           "type": "object",
-          "description": "`truncate(2)` of a path, open or not (contract 0.14, DESIGN_REVIEW.md \u00a73.92): the file's size set to `len`. A changing op: never on a dataset (V12) or an input namespace (V14), never on a namespace in an object store (V18).",
+          "description": "`truncate(2)` of a path, open or not (contract 0.14, DESIGN_REVIEW.md §3.92): the file's size set to `len`. A changing op: never on a dataset (V12) or an input namespace (V14), never on a namespace in an object store (V18).",
           "required": [
             "file",
             "len"
@@ -1994,7 +2000,7 @@
                   "WRITE_ZEROES"
                 ]
               },
-              "description": "`fallocate(2)`'s mode flags (contract 0.14, DESIGN_REVIEW.md \u00a73.92). Absent or empty: mode 0, allocate and extend. `KEEP_SIZE` allocates past the end without extending; `PUNCH_HOLE` (only with `KEEP_SIZE`) frees the range; `ZERO_RANGE`, `COLLAPSE_RANGE`, `INSERT_RANGE`, `UNSHARE_RANGE`, `WRITE_ZEROES` as Linux defines them. At most one operation besides `KEEP_SIZE`, which `COLLAPSE_RANGE`, `INSERT_RANGE`, and `WRITE_ZEROES` do not take (V29). Part of the op and of the fingerprint."
+              "description": "`fallocate(2)`'s mode flags (contract 0.14, DESIGN_REVIEW.md §3.92). Absent or empty: mode 0, allocate and extend. `KEEP_SIZE` allocates past the end without extending; `PUNCH_HOLE` (only with `KEEP_SIZE`) frees the range; `ZERO_RANGE`, `COLLAPSE_RANGE`, `INSERT_RANGE`, `UNSHARE_RANGE`, `WRITE_ZEROES` as Linux defines them. At most one operation besides `KEEP_SIZE`, which `COLLAPSE_RANGE`, `INSERT_RANGE`, and `WRITE_ZEROES` do not take (V29). Part of the op and of the fingerprint."
             },
             "expect": {
               "$ref": "#/$defs/expect"
@@ -2112,7 +2118,7 @@
                 "plan",
                 "run"
               ],
-              "description": "Whose order its lanes are stepped in (contract 0.30, DESIGN_REVIEW.md \u00a73.100, the note \"The planner fed by the run: designed and approved\"). `plan`, the default, not written: by planned clock, an op taking no time. `run`: in `aeiou run` a lane's clock after an op is the time the op completed, so the order of the events that touch the timeline's caches, resources, and published entries follows the run, and with it which ops those events lead to; the bodies of one worker lane and the victims of one eviction lane are stepped one after another, and a lane leaving a span waits for the bodies the span joined. A walk nobody feeds (`aeiou dry-run` with no log of a run) steps it as `plan`."
+              "description": "Whose order its lanes are stepped in (contract 0.30, DESIGN_REVIEW.md §3.100, the note \"The planner fed by the run: designed and approved\"). `plan`, the default, not written: by planned clock, an op taking no time. `run`: in `aeiou run` a lane's clock after an op is the time the op completed, so the order of the events that touch the timeline's caches, resources, and published entries follows the run, and with it which ops those events lead to; the bodies of one worker lane and the victims of one eviction lane are stepped one after another, and a lane leaving a span waits for the bodies the span joined. A walk nobody feeds (`aeiou dry-run` with no log of a run) steps it as `plan`."
             },
             "keyed": {
               "enum": [
@@ -2126,7 +2132,7 @@
               "$ref": "#/$defs/body"
             }
           },
-          "description": "Lanes planned together (contract 0.15, DESIGN_REVIEW.md \u00a73.99, rule V30): the body's main line and every sub-actor of a `parallel` in it is a lane with a planned clock, which a `compute` moves by `ns`. The lane planned soonest takes the next step, a tie going to the smaller lane key; a lane runs until its next `compute`. Never a `timeline`, `channel`, `put`, `take`, `loader`, `barrier`, or `trace` inside. Its `caches` (contract 0.16, rule V33) and `resources` (contract 0.18, rule V34) are walked with its lanes, in planned order; a lane that must wait for one is parked until a release, and resumes at the release's planned time. Its `workers` (contract 0.20, rule V36) take the bodies of its lanes' `submit`s. `aeiou run` issues its lanes' ops at their planned times plus each lane's lag (brief item 72 (7))."
+          "description": "Lanes planned together (contract 0.15, DESIGN_REVIEW.md §3.99, rule V30): the body's main line and every sub-actor of a `parallel` in it is a lane with a planned clock, which a `compute` moves by `ns`. The lane planned soonest takes the next step, a tie going to the smaller lane key; a lane runs until its next `compute`. Never a `timeline`, `channel`, `put`, `take`, `loader`, `barrier`, or `trace` inside. Its `caches` (contract 0.16, rule V33) and `resources` (contract 0.18, rule V34) are walked with its lanes, in planned order; a lane that must wait for one is parked until a release, and resumes at the release's planned time. Its `workers` (contract 0.20, rule V36) take the bodies of its lanes' `submit`s. `aeiou run` issues its lanes' ops at their planned times plus each lane's lag (brief item 72 (7))."
         },
         "publish": {
           "type": "object",
@@ -2172,7 +2178,7 @@
               }
             }
           },
-          "description": "What this lane of a timeline asks at this point (contract 0.30, rule V37, DESIGN_REVIEW.md \u00a73.100): integers by name. Issues nothing and changes nothing. Each is hashed with its actor instance and the indices of the loops it stands in, and the hashes are summed into the walk's demand fingerprint, which a dry run prints and a run computes again (`aeiou run --expect-demand`): a timeline of `order: run` has operations that follow the storage under test, and a demand that does not. No value reads what follows the run: a cache's fill (`used`, `entries`), the lane's clock (`now`), what a `holds`, a `set`, or a store's `found` or `taken` bound, or a `let` computed from one."
+          "description": "What this lane of a timeline asks at this point (contract 0.30, rule V37, DESIGN_REVIEW.md §3.100): integers by name. Issues nothing and changes nothing. Each is hashed with its actor instance and the indices of the loops it stands in, and the hashes are summed into the walk's demand fingerprint, which a dry run prints and a run computes again (`aeiou run --expect-demand`): a timeline of `order: run` has operations that follow the storage under test, and a demand that does not. No value reads what follows the run: a cache's fill (`used`, `entries`), the lane's clock (`now`), what a `holds`, a `set`, or a store's `found` or `taken` bound, or a `let` computed from one."
         },
         "array": {
           "type": "object",
@@ -2342,27 +2348,6 @@
             }
           },
           "description": "An op that branches on its answer (contract 0.34, rule V39; brief item 84's stage 2): `op` issued, then `then` walked when its answer is an error `match` names, `else` otherwise (success, or another error it expects), each holding only ops, as a `submit`'s body. In a timeline whose order follows the run, on any of its lanes: the run feeds the answer and its order log holds it; a walk given the log takes it from there, and a walk nobody feeds takes `plan`. LMCache's `stat` before a store, on the adapter's worker: the file written when it answers `ENOENT`."
-        },
-        "span": {
-          "type": "object",
-          "required": [
-            "name",
-            "body"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "$ref": "#/$defs/ident"
-            },
-            "staging": {
-              "$ref": "#/$defs/ident",
-              "description": "Contract 0.21: the timeline's workers whose staging this span's reads draw on while in flight, loads into the pool the pending stores hold; past its size, a would-be drop (rule V36: one of the timeline's `workers`)."
-            },
-            "body": {
-              "$ref": "#/$defs/body"
-            }
-          },
-          "description": "A measured part of a timeline's lane (contract 0.20, rule V36): in a run, its D, from its launch (planned time plus the lane's lag on entry) to its last op's completion, is reported by `name`, a request's own storage wait. No effect on the plan or the fingerprint. Never in another span or a `submit` body, and never holding a `compute`, `parallel`, `acquire`, or a `store` of `present: touch` (a `lookup` until contract 0.22), which move or wait on the planned clock. With `staging` (contract 0.21) its reads draw on those workers' staging. Outside a timeline (contract 0.24, rule V36): the elapsed time of its body each time it is entered, from the instant its actor reaches it to its last op's completion and the end of every `parallel` in it, reported by `name` under the same statistics; there it takes no `staging` and holds no `compute`, `barrier`, `channel`, `put`, `take`, `loader`, `timeline`, or `trace`, anywhere in it: its own ops and a joined `parallel`'s, never emulated compute or a wait on another actor."
         },
         "holds": {
           "type": "object",
@@ -2550,7 +2535,7 @@
     },
     "source": {
       "type": "object",
-      "description": "A value the storage reports (contract 0.11, DESIGN_REVIEW.md \u00a73.78 point 11): `st_blksize`, read before the gate by `stat` of the first file of dataset `of` or (contract 0.12) of namespace `of`: the first object its manifest lists for an input namespace (the manifest where it lists none), a probe file created and removed in its root for an output one (`aeiou dry-run --st-blksize` in place of the storage), `fallback` where the storage reports none (an object store). The system under test's by the interposition test: the workload id covers the rule, the report the number. Rule V28.",
+      "description": "A value the storage reports (contract 0.11, DESIGN_REVIEW.md §3.78 point 11): `st_blksize`, read before the gate by `stat` of the first file of dataset `of` or (contract 0.12) of namespace `of`: the first object its manifest lists for an input namespace (the manifest where it lists none), a probe file created and removed in its root for an output one (`aeiou dry-run --st-blksize` in place of the storage), `fallback` where the storage reports none (an object store). The system under test's by the interposition test: the workload id covers the rule, the report the number. Rule V28.",
       "required": [
         "from",
         "of",
@@ -2627,7 +2612,7 @@
               "$ref": "#/$defs/expr"
             }
           },
-          "description": "Timed eviction (contract 0.19, rule V33): at every planned instant k \u00d7 `every` ns from the timeline's start, while lanes remain and before any lane's step at that instant, if `when` holds, the `count` entries least in `order` that no lane holds are evicted; never at store. `when` and `count` read parameters, literals, and `cache`; `every` parameters and literals. Needs a `capacity` and an `order`; not with `full` `wait`."
+          "description": "Timed eviction (contract 0.19, rule V33): at every planned instant k × `every` ns from the timeline's start, while lanes remain and before any lane's step at that instant, if `when` holds, the `count` entries least in `order` that no lane holds are evicted; never at store. `when` and `count` read parameters, literals, and `cache`; `every` parameters and literals. Needs a `capacity` and an `order`; not with `full` `wait`."
         },
         "on_evict": {
           "type": "object",

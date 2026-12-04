@@ -25,7 +25,7 @@ fn passes(wrap: bool) -> Value {
     let mut inner = file(base.clone(), json!(["WRONLY", "CREAT"]), "write").as_array().unwrap().clone();
     inner.push(json!({"parallel": {"index": "k", "width": 2, "body": file(json!({"add": [base.clone(), {"add": [{"index": "k"}, 1]}]}), json!(["WRONLY", "CREAT"]), "write")}}));
     inner.push(json!({"phase": {"name": "back", "body": file(base, json!(["RDONLY"]), "read")}}));
-    let pass = if wrap { json!([{"span": {"name": "pass", "body": inner}}]) } else { json!(inner) };
+    let pass = if wrap { json!([{"group": {"name": crate::common::gname(), "measure": "pass", "body": inner}}]) } else { json!(inner) };
     json!([{"loop": {"index": "i", "to": 4, "body": pass}}, {"compute": {"ns": 1000}}])
 }
 
@@ -40,7 +40,7 @@ fn a_span_outside_a_timeline_leaves_the_plan_as_it_was() {
     let dir = crate::common::tmpdir("spans", "plan");
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let mut fps = Vec::new();
-    for (name, version, wrap) in [("bare", "0.33", false), ("span", "0.33", true)] {
+    for (name, version, wrap) in [("bare", "0.36", false), ("span", "0.36", true)] {
         let p = dir.join(format!("{name}.ast.json"));
         std::fs::write(&p, doc(version, passes(wrap))).unwrap();
         let o = std::process::Command::new(aeiou).args(["dry-run", p.to_str().unwrap(), "--replicas", "1"]).output().unwrap();
@@ -60,7 +60,7 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
     let dir = crate::common::tmpdir("spans", "run");
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let p = dir.join("t.ast.json");
-    std::fs::write(&p, doc("0.33", passes(true))).unwrap();
+    std::fs::write(&p, doc("0.36", passes(true))).unwrap();
     let a = p.to_str().unwrap();
     let dry = std::process::Command::new(aeiou).args(["dry-run", a, "--replicas", "1"]).output().unwrap();
     assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
@@ -79,7 +79,7 @@ fn a_run_reports_a_span_outside_a_timeline_on_every_backend() {
         assert_eq!(fingerprint(&r), fingerprint(&dry), "{posix}: the run's ops are the plan's");
         assert!(out.lines().any(|l| l.trim_start().starts_with("pass ") && l.trim_end().ends_with("n=4")), "{posix}: {out}");
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
-        let s = &doc["result"]["timeline"]["spans"]["pass"];
+        let s = &doc["result"]["timeline"]["groups"]["pass"];
         assert_eq!(s["count"], 4, "{posix}: {}", doc["result"]["timeline"]);
         let (sum, max, p50) = (s["sum_ns"].as_i64().unwrap(), s["max_ns"].as_i64().unwrap(), s["p50_ns"].as_i64().unwrap());
         assert!(p50 > 0 && max >= p50 && sum >= max && sum < took, "{posix}: {s}");
@@ -99,12 +99,12 @@ fn a_span_in_a_parallels_sub_actors_is_timed_in_each() {
     let aeiou = env!("CARGO_BIN_EXE_aeiou");
     let query = json!([
         {"let": {"name": "f", "value": obj(json!({"add": [{"mul": [{"index": "th"}, 10]}, {"index": "q"}]}))}},
-        {"span": {"name": "query", "body": [
+        {"group": {"name": crate::common::gname(), "measure": "query", "body": [
             {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "f"}, "len": 8192}}, {"close": {"file": {"ref": "f"}}}]}},
         {"compute": {"ns": 1000}}]);
     let body = json!([{"parallel": {"index": "th", "width": 2, "body": [{"loop": {"index": "q", "to": 3, "body": query}}]}}]);
     let p = dir.join("t.ast.json");
-    std::fs::write(&p, doc("0.33", body)).unwrap();
+    std::fs::write(&p, doc("0.36", body)).unwrap();
     for posix in ["sync", "io_uring", "libaio", "posix-aio", "mmap"] {
         let root = dir.join(posix);
         std::fs::create_dir_all(&root).unwrap();
@@ -115,7 +115,7 @@ fn a_span_in_a_parallels_sub_actors_is_timed_in_each() {
             .unwrap();
         assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
-        let s = &doc["result"]["timeline"]["spans"]["query"];
+        let s = &doc["result"]["timeline"]["groups"]["query"];
         assert_eq!(s["count"], 6, "{posix}: {}", doc["result"]["timeline"]);
         assert!(s["p50_ns"].as_i64().unwrap() > 0, "{posix}: {s}");
     }
@@ -128,19 +128,20 @@ fn a_span_in_a_parallels_sub_actors_is_timed_in_each() {
 fn the_validator_holds_a_span_outside_a_timeline_to_its_rules() {
     let refused = |version: &str, body: Value| aeiou::validate::check(&aeiou::ast::parse(&doc(version, body)).expect("parses"));
     let stat = json!({"stat": {"file": obj(json!(0))}});
-    let span = |name: &str, body: Value| json!({"span": {"name": name, "body": body}});
-    assert_eq!(refused("0.33", json!([span("a", json!([stat.clone(), {"parallel": {"index": "k", "width": 2, "body": [stat.clone()]}}]))])), Vec::<String>::new());
-    let why = "outside a timeline a span measures its own ops and a joined `parallel`'s, never compute or a wait on another actor (V36)";
+    let span = |name: &str, body: Value| json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}});
+    assert_eq!(refused("0.36", json!([span("a", json!([stat.clone(), {"parallel": {"index": "k", "width": 2, "body": [stat.clone()]}}]))])), Vec::<String>::new());
+    let why = "outside a timeline it measures its own ops and a joined `parallel`'s, never compute or a wait on another actor (V36)";
     for (node, what) in [(json!({"compute": {"ns": 1}}), "compute"), (json!({"barrier": {"scope": "host"}}), "barrier"),
                          (json!({"loader": {"name": "q", "index": "b", "workers": 1, "prefetch": 1, "batches": 1, "body": []}}), "loader"),
                          (json!({"timeline": {"name": "tl", "body": []}}), "timeline")] {
-        let e = refused("0.33", json!([span("a", json!([{"loop": {"index": "i", "to": 1, "body": [node]}}]))]));
-        assert!(e.iter().any(|m| m.ends_with(&format!("a `{what}` in span `a`: {why}"))), "{what}: {e:#?}");
+        let e = refused("0.36", json!([span("a", json!([{"loop": {"index": "i", "to": 1, "body": [node]}}]))]));
+        assert!(e.iter().any(|m| m.ends_with(&format!("a `{what}` in measured group `a`: {why}"))), "{what}: {e:#?}");
     }
-    let e = refused("0.33", json!([{"span": {"name": "a", "staging": "w", "body": []}}]));
-    assert!(e.iter().any(|m| m.ends_with("span `a`: `staging` names a timeline's workers, and no timeline encloses it (V36)")), "{e:#?}");
-    let e = refused("0.33", json!([span("a", json!([{"parallel": {"index": "k", "width": 1, "body": [span("b", json!([]))]}}]))]));
-    assert!(e.iter().any(|m| m.ends_with("a span inside span `a`: a lane's wait is measured once (V36)")), "{e:#?}");
+    let e = refused("0.36", json!([{"group": {"name": crate::common::gname(), "measure": "a", "staging": "w", "body": []}}]));
+    assert!(e.iter().any(|m| m.ends_with("measured group `a`: `staging` names a timeline's workers, and no timeline encloses it (V36)")), "{e:#?}");
+    // contract 0.36: measured groups nest, a sub-actor's inside its parent's
+    let e = refused("0.36", json!([span("a", json!([{"parallel": {"index": "k", "width": 1, "body": [span("b", json!([]))]}}]))]));
+    assert!(e.is_empty(), "{e:#?}");
     // contract 0.24 is below the floor since 2026-11-23: no version distinguishes a document with such a span
-    assert_eq!(refused("0.33", json!([span("a", json!([]))])), Vec::<String>::new());
+    assert_eq!(refused("0.36", json!([span("a", json!([]))])), Vec::<String>::new());
 }

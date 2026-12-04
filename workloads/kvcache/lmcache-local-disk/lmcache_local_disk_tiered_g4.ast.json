@@ -1,5 +1,5 @@
 {
-  "ast": "0.35",
+  "ast": "0.36",
   "name": "lmcache_local_disk_tiered_g4",
   "doc": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2, and two L2 adapters, G3 and G4, each a directory under test.",
   "params": {
@@ -16912,8 +16912,9 @@
                                   }
                                 },
                                 {
-                                  "span": {
-                                    "name": "lookup",
+                                  "group": {
+                                    "name": "m_lookup",
+                                    "measure": "lookup",
                                     "body": [
                                       {
                                         "loop": {
@@ -17515,8 +17516,9 @@
                                     },
                                     "then": [
                                       {
-                                        "span": {
-                                          "name": "load",
+                                        "group": {
+                                          "name": "m_load",
+                                          "measure": "load",
                                           "staging": "store",
                                           "body": [
                                             {
@@ -29583,8 +29585,9 @@
                                                           }
                                                         },
                                                         {
-                                                          "span": {
-                                                            "name": "lookup",
+                                                          "group": {
+                                                            "name": "ys_lookup",
+                                                            "measure": "lookup",
                                                             "body": [
                                                               {
                                                                 "loop": {
@@ -30186,8 +30189,9 @@
                                                             },
                                                             "then": [
                                                               {
-                                                                "span": {
-                                                                  "name": "load",
+                                                                "group": {
+                                                                  "name": "ys_load",
+                                                                  "measure": "load",
                                                                   "staging": "store",
                                                                   "body": [
                                                                     {
@@ -42274,8 +42278,9 @@
                                                           }
                                                         },
                                                         {
-                                                          "span": {
-                                                            "name": "lookup",
+                                                          "group": {
+                                                            "name": "ns_lookup",
+                                                            "measure": "lookup",
                                                             "body": [
                                                               {
                                                                 "loop": {
@@ -42877,8 +42882,9 @@
                                                             },
                                                             "then": [
                                                               {
-                                                                "span": {
-                                                                  "name": "load",
+                                                                "group": {
+                                                                  "name": "ns_load",
+                                                                  "measure": "load",
                                                                   "staging": "store",
                                                                   "body": [
                                                                     {
@@ -47156,11 +47162,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "2423fc7699e146fe7900417ab6c5b1d73d7e7ef8102510798813ae9cb5eba41b",
-      "builder_version": "0.5.0",
-      "git": "bab3c7c88af6-dirty"
+      "sha256": "b3c13491d77bb8ecf8353015abb508a144be2ee216b638cbb1f52b0726ae760a",
+      "builder_version": "0.6.0",
+      "git": "1c893cd61b9d-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "fc6fdd986b34583a1d03068a8be1ed12304301ad9e9cda0ef79282bbf3f9d0c0"
+    "ast_sha256": "0b0c9572e301a421b9bbd2a34b5c13bdaac757d10d0f1bd857d91083e4e9e14b"
   }
 }

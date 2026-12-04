@@ -43,7 +43,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 ### The `gpu` actor (2 instances, one per GPU)
 
 - Phase `restore`:
-  - Measured as span `load`, the elapsed time of what follows, each time it is entered:
+  - Measured as `load`, the elapsed time of what follows, each time it is entered:
     - `m` is the object of `ckpt_meta` named by step = 100 (`restore_step`), name = `.metadata`.
     - `open` `m` (RDONLY|CLOEXEC).
     - `fstat` `m`.
