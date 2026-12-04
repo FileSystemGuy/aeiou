@@ -2112,6 +2112,32 @@ numbers; the order is this note's.
         steps, an error budget on the host's lateness in place of 10 ms, recompute as timing; the
         user's transcripts measured by `kit/cc_timing.py`; next, the corpus's gaps fitted as tool
         and human parts.
+        *Decided, all of it, 2026-12-03* (the same note, "Decided: P1" to "P7", and "The build
+        plan"): the timing `062126`'s own gaps, classified human or tool by a classifier trained
+        on `cc-traces-0`'s labels; P3 a request's compute a demand part and a recompute part past
+        the longest found prefix, decode fixed at the engine's slots, interim roofline constants;
+        P2 every request's absolute time to first token judged at p99; P1 `sessions_copy` the
+        sessions alive at once a copy, the WG's constant a case (the largest whose ideal-storage
+        floor is under α × the threshold), a pre-history of horizon H, every run from the
+        canonical state at time zero (brief item 59's state, made by `datagen`, reset from the
+        order log); P6 k runs at one seed, all to pass, a distribution-free 95 % upper bound in
+        place of a minimum count; P7 the SLA a case's constraint, the lateness budget a
+        constraint that invalidates, contracts 0.36 to 0.38, `--results PREFIX` a directory a run
+        checked at the gate on every host for being shared and apart from the system under test.
+        **Build plan, approved by the user 2026-12-03, not started:** stage 0, Scout's architecture
+        checked against its configuration (done the same day); 1, `--results` and the gate's
+        results check, for every workload; 2, contract 0.36, `group` with `measure` (`span`
+        retired, the floor 0.36), measured groups holding `acquire` and `compute` and nesting,
+        `result.group.` and the bound's names, a constraint's `invalid`; 3, contract 0.37, the
+        demand and recompute parts of `compute`, the demand clock an expression, a timeline's W,
+        M, and H, the floor and L̄ from the dry run, `aeiou run` refusing H > 0; 4, the KV
+        generator (the classifier in `kit/`, turns of steps, P3's compute, the `ttft` group, the
+        new `sessions_copy`) and the Scout case (its SLA and lateness constraints, the floor in
+        `shape.json`, the catalog's α check), runs at H = 0; 5, contract 0.38, brief item 59's
+        state, `datagen`'s canonical fill with ages and its reset from the order log, the
+        refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
+        `datagen` or the runner, tested on a toy abstract); 6, the report's fields and the
+        documents. Each stage tests first, coverage over 90 %, the full check.
     *G3's visibility is not assumed (the user, 2026-11-24):* "G3 assumes that the G3 cache is
     visible to only a single system (ie: 8 GPUs), while G4 is visible to all the systems in a pod.
     There are some systems that can bring node-local NVMe drive(s) into visibility for the whole

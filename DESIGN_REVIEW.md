@@ -15934,8 +15934,8 @@ moment was set aside: closer to a GPU, and allowed by the rule as timing only, b
 out of the demand, the demand clock would need a batch of its own, and a slow system's emptier
 batches would shorten its decodes and hide part of its slowness; to be reopened only if the Scout
 capture shows decode varying much with the batch at the loads judged. (d) Until the Scout capture
-calibrates them, interim constants from a roofline: Scout's 17B active parameters, 3.7×10¹⁰ FLOPs
-a token; attention over the whole context in 12 of 48 layers (the others chunked at 8,192 tokens),
+calibrates them, interim constants from a roofline: Scout's 17B active parameters, ~~3.7×10¹⁰~~
+3.5×10¹⁰ FLOPs a token (stage 0, below; b ~~19~~ 18 µs); attention over the whole context in 12 of 48 layers (the others chunked at 8,192 tokens),
 about 2.5×10⁵ FLOPs a token per token of context; eight H100s at 25 % of 7.9 PFLOP/s; so b about
 19 µs, c about 1.2×10⁻¹⁰ s, a about 30 ms (76k tokens recomputed at a 219k context about 3.1 s);
 decode about 25 ms a token at 16 sequences and a 219k context. Scout's architecture is from
@@ -16153,6 +16153,53 @@ export mounted twice under different paths by a server that hides it, which (2) 
 check belongs to the gate, not to KV, in one module every subcommand that writes a run's results
 over several hosts calls (`aeiou run`, and `aeiou datagen` and `aeiou-trace capture` when they
 take `--results`); every workload has it without asking.
+
+*The build plan, approved (2026-12-03; the user's "propose the staged build plan", the question
+whether `datagen` works from the abstract, and "Yes, I agree to your recommendations on those
+three questions, proceed").* Seven stages, each a commit or a few, tests first, coverage over 90 %,
+the full check before each push; stage 1 independent, 2 → 3 → 4 → 5 a chain, 6 last; the contract
+in three steps, one a stage. (0) Scout's architecture checked against its configuration. (1)
+`--results PREFIX` and the gate's results check (P7 (f)), for every workload, first so that later
+stages build on it: `--order-log` and `--report-json` gone, `dry-run --order` taking the run's
+directory. (2) Contract 0.36: `group {name, measure, staging, body}`, `span` retired, the floor
+0.36; measured groups holding `acquire` and `compute` and nesting; `result.group.` and the
+`pPP_cCC_s` names; a constraint's `invalid`; the builder, schema (V36 rewritten), parser,
+checkers, `describe.py`, and the digest; the dcp and KV abstracts regenerated, a moved fingerprint
+recorded. (3) Contract 0.37: `compute`'s demand and recompute parts, the demand clock an
+expression, a timeline's W, M, and H (the judged window, the cut at W + M, the history from −H);
+the dry run walking the pre-history and reporting the floor and L̄; `aeiou run` refusing H > 0
+until (5), since without the state its accounting would claim files that are not there. (4) The
+KV generator and the Scout case: the classifier in `kit/` with its tests and accuracy, the fit's
+tables from `062126` classified; turns of steps; P3's compute in place of `api_time`, interim
+constants in the accelerator fragment, marked; the `ttft` measured group with its parts;
+`sessions_copy`'s meaning, Scout's value from the floor at α 0.5, marked interim; the SLA and
+lateness constraints (the threshold a placeholder until the WG's); the floor in `shape.json` and
+the catalog's α check; runs at H = 0. (5) Contract 0.38, the largest: brief item 59's state
+declared, its manifest (the plan's identity) and dirty marker (the run's directory); `datagen`
+writing the canonical G3 and G4 with each file's ages from the plan, resetting from a run's order
+log, a `stat` a key without it, a sweep's difference; the refusals; the run's startup walk setting
+the whole state at time zero; H > 0. **All of it from the abstract** (the user's question): which
+files, their sizes, contents, and ages come from the same planner walking the abstract's own
+stores, unlinks, and evictions over [−H, 0), into the namespaces it declares as such state; no KV
+in `datagen` or the runner, held by tests on a toy abstract, so a vector index restarted over its
+files (item 59's other case) would use it unchanged. (6) The report's remaining fields; the
+README's Status, `QUICKSTART.md` (keep the run's directory until reset), the man pages, the
+runner's reference, the mechanism's and case's READMEs, `WGRulesToDo.md` (the threshold, α, p and
+confidence, k, the audit seed, the separation rule); a release if the user wants one. Risks to
+measure, not guess: the startup walk's time over 24 h of pre-history; the first fill's time at
+Rust datagen's speed; a measured group's D where it joins worker bodies. Outside the plan: the
+Scout capture, the WG's numbers, IO500.
+
+*Stage 0, done (2026-12-03).* Scout's `config.json` (unsloth's mirror of Meta's weights, read the
+same day): 48 layers, hidden 5,120, 40 query heads and 8 KV heads of 128, `attention_chunk_size`
+8,192, `no_rope_layers` 36 of 48 set (those chunked local, RoPE; the other 12 global, no RoPE), 16
+experts with one routed a token and a shared expert in every layer (`intermediate_size` 8,192),
+vocabulary 202,048. P3 (d)'s structure holds: 12 global layers, 2.46×10⁵ FLOPs a token per token
+of context. Its per-token count is a little high: attention's projections 3.0B, the shared and
+routed experts 12.1B, the output head 1.0B, about 16.1B weights a token, 3.2×10¹⁰ FLOPs, with the
+local layers' attention (about 3×10⁹ at their mean window) 3.5×10¹⁰ in place of 3.7×10¹⁰, so b
+about 18 µs in place of 19 (P3 (d) amended); the KV a token of the global layers, 49,152 bytes,
+agrees with the case's `g1_token_bytes`.
 (g) *The k runs and the sweep are the driver's* (item 83's split: `aeiou run` judges one run). So
 the driver can check its k runs are one point, each report carries the workload id, the demand
 fingerprint, the state's identity (its manifest's hash), the seed, and the engines.
