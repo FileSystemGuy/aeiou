@@ -16,7 +16,7 @@ text below is as it was, its paths moved; a dry run of the retired abstract is s
 ## Characteristics
 
 Both abstracts, `lmcache_local_disk_tiered` (G3 alone) and `lmcache_local_disk_tiered_g4` (G3 and
-G4), as of 2026-12-02 (contract 0.35); the cases give their own numbers.
+G4), as of 2026-12-04 (contract 0.37); the cases give their own numbers.
 
 - *Files.* A chunk (256 tokens of every layer's KV) is one file a KV rank (`tp × pp`, `pp` under
   MLA), `chunk_bytes` divided among them, no header: 32 MiB at Llama 3.1 8B and TP 1, 6 MiB at
@@ -34,7 +34,13 @@ G4), as of 2026-12-02 (contract 0.35); the cases give their own numbers.
 - *Concurrency.* A node's copies (`max(1, gpus_node div (tp × pp))`), each with `sessions_copy`
   sessions and their sub-agents as lanes of one timeline, `slots` requests at once an engine;
   each adapter's lookups, loads, and stores on its own `store_lanes` (4) workers, its unlinks on
-  `evict_lanes` (4). Sessions arrive uniformly over `window_s` and run to their ends.
+  `evict_lanes` (4). A load point (brief item 83 (i), stage 4): sessions arrive uniformly over
+  [−H, W + M] on the demand clock, `sessions_copy × (H + W + M) ÷ life_s` a copy, about
+  `sessions_copy` of them alive at W; no step starts at or past W + M; the requests whose start
+  lies in [W, W + M] are judged. H is 0 until the state at time zero is made (stage 5).
+- *Time.* A session is turns of steps: a step one request, its compute (prefill of the tokens it
+  adds and of the stored tokens no tier found, decode of its reply; P3's interim constants), and
+  the gap after it, a tool's time, or at a turn's end the human's think time.
 - *Scaled by* `--replicas` (copies of the model), `sessions_copy`, the tier sizes (`g1_bytes` to
   `g4_bytes`), the model (`chunk_bytes`, `tp`, `pp`, `mla`, G1's per-token bytes).
 
@@ -61,7 +67,14 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   after every adapter's lookup (2026-11-23); the behaviour of one adapter alone (captured with
   two); G1 under vLLM's hybrid allocator (brief item 85, E6).
 - *Fitted:* the session generator, to SemiAnalysis's AgentX corpus (393 Claude Code sessions;
-  `kit/agentx.py sessions`, `kit/sessions.fit.json`). The in-process connector's captures
+  `kit/agentx.py sessions`, `kit/sessions.fit.json`); since 2026-12-04 its timing too, each main
+  agent's gap labelled a human's or a tool's by a classifier on the gap alone trained on the
+  labelled `cc-traces-0` corpus (`kit/gaps.py`, `kit/gaps.json`: 89 % right on held-out
+  sessions, a human input found 62 % of the time and right 74 % of the time when called human;
+  the boundary falls at 10^1.5 s), think time, tool time, and steps a turn from `062126` so
+  labelled. `life_s` from the same corpus (`kit/agentx.py life`).
+- *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
+  eight H100s from a roofline (`compute_interim` 1), until the Scout capture calibrates them. The in-process connector's captures
   (2026-10-02 to 11-06, `kit/captures/`) are evidence of the retired form only; its tiers were
   held to LMCache's `LRUEvictionPolicy` request by request, and that was not repeated for this form.
 
@@ -83,8 +96,10 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
 
 **Reproducibility.** The demand (sessions, arrivals, prompts and their keys, replies, think and
 tool times) is a function of the abstract, its parameters, the seed, and the replicas, and is
-fingerprinted: `625f8b5e2e2c5331` for all three cases at seed 1 and one replica (2026-12-02,
-`DESIGN_REVIEW.md` §3.100, "Item 87: the group statement"). The ops follow the run; the plan a
+fingerprinted: ~~`625f8b5e2e2c5331` for all three cases at seed 1 and one replica (2026-12-02,
+`DESIGN_REVIEW.md` §3.100, "Item 87: the group statement")~~ since stage 4 (2026-12-04,
+`DESIGN_REVIEW.md` §3.100, "Stage 4, built") `60e7a718e0ca2d3b` for `agentx-scout-h100` (13 sessions a copy) and `82bf35b206736a5d` for both
+agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
 moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
@@ -106,10 +121,16 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   counted, stored, and evicted together, a stated assumption), LMCache's layer-wise mode, what an
   engine holds derived from its pool (brief item 83 (c)), MoE lockstep, a run at a case's size
   (the plan at seed 1 ran 51.9 hours of planned time when measured 2026-11-23), a run on several
-  real hosts, the WG's operating point and ramp (40 sessions on 16 slots is the scratch port's
-  load; item 74), and the score by load point at an SLA (brief item 83 (i)).
-- A request's service time is the corpus's measured time, not a model of prefill and decode; a
-  miss costs no GPU time; G2's room is the plan's at the request's instant.
+  real hosts, ~~the WG's operating point and ramp (40 sessions on 16 slots is the scratch port's
+  load; item 74), and the score by load point at an SLA (brief item 83 (i))~~ the WG's threshold,
+  α, W, M, and H (the Scout case's are placeholders: T 4.0 s, α 0.5, W and M 1,800 s, H 0), the
+  state at time zero (stage 5), and the report's remaining fields (stage 6). The agentx-tiered
+  cases keep 40 sessions a copy on 16 slots, saturated on the interim compute.
+- ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
+  miss costs no GPU time~~ A request's compute is P3's interim curve, prefill as if alone (never
+  slowed by the decodes it shares a step with) and decode a fixed time a token at a full batch;
+  G2's room is the plan's at the request's instant. The classifier's labels are 89 % right on
+  `cc-traces-0`, and `062126`'s tool gaps are 2.3 times `cc-traces-0`'s, of unknown cause.
 
 ## The ShareGPT capture of the retired form (2026-10-02; captured again 2026-11-05)
 

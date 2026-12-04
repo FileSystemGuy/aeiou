@@ -209,13 +209,13 @@ in [W, W + M]. On the wall (§15) all three are plan: the demand clock is the pl
 | An actor's body outside a timeline | `op`, `time`, `fork` (joined), `sync`, `nest`, `measure` | No shared order exists, so no timeline state; `measure` since contract 0.24 |
 | A measured group's body outside a timeline | `op`, `fork` (joined), `measure` | Contract 0.24: its D is the elapsed time of its own ops and a joined `parallel`'s, so no emulated compute and no wait on another actor in it; measured groups nest since contract 0.36 |
 | A timeline's lane | `op`, `time`, `wait`, `stall`, `read`, `write`, `fork` (joined or not), `hand`, `measure`, `answer` | Lanes wait on one another only in planned time, so no `sync`; one planned order, so no `nest`; no `await`, since only a measured group waits for what it hands |
-| A measured group's body | `op`, `time`, `wait`, `read`, `write`, `hand`, `measure`, `answer`, `await` | ~~Its D is a storage wait, so nothing in it may move or wait on the planned clock~~ Contract 0.36: its D is a lane's own time, a request's wait for its slot and its compute included, and measured groups nest; never a fork of the lane, nor a stall for room |
+| A measured group's body | `op`, `time`, `wait`, `stall`, `read`, `write`, `hand`, `measure`, `answer`, `await` | ~~Its D is a storage wait, so nothing in it may move or wait on the planned clock~~ Contract 0.36: its D is a lane's own time, a request's wait for its slot and its compute included, and measured groups nest; never a fork of the lane, ~~nor a stall for room~~ (contract 0.37: a stall for room too, G1's admission in a request's time to first token) |
 | A `submit`'s body | `op`, `answer` | A worker's ops stand at the submitting lane's instant: it plans no time, and neither reads nor changes the timeline's state; an answer chooses only which of its ops are issued |
 | A cache's `on_evict` body | `op`, `answer`, `keep` | The same, at the eviction's instant; `keep` since contract 0.34, the one change to a cache it makes |
 
 Read against `schema/README.md` §4, this table gives V30's list (a timeline's lane lacks `sync`
 and `nest`), V35's (an eviction body allows `op` alone), V36's for `submit` (the same) and for
-~~`span` (no `time`, `wait`, or `fork`, and no `measure`, so no span in a span)~~ a measured group (since contract 0.36 no `fork` and no `stall`), and V34's rule that
+~~`span` (no `time`, `wait`, or `fork`, and no `measure`, so no span in a span)~~ a measured group (since contract 0.36 no `fork`, ~~and no `stall`~~ a `stall` allowed since 0.37), and V34's rule that
 `acquire` and `release` stand only in a timeline.
 
 **Held to the checker (2026-11-14).** Each of 26 statements (every control statement, one op,

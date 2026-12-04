@@ -1,11 +1,18 @@
 {"params_version": 2, "abstract": "lmcache_local_disk_tiered",
- "doc": "AgentX sessions on one engine with the WG's example tier sizes (the user, 2026-11-13, DESIGN_REVIEW.md §3.99 note \"Tier names\"): G1 180 GiB of HBM less Llama 3.1 8B's bf16 weights (8,030,261,248 parameters, 16,060,522,496 bytes), G2 490 GiB, G3 a 7.68 TB drive; the model's 128 KiB of KV a token, 32 MiB a chunk; 40 sessions arriving over an hour on 16 slots, not yet the WG's operating point.",
+ "doc": "AgentX sessions on one engine with the WG's example tier sizes (the user, 2026-11-13, DESIGN_REVIEW.md §3.99 note \"Tier names\"): G1 180 GiB of HBM less Llama 3.1 8B's bf16 weights (8,030,261,248 parameters, 16,060,522,496 bytes), G2 490 GiB, G3 a 7.68 TB drive; the model's 128 KiB of KV a token, 32 MiB a chunk; 40 sessions a copy alive at W on 16 slots, not yet the WG's operating point. A load point (stage 4 of brief item 83 (i), interim): W and M 1,800 s each on the demand clock, H 0; life_s 1,692, E[min(L, 1,800 s)] by `kit/agentx.py life` with the interim compute constants. The compute constants are Scout's on an H100 node (agentx-scout-h100's, interim), not this model's: this case is a test of the mechanism, not a use case.",
  "params": {
   "sessions_copy": {"default": 40},
   "gpus_node": {"default": 8},
-  "window_s": {"default": 3600},
+  "warmup_s": {"default": 1800},
+  "measured_s": {"default": 1800},
+  "life_s": {"default": 1692},
   "slots": {"default": 16},
   "chunk_bytes": {"default": 33554432},
   "g1_bytes": {"default": 177213005824},
   "g2_bytes": {"default": 526133493760},
-  "g3_bytes": {"default": 7680000000000}}}
+  "g3_bytes": {"default": 7680000000000},
+  "prefill_a_ns": {"default": 30000000},
+  "prefill_b_ns": {"default": 18000},
+  "prefill_c_fs": {"default": 120000},
+  "decode_ns": {"default": 25000000},
+  "compute_interim": {"default": 1}}}

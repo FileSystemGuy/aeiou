@@ -2130,10 +2130,12 @@ numbers; the order is this note's.
         retired, the floor 0.36), measured groups holding `acquire` and `compute` and nesting,
         `result.group.` and the bound's names, a constraint's `invalid`; 3 (built the same day, its six points decided before it, the note "Stage 3, built"), contract 0.37, the
         demand and recompute parts of `compute`, the demand clock an expression (`demand_now`), a timeline's W,
-        M, and H (`window`), the floor and L̄ from the dry run (each measured group's D as planned and on the demand clock), `aeiou run` refusing H > 0, `late_pPP_s`, and the 10 ms gate dropped for a timeline with a window; 4, the KV
+        M, and H (`window`), the floor and L̄ from the dry run (each measured group's D as planned and on the demand clock), `aeiou run` refusing H > 0, `late_pPP_s`, and the 10 ms gate dropped for a timeline with a window; 4 (built 2026-12-04, its ten points decided before it, the note "Stage 4, built"), the KV
         generator (the classifier in `kit/`, turns of steps, P3's compute, the `ttft` group, the
         new `sessions_copy`) and the Scout case (its SLA and lateness constraints, the floor in
-        `shape.json`, the catalog's α check), runs at H = 0; 5, contract 0.38, brief item 59's
+        `shape.json`, the catalog's α check), runs at H = 0; the placeholder threshold 4.0 s, not
+        2.0 (the user, 2026-12-04: the demand's own prefill is about 1.9 s at p99), Scout's
+        `sessions_copy` 13; 5, contract 0.38, brief item 59's
         state, `datagen`'s canonical fill with ages and its reset from the order log, the
         refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
         `datagen` or the runner, tested on a toy abstract); 6, the report's fields and the

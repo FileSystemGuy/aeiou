@@ -253,7 +253,15 @@ fn the_validator_holds_workers_submit_and_span_to_their_rules() {
     assert_eq!(refused(tl(json!([span("a", json!([span("b", json!([compute(1)]))]))]))), Vec::<String>::new());
     for (n, what) in [(json!({"parallel": {"index": "k", "width": 1, "body": []}}), "parallel")] {
         has(&refused(tl(json!([span("load", json!([{"cond": {"if": true, "then": [n]}}]))]))),
-            &format!("a `{what}` in measured group `load`: it measures a lane's own time, never a fork of it or a touch that waits (V36)"));
+            &format!("a `{what}` in measured group `load`: it measures a lane's own time, never a fork of it (V36)"));
     }
+    // contract 0.37: and a store of `present: touch`, which may wait for its cache's room (G1's
+    // admission in a request's time to first token, brief item 83 (i)'s stage 4)
+    let touch = json!([{"timeline": {"name": "tl", "caches": [{"name": "g1", "capacity": 1, "order": [{"cached": "freed"}], "full": "wait"}],
+        "body": [span("ttft", json!([{"store": {"cache": "g1", "keys": {"index": "j", "count": 1, "key": {"chunk_key": {"seq": {"fresh": 1}, "chunk": {"index": "j"}, "per": 1}}},
+            "present": "touch", "found": "h", "hold": "kv"}}, {"release": {"hold": "kv"}}]))]}}]);
+    has(&refused(touch.clone()), "the document holds a store of `present: touch` in a measured group, which contract `0.37` added");
+    let at37 = aeiou::ast::parse(&doc(touch).replace("\"0.36\"", "\"0.37\"")).expect("parses");
+    assert_eq!(aeiou::validate::check(&at37), Vec::<String>::new());
     has(&refused(tl(json!([submit(json!([span("s", json!([]))]))]))), "a `group` in a `submit` body");
 }

@@ -2554,7 +2554,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let (level, pos, def) = if let Some((p, def)) = Self::find_let(here_body, name) {
             (here, p, def)
         } else if let Some((l, b)) = self.scopes[..here].iter().enumerate().rev().find_map(|(l, s)| s.bindings.get(name).map(|b| (l, b))) {
-            let p = b.body.iter().position(|n| matches!(n, Node::Let { value, .. } if std::ptr::eq(value, b.def))).expect("a binding's let is in its body");
+            let Some(p) = b.body.iter().position(|n| matches!(n, Node::Let { value, .. } if std::ptr::eq(value, b.def))) else {
+                return other(format!("`{name} @`: bound in a measured group, and read with `@` after it, which the runner does not recompute"));
+            };
+            if !std::ptr::eq(b.body, self.scopes[l].body) {
+                return other(format!("`{name} @`: bound in a measured group, and read with `@` after it, which the runner does not recompute"));
+            }
             (l, p, b.def)
         } else {
             return other(format!("`at` names unknown binding `{name}`"));
@@ -3002,7 +3007,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let at = *i;
                     if at >= nodes.len() {
                         self.stack.pop();
-                        self.scopes.pop();
+                        let done = self.scopes.pop().expect("a body's scope");
+                        // a measured group is transparent to scope (V40): what its body bound is
+                        // read after it, as a group of structure's is (that one spliced away)
+                        if matches!(self.stack.last(), Some(Cont::SpanEnd)) {
+                            let up = self.scopes.last_mut().expect("a measured group's enclosing scope");
+                            up.bindings.extend(done.bindings);
+                            up.arrays.extend(done.arrays);
+                        }
                         continue;
                     }
                     *i += 1;

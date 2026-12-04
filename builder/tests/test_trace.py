@@ -821,14 +821,18 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.36"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87)
+    assert "direct" not in ast["params"] and ast["ast"] == "0.37"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87), 0.37 a load point (item 83 (i)'s stage 4)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
     held = list(walk(ast, "holds"))
     assert held and [h["cache"] for h in held] == ["g2", "g2", "g3"] * (len(held) // 3)
-    spans = [g for g in walk(ast, "group") if "measure" in g]
-    assert spans and [s["measure"] for s in spans] == ["lookup", "load"] * (len(spans) // 2)
+    # a request's time to first token (brief item 83 (i)'s stage 4): `ttft`, and `ttft_main` or
+    # `ttft_sub` over the same, of the slot and G1's wait, the lookup, the loads, and the prefill
+    spans = [g["measure"] for g in walk(ast, "group") if "measure" in g]
+    paths = [spans[i:i + 6] for i in range(0, len(spans), 6)]
+    assert paths and len(spans) == 6 * len(paths) and [p[1] for p in paths] == ["ttft_main", "ttft_sub", "ttft_sub"], spans
+    assert all(p[0] == "ttft" and p[2:] == ["admit", "lookup", "load", "prefill"] for p in paths), spans
     assert not [s for s in walk(ast, "store") if s.get("present") == "renew"]
 
 
@@ -943,7 +947,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.36"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups
+    assert "direct" not in ast["params"] and ast["ast"] == "0.37"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups, 0.37 a load point
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -968,11 +972,12 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g4", "g1"]
     held = list(walk(ast, "holds"))
-    # since contract 0.34 (item 84's stage 2) a path's G4 holds are three: the lookup's plan (`b4`) and,
-    # in each arm, a store's plan of which keys G4 lacks (`yk4`, `nk4`), the storage answering in a run
-    assert held and [h["cache"] for h in held] == ["g2", "g2", "g3", "g4", "g4", "g4"] * (len(held) // 6), [h["cache"] for h in held]
+    # since contract 0.34 (item 84's stage 2) a path's G4 holds are ~~three~~ two since stage 4 of item
+    # 83 (i) (one store path, the hit bound at the top): the lookup's plan (`b4`) and a store's plan of
+    # which keys G4 lacks (`yk4`), the storage answering in a run
+    assert held and [h["cache"] for h in held] == ["g2", "g2", "g3", "g4", "g4"] * (len(held) // 5), [h["cache"] for h in held]
     past = [h for h in held if "from" in h["keys"]]
-    assert len(past) == len(held) // 2 and all(
+    assert len(past) == 3 * len(held) // 5 and all(
         h["keys"]["from"]["min"][0]["run"]["array"].endswith("_h2") and h["keys"]["from"]["min"][0]["run"]["from"] == 0 for h in past), past[0]
     sets = list(walk(ast, "set"))
     assert [(x["op"], len(x["of"])) for x in sets[:3]] == [("union", 3), ("minus", 2), ("minus", 3)], sets[:3]
@@ -984,7 +989,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     # the loads are submitted only once every adapter's lookup has answered (the server's load
     # phase, its source read 2026-11-23): two spans in turn, `lookup` holding every stat a span
     # waits for and `load` every read, the second reached only when the first has ended
-    spans = [g for g in walk(ast, "group") if "measure" in g]
+    spans = [g for g in walk(ast, "group") if g.get("measure") in ("lookup", "load")]
     assert spans and [s["measure"] for s in spans] == ["lookup", "load"] * (len(spans) // 2), [s["measure"] for s in spans]
     for s in spans:
         held = {k for k in ("stat", "read") if list(walk(s["body"], k))}
@@ -1033,15 +1038,17 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     """Brief item 83 (i), stage 4 (2026-11-29, DESIGN_REVIEW.md §3.100, the note "The planner fed
     by the run"): both KV abstracts' timeline is of run order, so they carry contract 0.30, and
     every prompt an agent sends is stated as demand, the main agent's and a sub-agent's (the
-    batch written twice): its length, its reply, tool, and idle times, and the key of its
+    batch written twice): its length, its stored prefix, its reply, the gap after it, and the key of its
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.36", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87)
+        assert ast["ast"] == "0.37", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87); 0.37: a load point (item 83 (i)'s stage 4)
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
-        assert sorted(sorted(d) for d in demands) == [["api", "idle", "last", "len", "out"]] * 3 + [["cls"]], name
+        # since stage 4 of brief item 83 (i): the prompt's stored prefix (`kept`) and the gap after it
+        # (a tool's or a human's), P3's compute in place of the corpus's `api` time
+        assert sorted(sorted(d) for d in demands) == [["cls"]] + [["gap", "kept", "last", "len", "out"]] * 3, name
         turn = next(d for d in demands if "len" in d)
         assert turn["len"] in ({"ref": "m_len"}, {"ref": "ys_len"}, {"ref": "ns_len"}), turn
         assert "chunk_key" in json.dumps(turn["last"])
@@ -1745,7 +1752,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.36" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.37" and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))
@@ -1823,7 +1830,10 @@ def test_the_scout_case_checks_vllms_startup_at_resolve():
     assert run["params"]["tp"] == {"default": 8} and run["params"]["gpus_node"] == {"default": 8}
     assert run["params"]["chunk_bytes"]["default"] // 8 == 6 * 1024 * 1024
     assert [c["names"] for c in lock["constraints"]] == [
-        ["param.g1_bytes", "param.g1_token_bytes", "param.g1_window_bytes", "param.max_model_len"], ["param.cap", "param.max_model_len"]]
+        ["param.g1_bytes", "param.g1_token_bytes", "param.g1_window_bytes", "param.max_model_len"], ["param.cap", "param.max_model_len"],
+        ["result.group.ttft.p99_c95_s"], ["result.group.ttft.late_p99_s"]]
+    # the load point's SLA and, invalid past it, the host's lateness budget (brief item 83 (i), stage 4)
+    assert [c.get("invalid", False) for c in lock["constraints"]] == [False, False, False, True]
     r = subprocess.run([str(RUNNER), "dry-run", "--case", "agentx-scout-h100", "--replicas", "1", "--seed", "1",
                         "--param", "g1_bytes=50000000000"], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 1, r.stdout + r.stderr

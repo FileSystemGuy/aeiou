@@ -479,7 +479,7 @@ refused, both files named); a rules file freezes by state (`defaults: locked`, `
 required`, `identity_options: locked`) and its constraints, infix text over `fact.` and
 `result.` names (`lock.parse_constraint`), are copied in with their expression form. A case may
 state constraints of its own (since 2026-12-01, brief item 85, E6: vLLM's startup check), a
-`[[constraint]]` table in its `case.toml` with `expr` and `doc`, over the same names and its
+`[[constraint]]` table in its `case.toml` with `expr`, `doc`, and `invalid` (true when its failure makes a run invalid, not a run that did not pass; contract 0.36's stage), over the same names and its
 parameters, `param.NAME` (a number every run's abstract declares; never `replicas`, `gpus`, or a
 parameter the storage reports, `lock.check_param_names`), copied in after the rules'. A lock
 carries the case's `accelerator` and `model-architecture`, the attributes every result prints
@@ -1293,7 +1293,21 @@ file with their SHA-256, the GPU count, ~~the block,~~ the seeds, the length (`p
 `check`), `stable` and `moving`, one seed's op count, its counts by kind and bytes read and
 written, each dataset's projection as `dry-run --metrics-json` gives it (`datasets`), and per
 attribute `value`, `spread`, `class`. `shape_version` 2 since 2026-10-14 (the counts, bytes, and
-projections); `check` reports a shape of another version as stale.
+projections); `check` reports a shape of another version as stale. Since 2026-12-04 (brief item
+83 (i)'s stage 4) a run whose timeline declares a `window` also records `groups`, the first
+seed's measured groups as `dry-run --metrics-json` gives them (each one's judged count and its D
+as planned, the floor on ideal storage, and on the demand clock), counted exactly as the op
+counts are; a run with none records no key, so no other shape changed.
+
+**A load point's case** (2026-12-04, `DESIGN_REVIEW.md` §3.100, "Stage 4's points" (9), P6 (d),
+P7 (b) and (c); `catalog._check_load_point`). A case whose abstract declares a window carries the
+host's lateness budget, a `[[constraint]]` with `invalid = true` over a measured group's
+`late_pPP_s`, in place of the runner's fixed 10 ms. A case may state `alpha`, compute's share of
+its SLA's threshold, a number in (0, 1]; it then has one SLA, a constraint `result.group.MEASURE.
+pPP_cCC_s <= SECONDS`, and the floor of that measured group in its `shape.json` at that
+percentile must be at most alpha × the threshold, so a case whose load does not fit its compute
+fails the catalog's check (CI's abstracts job), never a submitter's run. A shape of another
+abstract is stale, reported as such, and not read for the floor.
 
 **The descriptions** (2026-10-14, `DESIGN_REVIEW.md` §3.76, `PROJECT_BRIEF.md` §6 item 27).
 `aeiou/describe.py` walks an AST at a parameter set and puts it in English: a paragraph (the

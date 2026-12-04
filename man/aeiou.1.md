@@ -378,7 +378,11 @@ turns it off, and the last one on the line wins.
 - **--metrics-json** *FILE*
 
   Write the metrics, with their histograms in full, to *FILE* as JSON (format
-  `aeiou_metrics: 2`). Implies `--metrics`.
+  `aeiou_metrics: 2`). Implies `--metrics`. For a timeline that declares a `window`
+  (contract 0.37), `groups` gives each measured group's judged count and its D as
+  planned (the floor on ideal storage, slot waits included) and on the demand clock,
+  in nanoseconds (mean, p50, p90, p95, p99, p999, max), and `history` the ops planned
+  before time zero; `aeiou-catalog` records `groups` in a case's shape.
 
 ### aeiou datagen
 

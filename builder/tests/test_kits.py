@@ -377,12 +377,60 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert all(len(c["n_main"]) == len(g["grid"]) for c in cl)
     assert all(len(c[w]["steps"]) and abs(sum(c[w]["steps"].values()) - 1) < 1e-3 for c in cl for w in ("main", "sub"))
     assert g["mb"] == 0 and g["cap"] == 64 * 22 + 10                          # no main-agent cut; the longest prompt
-    assert len(g["prof"]) == 10 and len(g["plong_main"]) == 4 and len(g["n_edges"]) == 3
-    for k in ("p_has_sp", "p_ext_full", "p_sync", "lam_main", "lam_sub"):
+    assert len(g["prof"]) == 10
+    for k in ("p_has_sp", "p_ext_full", "p_sync"):
         assert 0 <= g[k] <= 1, k
-    for k in ("first_main", "sub_first", "out_main", "api_main", "idle_s_main", "z_main", "batch", "spawn"):
+    for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "think_main", "tool_main", "tool_sub", "turn_steps"):
         assert len(g[k]) == len(g["grid"]), k
+    # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's): the main
+    # agent's 1 s gaps a tool's, its 91 s gaps a human's (each less its 2 s api_time), a turn's steps 3 (and the last turn's 2)
+    assert g["gaps"]["source"].startswith("semianalysisai/cc-traces-0")
+    assert g["tool_main"][0] == g["tool_main"][-1] == 1.0 and g["think_main"][0] == g["think_main"][-1] == 91.0
+    assert sorted(set(g["turn_steps"])) == [2, 3]
+    assert not any(k.startswith(("idle_l_", "idle_s_", "plong_", "lam_")) for k in g) and "n_edges" not in g
     assert "sessions" in r.stdout and "numbers" in r.stdout
+
+
+def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):
+    """`agentx.py life`: E[min(L, H + W)], a main agent's session from its first request to its last's
+    end, the gaps as measured and P3's compute in place of `api_time` (stage 4, point (6))."""
+    params = tmp_path / "acc.params.json"
+    params.write_text(json.dumps({"params_version": 2, "abstract": "x", "params": {
+        "prefill_a_ns": {"default": 1_000_000_000}, "prefill_b_ns": {"default": 0}, "prefill_c_fs": {"default": 0}, "decode_ns": {"default": 0}}}))
+    r = _agentx("life", corpus, "--params", params, "--horizon", 4)
+    assert r.returncode == 0, r.stderr
+    # session 0's main agent: 3 requests (1 s each), gaps 1 - 0, 4 - 1 (think 0.5 each, no api_time): 3 + 4 = 7 s;
+    # session 1's: 4 requests, gaps 1 + 1 + 1: 4 + 3 = 7 s; min(7, 4) = 4 for both
+    assert "sessions 2: mean L 7 s; E[min(L, 4 s)] = life_s 4" in r.stdout, r.stdout
+    assert "life needs --params" in _agentx("life", corpus).stderr
+
+
+def test_gaps_classifier_learns_the_boundary_of_a_labelled_corpus(tmp_path, monkeypatch):
+    """`gaps.py`: naive Bayes on a gap's half-decade bin, trained on a corpus whose requests say what
+    their input holds (`cc-traces-0`'s `input_types`), the main agent its sessions' first chain; its
+    held-out accuracy recorded with its table."""
+    gp = _kit(monkeypatch, "gaps")
+    assert gp.bin_of(0) is None and gp.bin_of(1) == 0 and gp.bin_of(3.2) == 1 and gp.bin_of(0.5) == -1
+    sessions = []
+    for si in range(8):                 # tools answer in 2 s, a human in 200 s; a side model's request is not the main agent's
+        t, reqs = 0.0, []
+        for i in range(12):
+            human = i % 4 == 0
+            reqs.append({"t": t, "in": 1000 + 100 * i, "out": 10, "api_time": 1.0, "model": "m",
+                         "input_types": ["text"] if human else ["tool_result"]})
+            t += 1.0 + (200.0 if (i + 1) % 4 == 0 else 2.0)
+        reqs.append({"t": 5.0, "in": 50, "out": 1, "api_time": 0.5, "model": "side", "input_types": ["text"]})
+        sessions.append({"id": "s%d" % si, "requests": reqs})
+    corpus = tmp_path / "cc0.jsonl"
+    corpus.write_text("".join(json.dumps(s) + "\n" for s in sessions))
+    out = tmp_path / "gaps.json"
+    gp.main(["train", str(corpus), "-o", str(out)])
+    t = json.loads(out.read_text())
+    assert t["bins"] == {"0": "tool", "4": "human"} and t["gaps"] == 88 and t["human"] == 16
+    assert t["evaluated"] == {"tested": 44, "accuracy": 1.0, "human_found": 1.0, "human_right": 1.0}
+    assert [gp.classify(t, g) for g in (0, 0.01, 2.0, 50.0, 200.0, 1e6)] == ["tool", "tool", "tool", "human", "human", "human"]
+    # a sub-agent's request in the same list joins no main chain when it ran beside it
+    assert len(gp.main_chain([{"t": 0, "in": 10, "api_time": 5}, {"t": 1, "in": 5, "api_time": 1}, {"t": 6, "in": 11, "api_time": 1}])) == 2
 
 
 def test_agentx_reference_is_the_corpus_chunk_accounting(tmp_path, corpus):

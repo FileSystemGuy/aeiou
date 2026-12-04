@@ -54,6 +54,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,7 @@ METADATA = ("open", "close", "stat", "fstat", "readdir", "mkdir", "rmdir", "unli
 DATA = ("read", "write")
 MECHANISM_KEYS = {"defaults"}
 DEFAULTS_KEYS = {"ast", "replicas", "length"}
-CASE_KEYS = {"replicas", "length", "run", "constraint"}
+CASE_KEYS = {"replicas", "length", "run", "constraint", "alpha"}
 RUN_KEYS = {"ast", "params"}
 CAPTURE_KEYS = {"raw_trace", "pair"}
 PAIR_KEYS = {"trace", "ast", "params", "verdict"}
@@ -433,12 +434,74 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
     # the use case's lock (DESIGN_REVIEW.md §3.78 point 17): there, and the one its inputs make now
     if case["runs"] and (why := lock.stale(c, workloads=root)):
         problems.add(c / lock.LOCK_FILE, root, why)
+    _check_load_point(case, rec, path, root, problems)
     caps = c / "captures"
     for cap in sorted(caps.glob("*/")) if caps.is_dir() else ():
         capture = _load_capture(cap, case, attrs, root, problems)
         if capture:
             case["captures"].append(capture)
     return case
+
+
+# A case's SLA, `result.group.MEASURE.pPP_cCC_s <= T`, and the host's lateness budget, a constraint
+# `invalid = true` over `result.group.MEASURE.late_pPP_s` (DESIGN_REVIEW.md §3.100, P7 (a) to (c),
+# and "Stage 4's points" (9))
+SLA = re.compile(r"^\s*result\.group\.([A-Za-z_]\w*)\.p(\d+)_c\d+_s\s*<=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*$")
+LATENESS = re.compile(r"^\s*result\.group\.[A-Za-z_]\w*\.late_p\d+_s\s*<=")
+
+
+def _windowed(doc) -> bool:
+    """Whether a timeline of the abstract declares a `window` (contract 0.37)."""
+    if isinstance(doc, dict):
+        t = doc.get("timeline")
+        if isinstance(t, dict) and "window" in t:
+            return True
+        return any(_windowed(v) for v in doc.values())
+    return isinstance(doc, list) and any(_windowed(v) for v in doc)
+
+
+def _check_load_point(case: dict, rec: dict, path, root, problems: Problems) -> None:
+    """A case judged at a load point (stage 4 of brief item 83 (i), point (9)): one whose abstract
+    declares a window carries the host's lateness budget, a constraint `invalid = true` over a
+    measured group's `late_pPP_s`, in place of the runner's fixed 10 ms; and a case's `alpha`, the
+    share of its SLA's threshold compute may take, holds its measured group's floor on ideal
+    storage, from its `shape.json`, at the SLA's percentile under alpha × the threshold, so a case
+    whose load does not fit its compute fails here, not in a submitter's run."""
+    cons = [c for c in rec.get("constraint") or [] if isinstance(c, dict) and isinstance(c.get("expr"), str)]
+    if any(_windowed(r["abstract"]["doc"]) for r in case["runs"]) and not any(c.get("invalid") is True and LATENESS.match(c["expr"]) for c in cons):
+        problems.add(path, root, "its abstract declares a window, so the case carries the host's lateness budget: a [[constraint]] with "
+                                 "`invalid = true` over `result.group.MEASURE.late_pPP_s`")
+    if "alpha" not in rec:
+        return
+    alpha = rec["alpha"]
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 < alpha <= 1:
+        problems.add(path, root, f"alpha = {alpha!r}: compute's share of the SLA's threshold, a number in (0, 1]")
+        return
+    slas = [m for c in cons if not c.get("invalid") and (m := SLA.match(c["expr"]))]
+    if len(slas) != 1:
+        problems.add(path, root, "alpha needs the case's SLA, one [[constraint]] `result.group.MEASURE.pPP_cCC_s <= SECONDS`")
+        return
+    measure, pp, threshold = slas[0].group(1), slas[0].group(2), float(slas[0].group(3))
+    shape_path = case["dir"] / "shape.json"
+    try:
+        runs = json.loads(shape_path.read_text(encoding="utf-8"))["runs"]
+    except (OSError, ValueError, KeyError):
+        return              # no shape yet: `aeiou-catalog write` measures it, and the check after holds it
+    current = {x["ast"]: x["abstract"]["sha256"] for x in case["runs"]}
+    for r in runs:
+        if current.get(r.get("ast")) != r.get("ast_sha256"):
+            continue        # a shape of another abstract: stale, which the check reports, and `write` measures again
+        g = (r.get("groups") or {}).get(measure)
+        if g is None:
+            problems.add(shape_path, root, f"run {r.get('ast')}: no measured group `{measure}` judged in its dry run, which the SLA reads")
+            continue
+        floor = g["planned_ns"].get("p" + pp)
+        if floor is None:
+            problems.add(shape_path, root, f"run {r.get('ast')}: the floor of `{measure}` is not recorded at p{pp}")
+        elif floor / 1e9 > alpha * threshold:
+            problems.add(path, root, f"run {r.get('ast')}: the floor of `{measure}` on ideal storage, p{pp} {floor / 1e9:.3f} s, is over "
+                                     f"alpha × the SLA's threshold, {alpha} × {threshold} s = {alpha * threshold:.3f} s: the load does not fit "
+                                     "its compute")
 
 
 def _load_capture(cap: pathlib.Path, case: dict, attrs: dict, root, problems: Problems) -> dict | None:
@@ -711,6 +774,8 @@ def finish_shape(state: dict, attrs: dict) -> dict:
            "stable": not moving, "moving": moving, "ops": first["total"]["ops"],
            "counts": dict(sorted(first["total"]["counts"].items())), "bytes_read": first["total"]["bytes_read"],
            "bytes_written": first["total"]["bytes_written"], "datasets": first.get("datasets", []), "attributes": {}}
+    if first.get("groups"):           # a load point's measured groups, judged in its window (stage 4, point (9))
+        out["groups"] = first["groups"]
     for name in MEASURES:
         out["attributes"][name] = {"value": _round(med[name]), "spread": _round(spread[name]), "class": classify(attrs[name], med[name])}
     return out
@@ -722,13 +787,13 @@ def shape(runner: str, run: dict, gpus: int, length_param: str | None, attrs: di
     return finish_shape(begin_shape(runner, run, gpus, length_param, pool, previous), attrs)
 
 
-COUNTED = ("ops", "counts", "bytes_read", "bytes_written", "datasets")   # the first seed's, at the case's length; exact
+COUNTED = ("ops", "counts", "bytes_read", "bytes_written", "datasets", "groups")   # the first seed's, at the case's length; exact
 
 
 def _counted(first: dict) -> dict:
     """What a shape records of the first seed's dry run at the case's own length, as `shape` records it."""
     return {"ops": first["total"]["ops"], "counts": dict(first["total"]["counts"]), "bytes_read": first["total"]["bytes_read"],
-            "bytes_written": first["total"]["bytes_written"], "datasets": first.get("datasets", [])}
+            "bytes_written": first["total"]["bytes_written"], "datasets": first.get("datasets", []), "groups": first.get("groups") or None}
 
 
 def _short(recorded: dict) -> bool:

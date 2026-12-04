@@ -7,12 +7,12 @@ G4's on the shared system, `--root` or `--endpoint kv=DIR` G3's on the node's dr
 
 ## Characteristics
 
-At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-02 at contract 0.35; the
-same sessions as `agentx-tiered`): 25,692,023 ops, 14,725,946 `stat` (every lookup and store stats
-each tier), 3,534,744 `open` and as many `close`, 3,278,808 whole-file reads of 32 MiB from the
-two tiers together (100.1 TiB; the split between G3 and G4 is not in the shape), 255,936 files
-written and renamed into place, 127,968 to each tier (7.8 TiB), 105,908 `unlink`s, one `mkdir`.
-0.88 of the bytes read, 6.3 metadata calls a data call, nearly every read a re-read of a file this
+At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-04 at contract 0.37; the
+same sessions as `agentx-tiered`, its load point and saturated engine): 2,663,500 ops, 1,135,154
+`stat` (every lookup and store stats each tier), 446,473 `open` and as many `close`, 308,249
+whole-file reads of 32 MiB from the two tiers together (9.4 TiB; the split between G3 and G4 is
+not in the shape), 138,224 files written and renamed into place, 69,112 to each tier (4.2 TiB),
+50,702 `unlink`s, one `mkdir`. 0.68 of the bytes read, 5.0 metadata calls a data call, nearly every read a re-read of a file this
 run wrote, the reads skewed. G3 (960 GB) is small enough to evict within the run and G4 (7.68 TB)
 serves what it dropped; both sizes are this project's, not the WG's.
 [`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these parameters, and the case's row
@@ -31,14 +31,15 @@ traced (at the lab's sizes, G3 2 GB and G4 6 GB, Qwen2.5-0.5B); a shared G4 betw
 
 **Matches.** The mechanism's: each new chunk stored to G3 and G4 at once, each on its own workers
 (`store`, `store4`); a lookup `stat`ting both tiers; G3 loaded before G4; a G4 store skipped when
-its `stat` finds the file (contract 0.34). Its own counts are held to nothing: some 58 `stat`s in
-a tier for each file written to it, where the capture has 7 or 8, and 12.8 chunks read for each
-file written to either, where it has 0.86 (other sizes and sessions), follow from rules read from
-the source (the lookup's, the load's).
+its `stat` finds the file (contract 0.34). Its own counts are held to nothing: some ~~58~~ 8.2
+`stat`s in a tier for each file written to it (2026-12-04; 58 over the whole plan before the cut
+at W + M), where the capture has 7 or 8, and ~~12.8~~ 2.2 chunks read for each file written to
+either, where it has 0.86 (other sizes and sessions), follow from rules read from the source (the
+lookup's, the load's).
 
-**Reproducibility.** Demand `625f8b5e2e2c5331` at seed 1 and one replica, the same as
-`agentx-tiered`'s; plan fingerprint `df6515830331f288` (`DESIGN_REVIEW.md` §3.100, "Item 87: the
-group statement"); across seeds `stable = false`, `read_share`, `metadata`, and `skew` moving.
+**Reproducibility.** Demand ~~`625f8b5e2e2c5331`~~ `82bf35b206736a5d` at seed 1 and one replica,
+the same as `agentx-tiered`'s; plan fingerprint ~~`df6515830331f288` (`DESIGN_REVIEW.md` §3.100,
+"Item 87: the group statement")~~ `5448473a5c6b0be4` (2026-12-04, stage 4 of brief item 83 (i)); across seeds `stable = false`, `read_share`, `metadata`, and `skew` moving.
 
 **Comparability.** Demand-level, as the mechanism's; a run places G4 with `--endpoint kv4=DIR`,
 and the gate after the run judges G4's names against every host's changes.

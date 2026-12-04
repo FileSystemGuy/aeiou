@@ -153,3 +153,19 @@ fn the_executor_judges_the_window_and_sums_lateness() {
     assert_eq!(r.len(), 2);
     assert!(r.iter().all(|&(_, d, late)| d == 1 && late == 0), "{r:?}");
 }
+
+/// `dry-run --metrics-json` carries each measured group's judged count and its D as planned and
+/// on the demand clock (stage 4, point (9)): the catalog's floor and α check read it.
+#[test]
+fn the_metrics_json_carries_the_groups() {
+    let r = dry(doc(None, 2, json!([step("ttft", 10, 5)])));
+    let j = aeiou::dryrun::groups_json(&r.total);
+    assert_eq!(j["ttft"]["n"], 2);
+    assert_eq!(j["ttft"]["planned_ns"]["p50"], 15);
+    assert_eq!(j["ttft"]["planned_ns"]["p99"], 30);
+    assert_eq!(j["ttft"]["planned_ns"]["max"], 30);
+    assert_eq!(j["ttft"]["demand_ns"]["mean"], 10);
+    assert_eq!(j["ttft"]["demand_ns"]["p90"], 10);
+    let h = aeiou::dryrun::history_json(&r.total);
+    assert_eq!(h["ops"], 0);
+}

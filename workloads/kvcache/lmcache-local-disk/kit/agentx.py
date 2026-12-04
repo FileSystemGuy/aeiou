@@ -8,7 +8,8 @@ InferenceX AgentX sessions (Claude Code through a proxy, published on HuggingFac
     python agentx.py reference traces.jsonl [--traces N] [--context TOKENS] -o agentx.reference.json
     python agentx.py log serve.log -o agentx.lmcache.log
     python agentx.py holds traces.jsonl --replay replay.log serve.log [--pool TOKENS] [--timeline engine|paced|serial|rounds] [--service C_IN C_OUT] [--chunk-bytes B] [-o FILE]
-    python agentx.py sessions traces.jsonl [--classes 8] [--points 24] [--half even|odd] -o sessions.fit.json
+    python agentx.py sessions traces.jsonl [--classes 8] [--points 24] [--half even|odd] [--gaps gaps.json] -o sessions.fit.json
+    python agentx.py life traces.jsonl --params ACCELERATOR.params.json [--horizon H_PLUS_W_SECONDS]
 
 One line of the file is one session: `requests` in time order, each with `t` (seconds), `in`
 (prompt tokens, a count of 64-token KV blocks), `out` (generated tokens), `hash_ids` (the
@@ -104,9 +105,10 @@ parameters is compared with: per request, the whole 256-token chunks its prompt 
 many of them the session had stored before of its model (the prefix the store would hit), and how many
 are new (stored now), with totals, means, and equal shares.
 """
-import argparse, bisect, collections, datetime, json, re, statistics
+import argparse, bisect, collections, datetime, json, pathlib, re, statistics
 
 from fit import conditions, kept, write
+import gaps
 
 BLOCK = 64                                            # tokens per hash id
 
@@ -768,14 +770,16 @@ def sessions(a):
     `--points` equal steps and the tail points .97 to .999, of its sessions' main-agent requests,
     sub-agent batches, step kinds (E extend the tip, O an older tip, F fresh, T trim, D a deep cut,
     M a cut to the main prefix, C a compaction), kept shares, and new tokens; the corpus-wide tables
-    are the first prompts, replies, service times, idle gaps (short and long apart, with a long gap's
-    persistence), growth, batch sizes, spawn points, and synchrony. Blocks of 64 tokens (the corpus's
+    are the first prompts, replies, service times, the main agent's gaps labelled a human's (think
+    time) or a tool's by `gaps.py`'s classifier (`--gaps`, its table recorded as `gaps`) and the
+    steps a turn they make, a sub-agent's gaps (all a tool's), growth, batch sizes, spawn points, and
+    synchrony (DESIGN_REVIEW.md §3.100, "Stage 4's points" (1) and (2): the long-gap state retired). Blocks of 64 tokens (the corpus's
     `hash_ids`) in chunks of 256. `--half even|odd` fits on half the sessions (the held-out check)."""
     SUB = {"even": 0, "odd": 1}.get(a.half)
     K, POINTS = a.classes, a.points
     BL, CT = 64, 256
     MB = main_blocks(a.corpus)
-    LONG = 60.0
+    GT = json.loads(pathlib.Path(a.gaps).read_text())   # the gaps' classifier (gaps.py train)
     GRID = [i / POINTS for i in range(POINTS + 1)] + [.97, .99, .995, .999]; GRID = sorted(set(GRID))
     def tab(v):
         s = sorted(v)
@@ -789,7 +793,7 @@ def sessions(a):
             s = dict(ti=ti, n=len(fl), inn=[r['in'] for _, r in fl], steps=collections.defaultdict(collections.Counter), rate=collections.defaultdict(list), fresh=collections.defaultdict(list),
                      keepT=collections.defaultdict(list), keepD=collections.defaultdict(list), cutnew=collections.defaultdict(list), turns=collections.defaultdict(list), step2=collections.Counter(), t2=[], dfrom=[], rw=collections.defaultdict(list), keepC=collections.defaultdict(list), cutnewC=collections.defaultdict(list), cutnewT=collections.defaultdict(list), small=0)
             rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
-            prev = {}; s.update(nl=collections.Counter(), ng=collections.Counter(), ll=collections.Counter(), lp=collections.Counter())
+            prev = {}
             for g, r in fl:
                 who = 'main' if g < 0 else 'sub'; h = r['hash_ids']; T = tips[g]; grp[g].append(r); i = idx[g]; idx[g] += 1
                 ch = chunk_ids(h, r['in'], CT // BL, CT); new = sum(1 for x in ch if x not in store); store.update(ch)
@@ -854,9 +858,19 @@ def sessions(a):
                 who = 'main' if g < 0 else 'sub'
                 gs_ = [max(0.0, b['t'] - a['t'] - a.get('api_time', 0.0)) for a, b in zip(v, v[1:])]
                 GL['idle_' + who] += gs_
-                for x_ in gs_: GL[('idle_l_' if x_ >= LONG else 'idle_s_') + who].append(x_)
-                s['nl'][who] += sum(x_ >= LONG for x_ in gs_); s['ng'][who] += len(gs_)
-                s['ll'][who] += sum(1 for p_, q_ in zip(gs_, gs_[1:]) if p_ >= LONG and q_ >= LONG); s['lp'][who] += sum(1 for p_ in gs_[:-1] if p_ >= LONG)
+                if who == 'sub':                    # nobody types to a sub-agent: its gaps are its tools'
+                    GL['tool_sub'] += gs_
+                    continue
+                # the main agent's: each gap a human's (think time, a turn's end) or a tool's, by the
+                # classifier on the gap alone (`gaps.py`); a turn's steps its requests from one human
+                # input to the next, the session's first request starting the first
+                st_ = 1
+                for x_ in gs_:
+                    if gaps.classify(GT, x_) == 'human':
+                        GL['think_main'].append(x_); GL['turn_steps'].append(st_); st_ = 1
+                    else:
+                        GL['tool_main'].append(x_); st_ += 1
+                GL['turn_steps'].append(st_)
             S = sorted((v[0]['t'], max(r['t'] + r.get('api_time', 0) for r in v), g) for g, v in grp.items() if g >= 0)
             i = 0; bs = []
             while i < len(S):
@@ -892,15 +906,7 @@ def sessions(a):
             sub=dict(steps=mix([x['steps']['sub'] for x in b]), rate=tab(col('rw', 'sub')), fresh=tab(col('fresh', 'sub')), keepT=tab(col('keepT', 'sub')), keepD=tab(col('keepD', 'sub')), cutnew=tab(col('cutnew', 'sub')), cutnewT=tab(col('cutnewT', 'sub')), turns=tab([y for x in b for y in x['sub_turns']]))))
     G = {k: tab(v) for k, v in GL.items() if k not in ('ext_full', 'sync', 'has_sp')}
     ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / len(GL['has_sp']); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])
-    nm_ = sorted(x['n_main'] for x in sess); G['n_edges'] = [nm_[len(nm_) * q // 4] for q in (1, 2, 3)]
-    binof = lambda n: bisect.bisect_right(G['n_edges'], n)
-    for who in ('main', 'sub'):
-        U = [x for x in sess if x['ng'][who] >= 5]
-        if who == 'main': G['plong_main'] = [tab([x['nl'][who] / x['ng'][who] for x in U if binof(x['n_main']) == b_ for _ in range(x['ng'][who])]) for b_ in range(4)]  # weighted by its gaps: the share a drawn gap sees
-        else: G['plong_sub'] = tab([x['nl'][who] / x['ng'][who] for x in U for _ in range(x['ng'][who])])
-        ep = sum(x['nl'][who] for x in U) / sum(x['ng'][who] for x in U); ep2 = sum(x['nl'][who] ** 2 / x['ng'][who] for x in U) / sum(x['ng'][who] for x in U)
-        pll = sum(x['ll'][who] for x in U) / max(1, sum(x['lp'][who] for x in U))
-        G['lam_' + who] = max(0.0, min(.95, (pll * ep - ep2) / max(1e-9, ep - ep2))); print(who, 'P(long) %.3f P(long|long) %.3f lambda %.3f' % (ep, pll, G['lam_' + who]))
+    G['gaps'] = {k: GT[k] for k in ('bins', 'source', 'evaluated')}
     G['afterF'] = {w: {k: v / sum(c.values()) for k, v in c.items()} for w, c in GLK.items()}; print('after a fresh prompt', G['afterF'])
     G['p_ext_full'] = sum(GL['ext_full']) / len(GL['ext_full']); G['p_sync'] = sum(GL['sync']) / len(GL['sync']); G['cap'] = max(x['maxin'] for x in sess); G['mb'] = MB; G['grid'] = GRID
     with open(a.out, 'w') as f_:
@@ -909,9 +915,44 @@ def sessions(a):
     print('sessions %d in %d classes; generator numbers (without the shared grid): %d' % (len(sess), K, count(C) + count(G) - len(GRID)))
 
 
+def life(a):
+    """`life`: E[min(L, H + W)] of a session's length L on the demand clock, the divisor of a copy's
+    arrivals (DESIGN_REVIEW.md §3.100, "Stage 4's points" (6): `sessions_copy × (H + W + M) ÷
+    life_s` sessions a copy, about `sessions_copy` of them alive at W). L is the main agent's
+    session as the corpus has it with its compute replaced by P3's: from its first request to the
+    end of its last, each request's gap after the one before as measured (its tools', its human's,
+    and its sub-agents' time) and its compute, prefill of the tokens it adds past what it keeps of
+    the request before, a + b·n + c·n·(p + n/2) at their position p, and decode, `out × decode_ns`;
+    the constants from `--params`, a parameter file's defaults (the accelerator fragment). The
+    generator's sessions follow the fit of these, so this is interim, as the constants are.
+    Writes nothing; prints `life_s` and the mean L."""
+    v = json.loads(pathlib.Path(a.params).read_text())["params"]
+    k = {n: v[n]["default"] for n in ("prefill_a_ns", "prefill_b_ns", "prefill_c_fs", "decode_ns")}
+    horizon = a.horizon
+    ls = []
+    with open(a.corpus) as f:
+        for line in f:
+            m = [r for r in json.loads(line)["requests"] if r.get("type") != "subagent"]
+            if not m:
+                continue
+            t, prev = 0.0, None
+            for r in m:
+                kept = common(prev["hash_ids"], r["hash_ids"]) * 64 if prev is not None else 0
+                kept = min(kept, r["in"])
+                n = r["in"] - kept
+                ns = k["prefill_a_ns"] + k["prefill_b_ns"] * n + k["prefill_c_fs"] * n * (kept + n // 2) // 1_000_000 + r["out"] * k["decode_ns"]
+                if prev is not None:
+                    t += max(0.0, r["t"] - prev["t"] - prev.get("api_time", 0.0))
+                t += ns / 1e9
+                prev = r
+            ls.append(t)
+    e = sum(min(x, horizon) for x in ls) / len(ls)
+    print("sessions %d: mean L %.0f s; E[min(L, %d s)] = life_s %d" % (len(ls), sum(ls) / len(ls), horizon, round(e)))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["fit", "reference", "holds", "log", "sessions"])
+    ap.add_argument("what", choices=["fit", "reference", "holds", "log", "sessions", "life"])
     ap.add_argument("corpus")
     ap.add_argument("--abstract", default="lmcache_local_disk")
     ap.add_argument("--traces", type=int, default=10 ** 9, help="use the first N sessions")
@@ -934,8 +975,16 @@ def main():
     ap.add_argument("--classes", type=int, default=8, help="sessions: classes of sessions, by mean prompt")
     ap.add_argument("--points", type=int, default=24, help="sessions: equal steps of the quantile grid (its tail points added)")
     ap.add_argument("--half", choices=["even", "odd"], help="sessions: fit on half the sessions")
+    ap.add_argument("--gaps", default=str(pathlib.Path(__file__).resolve().parent / "gaps.json"),
+                    help="sessions: the gaps' classifier, `gaps.py train`'s table (default: the kit's)")
+    ap.add_argument("--params", help="life: a parameter file whose defaults give the compute constants (the accelerator fragment)")
+    ap.add_argument("--horizon", type=int, default=1800, help="life: H + W, in seconds")
     ap.add_argument("-o", "--out", help="fit, reference: the file; holds: per request, session index prompt measured predicted")
     a = ap.parse_args()
+    if a.what == "life":
+        if not a.params:
+            ap.error("life needs --params")
+        return life(a)
     if a.what != "holds" and not a.out or a.what == "holds" and not a.replay:
         ap.error("fit, reference, log, and sessions need -o; holds needs --replay")
     if a.what == "log":                            # its one argument is the server's log

@@ -7,3 +7,11 @@ replicas = [1]          # the replica counts its parameters hold at; the shape i
 [[run]]
 ast = "lmcache_local_disk_tiered_g4"
 params = "params.json"
+
+# The host's lateness budget on a timeline judged in a window (brief item 83 (i), stage 4): in place of
+# the runner's fixed 10 ms, a run whose judged requests' lateness at p99 passes 0.2 s is invalid (5 % of
+# the agentx-scout-h100 case's placeholder threshold, 4.0 s)
+[[constraint]]
+expr = "result.group.ttft.late_p99_s <= 0.2"
+doc = "the host's lateness budget: p99 of a judged request's lateness at most 0.2 s"
+invalid = true

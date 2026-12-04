@@ -5,6 +5,7 @@ model-family = "llm"
 model-architecture = "moe"
 accelerator = "h100"
 replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
+alpha = 0.5             # compute's share of the SLA's threshold: the floor on ideal storage at p99 under 0.5 × 4.0 s (P6 (d), the WG's, interim)
 
 [[run]]
 ast = "lmcache_local_disk_tiered"
@@ -19,3 +20,18 @@ doc = "vLLM's startup check: one request of max_model_len fits G1"
 [[constraint]]
 expr = "param.cap <= param.max_model_len"
 doc = "the corpus's longest prompt within the model's context"
+
+# The load point's SLA and the host's lateness budget (brief item 83 (i), stage 4; DESIGN_REVIEW.md
+# §3.100, P2, P6 (b), P7 (a) and (b)): every judged request's time to first token at p99, its 95 %
+# upper confidence bound under the threshold; the threshold a placeholder until the WG's, 4.0 s since the
+# demand's own prefill takes about 1.9 s of a request at p99 on ideal storage (the user, 2026-12-04)
+[[constraint]]
+expr = "result.group.ttft.p99_c95_s <= 4.0"
+doc = "the SLA: the time to first token's p99, its 95 % upper bound, at most 4.0 s (a placeholder until the WG's threshold)"
+
+# the host's lateness on the judged requests, a fraction f = 5 % of the threshold: past it the run is
+# invalid, the host having taken a share that could change the verdict (question 8, P2)
+[[constraint]]
+expr = "result.group.ttft.late_p99_s <= 0.2"
+doc = "the host's lateness budget: p99 of a judged request's lateness at most 5 % of the SLA's 4.0 s"
+invalid = true

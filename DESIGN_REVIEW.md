@@ -16302,6 +16302,87 @@ window by demand-clock start, the cut by `demand_now`, a join's latest clock, th
 walked and never issued, a run's refusal of it, the executor's judged groups and lateness),
 `case.rs`'s names and values of `late_pPP_s`, the builder's and the describer's.
 
+*Stage 4's points, decided before it was built (2026-12-04; Claude's ten points, the user's "Yes
+to all ten, proceed").* (1) The classifier in `kit/gaps.py`: naive Bayes on the gap alone in
+half-decade bins, trained on `cc-traces-0`'s labels (input `text` human, `tool_result` tool), its
+table in `sessions.fit.json` with its source and measured accuracy; tests on a synthetic corpus of
+known labels; the corpus itself not committed. A sub-agent's gaps are all tool time. (2) Turns of
+steps without changing the loop: the main agent's requests stay one loop, a carried count of the
+steps left in the turn deciding each gap (think time when it runs out, a new count drawn; tool time
+otherwise), so steps per turn are the classified distribution; the long-gap state (`idle_l`,
+`idle_s`, `plong_*`, `lam_*`) retired; think time, tool time, and steps per turn corpus-wide from
+`062126` classified; a turn's latency reported in stage 6. (3) P3's compute in place of
+`api_time`: new tokens the prompt less its stored prefix (`keep`), found the larger of G1's and
+LMCache's hit in tokens, recompute the stored tokens past it; demand a + b·new + c·new·(keep +
+new/2), recompute b·r + c·r·(found + r/2), decode `out × decode_ns` after the first token with the
+slot held; `prefill_a_ns`, `prefill_b_ns`, `prefill_c_fs` (femtoseconds a token of context),
+`decode_ns`, `compute_interim` in the accelerator fragment, the agentx-tiered cases given the same.
+(4) A measured group `ttft` of `admit` (the slot and G1's wait), `lookup`, `load`, and `prefill`,
+with `ttft_main` or `ttft_sub` nested over the same body. (5) `window_s` replaced by `history_s`
+(0), `warmup_s`, and `measured_s`, the timeline's `window`; arrivals uniform over [−H, W + M]; each
+step's ops and computes under `cond(demand_now < W + M)`, main and sub-agents, the chain's lets
+outside it. (6) **P1 (b) amended:** the arrivals are `sessions_copy × (H + W + M) ÷ E[min(L, H +
+W)]`, about N alive at W, P1's count when H is large and defined at H = 0; the divisor a parameter
+`life_s`, computed by `kit/agentx.py life` from the corpus's sessions (their gaps and P3's compute),
+interim; a `session` measured group gives the dry run's L̄ as its check. (7) Scout's
+`sessions_copy` the largest N whose `ttft` floor at p99 is at most α × T, α 0.5 and T a placeholder
+2.0 s, interim; W and M 1,800 s each, interim. (8) Scout's constraints: `result.group.ttft.
+p99_c95_s <= 2.0` and, `invalid`, `result.group.ttft.late_p99_s <= 0.1` (f 5 %). (9) `dry-run
+--metrics-json` gains each measured group's judged count and its planned and demand-clock D's
+p50, p99, and max; `shape.json` records them; **a case key `alpha`**, and the catalog's check holds
+the floor's pPP of M under α × T from the case's constraint `result.group.M.pPP_cCC_s <= T`, and
+requires the `invalid` lateness constraint of a case whose abstract declares a window. (10) Both KV
+abstracts' demand fingerprints and plans move once, recorded; brief item 71's held-out check rerun
+on the new timing tables; every run at H = 0.
+
+*Stage 4, built (2026-12-04).* (1) `kit/gaps.py` trained on `cc-traces-0` (28,820 main-agent gaps,
+5,245 a human's): held out, 89.3 % right, a human input found 61.9 % of the time and right 73.8 %
+when called human, the earlier scratch run of the gap alone (89 %, 62 %, 74 %; the 90 % and 74 %
+recorded above were the run with the reply's length beside the gap); the boundary falls at 10^1.5
+s, about 32 s. Its table is `kit/gaps.json` and, with its source and accuracy, `gaps` in
+`sessions.fit.json`. (2) The refit changed only what it was meant to: every class table equal,
+the long-gap tables gone, and `062126`'s main agent labelled: think time p50 151 s, tool time
+p50 3.9 s, steps a turn p50 2 (the earlier analysis: 2 and p90 10). (3) P3's compute as decided;
+the store of a request's new chunks now follows its prefill, since the KV is stored once computed
+(it preceded the service time before). (6) `life_s` 1,692 s for H + W = 1,800 s (`kit/agentx.py
+life`, mean L 61,759 s, 17 h): a copy's arrivals 2.13 × `sessions_copy` an hour. **Found while
+building, three:** (a) the G1 admission, a lookup holding G1's blocks that waits for room, is a
+store of `present: touch`, which V36 banned in a measured group; the slot's `acquire`, the same
+kind of wait, was allowed in 0.36, so point (4) needs it too: allowed in 0.37, a fourth `SINCE`
+row in both checkers and the builder (0.37 is unreleased and has no users). (b) Both checkers and
+the runner scoped a measured group as a `span` had been, though `group`'s row says since 0.36 that
+what a group binds is read after it: fixed, not a change of the contract (the validators merge the
+group's scope into the enclosing one, `body_into`; the VM merges its scope level at the group's
+end, and refuses `x @ i` from outside a group of a binding made in it, which it cannot recompute).
+So `chunk_ops` loses its `cond(fits)`: the loads' counts are zero when G2 has no room, the hit is
+bound at the top, and `ttft` holds `admit`, `lookup`, `load`, and `prefill`, LMCache's touches
+and stores after it (a touch in it is allowed now, but the G2 touch belongs after the prefill as
+the store does). (c) A measured group may not hold a `parallel`, so no `session` group: L̄ is
+`kit/agentx.py life`'s alone, not checked by the dry run. **Point (7) found no N** (the user's
+choice the same day, "T = 4.0 s"): on ideal storage the time to first token's p99 is about 1.9 s
+from the demand's own prefill (a request's new tokens; large fresh prompts take seconds), at
+every load (1.14 s at 4 sessions on 186 judged, 1.94 s at 12 and 13), over α × T = 1.0 s; the
+placeholder threshold is 4.0 s, the lateness budget 0.2 s, and `sessions_copy` 13, the largest
+whose floor is under 2.0 s (14: 2.433 s, the slots' waits beginning; 16: 2.90 s; 20: 30.6 s; 24:
+69.4 s; 40: 116.6 s). The WG's threshold must sit above the demand's own prefill at its
+percentile, about 3.9 s at α 0.5 on these constants. The two agentx-tiered cases keep 40 sessions
+a copy, saturated (a slot's wait p50 70 s); they carry the lateness budget and no SLA. (9)
+`dry-run --metrics-json`'s `groups` and `history` (`dryrun::groups_json`, `history_json`);
+`shape.json`'s `groups` only for a run that has them, so no other shape moved; the catalog's
+`_check_load_point`, which skips a shape of another abstract (stale, reported apart), so `write`
+can measure it. (10) The cut at W + M shrank the plans: Scout's from 135,247,073 ops over its
+sessions' whole lives to 2,969,129 (13 sessions a copy), agentx-tiered's from 17,711,270 to
+1,768,773. Demand at seed 1 and one replica: `60e7a718e0ca2d3b` for agentx-scout-h100,
+`82bf35b206736a5d` for both agentx-tiered cases; plans `df7a5c0716be3169`, `9b75559d195c86b3`,
+`5448473a5c6b0be4`. **Not done, of point (10):** brief item 71's held-out check was not rerun. It
+ran on scratch simulators never committed (`sess10/sim6.py`, the grid scripts of 2026-11-10),
+judging the generator's reads and writes against the corpus's whole-table replay; rebuilding that
+harness is work of its own, left to the user's word. The prompt structure it judged is unchanged
+by the refit (every class table equal); the new timing is checked against `cc-traces-0` above. Tests: `window.rs` (the metrics' groups), `workers.rs` and the
+refusal corpus (a touch in a measured group, by version), `test_catalog.py` (alpha, the floor,
+the windowed case's budget, a stale shape), `test_kits.py` (the classifier on a synthetic
+labelled corpus, `sessions`' new tables, `life`).
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

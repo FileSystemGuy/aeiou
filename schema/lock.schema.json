@@ -40,7 +40,8 @@
           "text": { "type": "string" },
           "expr": { "description": "The text in the AST's expression form, with `{\"fact\": NAME}` and `{\"result\": NAME}` leaves." },
           "names": { "type": "array", "items": { "type": "string" } },
-          "doc": { "type": "string" }
+          "doc": { "type": "string" },
+          "invalid": { "const": true, "description": "Contract 0.36's stage (P7 (b)): its failure after the run makes the run invalid, not a valid run that did not pass; absent otherwise." }
         }
       }
     },

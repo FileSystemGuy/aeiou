@@ -54,17 +54,30 @@ with one adapter has not been captured: the adapter's calls are the captured one
 adapter behaves as each of two is read from the source. No `direct` parameter: `fs_native`'s own
 `O_DIRECT` option is not traced.
 
-`aeiou run` runs it since brief item 72 (7) (2026-11-13/14); its case is `unsettled`. Not built yet:
-sessions arrive uniformly over `window_s`
-(the WG's ramp, item 72 (1), is not yet written); a session's service time is the corpus's
-measured `api_time`, not a model of prefill and decode on an accelerator (item 70).
+`aeiou run` runs it since brief item 72 (7) (2026-11-13/14); its case is `unsettled`.
+
+A load point (brief item 83 (i)'s stage 4, contract 0.37; DESIGN_REVIEW.md §3.100, the note "Load
+points and the SLA, under debate", P1 to P7, and "Stage 4's points"): the timeline's `window`, W
+(`warmup_s`) and M (`measured_s`) on the demand clock, and H (`history_s`, 0 until the state at time
+zero is made, stage 5); sessions arrive uniformly over [-H, W + M], `sessions_copy × (H + W + M) ÷
+life_s` a copy, so that about `sessions_copy` are alive at W (`life_s` the mean of min(L, H + W) of a
+session's length L, `kit/agentx.py life`); no step whose demand-clock start is at or past W + M is
+issued (a `cond` on `demand_now`). A session is turns of steps: a step one model request and the gap
+after it, a tool's time, or at a turn's end the human's think time, the steps a turn drawn when a
+turn starts (`kit/gaps.py`'s classifier on the corpus's gaps). A request's compute (P3): prefill of
+the tokens it adds, a + b·n + c·n·(p + n/2) at their position p, and decode of its reply, `out ×
+decode_ns`, the demand; prefill of its stored tokens that neither G1 nor LMCache found, past the
+longest prefix found, the `recompute`, which follows the run. Its time to first token is the measured
+group `ttft` (and `ttft_main` or `ttft_sub` within it): the slot and G1's wait (`admit`), the lookup,
+the loads, and the prefill; LMCache's touches and stores follow it, the decode after them. The
+constants are interim (`compute_interim`), from a roofline until a capture calibrates them.
 """
 import functools
 import json
 import pathlib
 
 from aeiou import (
-    cache, cached, cat, ceil_div, chunk_key, chunk_keys, draw, empirical, fresh, gpu_id, max_,
+    cache, cached, cat, ceil_div, chunk_key, chunk_keys, demand_now, draw, empirical, fresh, gpu_id, max_,
     member, min_, prefix, quantile, quantile_at, seq_len, shared, timed, uniform, victim, when,
     Workload,
 )
@@ -94,8 +107,6 @@ def _tables():
     for gk, gv in G.items():
         if isinstance(gv, list) and len(gv) == NG and gk != 'grid':
             put('g.' + gk, [gv])
-    for pj, pv in enumerate(G['plong_main']):
-        put('g.plong_main%d' % pj, [pv])
     for ck in ('n_main', 'n_batch', 'sp', 't2', 'dfrom'):
         put('c.' + ck, [c[ck] for c in CL])
     for agent in ('main', 'sub'):
@@ -112,7 +123,7 @@ def shape(name, doc, g4):
     P = w.P
     # A case gives the values with no default (DESIGN_REVIEW.md §3.78): the model's (chunk_bytes), the
     # WG's tier sizes (g1_bytes, g2_bytes, g3_bytes; §3.99 note "Tier names"), and the load's (sessions,
-    # window_s, slots). The fit's tables are the generator's defaults (agentx.py sessions on the AgentX corpus).
+    # warmup_s, measured_s, slots) and the accelerator × model compute constants. The fit's tables are the generator's defaults (agentx.py sessions on the AgentX corpus).
     w.param("sessions_copy", kind=int, unit="count", doc="sessions a copy (an engine, a replica) serves; copy c serves sessions "
             "c × sessions_copy to its next sessions_copy − 1, so the run's are sessions_copy × replicas [load]")
     # a node's timeline (brief item 84, DESIGN_REVIEW.md §3.100, the notes "A node's timeline, the tiers' scope
@@ -127,7 +138,23 @@ def shape(name, doc, g4):
     # a chunk is a file a KV rank (E5; LMCache 0.5.5 keys an object by its kv_rank): tp × pp ranks, pp alone under MLA,
     # whose KV is not split by head; a chunk's rank files counted, stored, and evicted together, a stated assumption
     w.param("mla", 0, unit="count", doc="1 when the model's attention is MLA, its KV split by pp alone [model]")
-    w.param("window_s", kind=int, unit="count", doc="seconds: sessions arrive uniformly over this window [load]")
+    # a load point (stage 4, points (5) and (6)): the window on the demand clock, and the arrivals that keep
+    # about sessions_copy sessions alive at W
+    w.param("history_s", 0, unit="count", doc="seconds: H, the history the lanes start at -H for; 0 until the state at time "
+            "zero is made (brief item 83 (i), stage 5) [WG]")
+    w.param("warmup_s", kind=int, unit="count", doc="seconds: W, the warm-up on the demand clock before the judged window [WG]")
+    w.param("measured_s", kind=int, unit="count", doc="seconds: M, the judged window [W, W + M] on the demand clock; no step "
+            "whose demand-clock start is at or past W + M is issued [WG]")
+    w.param("life_s", kind=int, unit="count", doc="seconds: E[min(L, H + W)], L a session's length on the demand clock "
+            "(kit/agentx.py life); a copy's sessions are sessions_copy × (H + W + M) ÷ life_s [load, fitted]")
+    # a request's compute (P3): prefill a + b·n + c·n·(p + n/2) of n tokens at position p, decode a fixed time a token
+    w.param("prefill_a_ns", kind=int, unit="ns", doc="prefill's fixed time a request, a [accelerator × model]")
+    w.param("prefill_b_ns", kind=int, unit="ns", doc="prefill's time a token, b [accelerator × model]")
+    w.param("prefill_c_fs", kind=int, unit="count", doc="femtoseconds: prefill's attention time a token per token of context, c "
+            "[accelerator × model]")
+    w.param("decode_ns", kind=int, unit="ns", doc="decode's time a token at the design batch, every slot busy [accelerator × model]")
+    w.param("compute_interim", kind=int, unit="count", doc="1 when the compute constants are interim (a roofline, not a capture) "
+            "[accelerator × model]")
     w.param("slots", kind=int, unit="count", doc="an engine's request slots (vLLM's max_num_seqs) [config: engine]")
     w.param("chunk_bytes", kind=int, unit="bytes",
             doc="the model's KV bytes per token × 256, LMCache's chunk; a file is exactly this, no header (traced)")
@@ -155,7 +182,7 @@ def shape(name, doc, g4):
     w.param("p_sub", [round(c['p_sub'] * S) for c in CL], doc="[load, fitted] a session has sub-agents, by class")
     w.param("p_nodeep", [round(c['p_nodeep'] * S) for c in CL], doc="[load, fitted] a tall session never compacts, by class")
     w.param("p_d_small", [round(c['main']['p_D_small'] * S) for c in CL], doc="[load, fitted] a deep cut of a small tip, by class")
-    for pname in ('p_has_sp', 'lam_main', 'lam_sub', 'p_ext_full', 'p_sync'):
+    for pname in ('p_has_sp', 'p_ext_full', 'p_sync'):
         w.param(pname, round(G[pname] * S), doc="[load, fitted]")
     w.param("cap", G['cap'], unit="tokens", doc="[load, fitted] the longest prompt: a context at it compacts")
     w.param("mb", G['mb'], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
@@ -237,7 +264,8 @@ def shape(name, doc, g4):
         sub-agent's first prompt, from its main agent's as they stood when it was spawned); the
         pool's own count when absent. A prompt is never built from a lane running beside it, so
         what a session asks for does not follow the order its lanes ran in (DESIGN_REVIEW.md §3.100,
-        the note "The generator's pool narrowed to the agent's own prompts"). Returns (len, seq)."""
+        the note "The generator's pool narrowed to the agent's own prompts"). Returns (len, seq,
+        the blocks of it kept from the pool)."""
         pub = c.let(tag + 'pub', tl.published if pub is None else pub)
         nn = c.let(tag + 'nn', max_(n, nw))
         best_len, best_i = None, None
@@ -254,13 +282,14 @@ def shape(name, doc, g4):
         keep = c.let(tag + 'keep', when(hit, min_(nn - nw, best_len), 0))
         ln = c.let(tag + 'len', when(hit, keep + max_(1, nw), max_(1, when(pub > 0, nw, nn))))
         sq = c.let(tag + 'seq', when(hit, cat(prefix(tl.entry(best_i, 'seq'), keep), fresh(ln - keep)), fresh(ln)))
-        return ln, sq
+        return ln, sq, keep
 
 
     def chain(c, tl, i, who, n, first, cls, extra, tag):
-        """One context's prompt at index i of its loop; `first` = (len, seq) of prompt 0. The lane's state
-        (its current prompt, last kind, largest prompt, compaction size, long-gap state) is carried by
-        `prev`. Its names begin with `tag` (V38). Returns (len, out tokens, service ms, idle ms, seq)."""
+        """One context's prompt at index i of its loop; `first` = (len, seq, kept) of prompt 0. The lane's
+        state (its current prompt, last kind, largest prompt, compaction size) is carried by `prev`. Its
+        names begin with `tag` (V38). Returns (len, out tokens, kept, seq), lengths in blocks, `kept`
+        the prompt's leading blocks stored before (an earlier prompt's, or a shared prefix)."""
         W = who
         N = lambda x: tag + x
         prev = lambda var, init: c.ref(N(var)).prev(init)
@@ -281,7 +310,7 @@ def shape(name, doc, g4):
         # F: a fresh prompt, its start perhaps an earlier prompt's
         nf = blocks(inv(c, W + '.fresh', cls))
         nw = c.let(N('nw'), blocks(inv(c, 'g.fnew_' + W)))
-        flen, fseq = reused(c, tl, tag + 'f', nf, nw)
+        flen, fseq, fkeep = reused(c, tl, tag + 'f', nf, nw)
         # E / O: extend the tip
         pf = (P.prof[(i * 10) // n] if W == 'main' else S)
         d = max_(BL, rate * inv(c, 'g.z_' + W) // S * pf // S // S)
@@ -292,7 +321,7 @@ def shape(name, doc, g4):
         cn = when(k == C, inv(c, 'main.cutnewC', cls) if W == 'main' else 0,
                   when(k == T, inv(c, W + '.cutnewT', cls), inv(c, W + '.cutnew', cls)))
         ck = min_(when(k == M, P.mb, max_(1, plen * kf // S)), plen)
-        keep = when(k == F, 0, when((k == E) | (k == O), when(full, plen, plen - 1), ck))
+        keep = when(k == F, fkeep, when((k == E) | (k == O), when(full, plen, plen - 1), ck))
         ln = when(k == F, flen, when((k == E) | (k == O), when(full, plen, plen - 1) + max_(1, d // BL), ck + max_(1, blocks(cn))))
         sq = when(k == F, fseq, cat(prefix(pseq, keep), fresh(ln - keep)))
         if W == 'main':                             # the second prompt, the session's real start
@@ -301,6 +330,8 @@ def shape(name, doc, g4):
             keep2 = min_(n2 - new2, first[0])
             ln = when(i == 1, keep2 + max_(1, new2), ln)
             sq = when(i == 1, cat(prefix(pseq, keep2), fresh(max_(1, new2))), sq)
+            keep = when(i == 1, keep2, keep)
+        kept = c.let(N('kept'), when(i == 0, first[2], keep))
         ln = c.let(N('len'), when(i == 0, first[0], ln))
         sq = c.let(N('seq'), when(i == 0, first[1], sq))
         kind = c.let(N('kind'), when(i == 0, NONE, when((W == 'main') & (i == 1), FB, when(k == F, when(plen > ln, FS, FB), k))))
@@ -312,27 +343,57 @@ def shape(name, doc, g4):
         # sent: the agent's own pool holds every prompt of it but the first
         with c.when(i >= 1):
             c.publish(tl, len=ln, seq=sq)
-        # times: the long-gap state, then out, api, idle
-        p, lam = (extra['pl'], getattr(P, 'lam_' + W))
-        c.let(N('lg0'), chance(c, p))
-        lp = prev('lg', c.ref(N('lg0')))
-        c.let(N('lg'), chance(c, when(lp, p + lam * (S - p) // S, p * (S - lam) // S)))
         out = c.let(N('out'), max_(1, inv(c, 'g.out_' + W) // S))
-        api = c.let(N('api'), inv(c, 'g.api_' + W) // 1000)                 # milliseconds
-        idle = c.let(N('idle'), when(c.ref(N('lg')), inv(c, 'g.idle_l_' + W), inv(c, 'g.idle_s_' + W)) // 1000)
-        return ln, out, api, idle, sq
+        return ln, out, kept, sq
 
 
-    def demand(c, ln, out, api, idle, sq):
+    def gap(c, tag, who):
+        """The gap after a step, in milliseconds (stage 4, point (2)): a sub-agent's a tool's time; the
+        main agent's a tool's time within a turn and the human's think time at its end, the steps left
+        in the turn carried by `prev` and drawn anew when one starts (`kit/gaps.py`'s labels)."""
+        if who == 'sub':
+            return c.let(tag + 'gap', inv(c, 'g.tool_sub') // 1000)
+        nsteps = lambda: max_(1, (inv(c, 'g.turn_steps') + S // 2) // S)   # noqa: E731
+        c.let(tag + 'left0', nsteps())
+        left = c.ref(tag + 'left').prev(c.ref(tag + 'left0'))
+        human = c.let(tag + 'human', left <= 1)
+        think, tool = inv(c, 'g.think_main'), inv(c, 'g.tool_main')
+        c.let(tag + 'left', when(human, nsteps(), left - 1))
+        return c.let(tag + 'gap', when(human, think, tool) // 1000)
+
+
+    def prefill_ns(c, tag, ln, kept):
+        """The demand part of a request's prefill (P3 (a)): its new tokens at their position past the
+        stored prefix, a + b·n + c·n·(p + n/2)."""
+        n = c.let(tag + 'new', (ln - kept) * BL)
+        return c.let(tag + 'dem', P.prefill_a_ns + P.prefill_b_ns * n + P.prefill_c_fs * n * (kept * BL + n // 2) // 1_000_000)
+
+
+    def demand(c, ln, kept, out, gp, sq):
         """The demand of one prompt (contract 0.30): what its agent asks, whatever order the run takes the
         lanes in. The key of the prompt's last whole chunk is the chained hash of every block to its end, so
         it names them. Stated last in its loop's body: a draw's site is its place in the document, and a
         statement before one would move it."""
-        c.demand(len=ln, out=out, api=api, idle=idle,
+        c.demand(len=ln, kept=kept, out=out, gap=gp,
                  last=when(ln >= P.per, chunk_key(sq, ln // P.per - 1, P.per), 0))
 
 
-    def admit(c, tag, sq, out):
+    WM = (P.warmup_s + P.measured_s) * 1_000_000_000                # the cut, W + M, on the demand clock
+
+    def step(c, tag, who, ln, kept, out, gp, sq, dem, then=None):
+        """One step (stage 4, points (3) to (5)), issued when its demand-clock start is before W + M:
+        the request to its first token (`ttft`), LMCache's touches and stores, the decode, `then` (the
+        main agent's sub-agents), and the gap after it."""
+        with c.when(demand_now() < WM):
+            chunk_ops(c, tag, who, sq, out, kept, dem)
+            c.compute(out * P.decode_ns)
+            finish(c, sq)
+            if then is not None:
+                then()
+            c.compute(gp * 1_000_000)
+
+
+    def admit(c, tag, sq, out):  # the slot and G1
         """A slot, then the prompt and its reply's blocks held in G1; the blocks G1 already held."""
         c.acquire("slots", 1, "slot", index=IX["eng"])
         gs = c.let(tag + "gs", cat(sq, fresh(ceil_div(out, BL))))
@@ -347,7 +408,7 @@ def shape(name, doc, g4):
 
     L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
 
-    def chunk_ops4(c, tag, sq):
+    def lookup_load4(c, tag, sq):
         """`chunk_ops3` with G3 and G4 together, G4 shared (brief item 84's stage 2; DESIGN_REVIEW.md
         §3.100, the notes "The books and the gate of a shared cache: the rules", "Item 84's stage 2:
         D3 and D4 over a file a KV rank, decided", and "an op that branches on its answer"): on the
@@ -356,7 +417,8 @@ def shape(name, doc, g4):
         hit (`answered`, a key present when every rank's file is), a load whose `open` finds a file gone
         trims the hit to the leading run that loaded, the rest computed and stored again, and a store's
         `stat` of a rank's file decides that rank's write (`answer`). A walk nobody feeds answers by
-        G4's books, the plan `chunk_ops3` makes; G3, a server's own directory, goes by its books as there."""
+        G4's books, the plan `lookup_load3` makes; G3, a server's own directory, goes by its books as there.
+        Returns (the hit in chunks, what follows the first token: the touches and the stores)."""
         n = c.let(tag + "nch", seq_len(sq) // P.per)
         h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         past = chunk_keys(sq, P.per, h2)
@@ -380,24 +442,28 @@ def shape(name, doc, g4):
         n3 = c.let(tag + "n3", a3.below(h2 + h3))
         n4 = c.let(tag + "n4", a4.below(h2 + h3))
         fits = c.let(tag + "fits", n3 + n4 <= G2_CHUNKS - u2)
-        with c.when(fits):
-            with c.group(tag + "load", measure="load", staging="store"):
-                with c.loop(tag + "r3", min_(P.store_lanes, n3)) as q:
-                    with c.submit("store", join=True):
-                        with c.loop(tag + "r3i", ceil_div(n3 - q, P.store_lanes)) as i:
-                            with c.loop(tag + "r3k", KVW) as r:
-                                native_read(c, c.let(tag + "r3f", final(kv, chunk_key(sq, a3[q + i * P.store_lanes], P.per), r)))
-                # a load's `open` answers too: a rank's file another server unlinked since the lookup is gone
-                with c.answered(tag + "r4", n4, "store4", bind=tag + "ok4") as (j4, ok4):
-                    with c.loop(tag + "r4k", KVW) as r:
-                        native_read(c, c.let(tag + "r4f", final(kv4, chunk_key(sq, a4[j4], P.per), r)), expect=["ENOENT"])
-            c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=n3))
-            c.touch(L("g4"), chunk_keys(sq, P.per, chunks=a4, count=n4))
-            # the hit, to the first G4 load that failed (`prefetch_controller.py`: the leading run that loaded)
-            f4 = c.let(tag + "f4", ok4.run(0))
-            stores4(c, tag + "y", sq, n, when(f4 < n4, min_(h2 + h3, a4[f4]), h2 + h3))
-        with c.otherwise():
-            stores4(c, tag + "n", sq, n, h2)
+        # the load is all or nothing: when G2 has not the room, no chunk is loaded (the counts 0)
+        l3 = c.let(tag + "l3", when(fits, n3, 0))
+        l4 = c.let(tag + "l4", when(fits, n4, 0))
+        with c.group(tag + "load", measure="load", staging="store"):
+            with c.loop(tag + "r3", min_(P.store_lanes, l3)) as q:
+                with c.submit("store", join=True):
+                    with c.loop(tag + "r3i", ceil_div(l3 - q, P.store_lanes)) as i:
+                        with c.loop(tag + "r3k", KVW) as r:
+                            native_read(c, c.let(tag + "r3f", final(kv, chunk_key(sq, a3[q + i * P.store_lanes], P.per), r)))
+            # a load's `open` answers too: a rank's file another server unlinked since the lookup is gone
+            with c.answered(tag + "r4", l4, "store4", bind=tag + "ok4") as (j4, ok4):
+                with c.loop(tag + "r4k", KVW) as r:
+                    native_read(c, c.let(tag + "r4f", final(kv4, chunk_key(sq, a4[j4], P.per), r)), expect=["ENOENT"])
+        # the hit, to the first G4 load that failed (`prefetch_controller.py`: the leading run that loaded)
+        f4 = c.let(tag + "f4", ok4.run(0))
+        hit = c.let(tag + "hit", when(fits, when(f4 < l4, min_(h2 + h3, a4[f4]), h2 + h3), h2))
+
+        def post4():
+            c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=l3))
+            c.touch(L("g4"), chunk_keys(sq, P.per, chunks=a4, count=l4))
+            stores4(c, tag + "y", sq, n, hit)
+        return hit, post4
 
     def stores4(c, tag, sq, n, hit):
         """What a request stores past its hit, with G4 shared: G2 every chunk it lacks, then each adapter
@@ -425,18 +491,29 @@ def shape(name, doc, g4):
                                   errno="ENOENT", plan=k4.run(j) == 0):
                         native_write(c, tag + "wf4", kv4, chunk_key(sq, t2[j], P.per), r)
 
-    def chunk_ops(c, tag, sq, gh):
-        """A request's chunks through the server, one `group` in the caller's body (contract 0.35,
-        brief item 87): a draw is keyed by its statement's place, and the group is one statement
-        whatever the path writes, so the G3 path and the G4 path, which write different statements,
-        leave the caller's draws (the sessions, and the demand) the same in both abstracts."""
+    def chunk_ops(c, tag, who, sq, out, kept, dem):
+        """A request through the engine and the server to its first token, then what follows it, one
+        `group` in the caller's body (contract 0.35, brief item 87): a draw is keyed by its statement's
+        place, and the group is one statement whatever the path writes, so the G3 path and the G4 path,
+        which write different statements, leave the caller's draws (the sessions, and the demand) the
+        same in both abstracts. The time to first token (stage 4, point (4)) is the measured group
+        `ttft`, and `ttft_main` or `ttft_sub` over the same: the slot and G1's wait, the lookup, the
+        loads, and the prefill, its recompute the stored tokens past the longest prefix found, G1's or
+        LMCache's (P3 (b)); a touch may not stand in a measured group (V36), so LMCache's touches and
+        stores follow it."""
         with c.group(tag + "chunk"):
-            if g4:
-                chunk_ops4(c, tag, sq)
-            else:
-                chunk_ops3(c, tag, sq, gh)
+            with c.group(tag + "ttft", measure="ttft"):
+                with c.group(tag + "ttftw", measure="ttft_" + who):
+                    with c.group(tag + "admit", measure="admit"):
+                        gh = admit(c, tag, sq, out)
+                    hit, post = (lookup_load4 if g4 else lookup_load3)(c, tag, sq)
+                    found = c.let(tag + "found", max_(gh * BL, hit * P.per * BL))
+                    r = c.let(tag + "rc", max_(0, kept * BL - found))
+                    with c.group(tag + "prefill", measure="prefill"):
+                        c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
+            post()
 
-    def chunk_ops3(c, tag, sq, gh):
+    def lookup_load3(c, tag, sq):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
         (its `distributed` controllers, read 2026-11-22: `store_policy.py`, `prefetch_policy.py`,
         `prefetch_controller.py`): the leading chunks in G2, then the chunks past them looked up in
@@ -445,7 +522,8 @@ def shape(name, doc, g4):
         which alone is touched for it, all of them when G2 has room for them and none when it has
         not; every chunk G2 newly took is stored in each adapter that lacks it, each adapter's write
         on its own workers. The calls on a chunk file are `fs_native`'s, traced 2026-11-22 with two
-        adapters (brief item 74); with one, the same adapter's code, read and not traced (item 70)."""
+        adapters (brief item 74); with one, the same adapter's code, read and not traced (item 70).
+        Returns (the hit in chunks, what follows the first token: the touches and the stores)."""
         n = c.let(tag + "nch", seq_len(sq) // P.per)
         h2 = c.probe(L("g2"), chunk_keys(sq, P.per), tag + "h2")
         # every chunk of that run is loaded, the ones the GPU holds too: the connector's lookup is the
@@ -469,6 +547,7 @@ def shape(name, doc, g4):
         # stores the rest again; G2's room is its planned one at the request's instant
         fits = c.let(tag + "fits", functools.reduce(lambda x, y: x + y, counts) <= G2_CHUNKS - c.let(tag + "u2", L("g2").used))
         hit = c.let(tag + "hit", h2 + when(fits, h3, 0))
+        live = [c.let(tag + "l" + t[1], when(fits, cnt, 0)) for (t, _, _), cnt in zip(ADAPTERS, counts)]   # none loaded without room
         # the request waits for its lookup and its loads, which each adapter's workers carry (contract
         # 0.26; traced 2026-11-22: an adapter's four threads issue all its calls): worker q of an
         # adapter takes every `store_lanes`-th key from the q-th, behind what the lane already holds
@@ -485,17 +564,24 @@ def shape(name, doc, g4):
                         with c.loop(tag + tg + "i", ceil_div(n - h2 - q, P.store_lanes)) as i:
                             with c.loop(tag + tg + "k", KVW) as r:           # a lookup a rank (E5)
                                 c.stat(final(nsp, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
-        with c.when(fits):
-            with c.group(tag + "load", measure="load", staging="store"):
-                for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, counts):
-                    tg = "r" + t[1]
-                    with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:
-                        with c.submit(wk, join=True):
-                            with c.loop(tag + tg + "i", ceil_div(cnt - q, P.store_lanes)) as i:
-                                with c.loop(tag + tg + "k", KVW) as r:
-                                    native_read(c, c.let(tag + tg + "f", final(nsp, chunk_key(sq, arr[q + i * P.store_lanes], P.per), r)))
-            for (t, _, _), arr, cnt in zip(ADAPTERS, loads, counts):
-                c.touch(L(t), chunk_keys(sq, P.per, chunks=arr, count=cnt))
+        with c.group(tag + "load", measure="load", staging="store"):
+            for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, live):
+                tg = "r" + t[1]
+                with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:
+                    with c.submit(wk, join=True):
+                        with c.loop(tag + tg + "i", ceil_div(cnt - q, P.store_lanes)) as i:
+                            with c.loop(tag + tg + "k", KVW) as r:
+                                native_read(c, c.let(tag + tg + "f", final(nsp, chunk_key(sq, arr[q + i * P.store_lanes], P.per), r)))
+
+        def post3():
+            for (tt, _, _), ta, tc in zip(ADAPTERS, loads, live):
+                c.touch(L(tt), chunk_keys(sq, P.per, chunks=ta, count=tc))
+            stores3(c, tag, sq, n, hit)
+        return hit, post3
+
+    def stores3(c, tag, sq, n, hit):
+        """What a request stores past its hit: G2 every chunk it lacks, then each adapter those G2 newly
+        took that it lacks, a `stat` of each first, the writes on the adapter's workers."""
         t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
         for tr, nsp, wk in ADAPTERS:
             with c.loop(tag + "c" + tr, t2.len) as j:                   # a store's check: each chunk statted first, on the adapter's workers
@@ -541,7 +627,7 @@ def shape(name, doc, g4):
                     b.keep()
 
 
-    def sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, join, pre):
+    def sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, join, pre):
         """A batch's members, each a lane: its start offset, first prompt, and chain. A member's pool
         is its own group; its first prompt is drawn from the main agent's first `mpub` (`tl`). Emitted
         twice, a synchronous batch's and an asynchronous one's, so its names begin with `pre` (V38)."""
@@ -550,21 +636,19 @@ def shape(name, doc, g4):
             sa.compute(st * 1000)
             hsp = sa.let(pre + "hsp", chance(sa, P.p_has_sp))
             spf = sa.let(pre + "spf", blocks(inv(sa, 'g.sub_past')))
-            rlen, rseq = reused(sa, tl, pre + 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
+            rlen, rseq, rkeep = reused(sa, tl, pre + 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
             own = tl_all.group(sess.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
             first = (sa.let(pre + "fl", when(hsp, spl + max_(1, spf), rlen)),
-                     sa.let(pre + "fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)))
+                     sa.let(pre + "fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)),
+                     sa.let(pre + "fkp", when(hsp, spl, rkeep)))
             nturns = sa.let(pre + "ns", max_(1, (inv(sa, 'sub.turns', cls) + S // 2) // S))
             rate_s = sa.let(pre + "rate_s", inv(sa, 'sub.rate', cls))
             with sa.loop(pre + "j", nturns) as j:
-                ln2, out2, api2, idle2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, atsz0=1 << 62, pl=psub),
-                                                    pre + "s_")
-                gh2 = admit(sa, pre + "s_", sq2, out2)
-                chunk_ops(sa, pre + "s_", sq2, gh2)
-                sa.compute(api2 * 1_000_000)
-                finish(sa, sq2)
-                sa.compute(idle2 * 1_000_000)
-                demand(sa, ln2, out2, api2, idle2, sq2)
+                ln2, out2, kp2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, atsz0=1 << 62), pre + "s_")
+                gp2 = gap(sa, pre + "s_", 'sub')
+                dem2 = prefill_ns(sa, pre + "s_", ln2, kp2)
+                step(sa, pre + "s_", 'sub', ln2, kp2, out2, gp2, sq2, dem2)
+                demand(sa, ln2, kp2, out2, gp2, sq2)
 
 
     def node():
@@ -586,6 +670,7 @@ def shape(name, doc, g4):
             LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=CPN)   # each engine's own blocks, declared last as it always was
             with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start
                 gpu.mkdir(kvdir.object(srv=gsrv(m)))
+            S9 = 1_000_000_000
             with gpu.timeline("tl", caches=list(LAYER.values()),
                               resources={"slots": (P.slots, CPN)},
                               # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
@@ -597,22 +682,21 @@ def shape(name, doc, g4):
                               order="run",
                               # a session's draws keyed by its global id, not the node, so its demand is the same
                               # however many nodes and engines serve the sessions (contract 0.31)
-                              keyed="lanes") as tl_all:
+                              keyed="lanes",
+                              # a load point (stage 4, point (5)): W and M on the demand clock, the lanes from -H
+                              window=dict(history=P.history_s * S9, warmup=P.warmup_s * S9, measured=P.measured_s * S9)) as tl_all:
                 # this node's sessions (E4, copy-major as the user revised it 2026-12-01): copy c is on node c div CPN, and
-                # serves sessions c × sessions_copy to its next sessions_copy − 1, so a node's are one range
-                with gpu.parallel("sess", min_(CPN, P.replicas - gpu_id * CPN) * P.sessions_copy,
-                                  start=gpu_id * CPN * P.sessions_copy, step=1) as sess:
-                    IX["eng"] = sess.index // P.sessions_copy - gpu_id * CPN   # the session's copy, as an engine of this node
+                # serves the ARR sessions from c × ARR, so a node's are one range; ARR arrive over [-H, W + M], about
+                # sessions_copy of them alive at W (stage 4, point (6))
+                HWM = P.history_s + P.warmup_s + P.measured_s
+                ARR = max_(1, (P.sessions_copy * HWM + P.life_s // 2) // P.life_s)
+                with gpu.parallel("sess", min_(CPN, P.replicas - gpu_id * CPN) * ARR,
+                                  start=gpu_id * CPN * ARR, step=1) as sess:
+                    IX["eng"] = sess.index // ARR - gpu_id * CPN   # the session's copy, as an engine of this node
                     IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
-                    sess.compute(sess.draw("arrive", uniform(0, P.window_s * 1000)) * 1_000_000)
+                    sess.compute(sess.draw("arrive", uniform(0, HWM * 1000)) * 1_000_000)
                     cls = sess.let("cls", draw(P.cls))
                     nm = sess.let("nm", max_(1, (inv(sess, 'c.n_main', cls) + S // 2) // S))
-                    e = G['n_edges']
-                    bk = when(nm >= e[2], 3, when(nm >= e[1], 2, when(nm >= e[0], 1, 0)))
-                    plm = when(bk == 3, inv(sess, 'g.plong_main3'), when(bk == 2, inv(sess, 'g.plong_main2'),
-                               when(bk == 1, inv(sess, 'g.plong_main1'), inv(sess, 'g.plong_main0'))))
-                    pmain = sess.let("pmain", min_(S, max_(0, plm)))
-                    psub = sess.let("psub", min_(S, max_(0, inv(sess, 'g.plong_sub'))))
                     rate_m = sess.let("rate_m", inv(sess, 'main.rate', cls))
                     deep = sess.let("deep", chance(sess, P.p_nodeep[cls]) == False)              # noqa: E712
                     atsz0 = sess.let("atsz0", when(deep, inv(sess, 'c.dfrom', cls), 1 << 62))
@@ -634,21 +718,21 @@ def shape(name, doc, g4):
                     f0s = sess.let("f0s", cat(shared(0, min_(f0, P.mb)), fresh(f0 - min_(f0, P.mb))))
                     tl = tl_all.group(sess.index * LANES)                     # the main agent's own pool
                     with sess.loop("i", nm) as i:
-                        ln, out, api, idle, sq = chain(sess, tl, i, 'main', nm, (f0, f0s), cls, dict(rate=rate_m, atsz0=atsz0, pl=pmain), 'm_')
-                        gh = admit(sess, "m_", sq, out)
-                        chunk_ops(sess, "m_", sq, gh)
-                        sess.compute(api * 1_000_000)
-                        finish(sess, sq)
-                        mpub = sess.let("mpub", tl.published)                 # what the main agent had sent when it spawned
-                        # the batches spawned after main's request i: a synchronous one holds main until its members end
-                        with sess.parallel("b", nb) as bt:
-                            pos = bt.let("pos", min_(nm - 1, sess.bspawn[bt.index] * nm // S))
-                            with bt.when((pos == i) & sess.bsync[bt.index]):
-                                sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, True, "y")
-                            with bt.when((pos == i) & ~sess.bsync[bt.index]):
-                                sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, psub, False, "n")
-                        sess.compute(idle * 1_000_000)
-                        demand(sess, ln, out, api, idle, sq)
+                        ln, out, kept, sq = chain(sess, tl, i, 'main', nm, (f0, f0s, min_(f0, P.mb)), cls, dict(rate=rate_m, atsz0=atsz0), 'm_')
+                        gp = gap(sess, 'm_', 'main')
+                        dem = prefill_ns(sess, 'm_', ln, kept)
+
+                        def batches():
+                            mpub = sess.let("mpub", tl.published)             # what the main agent had sent when it spawned
+                            # the batches spawned after main's request i: a synchronous one holds main until its members end
+                            with sess.parallel("b", nb) as bt:
+                                pos = bt.let("pos", min_(nm - 1, sess.bspawn[bt.index] * nm // S))
+                                with bt.when((pos == i) & sess.bsync[bt.index]):
+                                    sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, True, "y")
+                                with bt.when((pos == i) & ~sess.bsync[bt.index]):
+                                    sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, False, "n")
+                        step(sess, 'm_', 'main', ln, kept, out, gp, sq, dem, batches)
+                        demand(sess, ln, kept, out, gp, sq)
                     sess.demand(cls=cls)                                      # the session's class, last for the same reason
 
     node()

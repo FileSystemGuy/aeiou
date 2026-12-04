@@ -729,12 +729,12 @@ class _Frame:
 
 
 # V36 (contract 0.20): what a `submit` body may not hold (it only issues its ops on a worker
-# lane), and what a measured group may not (contract 0.36: a fork of the lane, or a touch that
-# waits; a `compute` and an `acquire` it may), as check.py. A measured group's frame is "span".
+# lane), and what a measured group may not (contract 0.36: a fork of the lane; a `compute` and an
+# `acquire` it may, and since contract 0.37 a touch that waits), as check.py. A measured group's frame is "span".
 SUBMIT_BANS = {"compute", "probe", "used", "holds", "touch", "store", "acquire", "release", "publish", "parallel",
                "loader", "channel", "put", "take", "barrier", "timeline", "trace", "submit", "answered", "span"}
 SPAN_BANS_OUTSIDE = {"compute", "barrier", "channel", "put", "take", "loader", "timeline", "trace"}   # outside a timeline (0.24)
-SPAN_BANS = {"parallel"}       # and a store of present: touch, which may wait
+SPAN_BANS = {"parallel"}
 
 
 class Cursor:
@@ -777,9 +777,8 @@ class Cursor:
                     if kind in SPAN_BANS_OUTSIDE:
                         raise BuildError(f"a `{kind}` in measured group `{f.label}`: outside a timeline it measures its own ops and a joined "
                                          "`parallel`'s, never compute or a wait on another actor (V36)")
-                elif kind in SPAN_BANS or (kind == "store" and node["store"].get("present") == "touch"):
-                    raise BuildError(f"a `{kind}` in measured group `{f.label}`: it measures a lane's own time, never a fork of it or a touch "
-                                     "that waits (V36)")
+                elif kind in SPAN_BANS:
+                    raise BuildError(f"a `{kind}` in measured group `{f.label}`: it measures a lane's own time, never a fork of it (V36)")
                 break
             if f.kind in ("timeline", "on_evict"):
                 break

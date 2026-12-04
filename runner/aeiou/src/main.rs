@@ -2796,6 +2796,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "order": "round-robin",
             "templates": templates,
             "total": aeiou::metrics::to_json(&report.total),
+            "groups": dryrun::groups_json(&report.total),
+            "history": dryrun::history_json(&report.total),
             "datasets": projections.iter().map(|p| p.json()).collect::<Vec<_>>(),
         });
         std::fs::write(path, serde_json::to_string_pretty(&doc)? + "\n").with_context(|| format!("{}", path.display()))?;

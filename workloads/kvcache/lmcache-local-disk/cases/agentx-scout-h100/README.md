@@ -9,12 +9,12 @@ sessions are a 1M-context Claude's; Scout serves them at vLLM's documented 1,000
 
 ## Characteristics
 
-At seed 1 and one replica (one engine of TP 8 on one node, 40 sessions over an hour on 16 slots;
-[`shape.json`](shape.json), measured 2026-12-02 at contract 0.35): 135,247,073 ops, every chunk
-call issued for each of its 8 KV-rank files of 6 MiB: 55,476,368 `stat`, 26,183,872 `open` and as
-many `close`, 25,160,128 whole-file reads (144.0 TiB), 1,023,744 files written and renamed into
-place (127,968 chunks, 5.9 TiB), 195,344 `unlink`s (G3, a 7.68 TB drive, evicts within the run),
-one `mkdir`. 0.94 of the bytes read, 4.2 metadata calls a data call, nearly every read a re-read
+At seed 1 and one replica (one engine of TP 8 on one node, 13 sessions a copy alive at W on 16
+slots, W and M 1,800 s, H 0; [`shape.json`](shape.json), measured 2026-12-04 at contract 0.37):
+2,969,129 ops, every chunk call issued for each of its 8 KV-rank files of 6 MiB: 961,616 `stat`,
+602,928 `open` and as many `close`, 404,200 whole-file reads (2.3 TiB), 198,728 files written and
+renamed into place (24,841 chunks, 1.1 TiB), no `unlink` (G3, a 7.68 TB drive, does not fill in
+an hour from empty), one `mkdir`. 0.67 of the bytes read, 4.0 metadata calls a data call, nearly every read a re-read
 of a file this run wrote, the reads skewed. [`DESCRIPTION.md`](DESCRIPTION.md) is the whole
 abstract at these parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its
 attributes beside the others'.
@@ -33,8 +33,19 @@ hybrid allocator is read from vLLM's source, not traced.
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
 
-**Reproducibility.** Demand `625f8b5e2e2c5331` at seed 1 and one replica, the same sessions as
-`agentx-tiered`; across seeds `stable = false`, `read_share`, `metadata`, and `skew` moving.
+**Reproducibility.** Demand ~~`625f8b5e2e2c5331` at seed 1 and one replica, the same sessions as
+`agentx-tiered`~~ `60e7a718e0ca2d3b` at seed 1 and one replica (2026-12-04, 13 sessions a copy,
+fewer than `agentx-tiered`'s 40); plan fingerprint `df7a5c0716be3169`; across seeds `stable =
+false`, `read_share`, `reread`, and `skew` moving.
+
+**The load point** (brief item 83 (i), stage 4; `DESIGN_REVIEW.md` §3.100, "Stage 4, built"). Its
+SLA, `result.group.ttft.p99_c95_s <= 4.0`, and the host's lateness budget, `late_p99_s <= 0.2`
+(invalid past it), both placeholders until the WG's; `alpha = 0.5`. On ideal storage (the dry run
+at seed 1) the 737 judged requests' time to first token has p50 0.080 s and p99 1.944 s, the
+demand's own prefill 1.927 s of it at p99 (a request's new tokens, a + b·n + c·n·(p + n/2) at
+P3's interim constants): no threshold under about 1.9 s can be met at α 0.5 by any load.
+`sessions_copy` 13 is the largest whose floor stays under α × T = 2.0 s (14: 2.433 s, the slots'
+waits starting; 20: 30.6 s, saturated), interim with the constants.
 
 **Comparability.** Demand-level, as the mechanism's.
 
@@ -55,5 +66,6 @@ prompt within that length. A G1 that fails the first is refused before anything 
 Unsettled: no capture of LMCache with Scout (109B does not fit the laptop; the lab rig's); the
 H100's 80 GB read as 80 GiB, not checked against `nvidia-smi`; vLLM's `gpu_memory_utilization`
 and activations not taken off G1, as in `agentx-tiered`; MoE lockstep across data-parallel
-ranks not modelled, a stated limit (`model-architecture = "moe"`); 40 sessions a copy over an
-hour on 16 slots, not the WG's operating point.
+ranks not modelled, a stated limit (`model-architecture = "moe"`); ~~40 sessions a copy over an
+hour on 16 slots, not the WG's operating point~~ its load point, 13 sessions a copy from P3's
+interim constants and a placeholder threshold, not the WG's.

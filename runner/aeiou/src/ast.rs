@@ -208,6 +208,12 @@ impl Ast {
         self.actors.values().any(|a| any_node(&a.body, &|n| matches!(n, Node::Timeline { window: Some(_), .. })))
     }
 
+    /// Whether a measured group holds a store of `present: touch` (contract 0.37): a lookup that
+    /// may wait for its cache's room, G1's admission in a request's time to first token.
+    pub fn touch_in_measured(&self) -> bool {
+        self.any_node(&|n| matches!(n, Node::Span { body, .. } if any_node(body, &|m| matches!(m, Node::Store { present: Present::Touch, .. }))))
+    }
+
     /// Whether a `demand` (contract 0.30) is anywhere in the document.
     pub fn has_demand(&self) -> bool {
         fn walk(nodes: &[Node]) -> bool {

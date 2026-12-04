@@ -2169,7 +2169,14 @@ these by about the instance count for disjoint work, and smaller for shared hot 
 a run is a separate, later item and may absorb it.~~ the JSON report of a run (§12, built
 2026-10-01) does not absorb it: the metrics describe the op stream and come from a dry
 run, the report describes an execution, and the two share `(abstract sha256, seed, gpus,
-params)`, which is how a tool joins them.
+params)`, which is how a tool joins them. Since 2026-12-04 (brief item 83 (i)'s stage 4) the
+document also carries `groups`, each measured group's judged instances (`n`) and its D as
+planned (`planned_ns`, the floor on ideal storage with the slots' waits) and on the demand clock
+(`demand_ns`), each the mean, p50, p90, p95, p99, p999, and max over the judged instances
+(`dryrun::groups_json`), the numbers the text's `group` lines print; and `history`, the ops,
+bytes read, and bytes written planned before time zero (`dryrun::history_json`). `aeiou-catalog`
+records `groups` in a case's `shape.json` and holds a case's floor to its `alpha` (builder
+`REFERENCE.md` §8).
 
 ## 11. Limits before the gate (2026-10-01)
 

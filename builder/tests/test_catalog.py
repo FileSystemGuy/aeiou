@@ -1059,3 +1059,67 @@ def test_every_hand_written_readme_links_up_to_the_generated_files():
     dirs = sorted({p.parent for p in WORKLOADS.rglob("mechanism.toml")} | {p.parent for p in WORKLOADS.rglob("case.toml")})
     bad = {str(d.relative_to(WORKLOADS)): m for d in dirs if (m := _up_links_missing(d))}
     assert not bad, bad
+
+
+# --- a load point: the host's lateness budget and the floor under alpha (stage 4 of brief item 83 (i))
+
+SLA_TOML = '\n[[constraint]]\nexpr = "result.group.ttft.p99_c95_s <= 2.0"\n'
+LATE_TOML = '\n[[constraint]]\nexpr = "result.group.ttft.late_p99_s <= 0.1"\ninvalid = true\n'
+
+
+def _with_groups(tree, p99_ns):
+    """The case's shape.json with a measured group `ttft` whose floor at p99 is `p99_ns`."""
+    sp = tree / CASE / "shape.json"
+    d = json.loads(sp.read_text())
+    d["runs"][0]["groups"] = {"ttft": {"n": 300, "planned_ns": {"mean": 1, "p50": 1, "p90": 1, "p95": 1, "p99": p99_ns, "p999": p99_ns, "max": p99_ns},
+                                       "demand_ns": {"mean": 1, "p50": 1, "p90": 1, "p95": 1, "p99": 1, "p999": 1, "max": 1}}}
+    sp.write_text(json.dumps(d))
+
+
+def _ours(ps):
+    return [p for p in ps if p.startswith(CASE) and "is stale" not in p and ("alpha" in p or "lateness budget" in p or "floor of" in p or "measured group `ttft`" in p)]
+
+
+def test_alpha_holds_the_floor_under_its_share_of_the_sla(tree):
+    """`alpha`, compute's share of the SLA's threshold: the floor of the SLA's measured group on ideal
+    storage, from shape.json at the SLA's percentile, at most alpha × the threshold (P6 (d), P7 (c))."""
+    edit(tree / CASE / "case.toml", 'kind = "example"', 'kind = "example"\nalpha = 0.5')
+    assert any("alpha needs the case's SLA" in p for p in problems(tree))
+    (tree / CASE / "case.toml").write_text((tree / CASE / "case.toml").read_text() + SLA_TOML)
+    assert any("no measured group `ttft` judged" in p for p in problems(tree)), problems(tree)
+    _with_groups(tree, 999_000_000)
+    assert _ours(problems(tree)) == []
+    _with_groups(tree, 1_001_000_000)
+    assert any("the floor of `ttft` on ideal storage, p99 1.001 s, is over alpha × the SLA's threshold, 0.5 × 2.0 s = 1.000 s" in p
+               for p in problems(tree)), problems(tree)
+    edit(tree / CASE / "case.toml", "p99_c95_s", "p97_c95_s")
+    assert any("the floor of `ttft` is not recorded at p97" in p for p in problems(tree))
+    # a shape of another abstract is stale, measured again by `write`: the floor is not read from it
+    sp = tree / CASE / "shape.json"
+    sp.write_text(sp.read_text().replace(json.loads(sp.read_text())["runs"][0]["ast_sha256"], "0" * 64))
+    assert _ours(problems(tree)) == []
+
+
+@pytest.mark.parametrize("alpha", ["0", "1.5", "true", '"half"'])
+def test_alpha_is_a_share(tree, alpha):
+    edit(tree / CASE / "case.toml", 'kind = "example"', f'kind = "example"\nalpha = {alpha}')
+    assert any("compute's share of the SLA's threshold, a number in (0, 1]" in p for p in problems(tree))
+
+
+def test_a_windowed_case_carries_the_lateness_budget(tree, monkeypatch):
+    """A case whose abstract declares a window is judged for the host's lateness by its own `invalid`
+    constraint, the runner's fixed 10 ms gone for it (stage 3, point (6))."""
+    assert _ours(problems(tree)) == []
+    monkeypatch.setattr(catalog, "_windowed", lambda doc: True)
+    assert any("carries the host's lateness budget" in p for p in problems(tree))
+    (tree / CASE / "case.toml").write_text((tree / CASE / "case.toml").read_text() + LATE_TOML.replace("invalid = true\n", ""))
+    assert any("carries the host's lateness budget" in p for p in problems(tree))      # not `invalid`: a verdict, not a budget
+    (tree / CASE / "case.toml").write_text((tree / CASE / "case.toml").read_text() + LATE_TOML)
+    assert _ours(problems(tree)) == []
+
+
+def test_windowed_finds_a_timeline_s_window():
+    tl = {"timeline": {"name": "t", "body": []}}
+    assert not catalog._windowed({"actors": {"a": {"body": [tl]}}})
+    tl["timeline"]["window"] = {"warmup": 1, "measured": 1}
+    assert catalog._windowed({"actors": {"a": {"body": [{"loop": {"body": [tl]}}]}}})

@@ -45,6 +45,8 @@ SINCE: list = [
     ("0.37", "a `compute`'s `recompute`", lambda ast: _any_node(ast, lambda k, a: k == "compute" and "recompute" in a)),
     ("0.37", "a `demand_now`", lambda ast: _has_key(ast.get("actors", {}), "demand_now")),
     ("0.37", "a timeline's `window`", lambda ast: _any_node(ast, lambda k, a: k == "timeline" and "window" in a)),
+    ("0.37", "a store of `present: touch` in a measured group", lambda ast: _any_node(ast, lambda k, a: k == "group" and "measure" in a and _any_node(
+        {"actors": {"x": {"body": a["body"]}}}, lambda k2, a2: k2 == "store" and a2.get("present") == "touch"))),
 ]
 
 
@@ -546,10 +548,10 @@ def evict_bans(nodes, p, out):
             evict_bans(a.get("else", []), np + ["answer", "else"], out)
 
 
-# V36: what a `span` may not hold: what moves the lane's planned clock or waits in planned time,
-# which D, a storage wait, must not include (a `submit`'s body is a worker's, not the span's); a
-# `store` of `present: touch` may wait for its cache (contract 0.23)
-SPAN_BANS = {"parallel"}          # contract 0.36: a `compute` and an `acquire` it may hold
+# V36: what a `span` may not hold: a fork of the lane (a `submit`'s body is a worker's, not the
+# span's); contract 0.36: a `compute` and an `acquire` it may hold, and contract 0.37 a `store` of
+# `present: touch`, which may wait for its cache's room (G1's admission)
+SPAN_BANS = {"parallel"}
 
 
 def span_bans(nodes, p, out):
@@ -558,7 +560,7 @@ def span_bans(nodes, p, out):
     for i, node in enumerate(nodes):
         kind, a = next(iter(node.items()))
         np = p + [i]
-        if kind in SPAN_BANS or (kind == "store" and a.get("present") == "touch"):
+        if kind in SPAN_BANS:
             out.append((np, kind))
         elif kind in ("loop", "phase"):
             span_bans(a["body"], np + [kind, "body"], out)
@@ -1209,6 +1211,24 @@ class Check:
 
     # ---- statements ----
     def body(self, nodes, path, scope):
+        self.body_scope(nodes, path, scope)
+
+    def body_into(self, nodes, path, scope):
+        """A measured group's body, transparent to scope (V40): walked as a body, then what it
+        bound joins the enclosing body's, read after the group as a group of structure's is. As
+        the runner's `body_into`."""
+        inner = self.body_scope(nodes, path, scope)
+        scope.bindings.update(inner.bindings)
+        scope.kinds.update(inner.kinds)
+        scope.reads.update(inner.reads)
+        scope.varying -= set(inner.bindings)
+        scope.varying |= inner.varying
+        scope.arrays |= inner.arrays
+        scope.taken |= inner.taken
+        scope.sets |= inner.sets
+        scope.unpositional.update(inner.unpositional)
+
+    def body_scope(self, nodes, path, scope):
         scope = scope.child()
         scope.loop_body, self.loop_next = self.loop_next, False
         # `at` may forward-reference a binding defined later in the same loop body
@@ -1229,6 +1249,7 @@ class Check:
                 self.err(p, f"a `{kind}` inside a timeline: its lanes are planned, never waiting on one another but by a joined `parallel` (V30)")
                 continue
             getattr(self, "n_" + kind, self.n_op)(args, p, scope)
+        return scope
 
     # V18: an object is made by the `close` that sends its upload, so an s3 name opened for
     # writing is closed by a later op of the same body, on the same handle, before an `open`
@@ -1541,10 +1562,9 @@ class Check:
         else:
             span_bans(a["body"], p + ["body"], bans)
             for bp, what in bans:
-                self.err(bp, f"a `{what}` in measured group `{a['name']}`: it measures a lane's own time, never a fork of it or a touch "
-                             "that waits (V36)")
+                self.err(bp, f"a `{what}` in measured group `{a['name']}`: it measures a lane's own time, never a fork of it (V36)")
         outer, self.span = self.span, a["name"]
-        self.body(a["body"], p + ["body"], scope)
+        self.body_into(a["body"], p + ["body"], scope)
         self.span = outer
         # an `answered` stands in the span's body and binds where the span stands (V39)
         for i, node in enumerate(a["body"]):

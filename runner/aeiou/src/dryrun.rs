@@ -471,6 +471,35 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The measured groups as `dry-run --metrics-json` writes them (stage 4 of brief item 83 (i)):
+/// each one's judged instances, and its D as planned (the floor on ideal storage, the slots'
+/// waits in it) and on the demand clock, in nanoseconds: the mean, p50, p90, p95, p99, p99.9, and
+/// the max.
+pub fn groups_json(d: &DryRun) -> serde_json::Value {
+    let stats = |mut x: Vec<i64>| {
+        x.sort_unstable();
+        let mean = if x.is_empty() { 0 } else { (x.iter().map(|&v| v as i128).sum::<i128>() / x.len() as i128) as i64 };
+        let q = |f: f64| crate::exec::quantile(&x, f);
+        serde_json::json!({"mean": mean, "p50": q(0.5), "p90": q(0.9), "p95": q(0.95), "p99": q(0.99), "p999": q(0.999),
+            "max": x.last().copied().unwrap_or(0)})
+    };
+    serde_json::Value::Object(
+        d.groups
+            .iter()
+            .map(|(name, v)| {
+                let (p, q): (Vec<i64>, Vec<i64>) = v.iter().copied().unzip();
+                (name.clone(), serde_json::json!({"n": v.len(), "planned_ns": stats(p), "demand_ns": stats(q)}))
+            })
+            .collect(),
+    )
+}
+
+/// A window's history as `dry-run --metrics-json` writes it: the ops planned before time zero.
+pub fn history_json(d: &DryRun) -> serde_json::Value {
+    let h = &d.history;
+    serde_json::json!({"ops": h.ops, "bytes_read": h.bytes_read, "bytes_written": h.bytes_written})
+}
+
 fn write_stats(out: &mut impl Write, d: &DryRun, indent: &str) -> std::io::Result<()> {
     let s = &d.total;
     writeln!(out, "{indent}ops {}  read {}  written {}", s.ops, human_bytes(s.bytes_read), human_bytes(s.bytes_written))?;

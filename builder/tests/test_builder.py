@@ -2166,13 +2166,16 @@ def test_a_store_that_touches_holds_and_binds_what_it_found():
             a.store(t, keys("j", 1, 0))
     with pytest.raises(BuildError, match="waits when full, which only a store of `present: touch` decides"):
         w.build()
+    # since contract 0.37 a measured group holds a store that touches, a wait for its cache's room
+    # (G1's admission in a request's time to first token), and the document carries 0.37
     w, P, ds = _wl()
-    with pytest.raises(BuildError, match="a `store` in measured group `load`"):
-        with w.actor("gpu") as a:
-            t = cache("t", lru(), capacity=4)
-            with a.timeline("tl", caches=[t]):
-                with a.group("mg7", measure="load"):
-                    a.store(t, keys("j", 1, 0), present="touch")
+    with w.actor("gpu") as a:
+        t = cache("t", lru(), capacity=4, full="wait")
+        with a.timeline("tl", caches=[t]):
+            with a.group("mg7", measure="load"):
+                a.store(t, keys("j", 1, 0), present="touch", hold="h")
+            a.release("h")
+    assert w.build()["ast"] == "0.37"
     # a store's `bind` and `present="renew"` went with contract 0.29
     w, P, ds = _wl()
     with w.actor("gpu") as a:
@@ -2403,8 +2406,10 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # addition empties the table, and 0.30's and 0.31's additions are the floor's; 0.34 (2026-12-02, brief item 84's stage 2) added three statements,
     # and 0.35 (2026-12-02, brief item 87) the group
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
-    # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window
-    assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`")]
+    # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window;
+    # its stage 4 (2026-12-04) a store of `present: touch` in a measured group
+    assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
+                                                  ("0.37", "a store of `present: touch` in a measured group")]
     assert check.VERSIONS == ["0.36", "0.37"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR

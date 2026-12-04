@@ -60,6 +60,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.37", what: "a `compute`'s `recompute`", used: |ast| ast.any_node(&|n| matches!(n, Node::Compute { recompute: Some(_), .. })) },
     Since { version: "0.37", what: "a `demand_now`", used: |ast| ast.demand_now.load(std::sync::atomic::Ordering::Relaxed) },
     Since { version: "0.37", what: "a timeline's `window`", used: |ast| ast.has_window() },
+    Since { version: "0.37", what: "a store of `present: touch` in a measured group", used: |ast| ast.touch_in_measured() },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -663,8 +664,9 @@ fn span_bans(nodes: &[Node], pp: &P, out: &mut Vec<(P, &'static str)>) {
         let np = p(pp, &[&i.to_string()]);
         match n {
             // contract 0.36: a measured group may hold a `compute` and an `acquire` (a request's
-            // time to first token holds its slot's wait and its prefill)
-            Node::Parallel { .. } | Node::Store { present: Present::Touch, .. } => out.push((np, n.kind())),
+            // time to first token holds its slot's wait and its prefill); contract 0.37: and a
+            // store of `present: touch`, which may wait for its cache's room (G1's admission)
+            Node::Parallel { .. } => out.push((np, n.kind())),
             Node::Loop { body, .. } | Node::Phase { body, .. } => span_bans(body, &p(&np, &[n.kind(), "body"]), out),
             Node::Cond { then, otherwise, .. } => {
                 span_bans(then, &p(&np, &["cond", "then"]), out);
@@ -1466,6 +1468,30 @@ impl<'a> Checker<'a> {
     // ---- statements ----
 
     fn body(&mut self, nodes: &'a [Node], path: &P, scope: &Scope<'a>, st: &mut ActorState<'a>) {
+        self.body_scope(nodes, path, scope, st);
+    }
+
+    /// A measured group's body, transparent to scope (V40): walked as a body, then what it bound
+    /// joins the enclosing body's level, read after the group as a group of structure's is.
+    fn body_into(&mut self, nodes: &'a [Node], path: &P, scope: &mut Scope<'a>, st: &mut ActorState<'a>) {
+        let inner = self.body_scope(nodes, path, scope, st);
+        let top = |v: &Vec<_>| v.len() - 1;
+        let (b, k) = (top(&scope.bindings), top(&inner.bindings));
+        let ib = inner.bindings[k].clone();
+        scope.bindings[b].extend(ib);
+        let iv = inner.varying[k].clone();
+        scope.varying[b].extend(iv);
+        let ik = inner.kinds[k].clone();
+        scope.kinds[b].extend(ik);
+        let ir = inner.reads[k].clone();
+        scope.reads[b].extend(ir);
+        scope.arrays.extend(inner.arrays);
+        scope.taken.extend(inner.taken);
+        scope.sets.extend(inner.sets);
+        scope.unpositional.extend(inner.unpositional);
+    }
+
+    fn body_scope(&mut self, nodes: &'a [Node], path: &P, scope: &Scope<'a>, st: &mut ActorState<'a>) -> Scope<'a> {
         let mut scope = scope.child();
         *scope.loop_body.last_mut().unwrap() = std::mem::take(&mut st.loop_next);
         scope.forward = HashSet::new();
@@ -1490,6 +1516,7 @@ impl<'a> Checker<'a> {
             }
             self.node(node, &pp, &mut scope, st);
         }
+        scope
     }
 
     // V18: an object is made by the `close` that sends its upload, so an s3 name opened for
@@ -1707,11 +1734,11 @@ impl<'a> Checker<'a> {
                 } else {
                     span_bans(body, &bp, &mut bans);
                     for (bp2, what) in bans {
-                        self.err(&bp2, format!("a `{what}` in measured group `{name}`: it measures a lane's own time, never a fork of it or a touch that waits (V36)"));
+                        self.err(&bp2, format!("a `{what}` in measured group `{name}`: it measures a lane's own time, never a fork of it (V36)"));
                     }
                 }
                 let outer = st.span.replace(name.as_str());
-                self.body(body, &bp, scope, st);
+                self.body_into(body, &bp, scope, st);
                 st.span = outer;
                 // an `answered` stands in the span's body and binds where the span stands (V39)
                 for (i, n) in body.iter().enumerate() {
