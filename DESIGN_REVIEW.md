@@ -15959,8 +15959,8 @@ request's new tokens, is the same for every system under test, so nothing need b
 MLPerf Inference judges its LLM benchmarks on TTFT at p99, the vocabulary submitters know. The
 judged requests: every one, main agent's and sub-agents' together (reported apart as well), whose
 demand-clock start lies in [W, W + M]. The percentile and threshold are the WG's, p99 the default,
-in the case; the runner refuses a result with fewer than 100 ÷ (1 − p) judged requests (10,000 at
-p99), so P1 and P6 must give runs that long. The dry run reports the floor, each request's time to
+in the case; ~~the runner refuses a result with fewer than 100 ÷ (1 − p) judged requests (10,000 at
+p99), so P1 and P6 must give runs that long~~ (replaced by P6's confidence bound, below). The dry run reports the floor, each request's time to
 first token on ideal storage with its waits for slots, so a threshold under it shows as
 unattainable. The host's lateness budget (question 8) is now a judged request's lateness against a
 fraction f of the TTFT threshold. Reported, not judged: the time to first token in its parts (the
@@ -16019,6 +16019,26 @@ application's accounting, fixed by the WG, not the file system's free space; an 
 same size is found only by `aeiou-verify`'s sample, as for every state.
 (f) *Unchanged:* arrivals open and fixed before the run; L̄ reported by the dry run, fixed by the
 WG for a case; M long enough for P2's count of judged requests, the dry run reporting how long.
+
+*Decided: P6, runs a point (2026-12-03; the user's "agreed" and "replace with the 95% upper
+confidence bound").* What forced the second: `062126` has 15.4 model requests a session-hour,
+sub-agents' included (8.8 the main agent's); one Scout copy (16 slots, about 20 s a request in a
+slot) saturates near 2,900 requests an hour, about 190 sessions; at 40 sessions a copy (the case's
+default) 10,000 requests take 16 h, at 150 about 4.3 h, so P2's fixed count made a single-node
+submission's run hours long at every point. (a) k runs (the WG's, 3 by default) at the WG's one
+seed, each from the canonical state (P1), the reset between them undoing only the run before; the
+same demand in each, so their spread is the system's. A point passes only if all k pass (an SLA is
+about the bad case; the median of k would let one bad run through); each run's percentile, the
+spread, and the lateness share reported. A sweep of seeds stays a robustness check outside the
+score. (b) **P2's minimum count is replaced:** a run passes when the upper bound of a 95 %
+confidence interval for its percentile, distribution-free (an order statistic of its own judged
+requests, from the binomial), is under the threshold; at p99 a bound exists from 299 requests (the
+slowest), at 1,000 it is the request ranked at 99.6 %, at 10,000 about 99.2 %. The submitter
+trades a run's length against margin: a short run passes only with a clear margin, a long one with
+a thin one. The confidence the WG's. The bound assumes independent requests, and a run's are not
+quite (bursts share cache state), so it is somewhat optimistic; all k passing offsets it. Pooling
+the k runs' requests to reach a count was set aside: they repeat the same requests, so pooling adds
+measurements, not demand.
 
 ## 4. Plan changes
 
