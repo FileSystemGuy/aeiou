@@ -15916,6 +15916,35 @@ a human input found 74 % of the time, recorded with it) when the generator takes
 extra seconds in `062126`'s tool gaps are kept as the corpus measured them, part of the demand,
 until a cause shows they are not.
 
+*The open points in order (Claude's, the user's "work through those open questions in your
+recommended order", 2026-12-03):* P3, P2, P1, P6, P7, each resting on the one before (the demand
+clock and the judged number on P3's split, the load on the mean session's length, the report on
+what is judged and how many runs).
+
+*Decided: P3, a request's compute time (2026-12-03; the user's "Yes to all three").* (a) A
+request's compute is a demand part, prefill of the tokens it adds and decode of its reply, the same
+for every system under test and on the demand clock; and a recompute part, prefill of the prompt's
+stored tokens that G1 to G4 did not give it, which follows the run and is timing only (question 6).
+Prefill of n tokens starting at position p takes a + b·n + c·n·(p + n/2), the last term attention.
+(b) The recompute is every stored token past the longest prefix found, in whole chunks: vLLM's
+prefix cache and LMCache's lookup both return a prefix, so a chunk found after a missing one saves
+nothing. (c) Decode is a fixed time a token, set at a design batch, the engine's slot count (every
+slot busy): a function of the demand, conservative at light load. A time from the slots busy at the
+moment was set aside: closer to a GPU, and allowed by the rule as timing only, but it takes decode
+out of the demand, the demand clock would need a batch of its own, and a slow system's emptier
+batches would shorten its decodes and hide part of its slowness; to be reopened only if the Scout
+capture shows decode varying much with the batch at the loads judged. (d) Until the Scout capture
+calibrates them, interim constants from a roofline: Scout's 17B active parameters, 3.7×10¹⁰ FLOPs
+a token; attention over the whole context in 12 of 48 layers (the others chunked at 8,192 tokens),
+about 2.5×10⁵ FLOPs a token per token of context; eight H100s at 25 % of 7.9 PFLOP/s; so b about
+19 µs, c about 1.2×10⁻¹⁰ s, a about 30 ms (76k tokens recomputed at a 219k context about 3.1 s);
+decode about 25 ms a token at 16 sequences and a 219k context. Scout's architecture is from
+Claude's memory, to be checked against the model's configuration before anything is built; every
+result made with interim constants says so. The constants belong to the accelerator fragment of a
+case's parameters, as `step_time` does. A stated limit: prefill runs as if alone, never slowed by
+the decodes it shares a step with under vLLM's chunked prefill, so it is understated under load,
+by an amount the Scout capture can measure.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
