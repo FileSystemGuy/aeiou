@@ -630,6 +630,9 @@ class Describer:
         if n.get("input"):
             role = ("read, written by an earlier run of the same seed, GPUs, and common parameters (`same_run`)" if n.get("same_run")
                     else "read, written by an earlier run")
+        elif n.get("state"):
+            role = ("a state, made before the run by `aeiou datagen` as the history before time zero leaves it, "
+                    "changed by the run, and reset by datagen")
         else:
             role = "written by this workload, empty at the start"
         sz = "the size the writes that create it leave" if n["size"] == "as_written" else self.value(n["size"], "bytes")

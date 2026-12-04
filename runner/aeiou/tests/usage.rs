@@ -21,7 +21,7 @@ fn aeiou(args: &[&str]) -> Command {
         }
     }
     for (k, _) in std::env::vars() {
-        if k.starts_with("AEIOU_") {
+        if k.starts_with("AEIOU_") && k != "AEIOU_DROP_CACHES" {
             c.env_remove(k);
         }
     }
@@ -224,6 +224,28 @@ fn an_option_narrowing_an_absent_one_is_a_usage_error() {
     let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
     assert_eq!((doc["block"].as_u64(), doc.get("sample")), (Some(8192), None));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `aeiou run` drops the clients' caches by default (2026-12-04, `DESIGN_REVIEW.md` §3.100,
+/// "Stage 5's points"): with no flag and no `AEIOU_DROP_CACHES`, a host without root is refused
+/// before the gate, and told of `--no-drop-caches`.
+#[test]
+fn a_run_drops_caches_by_default() {
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root may drop: nothing refuses
+    }
+    let root = crate::common::tmpdir("usage", "dropdefault");
+    // no dataset, so nothing before the drop needs datagen
+    let ast = root.join("t.ast.json");
+    std::fs::write(&ast, serde_json::json!({"ast": "0.36", "name": "t",
+        "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": {"ref": "f"}}}]}}}).to_string()).unwrap();
+    let o = aeiou(&["run", ast.to_str().unwrap(), "--root", root.join("r").to_str().unwrap(), "--replicas", "1"])
+        .env_remove("AEIOU_DROP_CACHES").output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("--drop-caches (on by default)") && err.contains("--no-drop-caches"), "{err}");
 }
 
 /// A reader that goes away (`| head`) is no failure of the work (RC1 review, runner/REFERENCE.md

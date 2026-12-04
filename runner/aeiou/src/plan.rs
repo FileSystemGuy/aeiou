@@ -249,6 +249,9 @@ pub struct Plan<'m, 'a> {
     fed: u64,
     /// The walk has ended: `next` gave `None` and waits for nothing.
     ended: bool,
+    /// The names the history leaves alive at time zero (`gate::name_of`), which the gate after
+    /// the run takes as made before it (a state's files, brief item 59): 8 bytes a name.
+    alive: std::collections::HashSet<u64>,
 }
 
 impl<'m, 'a: 'm> Plan<'m, 'a> {
@@ -258,7 +261,7 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
         let notes = Notes::default();
         vm.note_lanes(notes.clone());
         vm.start(body);
-        Plan { vm, planner: Planner::default(), ahead: Default::default(), notes, flight: HashMap::new(), fed: 0, ended: false }
+        Plan { vm, planner: Planner::default(), ahead: Default::default(), notes, flight: HashMap::new(), fed: 0, ended: false, alive: Default::default() }
     }
 
     /// The run feeds the timelines of `order: "run"` (`Vm::order_from_run`): `next` gives
@@ -332,6 +335,17 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
     }
 
     fn note(p: &mut Planner, n: TlNote) -> Planned {
+        // what the history did before time zero was done in memory: a lane it started, a body,
+        // a batch, or a span it began is at zero for the executor, so no lane starts late
+        let n = match n {
+            TlNote::Fork { parent, kids, join, plan } => TlNote::Fork { parent, kids, join, plan: plan.max(0) },
+            TlNote::Submit { parent, worker, workers, name, staging, join, plan } => TlNote::Submit { parent, worker, workers, name, staging, join, plan: plan.max(0) },
+            TlNote::BodyEnd { parent, worker, plan } => TlNote::BodyEnd { parent, worker, plan: plan.max(0) },
+            TlNote::Evict { parent, lanes, plan } => TlNote::Evict { parent, lanes, plan: plan.max(0) },
+            TlNote::End { lane, plan } => TlNote::End { lane, plan: plan.max(0) },
+            TlNote::SpanBegin { lane, name, staging, plan, judged } => TlNote::SpanBegin { lane, name, staging, plan: plan.max(0), judged },
+            TlNote::SpanEnd { lane, plan } => TlNote::SpanEnd { lane, plan: plan.max(0) },
+        };
         match n {
             // a parent numbered before the lanes it starts
             TlNote::Fork { parent, kids, join, plan } => {
@@ -369,6 +383,14 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
             }
             return Ok(Some(match ev {
                 None => return Ok(None),
+                // the history's ops, planned before zero, are done in memory and never issued
+                // (contract 0.37; a run of one since stage 5), so neither recorded nor given
+                Some(Event::Op(op, _)) if at.is_some_and(|a| a.plan < 0) => {
+                    Self::alive_at_zero(&mut self.alive, &op);
+                    continue;
+                }
+                // a compute of the history: begun before zero and ended by it
+                Some(Event::Control(Control::Compute { ns }, _)) if at.is_some_and(|a| a.plan <= 0 && a.plan - ns < 0) => continue,
                 Some(Event::Op(op, ctx)) => {
                     let r = self.planner.record(at, &op, &ctx);
                     if let Some(a) = at.filter(|a| a.fed) {
@@ -390,6 +412,34 @@ impl<'m, 'a: 'm> Plan<'m, 'a> {
                 }
             }));
         }
+    }
+
+    /// A history op's change of a name: made (a create, a `mkdir`, a rename's destination) or
+    /// removed.
+    fn alive_at_zero(alive: &mut std::collections::HashSet<u64>, op: &Op) {
+        use crate::gate::name_of;
+        match op.kind {
+            OpKind::Open if crate::backend::open_flags(op.aux) & libc::O_CREAT != 0 => {
+                alive.insert(name_of(op.path));
+            }
+            OpKind::Mkdir => {
+                alive.insert(name_of(op.path));
+            }
+            OpKind::Unlink | OpKind::Rmdir => {
+                alive.remove(&name_of(op.path));
+            }
+            OpKind::Rename => {
+                if alive.remove(&name_of(op.path)) {
+                    alive.insert(name_of(op.path2.unwrap_or_default()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The names the history left alive at time zero, each once.
+    pub fn alive(&self) -> impl Iterator<Item = u64> + '_ {
+        self.alive.iter().copied()
     }
 
     /// See `Planner::retire`.

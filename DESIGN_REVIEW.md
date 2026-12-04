@@ -16383,6 +16383,137 @@ refusal corpus (a touch in a measured group, by version), `test_catalog.py` (alp
 the windowed case's budget, a stale shape), `test_kits.py` (the classifier on a synthetic
 labelled corpus, `sessions`' new tables, `life`).
 
+*Stage 5's points, decided before it was built (2026-12-04; Claude's ten points, then four
+rounds of the user's questions, then "agreed on making --drop-caches the default").* (1) **The
+declaration:** a namespace's `state: true` (contract 0.38, rule V42): its files are made before the
+run by `aeiou datagen` and changed in place by it; not with `input` or `same_run`; its content the
+namespace seed's alone (item 77's nonce, when built, never reaches it); what it holds at time zero
+is what the abstract's ops planned before zero leave in it, so empty when no timeline has a
+history. A `SINCE` row in both checkers, refusals in the shared corpus. (2) **P7 (e) amended (the
+user: the state at T = 0, and every clock and meta-datum, exactly what the SUT would hold had the
+whole pre-history run live):** an op planned before zero is history, done; one planned at or after
+zero is issued, stage 3's rule. A live run stopped at zero has done exactly those, so a request in
+flight at zero has its early ops done and its later ones issued at zero against the state, and
+P7 (e)'s "completed in the accounting" is withdrawn, since a live run would not have left it so.
+"Live" is on ideal storage (P1 (c)). Matched exactly: each file's existence, size, content, mtime,
+and atime, each directory's mtime, and the whole accounting. Not matchable, and said so: ctime
+and birth time (the kernel's), inode numbers and placement, and the SUT's own internal state
+(its tiering, its dedupe index), which comes of its own history. (3) **Datagen's file table, an
+exception to "never materialize per-file data structures":** a host's walk of the history keeps
+the files *it* writes that are alive at zero (a create adds one, an unlink removes it), each with
+its path, size, last write's sequence, and last write's and last read's planned times, about 100
+bytes a file; Scout's G3 about 160k files a node. Bounded by the live set and divided among the
+hosts by scale-out, so one walk a fill and one a plan for a difference or a reset (the user's
+point: datagen is not measured, its memory not the runner's); Claude's first proposal, a hashed
+two-pass table, and the user's, a list of unlinks, dropped (in a bounded cache the unlinks
+outnumber the survivors). The run's startup walk keeps no file table. (4) **The manifest and the
+dirty marker:** `.aeiou-state.json` at each state root: the plan's identity (the abstract's hash,
+the demand fingerprint, a fingerprint of the state, seed, replicas, engines, H, the case and its
+parameters), the files and bytes, `writing` or `complete`, the fill's start and end (UTC, aligned
+by the coordinator's offsets), a **fill id** (drawn once a datagen or reset invocation, the same
+in every root it wrote), and every rank's host (hostname, `/etc/machine-id`) and whether the root
+is shared by every host (the token probe of the results check). `.aeiou-state.dirty`, written by
+`aeiou run` before its first op, records the run's directory and its order log's hash. A host's
+private root's manifest is seen by that host alone, so each host reads its own at the gate and
+sends rank 0 its fill id and host list; rank 0 requires one fill id over every root, shared and
+private, and the run's own host list wherever a root is not shared (the user: a G4 must not be
+used with G3s of another set of nodes). (5) **`aeiou datagen` writes the state** from the same
+planner walk as the dry run: each file by the host running the instance whose op made it (a
+shared root's files may instead be split among datagen's hosts by hash, so a shared-only state
+may use other and more hosts); `O_DIRECT`, the seed's payload, oldest first; one `utimensat` right
+after each file, its mtime and atime the fill's start plus its planned time (up to H in the past),
+so a tiering engine watching online sees the right age from the file's first moment; an
+interrupted fill (`writing`) redone whole. For a root not shared datagen warns, at its start and
+in its summary, that the run must use the same hosts and ranks. (6) **`aeiou run` at H > 0:** the
+refusal lifted; the walk from −H in memory at startup, each history op done at its planned time,
+nothing issued; the gate requires each state root's complete manifest of this plan, one fill id,
+the hosts where a root is not shared, and no dirty marker; an empty root with no manifest is
+accepted when the plan's state there is empty, so a run at H = 0 needs no datagen. (7) **The
+reset, datagen's when it finds the marker:** from the run's directory, the run's own ops walked as
+`dry-run --order` walks them: a canonical file it touched rewritten (content and ages), a file it
+made that is not canonical unlinked, a canonical file it unlinked made again; without the log, a
+`stat` of every path the ideal plan names and every canonical path, with a warning that a path only
+the run named stays, read by nothing, and makes a later run invalid at the gate after it, never
+wrong. **A difference** for any change of the plan's identity (the user: the engine count,
+`--replicas`, the load point a submitter sweeps; equally W, M, H, the seed, a parameter): a file
+kept when its path, size, and namespace seed are equal (its ages rewritten), others written or
+unlinked; the dry run reports the difference's files and bytes first. More engines mostly add
+files, though a node's shared G3 and the pod's G4 evict differently; a change of W or M moves
+every arrival and a new seed draws new sessions, each near a full refill. A dirty root and a new
+plan in one pass. A root not shared makes datagen and its reset run on the run's hosts (scale-out
+required). (8) **Refusals:** a non-empty root with no manifest (`datagen` and `run`); the run a
+manifest of another plan, a dirty root, two fill ids, or other hosts on a root not shared;
+`datagen` a marker whose log's hash differs. (9) **Tests first, on a toy abstract** with a windowed
+timeline, a cache, and a state namespace: datagen's files equal to the dry run's history with
+their ages; a run at H > 0 issuing exactly the dry run's plan from zero; a reset with and without
+the log equal file by file to a fresh datagen; a difference; **several options changed at once**
+(the user's: engines and W; engines, H, and M; the seed; from a dirty root), each against a fresh
+datagen of the target; two ranks with a private and a shared root; the refusals. (10) **KV:**
+`kv`, `kvdir`, and `kv4` declared state, both abstracts at 0.38, any move of the demand
+fingerprint recorded; the cases stay at H = 0 in this stage, and the startup walk's time and
+memory and the fill's bytes measured for Scout at H = 1, 6, and 24 h, the case's H then the
+user's or the WG's. **Added, the time between the fill and the run (the user's R1):** allowed,
+since datagen and the run are separate; the run's report copies the fill's (or the reset's) start
+and end and gives the gap to its time zero and to W, so a reviewer sees whether the SUT had time
+for its background work (dedupe, compaction, erasure-code conversion, post-process compression,
+scrubbing, rebalancing, **tiering by age**: a synthetically aged state carries old times on files
+all placed where new writes land, which a naturally aged system would have moved; the gap is the
+SUT's time to act on them, and since ages count from the fill, a gap of D ages every file by D, a
+lever the WG bounds). The SUT's own caches are allowed (the user's R1.2). A snapshot restored in
+place of a reset cannot be seen, nor its effects (it brings back the manifest and clears the
+marker); said so. **`--drop-caches` on by default for every `aeiou run`** (the user's R1.7: the
+client keeps the dentries and inodes of every file datagen made on the run's hosts, a dataset's
+as much as a state's, and a cold client is fair to all): `--no-drop-caches` for a host without
+root, recorded in the report as a run started warm; what a drop cannot reach (`fscache`, NFSv4
+client state) stays the launcher's remount. **Queued, not built (the user's "build (b) and queue
+(c)"):** a datagen that ages the SUT naturally, brief item 89.
+
+*Stage 5, built on one host (2026-12-04): contract 0.38.* An addition: the floor stays 0.36,
+`SINCE` gains a row in both checkers, four refusals join the shared corpus. (1) `state: true` on a
+namespace, rule V42, in the schema, both checkers, the builder, the describer, and the runner's
+AST. (2) `runner/aeiou/src/state.rs`: the table (point 3), the walk of this host's instances
+(`canonical`), the run's own walk from its order log (`named_by_run`), the one rule for a fill, a
+reset, and a difference (`converge`: oldest first on `--writers` threads, `utimensat` after each
+file, then the directories deepest first), the manifest and the marker, and the run's check
+(`check`, `mark`). `aeiou datagen` makes the state after the datasets; `aeiou run`'s rank 0 checks
+and marks each state root at the gate, prints each fill and the time since it, and its report's
+`state` rows carry them; `prepare_namespaces` and `write_namespace_manifests` leave state roots
+to it. `aeiou dry-run` of a plan with a history prints each root's files and bytes at time zero,
+and its `history:` line now its ops by kind. (3) A run at H > 0: the walk's ops planned before
+zero are done in memory (`Vm::tl_step`, `TlAt::fed` false for them; `Plan::step` gives the
+executor neither them nor a `compute` that ends at or before zero, and every note the history
+made is at zero for the executor, so no lane starts late). (4) `--drop-caches` on by default; the
+suites set `AEIOU_DROP_CACHES=false` (`runner/.cargo/config.toml`, `builder/tests/conftest.py`).
+(5) The KV abstracts: `kv`, `kvdir`, and `kv4` declared state, both at 0.38, the `mkdir` of a
+server's G3 directory at a node's start expecting `EEXIST` (a state at time zero holds it; the
+operator's script makes it when missing); every plan and demand fingerprint unchanged at H = 0
+(`df7a5c0716be3169`, `9b75559d195c86b3`, `5448473a5c6b0be4`; demand `60e7a718e0ca2d3b`,
+`82bf35b206736a5d`). **Found while building, three:** (a) *a stage 3 bug:* a lane that waited for
+its joined bodies went on at the later of its clock and their end, the end counted from 0, so in a
+history every lookup joined before zero threw its session to time zero: Scout at H = 1 h had
+lookups and nothing else before zero. `bodies_until` now starts at `i64::MIN` (and the walk's
+`w` at −H); a test holds it (`window.rs`); no plan at H = 0 moved. (b) *The gate after the run
+needs the names alive at zero:* it took a state's file a run unlinked as one no create came
+before, so the first run at H > 0 was invalid. The run's walk keeps the names the history leaves
+alive (`Plan::alive`, 8 bytes a name, `gate::name_of`), given to the gate as made before the run
+(`gate::BEFORE`): a second narrow per-name structure, in the runner, accepted by the user the same day ("I accept the runner's set of names alive at time zero you recommended"). (c) A
+manifest's parameters hold `gpus`, which the runner sets: a difference rebuilds the old plan
+without the runner's own names. **Measured, Scout on one node (`agentx-scout-h100`, one replica,
+seed 1; `life_s` from `kit/agentx.py life` at each H + W: 4,389 s, 13,046 s, 30,046 s):** H = 1 h,
+79,920 files and 468 GiB at time zero, the state walk 12.5 s, the dry run's peak RSS 328 MB; H = 6 h,
+245,552 files and 1.41 TiB, 22.4 s, 374 MB; H = 24 h, 608,288 files and 3.48 TiB, 113.8 s, 573 MB (the history 41.7M ops, 48 TiB read and 3.5 TiB written in the plan, never issued); at H = 0, after the fix of (a), every plan and demand as before. A fill writes those bytes at the
+rate of Rust datagen on the system under test (not measured here: a few TiB a node). **Not built
+yet, the next step of stage 5:** several hosts, both commands refusing `--ranks` above 1 with a
+state: the fill id and host list over the coordinator, the token probe of which roots every host
+sees, each host's manifests of its private roots, and the run's refusal of other hosts on a root
+not shared. Tests: `tests/state.rs` (the fill against the dry run's history with one time base;
+a root that cannot be known; a reset without the log; the run's check; differences of engines and
+W, engines and M, engines, H, and M, lanes and H, and a seed; the whole cycle through the binaries,
+datagen, a run at H > 0, a refused second run, the reset from the order log, a run again; the
+dry run's state line), `window.rs` (a run walks the history and issues the plan from zero, its log
+the issued ops alone and replayed; a joined body in the history), `usage.rs` (the default drop),
+the builder's and the describer's, and the refusal corpus.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

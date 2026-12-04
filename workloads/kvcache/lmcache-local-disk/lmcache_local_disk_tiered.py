@@ -58,8 +58,9 @@ adapter behaves as each of two is read from the source. No `direct` parameter: `
 
 A load point (brief item 83 (i)'s stage 4, contract 0.37; DESIGN_REVIEW.md §3.100, the note "Load
 points and the SLA, under debate", P1 to P7, and "Stage 4's points"): the timeline's `window`, W
-(`warmup_s`) and M (`measured_s`) on the demand clock, and H (`history_s`, 0 until the state at time
-zero is made, stage 5); sessions arrive uniformly over [-H, W + M], `sessions_copy × (H + W + M) ÷
+(`warmup_s`) and M (`measured_s`) on the demand clock, and H (`history_s`; the state at time zero,
+each tier's files as the history leaves them, made by `aeiou datagen` since stage 5, the cases at 0
+until H is chosen); sessions arrive uniformly over [-H, W + M], `sessions_copy × (H + W + M) ÷
 life_s` a copy, so that about `sessions_copy` are alive at W (`life_s` the mean of min(L, H + W) of a
 session's length L, `kit/agentx.py life`); no step whose demand-clock start is at or past W + M is
 issued (a `cond` on `demand_now`). A session is turns of steps: a step one model request and the gap
@@ -140,8 +141,8 @@ def shape(name, doc, g4):
     w.param("mla", 0, unit="count", doc="1 when the model's attention is MLA, its KV split by pp alone [model]")
     # a load point (stage 4, points (5) and (6)): the window on the demand clock, and the arrivals that keep
     # about sessions_copy sessions alive at W
-    w.param("history_s", 0, unit="count", doc="seconds: H, the history the lanes start at -H for; 0 until the state at time "
-            "zero is made (brief item 83 (i), stage 5) [WG]")
+    w.param("history_s", 0, unit="count", doc="seconds: H, the history the lanes start at -H for; G3's and G4's files at "
+            "time zero are what it leaves, made by `aeiou datagen` (brief item 59; item 83 (i), stage 5) [WG]")
     w.param("warmup_s", kind=int, unit="count", doc="seconds: W, the warm-up on the demand clock before the judged window [WG]")
     w.param("measured_s", kind=int, unit="count", doc="seconds: M, the judged window [W, W + M] on the demand clock; no step "
             "whose demand-clock start is at or past W + M is issued [WG]")
@@ -212,9 +213,11 @@ def shape(name, doc, g4):
     # directory of its server's, `kv/SERVER`, made at the node's start (the operator's `base_path` a server, as
     # kit/serve_two.sh makes them; fs_native only `stat`s it at its start, traced 2026-11-29), so a G3 is private
     # by its names on every system under test; G4's names the same on every server (decided 2026-12-01)
+    # each tier's files a state (contract 0.38, brief item 59): made by `aeiou datagen` as the history before time
+    # zero leaves them, changed by the run, and reset by datagen from the run's order log
     kv = w.namespace("kv", pattern="kv/{srv}/{rank}@{key:016x}.{ext}", fields={"srv": int, "rank": int, "key": int, "ext": str},
-                     size=RB, seed=0x5eed_da85)
-    kvdir = w.namespace("kvdir", pattern="kv/{srv}", fields={"srv": int}, size=0, seed=0x5eed_da87)
+                     size=RB, seed=0x5eed_da85, state=True)
+    kvdir = w.namespace("kvdir", pattern="kv/{srv}", fields={"srv": int}, size=0, seed=0x5eed_da87, state=True)
     def chunk_file(nsp, key, ext, srv, rank):
         """A rank's file of a chunk: in its server's directory in G3, by its rank and key alone in G4."""
         return nsp.object(srv=srv, rank=rank, key=key, ext=ext) if nsp is kv else nsp.object(rank=rank, key=key, ext=ext)
@@ -227,7 +230,7 @@ def shape(name, doc, g4):
     if g4:                                          # G4's directory a namespace of its own, so `--endpoint kv4=DIR` places it on the shared system
         G4_CHUNKS = P.g4_bytes * SPAN // P.chunk_bytes
         kv4 = w.namespace("kv4", pattern="kv4/{rank}@{key:016x}.{ext}", fields={"rank": int, "key": int, "ext": str}, size=RB,
-                          seed=0x5eed_da86)
+                          seed=0x5eed_da86, state=True)
         ADAPTERS.append(("g4", kv4, "store4"))
 
 
@@ -668,8 +671,8 @@ def shape(name, doc, g4):
                                 on_evict=(P.evict_lanes, lambda b: unlink_shared(b, kv4, "er4")))
                 workers["store4"] = (P.store_lanes, P.g2_bytes)
             LAYER["g1"] = cache("g1", vllm, capacity=G1_BLOCKS, full="wait", count=CPN)   # each engine's own blocks, declared last as it always was
-            with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start
-                gpu.mkdir(kvdir.object(srv=gsrv(m)))
+            with gpu.loop("srv", SRV) as m:                     # each server's G3 directory, at the node's start, made when missing:
+                gpu.mkdir(kvdir.object(srv=gsrv(m)), expect=["EEXIST"])   # a state at time zero holds it (brief item 59, stage 5)
             S9 = 1_000_000_000
             with gpu.timeline("tl", caches=list(LAYER.values()),
                               resources={"slots": (P.slots, CPN)},

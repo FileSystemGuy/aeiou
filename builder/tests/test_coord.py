@@ -44,7 +44,7 @@ def _cmd(root, *extra):
 
 
 def _env():
-    return {**{k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}, "PYTHONPATH": str(BUILDER)}
+    return {**{k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}, "PYTHONPATH": str(BUILDER)}
 
 
 def _ranks(root, ranks, extra=lambda r: []):

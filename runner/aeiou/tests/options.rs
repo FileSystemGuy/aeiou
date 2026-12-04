@@ -123,7 +123,8 @@ fn every_subcommand_prints_the_block_with_sources() {
     let layers = &doc["layers"];
     assert_eq!(layers["config"]["path"], cfg.display().to_string());
     assert_eq!(layers["config"]["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!(layers["env"], serde_json::json!(["AEIOU_CONFIG", "AEIOU_ROOT"]));
+    // and the suites' own AEIOU_DROP_CACHES (runner/.cargo/config.toml), which a run records too
+    assert_eq!(layers["env"], serde_json::json!(["AEIOU_CONFIG", "AEIOU_DROP_CACHES", "AEIOU_ROOT"]));
     assert_eq!(layers["options"]["buffer-mib"], serde_json::json!({"value": 16, "source": format!("config {}", cfg.display())}));
     assert_eq!(layers["options"]["require-cold"], serde_json::json!({"value": false, "source": "cli"}));
     assert_eq!(layers["options"]["rank"]["source"], "default");

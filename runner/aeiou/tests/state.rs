@@ -1,0 +1,478 @@
+//! Brief item 59's state (contract 0.38, V42; `DESIGN_REVIEW.md` §3.100, "Stage 5's points"): a
+//! namespace declared `state`, made by `aeiou datagen` as the history the plan walks before time
+//! zero leaves it, reset from a run, and moved from one plan's state to another's, on a toy
+//! abstract: each instance's lanes write a file a step, its key stored in an LRU cache of three
+//! whose victims are unlinked, from -H to W + M.
+
+use std::collections::{BTreeMap, HashSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use aeiou::eval::{build_model, Config, Model, Params};
+use aeiou::state::{self, Place, Table};
+use serde_json::{json, Value};
+
+const S: i64 = 1_000_000_000;
+
+/// The toy: parameters `width` (lanes an instance), `hist` and `meas` (seconds), one actor a
+/// replica; a step every 100 s writes `kv/{1000 actor + 100 s + i mod 5}`, of 4 KiB times
+/// 1 + key mod 3, and stores its key.
+pub fn doc() -> Value {
+    let key = json!({"add": [{"mul": [{"actor": "id"}, 1000]}, {"add": [{"mul": [{"index": "s"}, 100]}, {"mod": [{"index": "i"}, 5]}]}]});
+    let f = json!({"object": {"namespace": "kv", "fields": {"key": {"ref": "k"}}}});
+    let len = json!({"mul": [4096, {"add": [1, {"mod": [{"ref": "k"}, 3]}]}]});
+    let step = json!([
+        {"compute": {"ns": {"mul": [100, {"param": "unit"}]}}},
+        {"let": {"name": "k", "value": key}},
+        {"let": {"name": "f", "value": f}},
+        {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT", "TRUNC"]}},
+        {"write": {"file": {"ref": "f"}, "len": len}},
+        {"close": {"file": {"ref": "f"}}},
+        {"store": {"cache": "c", "keys": {"index": "j", "count": 1, "key": {"ref": "k"}}}}]);
+    let steps = json!({"div": [{"add": [{"param": "hist"}, {"param": "meas"}]}, 100]});
+    let lanes = json!([{"parallel": {"index": "s", "width": {"param": "width"}, "body": [{"loop": {"index": "i", "to": steps, "body": step}}]}}]);
+    let victim = json!({"object": {"namespace": "kv", "fields": {"key": {"victim": {}}}}});
+    let cache = json!({"name": "c", "order": [{"cached": "touched"}], "capacity": 3, "on_evict": {"lanes": 1, "body": [{"unlink": {"file": victim}}]}});
+    let window = json!({"history": {"mul": [{"param": "hist"}, {"param": "unit"}]}, "warmup": 0, "measured": {"mul": [{"param": "meas"}, {"param": "unit"}]}});
+    let tl = json!({"name": "tl", "order": "run", "window": window, "caches": [cache], "body": lanes});
+    let ns = json!({"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 7, "state": true}});
+    json!({"ast": "0.38", "name": "toy", "params": {"width": {"default": 2}, "hist": {"default": 1000}, "meas": {"default": 1000}, "unit": {"default": S}},
+        "namespaces": ns, "actors": {"gpu": {"body": [{"timeline": tl}]}}})
+}
+
+pub struct Plan {
+    pub loaded: &'static aeiou::Loaded,
+    pub cfg: &'static Config,
+    pub model: &'static Model<'static>,
+}
+
+/// The toy at `replicas`, seed 1, with `params` given.
+pub fn plan(replicas: i64, params: &[(&str, &str)]) -> Plan {
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc().to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    Plan { loaded, cfg, model }
+}
+
+pub fn make(p: &Plan, root: &Path) -> Vec<String> {
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root, endpoints: &endpoints, writers: 3, compress: 1 };
+    state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}")).lines
+}
+
+fn table(p: &Plan) -> Table {
+    state::canonical(p.model, &["kv".to_string()], 1, 0, 0, None).unwrap()
+}
+
+/// What a root holds, every file under `kv/`: its size, a hash of its bytes, and its mtime and
+/// atime in ns.
+fn snapshot(root: &Path) -> BTreeMap<String, (u64, u64, i128, i128)> {
+    let mut out = BTreeMap::new();
+    let dir = root.join("kv");
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".aeiou") {
+            continue;
+        }
+        let m = e.metadata().unwrap();
+        let bytes = std::fs::read(e.path()).unwrap();
+        let ns = |s: i64, n: i64| s as i128 * 1_000_000_000 + n as i128;
+        out.insert(format!("kv/{name}"), (m.len(), xxhash_rust::xxh3::xxh3_64(&bytes), ns(m.mtime(), m.mtime_nsec()), ns(m.atime(), m.atime_nsec())));
+    }
+    out
+}
+
+/// The root holds exactly the plan's table: each file at its size, with the content a run writes,
+/// and its times the fill's base plus its planned times, one base for all.
+fn holds(root: &Path, t: &Table) {
+    let snap = snapshot(root);
+    let want: HashSet<&String> = t.files.keys().collect();
+    let got: HashSet<&String> = snap.keys().collect();
+    assert_eq!(got, want);
+    let mut bases = HashSet::new();
+    for (p, e) in &t.files {
+        let (size, hash, mtime, atime) = snap[p];
+        assert_eq!(size as i64, e.size, "{p}");
+        let mut buf = vec![0u8; size as usize];
+        let seed = aeiou::payload::object_seed(e.seed, p);
+        aeiou::payload::Filler::new(1).fill_range(|b| aeiou::payload::block_seed(seed, 0, b), 0, &mut buf);
+        assert_eq!(hash, xxhash_rust::xxh3::xxh3_64(&buf), "{p}: the content a run writes");
+        bases.insert(mtime - e.mtime as i128);
+        bases.insert(atime - e.atime as i128);
+    }
+    assert_eq!(bases.len(), 1, "one base for every file's times: {bases:?}");
+}
+
+fn manifest(root: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root.join("kv").join(state::MANIFEST)).unwrap()).unwrap()
+}
+
+/// Datagen writes the files the history leaves alive at zero, no more (the cache's victims are
+/// gone), each with its size, content, and ages, and a manifest of the plan; the table is the
+/// dry run's history applied.
+#[test]
+fn datagen_writes_what_the_history_leaves() {
+    let p = plan(2, &[]);
+    let t = table(&p);
+    // two instances, two lanes each, three entries a cache: three files an instance alive
+    assert_eq!(t.files.len(), 6, "{:?}", t.files.keys());
+    assert!(t.files.values().all(|e| e.mtime < 0 && e.size >= 4096));
+    let root = common_tmp("fill");
+    let lines = make(&p, &root);
+    assert!(lines[0].contains("6 files") && lines[0].contains("6 written"), "{lines:?}");
+    holds(&root, &t);
+    let m = manifest(&root);
+    assert_eq!((m["status"].as_str(), m["files"].as_u64(), m["plan"]["replicas"].as_i64()), (Some("complete"), Some(6), Some(2)));
+    assert!(root.join("kv").join(state::DIRTY).metadata().is_err());
+    // again, the same plan: nothing written, every file given its times
+    let lines = make(&p, &root);
+    assert!(lines[0].contains("0 written") && lines[0].contains("6 given their times only"), "{lines:?}");
+    holds(&root, &t);
+}
+
+/// A root with entries and no manifest is refused: what it holds cannot be known.
+#[test]
+fn datagen_refuses_a_root_it_cannot_know() {
+    let p = plan(1, &[]);
+    let root = common_tmp("unknown");
+    std::fs::create_dir_all(root.join("kv")).unwrap();
+    std::fs::write(root.join("kv/stray"), b"x").unwrap();
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let e = format!("{:#}", state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut std::io::sink()).err().unwrap());
+    assert!(e.contains("cannot be known"), "{e}");
+}
+
+/// A dirty root whose run left no order log is reset by every path the plan names and every
+/// canonical one, with a warning: a canonical file removed comes back, one rewritten is made
+/// again, a file the plan names that is not canonical goes.
+#[test]
+fn a_reset_without_the_log_restores_the_state() {
+    let p = plan(1, &[]);
+    let t = table(&p);
+    let root = common_tmp("reset");
+    make(&p, &root);
+    let kv = root.join("kv");
+    let mut names: Vec<&String> = t.files.keys().collect();
+    names.sort();
+    std::fs::remove_file(root.join(names[0])).unwrap();
+    std::fs::write(root.join(names[1]), b"changed").unwrap();
+    // a file of the plan from zero on that the history did not leave
+    let extra = (0..5).map(|i| format!("kv/{i}")).find(|n| !t.files.contains_key(n)).unwrap();
+    std::fs::write(root.join(&extra), b"run").unwrap();
+    std::fs::write(kv.join(state::DIRTY), json!({"run": root.join("no-such-run").display().to_string()}).to_string()).unwrap();
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 2, compress: 1 };
+    let mut log = Vec::new();
+    state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut log).unwrap_or_else(|e| panic!("{e:#}"));
+    let log = String::from_utf8(log).unwrap();
+    assert!(log.contains("which is not there"), "{log}");
+    holds(&root, &t);
+    assert!(kv.join(state::DIRTY).metadata().is_err());
+}
+
+/// A run's marker is refused by the run's check until a reset; another plan's state is refused
+/// with what differs; an empty root is accepted only when the plan has no history.
+#[test]
+fn the_run_checks_the_state_at_the_gate() {
+    let p = plan(1, &[]);
+    let root = common_tmp("check");
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    assert!(e.contains("run `aeiou datagen`"), "{e}");
+    let none = plan(1, &[("hist", "0")]);
+    assert_eq!(state::check(none.loaded, none.cfg, none.model, &place).unwrap().len(), 1);
+    make(&p, &root);
+    let ok = state::check(p.loaded, p.cfg, p.model, &place).unwrap();
+    assert_eq!(ok.len(), 1);
+    let other = plan(1, &[("meas", "2000")]);
+    let e = format!("{:#}", state::check(other.loaded, other.cfg, other.model, &place).err().unwrap());
+    assert!(e.contains("another plan") && e.contains("meas"), "{e}");
+    state::mark(&ok, Some(Path::new("/results/run-x"))).unwrap();
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    assert!(e.contains("not reset since") && e.contains("/results/run-x"), "{e}");
+}
+
+/// From one plan's state to another's, several options changed at once (the user's point, stage
+/// 5): each move leaves the root as a fresh datagen of the target leaves its own, file by file.
+#[test]
+fn a_difference_reaches_the_target_plan_however_many_options_change() {
+    let start = plan(1, &[]);
+    for (replicas, params) in [
+        (2, vec![]),                                         // more engines
+        (2, vec![("meas", "1500")]),                         // engines and M
+        (3, vec![("hist", "1500"), ("meas", "500")]),        // engines, H, and M
+        (1, vec![("width", "3"), ("hist", "700")]),          // lanes and H
+    ] {
+        let target = plan(replicas, &params);
+        let root = common_tmp("diff");
+        make(&start, &root);
+        let lines = make(&target, &root);
+        holds(&root, &table(&target));
+        assert_eq!(manifest(&root)["plan"]["replicas"].as_i64(), Some(replicas), "{lines:?}");
+    }
+    // a different seed moves every file's content
+    let root = common_tmp("seed");
+    make(&start, &root);
+    let mut other = plan(1, &[]);
+    other.cfg = Box::leak(Box::new(Config { seed: 2, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&other.loaded.ast, other.cfg).unwrap()));
+    other.model = Box::leak(Box::new(build_model(&other.loaded.ast, other.cfg, params).unwrap()));
+    make(&other, &root);
+    holds(&root, &table(&other));
+}
+
+fn common_tmp(tag: &str) -> crate::common::TempDir {
+    crate::common::tmpdir("state", tag)
+}
+
+fn aeiou(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).env_remove("AEIOU_CONFIG").output().unwrap()
+}
+
+fn ok(o: &std::process::Output) -> String {
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{out}\n{err}");
+    format!("{out}{err}")
+}
+
+/// The whole cycle through the binaries: `aeiou datagen` makes the state, `aeiou run` at H > 0
+/// checks it, marks it dirty, and changes it; a second run is refused; `aeiou datagen` resets it
+/// from the run's order log to exactly what a fresh datagen makes, and the run goes again.
+#[test]
+fn datagen_run_and_reset_through_the_binaries() {
+    let dir = common_tmp("cycle");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let res = crate::common::results("state", "cycle");
+    let prefix = res.prefix();
+    // a unit of 1 ms: the measured window a second
+    let run = || aeiou(&["run", a, "--root", r, "--replicas", "1", "--param", "unit=1000000", "--results", prefix.to_str().unwrap()]);
+    // no state yet: refused
+    let o = run();
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("run `aeiou datagen`"), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = ok(&aeiou(&["datagen", a, "--root", r, "--replicas", "1", "--param", "unit=1000000"]));
+    assert!(out.contains("state ") && out.contains("3 files"), "{out}");
+    let p = plan(1, &[("unit", "1000000")]);
+    holds(&root, &table(&p));
+    let out = ok(&run());
+    assert!(out.contains("marked dirty") && out.contains("before this run"), "{out}");
+    // the report gives the fill and the time since it (WGRulesToDo 42)
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(res.last_report()).unwrap()).unwrap();
+    assert!(j["state"][0]["gap_s"].as_f64().is_some_and(|g| g >= 0.0) && j["state"][0]["fill"]["id"].is_string(), "{}", j["state"]);
+    assert!(root.join("kv").join(state::DIRTY).exists());
+    // the run changed it: files of the plan from zero on are there that the history did not leave
+    assert_ne!(snapshot(&root).keys().collect::<Vec<_>>(), table(&p).files.keys().collect::<Vec<_>>());
+    let o = run();
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("not reset since"), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = ok(&aeiou(&["datagen", a, "--root", r, "--replicas", "1", "--param", "unit=1000000"]));
+    assert!(!out.contains("which is not there"), "the log was found: {out}");
+    holds(&root, &table(&p));
+    ok(&run());
+}
+
+/// The dry run reports the state at time zero `aeiou datagen` would make, when the plan has a
+/// history (stage 5, point 7: what a fill writes, before it is written).
+#[test]
+fn the_dry_run_reports_the_state_at_time_zero() {
+    let dir = common_tmp("dry");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let out = ok(&aeiou(&["dry-run", ast.to_str().unwrap(), "--replicas", "2"]));
+    assert!(out.contains("state kv/ at time zero: 6 files, 44.00 KiB") && out.contains("state walk took"), "{out}");
+    let out = ok(&aeiou(&["dry-run", ast.to_str().unwrap(), "--replicas", "2", "--param", "hist=0"]));
+    assert!(!out.contains("state kv/"), "{out}");
+}
+
+fn op<'c>(kind: aeiou::vm::OpKind, path: &'c str, path2: Option<&'c str>, offset: i64, len: i64, aux: u64) -> aeiou::vm::Op<'c> {
+    aeiou::vm::Op { kind, path, path2, offset, len, bytes: len, aux, expect: &[], positioned: true, seed: 9, capped: false }
+}
+
+/// The table applies every kind of op the history may hold to the files of the roots alone.
+#[test]
+fn the_table_applies_each_kind_of_op() {
+    use aeiou::ast::OpenFlag::*;
+    use aeiou::vm::{flag_bits, OpKind::*};
+    let roots = vec!["s".to_string()];
+    let mut t = Table::default();
+    let creat = flag_bits(&[WRONLY, CREAT]);
+    t.apply(&op(Mkdir, "s/d", None, 0, 0, 0), -100, &roots);
+    t.apply(&op(Open, "s/d/a", None, 0, 0, creat), -90, &roots);
+    t.apply(&op(Write, "s/d/a", None, 0, 4096, 0), -80, &roots);
+    t.apply(&op(Fallocate, "s/d/a", None, 4096, 4096, 0), -70, &roots);
+    t.apply(&op(Fallocate, "s/d/a", None, 0, 1 << 20, 1), -69, &roots); // KEEP_SIZE: no change
+    t.apply(&op(Read, "s/d/a", None, 0, 10, 0), -60, &roots);
+    assert_eq!(t.files["s/d/a"], state::Ent { size: 8192, mtime: -70, atime: -60, seed: 9 });
+    t.apply(&op(Ftruncate, "s/d/a", None, 0, 100, 0), -50, &roots);
+    t.apply(&op(Rename, "s/d/a", Some("s/d/b"), 0, 0, 0), -40, &roots);
+    assert!(!t.files.contains_key("s/d/a") && t.files["s/d/b"].size == 100);
+    t.apply(&op(Open, "s/d/b", None, 0, 0, flag_bits(&[WRONLY, TRUNC])), -30, &roots);
+    assert_eq!((t.files["s/d/b"].size, t.files["s/d/b"].mtime), (0, -30));
+    t.apply(&op(Truncate, "s/d/b", None, 0, 7, 0), -25, &roots);
+    assert_eq!(t.files["s/d/b"].size, 7);
+    // outside the roots: nothing
+    t.apply(&op(Open, "o/x", None, 0, 0, creat), -20, &roots);
+    t.apply(&op(Rename, "s/d/b", Some("o/y"), 0, 0, 0), -15, &roots);
+    assert!(t.files.is_empty());
+    t.apply(&op(Mkdir, "s/e", None, 0, 0, 0), -12, &roots);
+    t.apply(&op(Rmdir, "s/e", None, 0, 0, 0), -10, &roots);
+    t.apply(&op(Unlink, "s/none", None, 0, 0, 0), -5, &roots);
+    assert!(!t.dirs.contains_key("s/e") && t.dirs["s"] == -10 && t.dirs["s/d"] == -15);
+    // a root of "" holds every path
+    let all = vec![String::new()];
+    let mut u = Table::default();
+    u.apply(&op(Open, "x/y", None, 0, 0, creat), -1, &all);
+    assert_eq!(u.count(&all, ""), (1, 0));
+}
+
+/// The two-namespace toy: `ks` a second state root that no op writes.
+fn two_roots() -> (Plan, crate::common::TempDir) {
+    let mut d = doc();
+    d["namespaces"]["ks"] = json!({"pattern": "ks/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 8, "state": true});
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&d.to_string()).unwrap()));
+    let p = plan(1, &[]);
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, p.cfg, Box::leak(Box::new(Params::new(&loaded.ast, p.cfg).unwrap()))).unwrap()));
+    (Plan { loaded, cfg: p.cfg, model }, common_tmp("two"))
+}
+
+/// The run's refusals: entries with no manifest, an unfinished datagen, two fill ids; and datagen
+/// redoing an unfinished one, and refusing a manifest of another abstract.
+#[test]
+fn the_refusals_of_the_run_and_of_datagen() {
+    let (p, root) = two_roots();
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    std::fs::create_dir_all(root.join("ks")).unwrap();
+    std::fs::write(root.join("ks/stray"), b"x").unwrap();
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    assert!(e.contains("cannot be known"), "{e}");
+    std::fs::remove_file(root.join("ks/stray")).unwrap();
+    make(&p, &root);
+    assert_eq!(state::check(p.loaded, p.cfg, p.model, &place).unwrap().len(), 2);
+    let edit = |rel: &str, f: &dyn Fn(&mut Value)| {
+        let path = root.join(rel).join(state::MANIFEST);
+        let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        f(&mut m);
+        std::fs::write(&path, m.to_string()).unwrap();
+    };
+    edit("ks", &|m| m["fill"]["id"] = json!("other"));
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    assert!(e.contains("made by 2 datagens"), "{e}");
+    edit("kv", &|m| m["status"] = json!("writing"));
+    let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place).err().unwrap());
+    assert!(e.contains("did not finish"), "{e}");
+    // datagen redoes an unfinished one whole
+    let mut log = Vec::new();
+    state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut log).unwrap();
+    assert!(String::from_utf8(log).unwrap().contains("did not finish"));
+    holds(&root, &table(&p));
+    // a manifest of another abstract cannot be moved from
+    edit("kv", &|m| m["plan"]["ast_sha256"] = json!("0000"));
+    let e = format!("{:#}", state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut std::io::sink()).err().unwrap());
+    assert!(e.contains("made for another abstract"), "{e}");
+}
+
+/// A reset whose run's order log ended early (a run stopped) walks the run as far as it went.
+#[test]
+fn a_reset_from_a_log_that_ends_early() {
+    let dir = common_tmp("short");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let res = crate::common::results("state", "short");
+    ok(&aeiou(&["datagen", a, "--root", r, "--replicas", "1", "--param", "unit=1000000"]));
+    ok(&aeiou(&["run", a, "--root", r, "--replicas", "1", "--param", "unit=1000000", "--results", res.prefix().to_str().unwrap()]));
+    let order = res.run().join("order");
+    for e in std::fs::read_dir(&order).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "order") {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let keep: Vec<&str> = text.lines().take(5).collect();
+            std::fs::write(&p, keep.join("\n") + "\n").unwrap();
+        }
+    }
+    let out = ok(&aeiou(&["datagen", a, "--root", r, "--replicas", "1", "--param", "unit=1000000"]));
+    assert!(!out.contains("which is not there"), "{out}");
+    // the paths the short log names are made canonical; the rest of what the run did stays, so the
+    // root is a fresh datagen's on those paths: every canonical file is there, whole
+    let p = plan(1, &[("unit", "1000000")]);
+    let snap = snapshot(&root);
+    for (path, e) in &table(&p).files {
+        assert_eq!(snap.get(path).map(|s| s.0 as i64), Some(e.size), "{path}");
+    }
+}
+
+/// An abstract whose timeline follows the plan needs no log: a run's paths are the plan's.
+#[test]
+fn a_reset_of_a_planned_timeline_needs_no_log() {
+    let mut d = doc();
+    d["actors"]["gpu"]["body"][0]["timeline"]["order"] = json!("plan");
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&d.to_string()).unwrap()));
+    let p0 = plan(1, &[]);
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, p0.cfg, Box::leak(Box::new(Params::new(&loaded.ast, p0.cfg).unwrap()))).unwrap()));
+    let p = Plan { loaded, cfg: p0.cfg, model };
+    let root = common_tmp("planned");
+    make(&p, &root);
+    std::fs::write(root.join("kv").join(state::DIRTY), json!({"run": "/nowhere"}).to_string()).unwrap();
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let mut log = Vec::new();
+    state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut log).unwrap();
+    assert!(!String::from_utf8(log).unwrap().contains("which is not there"));
+    holds(&root, &table(&p));
+}
+
+/// What datagen and the run's check say when the storage refuses them: a marker or a manifest that
+/// cannot be read, a root that is a file, a file it cannot write or remove; and nothing to do for an
+/// abstract with no state.
+#[test]
+fn the_storage_s_refusals_are_named() {
+    let p = plan(1, &[]);
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let check = |root: &Path| format!("{:#}", state::check(p.loaded, p.cfg, p.model, &Place { root, endpoints: &endpoints, writers: 1, compress: 1 }).err().unwrap());
+    let mk = |root: &Path| state::make(p.loaded, p.cfg, p.model, &Place { root, endpoints: &endpoints, writers: 1, compress: 1 }, 1, 0, 0, &mut std::io::sink()).map(|_| ()).map_err(|e| format!("{e:#}"));
+    let root = common_tmp("refuse");
+    std::fs::create_dir_all(root.join("kv").join(state::DIRTY)).unwrap();
+    assert!(check(&root).contains(state::DIRTY));
+    std::fs::remove_dir(root.join("kv").join(state::DIRTY)).unwrap();
+    std::fs::create_dir_all(root.join("kv").join(state::MANIFEST)).unwrap();
+    assert!(check(&root).contains(state::MANIFEST));
+    std::fs::remove_dir_all(root.join("kv")).unwrap();
+    std::fs::write(root.join("kv"), b"a file").unwrap();
+    assert!(check(&root).contains("kv"));
+    std::fs::remove_file(root.join("kv")).unwrap();
+    // a file of the plan's own name that is a directory: neither written nor removed
+    make(&p, &root);
+    let t = table(&p);
+    let first = t.files.keys().min().unwrap().clone();
+    std::fs::remove_file(root.join(&first)).unwrap();
+    std::fs::create_dir(root.join(&first)).unwrap();
+    std::fs::write(root.join(&first).join("x"), b"x").unwrap();
+    std::fs::write(root.join("kv").join(state::DIRTY), json!({"run": "/nowhere"}).to_string()).unwrap();
+    let e = mk(&root).err().unwrap();
+    assert!(e.contains(&first), "{e}");
+    // a file of another plan's to remove that is a directory
+    let other = plan(1, &[("hist", "700")]);
+    let root2 = common_tmp("refuse2");
+    make(&p, &root2);
+    let gone = t.files.keys().find(|k| !table(&other).files.contains_key(*k)).unwrap().clone();
+    std::fs::remove_file(root2.join(&gone)).unwrap();
+    std::fs::create_dir(root2.join(&gone)).unwrap();
+    let e = state::make(other.loaded, other.cfg, other.model, &Place { root: &root2, endpoints: &endpoints, writers: 1, compress: 1 }, 1, 0, 0, &mut std::io::sink()).err().map(|e| format!("{e:#}")).unwrap();
+    assert!(e.contains("unlinking") && e.contains(&gone), "{e}");
+    // no state namespace: nothing made, nothing checked
+    let mut d = doc();
+    d["namespaces"]["kv"].as_object_mut().unwrap().remove("state");
+    d["ast"] = json!("0.37");
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&d.to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, p.cfg, Box::leak(Box::new(Params::new(&loaded.ast, p.cfg).unwrap()))).unwrap()));
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    assert!(state::make(loaded, p.cfg, model, &place, 1, 0, 0, &mut std::io::sink()).unwrap().lines.is_empty());
+    assert!(state::check(loaded, p.cfg, model, &place).unwrap().is_empty());
+}

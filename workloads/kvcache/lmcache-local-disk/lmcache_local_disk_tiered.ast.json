@@ -1,5 +1,5 @@
 {
-  "ast": "0.37",
+  "ast": "0.38",
   "name": "lmcache_local_disk_tiered",
   "doc": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
   "params": {
@@ -38,7 +38,7 @@
     "history_s": {
       "default": 0,
       "unit": "count",
-      "doc": "seconds: H, the history the lanes start at -H for; 0 until the state at time zero is made (brief item 83 (i), stage 5) [WG]"
+      "doc": "seconds: H, the history the lanes start at -H for; G3's and G4's files at time zero are what it leaves, made by `aeiou datagen` (brief item 59; item 83 (i), stage 5) [WG]"
     },
     "warmup_s": {
       "unit": "count",
@@ -6199,7 +6199,8 @@
           }
         ]
       },
-      "seed": 1592646277
+      "seed": 1592646277,
+      "state": true
     },
     "kvdir": {
       "pattern": "kv/{srv}",
@@ -6207,7 +6208,8 @@
         "srv": "int"
       },
       "size": 0,
-      "seed": 1592646279
+      "seed": 1592646279,
+      "state": true
     }
   },
   "actors": {
@@ -6360,7 +6362,10 @@
                         }
                       }
                     }
-                  }
+                  },
+                  "expect": [
+                    "EEXIST"
+                  ]
                 }
               }
             ]
@@ -40694,11 +40699,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "a9dd3d7b31ab327d04b17445496b880a634b123a700864cbc6ea60afb9984073",
+      "sha256": "0379b8ba2f441c4cec7443da473fa719ab6195f858dc3b4b1a79939971ba8d78",
       "builder_version": "0.6.0",
-      "git": "7910f5fa28b5-dirty"
+      "git": "565bbb71334c-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "11b0175f128f1ad08e19e76f98654681425bd1757d7de721f93aa2c50a0f0e7e"
+    "ast_sha256": "e1534e6f444c1fe2c3d66c2f664bc3b6f2528233b79c0570dfd130c2489cd201"
   }
 }

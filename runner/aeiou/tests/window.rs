@@ -124,20 +124,84 @@ fn a_history_is_walked_and_never_issued() {
     assert!(String::from_utf8(text).unwrap().contains("history: ops 1  read 0 B  written 0 B, planned before time zero and never issued"));
 }
 
-/// A run refuses a history until the state at time zero is made (stage 5): its walk is fed.
+/// A lane that waits for its joined bodies in the history stays in the history: the lane went on
+/// at the later of its clock and its bodies' end, the end once counted from 0, so a lookup joined
+/// before time zero threw its session to zero (found in stage 5, the KV generator at H > 0).
 #[test]
-fn a_run_refuses_a_history() {
-    let m = model_of(doc(Some(json!({"history": 100, "warmup": 0, "measured": 1})), 1, json!([stat(json!(0))])));
+fn a_joined_body_in_the_history_keeps_its_lane_there() {
+    let body = json!([
+        {"compute": {"ns": 100}},
+        {"group": {"name": crate::common::gname(), "measure": "g", "body": [
+            {"submit": {"workers": "w", "join": true, "body": [stat(json!(1))]}}]}},
+        stat(json!(2)),
+        {"compute": {"ns": 2000}},
+        stat(json!(3))]);
+    let mut d = doc(Some(json!({"history": 1000, "warmup": 0, "measured": 1000})), 1, body);
+    d["actors"]["gpu"]["body"][0]["timeline"]["workers"] = json!([{"name": "w", "lanes": 1, "staging": 1000}]);
+    let r = dry(d);
+    assert_eq!((r.total.history.ops, r.total.total.ops), (2, 1), "the joined stat and the one after it at -900 ns, the last at 1100 ns");
+}
+
+/// A timeline of run order with a history, its lanes storing into an LRU cache of two entries
+/// whose victims' files are unlinked: each of two lanes writes `kv/{100 s + i mod 4}` every
+/// 100 ns from -H, so the history has creates, writes, evictions, and unlinks.
+fn state_doc(history: i64) -> Value {
+    let key = json!({"add": [{"mul": [{"index": "s"}, 100]}, {"mod": [{"index": "i"}, 4]}]});
+    let f = json!({"object": {"namespace": "kv", "fields": {"key": {"ref": "k"}}}});
+    json!({"ast": "0.38", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 1, "state": true}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "order": "run",
+            "window": {"history": history, "warmup": 0, "measured": 1000},
+            "caches": [{"name": "c", "order": [{"cached": "touched"}], "capacity": 2,
+                "on_evict": {"lanes": 1, "body": [{"unlink": {"file": {"object": {"namespace": "kv", "fields": {"key": {"victim": {}}}}}}}]}}],
+            "body": [{"parallel": {"index": "s", "width": 2, "body": [
+                {"loop": {"index": "i", "to": {"add": [10, {"div": [history, 100]}]}, "body": [
+                    {"compute": {"ns": 100}},
+                    {"let": {"name": "k", "value": key}},
+                    {"let": {"name": "f", "value": f}},
+                    {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}},
+                    {"write": {"file": {"ref": "f"}, "len": 4096}},
+                    {"close": {"file": {"ref": "f"}}},
+                    {"store": {"cache": "c", "keys": {"index": "j", "count": 1, "key": {"ref": "k"}}}}]}}]}}]}}]}}})
+}
+
+fn issued(ops: &[aeiou::exec::Simulated]) -> Vec<String> {
+    ops.iter().map(|o| format!("{} {} {}", o.record.plan, o.record.op().kind.name(), o.record.path)).collect()
+}
+
+/// A run walks a history in memory at its start (stage 5, point 6): each op planned before
+/// zero done at its planned time and none issued, so on storage that answers at once the run
+/// issues the dry run's ops from zero on, its log holds those alone, and the walk that log
+/// feeds gives them again; the same as the plan walked unfed.
+#[test]
+fn a_run_walks_the_history_and_issues_the_plan_from_zero() {
+    let m = model_of(state_doc(1000));
+    let dry = aeiou::dryrun::run(m, 1, None).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(dry.total.history.ops > 0, "the history has ops");
     let mut plan = aeiou::plan::Plan::new(m, "gpu", 0, 1);
-    plan.order_from_run();
-    let e = loop {
-        match plan.next() {
-            Ok(Some(_)) => continue,
-            Ok(None) => panic!("the walk ended"),
-            Err(e) => break format!("{e:#}"),
+    let (ops, _, log) = aeiou::exec::simulate_fed(&mut plan, &Default::default(), |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(ops.iter().all(|o| o.record.plan >= 0 && o.issued == o.record.plan), "{:?}", issued(&ops));
+    assert_eq!(ops.len() as u64, dry.total.total.ops);
+    assert_eq!(log.len(), ops.len(), "the log holds the issued ops alone");
+    // unfed, the plan's own walk
+    let mut unfed = aeiou::plan::Plan::new(m, "gpu", 0, 1);
+    let (planned, _) = aeiou::exec::simulate(&mut unfed, 1_000_000, |_, _| 0).unwrap_or_else(|e| panic!("{e:#}"));
+    let (mut a, mut b) = (issued(&ops), issued(&planned));
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+    // the run's log fed back, as `dry-run --order` feeds it
+    let mut replay = aeiou::plan::Plan::new(m, "gpu", 0, 1);
+    let mut it = log.clone().into_iter();
+    replay.order_from_log(Box::new(move || Ok(it.next().map_or(0.into(), aeiou::order::Fed::from))));
+    let mut again = Vec::new();
+    while let Some(p) = replay.next().unwrap_or_else(|e| panic!("{e:#}")) {
+        if let aeiou::plan::Planned::Op(r) = p {
+            again.push(format!("{} {} {}", r.plan, r.op().kind.name(), r.path));
         }
-    };
-    assert!(e.contains("a window's history of 100 ns is walked by a dry run alone"), "{e}");
+    }
+    again.sort();
+    assert_eq!(again, a);
 }
 
 /// The executor counts a judged group alone, with its host lateness summed over its lane's

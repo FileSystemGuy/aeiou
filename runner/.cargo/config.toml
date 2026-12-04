@@ -1,0 +1,6 @@
+# The test suites run without root, so `aeiou run`'s default `--drop-caches` (on since
+# 2026-12-04, DESIGN_REVIEW.md §3.100 "Stage 5's points") is turned off for every process cargo
+# runs here, through the option layers' environment (runner/REFERENCE.md §14); a run prints it
+# with its source, `AEIOU_DROP_CACHES`. The Python suites do the same in builder/tests/conftest.py.
+[env]
+AEIOU_DROP_CACHES = "false"

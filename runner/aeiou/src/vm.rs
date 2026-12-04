@@ -170,7 +170,8 @@ pub trait Sink<'m, 'a>: Sized {
     fn groups(&mut self, _groups: BTreeMap<String, Vec<(i64, i64)>>) {}
     /// A timeline's op planned before time zero, in its window's history (contract 0.37): never
     /// issued by a run, so neither in the fingerprint nor in what is counted.
-    fn history(&mut self, _op: &Op) -> Result<()> {
+    /// `plan`, its planned time (negative): `aeiou datagen` makes a state's files from these.
+    fn history(&mut self, _op: &Op, _plan: i64) -> Result<()> {
         Ok(())
     }
     fn control(&mut self, _c: Control<'a>, _ctx: &OpCtx) -> Result<()> {
@@ -903,7 +904,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.victim_member = w.2;
             kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
+            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
             let l = self.lanes.len() - 1;
             self.begin(l);
         }
@@ -1288,7 +1289,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let fed = matches!(self.order_src, OrderSrc::Run);
                         let tl = self.tlrun.as_ref().unwrap();
                         let lane = tl.lanes[l].vm.as_ref().unwrap();
-                        let at = Some(TlAt { exec: tl.lanes[l].exec, plan: lane.clock, lane: l, fed: fed && tl.fed });
+                        let at = Some(TlAt { exec: tl.lanes[l].exec, plan: lane.clock, lane: l, fed: fed && tl.fed && lane.clock >= 0 });
                         return Ok(Some((match out {
                             TlOut::Op => {
                                 let (op, ctx) = lane.current();
@@ -1457,7 +1458,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     run.cur = None;
                 }
                 S::Op => {
-                    if run.fed {
+                    // an op planned before zero is the history's: done at its planned time,
+                    // as a walk nobody feeds does it, never issued nor fed nor logged
+                    let history = run.lanes[cur].vm.as_ref().unwrap().clock < 0;
+                    if run.fed && !history {
                         run.await_feed = Some(cur);
                     } else {
                         // nobody feeds the walk: the plan answers (contract 0.34)
@@ -1522,7 +1526,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec, joined: None });
+                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec, joined: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1568,7 +1572,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 2, exec, joined });
+                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 2, exec, joined });
                     let l = run.lanes.len() - 1;
                     if join {
                         run.lanes[l].span_parent = Some(cur);
@@ -1668,7 +1672,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             waits.span_wait = false;
                             let v = waits.vm.as_mut().expect("a lane waiting for its span's bodies has not ended");
                             v.clock = v.clock.max(waits.bodies_until);
-                            waits.bodies_until = 0;
+                            waits.bodies_until = i64::MIN;
                             run.ready(p);
                         }
                     }
@@ -3178,12 +3182,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     None => (0, None),
                 };
-                // a run starts from the state at time zero, which brief item 59's (stage 5 of
-                // item 83 (i)'s build) makes: until then a run of a history would issue
-                // ops on files that are not there
-                if history > 0 && matches!(self.order_src, OrderSrc::Run) {
-                    return other(format!("timeline `{name}`: a window's history of {history} ns is walked by a dry run alone; a run of one waits for the state it leaves at time zero (brief item 83 (i), stage 5)"));
-                }
+                // a run walks the history in memory at its start, each op planned before zero
+                // done at its planned time and never issued, from the state at time zero
+                // `aeiou datagen` made (brief item 59, stage 5 of item 83 (i)'s build)
                 let mut tiers = HashMap::new();
                 let mut evict = Vec::new();
                 let mut members = HashMap::new();
@@ -3294,8 +3295,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 main.clock = -history;
                 main.dclock = -history;
                 main.push_body(body);
-                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: 0, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
-                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: 0, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
                 Ok(Some(Next::Timeline))
@@ -4183,7 +4184,7 @@ pub fn drive<'m, 'a: 'm, S: Sink<'m, 'a>>(vm: &mut Vm<'m, 'a>, sink: &mut S) -> 
                     p.retire(|_| true);
                 }
                 if at.plan < 0 {
-                    sink.history(&rec.op())?
+                    sink.history(&rec.op(), at.plan)?
                 } else {
                     sink.op(&rec.op(), &ctx)?
                 }
@@ -4236,6 +4237,41 @@ pub fn run_actor_ordered<'m, 'a: 'm, S: Sink<'m, 'a>>(model: &'m Model<'a>, temp
     sink.demand(sum, n);
     sink.groups(vm.take_groups());
     Ok(sink)
+}
+
+/// The longest history any timeline's window declares, in ns (contract 0.37): its `history`
+/// reads parameters and literals alone (V41), so instance 0 of each template evaluates it. A
+/// state's plan at time zero is empty when this is 0 (`state.rs`).
+pub fn window_history<'a>(model: &'a Model<'a>) -> Result<i64> {
+    let mut most = 0i64;
+    for (template, a) in &model.ast.actors {
+        fn windows<'a>(nodes: &'a [Node], out: &mut Vec<&'a Expr>) {
+            for n in nodes {
+                match n {
+                    Node::Timeline { window: Some(w), .. } => out.extend(w.history.as_ref()),
+                    Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } => windows(body, out),
+                    Node::Cond { then, otherwise, .. } => {
+                        windows(then, out);
+                        if let Some(o) = otherwise {
+                            windows(o, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut found: Vec<&'a Expr> = Vec::new();
+        windows(&a.body, &mut found);
+        if found.is_empty() {
+            continue;
+        }
+        let mut vm = Vm::new(model, template, 0, 1);
+        for e in found {
+            let h = vm.expr(e).map_err(|e| vm.wrap(e))?.as_int()?;
+            most = most.max(h);
+        }
+    }
+    Ok(most)
 }
 
 /// Instance counts of every actor template (`count` defaults to `gpus`).

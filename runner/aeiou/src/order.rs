@@ -134,6 +134,11 @@ impl Feed {
 
     /// The timeline ended with every op issued: the log is whole, or the run failed.
     pub fn finish(&mut self, plan: &crate::plan::Plan) -> Result<()> {
+        // the names the history left at time zero were made before the run, as far as the
+        // gate after it is concerned (a state's files, brief item 59)
+        if let Some(g) = &mut self.gate {
+            g.mutations.extend(plan.alive().map(|name| crate::gate::Mutation { name, path: String::new(), creates: true, issued: crate::gate::BEFORE, done: crate::gate::BEFORE, rank: 0 }));
+        }
         match self.writer.take() {
             Some(w) => w.finish(plan.fed()),
             None if plan.fed() > 0 => bail!("the order log: {} fed ops planned and none completed", plan.fed()),

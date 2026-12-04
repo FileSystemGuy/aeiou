@@ -33,7 +33,7 @@ MISSING = "the following required arguments were not provided:"
 
 def tool(module, *args, env=None, stdin=None):
     """A Python tool by its module; `trace` is the runner's `aeiou-trace` binary (DESIGN_REVIEW.md §3.89)."""
-    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
     full.update({"PYTHONPATH": str(BUILDER), **(env or {})})
     if module == "trace":
         assert TRACE_BIN.exists(), "a test that runs aeiou-trace is marked needs_trace"
@@ -213,7 +213,7 @@ def test_aeiou_params_check_words_a_missing_file_as_the_runner_does(tmp_path):
 def _head(*argv, merge=False):
     """`argv | head -c1` (`2>&1 | head -c1` when `merge`): one byte read, then the reader goes
     away. The exit status and the stderr left."""
-    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
     full["PYTHONPATH"] = str(BUILDER)
     p = subprocess.Popen([sys.executable, *map(str, argv)], stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT if merge else subprocess.PIPE, cwd=str(BUILDER), env=full)
@@ -250,7 +250,7 @@ def test_a_reader_that_goes_away_leaves_a_failures_status(status, expect):
 def test_the_runner_prints_the_same_list_for_the_same_mistake(tmp_path):
     """`aeiou datagen` and `aeiou-datagen` differ only in the command's name: the message and
     the frame are the same bytes, so the suite reads as one tool."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
     for args in ((), (ast_path("tfrecord_stream"),), ("--root", tmp_path, "nope"), ("--root", tmp_path, ast_path("file_per_sample").parent / "file_per_sample.py")):
         rs = subprocess.run([str(RUNNER), "datagen", *map(str, args)], capture_output=True, text=True, env=env)
         py = tool("datagen", *args)

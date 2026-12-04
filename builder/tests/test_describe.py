@@ -179,3 +179,11 @@ def test_a_recompute_and_a_window_are_described():
     assert "before time zero; an op planned before zero is never issued." in lines[0], lines
     assert "recomputing what storage did not give (on the planned clock, not the demand clock)" in lines[-1], lines
     assert "demand_now" in lines[-1], lines
+
+
+def test_a_state_namespace_is_described_as_one():
+    """Contract 0.38 (brief item 59): a `state` namespace is made by datagen and changed by the run,
+    not empty at the start."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    out = d.namespace("kv", {"pattern": "kv/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 7, "state": True})
+    assert "objects a state, made before the run by `aeiou datagen`" in out[0] and "empty at the start" not in out[0], out

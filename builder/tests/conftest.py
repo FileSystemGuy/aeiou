@@ -45,6 +45,9 @@ def required(var: str = "AEIOU_REQUIRE") -> list:
 
 
 def pytest_configure(config):
+    # `aeiou run` drops the clients' caches by default since 2026-12-04, which needs root; the
+    # suites run without it, as runner/.cargo/config.toml does for cargo's
+    os.environ.setdefault("AEIOU_DROP_CACHES", "false")
     config._aeiou_require = required()
     config._aeiou_without = required("AEIOU_WITHOUT")
     both = [n for n in config._aeiou_require if n in config._aeiou_without]

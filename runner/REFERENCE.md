@@ -614,8 +614,16 @@ each is a recorded decision and the golden tests pin them.
   counts. It also reports each measured group's judged instances as planned: `group M: n=…
   floor (planned D) p50 … p99 … max …  demand-clock D mean … p50 … p99 …`, the first the floor
   ideal storage gives (the slots' waits in it), the second what the demand alone takes (a
-  `session` group's mean is L̄, P1). `aeiou run` refuses a history (H > 0) when its walk enters
-  the timeline, until the state at time zero is made (stage 5).
+  `session` group's mean is L̄, P1). ~~`aeiou run` refuses a history (H > 0) when its walk enters
+  the timeline, until the state at time zero is made (stage 5).~~ Since stage 5 (2026-12-04)
+  `aeiou run` walks the history in memory when its walk enters the timeline, before its planned
+  time 0: each op planned before zero is done at its planned time, as a walk nobody feeds does
+  it, never issued, fed, or written to the order log (`Vm::tl_step`, `TlAt::fed` false for it;
+  `Plan::step` gives the executor neither it nor a `compute` that ends at or before zero, and
+  every lane, body, batch, or span the history began is at zero for the executor, so no lane
+  starts late). The names the history leaves alive at zero (8 bytes a name, `Plan::alive`) go to
+  the gate after the run as made before it (`gate::BEFORE`), so a state's file the run removes or
+  finds is an answer some order explains. The state itself is §5's.
 - **Validity and stopping** (2026-11-14, step 5). Every timeline op's **lateness**, its issue
   less its `ready` (the host's, never the system under test's), is a histogram; a run whose
   lateness p99 passes 10 ms (`exec::LATENESS_P99_MAX_NS`, the user's choice) is invalid, exit 1:
@@ -957,7 +965,12 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   startup checks (and rank 0's namespace preparation) and the start gate, every host does
   two things, both outside `elapsed` by construction and both in the report
   (`Report::cold`, one entry per host):
-  - with `--drop-caches`: `sync`, then `3` into `/proc/sys/vm/drop_caches`. The file is
+  - with `--drop-caches` (**on by default since 2026-12-04**, `DESIGN_REVIEW.md` §3.100, "Stage
+    5's points": a run starts with every client cold, a dataset's and a state's dentries and
+    inodes from a datagen on the run's hosts included; `--no-drop-caches` on a host without root,
+    a run that started warm, and the refusal says so; the test suites set
+    `AEIOU_DROP_CACHES=false`, `runner/.cargo/config.toml` and `builder/tests/conftest.py`):
+    `sync`, then `3` into `/proc/sys/vm/drop_caches`. The file is
     opened before the `sync`, so a host without root (or `CAP_SYS_ADMIN`) refuses at once,
     and through the coordinator that stops every host before the gate. The report gives
     the two durations and ~~`Cached`~~ the file cache (`Cached − Shmem` of `/proc/meminfo`
@@ -1389,6 +1402,55 @@ as root). The same runs on the loopback NFS mount are §7.
   pattern is bounded that way on the server whatever the host count. An array file is cut
   into 64 MiB pieces for the owner's writers. Datagen is a tool, not a benchmark: there is no
   aggregate rate, only each rank's counts and the totals.
+- **The state at time zero (2026-12-04, contract 0.38, brief item 59; `DESIGN_REVIEW.md` §3.100,
+  "Stage 5's points" and "Stage 5, built"; `state.rs`).** A namespace declared `state` is made by
+  `aeiou datagen` and changed in place by the run. Its content at time zero is what the abstract's
+  ops planned before zero (a window's history, §2) leave in it, as a run of the whole history on
+  ideal storage would have left it. *The table.* Datagen walks the plan of the actor instances
+  this host runs (`run::gpu_range`, the run's own split) with a sink whose `history` applies each
+  op to a table of the files alive at zero: an `open` with `O_CREAT` adds one (size 0, its seed the
+  op's), `O_TRUNC`, a `truncate`, or an `ftruncate` sets its size, a `write` or a `fallocate` of
+  mode 0 extends it, each the file's mtime, a `read` its atime, an `unlink` removes it, a `rename`
+  moves it, a `mkdir`/`rmdir` a directory, and each change of a name its directory's mtime. A
+  per-file table, the decided exception to "never materialize per-file data structures": bounded
+  by the files alive at zero, about 100 bytes a file, divided among the hosts. *The writes.* Each
+  file whole, `O_DIRECT` as a dataset's (`datagen::WholeWriter`), its content what a run writes
+  there (`payload::object_seed(seed, path)`, `--compress` the content's, compared with the run's
+  `--write-compress`), oldest first on `--writers` threads, and right after it one `utimensat`, its
+  atime and mtime the fill's start plus its planned times (up to H in the past), so a system that
+  tiers by age sees the right age from the file's first moment; then each directory's times,
+  deepest first. A file the history wrote sparsely is written whole (a stated limit; KV chunks are
+  written whole). *One rule for a fill, a reset, and a difference:* the target is this plan's
+  table T; what a root holds is believed to be C, the table of the plan its manifest names (empty
+  for an empty root, rebuilt from the manifest's parameters, seed, and replicas, the abstract the
+  same by hash), except the paths R the run that left it dirty named. A path in R is made T's,
+  written or unlinked; any other is written when T has it and C does not or has it at another size
+  or seed, unlinked when C has it and T does not, and given T's times only when both hold it alike.
+  R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
+  makes, a log that ends early ending it), every path the plan names for an abstract with no
+  timeline of run order, and without the log every path the plan names and every canonical path,
+  with a warning that a path only that run named stays, read by nothing, and makes a later run's
+  gate after it find an answer no order explains (an invalid run, never a wrong one). No tree
+  walk, ever (§3.94 item 2). *The manifest* `.aeiou-state.json` at each root (`aeiou_state: 1`):
+  `status`, `plan` (the abstract's hash and name, the resolved parameters, the seed, the
+  replicas, the content's compression), `fill` (`id`, drawn once a datagen; `start` and `end`,
+  Unix seconds), `ranks`, `rank_rotate`, `hosts` (each rank's hostname and `/etc/machine-id`),
+  `files`, `bytes`, `fingerprint` (an order-independent sum over path, size, and seed), and
+  `done` (written, unlinked, given times). *The marker* `.aeiou-state.dirty`, written by `aeiou
+  run` at its gate before the first op (rank 0), names the run's directory, which holds its order
+  log: a user keeps that directory until the state is reset (`QUICKSTART.md`). *The run's check*
+  (`state::check`): a root with a complete manifest of this plan and no marker; one empty when the
+  plan has no history (`vm::window_history` is 0), so a run at H = 0 needs no datagen; refused, each
+  with what to do: an empty root of a plan with a history, entries and no manifest, a marker, an
+  unfinished datagen, another plan (what differs listed), two fill ids. The run prints each root's
+  fill, how long it took, and how long before the run it ended, and its report's `state` rows give
+  the root, the fill, and `gap_s`: the time between the fill and the run is the submitter's, and a
+  system's background work on the state in it (dedupe, tiering by age) its own (`WGRulesToDo.md`
+  42); a snapshot restored in place of a reset cannot be seen. `aeiou dry-run` of a plan with a
+  history prints each root's files and bytes at time zero, a walk of its own (`state walk took`).
+  **Not built yet:** a state on several hosts (both `datagen` and `run` refuse `--ranks` above 1
+  with one); its fill id and host list across the coordinator, the probe of which roots every host
+  sees, and the run's refusal of other hosts on a root not shared are the next step of stage 5.
 - **Containers** are written by the Python side: `aeiou-datagen` (`builder/REFERENCE.md` §6)
   writes every dataset that has a format class, with the same names, sizes, payload, and
   manifest form (its `format` block records the class and writer library); ~~`aeiou datagen`

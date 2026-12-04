@@ -69,6 +69,18 @@ storage under test (another mount, such as a home directory over NFS): every hos
 at the start gate and the run is refused otherwise. Keep a run's directory: a later reset of
 state a run modified reads its order log there. See **aeiou-launch**(1) for longer host lists.
 
+`aeiou run` drops every client's page cache, dentries, and inodes before the start gate, which
+needs root (`sudo -n`); on a host without it give `--no-drop-caches`, and the report records a
+run that started warm.
+
+**A workload whose storage holds state across runs** (the KV caches: a namespace declared
+`state`) starts from what `aeiou datagen` makes, the files the history before time zero leaves,
+with their ages; a run marks it dirty, and the next run is refused until `aeiou datagen` with the
+same options resets it. The reset reads the run's order log from the run's directory, so keep
+that directory until then: without it the reset is slower and says so. Deleting a state's files,
+its `.aeiou-state.json`, or its `.aeiou-state.dirty` by hand gives a refusal or an invalid run,
+never a wrong result. The time between datagen and the run is yours and the report gives it.
+
 Each command prints the options it resolved and where each came from (command line,
 `AEIOU_*` environment, `--config` file, default) before it does anything, so the report
 and the command line of a run never disagree.

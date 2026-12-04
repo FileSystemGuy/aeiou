@@ -193,11 +193,23 @@ grow or shrink it ended marked `settled`. A count of 0 is refused (remove the co
 `--resume` otherwise, the live check included; a manifest from an aeiou that recorded no
 claim boundary is refused (`--resume` finishes it).
 
+After the datasets (unless `--dataset` names some), **datagen** makes the namespaces an abstract
+declares `state` (contract 0.38) hold what the ops planned before time zero leave in them: each
+file at its size and content, its mtime and atime its planned times counted back from the fill's
+start, written oldest first, with `.aeiou-state.json` at each root naming the plan. The same
+command resets a root a run left dirty (`.aeiou-state.dirty`), from the order log in the run's
+directory the marker names, so keep that directory until then; without it every path the plan
+names is checked, with a warning. Given another plan (more replicas, another window, another
+seed), it writes and unlinks only the difference. A root with entries and no manifest is
+refused. One host only, for now.
+
 ### run
 
 Executes the abstract against `--root`. Before the start gate it compares every dataset
 with its manifest and every input namespace with the manifest of the run that wrote it,
-requires every output namespace root to be empty, estimates the open files, threads, and
+requires every output namespace root to be empty, requires every `state` root to hold
+**datagen**'s state of this plan and no dirty marker (then marks it dirty, naming the run's
+directory; a plan with no history may start from an empty root), estimates the open files, threads, and
 mappings the host will need and refuses when a limit cannot hold them, and, on several
 hosts, compares its identity with rank 0's. Then every actor instance runs: one operating
 system thread per actor and sub-actor under the blocking backends, or many actors
@@ -745,8 +757,9 @@ turns it off, and the last one on the line wins.
 - **--[no-]drop-caches**
 
   On every host, before the start gate: `sync`, then drop the page cache, dentries, and
-  inodes (3 into `/proc/sys/vm/drop_caches`), then sample the datasets' residency. Needs
-  root; the run refuses when it fails. *Layered.*
+  inodes (3 into `/proc/sys/vm/drop_caches`), then sample the datasets' residency. On by
+  default, so a run starts with every client cold; it needs root, and the run refuses when it
+  fails: `--no-drop-caches` on a host without root, a run that started warm. *Layered.*
 - **--[no-]clean-namespaces**
 
   Empty the output namespace roots before starting, and remove the files a `trace` node

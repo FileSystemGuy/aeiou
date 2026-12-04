@@ -100,7 +100,7 @@ file list, refused as V22 refuses; contract 0.10, §3.75: a pattern's divisor ma
 parameter declared before it with an integer default, `{id div files_per_directory:05}`, refused
 as V23 refuses; the training abstracts' layout parameters are `samples`, `samples_per_file`, and
 `files_per_directory`, `schema/README.md` §2; also `protocol=` and `doc=`); `namespace(name,
-pattern=, fields=, size=, seed=, input=, same_run=, protocol=, doc=)`; `actor(name, count=, doc=)`. `w.P.x` is the parameter reference;
+pattern=, fields=, size=, seed=, input=, same_run=, state=, protocol=, doc=)` (`state=True`, contract 0.38: made before the run by `aeiou datagen` as the history before time zero leaves it, changed by the run, V42); `actor(name, count=, doc=)`. `w.P.x` is the parameter reference;
 `P.xs[t]`, `P.xs.len`, `P.xs.sum` index and reduce a parameter array (a table is several
 parallel arrays).
 

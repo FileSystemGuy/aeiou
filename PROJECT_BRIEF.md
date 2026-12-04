@@ -1385,7 +1385,10 @@ numbers; the order is this note's.
     only, the flags, and the notes (S-37 to S-39). mmap's page references (S-41) wait on item 54.
 
 59. **A third kind of state, modified in place, and its reset (decided by the user 2026-11-02,
-    `DESIGN_REVIEW.md` §3.94; not started).** Content made before the run (by `aeiou datagen`
+    `DESIGN_REVIEW.md` §3.94; ~~not started~~ built on one host 2026-12-04 as contract 0.38's
+    `state`, item 83 (i)'s stage 5, `DESIGN_REVIEW.md` §3.100, "Stage 5, built": the state at time
+    zero is the history's, the reset reads the run's order log, and the per-actor high-water marks
+    of point 3 below are not needed, the log being the run's own record of its ops).** Content made before the run (by `aeiou datagen`
     or an earlier run with its manifest) that the run modifies (a KV cache or a vector index
     restarted over what it left); its manifest the initial conditions. Reset by datagen over
     the **computed write set** (from the abstract, parameters, seed, GPU count; never a tree
@@ -2135,7 +2138,9 @@ numbers; the order is this note's.
         new `sessions_copy`) and the Scout case (its SLA and lateness constraints, the floor in
         `shape.json`, the catalog's α check), runs at H = 0; the placeholder threshold 4.0 s, not
         2.0 (the user, 2026-12-04: the demand's own prefill is about 1.9 s at p99), Scout's
-        `sessions_copy` 13; 5, contract 0.38, brief item 59's
+        `sessions_copy` 13; 5 (on one host built 2026-12-04, its points decided before it with
+        the user's four rounds, the notes "Stage 5's points" and "Stage 5, built"; several hosts
+        next), contract 0.38, brief item 59's
         state, `datagen`'s canonical fill with ages and its reset from the order log, the
         refusals, the run's walk to time zero, H > 0, all of it from the abstract (no KV in
         `datagen` or the runner, tested on a toy abstract); 6, the report's fields and the
@@ -2350,6 +2355,17 @@ numbers; the order is this note's.
     timing-dependent behaviour flagged, real IO500 and the suite's rates compared on the same
     storage, `aeiou run` captured and compared, production scale and several hosts, application
     records for the four tools, capture of an MPI process tree, and later IOR's S3 backend.
+89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
+    stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
+    `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:
+    the files alive at time zero written once, oldest first, with their ages set by `utimensat`.
+    A naturally aged system would hold the same content but would have acted on the history as it
+    ran: moved old files down its tiers, deduplicated, compacted, and fragmented its free space
+    over the creates and evictions of H. The option: `datagen` replaying every op of the history
+    (each write and unlink) untimed in plan order, so the content at zero is the same canonical
+    state and comparability holds, while the SUT's tiering, dedupe, and fragmentation happen as
+    they would have live; its cost every byte the history wrote, a multiple of the state. For the
+    WG to weigh against the gap between the fill and the run (stage 5's reported gap).
 
 ## 7. Environment
 

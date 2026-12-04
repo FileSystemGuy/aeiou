@@ -110,7 +110,7 @@ pub fn drop_caches() -> Result<DropRecord> {
 pub fn drop_caches_at(path: &Path) -> Result<DropRecord> {
     // open before the sync: without the privilege the refusal should not cost a sync
     let mut f = std::fs::OpenOptions::new().write(true).open(path).with_context(|| {
-        format!("--drop-caches: opening {} for writing (root or CAP_SYS_ADMIN is required; run the runner under `sudo -n`)", path.display())
+        format!("--drop-caches (on by default): opening {} for writing (root or CAP_SYS_ADMIN is required; run the runner under `sudo -n`, or give --no-drop-caches for a run that starts warm)", path.display())
     })?;
     let before = CacheSizes::now();
     let t0 = Instant::now();

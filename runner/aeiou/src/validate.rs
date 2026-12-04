@@ -61,6 +61,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.37", what: "a `demand_now`", used: |ast| ast.demand_now.load(std::sync::atomic::Ordering::Relaxed) },
     Since { version: "0.37", what: "a timeline's `window`", used: |ast| ast.has_window() },
     Since { version: "0.37", what: "a store of `present: touch` in a measured group", used: |ast| ast.touch_in_measured() },
+    Since { version: "0.38", what: "a `state` namespace", used: |ast| ast.namespaces.values().any(|n| n.state == Some(true)) },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -1178,7 +1179,7 @@ impl<'a> Checker<'a> {
             }
             roots.insert(root, dname);
         }
-        let mut nroots: HashMap<String, (&str, bool, crate::ast::Protocol)> = HashMap::new();
+        let mut nroots: HashMap<String, (&str, bool, crate::ast::Protocol, bool)> = HashMap::new();
         for (nname, n) in &ast.namespaces {
             let path = vec!["namespaces".into(), nname.clone()];
             if !is_ident(nname) {
@@ -1211,7 +1212,8 @@ impl<'a> Checker<'a> {
             // V14: namespaces sharing a root share its manifest, so they agree on `input`
             let inp = n.input.unwrap_or(false);
             let proto = n.protocol.unwrap_or_default();
-            if let Some((other, oinp, oproto)) = nroots.get(&nroot) {
+            let state = n.state.unwrap_or(false);
+            if let Some((other, oinp, oproto, ostate)) = nroots.get(&nroot) {
                 if *oinp != inp {
                     self.err(&path, format!("shares root `{nroot}/` with namespace `{other}` but `input` differs (V14)"));
                 }
@@ -1219,8 +1221,19 @@ impl<'a> Checker<'a> {
                 if *oproto != proto {
                     self.err(&path, format!("shares root `{nroot}/` with namespace `{other}` but `protocol` differs (V17)"));
                 }
+                // V42: a root's manifest is a state's or not
+                if *ostate != state {
+                    self.err(&path, format!("shares root `{nroot}/` with namespace `{other}` but `state` differs (V42)"));
+                }
             } else {
-                nroots.insert(nroot, (nname.as_str(), inp, proto));
+                nroots.insert(nroot, (nname.as_str(), inp, proto, state));
+            }
+            // V42: a state is made by datagen and changed by the run, with its ages set by utimensat
+            if state && inp {
+                self.err(&path, "`state` with `input`: a state is made before the run and changed by it, an input only read (V42)".to_string());
+            }
+            if state && proto == Protocol::S3 {
+                self.err(&path, "`state` on an object store: a state's files carry their ages in the plan, set with `utimensat`, which an object has no form of (V42)".to_string());
             }
             // V15: `same_run` compares this run with the writer's manifest, which only an input has
             if n.same_run.unwrap_or(false) && !inp {

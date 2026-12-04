@@ -786,6 +786,29 @@ def test_same_run_needs_input():
     assert ns.spec["input"] is True and ns.spec["same_run"] is True
 
 
+def test_a_state_namespace_is_contract_0_38_and_v42_holds():
+    """Contract 0.38, V42 (brief item 59, stage 5 of item 83 (i)): `state=True` is emitted on the
+    namespace and stamps 0.38; never with `input`, never on an object store, and namespaces
+    sharing its root agree on it."""
+    w = Workload("v42")
+    with pytest.raises(BuildError, match="V42"):
+        w.namespace("a", pattern="a/{k}", fields={"k": int}, size="as_written", seed=1, state=True, input=True)
+    with pytest.raises(BuildError, match="V42"):
+        w.namespace("b", pattern="b/{k}", fields={"k": int}, size="as_written", seed=1, state=True, protocol="s3")
+    ns = w.namespace("s", pattern="s/{k}", fields={"k": int}, size="as_written", seed=1, state=True)
+    with pytest.raises(BuildError, match="V42"):
+        w.namespace("o", pattern="s/x{k}", fields={"k": int}, size=1, seed=2)
+    assert ns.spec["state"] is True
+    with w.actor("gpu", count=1) as a:
+        f = a.let("f", ns.object(k=1))
+        a.open(f, "WRONLY|CREAT")
+        a.write(f, 4096)
+        a.close(f)
+    ast = w.build()
+    assert ast["ast"] == "0.38" and ast["namespaces"]["s"]["state"] is True
+    validate(ast)
+
+
 def test_build_refuses_two_workloads_of_one_name(tmp_path):
     """An abstract's name is its file's: two Workloads of one name, in one script or in two
     scripts written to one directory, are refused, never one silently written over the other."""
@@ -2407,10 +2430,10 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # and 0.35 (2026-12-02, brief item 87) the group
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
     # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window;
-    # its stage 4 (2026-12-04) a store of `present: touch` in a measured group
+    # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace
     assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
-                                                  ("0.37", "a store of `present: touch` in a measured group")]
-    assert check.VERSIONS == ["0.36", "0.37"]
+                                                  ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace")]
+    assert check.VERSIONS == ["0.36", "0.37", "0.38"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2481,7 +2504,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"

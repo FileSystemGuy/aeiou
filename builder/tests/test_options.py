@@ -124,7 +124,7 @@ def test_the_block_is_the_runners(tmp_path, capsys):
 
 
 def _datagen(args, env):
-    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+    full = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
     full.update({"PYTHONPATH": str(BUILDER), **env})
     return subprocess.run([sys.executable, "-m", "aeiou.datagen", *map(str, args)], capture_output=True, text=True, cwd=str(BUILDER), env=full)
 
@@ -199,7 +199,7 @@ def test_a_config_value_is_refused_in_the_runners_words(tmp_path, sub, line, nam
         options.Layers(sub, cfg, env={}).layered(name, None, kind)
     assert str(e.value) == want
     if RUNNER.exists():
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
         r = subprocess.run([RUNNER, sub, "--config", cfg, ast_path("file_per_sample")], capture_output=True, text=True, env=env)
         assert r.returncode == 2 and r.stderr.splitlines()[0] == f"aeiou {sub}: {want}", r.stderr
 
@@ -210,7 +210,7 @@ def test_an_environment_value_is_refused_in_the_runners_words(sub, var, value, n
         options.Layers(sub, None, env={var: value}).layered(name, None, kind)
     assert str(e.value) == f"{var}: {why}"
     if RUNNER.exists():
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AEIOU_") or k == "AEIOU_DROP_CACHES"}
         r = subprocess.run([RUNNER, sub, ast_path("file_per_sample")], capture_output=True, text=True, env={**env, var: value})
         assert r.returncode == 2 and r.stderr.splitlines()[0] == f"aeiou {sub}: {var}: {why}", r.stderr
 

@@ -375,7 +375,7 @@ impl Mode {
             n.push(s);
         }
     }
-    fn take_notes(&self) -> Vec<String> {
+    pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut *self.notes.lock().unwrap())
     }
 }
@@ -471,6 +471,25 @@ fn write_range(f: &File, direct: bool, mode: &Mode, seed_of: &dyn Fn(u64) -> u64
         done += n as u64;
     }
     Ok(())
+}
+
+/// One thread's writer of whole files (a state's, `state.rs`): its aligned buffer and filler.
+pub struct WholeWriter {
+    buf: Aligned,
+    filler: Filler,
+}
+
+impl WholeWriter {
+    pub fn new(compress: u64) -> Self {
+        WholeWriter { buf: Aligned::new(), filler: Filler::new(compress) }
+    }
+
+    /// Create (truncating) `full`, its directories as needed, and write its `size` bytes of
+    /// the content `seed_of` describes from offset 0, as `datagen` writes a dataset's file.
+    pub fn write(&mut self, full: &Path, mode: &Mode, size: u64, seed_of: &dyn Fn(u64) -> u64) -> Result<()> {
+        let (f, direct) = create(full, mode)?;
+        write_range(&f, direct, mode, seed_of, 0, 0, size, &mut self.filler, &mut self.buf, full)
+    }
 }
 
 /// Write the first `n` bytes of `buf` (aligned, with room to pad `n` to `ALIGN`) at `off`;

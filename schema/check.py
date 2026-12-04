@@ -47,6 +47,7 @@ SINCE: list = [
     ("0.37", "a timeline's `window`", lambda ast: _any_node(ast, lambda k, a: k == "timeline" and "window" in a)),
     ("0.37", "a store of `present: touch` in a measured group", lambda ast: _any_node(ast, lambda k, a: k == "group" and "measure" in a and _any_node(
         {"actors": {"x": {"body": a["body"]}}}, lambda k2, a2: k2 == "store" and a2.get("present") == "touch"))),
+    ("0.38", "a `state` namespace", lambda ast: any(n.get("state") for n in ast.get("namespaces", {}).values())),
 ]
 
 
@@ -952,7 +953,16 @@ class Check:
             proto = n.get("protocol", "posix")
             if nroot in nroots and nroots[nroot][2] != proto:
                 self.err(["namespaces", nname], f"shares root `{nroot}/` with namespace `{nroots[nroot][0]}` but `protocol` differs (V17)")
-            nroots.setdefault(nroot, (nname, inp, proto))
+            # V42: a root's manifest is a state's or not
+            state = bool(n.get("state", False))
+            if nroot in nroots and nroots[nroot][3] != state:
+                self.err(["namespaces", nname], f"shares root `{nroot}/` with namespace `{nroots[nroot][0]}` but `state` differs (V42)")
+            nroots.setdefault(nroot, (nname, inp, proto, state))
+            # V42: a state is made by datagen and changed by the run, with its ages set by utimensat
+            if state and inp:
+                self.err(["namespaces", nname], "`state` with `input`: a state is made before the run and changed by it, an input only read (V42)")
+            if state and proto == "s3":
+                self.err(["namespaces", nname], "`state` on an object store: a state's files carry their ages in the plan, set with `utimensat`, which an object has no form of (V42)")
             # V15: `same_run` compares this run with the writer's manifest, which only an input has
             if n.get("same_run") and not inp:
                 self.err(["namespaces", nname], "`same_run` without `input`: only an input namespace has a writer to compare with (V15)")

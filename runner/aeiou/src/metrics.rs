@@ -1072,7 +1072,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                 Some(Event::Op(op, _)) if at.is_some_and(|a| a.plan < 0) => {
                     // planned before time zero, in a window's history (contract 0.37): never
                     // issued, so not in the stream measured
-                    sink.history(&op)?;
+                    sink.history(&op, at.map_or(0, |a| a.plan))?;
                 }
                 Some(Event::Op(op, ctx)) => {
                     // a timeline's op: its executor lane, at its planned time

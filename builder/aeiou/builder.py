@@ -425,7 +425,7 @@ class Workload:
     # ---- namespaces ----
     def namespace(self, name: str, *, pattern: str, fields: dict, size, seed: int,
                   input: bool = False, same_run: bool = False, protocol: str | None = None,
-                  doc: str | None = None) -> Namespace:
+                  state: bool = False, doc: str | None = None) -> Namespace:
         """Workload-created objects. `size` is an expression over the fields and params, or
         "as_written" (the size the writes that create the object leave it, the end of the
         furthest; schema/README.md V4).
@@ -433,7 +433,16 @@ class Workload:
         runner requires that run's `.aeiou-namespace.json` (schema/README.md V14).
         `same_run=True` (with `input`): the names read are positional draws of the writing run,
         so the runner refuses a run whose seed, instance count, or common parameters differ from
-        the writer's (schema/README.md V15)."""
+        the writer's (schema/README.md V15).
+        `state=True` (contract 0.38): the objects are made before the run by `aeiou datagen`, as the
+        history the plan walks before time zero leaves them, and changed in place by the run; never
+        with `input`, never on an object store (schema/README.md V42)."""
+        if state and input:
+            raise BuildError(f"namespace {name}: `state` with `input`: a state is made before the run and changed "
+                             f"by it, an input only read (schema/README.md V42)")
+        if state and protocol == "s3":
+            raise BuildError(f"namespace {name}: `state` on an object store: a state's files carry their ages in the "
+                             f"plan, set with `utimensat`, which an object has no form of (schema/README.md V42)")
         if same_run and not input:
             raise BuildError(f"namespace {name}: `same_run` without `input`: only an input namespace has a writer "
                              f"to compare with (schema/README.md V15)")
@@ -467,9 +476,12 @@ class Workload:
             if _root(other.spec["pattern"]) == nroot and (other.spec.get("protocol") or "posix") != (protocol or "posix"):
                 raise BuildError(f"namespace {name}: shares root {nroot!r}/ with namespace {other.name} but "
                                  f"`protocol` differs; a root is in one place (schema/README.md V17)")
+            if _root(other.spec["pattern"]) == nroot and bool(other.spec.get("state")) != bool(state):
+                raise BuildError(f"namespace {name}: shares root {nroot!r}/ with namespace {other.name} but "
+                                 f"`state` differs; a root has one manifest (schema/README.md V42)")
         spec = {"pattern": pattern, "fields": fields, "size": size, "seed": _seed(seed, name),
                 "input": True if input else None, "same_run": True if same_run else None,
-                "protocol": protocol, "doc": doc}
+                "state": True if state else None, "protocol": protocol, "doc": doc}
         self._namespaces[name] = ns = Namespace(name, spec, fields, input=bool(input))
         return ns
 

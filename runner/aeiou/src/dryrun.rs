@@ -178,7 +178,7 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
         }
     }
 
-    fn history(&mut self, op: &Op) -> Result<()> {
+    fn history(&mut self, op: &Op, _plan: i64) -> Result<()> {
         self.history.add(op);
         Ok(())
     }
@@ -448,6 +448,10 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
     let h = &d.history;
     if h.ops > 0 {
         writeln!(out, "history: ops {}  read {}  written {}, planned before time zero and never issued", h.ops, human_bytes(h.bytes_read), human_bytes(h.bytes_written))?;
+        let kinds: Vec<String> = OpKind::ALL.iter().filter_map(|k| h.counts.get(k).map(|n| format!("{}={}", k.name(), n))).collect();
+        if !kinds.is_empty() {
+            writeln!(out, "  history by kind: {}", kinds.join(" "))?;
+        }
     }
     for (name, v) in &d.groups {
         let (mut p, mut q): (Vec<i64>, Vec<i64>) = v.iter().copied().unzip();

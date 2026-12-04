@@ -2904,7 +2904,8 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
     let ast = &loaded.ast;
     let mut by_root: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (name, n) in &ast.namespaces {
-        if !n.input.unwrap_or(false) {
+        // a state's root has its own manifest, of the state at time zero (`state.rs`)
+        if !n.input.unwrap_or(false) && n.state != Some(true) {
             by_root.entry(payload::namespace_root(ast, name)?).or_default().push(name.clone());
         }
     }
@@ -2958,7 +2959,9 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         kept_rels.push(payload::dataset_root(ast, name)?);
     }
     for (name, n) in &ast.namespaces {
-        if n.input.unwrap_or(false) {
+        // an input's, and a state's (`state.rs`: made by datagen, checked at the gate, and
+        // reset by datagen, never emptied by a run)
+        if n.input.unwrap_or(false) || n.state == Some(true) {
             kept_rels.push(payload::namespace_root(ast, name)?);
         }
     }
@@ -2967,7 +2970,7 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
     let mut seen = BTreeSet::new();
     for (name, n) in &ast.namespaces {
         let rel = payload::namespace_root(ast, name)?;
-        if n.input.unwrap_or(false) {
+        if n.input.unwrap_or(false) || n.state == Some(true) {
             seen.insert(rel);
             continue;
         }

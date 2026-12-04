@@ -151,5 +151,19 @@ is proposed, or is open. Nothing below is built.
 41. Every KV case states its model and whether it is a mixture of experts (`dense` or `moe`),
     and every result prints it beside the GPU shape; an MoE model's engines step in lockstep,
     which the workload does not model, a stated limit. *(Decided 2026-12-01, not built.)*
+42. The time between the fill of a state (brief item 59: a KV tier's files at time zero) and the
+    run is the submitter's, and the report gives it (the fill's start and end, the gap to time
+    zero and to W). Whether the rules require a minimum, cap it, or ask the submitter to state that
+    the system's background work (dedupe, compaction, erasure-code conversion, tiering by age) was
+    idle: a file's age counts from the fill, so the gap ages every file alike and moves what an
+    age-based tiering policy does. A snapshot restored in place of `aeiou datagen`'s reset cannot
+    be seen by aeiou. *(Raised 2026-12-04, the value the WG's.)*
+43. A submission starts with every client's caches dropped (`aeiou run`'s default since
+    2026-12-04); `--no-drop-caches` is a run that started warm and is not a submission. What a drop
+    cannot reach (`fscache`, NFSv4 client state) needs a remount, which the rules should require
+    or not. *(Raised 2026-12-04.)*
+44. A state on storage that not every host sees (G3 on node-local flash) is made and reset by the
+    hosts that will run it, in the same ranks; a run on others is refused. *(Decided 2026-12-04,
+    a consequence of item 40.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

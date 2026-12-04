@@ -44,6 +44,9 @@ pub const OPEN: u8 = 1;
 pub const UNLINK: u8 = 2;
 pub const RENAME: u8 = 3;
 
+/// The time of a change made before the run: a name the history left alive at time zero.
+pub const BEFORE: i64 = i64::MIN / 4;
+
 fn kind_name(k: u8) -> &'static str {
     match k {
         STAT => "stat",
@@ -255,7 +258,7 @@ impl Book {
             _ => {
                 v.illegal += 1;
                 if v.examples.len() < EXAMPLES {
-                    let path = muts.first().map_or_else(|| format!("name {:016x}", a.name), |m| format!("`{}`", m.path));
+                    let path = muts.iter().find(|m| !m.path.is_empty()).map_or_else(|| format!("name {:016x}", a.name), |m| format!("`{}`", m.path));
                     let why = match (a.present, stale) {
                         (true, None) => "no create of it can have come before".to_string(),
                         (false, _) => format!("it surely existed from {:.3} s", (last.unwrap_or(ai) - self.origin) as f64 / 1e9),

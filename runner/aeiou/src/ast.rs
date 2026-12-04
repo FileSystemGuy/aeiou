@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.37";
+pub const AST_VERSION: &str = "0.38";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -1014,6 +1014,10 @@ pub struct Namespace {
     /// writer's seed, instance count, and common parameters (V15, v0.4).
     #[serde(default)]
     pub same_run: Option<bool>,
+    /// Made before the run by `aeiou datagen` from the history the plan walks before time zero,
+    /// and changed in place by the run (contract 0.38, V42, brief item 59).
+    #[serde(default)]
+    pub state: Option<bool>,
     /// Where the dataset or namespace lives: a file system (`posix`, absent) or an object
     /// store (`object`) (`DESIGN_REVIEW.md` §3.65, contract 0.6). Not part of its identity.
     #[serde(default)]

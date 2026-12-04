@@ -679,8 +679,9 @@ struct RunCmd {
     #[arg(long = "no-require-cold", hide = true, overrides_with_all = ["no_require_cold", "require_cold"])]
     no_require_cold: bool,
     /// On every host, before the start gate: sync, then drop the page cache, dentries, and
-    /// inodes (3 into /proc/sys/vm/drop_caches), then sample the datasets' residency. Needs
-    /// root; the run refuses when it fails.
+    /// inodes (3 into /proc/sys/vm/drop_caches), then sample the datasets' residency. On by
+    /// default (a run starts with every client cold); needs root, and the run refuses when it
+    /// fails; turned off on a host without root, a run that started warm.
     #[arg(long = "[no-]drop-caches", alias = "drop-caches", overrides_with_all = ["drop_caches", "no_drop_caches"], help_heading = "Checks")]
     drop_caches: bool,
     #[arg(long = "no-drop-caches", hide = true, overrides_with_all = ["no_drop_caches", "drop_caches"])]
@@ -863,7 +864,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         },
         max_gap: l.layered("max-gap", a.max_gap, None)?,
         require_cold: l.flag("require-cold", neg(a.require_cold, a.no_require_cold), false)?,
-        drop_caches: l.flag("drop-caches", neg(a.drop_caches, a.no_drop_caches), false)?,
+        drop_caches: l.flag("drop-caches", neg(a.drop_caches, a.no_drop_caches), true)?,
         results: l.layered("results", a.results, None)?,
         report_takes: l.flag("report-takes", neg(a.report_takes, a.no_report_takes), false)?,
         on_certain_failure: l.layered("on-certain-failure", a.on_certain_failure, Some("stop".to_string()))?.unwrap_or_else(|| "stop".into()),
@@ -1448,6 +1449,19 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
             writeln!(out, "dataset {}: {mine}; all {ranks} hosts {} file(s), {}{} at {}  id {}  manifest written{class}", r.name, r.total_files, dryrun::human_bytes(r.total_bytes), there(r.total_found), r.root.display(), r.id)?;
         } else {
             writeln!(out, "dataset {}: {mine} at {}  id {}  (manifest by rank 0)", r.name, r.root.display(), r.id)?;
+        }
+    }
+    // the state at time zero of the namespaces declared `state` (contract 0.38, brief item 59):
+    // made, reset, or moved to this plan's after the datasets, unless `--dataset` names some
+    if opts.resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty() {
+        if ranks > 1 {
+            anyhow::bail!("a state on several hosts is not made yet (brief item 83 (i), stage 5): run datagen on one host");
+        }
+        let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
+        let t0 = std::time::Instant::now();
+        let made = aeiou::state::make(&loaded, &cfg, &model, &place, ranks, rank, 0, &mut out)?;
+        for line in made.lines {
+            writeln!(out, "{line}  in {:.2?}", t0.elapsed())?;
         }
     }
     Ok(())
@@ -2281,6 +2295,29 @@ fn run_connected(
         for c in &cleaned {
             writeln!(out, "namespace root {c}/ emptied")?;
         }
+        // the state at time zero (contract 0.38, brief item 59): this plan's, made by datagen,
+        // and not changed since; marked dirty, with the run's directory, before the first op
+        if !aeiou::state::roots(&loaded.ast)?.is_empty() {
+            if a.ranks > 1 {
+                anyhow::bail!("a state on several hosts is not run yet (brief item 83 (i), stage 5): run it on one host");
+            }
+            let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.write_compress };
+            let roots = aeiou::state::check(loaded, cfg, model, &place)?;
+            aeiou::state::mark(&roots, RUN_DIR.get().map(|p| p.as_path()))?;
+            // the time between the fill and this run is the submitter's, and reported: what a
+            // system did to the state in it (dedupe, tiering by age) is its own (WGRulesToDo 42)
+            let now = aeiou::datagen::now_f64();
+            let mut rows = Vec::new();
+            for (dir, fill) in &roots {
+                let what = match fill {
+                    None => "empty, as this plan's state at time zero is".to_string(),
+                    Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
+                };
+                writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", dir.display())?;
+                rows.push(serde_json::json!({"root": dir, "fill": fill, "gap_s": fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
+            }
+            doc.set("state", serde_json::json!(rows));
+        }
         if a.clean_namespaces {
             for t in traces.iter() {
                 let n = aeiou::trace::clean(t, &opts)?;
@@ -2873,6 +2910,18 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     }
     if let Some((path, e)) = &emitted {
         writeln!(out, "emitted trace {}: {} line(s) on {} lane(s), {} open(s)", path.display(), e.lines, e.lanes, e.opens)?;
+    }
+    // the state at time zero `aeiou datagen` would make (contract 0.38, brief item 59), when the
+    // plan has a history: a walk of its own, which a reader of its cost sees apart
+    let roots = aeiou::state::roots(&loaded.ast)?;
+    if !roots.is_empty() && aeiou::vm::window_history(&model)? > 0 {
+        let t0 = std::time::Instant::now();
+        let table = aeiou::state::canonical(&model, &roots, 1, 0, 0, None)?;
+        for r in &roots {
+            let (files, bytes) = table.count(&roots, r);
+            writeln!(out, "state {r}/ at time zero: {files} files, {} (what `aeiou datagen` writes on an empty root)", dryrun::human_bytes(bytes))?;
+        }
+        writeln!(out, "state walk took {:.2?}: {} files in its table", t0.elapsed(), table.files.len())?;
     }
     writeln!(out, "dry-run took {:.2?} on {} thread(s)", elapsed, threads)?;
     out.flush()?;
