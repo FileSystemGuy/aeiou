@@ -15945,6 +15945,28 @@ case's parameters, as `step_time` does. A stated limit: prefill runs as if alone
 the decodes it shares a step with under vLLM's chunked prefill, so it is understated under load,
 by an amount the Scout capture can measure.
 
+*Decided: P2, the judged number (2026-12-03; the user's "Yes to all three"), revising the first
+round's added latency of a turn.* Judged: every model request's time to first token, absolute, at
+a percentile against a threshold. Why not a turn's added latency: (1) under P3 all that storage
+does lands before a request's first token (its loads, a miss's recompute, the wait for a slot),
+and the time between tokens is fixed, so it is the same on every system and not judged; a turn is
+mostly tool time and decode, and its longest turns would dominate. (2) Added latency needs a
+reference on ideal storage, and every reference fails: with the system's own cache sizes it has
+the same misses and erases the gain of a larger G4; without misses (P3's demand clock) it has none
+of the waits for a slot that ideal storage still has once sessions outnumber slots, so the
+difference fills with compute's queueing. The absolute time's demand part, the prefill of the
+request's new tokens, is the same for every system under test, so nothing need be subtracted. (3)
+MLPerf Inference judges its LLM benchmarks on TTFT at p99, the vocabulary submitters know. The
+judged requests: every one, main agent's and sub-agents' together (reported apart as well), whose
+demand-clock start lies in [W, W + M]. The percentile and threshold are the WG's, p99 the default,
+in the case; the runner refuses a result with fewer than 100 ÷ (1 − p) judged requests (10,000 at
+p99), so P1 and P6 must give runs that long. The dry run reports the floor, each request's time to
+first token on ideal storage with its waits for slots, so a threshold under it shows as
+unattainable. The host's lateness budget (question 8) is now a judged request's lateness against a
+fraction f of the TTFT threshold. Reported, not judged: the time to first token in its parts (the
+loads' wait, recompute, the slot's wait, the demand's prefill), each request's latency added
+against the demand clock, the turns' latencies, and their counts.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
