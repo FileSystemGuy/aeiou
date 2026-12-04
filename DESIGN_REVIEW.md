@@ -16039,6 +16039,27 @@ a thin one. The confidence the WG's. The bound assumes independent requests, and
 quite (bursts share cache state), so it is somewhat optimistic; all k passing offsets it. Pooling
 the k runs' requests to reach a count was set aside: they repeat the same requests, so pooling adds
 measurements, not demand.
+(c) *Seeds.* A new seed draws new sessions, so their chunks, and costs nearly a full refill of G3
+and G4; anything else at the same seed (a point again, more engines) pays a diff. Reasons to change
+it are outside a submission: the WG's robustness check when it sets a case; an audit at a seed not
+disclosed, since the published demand could be tuned to (chunks known to be hot placed ahead), the
+strongest; and research into how a result varies with the demand. A submission runs the one
+published seed.
+(d) *The load an engine, decided (the user's "Yes to all three").* The score's knob stays the
+engines (decided 2026-11-09: the headline the largest whole number of engines that passes), so
+`sessions_copy` is the WG's constant for a case, the run's sessions `sessions_copy` × engines, and
+a submitter sweeps engines alone (P1's N is the WG's, not swept). Its value: the largest N at
+which one engine on ideal storage keeps its time-to-first-token floor (P2's dry-run number, the
+slots' waits included) at the judged percentile under α × the threshold; α, compute's share of
+the latency budget, the WG's, 0.5 to start, storage given the rest. Not full saturation: there
+the slots' queue grows without bound and the floor itself fails, so no system could pass one
+engine. It ties the threshold, the load an engine, and storage's share together, and an engine
+added is a whole engine's demand, so a system fails when its storage, not compute, takes the
+percentile past the threshold. Engines serve disjoint sessions, so a sweep up one engine adds only
+that engine's chunks to the canonical state. At about 150 sessions an engine makes about 2,300
+requests an hour, so (b)'s 1,000 requests take about 26 minutes. The value rests on P3's interim
+constants: the Scout case carries one computed from them now, marked as such, and the WG's waits
+for the Scout capture.
 
 ## 4. Plan changes
 
