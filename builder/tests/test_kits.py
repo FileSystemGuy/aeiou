@@ -391,6 +391,24 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert "sessions" in r.stdout and "numbers" in r.stdout
 
 
+def test_agentx_table_s_top_segment_keeps_the_mean_of_the_values_it_stands_for(monkeypatch):
+    """A quantile table's last segment, from its last grid point below 1 to its top, is drawn by
+    linear interpolation, so its mean is the two points' midpoint: the top point is set so that
+    midpoint is the mean of the values above the point below it, never above the largest value
+    (brief item 71's held-out rerun, 2026-12-04: the top drawn as the largest value made a
+    sub-agent's tool time average 45 s where the corpus's is 10.9 s)."""
+    ax = _kit(monkeypatch, "agentx")
+    grid = [0.0, 0.5, 0.999, 1.0]
+    v = [1.0] * 9990 + [10.0] * 10 + [100000.0]                # 10,001 values, one far out
+    t = ax.table(v, grid)
+    top = v[9990:]                                               # those at or past the .999 point
+    assert t[:3] == [1.0, 1.0, 10.0]
+    assert t[3] == round(2 * sum(top) / len(top) - 10.0, 3) and (t[2] + t[3]) / 2 == pytest.approx(sum(top) / len(top), abs=1e-3)
+    assert ax.table([5.0] * 7, grid) == [5.0] * 4                # a tail bunched at its top keeps it
+    assert ax.table([1.0, 2.0, 3.0], grid)[-1] == 3.0            # never past the largest value
+    assert ax.table([], grid) == [0.0] * 4
+
+
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):
     """`agentx.py life`: E[min(L, H + W)], a main agent's session from its first request to its last's
     end, the gaps as measured and P3's compute in place of `api_time` (stage 4, point (6))."""

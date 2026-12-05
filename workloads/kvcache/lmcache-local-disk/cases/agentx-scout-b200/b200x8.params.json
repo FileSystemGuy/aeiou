@@ -13,4 +13,4 @@
   "compute_interim": {"default": 1},
   "slots": {"default": 1024},
   "life_s": {"default": 1705},
-  "sessions_copy": {"default": 160}}}
+  "sessions_copy": {"default": 140}}}

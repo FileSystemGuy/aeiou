@@ -1596,6 +1596,12 @@ numbers; the order is this note's.
     *Contract 0.17, the same day:* a timeline's entries in groups (the user's choice), so one
     timeline and one store serve every session of an engine, each drawing from its own prompts;
     equal to the reference at 20 and 40 sessions.
+    *Held out again, 2026-12-04 (`DESIGN_REVIEW.md` §3.100, the note "Brief item 71's held-out
+    check rerun, and a table's top point"):* with stage 4's turn timing, ramp writes held out −5 ± 5
+    and −9 ± 5 (the second 2 points outside ±7 %, within one standard error, as before), the steady
+    excess gone (+5 ± 9, −6 ± 7); reads still not carried between halves. Found and fixed on the
+    way: a quantile table's top point the largest value, which made a sub-agent's tool time average
+    45 s against the corpus's 10.9 s (`agentx.table`).
 
 72. **The plan, domains, and events in the contract (decided by the user 2026-11-09 and 2026-11-10,
     `DESIGN_REVIEW.md` §3.99 items 4 to 9 and 13, and the note "The generator in the abstract, a
@@ -2066,9 +2072,10 @@ numbers; the order is this note's.
         its workers (item 74).
     (e) *The request stream.* The case retargeted at the WG's operating point with its tolerance
         file (item 74, not started; the load today is the scratch port's 40 sessions on 16
-        slots); the generator's held-out ramp writes (−9 ± 4 %) outside the ±7 % item 71 claims;
-        reads that reproduce the pool model on this corpus only; the steady-state writes' excess
-        (item 71, not diagnosed).
+        slots); the generator's held-out ramp writes (~~−9 ± 4 %~~ −9 ± 5 % on the rerun of
+        2026-12-04) outside the ±7 % item 71 claims; reads that reproduce the pool model on this
+        corpus only; ~~the steady-state writes' excess (item 71, not diagnosed)~~ (gone with stage
+        4's turn timing, the rerun of 2026-12-04).
     (f) *A run at the case's sizes*, in a lab (the plan is 51.9 hours; the note "The plan is 51.9
         hours").
     (g) *The shared path on the multi-process server.* `lmcache-shared-fs`'s cases are the
@@ -2368,7 +2375,7 @@ numbers; the order is this note's.
 
 90. **A load point's knob calibrated over several seeds (raised 2026-12-04 while building stage
     6's deferred work of item 83 (i); queued by the user the same day, "queue the calibration";
-    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` 160
+    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` ~~160~~ 140 (after item 71's rerun fixed the fit's tables)
     over twelve seeds pooled, the catalog judging the pooled floor; `DESIGN_REVIEW.md` §3.100, "Draw
     sites named by their binding: proposed" and "Scout's variance, and the case moved to B200";
     WGRulesToDo 52).** A

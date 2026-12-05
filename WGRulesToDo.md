@@ -214,7 +214,10 @@ is proposed, or is open. Nothing below is built.
     huge prefill (a compaction of hundreds of thousands of tokens) lands in its window and blocks
     the requests behind it, so on ideal storage a one-engine run of the B200 Scout case at its
     calibrated load fails T in about 8 % of seeds, and a run of four or more in none (twelve seeds,
-    `DESIGN_REVIEW.md` §3.100, "Scout's variance, and the case moved to B200"). The SLA is judged
+    `DESIGN_REVIEW.md` §3.100, "Scout's variance, and the case moved to B200"); ~~none~~ since the
+    case's recalibration to 140 sessions (the note "Brief item 71's held-out check rerun, and a
+    table's top point"), a run of four in about 5 % of the combinations of its twelve seeds and a
+    run of six in none, so four is at the edge and the minimum's number is the WG's to set. The SLA is judged
     over the whole run's requests, every host's pooled, never host by host. Also the WG's: the
     calibration rule itself (a case's knob the largest load whose floor over twelve seeds pooled,
     at the SLA's percentile and its 95 % bound, is under α × T), which puts the floor at α × T's

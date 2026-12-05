@@ -762,6 +762,23 @@ def reference(a):
         n, ref["chains"], sum(stored), sum(stored) / n, sum(hit), sum(hit) / n, sum(inp) / n))
 
 
+def table(v, grid):
+    """A quantile table of `v` on `grid` (ending at 1), read back by linear interpolation between its
+    points. Its top point is not the largest value: the last segment's mean is its two points'
+    midpoint, so the top is set to make that midpoint the mean of the values from the point below it
+    up, never past the largest value (brief item 71's held-out rerun, 2026-12-04: with the largest
+    value as its top, a sub-agent's tool time drawn from its table averaged 45 s against the
+    corpus's 10.9 s, nearly all of it the top 0.1 %)."""
+    s = sorted(v)
+    if not s:
+        return [0.0] * len(grid)
+    out = [s[int(g * (len(s) - 1))] for g in grid]
+    lo = int(grid[-2] * (len(s) - 1))
+    top = s[lo:]
+    out[-1] = min(s[-1], 2 * sum(top) / len(top) - out[-2])
+    return [round(x, 3) for x in out]
+
+
 def sessions(a):
     """`sessions`: the session generator's fit (brief item 71; DESIGN_REVIEW.md §3.99, the notes "The
     fifth generator held out" and "The sixth generator, in planned-time order"), the scratch's `gen5`
@@ -782,8 +799,7 @@ def sessions(a):
     GT = json.loads(pathlib.Path(a.gaps).read_text())   # the gaps' classifier (gaps.py train)
     GRID = [i / POINTS for i in range(POINTS + 1)] + [.97, .99, .995, .999]; GRID = sorted(set(GRID))
     def tab(v):
-        s = sorted(v)
-        return [round(s[int(g * (len(s) - 1))], 3) for g in GRID] if s else [0.0] * len(GRID)
+        return table(v, GRID)
     sess = []
     GL = collections.defaultdict(list); GLK = collections.defaultdict(collections.Counter); PROF = collections.defaultdict(list)
     with open(a.corpus) as f:

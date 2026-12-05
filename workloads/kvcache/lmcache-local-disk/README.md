@@ -105,7 +105,9 @@ fingerprinted: ~~`625f8b5e2e2c5331` for all three cases at seed 1 and one replic
 `DESIGN_REVIEW.md` §3.100, "Item 87: the group statement")~~ since stage 4 (2026-12-04,
 `DESIGN_REVIEW.md` §3.100, "Stage 4, built") ~~`60e7a718e0ca2d3b` for `agentx-scout-h100` (13 sessions a copy) and `82bf35b206736a5d` for both
 agentx-tiered cases (40)~~ since contract 0.40's sites and the B200 case (2026-12-04)
-`3e4e6fda16a3fb5f` for `agentx-scout-b200` (160 sessions a copy) and `0f49020058fa858e` for both
+~~`3e4e6fda16a3fb5f` for `agentx-scout-b200` (160 sessions a copy) and `0f49020058fa858e` for both
+agentx-tiered cases (40)~~ since item 71's held-out rerun fixed the fit's tables (2026-12-04)
+`fdc24c1e9b492b5a` for `agentx-scout-b200` (140 sessions a copy) and `c6d67d47927fcb8b` for both
 agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
@@ -140,7 +142,7 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   leaves open reported and not counted; the counts `requests`, `recompute_tokens`, and
   `g2_no_room`). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
-  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` 160 on B200,
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ 140 on B200,
   calibrated over twelve seeds pooled (brief item 90, 2026-12-04).
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one

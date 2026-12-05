@@ -16811,7 +16811,49 @@ a run. *The catalog* judges the rule: a windowed case's shape records `floor`, e
 group's planned D over `FLOOR_SEEDS` (1 to 12) pooled from the dry runs' `--instances`, its p50,
 p90, p95, and p99 and each one's 95 % bound; `alpha` judges the SLA's bound of it, `check`
 re-measures it, and a run's floor line prints it (`case::floor`). A dry run of the case at 160
-sessions takes 143 s and 0.5 GB.
+sessions takes 143 s and 0.5 GB. ~~`sessions_copy` 160~~ 140 since the next note.
+
+**Brief item 71's held-out check rerun, and a table's top point (2026-12-04; the user's "yes, start
+the item 71 rerun" and, on the finding, "Yes. Proceed").** Stage 4's point (10) left the check
+undone; its harness was found intact in the scratch (`limit500k/sess10`: `sim5h.py`, the busy-hour
+engine over the corpus's sessions, and `gen6.py`). *The harness:* `gen7`, `gen6` with stage 4's
+timing as `lmcache_local_disk_tiered.py`'s `gap` draws it (the main agent's gap a tool's time
+within a turn and the human's think time at its end, the steps a turn from `turn_steps`; a
+sub-agent's a tool's time), the fits by `kit/agentx.py sessions --half even|odd` (the whole fit
+reproduces the committed `sessions.fit.json` byte for byte), each half's whole table grid12's rows
+(`agentx.simulate` unchanged since; one rerun equal to them), 64 sessions on 16 slots, 8 seeds, and
+the whole fit at 12 seeds against grid11's table rows. *Found:* `gen7` issued 10 % to 15 % fewer
+requests a second than the table at the same sessions, where `gen6` matched it. The cause: a
+quantile table's top point was the largest value, and its last segment, from .999 to 1, is drawn
+by linear interpolation, so its mean is the midpoint. `tool_sub` ran from 805 s at .999 to 78,189 s:
+a sub-agent's tool time averaged 45 s drawn from the table against the corpus's 10.9 s, 39.5 s of
+it the top 0.1 % (`gen6` had split its gaps in two states and missed it). The committed abstract
+draws the same tables. *Fixed* (the user's choice): `agentx.table`, the top point set so the last
+segment's mean is the mean of the values from the point below it up, never past the largest value
+(`test_agentx_table_s_top_segment_keeps_the_mean_of_the_values_it_stands_for`); `tool_sub`'s mean
+11.8 s; of the corpus-wide tables the generator draws, the others' means moved at most 1.4 %
+(`think_main` 2,351 s to 2,318 s, `api_sub`, `out_sub`), `idle_main` and `idle_sub`, recorded and
+not drawn, 18 % and 74 %. The think time's table still averages 2,318 s against the corpus's 2,062 s, uncapped:
+its interior segments past .97 span days and interpolate linearly too; capped at any horizon up
+to three hours (1,800 s, 3,600 s, 10,800 s) the table's mean is within 1.5 % of the corpus's (350
+against 348 s at 1,800 s), so a case's window, which sees no gap past it, draws the corpus's
+think time; a back-to-back stream of sessions, as `sim5h.py` plays them, sees the uncapped mean, so
+the steady grid's request rate stays 14 % under the table on the whole fit, and the ramp's
+matches (−1 % and −2 % held out). Left as it is, recorded here. *Held out, after the fix*
+(`gen8`, scratch `ho71/summ8.txt`; before it, `summ.txt`): writes on the ramp −5 ± 5 (fit on the
+even half, judged on the odd) and −9 ± 5 (odd on even), item 71's ±7 % met by the first and
+missed by 2 points by the second, within one standard error, as `gen6`'s −9 ± 4 and −3 ± 6 were;
+steady writes +5 ± 9 and −6 ± 7 (`gen6` +5 and +13: the steady excess item 71 left undiagnosed
+is gone with the turn timing); the whole fit's writes −2 ± 8 steady and −9 ± 5 on the ramp. Reads
+still do not carry between halves: fit on the even half, +9 ± 29 (6M), 0 ± 18 (12M), −13 ± 24
+(ramp); on the odd half, −78 ± 6, −52 ± 10, −76 ± 6, as before. *Moved:* the three KV cases'
+demand and plans, once; Scout's floor rose with the sub-agents' faster turns (pooled over twelve
+seeds, p99's bound: 80 sessions 0.649 s, 100 0.770, 120 1.457, 140 1.901, 160 2.139), so by brief
+item 90's rule **`sessions_copy` 140**, about 270 sessions an engine in a window. A run on ideal
+storage meets T = 4.0 s in 92 % of one-engine runs, 95 % of four-engine runs (combinations of the
+twelve seeds), and every six-engine run; WGRulesToDo 52's minimum of four is at that edge, its
+number the WG's. Demand at seed 1 and one replica `fdc24c1e9b492b5a` (Scout) and
+`c6d67d47927fcb8b` (both agentx-tiered cases); Scout's plan `43146bfc91e48fdb`, 52,865,833 ops.
 
 
 ## 4. Plan changes
