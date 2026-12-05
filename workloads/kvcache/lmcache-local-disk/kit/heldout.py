@@ -29,12 +29,15 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the rerun's grid: each half's fit judged on the other half's table (held out) and its own
         (in sample), at ramp 0 (pools 6M, 12M) and ramp 3 (6M), and the whole fit on the whole table
     heldout.py summary OUT.jsonl...                     the generator against the table, per case
+    heldout.py bands CORPUS --fit FIT [--half even|odd --edges 50000,...] -o OUT
+        item 83 (e)'s prototype: the fit with the main agent's gap by the band of the prompt before it
 
 The fits are `agentx.py sessions CORPUS --half even|odd -o FIT` and `agentx.py sessions CORPUS -o FIT`.
 """
 import argparse, array, bisect, collections, heapq, itertools, json, math, multiprocessing, os, random, statistics, sys
 
 import agentx
+import gaps
 
 BL, CT = agentx.BLOCK, 256
 PER = CT // BL
@@ -122,10 +125,14 @@ def generate(D, seed):
                 rm = max(rm, len(h) * BL)
             yield h
 
-    def times(who, st8):
+    def times(who, st8, n=0):
         x = dict(out=max(1, int(inv(G['out_' + who]))), api=inv(G['api_' + who]))
         if who == 'sub':
             x['idle'] = inv(G['tool_sub'])
+            return x
+        if 'band_edges' in G:           # item 83 (e)'s prototype: the gap after a prompt of n tokens, by its band
+            k = bisect.bisect_right(G['band_edges'], n)
+            x['idle'] = inv(G['think_band'][k]) if r.random() < G['p_human_band'][k] else inv(G['tool_band'][k])
             return x
         left = st8['left']
         human = left <= 1
@@ -135,7 +142,7 @@ def generate(D, seed):
         return x
 
     def new_state(who):
-        return dict(left=max(1, round(inv(G['turn_steps'])))) if who == 'main' else {}
+        return dict(left=max(1, round(inv(G['turn_steps'])))) if who == 'main' and 'band_edges' not in G else {}
     nm = max(1, round(inv(P['n_main'])))
     sp, batches = [], {}
     if r.random() < P['p_sub']:
@@ -162,7 +169,7 @@ def generate(D, seed):
             L['st8'] = new_state('sub')
         h = next(L['it'], None)
         if L['who'] == 'main':
-            x = times('main', L['st8'])
+            x = times('main', L['st8'], len(h) * BL)
             emit(-1, h, t, x)
             end = t + x['api']
             L['x'] = x
@@ -432,6 +439,32 @@ def summary(paths):
             print('K%d %2d %2dM fit %-4s on %-4s %-5s | %2d %2d | %s' % (k[0], k[1], k[2] >> 20, gf, h, tag, len(g), len(ref), ' | '.join(cells)))
 
 
+def bands(path, D, half=None, edges=(50000, 100000, 200000, 400000)):
+    """Item 83 (e)'s prototype (2026-12-05): the fit `D` with the main agent's gap by the prompt
+    before it, its tokens in bands split at `edges`: per band the tables of a human's gap and a
+    tool's (labelled by the fit's own classifier, `gaps`) and the share that is a human's.
+    `generate` draws from them in place of a turn's steps. Returns the fit and each band's count."""
+    G = D['glob']
+    hum, tool = [[] for _ in range(len(edges) + 1)], [[] for _ in range(len(edges) + 1)]
+    sub = {'even': 0, 'odd': 1}.get(half)
+    with open(path) as f:
+        for ti, line in enumerate(f):
+            if sub is not None and ti % 2 != sub:
+                continue
+            fl = []
+            agentx.flatten(json.loads(line)['requests'], fl)
+            m = [r for g, r in fl if g < 0]
+            for a, b in zip(m, m[1:]):
+                x = max(0.0, b['t'] - a['t'] - a.get('api_time', 0.0))
+                k = bisect.bisect_right(edges, a['in'])
+                (hum if gaps.classify(G['gaps'], x) == 'human' else tool)[k].append(x)
+    G['band_edges'] = list(edges)
+    G['think_band'] = [agentx.table(v, G['grid']) for v in hum]
+    G['tool_band'] = [agentx.table(v, G['grid']) for v in tool]
+    G['p_human_band'] = [len(h) / max(1, len(h) + len(t)) for h, t in zip(hum, tool)]
+    return D, [len(h) + len(t) for h, t in zip(hum, tool)]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
@@ -455,6 +488,12 @@ def main(argv=None):
     c.add_argument('--whole-seeds', type=int, default=12)
     c.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)))
     c.add_argument('-o', '--out', required=True)
+    b = sub.add_parser('bands')
+    b.add_argument('corpus')
+    b.add_argument('--fit', required=True, help="the generator's fit, `agentx.py sessions`'s file")
+    b.add_argument('--half', choices=['even', 'odd'], help='the gaps of one half, as the fit was')
+    b.add_argument('--edges', default='50000,100000,200000,400000', help="the bands' edges, prompt tokens")
+    b.add_argument('-o', '--out', required=True)
     s = sub.add_parser('summary')
     s.add_argument('rows', nargs='+')
     a = ap.parse_args(argv)
@@ -462,6 +501,13 @@ def main(argv=None):
         return summary(a.rows)
     if a.what == 'check':
         return check(a)
+    if a.what == 'bands':
+        D, n = bands(a.corpus, json.load(open(a.fit)), a.half, [int(x) for x in a.edges.split(',')])
+        with open(a.out, 'w') as f:
+            json.dump(D, f)
+        for k, (c, p) in enumerate(zip(n, D['glob']['p_human_band'])):
+            print('band %d  gaps %6d  a human\'s %.3f' % (k, c, p))
+        return 0
     fit = json.load(open(a.fit)) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')
     row = replay(Corpus(a.corpus), a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)

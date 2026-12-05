@@ -77,7 +77,9 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   labelled. `life_s` from the same corpus (`kit/agentx.py life`). Held out (brief item 71) by
   `kit/heldout.py`: the generator fitted to each half of the corpus against the other half's
   sessions replayed on an engine, chunk reads and writes under the pool model (since 2026-12-05;
-  ramp writes −5 ± 5 % and −9 ± 5 %, reads not carried between halves).
+  ramp writes −5 ± 5 % and −9 ± 5 %, reads not carried between halves, and 45 % short in sample:
+  the main agent's gap does not grow with the prompt as the corpus's does; `heldout.py bands`
+  prototypes the fix, not yet in the generator, brief item 83 (e)).
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of

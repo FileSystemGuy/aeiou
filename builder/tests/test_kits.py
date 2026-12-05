@@ -517,6 +517,50 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
 
 
+def test_heldout_bands_fit_the_main_agent_s_gap_by_the_prompt_before_it(tmp_path, session_fit):
+    """`heldout.py bands`, item 83 (e)'s prototype (2026-12-05): the corpus's main-agent gap grows
+    with the prompt before it, so a fit gains, per band of that prompt's tokens, the gap's tables,
+    a human's and a tool's, and the share that is a human's, labelled by the fit's own classifier.
+    The four sessions' main prompts are 522 to 1418 tokens and their gaps 1 s (a tool's) and 91 s
+    after every third request (a human's): below 1000 tokens, three tools' and one human's; from
+    1000, two and one."""
+    corpus, fit = session_fit
+    out = tmp_path / "bands.json"
+    r = _heldout("bands", corpus, "--fit", fit, "--edges", 1000, "-o", out)
+    assert r.returncode == 0, r.stderr
+    g, g0 = json.loads(out.read_text())["glob"], json.loads(fit.read_text())["glob"]
+    assert g["band_edges"] == [1000] and g["p_human_band"] == [0.25, pytest.approx(1 / 3)]
+    assert [set(t) for t in g["tool_band"]] == [{1.0}, {1.0}] and [set(t) for t in g["think_band"]] == [{91.0}, {91.0}]
+    assert {k: v for k, v in g.items() if not k.endswith("band") and k != "band_edges"} == g0
+    assert "band 0" in r.stdout and "0.250" in r.stdout
+    r = _heldout("bands", corpus, "--fit", fit, "--half", "odd", "--edges", 1000, "-o", out)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(out.read_text())["glob"]["p_human_band"] == [0.25, pytest.approx(1 / 3)]   # each session alike
+
+
+def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkeypatch, session_fit):
+    """With a fit's bands, `heldout.generate` draws the main agent's gap after a prompt from its
+    band's tables, a human's with its band's share, in place of a turn's steps; with no sub-agent
+    to wait for, the gap is exactly the one drawn (the four sessions' fit draws main prompts of 128
+    to 576 tokens; an edge at 512 splits them)."""
+    ho = _kit(monkeypatch, "heldout")
+    f = json.loads(session_fit[1].read_text())
+    n = len(f["glob"]["grid"])
+    for c in f["classes"]:
+        c["p_sub"] = 0.0
+    f["glob"].update(band_edges=[512], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n])
+    seen = set()
+    for seed in range(20):
+        fl, _ = ho.generate(f, seed)
+        assert (fl, _) == ho.generate(f, seed)
+        m = [r for g, r in fl if g == -1]
+        for a, b in zip(m, m[1:]):
+            gap = round(b["t"] - a["t"] - a["api_time"], 6)
+            assert gap == (2.0 if a["in"] < 512 else 70.0), (a["in"], gap)
+            seen.add(a["in"] < 512)
+    assert seen == {True, False}
+
+
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):
     """`agentx.py life`: E[min(L, H + W)], a main agent's session from its first request to its last's
     end, the gaps as measured and P3's compute in place of `api_time` (stage 4, point (6))."""

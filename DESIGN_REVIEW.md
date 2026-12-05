@@ -16846,7 +16846,11 @@ missed by 2 points by the second, within one standard error, as `gen6`'s −9 ±
 steady writes +5 ± 9 and −6 ± 7 (`gen6` +5 and +13: the steady excess item 71 left undiagnosed
 is gone with the turn timing); the whole fit's writes −2 ± 8 steady and −9 ± 5 on the ramp. Reads
 still do not carry between halves: fit on the even half, +9 ± 29 (6M), 0 ± 18 (12M), −13 ± 24
-(ramp); on the odd half, −78 ± 6, −52 ± 10, −76 ± 6, as before. *Moved:* the three KV cases'
+(ramp); on the odd half, −78 ± 6, −52 ± 10, −76 ± 6, as before. ~~(nothing said of the reads in
+sample)~~ *Corrected 2026-12-05 (the note "Item 83 (e): the main agent's gap by the prompt before
+it"):* the reads do not hold in sample either: the whole fit on the whole table −45 ± 14 (6M),
+−23 ± 11 (12M), −53 ± 12 (ramp), where `gen6`'s were −24, −10, and −14; stage 4's turn timing
+made them worse, and the cause is that note's. *Moved:* the three KV cases'
 demand and plans, once; Scout's floor rose with the sub-agents' faster turns (pooled over twelve
 seeds, p99's bound: 80 sessions 0.649 s, 100 0.770, 120 1.457, 140 1.901, 160 2.139), so by brief
 item 90's rule **`sessions_copy` 140**, about 270 sessions an engine in a window. A run on ideal
@@ -16863,6 +16867,45 @@ reproduced exactly (`gen8` odd, ramp, seed 1; the even half's table, ramp, seed 
 steady, seed 2: reads, writes, requests, and utilisation equal). Tests on four sessions
 (`test_heldout_*`).
 
+
+**Item 83 (e): the main agent's gap by the prompt before it (2026-12-05; the user's "Start working
+on (e)", "option 1, please", and "Lets commit and push this so we have a clean place to come back
+to in an emergency, then let's chase the size gap").** (e)'s acceptance (the brief, item 83 (e)):
+reads within about two standard deviations of the pool model over eight seeds or more, ramp writes
+within ±7 % or a band stated for them. The whole fit (`gen8`) on the whole table, 12 seeds, read
+−45 ± 14 % (6M), −23 ± 11 % (12M), −53 ± 12 % (ramp) and wrote −9 ± 5 % on the ramp. *Ruled out:*
+long think times stalling streams (the table's think time capped at 3 h left the reads at −45 %
+and the window's mean prompt at 141k; capped at 30 minutes, +129 %, an overshoot); the prompt
+tables (without timing, `gen8`'s and `gen6`'s sessions are alike, a main prompt of 286k against
+281k, 118.8 main requests a session for both). *Found:* the corpus's main-agent gap grows with the
+prompt before it, `gen8`'s does not. Median gap, mean capped at 30 minutes, and the share labelled
+a human's by `gaps.py`: under 50k tokens 0.6 s, 35 s, 10 % (`gen8` 5.4 s, 96 s, 26 %); over 400k
+7.9 s, 81 s, 24 % (`gen8` 5.0 s, 75 s, 19 %). A session in the corpus spends its time at large
+contexts, so a window cut by time, as the case's is, finds it on large prompts (the next two hours
+from a uniform point: the corpus 199k a request, `gen8` 152k, `gen6` 163k), and the large prompts
+are the reads. Three ways were put to the user: (1) the main agent's gap conditioned on the
+prompt's size, (2) a band stated for the reads at about −50 %, which would redefine "finished",
+(3) on the position in the session, a stand-in for the size. *Chosen (1), prototyped:*
+`kit/heldout.py bands`, per band of the prompt before the gap (edges 50k, 100k, 200k, 400k
+tokens) the tables of a human's gap and a tool's and the share that is a human's (10 %, 15 %,
+16 %, 19 %, 24 % on the whole corpus), labelled by the fit's own classifier; `generate` draws the
+main agent's gap from them in place of a turn's steps when a fit carries them. The generator's
+gap by band then matches the corpus's (median 0.6 s under 50k, 7.8 s over 400k; capped means 43 s
+and 83 s). *The grid* (`heldout.py check`, 6 workers; scratch `e75/grid9.jsonl`), the whole fit
+on the whole table, 12 seeds: reads −21 ± 17 % (6M), +6 ± 13 % (12M), −24 ± 17 % (ramp); writes
++10 ± 7 % steady, **−2 ± 4 % on the ramp**; requests a second −3 % and −4 % (`gen8` −14 %). Held
+out, 8 seeds: ramp writes −2 ± 5 % (even on odd) and −3 ± 5 % (odd on even), both within ±7 %;
+steady writes +15 ± 7 % and +15 ± 11 %; reads, even on odd +48 ± 38 %, +25 ± 17 %, +17 ± 23 %,
+odd on even −72 ± 6 %, −40 ± 9 %, −73 ± 6 %; in sample, the even half −15 ± 23 %, −5 ± 14 %,
+−38 ± 14 %, the odd half −51 ± 10 %, −21 ± 11 %, −49 ± 9 %. *Left:* the window's mean prompt is
+still 141k a request against the table's 163k (128k against 142k on the ramp), as with `gen8`:
+not the timing but the sessions' sizes, the generator's 119 main requests a session and 286k
+main prompt against the corpus's 145 and 314k (`gen6` alike), the next thing chased, in the
+scratch, before either is ported. *Not ported:* `agentx.py sessions`, `sessions.fit.json`, and
+`lmcache_local_disk_tiered.py` are unchanged, so no case's demand moved; porting moves it once and
+recalibrates Scout's `sessions_copy` (brief item 90's rule), done with the size fix. Tests:
+`test_heldout_bands_fit_the_main_agent_s_gap_by_the_prompt_before_it`,
+`test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt`.
 
 ## 4. Plan changes
 

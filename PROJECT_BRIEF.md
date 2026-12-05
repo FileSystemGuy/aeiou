@@ -1599,7 +1599,9 @@ numbers; the order is this note's.
     *Held out again, 2026-12-04 (`DESIGN_REVIEW.md` §3.100, the note "Brief item 71's held-out
     check rerun, and a table's top point"):* with stage 4's turn timing, ramp writes held out −5 ± 5
     and −9 ± 5 (the second 2 points outside ±7 %, within one standard error, as before), the steady
-    excess gone (+5 ± 9, −6 ± 7); reads still not carried between halves. Found and fixed on the
+    excess gone (+5 ± 9, −6 ± 7); reads still not carried between halves ~~(the reads in sample
+    not judged)~~, and not held in sample either (−45 ± 14 % at 6M on the whole fit, corrected
+    2026-12-05: item 83 (e)). Found and fixed on the
     way: a quantile table's top point the largest value, which made a sub-agent's tool time average
     45 s against the corpus's 10.9 s (`agentx.table`). The harness committed 2026-12-05 as
     `kit/heldout.py` (`check` reruns the whole grid).
@@ -2076,7 +2078,13 @@ numbers; the order is this note's.
         slots); the generator's held-out ramp writes (~~−9 ± 4 %~~ −9 ± 5 % on the rerun of
         2026-12-04) outside the ±7 % item 71 claims; reads that reproduce the pool model on this
         corpus only; ~~the steady-state writes' excess (item 71, not diagnosed)~~ (gone with stage
-        4's turn timing, the rerun of 2026-12-04).
+        4's turn timing, the rerun of 2026-12-04). *Started 2026-12-05* (`DESIGN_REVIEW.md`
+        §3.100, "Item 83 (e): the main agent's gap by the prompt before it"): the reads fall short
+        in sample too because the main agent's gap does not grow with the prompt as the corpus's
+        does; prototyped in `kit/heldout.py` (`bands`), ramp writes −2 ± 4 % on the whole fit and
+        −2 and −3 % held out, reads −21 ± 17 % (6M), +6 ± 13 % (12M), −24 ± 17 % (ramp); next the
+        sessions' sizes (119 main requests a session against the corpus's 145), then both ported
+        to the generator and Scout recalibrated.
     (f) *A run at the case's sizes*, in a lab (the plan is 51.9 hours; the note "The plan is 51.9
         hours").
     (g) *The shared path on the multi-process server.* `lmcache-shared-fs`'s cases are the
