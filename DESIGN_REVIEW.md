@@ -16854,6 +16854,14 @@ storage meets T = 4.0 s in 92 % of one-engine runs, 95 % of four-engine runs (co
 twelve seeds), and every six-engine run; WGRulesToDo 52's minimum of four is at that edge, its
 number the WG's. Demand at seed 1 and one replica `fdc24c1e9b492b5a` (Scout) and
 `c6d67d47927fcb8b` (both agentx-tiered cases); Scout's plan `43146bfc91e48fdb`, 52,865,833 ops.
+*Committed (2026-12-05, the user's "Yes" to moving it into `kit/`):* the harness as
+`kit/heldout.py`, `gen8` as `generate`, `sim5h.py`'s tree order as `replay` (its `tree2`, `serial`,
+idle permutations, and diagnostics left in the scratch), `summ8.py` as `summary`, and `check`, the
+grid above in one command (`heldout.py check traces.jsonl --even FIT --odd FIT --whole FIT -o
+ROWS`), each half's table replayed by it rather than read from grid12; three rows of the rerun
+reproduced exactly (`gen8` odd, ramp, seed 1; the even half's table, ramp, seed 1; `gen8` even,
+steady, seed 2: reads, writes, requests, and utilisation equal). Tests on four sessions
+(`test_heldout_*`).
 
 
 ## 4. Plan changes

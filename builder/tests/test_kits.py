@@ -2,6 +2,7 @@
 server, and what they fit."""
 from __future__ import annotations
 
+import collections
 import http.server
 import importlib
 import importlib.util
@@ -351,10 +352,9 @@ def test_agentx_fit_of_the_corpus(tmp_path, corpus):
     assert p["reuse"]["mixture"][0]["weight"] == 0
 
 
-def test_agentx_sessions_fits_the_session_generator(tmp_path):
-    """`agentx.py sessions`: the session generator's fit (brief item 71, `gen5`), read by
-    `lmcache_local_disk_tiered.py`: per class of sessions (by mean prompt, equal shares of the
-    requests) quantile tables on one grid, and the corpus-wide tables, shares, and constants."""
+def _session_corpus(tmp_path):
+    """Four sessions for the session generator's fit: each a main agent extending its prompt, a
+    long gap every third step, and a sub-agent group beside it."""
     sessions = []
     for si in range(4):                     # a main agent extending its prompt, a sub-agent group beside it
         base, t, main = list(range(1000 * si, 1000 * si + 8)), 0.0, []
@@ -367,6 +367,14 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
         sessions.append(main[:2] + [{"type": "subagent", "requests": sub}] + main[2:])
     corpus = tmp_path / "sessions.jsonl"
     corpus.write_text("".join(json.dumps({"requests": s}) + "\n" for s in sessions))
+    return corpus
+
+
+def test_agentx_sessions_fits_the_session_generator(tmp_path):
+    """`agentx.py sessions`: the session generator's fit (brief item 71, `gen5`), read by
+    `lmcache_local_disk_tiered.py`: per class of sessions (by mean prompt, equal shares of the
+    requests) quantile tables on one grid, and the corpus-wide tables, shares, and constants."""
+    corpus = _session_corpus(tmp_path)
     out = tmp_path / "fit.json"
     r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "-o", out)
     assert r.returncode == 0, r.stderr
@@ -407,6 +415,106 @@ def test_agentx_table_s_top_segment_keeps_the_mean_of_the_values_it_stands_for(m
     assert ax.table([5.0] * 7, grid) == [5.0] * 4                # a tail bunched at its top keeps it
     assert ax.table([1.0, 2.0, 3.0], grid)[-1] == 3.0            # never past the largest value
     assert ax.table([], grid) == [0.0] * 4
+
+
+@pytest.fixture
+def session_fit(tmp_path):
+    """The four sessions of `_session_corpus` and the generator's fit to them. They have no fresh
+    prompt, so the fit has no step kinds after one; the generator, as the abstract, takes the
+    corpus's four rows as given (the main agent's second prompt counts as a bigger fresh one), and
+    the test gives them: an extension after each."""
+    corpus, out = _session_corpus(tmp_path), tmp_path / "fit.json"
+    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "-o", out)
+    assert r.returncode == 0, r.stderr
+    f = json.loads(out.read_text())
+    for after in ("mainFb", "mainFs", "subFb", "subFs"):
+        f["glob"]["afterF"].setdefault(after, {"E": 1.0})
+    out.write_text(json.dumps(f))
+    return corpus, out
+
+
+def test_heldout_generates_a_session_of_the_fit_in_planned_time_order(monkeypatch, session_fit):
+    """`heldout.generate`, the Python reference generator (brief item 71, `gen6` with stage 4's
+    timing): a session as `agentx.flatten` gives one, the main agent's first request at 0, every
+    request in time order with a prompt of whole 64-token blocks, the same session at the same
+    seed; a sub-agent's first prompt opening with the sub-agents' shared prefix as often as the fit
+    says (the four sessions' never do, so a variant of their fit says always)."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+    shared = json.loads(json.dumps(fit))
+    shared["glob"].update(p_has_sp=1.0, sub_past=[64.0] * len(fit["glob"]["grid"]))
+    seen = collections.Counter()
+    for seed in range(12):
+        for f in (fit, shared):
+            fl, sp = ho.generate(f, seed)
+            assert (fl, sp) == ho.generate(f, seed)
+            assert fl[0][0] == -1 and fl[0][1]["t"] == 0.0
+            assert [r["t"] for _, r in fl] == sorted(r["t"] for _, r in fl)
+            assert all(r["in"] == 64 * len(r["hash_ids"]) and r["out"] >= 1 for _, r in fl)
+            firsts = [next(r for g_, r in fl if g_ == g)["hash_ids"] for g in {g for g, _ in fl if g >= 0}]
+            opens = sum(1 for h in firsts if sp and h[:len(sp)] == sp and len(h) == len(sp) + 1)
+            seen[f is shared, "subs"] += len(firsts)
+            seen[f is shared, "opens"] += opens
+    assert seen[False, "subs"] and seen[False, "opens"] == 0
+    assert seen[True, "subs"] and seen[True, "opens"] == seen[True, "subs"]
+    assert ho.generate(fit, 1) != ho.generate(fit, 2)
+
+
+def test_heldout_replay_counts_the_chunk_reads_and_writes_in_the_window(monkeypatch, session_fit):
+    """`heldout.replay` (brief item 71's check, `sim5h.py`'s tree order): the corpus's sessions, a
+    half's, or the generator's, on an engine's slots, steady or on the morning ramp; per pool, the
+    chunk reads and writes in the counted window. A store writes a chunk once, whatever the engine
+    holds, so the writes are every pool's; an engine holding nothing reads the most."""
+    ho = _kit(monkeypatch, "heldout")
+    corpus = ho.Corpus(str(session_fit[0]))
+    assert len(corpus.off) == 4 and corpus.session(0)[0][0][0] == -1
+    fit = json.loads(session_fit[1].read_text())
+    for kw in (dict(), dict(half="odd"), dict(fit=fit), dict(fit=fit, ramp=3)):
+        row = ho.replay(corpus, 1, streams=4, slots=2, pools=(-1, 512, 4096), **kw)
+        assert row == ho.replay(corpus, 1, streams=4, slots=2, pools=(-1, 512, 4096), **kw)
+        assert row["window"] == (5400.0 if kw.get("ramp") else 7200.0) and row["measured"] > 0
+        assert 0 < row["util"] <= 1 and row["req_per_s"] == row["measured"] / row["window"]
+        none, small, big = row["pools"]
+        assert none["pool"] == -1 and none["preempted"] == 0
+        assert none["writes"] == small["writes"] == big["writes"] > 0
+        assert none["reads"] >= small["reads"] >= big["reads"]
+    assert ho.replay(corpus, 1, 4, 2, (-1,)) != ho.replay(corpus, 2, 4, 2, (-1,))
+
+
+def _heldout(*args):
+    return subprocess.run([sys.executable, str(KV / "heldout.py"), *map(str, args)], capture_output=True, text=True)
+
+
+def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, session_fit):
+    """`heldout.py replay`, one row; `check`, the rerun's grid (each half's fit on each half's
+    table, steady and on the ramp, and the whole fit on the whole table) summarized; `summary` of
+    the rows, the generator against the table as a ratio with its standard error."""
+    corpus, fit = session_fit
+    r = _heldout("replay", corpus, "--half", "even", "--seed", 1, "--streams", 4, "--slots", 2, "--pools", "none,512")
+    assert r.returncode == 0, r.stderr
+    row = json.loads(r.stdout)
+    assert row["form"] == "table.even" and [p["pool"] for p in row["pools"]] == [-1, 512]
+    r = _heldout("replay", corpus, "--fit", fit, "--seed", 1, "--streams", 4, "--slots", 2, "--ramp", 3)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["form"] == "gen.fit.json" and json.loads(r.stdout)["K"] == 3
+    assert json.loads(_heldout("replay", corpus, "--whole", "--seed", 1, "--streams", 2, "--slots", 1).stdout)["form"] == "table.all"
+    out = tmp_path / "rows.jsonl"
+    r = _heldout("check", corpus, "--even", fit, "--odd", fit, "--whole", fit, "--seeds", 2, "--whole-seeds", 2,
+                 "--streams", 4, "--slots", 2, "--jobs", 2, "-o", out)
+    assert r.returncode == 0, r.stderr
+    rows = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(rows) == 2 * 2 * 2 * 2 + 2 * 2 * 2
+    assert {x["form"] for x in rows} == {"gen.even", "gen.odd", "gen.all", "table.even", "table.odd", "table.all"}
+    lines = r.stdout.splitlines()
+    assert lines[0].startswith("case") and len(lines) == 1 + 3 * 5          # K0 6M and 12M, K3 6M; four half cases and the whole
+    assert any("fit even on odd  held" in x for x in lines) and any("fit all  on all  whole" in x for x in lines)
+    assert all(" 2  2 | " in x for x in lines[1:])
+    assert _heldout("summary", out).stdout == r.stdout
+    one = tmp_path / "one.jsonl"
+    one.write_text("\n".join(json.dumps(x) for x in rows if x["seed"] == 1) + "\n")
+    assert "+-" in _heldout("summary", one).stdout                         # one seed: no standard error, 0
+    r = _heldout("replay", corpus, "--seed", 1)
+    assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
 
 
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):

@@ -1601,7 +1601,8 @@ numbers; the order is this note's.
     and −9 ± 5 (the second 2 points outside ±7 %, within one standard error, as before), the steady
     excess gone (+5 ± 9, −6 ± 7); reads still not carried between halves. Found and fixed on the
     way: a quantile table's top point the largest value, which made a sub-agent's tool time average
-    45 s against the corpus's 10.9 s (`agentx.table`).
+    45 s against the corpus's 10.9 s (`agentx.table`). The harness committed 2026-12-05 as
+    `kit/heldout.py` (`check` reruns the whole grid).
 
 72. **The plan, domains, and events in the contract (decided by the user 2026-11-09 and 2026-11-10,
     `DESIGN_REVIEW.md` §3.99 items 4 to 9 and 13, and the note "The generator in the abstract, a
