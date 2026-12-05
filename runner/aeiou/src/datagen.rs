@@ -1995,6 +1995,13 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         manifests.push(m);
     }
 
+    // each state root as found, before the gate: after it, a root shared with another host
+    // holds that host's files and no manifest yet
+    let seen = match &opts.state {
+        Some(_) => Some(crate::state::inspect_roots(loaded, &crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress })?),
+        None => None,
+    };
+    let seen = Mutex::new(seen);
     // the gate: no rank writes before every rank has checked; when it does not open, nothing
     // was written, and rank 0 takes back its manifests (never a resumed corpus's)
     if let Some(h) = hosts {
@@ -2113,7 +2120,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     let fill = st.out.lock().unwrap().0.clone();
                     let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
                     let mut said = Vec::new();
-                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, &mut said)?;
+                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, seen.lock().unwrap().take(), &mut said)?;
                     log_m.lock().unwrap().write_all(&said)?;
                     part
                 }

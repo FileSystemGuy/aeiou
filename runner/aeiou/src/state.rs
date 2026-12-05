@@ -580,23 +580,18 @@ fn settle(dir: &Path, m: &Value) -> Result<()> {
 /// host does not share with rank 0 (rank 0's probe is not there) is its own, and it writes that
 /// root's manifest; rank 0 writes the rest (`finish`). Returns this host's part, for rank 0.
 #[allow(clippy::too_many_arguments)]
-pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, fill: &Value, log: &mut impl Write) -> Result<Value> {
+pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, fill: &Value, seen: Option<Vec<Found>>, log: &mut impl Write) -> Result<Value> {
     let roots = roots(&loaded.ast)?;
     if roots.is_empty() {
         return Ok(json!({"host": host_record(rank), "roots": []}));
     }
     let ident = identity(loaded, cfg, place.compress)?;
     let start = fill_start(fill);
-    // what each root is, and the refusals that alone decides, before any walk
-    let mut found = Vec::new();
-    for r in &roots {
-        let dir = place.endpoints.path(place.root, r);
-        let f = inspect(&dir)?;
-        if let Found::Unknown(n) = f {
-            bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display());
-        }
-        found.push((r, dir, f));
-    }
+    let seen = match seen {
+        Some(s) => s,
+        None => inspect_roots(loaded, place)?,
+    };
+    let found: Vec<(&String, PathBuf, Found)> = roots.iter().zip(seen).map(|(r, f)| (r, place.endpoints.path(place.root, r), f)).collect();
     let ideal_named = loaded.ast.actors.values().all(|a| !crate::ast::body_has_run_order(&a.body));
     let mut plan_named = HashSet::new();
     let want = canonical(model, &roots, ranks, rank, rotate, Some(&mut plan_named))?;
@@ -665,6 +660,22 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
     Ok(json!({"host": host_record(rank), "roots": parts}))
 }
 
+/// What each state root is, in `roots` order, and the refusal that alone decides: on several
+/// hosts each looks before the start gate, while no host has written, since a root they share
+/// holds another host's files without a manifest once the writes begin.
+pub fn inspect_roots(loaded: &crate::Loaded, place: &Place<'_>) -> Result<Vec<Found>> {
+    let mut found = Vec::new();
+    for r in roots(&loaded.ast)? {
+        let dir = place.endpoints.path(place.root, &r);
+        let f = inspect(&dir)?;
+        if let Found::Unknown(n) = f {
+            bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display());
+        }
+        found.push(f);
+    }
+    Ok(found)
+}
+
 /// Rank 0, once every host's part is in (`parts`, by rank): each root every other host shares
 /// gets one manifest of every host's files; a root no other host shares is rank 0's own; a root
 /// some share and some do not is refused. The probes go. Returns a line a root.
@@ -719,7 +730,7 @@ pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i6
 /// `aeiou datagen` of the state on one host: `host_part` and `finish`.
 pub fn make(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, log: &mut impl Write) -> Result<Made> {
     let fill = new_fill(false);
-    let part = host_part(loaded, cfg, model, place, ranks, rank, rotate, &fill, log)?;
+    let part = host_part(loaded, cfg, model, place, ranks, rank, rotate, &fill, None, log)?;
     let lines = finish(loaded, cfg, place, ranks, rotate, &fill, &BTreeMap::from([(0, part)]))?;
     Ok(Made { lines })
 }

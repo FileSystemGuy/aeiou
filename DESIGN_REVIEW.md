@@ -16534,6 +16534,15 @@ at rotation 0. Tests: two ranks on one machine (`tests/state.rs`), a root both s
 of both, rank 0 marking it, a reset on both from the run's log) and a root each owns through its
 own `--endpoint` (each host's manifest; a run reading the other host's root refused; roots of two
 fills refused by the identity).
+*A race in it, fixed (2026-12-04, found by CI run 47451070602 on the version 0.7.0 bump).*
+Each host judged a state root (`state::inspect`: a manifest, nothing, or entries it cannot
+know) when its own share began, after the start gate; over a shared root a host that came to it
+once another had begun writing found that host's files and no manifest yet, and refused the
+root (`state::two_hosts_share_a_root` failed once on CI's slower host). Each host now judges
+every root before the gate (`state::inspect_roots`), while no host has written, and its share
+is written by what it saw then; a refusal it decides comes before the gate, so a refused
+datagen still leaves nothing behind. Test: `state::a_shared_root_is_judged_as_it_was_before_the_gate`,
+rank 1 judged late refused and judged early taken; the two-host tests 20 times green.
 
 *Stage 6's points (2026-12-04; Claude's ten points against P7 (g) and (h), the user's "I agree on
 5 and 7, proceed").* What a run already reported: the demand fingerprint, the abstract's hash, the

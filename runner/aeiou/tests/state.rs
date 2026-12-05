@@ -145,6 +145,31 @@ fn datagen_refuses_a_root_it_cannot_know() {
     assert!(e.contains("cannot be known"), "{e}");
 }
 
+/// Two hosts over one root: each looks at it before the start gate, and its share is written by
+/// what it saw then, so a host that comes to the root once the other has begun writing (its
+/// files there and no manifest yet) is not refused. Found by CI 2026-12-04, where rank 1 looked
+/// only after the gate and once refused rank 0's half-written root.
+#[test]
+fn a_shared_root_is_judged_as_it_was_before_the_gate() {
+    let p = plan(2, &[]);
+    let root = common_tmp("before-gate");
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let fill = state::new_fill(true);
+    state::place_probes(p.loaded, &place, &fill).unwrap();
+    let seen = [state::inspect_roots(p.loaded, &place).unwrap(), state::inspect_roots(p.loaded, &place).unwrap()];
+    let [s0, s1] = seen;
+    let part0 = state::host_part(p.loaded, p.cfg, p.model, &place, 2, 0, 0, &fill, Some(s0), &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}"));
+    // looked at now, the root holds rank 0's files and no manifest
+    let late = format!("{:#}", state::host_part(p.loaded, p.cfg, p.model, &place, 2, 1, 0, &fill, None, &mut std::io::sink()).err().unwrap());
+    assert!(late.contains("cannot be known"), "{late}");
+    let part1 = state::host_part(p.loaded, p.cfg, p.model, &place, 2, 1, 0, &fill, Some(s1), &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}"));
+    let parts = BTreeMap::from([(0, part0), (1, part1)]);
+    let lines = state::finish(p.loaded, p.cfg, &place, 2, 0, &fill, &parts).unwrap();
+    assert!(lines[0].contains("shared by all 2 hosts"), "{lines:?}");
+    assert_eq!(manifest(&root)["shared"], true);
+}
+
 /// A dirty root whose run left no order log is reset by every path the plan names and every
 /// canonical one, with a warning: a canonical file removed comes back, one rewritten is made
 /// again, a file the plan names that is not canonical goes.
