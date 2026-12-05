@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity. In the catalog it is `vector-search/faiss-ivf-ondisk`: application `faiss`, format `faiss-ivf-ondisk`, phase inference, domain ai. An example case (`sift1m-ivf1024-pq32`: vectors data), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `lists` holds 1,024 samples, slots of one file (38.3 MiB in 1 file), looked up by id; sizes lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB. `index` holds 1 sample, one a file (664.3 KiB in 1 file), looked up by id; sizes always 664.3 KiB. The one `gpu` actor (one per replica): on a file of `index`, open, fstat; 7 times: read `index_reads[r]`; on a file of `lists`, open, close; 20 times: 32 in parallel, each: twice: on a sample of `lists` drawn with replacement, read `ids` at an offset, read `size(c) − ids` at an offset; compute for 400 µs; close. Measured by dry run at 1 replica (2,572 ops: 2,567 read, 2 close, 2 open, 1 fstat; 48.3 MiB read, nothing written): read runs: small (28 KiB); read requests: small (28 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00195); reads its own writes: no; share of bytes read that are re-reads: some (42.3%); share of accessed bytes on the most accessed 1% of bytes: uniform (3.26%).
+Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity. In the catalog it is `vector-search/faiss-ivf-ondisk`: application `faiss`, format `faiss-ivf-ondisk`, phase inference, domain ai. An example case (`sift1m-ivf1024-pq32`: vectors data), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `lists` holds 1,024 samples, slots of one file (38.3 MiB in 1 file), looked up by id; sizes lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB. `index` holds 1 sample, one a file (664.3 KiB in 1 file), looked up by id; sizes always 664.3 KiB. The one `gpu` actor (one per replica): on a file of `index`, open, fstat; 7 times: read `index_reads[r]`; on a file of `lists`, open, close; 20 times: 32 in parallel, each: twice: on a sample of `lists` drawn with replacement, read `ids` at an offset, read `size(c) − ids` at an offset; compute for 400 µs; close. Measured by dry run at 1 replica (2,572 ops: 2,567 read, 2 close, 2 open, 1 fstat; 48.9 MiB read, nothing written): read runs: small (28 KiB); read requests: small (28 KiB); share of bytes read: read-only (100%); metadata ops per data op: none (0.00195); reads its own writes: no; share of bytes read that are re-reads: some (43.2%); share of accessed bytes on the most accessed 1% of bytes: uniform (3.22%).
 
 ## The account
 
@@ -61,9 +61,9 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3; the seeds differ on reread.
 
-Ops in all (seed 1): 2,572: 2,567 `read`, 2 `close`, 2 `open`, 1 `fstat`; 48.3 MiB read, nothing written.
+Ops in all (seed 1): 2,572: 2,567 `read`, 2 `close`, 2 `open`, 1 `fstat`; 48.9 MiB read, nothing written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -74,5 +74,5 @@ Ops in all (seed 1): 2,572: 2,567 `read`, 2 `close`, 2 `open`, 1 `fstat`; 48.3 M
 | `read_share` (share of bytes read) | read-only | 100% |
 | `metadata` (metadata ops per data op) | none | 0.00195 |
 | `reads_own_writes` (reads its own writes) | no | no |
-| `reread` (share of bytes read that are re-reads) | some | 42.3% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 3.26% |
+| `reread` (share of bytes read that are re-reads) | some | 43.2% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 3.22% |

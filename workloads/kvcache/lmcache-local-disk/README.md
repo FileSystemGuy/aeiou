@@ -32,7 +32,9 @@ G4), as of 2026-12-04 (contract 0.37); the cases give their own numbers.
   `read` or `write`, about half of them `stat`s), every file read one this run wrote, nearly every
   read a re-read, the reads skewed; one `mkdir` a G3 directory at the start.
 - *Concurrency.* A node's copies (`max(1, gpus_node div (tp × pp))`), each with `sessions_copy`
-  sessions and their sub-agents as lanes of one timeline, `slots` requests at once an engine;
+  sessions and their sub-agents as lanes of one timeline, `slots` requests at once an engine,
+  ~~each prefill as if alone~~ one prefill at a time an engine (a `prefill` resource, since
+  2026-12-04: vLLM's chunked prefill when the engine is prefill-bound);
   each adapter's lookups, loads, and stores on its own `store_lanes` (4) workers, its unlinks on
   `evict_lanes` (4). A load point (brief item 83 (i), stage 4): sessions arrive uniformly over
   [−H, W + M] on the demand clock, `sessions_copy × (H + W + M) ÷ life_s` a copy, about
@@ -50,7 +52,7 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
 ## Fidelity
 
 **Kind.** Three cases, all `unsettled`, each at 1 replica: `agentx-tiered`, `agentx-tiered-g4`,
-`agentx-scout-h100`. No example or use case.
+~~`agentx-scout-h100`~~ `agentx-scout-b200` (the H100 case retired 2026-12-04). No example or use case.
 
 **Evidence.**
 - *Traced:* the calls on a chunk file, from an `strace` capture of LMCache 0.5.5's multi-process
@@ -74,7 +76,10 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   the boundary falls at 10^1.5 s), think time, tool time, and steps a turn from `062126` so
   labelled. `life_s` from the same corpus (`kit/agentx.py life`).
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
-  eight H100s from a roofline (`compute_interim` 1), until the Scout capture calibrates them. The in-process connector's captures
+  ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
+  H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
+  Scout on B200 was found published (`DESIGN_REVIEW.md` §3.100, "Scout's variance, and the case
+  moved to B200"). The in-process connector's captures
   (2026-10-02 to 11-06, `kit/captures/`) are evidence of the retired form only; its tiers were
   held to LMCache's `LRUEvictionPolicy` request by request, and that was not repeated for this form.
 
@@ -98,7 +103,9 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
 tool times) is a function of the abstract, its parameters, the seed, and the replicas, and is
 fingerprinted: ~~`625f8b5e2e2c5331` for all three cases at seed 1 and one replica (2026-12-02,
 `DESIGN_REVIEW.md` §3.100, "Item 87: the group statement")~~ since stage 4 (2026-12-04,
-`DESIGN_REVIEW.md` §3.100, "Stage 4, built") `60e7a718e0ca2d3b` for `agentx-scout-h100` (13 sessions a copy) and `82bf35b206736a5d` for both
+`DESIGN_REVIEW.md` §3.100, "Stage 4, built") ~~`60e7a718e0ca2d3b` for `agentx-scout-h100` (13 sessions a copy) and `82bf35b206736a5d` for both
+agentx-tiered cases (40)~~ since contract 0.40's sites and the B200 case (2026-12-04)
+`3e4e6fda16a3fb5f` for `agentx-scout-b200` (160 sessions a copy) and `0f49020058fa858e` for both
 agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
@@ -132,10 +139,15 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   from a human's input to the first token of the turn's last request, a turn the cut at W + M
   leaves open reported and not counted; the counts `requests`, `recompute_tokens`, and
   `g2_no_room`). The agentx-tiered
-  cases keep 40 sessions a copy on 16 slots, saturated on the interim compute.
+  cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` 160 on B200,
+  calibrated over twelve seeds pooled (brief item 90, 2026-12-04).
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
-  miss costs no GPU time~~ A request's compute is P3's interim curve, prefill as if alone (never
-  slowed by the decodes it shares a step with) and decode a fixed time a token at a full batch;
+  miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one
+  request at a time an engine (since 2026-12-04; never slowed by the decodes it shares a step with)
+  and decode a fixed time a token at a full batch; G1 holds a running request's whole window of the
+  local layers with its blocks (since 2026-12-04, in place of a window reserved for every slot),
+  whatever the request's length, and keeps the window's blocks as unheld entries after it;
   G2's room is the plan's at the request's instant. The classifier's labels are 89 % right on
   `cc-traces-0`, and `062126`'s tool gaps are 2.3 times `cc-traces-0`'s, of unknown cause.
 

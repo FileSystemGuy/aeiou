@@ -1458,9 +1458,12 @@ reasoning in `DESIGN_REVIEW.md` §3.52.
 
   | | writer trace | `kv_cache_shared` | reader trace | `kv_cache_shared_reader` |
   |---|---|---|---|---|
-  | chunks stored (`rename`) | 370 | 381 (364 to 389) | 0 | 0 |
-  | chunks loaded | 755 | ~~632 (632 to 780)~~ 595 (595 to 781) | 1,124 | ~~950 (950 to 1,111)~~ 902 (902 to 1,113) |
-  | `stat` | 1,418 | 1,336 (1,336 to 1,480) | 1,564 | 1,499 (1,499 to 1,631) |
+  | chunks stored (`rename`) | 370 | ~~381~~ 387 (364 to 389) | 0 | 0 |
+  | chunks loaded | 755 | ~~632 (632 to 780)~~ ~~595~~ 699 (595 to 781) | 1,124 | ~~950 (950 to 1,111)~~ ~~902~~ 1,018 (902 to 1,113) |
+  | `stat` | 1,418 | ~~1,336~~ 1,464 (1,336 to 1,480) | 1,564 | ~~1,499~~ 1,622 (1,499 to 1,631) |
+
+  (2026-12-04: contract 0.40 named the abstract's draws by their bindings, so seed 1 drew anew; its
+  new counts lie within the ranges the seeds gave before.)
 
   The engine on this backend stored, held, and loaded exactly what the engine on local
   disk did. `--judge`: ~~two rows outside for the writer (the reuse distance of the reads,

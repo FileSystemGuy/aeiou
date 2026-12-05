@@ -865,8 +865,9 @@ fn the_diskann_build_case_is_the_run_its_trace_fitted() {
 /// every value it now requires: the index, the search's configuration, its load, and its CPU.
 #[test]
 fn the_diskann_search_cases_are_the_runs_their_traces_fitted() {
+    // fingerprints drawn anew 2026-12-04, when contract 0.40 named the draws by their bindings (brief item 91)
     let w = crate::common::workloads().display().to_string();
-    for (case, fp, ops) in [("sift1m-nocache", "ecbaca064f7812d0", "109840"), ("sift1m-cache", "49dcd7182152e40a", "115416")] {
+    for (case, fp, ops) in [("sift1m-nocache", "1ba55b89b5338ee6", "109980"), ("sift1m-cache", "0677a5b46305dddd", "115476")] {
         let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--replicas", "1", "--seed", "1"]);
         assert_eq!(code, 0, "{err}");
         assert!(line(&out, "case ").contains(&format!("/{case}  run diskann_search")), "{out}");
@@ -888,7 +889,7 @@ fn the_faiss_case_is_the_run_its_trace_fitted() {
     let (code, out, err) = aeiou(&["dry-run", "--case", "sift1m-ivf1024-pq32", "--workloads", &w, "--replicas", "1", "--seed", "1"]);
     assert_eq!(code, 0, "{err}");
     assert!(line(&out, "case ").contains("/sift1m-ivf1024-pq32  run faiss_ivf_ondisk"), "{out}");
-    assert_eq!(line(&out, "fingerprint "), "fingerprint d7deee5f942abc7e");
+    assert_eq!(line(&out, "fingerprint "), "fingerprint 8a081d29b69dd411");
     assert!(line(&out, "  ops ").starts_with("  ops 2572 "), "{out}");
     let file = crate::common::workload_ast("faiss_ivf_ondisk.ast.json").display().to_string();
     let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
@@ -932,7 +933,7 @@ fn the_lmcache_cases_are_the_runs_the_old_defaults_made() {
     let small = ["--param", "concurrency=2", "--param", "warm=50", "--param", "requests=50"];
     let required = "chunk_bytes, concurrency, context, decode_per_token, keep, prefill_per_token, prefill_step, requests, retain, reuse, sys_pop, sys_prompts, sys_tokens, turn_in, turn_out, warm";
     // (lmcache-local-disk/chat-64-slots, 9f7017e7011639d5 and 1,590 ops, until its abstract was retired 2026-11-14, §3.99)
-    for (ast, fingerprint, ops) in [("lmcache_shared_fs", "c7d83399ee6948bc", 3417), ("lmcache_shared_fs_reader", "382dba518a89c85f", 2986)] {
+    for (ast, fingerprint, ops) in [("lmcache_shared_fs", "6cb0af3ccdfbee21", 3455), ("lmcache_shared_fs_reader", "6dcec02a03d1b7c0", 3101)] {
         let mut a = vec!["dry-run", "--case", "lmcache-shared-fs/chat-64-slots", "--workloads", &w, "--replicas", "1", "--seed", "1", "--case-run", ast];
         a.extend(small);
         let (code, out, err) = aeiou(&a);

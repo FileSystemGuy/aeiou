@@ -131,7 +131,7 @@ def _script(tmp_path, line, name="w"):
                       f"w = Workload('{name}')\n{line}\n"
                       "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
                       "with w.actor('a') as a:\n"
-                      "    a.stat(ds.pick())\n")
+                      "    a.stat(a.let('f', ds.pick()))\n")
     return script
 
 
@@ -233,7 +233,7 @@ def test_the_child_prints_every_ast_of_its_script(tmp_path, flags):
     script = _script(tmp_path, "w.param('n', 3)")
     script.write_text(script.read_text() + "v = Workload('v')\n"
                       "e = v.dataset('e', pattern='e/{id}', layout='whole', access='map', count=1, size=const(1), seed=1)\n"
-                      "with v.actor('b') as b:\n    b.stat(e.pick())\n")
+                      "with v.actor('b') as b:\n    b.stat(b.let('f', e.pick()))\n")
     r = _child(tmp_path, script, *flags)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)

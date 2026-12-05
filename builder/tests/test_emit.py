@@ -18,7 +18,7 @@ def _tiny(name="tiny"):
     w = Workload(name)
     d = w.dataset("d", pattern="d/{id}", layout="whole", access="map", count=4, size=const(1), seed=1)
     with w.actor("a") as a:
-        a.stat(d.pick())
+        a.stat(a.let("f", d.pick()))
     return w
 
 

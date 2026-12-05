@@ -59,6 +59,8 @@ fn hashes_match_check_py() {
     // unchanged; all again the same day for contract 0.22, no `published` or `entry` in a `submit` or an `on_evict`
     // body, every fingerprint unchanged; all again 2026-11-23 for contract 0.29, a cache one layer, the floor raised
     // to it from 0.23 so every abstract carries it, every fingerprint unchanged).
+    // 2026-12-04: contract 0.40, `sites: "binding"` (brief item 91), the six abstracts that draw regenerated, their
+    // draws named by their bindings and so drawn anew: diskann_search, faiss_ivf_ondisk, and the two shared-store ones here
     let want = [
         // 2026-10-23: the job's and the model's values required (its unsettled case four-items), `buf` and `meta_buf`
         // the st_blksize of its input namespaces (contract 0.12), DESIGN_REVIEW §3.78
@@ -86,7 +88,7 @@ fn hashes_match_check_py() {
         ("diskann_build", "1cc2ae9ea21d0743df4e86daed484069fa94a459b1204eb69af1ccb6b6d75c4b"),
         // 2026-10-23: the index (as diskann_build names it, its sectors derived), the search's configuration, its
         // load, and its CPU required (the traced examples sift1m-nocache and sift1m-cache), DESIGN_REVIEW §3.78
-        ("diskann_search", "9cd7346f7d67807c7d89c4a35e4114b1eab764501293473977297c31b4fa84cb"),
+        ("diskann_search", "710bd909717f83d2169f4e261b7ea32024edd166aacdde119138a21886966d54"),
         // 2026-10-15 (RC1 review): a step takes the shards whose first sample is in its batch, for
         // any batch and samples_per_file, in place of `every(samples_per_file div batch)`; the
         // fingerprints where batch divides samples_per_file unchanged; the three again 2026-10-22, the job's and the GPU's
@@ -96,11 +98,11 @@ fn hashes_match_check_py() {
         ("hdf5_map", "2d3007ef03dc75dc7c601767ab4cac8f5cb3c91a5eb63a0f5614fc77fd4da3d8"),
         // 2026-10-23: the index, the search's configuration, its load, and its CPU required, the prefetch threads
         // derived (the traced example sift1m-ivf1024-pq32), DESIGN_REVIEW §3.78
-        ("faiss_ivf_ondisk", "2dd174b805205e82907056c947fb174b7311fd7760df88c67631b544a3e4bdac"),
+        ("faiss_ivf_ondisk", "e9139d8b2a9cc182ce41c42b91b426099e5b201e4c5aafef3f30c713f98c26d4"),
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
         // and `buf` the st_blksize of the store (contract 0.12)
-        ("lmcache_shared_fs", "b56c6fc8e2cb366e8ae6107725a431cf1865c2a050b0b48a55a2e4a44349231d"),
-        ("lmcache_shared_fs_reader", "82be827be003ed1d4c8a7c7beef3df7f1e276b09c704cfbd1fa1cda215f99673"),
+        ("lmcache_shared_fs", "95ea780449904586b1d17ad9034119e5062f27e342e2bab742aca707923be741"),
+        ("lmcache_shared_fs_reader", "6f9d8813eac29a81591da0f700af25f8b61bd54500466659f48a2ef3dad45827"),
     ];
     for (name, sha) in want {
         let loaded = aeiou::load(&crate::common::workload_ast(name)).unwrap();
@@ -147,9 +149,9 @@ fn golden_fingerprints() {
         // safetensors_load at the values its defaults held until 2026-10-23 (its unsettled case five-tensors; DESIGN_REVIEW §3.78)
         ("safetensors_load", 1, &crate::common::SAFETENSORS, 0xbdf90abfc4404713, 98728),
         // diskann_search at the values its defaults held until 2026-10-23 (no case holds them; DESIGN_REVIEW §3.78)
-        ("diskann_search", 1, &[("n", "999999995"), ("dim", "128"), ("degree", "64"), ("pq_code", "32"), ("beam", "4"), ("hops", r#"{"empirical": {"values": [24, 25, 26, 27, 28, 29, 30], "weights": [1, 135, 536, 269, 47, 9, 2]}}"#), ("entry", r#"{"hotset": {"fraction": 2e-7, "weight": 1.0}}"#), ("near", r#"{"hotset": {"fraction": 1e-5, "weight": 1.0}}"#), ("node_cache", "0"), ("rerank", "500000"), ("queries", "100"), ("threads", "2")], 0x4b25fcd827dbfa0f, 21970),
+        ("diskann_search", 1, &[("n", "999999995"), ("dim", "128"), ("degree", "64"), ("pq_code", "32"), ("beam", "4"), ("hops", r#"{"empirical": {"values": [24, 25, 26, 27, 28, 29, 30], "weights": [1, 135, 536, 269, 47, 9, 2]}}"#), ("entry", r#"{"hotset": {"fraction": 2e-7, "weight": 1.0}}"#), ("near", r#"{"hotset": {"fraction": 1e-5, "weight": 1.0}}"#), ("node_cache", "0"), ("rerank", "500000"), ("queries", "100"), ("threads", "2")], 0xf7c3e3e611ae18c9, 21990),
         // faiss_ivf_ondisk at the values its defaults held until 2026-10-23 (no case holds them; DESIGN_REVIEW §3.78)
-        ("faiss_ivf_ondisk", 1, &[("threads", "2"), ("calls", "100"), ("batch", "1"), ("nprobe", "64"), ("list_pop", r#"{"zipf": {"s": 0.2}}"#), ("distance", "400000"), ("lists", "1000000"), ("list_bytes", r#"{"lognormal": {"median": 40960, "sigma": 0.4}}"#), ("code_size", "32"), ("index_bytes", "553779476"), ("index_reads", "[8192, 536862720, 8192, 122880, 8192, 16769024, 8192]")], 0x42c16b5296ebaefc, 25612),
+        ("faiss_ivf_ondisk", 1, &[("threads", "2"), ("calls", "100"), ("batch", "1"), ("nprobe", "64"), ("list_pop", r#"{"zipf": {"s": 0.2}}"#), ("distance", "400000"), ("lists", "1000000"), ("list_bytes", r#"{"lognormal": {"median": 40960, "sigma": 0.4}}"#), ("code_size", "32"), ("index_bytes", "553779476"), ("index_reads", "[8192, 536862720, 8192, 122880, 8192, 16769024, 8192]")], 0x8c232e4db3b251fc, 25612),
         // re-recorded 2026-10-23 (§3.78): `sectors` derived from `degree` 64, 200,001 at these million points where
         // 1,000 were given, so the layout writes twelve more calls of 64 MiB and a sector
         (
@@ -165,8 +167,8 @@ fn golden_fingerprints() {
         // `sys_per_slot`'s `when` moves its site again, the same way (with one prompt size the op counts are unchanged)
         // (lmcache_local_disk: 0x9f7017e7011639d5, 1,590 ops, until it was retired 2026-11-14, §3.99)
         // the same request stream on LMCache's fs:// backend, and the cold engine on the store it leaves (2026-10-02, §3.52)
-        ("lmcache_shared_fs", 1, &[("concurrency", "2"), ("warm", "50"), ("requests", "50")], 0xc7d83399ee6948bc, 3417),
-        ("lmcache_shared_fs_reader", 1, &[("concurrency", "2"), ("warm", "50"), ("requests", "50")], 0x382dba518a89c85f, 2986),
+        ("lmcache_shared_fs", 1, &[("concurrency", "2"), ("warm", "50"), ("requests", "50")], 0x6cb0af3ccdfbee21, 3455),
+        ("lmcache_shared_fs_reader", 1, &[("concurrency", "2"), ("warm", "50"), ("requests", "50")], 0x6dcec02a03d1b7c0, 3101),
         // the container workloads (contract 0.2, 2026-09-30), at builder/tests/test_formats.py's configurations
         // and, since 2026-10-22, the defaults their job and GPU values had (required since; DESIGN_REVIEW §3.78)
         ("tfrecord_stream", 2, &[("samples", "768"), ("samples_per_file", "128"), ("batch", "32"), ("steps", "8"), ("cycle", "2"), ("prefetch", "1"), ("step_time", "105000000"), ("decode", "0"), ("sample_median", "112640")], 0xd48ec6c021d88539, 263),

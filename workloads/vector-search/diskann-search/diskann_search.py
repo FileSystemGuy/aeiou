@@ -77,7 +77,8 @@ with w.actor("gpu") as gpu:
                 with thread.parallel("nb", P.beam) as nb:                # its neighbours
                     near = nb.let("near", index.pick(P.near))
                     nb.read(f, P.sector, offset=near.offset)
-            with thread.loop("hop", draw(P.hops)) as hop:
+            nhop = thread.draw("nhop", P.hops)
+            with thread.loop("hop", nhop) as hop:
                 with thread.parallel("bm", P.beam) as beam:
                     sec = beam.let("sec", index.pick())
                     beam.read(f, P.sector, offset=sec.offset)

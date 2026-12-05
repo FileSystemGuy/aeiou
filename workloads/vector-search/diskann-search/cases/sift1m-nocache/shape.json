@@ -1,12 +1,12 @@
 {
-  "shape_version": 3,
+  "shape_version": 4,
   "tool": "aeiou-catalog",
   "runs": [
     {
       "ast": "diskann_search",
-      "ast_sha256": "ece9a3305571c74194cb5801e84ae8e8aa4b4165afe19b0971d1e94bbce6ccb4",
+      "ast_sha256": "79a45f18ca156ea428c50b7a59aa38488bb103483cfbeaba98fe48fa369ed422",
       "params": "case.lock.json",
-      "params_sha256": "bc09e8cfd359907d4a1472d539e537dbd63a80f3f51daacb48c068013985d637",
+      "params_sha256": "2fba55142f52bc99716346563b74be358c5f76981dc24309e554b7ad0db5008d",
       "replicas": 1,
       "seeds": [
         1,
@@ -20,14 +20,16 @@
       },
       "stable": true,
       "moving": [],
-      "ops": 109840,
+      "fingerprint": "1ba55b89b5338ee6",
+      "demand": null,
+      "ops": 109980,
       "counts": {
         "close": 3,
         "lseek": 3,
         "open": 3,
-        "read": 109831
+        "read": 109971
       },
-      "bytes_read": 481863687,
+      "bytes_read": 482437127,
       "bytes_written": 0,
       "datasets": [
         {
@@ -76,8 +78,8 @@
           "class": "read-only"
         },
         "metadata": {
-          "value": 5.45638e-05,
-          "spread": 9.73157e-08,
+          "value": 5.45598e-05,
+          "spread": 8.32952e-08,
           "class": "none"
         },
         "reads_own_writes": {
@@ -86,13 +88,13 @@
           "class": "no"
         },
         "reread": {
-          "value": 0.237097,
-          "spread": 0.00117603,
+          "value": 0.23804,
+          "spread": 0.00118887,
           "class": "some"
         },
         "skew": {
-          "value": 0.0547249,
-          "spread": 0.000276352,
+          "value": 0.0544862,
+          "spread": 0.000220148,
           "class": "uniform"
         }
       }

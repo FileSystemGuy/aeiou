@@ -68,9 +68,11 @@ from .describe import Describer
 from .nodes import BuildError
 from .validate import validate
 
-SHAPE_VERSION = 3               # 2 (2026-10-14): the op counts, bytes, and each dataset's projection, which the description quotes;
-                                # 3 (2026-10-22): reread and skew over extents, no block (DESIGN_REVIEW.md §3.79)
+SHAPE_VERSION = 4               # 2 (2026-10-14): the op counts, bytes, and each dataset's projection, which the description quotes;
+                                # 3 (2026-10-22): reread and skew over extents, no block (DESIGN_REVIEW.md §3.79);
+                                # 4 (2026-12-04): the plan's fingerprint and the demand, the first seed's (brief item 91 (d), `write --same-plan`)
 SEEDS = (1, 2, 3)
+FLOOR_SEEDS = tuple(range(1, 13))   # a windowed case's floor, its seeds' judged instances pooled (brief item 90, 2026-12-04)
 START = 64                      # the shortest check length tried is the case's over this
 METADATA = ("open", "close", "stat", "fstat", "readdir", "mkdir", "rmdir", "unlink", "rename", "truncate", "ftruncate", "fallocate")
 DATA = ("read", "write")
@@ -446,7 +448,7 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
 # A case's SLA, `result.group.MEASURE.pPP_cCC_s <= T`, and the host's lateness budget, a constraint
 # `invalid = true` over `result.group.MEASURE.late_pPP_s` (DESIGN_REVIEW.md §3.100, P7 (a) to (c),
 # and "Stage 4's points" (9))
-SLA = re.compile(r"^\s*result\.group\.([A-Za-z_]\w*)\.p(\d+)_c\d+_s\s*<=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*$")
+SLA = re.compile(r"^\s*result\.group\.([A-Za-z_]\w*)\.p(\d+)_c(\d+)_s\s*<=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*$")
 LATENESS = re.compile(r"^\s*result\.group\.[A-Za-z_]\w*\.late_p\d+_s\s*<=")
 
 
@@ -481,7 +483,7 @@ def _check_load_point(case: dict, rec: dict, path, root, problems: Problems) -> 
     if len(slas) != 1:
         problems.add(path, root, "alpha needs the case's SLA, one [[constraint]] `result.group.MEASURE.pPP_cCC_s <= SECONDS`")
         return
-    measure, pp, threshold = slas[0].group(1), slas[0].group(2), float(slas[0].group(3))
+    measure, pp, cc, threshold = slas[0].group(1), slas[0].group(2), slas[0].group(3), float(slas[0].group(4))
     shape_path = case["dir"] / "shape.json"
     try:
         runs = json.loads(shape_path.read_text(encoding="utf-8"))["runs"]
@@ -491,6 +493,22 @@ def _check_load_point(case: dict, rec: dict, path, root, problems: Problems) -> 
     for r in runs:
         if current.get(r.get("ast")) != r.get("ast_sha256"):
             continue        # a shape of another abstract: stale, which the check reports, and `write` measures again
+        pooled = r.get("floor")
+        if pooled is not None:
+            # the floor over FLOOR_SEEDS pooled, its percentile's upper bound (brief item 90)
+            f = pooled.get("groups", {}).get(measure)
+            seeds = pooled.get("seeds")
+            if f is None:
+                problems.add(shape_path, root, f"run {r.get('ast')}: no measured group `{measure}` judged in its dry runs, which the SLA reads")
+            elif f"p{pp}_c{cc}_ns" not in f:
+                problems.add(shape_path, root, f"run {r.get('ast')}: the floor of `{measure}` over {seeds} seeds is not recorded at p{pp}'s {cc} % bound")
+            elif f[f"p{pp}_c{cc}_ns"] is None:
+                problems.add(path, root, f"run {r.get('ast')}: the floor of `{measure}` over {seeds} seeds pooled: too few judged instances to bound its p{pp} at {cc} %")
+            elif f[f"p{pp}_c{cc}_ns"] / 1e9 > alpha * threshold:
+                problems.add(path, root, f"run {r.get('ast')}: the floor of `{measure}` on ideal storage over {seeds} seeds pooled, p{pp}'s {cc} % bound "
+                                         f"{f[f'p{pp}_c{cc}_ns'] / 1e9:.3f} s, is over alpha × the SLA's threshold, {alpha} × {threshold} s = "
+                                         f"{alpha * threshold:.3f} s: the load does not fit its compute")
+            continue
         g = (r.get("groups") or {}).get(measure)
         if g is None:
             problems.add(shape_path, root, f"run {r.get('ast')}: no measured group `{measure}` judged in its dry run, which the SLA reads")
@@ -585,16 +603,68 @@ def runner_args(ast: pathlib.Path, name: str, params: pathlib.Path | None) -> li
     return out
 
 
-def _dry_run(runner: str, run: dict, gpus: int, seed: int, length: tuple | None, tmp: pathlib.Path) -> dict:
+def _dry_run(runner: str, run: dict, gpus: int, seed: int, length: tuple | None, tmp: pathlib.Path, instances: bool = False) -> dict:
     out = tmp / f"{run['abstract']['doc']['name']}.{seed}.{length[1] if length else 'case'}.json"
     cmd = [runner, "dry-run", *runner_args(run["abstract"]["path"], run.get("ast"), run["params"]), "--replicas", str(gpus), "--seed", str(seed),
            "--metrics-json", str(out)]
     if length:
         cmd += ["--param", f"{length[0]}={length[1]}"]
+    if instances:
+        cmd += ["--instances", str(out.with_suffix(".jsonl"))]
     p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     if p.returncode:
         raise BuildError(f"{' '.join(cmd)}: exit {p.returncode}\n{p.stderr.strip()}")
-    return json.loads(out.read_text(encoding="utf-8"))
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    if instances:
+        doc["instances"] = _instances(out.with_suffix(".jsonl"))
+        out.with_suffix(".jsonl").unlink()
+    return doc
+
+
+def _instances(path: pathlib.Path) -> dict:
+    """A dry run's `--instances` file: each judged instance's planned D (the floor on ideal
+    storage), by measure."""
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            out.setdefault(r["measure"], []).append(r["planned_ns"])
+    return out
+
+
+def bound_rank(n: int, p: float, conf: float) -> int | None:
+    """The rank, from 1, of the order statistic that bounds the `p`th quantile above with
+    confidence `conf` among `n` values, distribution-free: the least r with P(Binomial(n, p) < r)
+    >= conf; None when none up to n does. The runner's `case::bound_rank`, the same arithmetic."""
+    lp, lq = math.log(p), math.log(1 - p)
+    term = n * lq
+    cum, target = term, math.log(conf)
+    for k in range(n):
+        if cum >= target:
+            return k + 1
+        term += math.log(n - k) - math.log(k + 1) + lp - lq
+        cum = max(cum, term) + math.log1p(math.exp(-abs(cum - term)))
+    return None
+
+
+def _floor_stats(values: list) -> dict:
+    """A measured group's floor over seeds pooled: its count, and at p50, p90, p95, and p99 the
+    nearest-rank value and its 95 % upper bound (`bound_rank`; None when too few to bound)."""
+    v, out = sorted(values), {"n": len(values)}
+    for pp in (50, 90, 95, 99):
+        out[f"p{pp}_ns"] = v[math.ceil(pp / 100 * len(v)) - 1] if v else None
+        r = bound_rank(len(v), pp / 100, 0.95)
+        out[f"p{pp}_c95_ns"] = v[r - 1] if r else None
+    return out
+
+
+def _floor_of(started: list) -> dict:
+    """The floor over FLOOR_SEEDS pooled, from their dry runs' instances: by measure."""
+    pooled = {}
+    for f in started:
+        for m, v in f.result()["instances"].items():
+            pooled.setdefault(m, []).extend(v)
+    return {"seeds": len(started), "groups": {m: _floor_stats(v) for m, v in sorted(pooled.items())}}
 
 
 def _median(xs: list):
@@ -673,9 +743,9 @@ def _cost(recorded: dict | None) -> float:
     return ops if isinstance(ops, int) else math.inf
 
 
-def _start(runner: str, run: dict, gpus: int, length: tuple | None, pool, tmp, cost=math.inf) -> list:
+def _start(runner: str, run: dict, gpus: int, length: tuple | None, pool, tmp, cost=math.inf, seeds=SEEDS, instances=False) -> list:
     """The dry runs of every seed at one length, queued on the scheduler."""
-    return [pool.submit(cost, _dry_run, runner, run, gpus, seed, length, tmp) for seed in SEEDS]
+    return [pool.submit(cost, _dry_run, runner, run, gpus, seed, length, tmp, instances) for seed in seeds]
 
 
 def _gathered(started: list) -> tuple[dict, list[dict], dict]:
@@ -719,7 +789,11 @@ def begin_shape(runner: str, run: dict, gpus: int, length_param: str | None, poo
     tmp = tempfile.TemporaryDirectory(prefix="aeiou-catalog.")
     state = {"run": run, "runner": runner, "replicas": gpus, "param": length_param, "full": full, "levels": levels,
              "pool": pool, "tmp": tmp, "cost": _cost(previous), "first": _first_level(levels, previous) if levels else 0}
-    state["own"] = _start(runner, run, gpus, (length_param, full) if full else None, pool, pathlib.Path(tmp.name), state["cost"])
+    windowed = _windowed(run["abstract"]["doc"])
+    state["own"] = _start(runner, run, gpus, (length_param, full) if full else None, pool, pathlib.Path(tmp.name), state["cost"], instances=windowed)
+    # a windowed case's floor (brief item 90): the case's own length's seeds and FLOOR_SEEDS' others, pooled
+    state["floor"] = (state["own"] + _start(runner, run, gpus, (length_param, full) if full else None, pool, pathlib.Path(tmp.name), state["cost"],
+                                            seeds=FLOOR_SEEDS[len(SEEDS):], instances=True)) if windowed else None
     state["started"] = {}
     if state["first"]:
         state["started"][state["first"]] = _start(runner, run, gpus, (length_param, levels[state["first"]]), pool, pathlib.Path(tmp.name), state["cost"])
@@ -756,9 +830,10 @@ def finish_shape(state: dict, attrs: dict) -> dict:
             while not holds(i):
                 i -= 1
         check = levels[i] if levels else None
+        floor = _floor_of(state["floor"]) if state["floor"] else None
     finally:
         # on an error the dry runs not begun are dropped, the rest finish before their directory goes
-        waiting = [f for fs in started.values() for f in fs] + state["own"]
+        waiting = [f for fs in started.values() for f in fs] + (state["floor"] or state["own"])
         for f in waiting:
             f.cancel()
         concurrent.futures.wait(waiting)
@@ -771,11 +846,15 @@ def finish_shape(state: dict, attrs: dict) -> dict:
            "params": run["params"].name if run["params"] else None, "params_sha256": _sha256(run["params"]) if run["params"] else None,
            "replicas": state["replicas"], "seeds": list(SEEDS),
            "length": None if full is None else {"param": length_param, "case": full, "check": check},
-           "stable": not moving, "moving": moving, "ops": first["total"]["ops"],
+           "stable": not moving, "moving": moving,
+           # the plan and the demand (contract 0.30) of the first seed at the case's length: what `--same-plan` holds an edit to
+           "fingerprint": first.get("fingerprint"), "demand": first.get("demand"), "ops": first["total"]["ops"],
            "counts": dict(sorted(first["total"]["counts"].items())), "bytes_read": first["total"]["bytes_read"],
            "bytes_written": first["total"]["bytes_written"], "datasets": first.get("datasets", []), "attributes": {}}
     if first.get("groups"):           # a load point's measured groups, judged in its window (stage 4, point (9))
         out["groups"] = first["groups"]
+    if floor is not None:             # and their floor over FLOOR_SEEDS pooled, which `alpha` judges (brief item 90)
+        out["floor"] = floor
     for name in MEASURES:
         out["attributes"][name] = {"value": _round(med[name]), "spread": _round(spread[name]), "class": classify(attrs[name], med[name])}
     return out
@@ -787,12 +866,12 @@ def shape(runner: str, run: dict, gpus: int, length_param: str | None, attrs: di
     return finish_shape(begin_shape(runner, run, gpus, length_param, pool, previous), attrs)
 
 
-COUNTED = ("ops", "counts", "bytes_read", "bytes_written", "datasets", "groups")   # the first seed's, at the case's length; exact
+COUNTED = ("fingerprint", "demand", "ops", "counts", "bytes_read", "bytes_written", "datasets", "groups")   # the first seed's, at the case's length; exact
 
 
 def _counted(first: dict) -> dict:
     """What a shape records of the first seed's dry run at the case's own length, as `shape` records it."""
-    return {"ops": first["total"]["ops"], "counts": dict(first["total"]["counts"]), "bytes_read": first["total"]["bytes_read"],
+    return {"fingerprint": first.get("fingerprint"), "demand": first.get("demand"), "ops": first["total"]["ops"], "counts": dict(first["total"]["counts"]), "bytes_read": first["total"]["bytes_read"],
             "bytes_written": first["total"]["bytes_written"], "datasets": first.get("datasets", []), "groups": first.get("groups") or None}
 
 
@@ -813,17 +892,26 @@ def begin_recheck(runner: str, run: dict, gpus: int, recorded: dict, pool) -> di
     length, cost = recorded["length"], _cost(recorded)
     tmp = tempfile.TemporaryDirectory(prefix="aeiou-catalog.")
     full = pool.submit(cost, _case_run, runner, run, gpus, recorded, pathlib.Path(tmp.name)) if _short(recorded) else None
-    seeds = _start(runner, run, gpus, (length["param"], length["check"]) if length else None, pool, pathlib.Path(tmp.name), cost)
-    return {"recorded": recorded, "tmp": tmp, "full": full, "seeds": seeds}
+    windowed = "floor" in recorded
+    seeds = _start(runner, run, gpus, (length["param"], length["check"]) if length else None, pool, pathlib.Path(tmp.name), cost,
+                   instances=windowed and length is None)
+    floor = None
+    if windowed:            # the floor over FLOOR_SEEDS at the case's own length, its first seeds' runs reused when they are those
+        case_len = (length["param"], length["case"]) if length else None
+        floor = (seeds + _start(runner, run, gpus, None, pool, pathlib.Path(tmp.name), cost, seeds=FLOOR_SEEDS[len(SEEDS):], instances=True)
+                 if length is None else _start(runner, run, gpus, case_len, pool, pathlib.Path(tmp.name), cost, seeds=FLOOR_SEEDS, instances=True))
+    return {"recorded": recorded, "tmp": tmp, "full": full, "seeds": seeds, "floor": floor}
 
 
 def finish_recheck(state: dict, attrs: dict) -> list[str]:
     """The measures and counts that differ from the recorded ones, from what `begin_recheck` queued."""
-    recorded, waiting = state["recorded"], state["seeds"] + ([state["full"]] if state["full"] else [])
+    floor_runs = state.get("floor") or []
+    recorded, waiting = state["recorded"], state["seeds"] + ([state["full"]] if state["full"] else []) + [f for f in floor_runs if f not in state["seeds"]]
     try:
         med, _, first = _gathered(state["seeds"])
         if state["full"] is not None:
             first = state["full"].result()
+        floor = _floor_of(floor_runs) if floor_runs else None
     finally:
         for f in waiting:
             f.cancel()
@@ -831,7 +919,7 @@ def finish_recheck(state: dict, attrs: dict) -> list[str]:
         state["tmp"].cleanup()
     counted = _counted(first)
     return (_agrees(attrs, med, {n: a["value"] for n, a in recorded["attributes"].items()})
-            + [n for n in COUNTED if counted[n] != recorded.get(n)])
+            + [n for n in COUNTED if counted[n] != recorded.get(n)] + (["floor"] if floor is not None and floor != recorded["floor"] else []))
 
 
 def recheck(runner: str, run: dict, gpus: int, recorded: dict, attrs: dict, pool) -> list[str]:
@@ -959,6 +1047,25 @@ def stale_shapes(mechanisms: list[dict], root: pathlib.Path, attrs: dict, runner
     problems += [f"{_rel(path, root)}: {run['ast']}: the dry run no longer gives the recorded {', '.join(differ)} (aeiou-catalog write)"
                  for (path, run, _, _), differ in zip(current, differs) if differ]
     return problems
+
+
+def plan_moved(before: dict, shapes: dict, root: pathlib.Path) -> list[str]:
+    """`write --same-plan`: each run of a shape measured now whose plan's fingerprint or demand
+    is not the one its shape recorded before (`before`, `_previous`'s by path), or that recorded
+    none, in words."""
+    out = []
+    for path, text in shapes.items():
+        for s in json.loads(text)["runs"]:
+            old = before.get(path, {}).get(s["ast"])
+            if old is None:
+                continue                # a new run: nothing recorded to hold it to
+            if "fingerprint" not in old:
+                out.append(f"{_rel(path, root)}: {s['ast']}: its shape recorded no plan to hold to (--same-plan)")
+                continue
+            what = [f"{k} {old.get(k) or 'none'} to {s.get(k) or 'none'}" for k in ("fingerprint", "demand") if old.get(k) != s.get(k)]
+            if what:
+                out.append(f"{_rel(path, root)}: {s['ast']}: its plan moved, {', '.join(what)} (--same-plan); nothing written")
+    return out
 
 
 # ---------------------------------------------------------------- the descriptions
@@ -1275,6 +1382,8 @@ def parser() -> tuple[usage.Parser, dict[str, usage.Parser]]:
         if name == "write":
             p.add_argument("--all-shapes", action="store_true",
                            help="Measure every shape, not only those measured on records other than the ones committed now (after a change to the runner's metrics)")
+            p.add_argument("--same-plan", action="store_true",
+                           help="Write nothing unless every shape measured keeps the plan's fingerprint and the demand its shape recorded: an edit meant to move no draw is held to it")
         subs[name] = p
     p = sub.add_parser("describe", help="Print an abstract's description at a parameter set: its paragraph and its account, with its shape measured by dry run",
                        usage="aeiou-catalog describe [OPTIONS] <AST>")
@@ -1370,7 +1479,14 @@ def _main(a) -> int:
     if a.cmd == "write" and not a.no_shapes:
         targets = list(_targets(mechanisms))
         measured = sum(1 for m, c, runs in targets if a.all_shapes or _recorded(m, c, runs)[0]), len(targets)
+        before = {_shape_path(m, c): _previous(_shape_path(m, c)) for m, c, _ in targets}
         shapes, stale = measure_all(mechanisms, attrs, a.runner, a.jobs, every=a.all_shapes), []
+        if a.same_plan:
+            moved = plan_moved(before, shapes, root)
+            if moved:
+                for p in moved:
+                    print(p)
+                return 1
     else:
         stale = stale_shapes(mechanisms, root, attrs, None if a.no_shapes else a.runner, a.jobs)
         shapes = {_shape_path(m, c): _shape_path(m, c).read_text(encoding="utf-8") for m, c, _ in _targets(mechanisms) if _shape_path(m, c).exists()}

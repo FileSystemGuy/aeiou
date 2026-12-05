@@ -1,12 +1,12 @@
 {
-  "shape_version": 3,
+  "shape_version": 4,
   "tool": "aeiou-catalog",
   "runs": [
     {
       "ast": "lmcache_shared_fs",
-      "ast_sha256": "73b4a44821a12b7b11f9b4ed9cdeb76a48ed9983f92807e8ea7e96a659205970",
+      "ast_sha256": "11ac4fa3f6049548e615ad71d5fd7a73ab0ce0ed9e6e9fc1fdd5bd07bef9beac",
       "params": "case.lock.json",
-      "params_sha256": "072a2ebbec6c08f6688ed212df09a53e3349c1dcaa194d92b5e4d64405b5cff6",
+      "params_sha256": "a14d120c88c125a821f35be490db72f09e91766c4de879a095a61e1ec505ed10",
       "replicas": 1,
       "seeds": [
         1,
@@ -20,20 +20,22 @@
       },
       "stable": true,
       "moving": [],
-      "ops": 80436696,
+      "fingerprint": "a6e075d3775a35b3",
+      "demand": null,
+      "ops": 80209758,
       "counts": {
-        "close": 8809558,
-        "fstat": 8809558,
-        "ioctl": 8809558,
-        "lseek": 8809558,
-        "open": 8809558,
-        "read": 14069664,
-        "rename": 1774726,
-        "stat": 16995064,
-        "write": 3549452
+        "close": 8777452,
+        "fstat": 8777452,
+        "ioctl": 8777452,
+        "lseek": 8777452,
+        "open": 8777452,
+        "read": 14008482,
+        "rename": 1773211,
+        "stat": 16994383,
+        "write": 3546422
       },
-      "bytes_read": 236049988950720,
-      "bytes_written": 59549972577960,
+      "bytes_read": 235023524464860,
+      "bytes_written": 59499137571060,
       "datasets": [
         {
           "bytes": 10546104396,
@@ -76,13 +78,13 @@
           "class": "large"
         },
         "read_share": {
-          "value": 0.798391,
-          "spread": 0.00035526,
+          "value": 0.798036,
+          "spread": 7.97679e-05,
           "class": "mixed"
         },
         "metadata": {
-          "value": 2.5667,
-          "spread": 0.00318411,
+          "value": 2.56908,
+          "spread": 0.00125844,
           "class": "high"
         },
         "reads_own_writes": {
@@ -91,22 +93,22 @@
           "class": "yes"
         },
         "reread": {
-          "value": 0.792458,
-          "spread": 0.000483196,
+          "value": 0.791983,
+          "spread": 8.43654e-05,
           "class": "repeated"
         },
         "skew": {
-          "value": 0.03549,
-          "spread": 6.92044e-05,
+          "value": 0.0354756,
+          "spread": 6.35239e-05,
           "class": "uniform"
         }
       }
     },
     {
       "ast": "lmcache_shared_fs_reader",
-      "ast_sha256": "1333b3d2ddb13d595405a36200a5de3f47521ec244ac8c1082f665c40aab3bc7",
+      "ast_sha256": "858da767801d96649b371a0376d75275a5a38f1af54d291c08863fd7f8c84a8f",
       "params": "case.lock.json",
-      "params_sha256": "072a2ebbec6c08f6688ed212df09a53e3349c1dcaa194d92b5e4d64405b5cff6",
+      "params_sha256": "a14d120c88c125a821f35be490db72f09e91766c4de879a095a61e1ec505ed10",
       "replicas": 1,
       "seeds": [
         1,
@@ -120,17 +122,19 @@
       },
       "stable": true,
       "moving": [],
-      "ops": 78604386,
+      "fingerprint": "06f65d77307e5661",
+      "demand": null,
+      "ops": 78337751,
       "counts": {
-        "close": 8694244,
-        "fstat": 8694244,
-        "ioctl": 8694244,
-        "lseek": 8694244,
-        "open": 8694244,
-        "read": 17388488,
-        "stat": 17744678
+        "close": 8656444,
+        "fstat": 8656444,
+        "ioctl": 8656444,
+        "lseek": 8656444,
+        "open": 8656444,
+        "read": 17312888,
+        "stat": 17742643
       },
-      "bytes_read": 291730662528240,
+      "bytes_read": 290462303940240,
       "bytes_written": 0,
       "datasets": [
         {
@@ -179,8 +183,8 @@
           "class": "read-only"
         },
         "metadata": {
-          "value": 2.52221,
-          "spread": 0.00351319,
+          "value": 2.52482,
+          "spread": 0.00158349,
           "class": "high"
         },
         "reads_own_writes": {
@@ -189,13 +193,13 @@
           "class": "no"
         },
         "reread": {
-          "value": 0.798066,
-          "spread": 0.000433626,
+          "value": 0.797714,
+          "spread": 8.76995e-05,
           "class": "repeated"
         },
         "skew": {
-          "value": 0.0354766,
-          "spread": 6.22031e-05,
+          "value": 0.0354724,
+          "spread": 7.22415e-05,
           "class": "uniform"
         }
       }

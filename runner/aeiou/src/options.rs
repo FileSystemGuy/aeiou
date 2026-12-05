@@ -44,7 +44,7 @@ pub const ALL_OPTIONS: &[&str] = &[
     "iowq-max-workers", "sqpoll", "sqpoll-shared", "defer-taskrun", "coop-taskrun", "aio-depth", "mmap-mode", "mmap-consume", "object-threads", "object-part-mib", "rank", "ranks",
     "coordinator", "rank-rotate", "subset", "expect-fingerprint", "expect-dataset-id", "max-gap", "require-cold", "drop-caches", "clean-namespaces",
     "ignore-limits", "ignore-space", "on-certain-failure", "lag-ceiling", "stale-window", "series", "expect-demand", "results", "report-takes", "dedupe", "compress", "dataset", "gpu", "steps", "limit", "metrics", "metrics-block",
-    "metrics-json", "emit-trace", "order", "st-blksize", "writers", "progress-secs", "resume", "grow", "shrink", "settle", "config", "name", "where", "json",
+    "metrics-json", "emit-trace", "order", "instances", "instance-let", "st-blksize", "writers", "progress-secs", "resume", "grow", "shrink", "settle", "config", "name", "where", "json",
 ];
 
 /// Where a value came from.

@@ -1,12 +1,12 @@
 {
-  "shape_version": 3,
+  "shape_version": 4,
   "tool": "aeiou-catalog",
   "runs": [
     {
       "ast": "faiss_ivf_ondisk",
-      "ast_sha256": "7046da44491941495726d510caf9fae41e72f70aa936cce1fc982d25840f0435",
+      "ast_sha256": "0209881ea0564ed053bc896555cd0c7a112fbbb76bddd6abd38a9db694b962bf",
       "params": "case.lock.json",
-      "params_sha256": "060c873a50e20f4940a67ca2fdedcda0fcd4daddba24086c717b4069e1e822e7",
+      "params_sha256": "6c7400acb03fb5018ff256cb9ae198e32f020d7967d65232a9d47cb3c27d5a92",
       "replicas": 1,
       "seeds": [
         1,
@@ -18,8 +18,12 @@
         "case": 20,
         "check": 20
       },
-      "stable": true,
-      "moving": [],
+      "stable": false,
+      "moving": [
+        "reread"
+      ],
+      "fingerprint": "8a081d29b69dd411",
+      "demand": null,
       "ops": 2572,
       "counts": {
         "close": 2,
@@ -27,7 +31,7 @@
         "open": 2,
         "read": 2567
       },
-      "bytes_read": 50654599,
+      "bytes_read": 51250704,
       "bytes_written": 0,
       "datasets": [
         {
@@ -86,13 +90,13 @@
           "class": "no"
         },
         "reread": {
-          "value": 0.423414,
-          "spread": 0.0135366,
+          "value": 0.432015,
+          "spread": 0.0281432,
           "class": "some"
         },
         "skew": {
-          "value": 0.0326411,
-          "spread": 0.0019971,
+          "value": 0.0322479,
+          "spread": 0.00214819,
           "class": "uniform"
         }
       }

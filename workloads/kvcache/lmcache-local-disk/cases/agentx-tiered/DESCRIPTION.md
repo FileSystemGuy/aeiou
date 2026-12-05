@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 32 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `nm`: when `i ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: once: stat; for each `m_r3` below `min(store_lanes, m_l3)`: on a worker lane, for each `m_r3i` below `⌈(m_l3 − m_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `m_dem`; for each `m_cg3` below `len(m_t2)`: on a worker lane, once: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_out × decode_ns`; `nb` in parallel, each: when `pos = i and bsync[b]`, `bsize[b]` in parallel, each: compute for `yst × 1000`; for each `yj` below `yns`: when `yj ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: once: stat; for each `ys_r3` below `min(store_lanes, ys_l3)`: on a worker lane, for each `ys_r3i` below `⌈(ys_l3 − ys_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `ys_dem`; for each `ys_cg3` below `len(ys_t2)`: on a worker lane, once: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_out × decode_ns`; compute for `ys_gap × 1000000`; when `pos = i and not bsync[b]`, `bsize[b]` in parallel, each: compute for `nst × 1000`; for each `nj` below `nns`: when `nj ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: once: stat; for each `ns_r3` below `min(store_lanes, ns_l3)`: on a worker lane, for each `ns_r3i` below `⌈(ns_l3 − ns_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `ns_dem`; for each `ns_cg3` below `len(ns_t2)`: on a worker lane, once: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_out × decode_ns`; compute for `ns_gap × 1000000`; compute for `m_gap × 1000000`. Measured by dry run at 1 replica (1,768,773 ops: 567,577 stat, 377,361 close, 377,361 open, 308,249 read, 69,112 rename, 69,112 write, 1 mkdir; 9.4 TiB read, 2.1 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: read-mostly (81%); metadata ops per data op: high (3.69); reads its own writes: yes; share of bytes read that are re-reads: repeated (91.5%); share of accessed bytes on the most accessed 1% of bytes: skewed (15.9%).
+A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 32 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `nm`: when `i ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: once: stat; for each `m_r3` below `min(store_lanes, m_l3)`: on a worker lane, for each `m_r3i` below `⌈(m_l3 − m_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `m_dem`; for each `m_cg3` below `len(m_t2)`: on a worker lane, once: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_out × decode_ns`; `nb` in parallel, each: when `pos = i and bsync[b]`, `bsize[b]` in parallel, each: compute for `yst × 1000`; for each `yj` below `yns`: when `yj ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: once: stat; for each `ys_r3` below `min(store_lanes, ys_l3)`: on a worker lane, for each `ys_r3i` below `⌈(ys_l3 − ys_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `ys_dem`; for each `ys_cg3` below `len(ys_t2)`: on a worker lane, once: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_out × decode_ns`; compute for `ys_gap × 1000000`; when `pos = i and not bsync[b]`, `bsize[b]` in parallel, each: compute for `nst × 1000`; for each `nj` below `nns`: when `nj ≥ 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: once: stat; for each `ns_r3` below `min(store_lanes, ns_l3)`: on a worker lane, for each `ns_r3i` below `⌈(ns_l3 − ns_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; compute for `ns_dem`; for each `ns_cg3` below `len(ns_t2)`: on a worker lane, once: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_out × decode_ns`; compute for `ns_gap × 1000000`; compute for `m_gap × 1000000`. Measured by dry run at 1 replica (1,199,822 ops: 386,270 stat, 247,338 close, 247,338 open, 175,801 read, 71,537 rename, 71,537 write, 1 mkdir; 5.4 TiB read, 2.2 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: mixed (71.1%); metadata ops per data op: high (3.85); reads its own writes: yes; share of bytes read that are re-reads: repeated (89.2%); share of accessed bytes on the most accessed 1% of bytes: skewed (10.2%).
 
 ## The account
 
@@ -85,7 +85,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 - Once (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`), `srv` = 0 to 0:
   - `mkdir` the object of `kvdir` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + srv` (may fail with EEXIST).
-- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in the order of the run: a lane's clock after an op is the time the op completed, the bodies of one worker lane and the victims of one eviction lane go one after another, and a lane leaving a measured group waits for the bodies it joined, so what its caches hold when a lane asks follows the storage under test. A dry run with no log of a run takes them in planned order. Its caches: cache `g2`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws the same on every instance. Its judged window: a measured group counts when its demand-clock start lies from 1,800 s (`warmup_s × 1000000000`) for 1,800 s (`measured_s × 1000000000`). Its lanes start 0 ns (`history_s × 1000000000`) before time zero; an op planned before zero is never issued.
+- A timeline `tl`: its lanes, this one and every parallel sub-actor in it, planned together and taken in the order of the run: a lane's clock after an op is the time the op completed, the bodies of one worker lane and the victims of one eviction lane go one after another, and a lane leaving a measured group waits for the bodies it joined, so what its caches hold when a lane asks follows the storage under test. A dry run with no log of a run takes them in planned order. Its caches: cache `g2`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g2.used × 10 ≥ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g2.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 15,680 entries; a store past it is dropped; cache `g3`, 1 (`(if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node)`) of them, each its own, evicting, every 1 s of planned time, when `g3.used × 10 ≥ (g3_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) × 8`, `max(1, g3.entries × 2 div 10)` entries least by (cached.touched, −cached.pos), holding at most 228,881 entries; a store past it is dropped; cache `g1`, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own, evicting past 21,125 entries the entry least by (cached.freed, −cached.pos); a store that finds no room waits for a release. Its resource `slots` of 16 (`slots`) units, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own. Its resource `prefill` of 1 units, 8 (`max(1, gpus_node div (tp × pp))`) of them, each its own. Its workers `store`: 4 (`store_lanes`) worker lanes, staging 490 GiB (`g2_bytes`). Its lanes' draws and demand are keyed by their own indices, not the actor instance, so a lane draws the same on every instance. Its judged window: a measured group counts when its demand-clock start lies from 1,800 s (`warmup_s × 1000000000`) for 1,800 s (`measured_s × 1000000000`). Its lanes start 0 ns (`history_s × 1000000000`) before time zero; an op planned before zero is never issued.
   - Each victim of cache `g3`, on 4 (`evict_lanes`) eviction lanes at its eviction's planned time:
     - Once (`(if mla ≠ 0 then pp else tp × pp)`), `er` = 0 to 0:
       - `unlink` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + (member + (er × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `er`, key = `victim`, ext = `data`.
@@ -93,34 +93,34 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `arrive` is drawn from uniform over 0 to 3,599,999.
     - Computes for `arrive × 1000000`, no I/O.
     - `cls` is drawn from one of 8 weighted values, median 2, 5th–95th percentile 0 to 6, mean 2.4 (`cls`).
-    - `q1_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q1_f` is drawn from uniform over 0 to 65,535.
-    - `q1` = `tab[638 + cls × 29 + q1_s] + ((tab[638 + cls × 29 + q1_s + 1] − tab[638 + cls × 29 + q1_s]) × q1_f div 65536)`.
-    - `nm` = `max(1, (q1 + 500000) div 1000000)`.
-    - `q2_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q2_f` is drawn from uniform over 0 to 65,535.
-    - `q2` = `tab[2494 + cls × 29 + q2_s] + ((tab[2494 + cls × 29 + q2_s + 1] − tab[2494 + cls × 29 + q2_s]) × q2_f div 65536)`.
-    - `rate_m` = `q2`.
-    - `u3` is drawn from uniform over 0 to 999,999.
-    - `deep` = `u3 < p_nodeep[cls] = false`.
-    - `q4_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q4_f` is drawn from uniform over 0 to 65,535.
-    - `q4` = `tab[1566 + cls × 29 + q4_s] + ((tab[1566 + cls × 29 + q4_s + 1] − tab[1566 + cls × 29 + q4_s]) × q4_f div 65536)`.
-    - `atsz0` = `(if deep then q4 else 4611686018427387904)`.
-    - `u5` is drawn from uniform over 0 to 999,999.
-    - `has_sub` = `u5 < p_sub[cls]`.
-    - `q6_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q6_f` is drawn from uniform over 0 to 65,535.
-    - `q6` = `tab[1102 + cls × 29 + q6_s] + ((tab[1102 + cls × 29 + q6_s + 1] − tab[1102 + cls × 29 + q6_s]) × q6_f div 65536)`.
-    - `spl` = `(if has_sub then max(1, (q6 + 500000) div 1000000) else 0)`.
-    - `q7_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q7_f` is drawn from uniform over 0 to 65,535.
-    - `q7` = `tab[870 + cls × 29 + q7_s] + ((tab[870 + cls × 29 + q7_s + 1] − tab[870 + cls × 29 + q7_s]) × q7_f div 65536)`.
-    - `nb` = `(if has_sub then max(1, (q7 + 500000) div 1000000) else 0)`.
-    - `q8_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-    - `q8_f` is drawn from uniform over 0 to 65,535.
-    - `q8` = `tab[58 + q8_s] + ((tab[58 + q8_s + 1] − tab[58 + q8_s]) × q8_f div 65536)`.
-    - `f0` = `max(1, q8 div 64000000)`.
+    - `n_main_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `n_main_f` is drawn from uniform over 0 to 65,535.
+    - `n_main` = `tab[638 + cls × 29 + n_main_s] + ((tab[638 + cls × 29 + n_main_s + 1] − tab[638 + cls × 29 + n_main_s]) × n_main_f div 65536)`.
+    - `nm` = `max(1, (n_main + 500000) div 1000000)`.
+    - `main_rate_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `main_rate_f` is drawn from uniform over 0 to 65,535.
+    - `main_rate` = `tab[2494 + cls × 29 + main_rate_s] + ((tab[2494 + cls × 29 + main_rate_s + 1] − tab[2494 + cls × 29 + main_rate_s]) × main_rate_f div 65536)`.
+    - `rate_m` = `main_rate`.
+    - `deep_u` is drawn from uniform over 0 to 999,999.
+    - `deep` = `deep_u < p_nodeep[cls] = false`.
+    - `dfrom0_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `dfrom0_f` is drawn from uniform over 0 to 65,535.
+    - `dfrom0` = `tab[1566 + cls × 29 + dfrom0_s] + ((tab[1566 + cls × 29 + dfrom0_s + 1] − tab[1566 + cls × 29 + dfrom0_s]) × dfrom0_f div 65536)`.
+    - `atsz0` = `(if deep then dfrom0 else 4611686018427387904)`.
+    - `has_sub_u` is drawn from uniform over 0 to 999,999.
+    - `has_sub` = `has_sub_u < p_sub[cls]`.
+    - `sp_len_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `sp_len_f` is drawn from uniform over 0 to 65,535.
+    - `sp_len` = `tab[1102 + cls × 29 + sp_len_s] + ((tab[1102 + cls × 29 + sp_len_s + 1] − tab[1102 + cls × 29 + sp_len_s]) × sp_len_f div 65536)`.
+    - `spl` = `(if has_sub then max(1, (sp_len + 500000) div 1000000) else 0)`.
+    - `n_batch_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `n_batch_f` is drawn from uniform over 0 to 65,535.
+    - `n_batch` = `tab[870 + cls × 29 + n_batch_s] + ((tab[870 + cls × 29 + n_batch_s + 1] − tab[870 + cls × 29 + n_batch_s]) × n_batch_f div 65536)`.
+    - `nb` = `(if has_sub then max(1, (n_batch + 500000) div 1000000) else 0)`.
+    - `first_main_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+    - `first_main_f` is drawn from uniform over 0 to 65,535.
+    - `first_main` = `tab[58 + first_main_s] + ((tab[58 + first_main_s + 1] − tab[58 + first_main_s]) × first_main_f div 65536)`.
+    - `f0` = `max(1, first_main div 64000000)`.
     - An array `sp_s` of `nb` values, each `draw(empirical)` at its `sp_s_i`.
     - An array `sp_f` of `nb` values, each `draw(uniform)` at its `sp_f_i`.
     - An array `bz_s` of `nb` values, each `draw(empirical)` at its `bz_s_i`.
@@ -132,24 +132,24 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `f0s` = `cat(shared(0, min(f0, mb)), fresh(f0 − min(f0, mb)))`.
     - For `i` from 0 while below `nm`:
       - `m_k0` is drawn from the distribution `(if prev(m_last, 9) = 7 then k_mainfs else (if prev(m_last, 9) = 8 then k_mainfb else (if cls = 7 then k_main7 else (if cls = 6 then k_main6 else (if cls = 5 then k_main5 else (if cls = 4 then k_main4 else (if cls = 3 then k_main3 else (if cls = 2 then k_main2 else (if cls = 1 then k_main1 else k_main0)))))))))` selects.
-      - `u9` is drawn from uniform over 0 to 999,999.
-      - `m_k0b` = `(if prev(m_last, 9) ≠ 7 and prev(m_last, 9) ≠ 8 and m_k0 ≠ 2 and prev(m_plen, 0) × 64 × 2 < prev(m_rm, f0 × 64) and u9 < p_d_small[cls] then 4 else m_k0)`.
+      - `m_dsmall_u` is drawn from uniform over 0 to 999,999.
+      - `m_k0b` = `(if prev(m_last, 9) ≠ 7 and prev(m_last, 9) ≠ 8 and m_k0 ≠ 2 and prev(m_plen, 0) × 64 × 2 < prev(m_rm, f0 × 64) and m_dsmall_u < p_d_small[cls] then 4 else m_k0)`.
       - `m_comp` = `prev(m_plen, 0) × 64 × 1000000 ≥ prev(m_atsz, atsz0) and m_k0b ≠ 2`.
       - `m_k1` = `(if m_comp then 5 else m_k0b)`.
-      - `q10_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q10_f` is drawn from uniform over 0 to 65,535.
-      - `q10` = `tab[1566 + cls × 29 + q10_s] + ((tab[1566 + cls × 29 + q10_s + 1] − tab[1566 + cls × 29 + q10_s]) × q10_f div 65536)`.
-      - `m_atsz` = `(if m_comp then q10 else prev(m_atsz, atsz0))`.
+      - `m_dfrom_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_dfrom_f` is drawn from uniform over 0 to 65,535.
+      - `m_dfrom` = `tab[1566 + cls × 29 + m_dfrom_s] + ((tab[1566 + cls × 29 + m_dfrom_s + 1] − tab[1566 + cls × 29 + m_dfrom_s]) × m_dfrom_f div 65536)`.
+      - `m_atsz` = `(if m_comp then m_dfrom else prev(m_atsz, atsz0))`.
       - `m_k` = `(if m_k1 ≠ 2 and prev(m_plen, 0) × 64 ≥ cap and (m_k1 = 0 or m_k1 = 1) then 5 else m_k1)`.
-      - `q11_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q11_f` is drawn from uniform over 0 to 65,535.
-      - `q11` = `tab[2726 + cls × 29 + q11_s] + ((tab[2726 + cls × 29 + q11_s + 1] − tab[2726 + cls × 29 + q11_s]) × q11_f div 65536)`.
-      - `q12_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q12_f` is drawn from uniform over 0 to 65,535.
-      - `q12` = `tab[87 + q12_s] + ((tab[87 + q12_s + 1] − tab[87 + q12_s]) × q12_f div 65536)`.
-      - `m_nw` = `q12 div 64000000`.
+      - `m_fresh_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_fresh_q_f` is drawn from uniform over 0 to 65,535.
+      - `m_fresh_q` = `tab[2726 + cls × 29 + m_fresh_q_s] + ((tab[2726 + cls × 29 + m_fresh_q_s + 1] − tab[2726 + cls × 29 + m_fresh_q_s]) × m_fresh_q_f div 65536)`.
+      - `m_fnew_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_fnew_f` is drawn from uniform over 0 to 65,535.
+      - `m_fnew` = `tab[87 + m_fnew_s] + ((tab[87 + m_fnew_s + 1] − tab[87 + m_fnew_s]) × m_fnew_f div 65536)`.
+      - `m_nw` = `m_fnew div 64000000`.
       - `m_fpub` = `published(tl, group sess × 4294967296)`.
-      - `m_fnn` = `max(q11 div 64000000, m_nw)`.
+      - `m_fnn` = `max(m_fresh_q div 64000000, m_nw)`.
       - `m_fpu0` is drawn from uniform over [0, `max(m_fpub, 1)`).
       - `m_fpl0` = `(if m_fpub > 0 then tl[m_fpu0 of group sess × 4294967296].len else 0)`.
       - `m_fpu1` is drawn from uniform over [0, `max(m_fpub, 1)`).
@@ -184,38 +184,38 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_fkeep` = `(if m_fhit then min(m_fnn − m_nw, m_fbl7) else 0)`.
       - `m_flen` = `(if m_fhit then m_fkeep + max(1, m_nw) else max(1, (if m_fpub > 0 then m_nw else m_fnn)))`.
       - `m_fseq` = `(if m_fhit then cat(prefix(tl[m_fbi7 of group sess × 4294967296].seq, m_fkeep), fresh(m_flen − m_fkeep)) else fresh(m_flen))`.
-      - `q13_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q13_f` is drawn from uniform over 0 to 65,535.
-      - `q13` = `tab[290 + q13_s] + ((tab[290 + q13_s + 1] − tab[290 + q13_s]) × q13_f div 65536)`.
-      - `u14` is drawn from uniform over 0 to 999,999.
-      - `q15_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q15_f` is drawn from uniform over 0 to 65,535.
-      - `q15` = `tab[1798 + cls × 29 + q15_s] + ((tab[1798 + cls × 29 + q15_s + 1] − tab[1798 + cls × 29 + q15_s]) × q15_f div 65536)`.
-      - `q16_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q16_f` is drawn from uniform over 0 to 65,535.
-      - `q16` = `tab[2958 + cls × 29 + q16_s] + ((tab[2958 + cls × 29 + q16_s + 1] − tab[2958 + cls × 29 + q16_s]) × q16_f div 65536)`.
-      - `q17_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q17_f` is drawn from uniform over 0 to 65,535.
-      - `q17` = `tab[3190 + cls × 29 + q17_s] + ((tab[3190 + cls × 29 + q17_s + 1] − tab[3190 + cls × 29 + q17_s]) × q17_f div 65536)`.
-      - `q18_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q18_f` is drawn from uniform over 0 to 65,535.
-      - `q18` = `tab[2030 + cls × 29 + q18_s] + ((tab[2030 + cls × 29 + q18_s + 1] − tab[2030 + cls × 29 + q18_s]) × q18_f div 65536)`.
-      - `q19_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q19_f` is drawn from uniform over 0 to 65,535.
-      - `q19` = `tab[3654 + cls × 29 + q19_s] + ((tab[3654 + cls × 29 + q19_s + 1] − tab[3654 + cls × 29 + q19_s]) × q19_f div 65536)`.
-      - `q20_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q20_f` is drawn from uniform over 0 to 65,535.
-      - `q20` = `tab[3422 + cls × 29 + q20_s] + ((tab[3422 + cls × 29 + q20_s + 1] − tab[3422 + cls × 29 + q20_s]) × q20_f div 65536)`.
-      - `q21_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q21_f` is drawn from uniform over 0 to 65,535.
-      - `q21` = `tab[116 + q21_s] + ((tab[116 + q21_s + 1] − tab[116 + q21_s]) × q21_f div 65536)`.
-      - `m_new2` = `q21 div 64000000`.
-      - `q22_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q22_f` is drawn from uniform over 0 to 65,535.
-      - `q22` = `tab[1334 + cls × 29 + q22_s] + ((tab[1334 + cls × 29 + q22_s + 1] − tab[1334 + cls × 29 + q22_s]) × q22_f div 65536)`.
-      - `m_kept` = `(if i = 0 then min(f0, mb) else (if i = 1 then min(max(q22 div 64000000, m_new2) − m_new2, f0) else (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if u14 < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then q15 else (if m_k = 3 then q16 else q17)) div 1000000)), prev(m_plen, 0))))))`.
-      - `m_len` = `(if i = 0 then f0 else (if i = 1 then min(max(q22 div 64000000, m_new2) − m_new2, f0) + max(1, m_new2) else (if m_k = 2 then m_flen else (if m_k = 0 or m_k = 1 then (if u14 < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) + max(1, max(64, ((rate_m × q13 div 1000000) × prof[i × 10 div nm] div 1000000) div 1000000) div 64) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then q15 else (if m_k = 3 then q16 else q17)) div 1000000)), prev(m_plen, 0)) + max(1, (if m_k = 5 then q18 else (if m_k = 3 then q19 else q20)) div 64000000)))))`.
-      - `m_seq` = `(if i = 0 then f0s else (if i = 1 then cat(prefix(prev(m_pseq, shared(9, 0)), min(max(q22 div 64000000, m_new2) − m_new2, f0)), fresh(max(1, m_new2))) else (if m_k = 2 then m_fseq else cat(prefix(prev(m_pseq, shared(9, 0)), (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if u14 < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then q15 else (if m_k = 3 then q16 else q17)) div 1000000)), prev(m_plen, 0))))), fresh((if m_k = 2 then m_flen else (if m_k = 0 or m_k = 1 then (if u14 < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) + max(1, max(64, ((rate_m × q13 div 1000000) × prof[i × 10 div nm] div 1000000) div 1000000) div 64) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then q15 else (if m_k = 3 then q16 else q17)) div 1000000)), prev(m_plen, 0)) + max(1, (if m_k = 5 then q18 else (if m_k = 3 then q19 else q20)) div 64000000))) − (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if u14 < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then q15 else (if m_k = 3 then q16 else q17)) div 1000000)), prev(m_plen, 0)))))))))`.
+      - `m_ext_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_ext_f` is drawn from uniform over 0 to 65,535.
+      - `m_ext` = `tab[290 + m_ext_s] + ((tab[290 + m_ext_s + 1] − tab[290 + m_ext_s]) × m_ext_f div 65536)`.
+      - `m_full_u` is drawn from uniform over 0 to 999,999.
+      - `m_keep_c_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_keep_c_f` is drawn from uniform over 0 to 65,535.
+      - `m_keep_c` = `tab[1798 + cls × 29 + m_keep_c_s] + ((tab[1798 + cls × 29 + m_keep_c_s + 1] − tab[1798 + cls × 29 + m_keep_c_s]) × m_keep_c_f div 65536)`.
+      - `m_keep_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_keep_t_f` is drawn from uniform over 0 to 65,535.
+      - `m_keep_t` = `tab[2958 + cls × 29 + m_keep_t_s] + ((tab[2958 + cls × 29 + m_keep_t_s + 1] − tab[2958 + cls × 29 + m_keep_t_s]) × m_keep_t_f div 65536)`.
+      - `m_keep_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_keep_d_f` is drawn from uniform over 0 to 65,535.
+      - `m_keep_d` = `tab[3190 + cls × 29 + m_keep_d_s] + ((tab[3190 + cls × 29 + m_keep_d_s + 1] − tab[3190 + cls × 29 + m_keep_d_s]) × m_keep_d_f div 65536)`.
+      - `m_cutnew_c_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_cutnew_c_f` is drawn from uniform over 0 to 65,535.
+      - `m_cutnew_c` = `tab[2030 + cls × 29 + m_cutnew_c_s] + ((tab[2030 + cls × 29 + m_cutnew_c_s + 1] − tab[2030 + cls × 29 + m_cutnew_c_s]) × m_cutnew_c_f div 65536)`.
+      - `m_cutnew_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_cutnew_t_f` is drawn from uniform over 0 to 65,535.
+      - `m_cutnew_t` = `tab[3654 + cls × 29 + m_cutnew_t_s] + ((tab[3654 + cls × 29 + m_cutnew_t_s + 1] − tab[3654 + cls × 29 + m_cutnew_t_s]) × m_cutnew_t_f div 65536)`.
+      - `m_cutnew_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_cutnew_d_f` is drawn from uniform over 0 to 65,535.
+      - `m_cutnew_d` = `tab[3422 + cls × 29 + m_cutnew_d_s] + ((tab[3422 + cls × 29 + m_cutnew_d_s + 1] − tab[3422 + cls × 29 + m_cutnew_d_s]) × m_cutnew_d_f div 65536)`.
+      - `m_t2new_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_t2new_f` is drawn from uniform over 0 to 65,535.
+      - `m_t2new` = `tab[116 + m_t2new_s] + ((tab[116 + m_t2new_s + 1] − tab[116 + m_t2new_s]) × m_t2new_f div 65536)`.
+      - `m_new2` = `m_t2new div 64000000`.
+      - `m_t2len_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_t2len_f` is drawn from uniform over 0 to 65,535.
+      - `m_t2len` = `tab[1334 + cls × 29 + m_t2len_s] + ((tab[1334 + cls × 29 + m_t2len_s + 1] − tab[1334 + cls × 29 + m_t2len_s]) × m_t2len_f div 65536)`.
+      - `m_kept` = `(if i = 0 then min(f0, mb) else (if i = 1 then min(max(m_t2len div 64000000, m_new2) − m_new2, f0) else (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if m_full_u < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then m_keep_c else (if m_k = 3 then m_keep_t else m_keep_d)) div 1000000)), prev(m_plen, 0))))))`.
+      - `m_len` = `(if i = 0 then f0 else (if i = 1 then min(max(m_t2len div 64000000, m_new2) − m_new2, f0) + max(1, m_new2) else (if m_k = 2 then m_flen else (if m_k = 0 or m_k = 1 then (if m_full_u < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) + max(1, max(64, ((rate_m × m_ext div 1000000) × prof[i × 10 div nm] div 1000000) div 1000000) div 64) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then m_keep_c else (if m_k = 3 then m_keep_t else m_keep_d)) div 1000000)), prev(m_plen, 0)) + max(1, (if m_k = 5 then m_cutnew_c else (if m_k = 3 then m_cutnew_t else m_cutnew_d)) div 64000000)))))`.
+      - `m_seq` = `(if i = 0 then f0s else (if i = 1 then cat(prefix(prev(m_pseq, shared(9, 0)), min(max(m_t2len div 64000000, m_new2) − m_new2, f0)), fresh(max(1, m_new2))) else (if m_k = 2 then m_fseq else cat(prefix(prev(m_pseq, shared(9, 0)), (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if m_full_u < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then m_keep_c else (if m_k = 3 then m_keep_t else m_keep_d)) div 1000000)), prev(m_plen, 0))))), fresh((if m_k = 2 then m_flen else (if m_k = 0 or m_k = 1 then (if m_full_u < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) + max(1, max(64, ((rate_m × m_ext div 1000000) × prof[i × 10 div nm] div 1000000) div 1000000) div 64) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then m_keep_c else (if m_k = 3 then m_keep_t else m_keep_d)) div 1000000)), prev(m_plen, 0)) + max(1, (if m_k = 5 then m_cutnew_c else (if m_k = 3 then m_cutnew_t else m_cutnew_d)) div 64000000))) − (if m_k = 2 then m_fkeep else (if m_k = 0 or m_k = 1 then (if m_full_u < p_ext_full then prev(m_plen, 0) else prev(m_plen, 0) − 1) else min((if m_k = 6 then mb else max(1, prev(m_plen, 0) × (if m_k = 5 then m_keep_c else (if m_k = 3 then m_keep_t else m_keep_d)) div 1000000)), prev(m_plen, 0)))))))))`.
       - `m_kind` = `(if i = 0 then 9 else (if true and i = 1 then 8 else (if m_k = 2 then (if prev(m_plen, 0) > m_len then 7 else 8) else m_k)))`.
       - `m_last` = `m_kind`.
       - `m_plen` = `(if i ≤ 1 or m_k = 0 or m_k = 1 or m_k = 3 or m_k = 5 or m_len × 2 ≥ prev(m_plen, 0) then m_len else prev(m_plen, 0))`.
@@ -223,26 +223,26 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_rm` = `max(prev(m_rm, f0 × 64), m_len × 64)`.
       - If `i ≥ 1`:
         - Publishes to `tl`, group `sess × 4294967296`: len = `m_len`, seq = `m_seq`.
-      - `q23_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q23_f` is drawn from uniform over 0 to 65,535.
-      - `q23` = `tab[0 + q23_s] + ((tab[0 + q23_s + 1] − tab[0 + q23_s]) × q23_f div 65536)`.
-      - `m_out` = `max(1, q23 div 1000000)`.
-      - `q24_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q24_f` is drawn from uniform over 0 to 65,535.
-      - `q24` = `tab[435 + q24_s] + ((tab[435 + q24_s + 1] − tab[435 + q24_s]) × q24_f div 65536)`.
-      - `m_left0` = `max(1, (q24 + 500000) div 1000000)`.
+      - `m_out_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_out_q_f` is drawn from uniform over 0 to 65,535.
+      - `m_out_q` = `tab[0 + m_out_q_s] + ((tab[0 + m_out_q_s + 1] − tab[0 + m_out_q_s]) × m_out_q_f div 65536)`.
+      - `m_out` = `max(1, m_out_q div 1000000)`.
+      - `m_steps0_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_steps0_f` is drawn from uniform over 0 to 65,535.
+      - `m_steps0` = `tab[435 + m_steps0_s] + ((tab[435 + m_steps0_s + 1] − tab[435 + m_steps0_s]) × m_steps0_f div 65536)`.
+      - `m_left0` = `max(1, (m_steps0 + 500000) div 1000000)`.
       - `m_human` = `prev(m_left, m_left0) ≤ 1`.
-      - `q25_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q25_f` is drawn from uniform over 0 to 65,535.
-      - `q25` = `tab[406 + q25_s] + ((tab[406 + q25_s + 1] − tab[406 + q25_s]) × q25_f div 65536)`.
-      - `q26_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q26_f` is drawn from uniform over 0 to 65,535.
-      - `q26` = `tab[377 + q26_s] + ((tab[377 + q26_s + 1] − tab[377 + q26_s]) × q26_f div 65536)`.
-      - `q27_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-      - `q27_f` is drawn from uniform over 0 to 65,535.
-      - `q27` = `tab[435 + q27_s] + ((tab[435 + q27_s + 1] − tab[435 + q27_s]) × q27_f div 65536)`.
-      - `m_left` = `(if m_human then max(1, (q27 + 500000) div 1000000) else prev(m_left, m_left0) − 1)`.
-      - `m_gap` = `(if m_human then q25 else q26) div 1000`.
+      - `m_think_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_think_f` is drawn from uniform over 0 to 65,535.
+      - `m_think` = `tab[406 + m_think_s] + ((tab[406 + m_think_s + 1] − tab[406 + m_think_s]) × m_think_f div 65536)`.
+      - `m_tool_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_tool_f` is drawn from uniform over 0 to 65,535.
+      - `m_tool` = `tab[377 + m_tool_s] + ((tab[377 + m_tool_s + 1] − tab[377 + m_tool_s]) × m_tool_f div 65536)`.
+      - `m_steps_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+      - `m_steps_f` is drawn from uniform over 0 to 65,535.
+      - `m_steps` = `tab[435 + m_steps_s] + ((tab[435 + m_steps_s + 1] − tab[435 + m_steps_s]) × m_steps_f div 65536)`.
+      - `m_left` = `(if m_human then max(1, (m_steps + 500000) div 1000000) else prev(m_left, m_left0) − 1)`.
+      - `m_gap` = `(if m_human then m_think else m_tool) div 1000`.
       - `m_new` = `(m_len − m_kept) × 64`.
       - `m_dem` = `prefill_a_ns + prefill_b_ns × m_new + (prefill_c_fs × m_new × (m_kept × 64 + (m_new div 2)) div 1000000)`.
       - If `demand_now < (warmup_s + measured_s) × 1000000000`:
@@ -252,7 +252,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - Measured as `admit`, a request's own time:
                 - Takes 1 units of `slots` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `slot`, waiting in planned time while they are not free, first come first.
                 - `m_gs` = `cat(m_seq, fresh(⌈m_out / 64⌉))`.
-                - Stores, of the `seq_len(m_gs) div 1` keys `chunk_key(m_gs, j, 1)`, `j` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `m_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
+                - `m_gw` = `cat(m_gs, fresh(⌈g1_window_bytes / (if g1_token_bytes > 0 then g1_token_bytes × 64 else chunk_bytes div per)⌉))`.
+                - Stores, of the `seq_len(m_gw) div 1` keys `chunk_key(m_gw, j, 1)`, `j` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `m_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
               - `m_nch` = `seq_len(m_seq) div per`.
               - `m_h2` is the indices, of the `seq_len(m_seq) div per` keys `chunk_key(m_seq, j_1, per)`, `j_1` from `0`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
               - `m_s2` is the indices, of the `max(0, (seq_len(m_seq) div per) − min(run(m_h2 from 0), seq_len(m_seq) div per))` keys `chunk_key(m_seq, j_2, per)`, `j_2` from `min(run(m_h2 from 0), seq_len(m_seq) div per)`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
@@ -283,7 +284,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `m_found` = `max(m_gh × 64, m_hit × per × 64)`.
               - `m_rc` = `max(0, m_kept × 64 − m_found)`.
               - Measured as `prefill`, a request's own time:
+                - Takes 1 units of `prefill` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `pf`, waiting in planned time while they are not free, first come first.
                 - Computes for `m_dem` of its demand and `prefill_b_ns × m_rc + (prefill_c_fs × m_rc × (m_found + (m_rc div 2)) div 1000000)` recomputing what storage did not give (on the planned clock, not the demand clock), no I/O.
+                - Releases `pf`.
           - Touches those of the `m_l3` keys `chunk_key(m_seq, m_a3[j_4], per)`, `j_4` from `0`, that are held in cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
           - Stores, of the `max(0, min(m_nch − m_hit, (seq_len(m_seq) div per) − min(m_hit, seq_len(m_seq) div per)))` keys `chunk_key(m_seq, j_5, per)`, `j_5` from `min(m_hit, seq_len(m_seq) div per)`, in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `m_t2` is the indices it stored.
           - For `m_cg3` from 0 while below `len(m_t2)`:
@@ -314,20 +317,20 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ystu` is drawn from uniform over 0 to 999,999.
               - `yst` = `ystu`.
               - Computes for `yst × 1000`, no I/O.
-              - `u28` is drawn from uniform over 0 to 999,999.
-              - `yhsp` = `u28 < p_has_sp`.
-              - `q29_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q29_f` is drawn from uniform over 0 to 65,535.
-              - `q29` = `tab[232 + q29_s] + ((tab[232 + q29_s + 1] − tab[232 + q29_s]) × q29_f div 65536)`.
-              - `yspf` = `q29 div 64000000`.
-              - `q30_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q30_f` is drawn from uniform over 0 to 65,535.
-              - `q30` = `tab[203 + q30_s] + ((tab[203 + q30_s + 1] − tab[203 + q30_s]) × q30_f div 65536)`.
-              - `q31_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q31_f` is drawn from uniform over 0 to 65,535.
-              - `q31` = `tab[580 + q31_s] + ((tab[580 + q31_s + 1] − tab[580 + q31_s]) × q31_f div 65536)`.
+              - `yhsp_u` is drawn from uniform over 0 to 999,999.
+              - `yhsp` = `yhsp_u < p_has_sp`.
+              - `ypast_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `ypast_f` is drawn from uniform over 0 to 65,535.
+              - `ypast` = `tab[232 + ypast_s] + ((tab[232 + ypast_s + 1] − tab[232 + ypast_s]) × ypast_f div 65536)`.
+              - `yspf` = `ypast div 64000000`.
+              - `yfirst_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `yfirst_f` is drawn from uniform over 0 to 65,535.
+              - `yfirst` = `tab[203 + yfirst_s] + ((tab[203 + yfirst_s + 1] − tab[203 + yfirst_s]) × yfirst_f div 65536)`.
+              - `yfirst_new_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `yfirst_new_f` is drawn from uniform over 0 to 65,535.
+              - `yfirst_new` = `tab[580 + yfirst_new_s] + ((tab[580 + yfirst_new_s + 1] − tab[580 + yfirst_new_s]) × yfirst_new_f div 65536)`.
               - `ysf_pub` = `mpub`.
-              - `ysf_nn` = `max(q30 div 64000000, q31 div 64000000)`.
+              - `ysf_nn` = `max(yfirst div 64000000, yfirst_new div 64000000)`.
               - `ysf_pu0` is drawn from uniform over [0, `max(ysf_pub, 1)`).
               - `ysf_pl0` = `(if ysf_pub > 0 then tl[ysf_pu0 of group sess × 4294967296].len else 0)`.
               - `ysf_pu1` is drawn from uniform over [0, `max(ysf_pub, 1)`).
@@ -358,39 +361,39 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `ysf_pl7` = `(if ysf_pub > 0 then tl[ysf_pu7 of group sess × 4294967296].len else 0)`.
               - `ysf_bl7` = `(if ysf_pl7 > ysf_bl6 then ysf_pl7 else ysf_bl6)`.
               - `ysf_bi7` = `(if ysf_pl7 > ysf_bl6 then ysf_pu7 else ysf_bi6)`.
-              - `ysf_hit` = `ysf_nn − (q31 div 64000000) > 0 and ysf_pub > 0`.
-              - `ysf_keep` = `(if ysf_hit then min(ysf_nn − (q31 div 64000000), ysf_bl7) else 0)`.
-              - `ysf_len` = `(if ysf_hit then ysf_keep + max(1, q31 div 64000000) else max(1, (if ysf_pub > 0 then q31 div 64000000 else ysf_nn)))`.
+              - `ysf_hit` = `ysf_nn − (yfirst_new div 64000000) > 0 and ysf_pub > 0`.
+              - `ysf_keep` = `(if ysf_hit then min(ysf_nn − (yfirst_new div 64000000), ysf_bl7) else 0)`.
+              - `ysf_len` = `(if ysf_hit then ysf_keep + max(1, yfirst_new div 64000000) else max(1, (if ysf_pub > 0 then yfirst_new div 64000000 else ysf_nn)))`.
               - `ysf_seq` = `(if ysf_hit then cat(prefix(tl[ysf_bi7 of group sess × 4294967296].seq, ysf_keep), fresh(ysf_len − ysf_keep)) else fresh(ysf_len))`.
               - `yfl` = `(if yhsp then spl + max(1, yspf) else ysf_len)`.
               - `yfsq` = `(if yhsp then cat(shared(1, spl), fresh(max(1, yspf))) else ysf_seq)`.
               - `yfkp` = `(if yhsp then spl else ysf_keep)`.
-              - `q32_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q32_f` is drawn from uniform over 0 to 65,535.
-              - `q32` = `tab[5278 + cls × 29 + q32_s] + ((tab[5278 + cls × 29 + q32_s + 1] − tab[5278 + cls × 29 + q32_s]) × q32_f div 65536)`.
-              - `yns` = `max(1, (q32 + 500000) div 1000000)`.
-              - `q33_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q33_f` is drawn from uniform over 0 to 65,535.
-              - `q33` = `tab[3886 + cls × 29 + q33_s] + ((tab[3886 + cls × 29 + q33_s + 1] − tab[3886 + cls × 29 + q33_s]) × q33_f div 65536)`.
-              - `yrate_s` = `q33`.
+              - `yturns_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `yturns_f` is drawn from uniform over 0 to 65,535.
+              - `yturns` = `tab[5278 + cls × 29 + yturns_s] + ((tab[5278 + cls × 29 + yturns_s + 1] − tab[5278 + cls × 29 + yturns_s]) × yturns_f div 65536)`.
+              - `yns` = `max(1, (yturns + 500000) div 1000000)`.
+              - `yrate_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `yrate_q_f` is drawn from uniform over 0 to 65,535.
+              - `yrate_q` = `tab[3886 + cls × 29 + yrate_q_s] + ((tab[3886 + cls × 29 + yrate_q_s + 1] − tab[3886 + cls × 29 + yrate_q_s]) × yrate_q_f div 65536)`.
+              - `yrate_s` = `yrate_q`.
               - For `yj` from 0 while below `yns`:
                 - `ys_k0` is drawn from the distribution `(if prev(ys_last, 9) = 7 then k_subfs else (if prev(ys_last, 9) = 8 then k_subfb else (if cls = 7 then k_sub7 else (if cls = 6 then k_sub6 else (if cls = 5 then k_sub5 else (if cls = 4 then k_sub4 else (if cls = 3 then k_sub3 else (if cls = 2 then k_sub2 else (if cls = 1 then k_sub1 else k_sub0)))))))))` selects.
                 - `ys_comp` = `prev(ys_plen, 0) × 64 × 1000000 ≥ prev(ys_atsz, 4611686018427387904) and ys_k0 ≠ 2`.
                 - `ys_k1` = `(if ys_comp then 5 else ys_k0)`.
-                - `q34_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q34_f` is drawn from uniform over 0 to 65,535.
-                - `q34` = `tab[1566 + cls × 29 + q34_s] + ((tab[1566 + cls × 29 + q34_s + 1] − tab[1566 + cls × 29 + q34_s]) × q34_f div 65536)`.
-                - `ys_atsz` = `(if ys_comp then q34 else prev(ys_atsz, 4611686018427387904))`.
+                - `ys_dfrom_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_dfrom_f` is drawn from uniform over 0 to 65,535.
+                - `ys_dfrom` = `tab[1566 + cls × 29 + ys_dfrom_s] + ((tab[1566 + cls × 29 + ys_dfrom_s + 1] − tab[1566 + cls × 29 + ys_dfrom_s]) × ys_dfrom_f div 65536)`.
+                - `ys_atsz` = `(if ys_comp then ys_dfrom else prev(ys_atsz, 4611686018427387904))`.
                 - `ys_k` = `(if ys_k1 ≠ 2 and prev(ys_plen, 0) × 64 ≥ cap and (ys_k1 = 0 or ys_k1 = 1) then 4 else ys_k1)`.
-                - `q35_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q35_f` is drawn from uniform over 0 to 65,535.
-                - `q35` = `tab[4118 + cls × 29 + q35_s] + ((tab[4118 + cls × 29 + q35_s + 1] − tab[4118 + cls × 29 + q35_s]) × q35_f div 65536)`.
-                - `q36_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q36_f` is drawn from uniform over 0 to 65,535.
-                - `q36` = `tab[609 + q36_s] + ((tab[609 + q36_s + 1] − tab[609 + q36_s]) × q36_f div 65536)`.
-                - `ys_nw` = `q36 div 64000000`.
+                - `ys_fresh_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_fresh_q_f` is drawn from uniform over 0 to 65,535.
+                - `ys_fresh_q` = `tab[4118 + cls × 29 + ys_fresh_q_s] + ((tab[4118 + cls × 29 + ys_fresh_q_s + 1] − tab[4118 + cls × 29 + ys_fresh_q_s]) × ys_fresh_q_f div 65536)`.
+                - `ys_fnew_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_fnew_f` is drawn from uniform over 0 to 65,535.
+                - `ys_fnew` = `tab[609 + ys_fnew_s] + ((tab[609 + ys_fnew_s + 1] − tab[609 + ys_fnew_s]) × ys_fnew_f div 65536)`.
+                - `ys_nw` = `ys_fnew div 64000000`.
                 - `ys_fpub` = `published(tl, group sess × 4294967296 + (b + 1) × 4096 + yk)`.
-                - `ys_fnn` = `max(q35 div 64000000, ys_nw)`.
+                - `ys_fnn` = `max(ys_fresh_q div 64000000, ys_nw)`.
                 - `ys_fpu0` is drawn from uniform over [0, `max(ys_fpub, 1)`).
                 - `ys_fpl0` = `(if ys_fpub > 0 then tl[ys_fpu0 of group sess × 4294967296 + (b + 1) × 4096 + yk].len else 0)`.
                 - `ys_fpu1` is drawn from uniform over [0, `max(ys_fpub, 1)`).
@@ -425,25 +428,25 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `ys_fkeep` = `(if ys_fhit then min(ys_fnn − ys_nw, ys_fbl7) else 0)`.
                 - `ys_flen` = `(if ys_fhit then ys_fkeep + max(1, ys_nw) else max(1, (if ys_fpub > 0 then ys_nw else ys_fnn)))`.
                 - `ys_fseq` = `(if ys_fhit then cat(prefix(tl[ys_fbi7 of group sess × 4294967296 + (b + 1) × 4096 + yk].seq, ys_fkeep), fresh(ys_flen − ys_fkeep)) else fresh(ys_flen))`.
-                - `q37_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q37_f` is drawn from uniform over 0 to 65,535.
-                - `q37` = `tab[319 + q37_s] + ((tab[319 + q37_s + 1] − tab[319 + q37_s]) × q37_f div 65536)`.
-                - `u38` is drawn from uniform over 0 to 999,999.
-                - `q39_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q39_f` is drawn from uniform over 0 to 65,535.
-                - `q39` = `tab[4350 + cls × 29 + q39_s] + ((tab[4350 + cls × 29 + q39_s + 1] − tab[4350 + cls × 29 + q39_s]) × q39_f div 65536)`.
-                - `q40_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q40_f` is drawn from uniform over 0 to 65,535.
-                - `q40` = `tab[4582 + cls × 29 + q40_s] + ((tab[4582 + cls × 29 + q40_s + 1] − tab[4582 + cls × 29 + q40_s]) × q40_f div 65536)`.
-                - `q41_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q41_f` is drawn from uniform over 0 to 65,535.
-                - `q41` = `tab[5046 + cls × 29 + q41_s] + ((tab[5046 + cls × 29 + q41_s + 1] − tab[5046 + cls × 29 + q41_s]) × q41_f div 65536)`.
-                - `q42_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q42_f` is drawn from uniform over 0 to 65,535.
-                - `q42` = `tab[4814 + cls × 29 + q42_s] + ((tab[4814 + cls × 29 + q42_s + 1] − tab[4814 + cls × 29 + q42_s]) × q42_f div 65536)`.
-                - `ys_kept` = `(if yj = 0 then yfkp else (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if u38 < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then q39 else q40)) div 1000000)), prev(ys_plen, 0)))))`.
-                - `ys_len` = `(if yj = 0 then yfl else (if ys_k = 2 then ys_flen else (if ys_k = 0 or ys_k = 1 then (if u38 < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) + max(1, max(64, ((yrate_s × q37 div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then q39 else q40)) div 1000000)), prev(ys_plen, 0)) + max(1, (if ys_k = 5 then 0 else (if ys_k = 3 then q41 else q42)) div 64000000))))`.
-                - `ys_seq` = `(if yj = 0 then yfsq else (if ys_k = 2 then ys_fseq else cat(prefix(prev(ys_pseq, shared(9, 0)), (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if u38 < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then q39 else q40)) div 1000000)), prev(ys_plen, 0))))), fresh((if ys_k = 2 then ys_flen else (if ys_k = 0 or ys_k = 1 then (if u38 < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) + max(1, max(64, ((yrate_s × q37 div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then q39 else q40)) div 1000000)), prev(ys_plen, 0)) + max(1, (if ys_k = 5 then 0 else (if ys_k = 3 then q41 else q42)) div 64000000))) − (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if u38 < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then q39 else q40)) div 1000000)), prev(ys_plen, 0))))))))`.
+                - `ys_ext_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_ext_f` is drawn from uniform over 0 to 65,535.
+                - `ys_ext` = `tab[319 + ys_ext_s] + ((tab[319 + ys_ext_s + 1] − tab[319 + ys_ext_s]) × ys_ext_f div 65536)`.
+                - `ys_full_u` is drawn from uniform over 0 to 999,999.
+                - `ys_keep_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_keep_t_f` is drawn from uniform over 0 to 65,535.
+                - `ys_keep_t` = `tab[4350 + cls × 29 + ys_keep_t_s] + ((tab[4350 + cls × 29 + ys_keep_t_s + 1] − tab[4350 + cls × 29 + ys_keep_t_s]) × ys_keep_t_f div 65536)`.
+                - `ys_keep_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_keep_d_f` is drawn from uniform over 0 to 65,535.
+                - `ys_keep_d` = `tab[4582 + cls × 29 + ys_keep_d_s] + ((tab[4582 + cls × 29 + ys_keep_d_s + 1] − tab[4582 + cls × 29 + ys_keep_d_s]) × ys_keep_d_f div 65536)`.
+                - `ys_cutnew_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_cutnew_t_f` is drawn from uniform over 0 to 65,535.
+                - `ys_cutnew_t` = `tab[5046 + cls × 29 + ys_cutnew_t_s] + ((tab[5046 + cls × 29 + ys_cutnew_t_s + 1] − tab[5046 + cls × 29 + ys_cutnew_t_s]) × ys_cutnew_t_f div 65536)`.
+                - `ys_cutnew_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_cutnew_d_f` is drawn from uniform over 0 to 65,535.
+                - `ys_cutnew_d` = `tab[4814 + cls × 29 + ys_cutnew_d_s] + ((tab[4814 + cls × 29 + ys_cutnew_d_s + 1] − tab[4814 + cls × 29 + ys_cutnew_d_s]) × ys_cutnew_d_f div 65536)`.
+                - `ys_kept` = `(if yj = 0 then yfkp else (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if ys_full_u < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then ys_keep_t else ys_keep_d)) div 1000000)), prev(ys_plen, 0)))))`.
+                - `ys_len` = `(if yj = 0 then yfl else (if ys_k = 2 then ys_flen else (if ys_k = 0 or ys_k = 1 then (if ys_full_u < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) + max(1, max(64, ((yrate_s × ys_ext div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then ys_keep_t else ys_keep_d)) div 1000000)), prev(ys_plen, 0)) + max(1, (if ys_k = 5 then 0 else (if ys_k = 3 then ys_cutnew_t else ys_cutnew_d)) div 64000000))))`.
+                - `ys_seq` = `(if yj = 0 then yfsq else (if ys_k = 2 then ys_fseq else cat(prefix(prev(ys_pseq, shared(9, 0)), (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if ys_full_u < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then ys_keep_t else ys_keep_d)) div 1000000)), prev(ys_plen, 0))))), fresh((if ys_k = 2 then ys_flen else (if ys_k = 0 or ys_k = 1 then (if ys_full_u < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) + max(1, max(64, ((yrate_s × ys_ext div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then ys_keep_t else ys_keep_d)) div 1000000)), prev(ys_plen, 0)) + max(1, (if ys_k = 5 then 0 else (if ys_k = 3 then ys_cutnew_t else ys_cutnew_d)) div 64000000))) − (if ys_k = 2 then ys_fkeep else (if ys_k = 0 or ys_k = 1 then (if ys_full_u < p_ext_full then prev(ys_plen, 0) else prev(ys_plen, 0) − 1) else min((if ys_k = 6 then mb else max(1, prev(ys_plen, 0) × (if ys_k = 5 then 0 else (if ys_k = 3 then ys_keep_t else ys_keep_d)) div 1000000)), prev(ys_plen, 0))))))))`.
                 - `ys_kind` = `(if yj = 0 then 9 else (if false and yj = 1 then 8 else (if ys_k = 2 then (if prev(ys_plen, 0) > ys_len then 7 else 8) else ys_k)))`.
                 - `ys_last` = `ys_kind`.
                 - `ys_plen` = `(if yj ≤ 1 or ys_k = 0 or ys_k = 1 or ys_k = 3 or ys_k = 5 or ys_len × 2 ≥ prev(ys_plen, 0) then ys_len else prev(ys_plen, 0))`.
@@ -451,14 +454,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `ys_rm` = `prev(ys_rm, yfl × 64)`.
                 - If `yj ≥ 1`:
                   - Publishes to `tl`, group `sess × 4294967296 + (b + 1) × 4096 + yk`: len = `ys_len`, seq = `ys_seq`.
-                - `q43_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q43_f` is drawn from uniform over 0 to 65,535.
-                - `q43` = `tab[145 + q43_s] + ((tab[145 + q43_s + 1] − tab[145 + q43_s]) × q43_f div 65536)`.
-                - `ys_out` = `max(1, q43 div 1000000)`.
-                - `q44_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q44_f` is drawn from uniform over 0 to 65,535.
-                - `q44` = `tab[493 + q44_s] + ((tab[493 + q44_s + 1] − tab[493 + q44_s]) × q44_f div 65536)`.
-                - `ys_gap` = `q44 div 1000`.
+                - `ys_out_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_out_q_f` is drawn from uniform over 0 to 65,535.
+                - `ys_out_q` = `tab[145 + ys_out_q_s] + ((tab[145 + ys_out_q_s + 1] − tab[145 + ys_out_q_s]) × ys_out_q_f div 65536)`.
+                - `ys_out` = `max(1, ys_out_q div 1000000)`.
+                - `ys_tool_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ys_tool_f` is drawn from uniform over 0 to 65,535.
+                - `ys_tool` = `tab[493 + ys_tool_s] + ((tab[493 + ys_tool_s + 1] − tab[493 + ys_tool_s]) × ys_tool_f div 65536)`.
+                - `ys_gap` = `ys_tool div 1000`.
                 - `ys_new` = `(ys_len − ys_kept) × 64`.
                 - `ys_dem` = `prefill_a_ns + prefill_b_ns × ys_new + (prefill_c_fs × ys_new × (ys_kept × 64 + (ys_new div 2)) div 1000000)`.
                 - If `demand_now < (warmup_s + measured_s) × 1000000000`:
@@ -467,7 +470,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - Measured as `admit`, a request's own time:
                         - Takes 1 units of `slots` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `slot`, waiting in planned time while they are not free, first come first.
                         - `ys_gs` = `cat(ys_seq, fresh(⌈ys_out / 64⌉))`.
-                        - Stores, of the `seq_len(ys_gs) div 1` keys `chunk_key(ys_gs, j_8, 1)`, `j_8` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `ys_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
+                        - `ys_gw` = `cat(ys_gs, fresh(⌈g1_window_bytes / (if g1_token_bytes > 0 then g1_token_bytes × 64 else chunk_bytes div per)⌉))`.
+                        - Stores, of the `seq_len(ys_gw) div 1` keys `chunk_key(ys_gw, j_8, 1)`, `j_8` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `ys_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
                       - `ys_nch` = `seq_len(ys_seq) div per`.
                       - `ys_h2` is the indices, of the `seq_len(ys_seq) div per` keys `chunk_key(ys_seq, j_9, per)`, `j_9` from `0`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
                       - `ys_s2` is the indices, of the `max(0, (seq_len(ys_seq) div per) − min(run(ys_h2 from 0), seq_len(ys_seq) div per))` keys `chunk_key(ys_seq, j_10, per)`, `j_10` from `min(run(ys_h2 from 0), seq_len(ys_seq) div per)`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
@@ -498,7 +502,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `ys_found` = `max(ys_gh × 64, ys_hit × per × 64)`.
                       - `ys_rc` = `max(0, ys_kept × 64 − ys_found)`.
                       - Measured as `prefill`, a request's own time:
+                        - Takes 1 units of `prefill` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `pf`, waiting in planned time while they are not free, first come first.
                         - Computes for `ys_dem` of its demand and `prefill_b_ns × ys_rc + (prefill_c_fs × ys_rc × (ys_found + (ys_rc div 2)) div 1000000)` recomputing what storage did not give (on the planned clock, not the demand clock), no I/O.
+                        - Releases `pf`.
                   - Touches those of the `ys_l3` keys `chunk_key(ys_seq, ys_a3[j_12], per)`, `j_12` from `0`, that are held in cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Stores, of the `max(0, min(ys_nch − ys_hit, (seq_len(ys_seq) div per) − min(ys_hit, seq_len(ys_seq) div per)))` keys `chunk_key(ys_seq, j_13, per)`, `j_13` from `min(ys_hit, seq_len(ys_seq) div per)`, in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `ys_t2` is the indices it stored.
                   - For `ys_cg3` from 0 while below `len(ys_t2)`:
@@ -528,20 +534,20 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `nstu` is drawn from uniform over 0 to 999,999.
               - `nst` = `nstu`.
               - Computes for `nst × 1000`, no I/O.
-              - `u45` is drawn from uniform over 0 to 999,999.
-              - `nhsp` = `u45 < p_has_sp`.
-              - `q46_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q46_f` is drawn from uniform over 0 to 65,535.
-              - `q46` = `tab[232 + q46_s] + ((tab[232 + q46_s + 1] − tab[232 + q46_s]) × q46_f div 65536)`.
-              - `nspf` = `q46 div 64000000`.
-              - `q47_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q47_f` is drawn from uniform over 0 to 65,535.
-              - `q47` = `tab[203 + q47_s] + ((tab[203 + q47_s + 1] − tab[203 + q47_s]) × q47_f div 65536)`.
-              - `q48_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q48_f` is drawn from uniform over 0 to 65,535.
-              - `q48` = `tab[580 + q48_s] + ((tab[580 + q48_s + 1] − tab[580 + q48_s]) × q48_f div 65536)`.
+              - `nhsp_u` is drawn from uniform over 0 to 999,999.
+              - `nhsp` = `nhsp_u < p_has_sp`.
+              - `npast_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `npast_f` is drawn from uniform over 0 to 65,535.
+              - `npast` = `tab[232 + npast_s] + ((tab[232 + npast_s + 1] − tab[232 + npast_s]) × npast_f div 65536)`.
+              - `nspf` = `npast div 64000000`.
+              - `nfirst_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `nfirst_f` is drawn from uniform over 0 to 65,535.
+              - `nfirst` = `tab[203 + nfirst_s] + ((tab[203 + nfirst_s + 1] − tab[203 + nfirst_s]) × nfirst_f div 65536)`.
+              - `nfirst_new_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `nfirst_new_f` is drawn from uniform over 0 to 65,535.
+              - `nfirst_new` = `tab[580 + nfirst_new_s] + ((tab[580 + nfirst_new_s + 1] − tab[580 + nfirst_new_s]) × nfirst_new_f div 65536)`.
               - `nsf_pub` = `mpub`.
-              - `nsf_nn` = `max(q47 div 64000000, q48 div 64000000)`.
+              - `nsf_nn` = `max(nfirst div 64000000, nfirst_new div 64000000)`.
               - `nsf_pu0` is drawn from uniform over [0, `max(nsf_pub, 1)`).
               - `nsf_pl0` = `(if nsf_pub > 0 then tl[nsf_pu0 of group sess × 4294967296].len else 0)`.
               - `nsf_pu1` is drawn from uniform over [0, `max(nsf_pub, 1)`).
@@ -572,39 +578,39 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `nsf_pl7` = `(if nsf_pub > 0 then tl[nsf_pu7 of group sess × 4294967296].len else 0)`.
               - `nsf_bl7` = `(if nsf_pl7 > nsf_bl6 then nsf_pl7 else nsf_bl6)`.
               - `nsf_bi7` = `(if nsf_pl7 > nsf_bl6 then nsf_pu7 else nsf_bi6)`.
-              - `nsf_hit` = `nsf_nn − (q48 div 64000000) > 0 and nsf_pub > 0`.
-              - `nsf_keep` = `(if nsf_hit then min(nsf_nn − (q48 div 64000000), nsf_bl7) else 0)`.
-              - `nsf_len` = `(if nsf_hit then nsf_keep + max(1, q48 div 64000000) else max(1, (if nsf_pub > 0 then q48 div 64000000 else nsf_nn)))`.
+              - `nsf_hit` = `nsf_nn − (nfirst_new div 64000000) > 0 and nsf_pub > 0`.
+              - `nsf_keep` = `(if nsf_hit then min(nsf_nn − (nfirst_new div 64000000), nsf_bl7) else 0)`.
+              - `nsf_len` = `(if nsf_hit then nsf_keep + max(1, nfirst_new div 64000000) else max(1, (if nsf_pub > 0 then nfirst_new div 64000000 else nsf_nn)))`.
               - `nsf_seq` = `(if nsf_hit then cat(prefix(tl[nsf_bi7 of group sess × 4294967296].seq, nsf_keep), fresh(nsf_len − nsf_keep)) else fresh(nsf_len))`.
               - `nfl` = `(if nhsp then spl + max(1, nspf) else nsf_len)`.
               - `nfsq` = `(if nhsp then cat(shared(1, spl), fresh(max(1, nspf))) else nsf_seq)`.
               - `nfkp` = `(if nhsp then spl else nsf_keep)`.
-              - `q49_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q49_f` is drawn from uniform over 0 to 65,535.
-              - `q49` = `tab[5278 + cls × 29 + q49_s] + ((tab[5278 + cls × 29 + q49_s + 1] − tab[5278 + cls × 29 + q49_s]) × q49_f div 65536)`.
-              - `nns` = `max(1, (q49 + 500000) div 1000000)`.
-              - `q50_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-              - `q50_f` is drawn from uniform over 0 to 65,535.
-              - `q50` = `tab[3886 + cls × 29 + q50_s] + ((tab[3886 + cls × 29 + q50_s + 1] − tab[3886 + cls × 29 + q50_s]) × q50_f div 65536)`.
-              - `nrate_s` = `q50`.
+              - `nturns_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `nturns_f` is drawn from uniform over 0 to 65,535.
+              - `nturns` = `tab[5278 + cls × 29 + nturns_s] + ((tab[5278 + cls × 29 + nturns_s + 1] − tab[5278 + cls × 29 + nturns_s]) × nturns_f div 65536)`.
+              - `nns` = `max(1, (nturns + 500000) div 1000000)`.
+              - `nrate_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+              - `nrate_q_f` is drawn from uniform over 0 to 65,535.
+              - `nrate_q` = `tab[3886 + cls × 29 + nrate_q_s] + ((tab[3886 + cls × 29 + nrate_q_s + 1] − tab[3886 + cls × 29 + nrate_q_s]) × nrate_q_f div 65536)`.
+              - `nrate_s` = `nrate_q`.
               - For `nj` from 0 while below `nns`:
                 - `ns_k0` is drawn from the distribution `(if prev(ns_last, 9) = 7 then k_subfs else (if prev(ns_last, 9) = 8 then k_subfb else (if cls = 7 then k_sub7 else (if cls = 6 then k_sub6 else (if cls = 5 then k_sub5 else (if cls = 4 then k_sub4 else (if cls = 3 then k_sub3 else (if cls = 2 then k_sub2 else (if cls = 1 then k_sub1 else k_sub0)))))))))` selects.
                 - `ns_comp` = `prev(ns_plen, 0) × 64 × 1000000 ≥ prev(ns_atsz, 4611686018427387904) and ns_k0 ≠ 2`.
                 - `ns_k1` = `(if ns_comp then 5 else ns_k0)`.
-                - `q51_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q51_f` is drawn from uniform over 0 to 65,535.
-                - `q51` = `tab[1566 + cls × 29 + q51_s] + ((tab[1566 + cls × 29 + q51_s + 1] − tab[1566 + cls × 29 + q51_s]) × q51_f div 65536)`.
-                - `ns_atsz` = `(if ns_comp then q51 else prev(ns_atsz, 4611686018427387904))`.
+                - `ns_dfrom_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_dfrom_f` is drawn from uniform over 0 to 65,535.
+                - `ns_dfrom` = `tab[1566 + cls × 29 + ns_dfrom_s] + ((tab[1566 + cls × 29 + ns_dfrom_s + 1] − tab[1566 + cls × 29 + ns_dfrom_s]) × ns_dfrom_f div 65536)`.
+                - `ns_atsz` = `(if ns_comp then ns_dfrom else prev(ns_atsz, 4611686018427387904))`.
                 - `ns_k` = `(if ns_k1 ≠ 2 and prev(ns_plen, 0) × 64 ≥ cap and (ns_k1 = 0 or ns_k1 = 1) then 4 else ns_k1)`.
-                - `q52_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q52_f` is drawn from uniform over 0 to 65,535.
-                - `q52` = `tab[4118 + cls × 29 + q52_s] + ((tab[4118 + cls × 29 + q52_s + 1] − tab[4118 + cls × 29 + q52_s]) × q52_f div 65536)`.
-                - `q53_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q53_f` is drawn from uniform over 0 to 65,535.
-                - `q53` = `tab[609 + q53_s] + ((tab[609 + q53_s + 1] − tab[609 + q53_s]) × q53_f div 65536)`.
-                - `ns_nw` = `q53 div 64000000`.
+                - `ns_fresh_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_fresh_q_f` is drawn from uniform over 0 to 65,535.
+                - `ns_fresh_q` = `tab[4118 + cls × 29 + ns_fresh_q_s] + ((tab[4118 + cls × 29 + ns_fresh_q_s + 1] − tab[4118 + cls × 29 + ns_fresh_q_s]) × ns_fresh_q_f div 65536)`.
+                - `ns_fnew_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_fnew_f` is drawn from uniform over 0 to 65,535.
+                - `ns_fnew` = `tab[609 + ns_fnew_s] + ((tab[609 + ns_fnew_s + 1] − tab[609 + ns_fnew_s]) × ns_fnew_f div 65536)`.
+                - `ns_nw` = `ns_fnew div 64000000`.
                 - `ns_fpub` = `published(tl, group sess × 4294967296 + (b + 1) × 4096 + nk)`.
-                - `ns_fnn` = `max(q52 div 64000000, ns_nw)`.
+                - `ns_fnn` = `max(ns_fresh_q div 64000000, ns_nw)`.
                 - `ns_fpu0` is drawn from uniform over [0, `max(ns_fpub, 1)`).
                 - `ns_fpl0` = `(if ns_fpub > 0 then tl[ns_fpu0 of group sess × 4294967296 + (b + 1) × 4096 + nk].len else 0)`.
                 - `ns_fpu1` is drawn from uniform over [0, `max(ns_fpub, 1)`).
@@ -639,25 +645,25 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `ns_fkeep` = `(if ns_fhit then min(ns_fnn − ns_nw, ns_fbl7) else 0)`.
                 - `ns_flen` = `(if ns_fhit then ns_fkeep + max(1, ns_nw) else max(1, (if ns_fpub > 0 then ns_nw else ns_fnn)))`.
                 - `ns_fseq` = `(if ns_fhit then cat(prefix(tl[ns_fbi7 of group sess × 4294967296 + (b + 1) × 4096 + nk].seq, ns_fkeep), fresh(ns_flen − ns_fkeep)) else fresh(ns_flen))`.
-                - `q54_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q54_f` is drawn from uniform over 0 to 65,535.
-                - `q54` = `tab[319 + q54_s] + ((tab[319 + q54_s + 1] − tab[319 + q54_s]) × q54_f div 65536)`.
-                - `u55` is drawn from uniform over 0 to 999,999.
-                - `q56_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q56_f` is drawn from uniform over 0 to 65,535.
-                - `q56` = `tab[4350 + cls × 29 + q56_s] + ((tab[4350 + cls × 29 + q56_s + 1] − tab[4350 + cls × 29 + q56_s]) × q56_f div 65536)`.
-                - `q57_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q57_f` is drawn from uniform over 0 to 65,535.
-                - `q57` = `tab[4582 + cls × 29 + q57_s] + ((tab[4582 + cls × 29 + q57_s + 1] − tab[4582 + cls × 29 + q57_s]) × q57_f div 65536)`.
-                - `q58_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q58_f` is drawn from uniform over 0 to 65,535.
-                - `q58` = `tab[5046 + cls × 29 + q58_s] + ((tab[5046 + cls × 29 + q58_s + 1] − tab[5046 + cls × 29 + q58_s]) × q58_f div 65536)`.
-                - `q59_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q59_f` is drawn from uniform over 0 to 65,535.
-                - `q59` = `tab[4814 + cls × 29 + q59_s] + ((tab[4814 + cls × 29 + q59_s + 1] − tab[4814 + cls × 29 + q59_s]) × q59_f div 65536)`.
-                - `ns_kept` = `(if nj = 0 then nfkp else (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if u55 < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then q56 else q57)) div 1000000)), prev(ns_plen, 0)))))`.
-                - `ns_len` = `(if nj = 0 then nfl else (if ns_k = 2 then ns_flen else (if ns_k = 0 or ns_k = 1 then (if u55 < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) + max(1, max(64, ((nrate_s × q54 div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then q56 else q57)) div 1000000)), prev(ns_plen, 0)) + max(1, (if ns_k = 5 then 0 else (if ns_k = 3 then q58 else q59)) div 64000000))))`.
-                - `ns_seq` = `(if nj = 0 then nfsq else (if ns_k = 2 then ns_fseq else cat(prefix(prev(ns_pseq, shared(9, 0)), (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if u55 < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then q56 else q57)) div 1000000)), prev(ns_plen, 0))))), fresh((if ns_k = 2 then ns_flen else (if ns_k = 0 or ns_k = 1 then (if u55 < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) + max(1, max(64, ((nrate_s × q54 div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then q56 else q57)) div 1000000)), prev(ns_plen, 0)) + max(1, (if ns_k = 5 then 0 else (if ns_k = 3 then q58 else q59)) div 64000000))) − (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if u55 < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then q56 else q57)) div 1000000)), prev(ns_plen, 0))))))))`.
+                - `ns_ext_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_ext_f` is drawn from uniform over 0 to 65,535.
+                - `ns_ext` = `tab[319 + ns_ext_s] + ((tab[319 + ns_ext_s + 1] − tab[319 + ns_ext_s]) × ns_ext_f div 65536)`.
+                - `ns_full_u` is drawn from uniform over 0 to 999,999.
+                - `ns_keep_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_keep_t_f` is drawn from uniform over 0 to 65,535.
+                - `ns_keep_t` = `tab[4350 + cls × 29 + ns_keep_t_s] + ((tab[4350 + cls × 29 + ns_keep_t_s + 1] − tab[4350 + cls × 29 + ns_keep_t_s]) × ns_keep_t_f div 65536)`.
+                - `ns_keep_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_keep_d_f` is drawn from uniform over 0 to 65,535.
+                - `ns_keep_d` = `tab[4582 + cls × 29 + ns_keep_d_s] + ((tab[4582 + cls × 29 + ns_keep_d_s + 1] − tab[4582 + cls × 29 + ns_keep_d_s]) × ns_keep_d_f div 65536)`.
+                - `ns_cutnew_t_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_cutnew_t_f` is drawn from uniform over 0 to 65,535.
+                - `ns_cutnew_t` = `tab[5046 + cls × 29 + ns_cutnew_t_s] + ((tab[5046 + cls × 29 + ns_cutnew_t_s + 1] − tab[5046 + cls × 29 + ns_cutnew_t_s]) × ns_cutnew_t_f div 65536)`.
+                - `ns_cutnew_d_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_cutnew_d_f` is drawn from uniform over 0 to 65,535.
+                - `ns_cutnew_d` = `tab[4814 + cls × 29 + ns_cutnew_d_s] + ((tab[4814 + cls × 29 + ns_cutnew_d_s + 1] − tab[4814 + cls × 29 + ns_cutnew_d_s]) × ns_cutnew_d_f div 65536)`.
+                - `ns_kept` = `(if nj = 0 then nfkp else (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if ns_full_u < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then ns_keep_t else ns_keep_d)) div 1000000)), prev(ns_plen, 0)))))`.
+                - `ns_len` = `(if nj = 0 then nfl else (if ns_k = 2 then ns_flen else (if ns_k = 0 or ns_k = 1 then (if ns_full_u < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) + max(1, max(64, ((nrate_s × ns_ext div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then ns_keep_t else ns_keep_d)) div 1000000)), prev(ns_plen, 0)) + max(1, (if ns_k = 5 then 0 else (if ns_k = 3 then ns_cutnew_t else ns_cutnew_d)) div 64000000))))`.
+                - `ns_seq` = `(if nj = 0 then nfsq else (if ns_k = 2 then ns_fseq else cat(prefix(prev(ns_pseq, shared(9, 0)), (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if ns_full_u < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then ns_keep_t else ns_keep_d)) div 1000000)), prev(ns_plen, 0))))), fresh((if ns_k = 2 then ns_flen else (if ns_k = 0 or ns_k = 1 then (if ns_full_u < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) + max(1, max(64, ((nrate_s × ns_ext div 1000000) × 1000000 div 1000000) div 1000000) div 64) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then ns_keep_t else ns_keep_d)) div 1000000)), prev(ns_plen, 0)) + max(1, (if ns_k = 5 then 0 else (if ns_k = 3 then ns_cutnew_t else ns_cutnew_d)) div 64000000))) − (if ns_k = 2 then ns_fkeep else (if ns_k = 0 or ns_k = 1 then (if ns_full_u < p_ext_full then prev(ns_plen, 0) else prev(ns_plen, 0) − 1) else min((if ns_k = 6 then mb else max(1, prev(ns_plen, 0) × (if ns_k = 5 then 0 else (if ns_k = 3 then ns_keep_t else ns_keep_d)) div 1000000)), prev(ns_plen, 0))))))))`.
                 - `ns_kind` = `(if nj = 0 then 9 else (if false and nj = 1 then 8 else (if ns_k = 2 then (if prev(ns_plen, 0) > ns_len then 7 else 8) else ns_k)))`.
                 - `ns_last` = `ns_kind`.
                 - `ns_plen` = `(if nj ≤ 1 or ns_k = 0 or ns_k = 1 or ns_k = 3 or ns_k = 5 or ns_len × 2 ≥ prev(ns_plen, 0) then ns_len else prev(ns_plen, 0))`.
@@ -665,14 +671,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `ns_rm` = `prev(ns_rm, nfl × 64)`.
                 - If `nj ≥ 1`:
                   - Publishes to `tl`, group `sess × 4294967296 + (b + 1) × 4096 + nk`: len = `ns_len`, seq = `ns_seq`.
-                - `q60_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q60_f` is drawn from uniform over 0 to 65,535.
-                - `q60` = `tab[145 + q60_s] + ((tab[145 + q60_s + 1] − tab[145 + q60_s]) × q60_f div 65536)`.
-                - `ns_out` = `max(1, q60 div 1000000)`.
-                - `q61_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
-                - `q61_f` is drawn from uniform over 0 to 65,535.
-                - `q61` = `tab[493 + q61_s] + ((tab[493 + q61_s + 1] − tab[493 + q61_s]) × q61_f div 65536)`.
-                - `ns_gap` = `q61 div 1000`.
+                - `ns_out_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_out_q_f` is drawn from uniform over 0 to 65,535.
+                - `ns_out_q` = `tab[145 + ns_out_q_s] + ((tab[145 + ns_out_q_s + 1] − tab[145 + ns_out_q_s]) × ns_out_q_f div 65536)`.
+                - `ns_out` = `max(1, ns_out_q div 1000000)`.
+                - `ns_tool_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
+                - `ns_tool_f` is drawn from uniform over 0 to 65,535.
+                - `ns_tool` = `tab[493 + ns_tool_s] + ((tab[493 + ns_tool_s + 1] − tab[493 + ns_tool_s]) × ns_tool_f div 65536)`.
+                - `ns_gap` = `ns_tool div 1000`.
                 - `ns_new` = `(ns_len − ns_kept) × 64`.
                 - `ns_dem` = `prefill_a_ns + prefill_b_ns × ns_new + (prefill_c_fs × ns_new × (ns_kept × 64 + (ns_new div 2)) div 1000000)`.
                 - If `demand_now < (warmup_s + measured_s) × 1000000000`:
@@ -681,7 +687,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - Measured as `admit`, a request's own time:
                         - Takes 1 units of `slots` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `slot`, waiting in planned time while they are not free, first come first.
                         - `ns_gs` = `cat(ns_seq, fresh(⌈ns_out / 64⌉))`.
-                        - Stores, of the `seq_len(ns_gs) div 1` keys `chunk_key(ns_gs, j_16, 1)`, `j_16` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `ns_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
+                        - `ns_gw` = `cat(ns_gs, fresh(⌈g1_window_bytes / (if g1_token_bytes > 0 then g1_token_bytes × 64 else chunk_bytes div per)⌉))`.
+                        - Stores, of the `seq_len(ns_gw) div 1` keys `chunk_key(ns_gw, j_16, 1)`, `j_16` from `0`, in cache `g1` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))`, those it lacks, those held touched first, as one event; `ns_gh` is the leading ones held before it. The lane holds them under `kv` until it releases it, so none is evicted meanwhile.
                       - `ns_nch` = `seq_len(ns_seq) div per`.
                       - `ns_h2` is the indices, of the `seq_len(ns_seq) div per` keys `chunk_key(ns_seq, j_17, per)`, `j_17` from `0`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
                       - `ns_s2` is the indices, of the `max(0, (seq_len(ns_seq) div per) − min(run(ns_h2 from 0), seq_len(ns_seq) div per))` keys `chunk_key(ns_seq, j_18, per)`, `j_18` from `min(run(ns_h2 from 0), seq_len(ns_seq) div per)`, whose keys cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
@@ -712,7 +719,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `ns_found` = `max(ns_gh × 64, ns_hit × per × 64)`.
                       - `ns_rc` = `max(0, ns_kept × 64 − ns_found)`.
                       - Measured as `prefill`, a request's own time:
+                        - Takes 1 units of `prefill` member `(sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))` as `pf`, waiting in planned time while they are not free, first come first.
                         - Computes for `ns_dem` of its demand and `prefill_b_ns × ns_rc + (prefill_c_fs × ns_rc × (ns_found + (ns_rc div 2)) div 1000000)` recomputing what storage did not give (on the planned clock, not the demand clock), no I/O.
+                        - Releases `pf`.
                   - Touches those of the `ns_l3` keys `chunk_key(ns_seq, ns_a3[j_20], per)`, `j_20` from `0`, that are held in cache `g3` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Stores, of the `max(0, min(ns_nch − ns_hit, (seq_len(ns_seq) div per) − min(ns_hit, seq_len(ns_seq) div per)))` keys `chunk_key(ns_seq, j_21, per)`, `j_21` from `min(ns_hit, seq_len(ns_seq) div per)`, in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `ns_t2` is the indices it stored.
                   - For `ns_cg3` from 0 while below `len(ns_t2)`:
@@ -743,9 +752,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3; the seeds differ on read_share, skew.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3; the seeds differ on read_share, metadata, reread, skew.
 
-Ops in all (seed 1): 1,768,773: 567,577 `stat`, 377,361 `close`, 377,361 `open`, 308,249 `read`, 69,112 `rename`, 69,112 `write`, 1 `mkdir`; 9.4 TiB read, 2.1 TiB written.
+Ops in all (seed 1): 1,199,822: 386,270 `stat`, 247,338 `close`, 247,338 `open`, 175,801 `read`, 71,537 `rename`, 71,537 `write`, 1 `mkdir`; 5.4 TiB read, 2.2 TiB written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -753,8 +762,8 @@ Ops in all (seed 1): 1,768,773: 567,577 `stat`, 377,361 `close`, 377,361 `open`,
 | `run_length_write` (write runs) | large | 32 MiB |
 | `request_size_read` (read requests) | large | 32 MiB |
 | `request_size_write` (write requests) | large | 32 MiB |
-| `read_share` (share of bytes read) | read-mostly | 81% |
-| `metadata` (metadata ops per data op) | high | 3.69 |
+| `read_share` (share of bytes read) | mixed | 71.1% |
+| `metadata` (metadata ops per data op) | high | 3.85 |
 | `reads_own_writes` (reads its own writes) | yes | yes |
-| `reread` (share of bytes read that are re-reads) | repeated | 91.5% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 15.9% |
+| `reread` (share of bytes read that are re-reads) | repeated | 89.2% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 10.2% |

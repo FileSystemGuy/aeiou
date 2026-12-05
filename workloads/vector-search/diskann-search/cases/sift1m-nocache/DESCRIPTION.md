@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-nocache`: vectors data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per replica): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 2 in parallel, each: 500 times: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; for each `hop` below `draw(hops)`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; close. Measured by dry run at 1 replica (109,840 ops: 109,831 read, 3 close, 3 lseek, 3 open; 459.5 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.46e-05); reads its own writes: no; share of bytes read that are re-reads: some (23.7%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.47%).
+Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-nocache`: vectors data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per replica): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 2 in parallel, each: 500 times: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; for each `hop` below `nhop`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; close. Measured by dry run at 1 replica (109,980 ops: 109,971 read, 3 close, 3 lseek, 3 open; 460.1 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.46e-05); reads its own writes: no; share of bytes read that are re-reads: some (23.8%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.45%).
 
 ## The account
 
@@ -71,7 +71,8 @@ The API the traced application used: `posix` libaio; a run under another backend
       - 4 (`beam`) in parallel, `nb` = 0 onward, joined at the end:
         - `near` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.33% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`near`).
         - `read` `f`: 4 KiB (`sector`) at offset `offset(near)`.
-    - For `hop` from 0 while below `draw(hops)`:
+    - `nhop` is drawn from one of 7 weighted values, median 26, 5th–95th percentile 25 to 28, mean 26.3 (`hops`).
+    - For `hop` from 0 while below `nhop`:
       - 4 (`beam`) in parallel, `bm` = 0 onward, joined at the end:
         - `sec` is a sample of `index` drawn with replacement, uniform over the ids.
         - `read` `f`: 4 KiB (`sector`) at offset `offset(sec)`.
@@ -82,7 +83,7 @@ The API the traced application used: `posix` libaio; a run under another backend
 
 From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 109,840: 109,831 `read`, 3 `close`, 3 `lseek`, 3 `open`; 459.5 MiB read, nothing written.
+Ops in all (seed 1): 109,980: 109,971 `read`, 3 `close`, 3 `lseek`, 3 `open`; 460.1 MiB read, nothing written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -93,5 +94,5 @@ Ops in all (seed 1): 109,840: 109,831 `read`, 3 `close`, 3 `lseek`, 3 `open`; 45
 | `read_share` (share of bytes read) | read-only | 100% |
 | `metadata` (metadata ops per data op) | none | 5.46e-05 |
 | `reads_own_writes` (reads its own writes) | no | no |
-| `reread` (share of bytes read that are re-reads) | some | 23.7% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 5.47% |
+| `reread` (share of bytes read that are re-reads) | some | 23.8% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 5.45% |

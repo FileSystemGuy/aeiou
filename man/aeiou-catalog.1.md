@@ -8,7 +8,7 @@ aeiou-catalog - the workload catalog: check the records under workloads/ against
 
 ```
 aeiou-catalog check [--workloads DIR] [--runner PATH] [--no-shapes] [--jobs N]
-aeiou-catalog write [--workloads DIR] [--runner PATH] [--no-shapes] [--jobs N] [--all-shapes]
+aeiou-catalog write [--workloads DIR] [--runner PATH] [--no-shapes] [--jobs N] [--all-shapes] [--same-plan]
 aeiou-catalog describe [--params-file FILE] [--replicas N] [--workloads DIR] [--runner PATH] [--no-shapes] AST
 aeiou-catalog --help | --version
 ```
@@ -153,6 +153,12 @@ class READMEs where they changed.
 
   Measure every shape, not only the stale ones: after a change to the runner's metrics, which
   no recorded hash shows.
+- **--same-plan**
+
+  Write nothing unless every shape measured keeps the plan's fingerprint and the demand its
+  shape recorded (a shape records both since `shape_version` 4): an edit meant to move no draw,
+  a refactor of an authoring script, is held to it. Each case whose plan moved is named with
+  the old and new values, and the exit status is 1.
 
 ### aeiou-catalog describe
 

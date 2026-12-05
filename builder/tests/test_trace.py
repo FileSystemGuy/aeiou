@@ -821,7 +821,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     workers = {o["lane"] for o in recs if o["op"] in ("stat", "open", "rename")}
     assert len(workers) == 4 and not workers & {o["lane"] for o in recs if o["op"] == "unlink"}
     ast = json.loads(ast_path("lmcache_local_disk_tiered").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.39"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87), 0.37 a load point (item 83 (i)'s stage 4), 0.38 its tiers a state (stage 5), 0.39 its turns and counts
+    assert "direct" not in ast["params"] and ast["ast"] == "0.40"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.35 its groups (item 87), 0.37 a load point (item 83 (i)'s stage 4), 0.38 its tiers a state (stage 5), 0.39 its turns and counts, 0.40 its sites by binding (item 91)
     # a cache a layer (contract 0.29): no `probe`, no tier; G2's own run is a `holds` and its `run`
     assert not list(walk(ast, "probe")) and '"tier' not in json.dumps(ast["actors"])
     assert [c["name"] for t in walk(ast, "timeline") for c in t["caches"]] == ["g2", "g3", "g1"]
@@ -951,7 +951,7 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert len(lanes["kv"]) == len(lanes["kv4"]) == 4 and not lanes["kv"] & lanes["kv4"], lanes
     assert not {o["lane"] for o in ops if o["op"] == "unlink"} & (lanes["kv"] | lanes["kv4"])
     ast = json.loads(ast_path("lmcache_local_disk_tiered_g4").read_text())
-    assert "direct" not in ast["params"] and ast["ast"] == "0.39"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups, 0.37 a load point, 0.38 a state, 0.39 its turns and counts
+    assert "direct" not in ast["params"] and ast["ast"] == "0.40"       # 0.30 since the timeline follows the run (2026-11-29), 0.31 a node's (item 84), 0.34 its answers, 0.35 its groups, 0.37 a load point, 0.38 a state, 0.39 its turns and counts, 0.40 its sites by binding
 
     def nodes(x, kind):
         if isinstance(x, dict):
@@ -1046,7 +1046,7 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
     last whole chunk, which names its blocks; a session states its class."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.39", name     # 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87); 0.37: a load point (item 83 (i)'s stage 4); 0.38: its tiers a state (stage 5); 0.39: its turns and counts
+        assert ast["ast"] == "0.40", name     # 0.40: its sites by binding (item 91); 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87); 0.37: a load point (item 83 (i)'s stage 4); 0.38: its tiers a state (stage 5); 0.39: its turns and counts
         tls = list(walk(ast, "timeline"))
         assert [t.get("order") for t in tls if "body" in t] == ["run"], name
         demands = [d["values"] for d in walk(ast, "demand")]
@@ -1077,7 +1077,8 @@ def test_kv_shared_abstracts_match_the_traces_of_the_fs_backend(tmp_path):
     filled one, traced 2026-10-02 and again 2026-11-05 under each source (the same counts). A chunk file is a 28-byte header and the chunk, read as one
     buffer and the rest; the writer renames every file into place and the reader writes
     nothing. The writer stores and loads what the local-disk engine did, chunk for chunk; the
-    abstract's counts at seed 1 are the low end of its seeds (`ABSTRACTS.md` §8)."""
+    abstract's counts at seed 1 are ~~the low end of its seeds (`ABSTRACTS.md` §8)~~ one sample of
+    its seeds, drawn anew when contract 0.40 named its draws by their bindings (2026-12-04)."""
     case = case_dir("lmcache_shared_fs", "sharegpt-chat")
     got = {}
     for who, ast, params in (("writer", "lmcache_shared_fs", "writer.params.json"), ("reader", "lmcache_shared_fs_reader", "reader.params.json")):
@@ -1094,13 +1095,13 @@ def test_kv_shared_abstracts_match_the_traces_of_the_fs_backend(tmp_path):
         assert set(t["counts"]) - set(d["counts"]) == {"mkdir"}          # of the store's directory, once at start
         assert [b[0] for b in t["request_size"]["read"]["buckets"]] == [b[0] for b in d["request_size"]["read"]["buckets"]] == [1048576, 2097152]
     (tw, dw), (tr, dr) = got["writer"], got["reader"]
-    assert (tw["rename"], dw["rename"]) == (370, 381) and "rename" not in tr and "rename" not in dr
-    assert (tw["write"], dw["write"]) == (2 * 370, 2 * 381) and "write" not in tr and "write" not in dr
-    assert (tw["open"] - tw["rename"], dw["open"] - dw["rename"]) == (755, 595)      # chunks loaded by the writer
-    assert (tr["open"], dr["open"]) == (1124, 902)                                    # and by the reader
-    assert (tw["read"], tr["read"]) == (2 * 755, 2 * 1124) and (dw["read"], dr["read"]) == (2 * 595, 2 * 902)
-    assert (tw["stat"], dw["stat"]) == (1418, 1336)       # 1,193 hits and a miss in most requests
-    assert (tr["stat"], dr["stat"]) == (1564, 1499)       # every chunk of every prompt, and the directory once in the trace
+    assert (tw["rename"], dw["rename"]) == (370, 387) and "rename" not in tr and "rename" not in dr
+    assert (tw["write"], dw["write"]) == (2 * 370, 2 * 387) and "write" not in tr and "write" not in dr
+    assert (tw["open"] - tw["rename"], dw["open"] - dw["rename"]) == (755, 699)      # chunks loaded by the writer
+    assert (tr["open"], dr["open"]) == (1124, 1018)                                   # and by the reader
+    assert (tw["read"], tr["read"]) == (2 * 755, 2 * 1124) and (dw["read"], dr["read"]) == (2 * 699, 2 * 1018)
+    assert (tw["stat"], dw["stat"]) == (1418, 1464)       # 1,193 hits and a miss in most requests
+    assert (tr["stat"], dr["stat"]) == (1564, 1622)       # every chunk of every prompt, and the directory once in the trace
     # the same parameter values in both files: the reader is run with the writer's; and they are the local-disk
     # mechanism's ShareGPT case (the same requests, and the engine held the same of each) with the header; the
     # buffer is the store's st_blksize (contract 0.12), its fallback 1 MiB in a dry run, the traced NFS mount's
@@ -1756,7 +1757,7 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
     servers of the nodes it spans."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        assert ast["ast"] == "0.39" and list(ast["actors"]) == ["node"]
+        assert ast["ast"] == "0.40" and list(ast["actors"]) == ["node"]
         assert {"sessions_copy", "gpus_node", "servers_node", "mla"} <= set(ast["params"])
         assert not {"sessions", "nodes", "copies_node"} & set(ast["params"])
         tl = next(walk(ast, "timeline"))
@@ -1825,11 +1826,12 @@ def test_kv_tiered_nodes_follow_the_replicas(tmp_path):
 
 def test_the_scout_case_checks_vllms_startup_at_resolve():
     """Brief item 85, E6 (2026-12-01): the Llama-4-Scout case, an engine of TP 8 a node of eight
-    H100s, its chunk a file a KV rank of 6 MiB, G1 counted as vLLM's hybrid allocator keeps it
-    (every token of the global layers, a window of the local ones a slot), and vLLM's startup
+    ~~H100s~~ B200s (since 2026-12-04, the H100 case retired), its chunk a file a KV rank of 6 MiB,
+    G1 counted as vLLM's hybrid allocator keeps it (every token of the global layers, ~~a window of
+    the local ones a slot~~ a running request's window of the local ones), and vLLM's startup
     check a constraint of the case judged at resolve: a G1 that cannot hold one request of
     max_model_len is refused before anything is planned."""
-    lock = json.loads((case_dir("lmcache_local_disk_tiered", "agentx-scout-h100") / "case.lock.json").read_text())
+    lock = json.loads((case_dir("lmcache_local_disk_tiered", "agentx-scout-b200") / "case.lock.json").read_text())
     run, = lock["runs"]
     assert run["params"]["tp"] == {"default": 8} and run["params"]["gpus_node"] == {"default": 8}
     assert run["params"]["chunk_bytes"]["default"] // 8 == 6 * 1024 * 1024
@@ -1838,7 +1840,7 @@ def test_the_scout_case_checks_vllms_startup_at_resolve():
         ["result.group.ttft.p99_c95_s"], ["result.group.ttft.late_p99_s"]]
     # the load point's SLA and, invalid past it, the host's lateness budget (brief item 83 (i), stage 4)
     assert [c.get("invalid", False) for c in lock["constraints"]] == [False, False, False, True]
-    r = subprocess.run([str(RUNNER), "dry-run", "--case", "agentx-scout-h100", "--replicas", "1", "--seed", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", "--case", "agentx-scout-b200", "--replicas", "1", "--seed", "1",
                         "--param", "g1_bytes=50000000000"], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "constraint(s) not met at resolve, an invalid run, refused before any I/O: param.max_model_len * param.g1_token_bytes" in r.stderr

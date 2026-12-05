@@ -1,5 +1,5 @@
 {
-  "shape_version": 3,
+  "shape_version": 4,
   "tool": "aeiou-catalog",
   "runs": [
     {
@@ -16,6 +16,8 @@
       "length": null,
       "stable": true,
       "moving": [],
+      "fingerprint": "5c826407fff5dd58",
+      "demand": null,
       "ops": 61308,
       "counts": {
         "close": 125,

@@ -359,6 +359,20 @@ turns it off, and the last one on the line wins.
   sooner or goes on is not this workload's run, and neither is another instance's file. A
   usage error for an abstract with no such timeline; not combined with `--metrics` or
   `--emit-trace` yet. Command line only.
+- **--instances** *FILE*
+
+  Write each judged instance of a measured group to *FILE*, one JSON object a line, in no set
+  order: `measure`, `actor` (the instance), `indices` (each enclosing loop's and `parallel`'s
+  index where the instance ended, which names its lane: a session, a member, a step),
+  `plan_start_ns` and `start_ns` (its start on the planned and the demand clock), `planned_ns`
+  (its D on the planned clock, the floor ideal storage gives it with the slots' waits) and
+  `demand_ns` (its D on the demand clock, what the demand alone takes), and `values`. A
+  diagnostic for what makes a percentile's tail (brief item 90). Command line only.
+- **--instance-let** *NAME*
+
+  With `--instances`: the value of the binding *NAME* where each instance ended, under
+  `values`, null where none is in scope (a name bound in another lane's body); repeatable.
+  Without `--instances` a usage error. Command line only.
 - **--emit-trace** *FILE*
 
   Write the operation stream to *FILE* as the runner's trace file (`aeiou_trace: 1`, the

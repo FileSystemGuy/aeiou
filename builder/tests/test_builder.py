@@ -135,7 +135,7 @@ def test_a_required_parameter_in_an_at_offset_is_judged_when_given():
             a.let("x", when(d <= r, a.ref("x").at(r - d), 0))
             a.stat(ds.file(a.ref("x")))
     ast = w.build()
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     assert ast["params"]["gap"] == {"kind": "dist"}
     assert not check.Check(copy.deepcopy(ast), "t").run()
     assert AP.given_rules(ast, {}) == []                                   # a fragment that leaves it to another
@@ -389,15 +389,15 @@ def test_a_parameter_is_required_scale_or_storage_reported():
         with g.loop("s", w.P.batch):
             f = g.let("f", train.consume())
             g.open(f, "RDONLY"); g.read(f, w.P.hdr_read, repeat="until_eof"); g.close(f)
-        g.compute(w.P.step_time)
+        g.compute(g.draw("step", w.P.step_time))
     ast = w.build()
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     assert ast["params"]["batch"] == {"kind": "int", "unit": "count"}
     assert ast["params"]["step_time"] == {"kind": "dist", "unit": "ns"}
     assert ast["params"]["sizes"] == {"kind": "array", "items": "int"}
     assert ast["params"]["samples"] == {"default": 1000, "scale": True}
     assert ast["params"]["hdr_read"]["default"] == {"from": "st_blksize", "of": "train", "fallback": 1 * MiB}
-    assert ast["actors"]["gpu"]["body"][-1] == {"compute": {"ns": {"draw": {"param": "step_time"}}}}, "a required dist is drawn"
+    assert ast["actors"]["gpu"]["body"][-2] == {"let": {"name": "step", "value": {"draw": {"param": "step_time"}}}}, "a required dist is drawn"
     schema, check = _load()
     jsonschema.Draft202012Validator(schema).validate(ast)
     assert not check.Check(copy.deepcopy(ast), "x").run()
@@ -554,7 +554,7 @@ def test_hermetic_denies(tmp_path, poison, needle):
                       "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
                       "with w.actor('a') as a:\n"
                       "    with a.loop('i', P.n):\n"
-                      "        a.stat(ds.pick())\n")
+                      "        a.stat(a.let('f', ds.pick()))\n")
     r = _run_cli(["--hermetic", "-o", tmp_path, script])
     assert r.returncode == 1
     assert needle in r.stderr, r.stderr
@@ -575,7 +575,7 @@ def test_build_twice_detects_hash_order_dependence(tmp_path):
                       "    with a.loop('i', P.n):\n"
                       "        for nm in names:\n"                  # set order depends on PYTHONHASHSEED
                       "            with a.phase(nm):\n"
-                      "                a.stat(ds.pick())\n")
+                      "                a.stat(a.let('f_' + nm, ds.pick()))\n")
     r = _run_cli(["--twice", "-o", tmp_path, script])
     assert r.returncode == 1
     assert "not reproducible" in r.stderr, r.stderr
@@ -838,6 +838,35 @@ def test_a_keyed_group_and_a_count_are_contract_0_39_and_v43_v44_hold():
     assert body[0]["group"]["key"] == {"div": [{"index": "i"}, 2]} and "close" in body[0]["group"]
     assert body[1] == {"count": {"name": "steps", "n": 1}}
     validate(ast)
+
+
+def test_a_document_with_a_draw_names_its_sites_by_binding_contract_0_40_and_v45_holds():
+    """Contract 0.40 (brief item 91): a document whose actors' bodies hold a draw, `pick`, or
+    `fresh` carries `sites: "binding"`, so its draws are keyed by their bindings' names and a
+    statement added around one moves nothing; one outside a binding's value is refused (V45),
+    by its path; a document with none carries no `sites` and keeps its version."""
+    def build(extra=0, inline=False):
+        w = Workload("v45")
+        ns = w.namespace("kv", pattern="kv/{k}", fields={"k": int}, size=1, seed=1)
+        with w.actor("gpu", count=1) as a:
+            for e in range(extra):
+                a.let(f"pad{e}", e)
+            if inline:
+                a.compute(draw(uniform(1, 9)))
+            x = a.draw("x", uniform(0, 1000))
+            a.stat(ns.object(k=x))
+        return w.build()
+    ast = build()
+    assert ast["ast"] == "0.40" and ast["sites"] == "binding"
+    assert build(extra=2)["actors"]["gpu"]["body"][2] == ast["actors"]["gpu"]["body"][0]
+    with pytest.raises(BuildError, match=r"actors/gpu/body/0/compute/ns: a `draw` outside a binding's value.*\(V45\)"):
+        build(inline=True)
+    w = Workload("plain")
+    ns = w.namespace("kv", pattern="kv/{k}", fields={"k": int}, size=1, seed=1)
+    with w.actor("gpu", count=1) as a:
+        a.stat(ns.object(k=1))
+    plain = w.build()
+    assert "sites" not in plain and plain["ast"] == "0.36"
 
 
 def test_build_refuses_two_workloads_of_one_name(tmp_path):
@@ -1840,7 +1869,7 @@ def test_a_timeline_its_publishes_reads_prev_and_an_array_serialize_and_validate
                 a.stat(ds.file(when(x > 0, tl.entry(x - 1, "v"), 0)))
     ast = w.build()
     body = ast["actors"]["gpu"]["body"][0]["timeline"]
-    assert body["name"] == "tl" and ast["ast"] == "0.36"
+    assert body["name"] == "tl" and ast["ast"] == "0.40"
     arr, par, loop = body["body"]
     assert arr == {"array": {"name": "bs", "count": 3, "index": "b", "value": {"draw": {"uniform": {"lo": 1, "hi": 9}}}}}
     assert par["parallel"]["join"] is False
@@ -1904,7 +1933,7 @@ def test_a_seq_a_cache_and_a_lookup_serialize_and_validate():
                     a.stat(ds.file(chunk_key(s, c, 4) % 1000))
     ast = w.build()
     t = ast["actors"]["gpu"]["body"][0]["timeline"]
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     # a cache is one layer (contract 0.29): the list is the caches, with no `tiers` under them
     assert t["caches"] == [{"name": "disk", "order": [{"cached": "touched"}, {"cached": "pos"}], "capacity": {"param": "n"}}, {"name": "all"}]
     body = t["body"][0]["loop"]["body"]
@@ -2060,7 +2089,7 @@ def test_a_caches_fill_is_two_expressions_of_the_cache_object():
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
     assert body[2] == {"let": {"name": "room", "value": {"sub": [{"param": "n"}, {"used": "g2"}]}}}
     assert body[3]["cond"]["if"] == {"ge": [{"ref": "room"}, {"entries": "g3"}]}
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     validate(ast)
     # the same cache twice, or something that is no cache, in a timeline's list
     w, P, ds = _wl()
@@ -2462,11 +2491,11 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
     # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window;
     # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace;
-    # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count
+    # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count; 0.40 (brief item 91, the same day) a document's `sites`
     assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
                                                   ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace"),
-                                                  ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`")]
-    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39"]
+                                                  ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`"), ("0.40", "a document's `sites`")]
+    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2537,7 +2566,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39', '0.40'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -2655,7 +2684,7 @@ def test_holds_and_sets_serialize_validate_and_are_contract_0_28():
                 a.stat(ds.file(s3[j]))
             a.compute(10)
     ast = w.build()
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     body = ast["actors"]["gpu"]["body"][0]["timeline"]["body"]
     assert body[1]["holds"]["cache"] == "g3" and body[1]["holds"]["bind"] == "s3" and "keys" in body[1]["holds"]
     assert body[3] == {"set": {"bind": "any", "op": "union", "of": ["s3", "s4"]}}
@@ -2997,7 +3026,7 @@ def test_a_group_serializes_binds_where_it_stands_and_validates():
                 x = a.draw("x", uniform(0, 9))
             a.stat(ds.file(x))
     ast = w.build()
-    assert ast["ast"] == "0.36"
+    assert ast["ast"] == "0.40"  # a draw: `sites: "binding"` (contract 0.40)
     loop = ast["actors"]["gpu"]["body"][0]["loop"]
     assert loop["body"][0] == {"group": {"name": "chunk", "body": [{"let": {"name": "x", "value": {"draw": {"uniform": {"lo": 0, "hi": 9}}}}}]}}
     assert loop["body"][1]["stat"]["file"]["file"]["id"] == {"ref": "x"}

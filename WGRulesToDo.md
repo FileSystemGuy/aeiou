@@ -209,5 +209,16 @@ is proposed, or is open. Nothing below is built.
     them leans the turns toward short ones near the window's end. The SLA stays on each request's
     time to first token (item 45). Whether the rules judge a turn too, and at what, is the WG's.
     *(Decided 2026-12-04, contract 0.39; built.)*
+52. A minimum run size for a load point, at least four engines (replicas) a run: one engine's
+    judged requests come from a few hundred sessions, and its p99 at the SLA rests on whether a
+    huge prefill (a compaction of hundreds of thousands of tokens) lands in its window and blocks
+    the requests behind it, so on ideal storage a one-engine run of the B200 Scout case at its
+    calibrated load fails T in about 8 % of seeds, and a run of four or more in none (twelve seeds,
+    `DESIGN_REVIEW.md` §3.100, "Scout's variance, and the case moved to B200"). The SLA is judged
+    over the whole run's requests, every host's pooled, never host by host. Also the WG's: the
+    calibration rule itself (a case's knob the largest load whose floor over twelve seeds pooled,
+    at the SLA's percentile and its 95 % bound, is under α × T), which puts the floor at α × T's
+    edge by design, and the reference accelerator and precision (B200, FP8, the user's interim
+    choice), with constants that are a roofline until measured. *(Raised 2026-12-04; not decided.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).

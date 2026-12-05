@@ -3,13 +3,13 @@ kind = "unsettled"
 modality = "agentic"
 model-family = "llm"
 model-architecture = "moe"
-accelerator = "h100"
+accelerator = "b200"
 replicas = [1]          # the replica counts its parameters hold at; the shape is measured at the first
 alpha = 0.5             # compute's share of the SLA's threshold: the floor on ideal storage at p99 under 0.5 × 4.0 s (P6 (d), the WG's, interim)
 
 [[run]]
 ast = "lmcache_local_disk_tiered"
-params = ["llama4-scout.params.json", "h100x8.params.json"]
+params = ["llama4-scout.params.json", "b200x8.params.json"]
 
 # vLLM's startup check (0.30.0, `_check_enough_kv_cache_memory`), judged at resolve: G1 holds one
 # request of max_model_len, every token of the global layers and the local layers' window

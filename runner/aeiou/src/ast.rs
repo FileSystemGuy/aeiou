@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.39";
+pub const AST_VERSION: &str = "0.40";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -47,6 +47,11 @@ pub struct Ast {
     /// `blocking` (v0.7).
     #[serde(default)]
     pub s3: Option<String>,
+    /// How a draw's site is named (contract 0.40, brief item 91): `binding`, by the name of the
+    /// `let` or `array` whose value holds it and its place in that value; `path` or absent, by
+    /// its JSON pointer (`sites.rs`).
+    #[serde(default)]
+    pub sites: Option<String>,
     #[serde(default)]
     pub params: BTreeMap<String, Param>,
     #[serde(default)]
@@ -64,6 +69,11 @@ pub struct Ast {
     /// `sites::annotate` as `prev_names` is.
     #[serde(skip)]
     pub demand_now: std::sync::atomic::AtomicBool,
+    /// Under `sites: "binding"` (contract 0.40), each draw, `pick`, or `fresh` in a body outside
+    /// a binding's value, by its document path and kind, filled by `sites::annotate`: rule V45
+    /// refuses them.
+    #[serde(skip)]
+    pub unbound: std::sync::OnceLock<Vec<(String, &'static str)>>,
     /// The document's `group`s (contract 0.35), filled by `parse` when it splices them into
     /// their parents once the sites are annotated: the statements past it never see one.
     #[serde(skip)]

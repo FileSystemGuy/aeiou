@@ -141,7 +141,7 @@ def shape(name, reader, doc):
                 turn = slot.let("turn", when(cont, slot.ref("turn").at(r - d) + 1, 0))
                 sp = slot.let("sp", when(cont, slot.ref("sp").at(r - d),
                                          when(P.sys_per_slot == True, sysp.file(slot.index % P.sys_prompts), sysp.pick(P.sys_pop))))   # noqa: E712
-                kd = slot.draw("kd", P.kind)                       # last of the draws: their sites (JSON pointers) stay put
+                kd = slot.draw("kd", P.kind)
                 fi = slot.draw("fi", P.first_in)
                 sh = slot.draw("sh", P.sys_held)
                 bh = slot.draw("bh", P.sub_held)
@@ -161,7 +161,7 @@ def shape(name, reader, doc):
                 nload = slot.let("nload", when(hit > held, hit - held, 0))
 
                 with slot.phase(when(r < P.warm, "warm", "serve")):
-                    slot.compute(P.think)
+                    slot.compute(slot.draw("thk", P.think))
                     with slot.when(kind == 0):
                         with slot.loop("qs", sysblk) as q:             # the lookup: one stat per whole chunk, in order
                             slot.stat(sp.chunk(q))

@@ -286,8 +286,23 @@ generator's `turn`). The builder refuses `key` without `close` or the other way,
 with no `measure`, and either outside a timeline; the checker one that reads what follows the
 run. `c.count(name, n=1)` adds `n` to the run's counter `name`, in a timeline alone, which may
 read what follows the run (a load skipped for want of room), reported after the run as
-`result.count.NAME` and `.judged`, in neither fingerprint. Put a count last in a group, or after
-every draw of its body, so that adding one moves no draw.
+`result.count.NAME` and `.judged`, in neither fingerprint. ~~Put a count last in a group, or after
+every draw of its body, so that adding one moves no draw.~~ (Since contract 0.40 a statement added
+anywhere moves no draw, below.)
+
+Since contract 0.40 (2026-12-04, brief item 91, V45): a document whose actors' bodies hold a
+draw, `pick`, or `fresh` carries `sites: "binding"`, written by the builder: each such draw is
+keyed by the name of the `let` or `array` whose value holds it and its place in that value, not
+by its place in the document, so a statement added, removed, or wrapped around it moves no
+value. A draw in a body outside a binding's value is refused (`c.compute(draw(d))`, a
+distribution or a `Dist` parameter passed inline to `compute`, `ds.pick()` in an op, a `fresh`
+in an op's key): bind it, `c.compute(c.draw("think", d))`, `f = c.let("f", ds.pick())`, and
+read the name. A binding's name is then its draws' identity, so name it for its purpose and
+never from a count of calls before it: a helper that numbers its bindings by a counter (the KV
+generator did, `q%d`) renames every later one when a call is added, the same weakness one level
+up, which no checker can see; take the name from the caller's tag and the purpose (the KV
+generator's `inv(c, N("keep_t"), ...)`). `aeiou-catalog write --same-plan` holds an edit meant to
+move nothing to it (§8).
 Since contract 0.24 (2026-11-22, the note "Suggestion 4 built"): `with c.span(name):` (since contract 0.36 `with c.group(NAME, measure=name):`) outside a
 timeline, the elapsed time of its body each time it is entered (a model's load, a checkpoint's
 write, one query), around ops and a joined `parallel`; the builder refuses a `staging` there and a
@@ -1348,7 +1363,17 @@ cores; goal: the least wait, no CPU wasted):* `write` measures only the shapes t
 by that same check (missing, of another `shape_version`, or measured on another AST, parameter
 file, GPU count, or length parameter) and keeps the rest as committed, since their numbers
 holding is `check`'s to say; `--all-shapes` measures every one, for a change to the runner's
-metrics, which no recorded hash shows. Both commands run their dry runs on one scheduler of
+metrics, which no recorded hash shows. *2026-12-04 (brief item 91 (d)):* a shape records the
+first seed's plan `fingerprint` and `demand` (`shape_version` 4), which `check` holds exactly as
+it holds the op counts, and `write --same-plan` writes nothing unless every shape it measures
+keeps both, naming each case whose plan moved: the guard for an edit meant to change nothing
+(a script refactored, a helper reworded), which states so and is held to it. *The same day (brief
+item 90):* a windowed case's shape records `floor`, each measured group's planned D over
+`FLOOR_SEEDS`, seeds 1 to 12, pooled from the dry runs' `aeiou dry-run --instances` (the first
+three seeds' runs reused), with its p50, p90, p95, and p99 and each one's 95 % upper bound (the
+runner's `bound_rank`); `alpha` judges the SLA's bound of it, under alpha × the SLA's threshold,
+in place of the first seed's percentile, and `check` re-measures it. Twelve seeds, since one
+seed's p99 rests on a handful of sessions (`DESIGN_REVIEW.md` §3.100, "Scout's variance"). Both commands run their dry runs on one scheduler of
 `--jobs N` at once (default the CPUs the process may run on, `sched_getaffinity`: 20 on the
 development machine, 4 on CI's runners), from one queue ordered by the op count each case's
 shape recorded, the largest first (a case never measured first of all), so the longest case

@@ -16641,7 +16641,7 @@ recomputed in the window on ideal storage (61,312 from time zero). Found while b
 metrics walk (`metrics.rs`), the catalog's, took the walk's groups and not its tally, so a shape's
 `open` was 0; it takes both now, with a test through the binary.
 
-**Draw sites named by their binding: proposed, not decided (2026-12-04; the user's question whether
+**Draw sites named by their binding: proposed, ~~not decided~~ decided and built the same day (the next note) (2026-12-04; the user's question whether
 a draw's sensitivity to its place is a weakness, and "yes, write up option 1 and queue the
 calibration").** *The weakness.* A draw's key is `(seed, actor, site, loop indices)`, and its
 site is the hash of its node's JSON pointer (§3.18, 2026-09-30: "no site ids", so no author names
@@ -16706,6 +16706,113 @@ floor at p99 by a quarter: the p99 of 737 judged requests is about the 7th slowe
 `sessions_copy` 13 rests on one seed's 7th-slowest request, and a seed not disclosed (an audit's,
 WGRulesToDo 48) could move it as much. That is sampling, not the site rule, and is queued as
 brief item 90.
+
+**Draw sites named by their binding: decided and built (2026-12-04; the user's "I agree with your
+(a) through (d) decisions ... get started on item 91").** The four decisions as recommended, with
+one change of form in (d). (a) *An opt-in key*: a document's `sites`, `binding` or `path`
+(contract 0.40, an addition, the floor still 0.36; `SINCE` a row in both checkers), the builder
+writing `binding` whenever an actor's body holds a draw, `pick`, or `fresh`, so the six
+abstracts that draw carry 0.40 and moved once and the nine others are unchanged, byte for byte.
+`sites.rs` walks a binding's value from `/binding/NAME/value` (an array's count from
+`/binding/NAME/count`), so the site is the binding's name and the draw's place in its value;
+under it a `group` keys nothing (its draws are its bindings'), and the loop indices key a draw
+as before, so a binding in a loop draws anew each iteration and `x @ i` recomputes it as before.
+A draw outside the actors' bodies (a parameter's default, a dataset's size, an actor's count)
+keeps its pointer, which already starts from a name. (b) *V45*: under `binding`, a draw, `pick`,
+or `fresh` in a body outside a binding's value is refused, by its document path, in order, in
+both checkers (the runner's list made by the same walk that names the sites, before the groups
+are spliced, so its paths are the document's; check.py's by a walk of the document that skips
+an object handle's fields and a publish's values, which are names). The committed scripts'
+five became two edits: `lmcache_shared_fs`'s think time, a `Dist` parameter passed to
+`compute` (`c.compute(c.draw("thk", P.think))`), its `cond`'s draw and two `pick`s already in a
+`let`'s value and so taken; `diskann_search`'s hop count, a loop's bound (`nhop`). The builder's
+own tests that drew inline (`ds.pick()` in an op, a distribution passed to `compute`) bind
+their draws now: the cost the rule names, every site with a name an author chose. (c) *The KV
+generator's names*: `inv` and `chance` take the binding's name from their caller (`N("keep_t")`,
+`tag + "think"`, `pre + "turns"`, `"n_main"`), never the count of calls before them (`q%d`,
+`u%d`), so a helper call added renames nothing; the builder's reference says it, as no checker
+can see a counter. (d) *The guard*, in the catalog rather than `aeiou-build`: the KV abstracts
+need a case's parameters to plan at all (fifteen of their parameters are required), so a build
+alone has no plan to measure, and the decision's other form, the catalog's check per case,
+holds every case at once with no hex to type. A shape records the first seed's plan
+`fingerprint` and `demand` (`shape_version` 4; the dry run's `--metrics-json` gives `demand`
+since today), `check` holds both exactly as it holds the op counts, and `aeiou-catalog write
+--same-plan` writes nothing unless every shape it measures keeps both, naming each case and the
+old and new values: a refactor states that it moves nothing and the tool holds it to that.
+Tests: `tests/sites.rs` (a statement added before, after, in a `cond` or a group around a bound
+draw moves no value, and by the pointer it does; another binding's name draws another value; a
+binding in a loop, two draws in one value, an array's value, and a `fresh` in a binding; V45's
+refusals by path and the pointer rule taking the same document; `sites` contract 0.40's), five
+rows of `refusals.json` for both checkers, the builder's test of the key, its version, and a
+refusal, the catalog's of `--same-plan`, the metrics JSON's `demand`. *What moved*, once: every
+fingerprint of the six abstracts, and the three KV cases' demand (at seed 1 and one replica, the H100 Scout case's `9d3ed81d9621b517` and both `agentx-tiered` cases' `0f49020058fa858e`). Scout's floor
+moved with them, from 1.94 s to 16.9 s at p99 at seed 1, over α × T, which the catalog refused:
+not a fault of the rule but brief item 90's sampling, and it led to the next note.
+
+**Scout's variance, and the case moved to B200 (2026-12-04; the user's "Do we know why the demand is
+so variable?", "yes, start with step 1", "Have you been doing your math with my RTX2000 or with a
+full engine's worth of B200's?", "FP8, retire the H100 case, start the research", "Agreed,
+proceed", "yes, make both changes and calibrate", and "go with 160, proceed").** *Step 1, a
+diagnostic:* `aeiou dry-run --instances FILE [--instance-let NAME]...` writes each judged
+measured-group instance a JSON line, its lane's indices where it ended, its starts and its D on both
+clocks, and the bindings named, null out of scope (the instances recorded in the walk's `Tally`
+under a process-wide `vm::INSTANCES`, set by the dry run alone). Twelve seeds of the H100 case
+showed three things. (1) A one-engine run judges 18 to 27 sessions, not its 300 to 1,000
+requests: its p99 is which one or two sessions land in the window (seed 8: one session six of the
+top ten). (2) The demand's own tail is fresh prompts and compactions of 100k to 900k new tokens,
+3 to 61 s of prefill at the H100 constants (`c·n²/2` the most of it): pooled, 1.08 % of requests
+over 2 s on compute alone, so a 2.0 s budget at p99 was a coin flip by construction. (3) The
+larger part, queueing: one session's sub-agent burst filled the engine's 16 slots behind requests
+holding theirs through a decode of 25 ms a token (pooled floor p99 13.1 s at 13 sessions, 8.0 s at
+10). *The constants:* the H100 case's were an interim roofline at 25 % of peak; at twice the speed
+the queueing vanished (pooled p99 0.95 s at 13 sessions, every seed under 2.0 s), so both effects
+were mostly the pessimistic constants. The user, who has no larger accelerator to measure on and
+wants a load that lets stronger systems pull away, moved the reference to B200 in FP8 and retired
+the H100 case (`git mv` to `agentx-scout-b200`, its `h100x8.params.json` removed; the two
+`agentx-tiered` cases, tests of the mechanism, keep the H100 constants).
+*The research* (sources and confidence in `b200x8.params.json`'s doc): the spec is firm (4,500
+TFLOP/s dense FP8 and 180 GB of HBM3e at 8 TB/s a GPU; 72 PFLOPS a node is the sparse figure);
+NVIDIA's 42,400 output tokens/s for FP8 Scout on B200 (TensorRT-LLM) states no configuration; no
+prefill or TTFT measurement of Scout on B200, nor a measured prefill utilization of any comparable
+model, was found. So the constants are a roofline with the utilization a stated choice: 40 % of
+36 PFLOP/s for prefill (b 2,431 ns, c 1.7067×10⁻¹¹ s, a 30 ms kept), decode from bandwidth, a step
+reading the node's 1.44 TB at 75 % of 64 TB/s, 30 ms a token at the design batch (NVIDIA's figure
+gives 24 ms if it was one node at 1,024 sequences); `compute_interim` stays 1. G1 is 1.44 TB less
+Scout's FP8 weights, 114,642,119,680 bytes (RedHatAI's FP8-dynamic checkpoint, the one vLLM
+serves), the KV cache at bf16 (vLLM's `auto`). `slots` 1,024: vLLM's `max_num_seqs` on a GPU of
+at least 160 GiB, read in vLLM's source (`EngineArgs.get_batch_defaults`, main). `life_s` 1,705 by
+`kit/agentx.py life` at these constants (1,692 at the H100's, reproduced). `slots`, `life_s`, and
+`sessions_copy` moved from the model's fragment to the accelerator's: each depends on the engine.
+*Two changes to the generator,* found by the first B200 runs. (1) *G1's windows.* It reserved a
+full 8,192-token window of the 36 local layers (1.2 GB) for every slot up front: harmless at 16
+slots, 1.24 TB of the node's 1.33 TB at 1,024, so requests waited for G1 room (a 40 s floor at 20
+sessions). vLLM's hybrid allocator gives a running request its window's blocks as it runs; each
+request now holds its whole window in G1 with its prompt and reply (fresh blocks after them, a
+binding of its own, `gw`, so no draw moves and no hit changes), released with it, and G1 is its
+bytes whole. Short of the allocator: a request shorter than the window holds a whole one, and the
+window's blocks stay in G1 after the request as unheld entries, evicted in their turn, not freed.
+(2) *The engine's compute.* With 1,024 slots nothing bounded it: every request's prefill ran as if
+alone, and the floor stayed at 0.3 s from 40 sessions to 120 and on. Each engine now has one
+`prefill` resource a request holds for its prefill compute, prefills one at a time, which is what
+vLLM's chunked prefill (16,384 batched tokens a step) amounts to when the engine is prefill-bound
+(not checked against vLLM's scheduler); decode as before, `decode_ns` already a full batch's.
+Neither moves the demand (seed 1 at 13 sessions: `c18b8211db75e7c4` before and after).
+*Brief item 90, calibrated:* the agreed rule, the largest `sessions_copy` whose pooled floor over
+twelve seeds is, at the SLA's p99 and its 95 % upper bound (the run's `pPP_cCC` order statistic),
+under α × T = 2.0 s. Pooled: 40 sessions 0.61 s, 80 0.71 s, 100 0.84 s, 120 1.53 s, 140 1.87 s,
+160 1.99 s, 320 27.4 s (saturated); the demand's own p99 about 0.29 s throughout. So
+**`sessions_copy` 160**, about 309 sessions an engine in a window. A run of k engines, as k seeds
+pooled, at 160: its floor's bound under α × T in about half of runs at any k (the knob stands at
+that edge by the rule), and under T = 4.0 s in 92 % of one-engine runs, 89 % of two, and every run
+of four or more; at 100 sessions, under α × T in 75 % of one-engine runs and 99 % of four. A
+one-engine run's p99 rests on one huge prefill blocking about ten requests behind it, so a run of
+too few engines is judged on its seed, not its storage: WGRulesToDo 52, a minimum of four engines
+a run. *The catalog* judges the rule: a windowed case's shape records `floor`, each measured
+group's planned D over `FLOOR_SEEDS` (1 to 12) pooled from the dry runs' `--instances`, its p50,
+p90, p95, and p99 and each one's 95 % bound; `alpha` judges the SLA's bound of it, `check`
+re-measures it, and a run's floor line prints it (`case::floor`). A dry run of the case at 160
+sessions takes 143 s and 0.5 GB.
+
 
 ## 4. Plan changes
 

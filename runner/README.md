@@ -37,7 +37,9 @@ predicted, on every system under test.
 (`canon.rs`), and checked against the semantic rules the schema cannot express
 (`validate.rs`; CI diffs `aeiou check` against `schema/check.py` over every committed
 abstract). Every draw site is the JSON pointer of its node (`sites.rs`), so two builds of
-one source agree on every site without coordination.
+one source agree on every site without coordination; since contract 0.40 (brief item 91) a
+document's `sites: "binding"` keys a draw by the name of the binding that holds it instead, so
+a statement added around it moves nothing.
 
 **Resolve.** Parameters come from the document's defaults, then parameter files in order,
 then `--param`, each value keeping the kind of its default (`eval.rs`). From them the

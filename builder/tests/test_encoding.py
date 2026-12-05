@@ -19,7 +19,7 @@ SCRIPT = ("from aeiou import Workload, const\n"
           "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
           "with w.actor('a') as a:\n"
           "    with a.loop('i', P.n):\n"
-          "        a.stat(ds.pick())\n")
+          "        a.stat(a.let('f', ds.pick()))\n")
 
 
 def _env(locale: str, utf8_mode: str) -> dict:

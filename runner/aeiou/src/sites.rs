@@ -1,7 +1,10 @@
 //! Site annotation. A draw's site is its structural path in the tree, the JSON pointer of the
 //! object that holds the `draw` or `pick` key (`schema/README.md` §1, "No site
 //! ids"). This walk mirrors the JSON structure exactly and stores `rng::site_hash(pointer)`
-//! in each node's `site` cell.
+//! in each node's `site` cell. Under a document's `sites: "binding"` (contract 0.40, brief item
+//! 91) the pointer of a draw in a binding's value starts from the binding's name,
+//! `/binding/NAME/value/...`, so the statements around it move nothing; one in a body outside
+//! a binding's value is listed for rule V45.
 
 use crate::ast::*;
 use crate::rng::site_hash;
@@ -13,7 +16,7 @@ pub fn annotate(ast: &Ast) {
     if ast.prev_names.get().is_some() {
         return;
     }
-    let mut p = Path::default();
+    let mut p = Path { binding: ast.sites.as_deref() == Some("binding"), ..Path::default() };
     for (name, param) in &ast.params {
         if let Some(d) = &param.default {
             p.with(&["params", name, "default"], |p| pvalue(d, p));
@@ -43,11 +46,14 @@ pub fn annotate(ast: &Ast) {
             if let Some(c) = &actor.count {
                 p.with(&["count"], |p| expr(c, p));
             }
+            p.in_body = true;
             p.with(&["body"], |p| body(&actor.body, p));
+            p.in_body = false;
         });
     }
     // the `let`s a `prev` reads keep their last two values as they are evaluated (`vm.rs`)
     ast.demand_now.store(p.demand_now, std::sync::atomic::Ordering::Relaxed);
+    let _ = ast.unbound.set(std::mem::take(&mut p.unbound));
     let _ = ast.prev_names.set(std::mem::take(&mut p.prev));
 }
 
@@ -58,6 +64,13 @@ struct Path {
     prev: std::collections::HashSet<String>,
     /// An expression reads `demand_now` (contract 0.37).
     demand_now: bool,
+    /// The document's `sites: "binding"` (contract 0.40).
+    binding: bool,
+    /// Walking an actor's body, and in it a binding's value.
+    in_body: bool,
+    bound: bool,
+    /// The draws in a body outside a binding's value, under `binding` (V45).
+    unbound: Vec<(String, &'static str)>,
 }
 
 impl Path {
@@ -69,6 +82,29 @@ impl Path {
         for _ in segs {
             self.parts.pop();
         }
+        r
+    }
+
+    /// A draw, `pick`, or `fresh` here: its site, and under `binding`, one outside a binding's
+    /// value in a body listed.
+    fn site(&mut self, what: &'static str) -> u64 {
+        let ptr = self.pointer();
+        if self.binding && self.in_body && !self.bound {
+            self.unbound.push((ptr[1..].to_string(), what));
+        }
+        site_hash(&ptr)
+    }
+
+    /// Under `binding`, walk a binding's parts from its name: `/binding/NAME/...`.
+    fn named<R>(&mut self, k: &str, name: &str, f: impl FnOnce(&mut Path) -> R) -> R {
+        if !self.binding {
+            return self.with(&[k], f);
+        }
+        let outer = std::mem::replace(&mut self.parts, vec!["binding".into(), escape(name)]);
+        let was = std::mem::replace(&mut self.bound, true);
+        let r = f(self);
+        self.parts = outer;
+        self.bound = was;
         r
     }
 
@@ -182,7 +218,7 @@ fn expr(e: &Expr, p: &mut Path) {
         }
         ExprNode::At { index, .. } => p.with(&["at", "index"], |p| expr(index, p)),
         ExprNode::Draw(d) => {
-            d.site.set(site_hash(&p.pointer()));
+            d.site.set(p.site("draw"));
             p.with(&["draw"], |p| distref(&d.dist, p));
         }
         ExprNode::Elem { index, .. } => p.with(&["elem", "index"], |p| expr(index, p)),
@@ -217,7 +253,7 @@ fn expr(e: &Expr, p: &mut Path) {
             p.with(&["cond", "else"], |p| exprlike(&c.otherwise, p));
         }
         ExprNode::Fresh(f) => {
-            f.site.set(site_hash(&p.pointer()));
+            f.site.set(p.site("fresh"));
             p.with(&["fresh"], |p| expr(&f.n, p));
         }
         ExprNode::Shared { id, n } => {
@@ -262,7 +298,7 @@ fn handle(h: &Handle, p: &mut Path) {
             }
         }
         Handle::Pick(pick) => {
-            pick.site.set(site_hash(&p.pointer()));
+            pick.site.set(p.site("pick"));
             if let Some(d) = &pick.dist {
                 p.with(&["pick", "dist"], |p| distref(d, p));
             }
@@ -298,7 +334,7 @@ fn keys_of(keys: &Keys, k: &str, p: &mut Path) {
 fn node(n: &Node, p: &mut Path) {
     let k = n.kind();
     match n {
-        Node::Let { value, .. } => p.with(&[k, "value"], |p| exprlike(value, p)),
+        Node::Let { name, value } => p.named(k, name, |p| p.with(&["value"], |p| exprlike(value, p))),
         Node::Loop { from, to, step, body: b, .. } => {
             if let Some(e) = from {
                 p.with(&[k, "from"], |p| expr(e, p));
@@ -431,10 +467,10 @@ fn node(n: &Node, p: &mut Path) {
                 p.with(&[k, "values", name], |p| expr(e, p));
             }
         }
-        Node::Array { count, value, .. } => {
-            p.with(&[k, "count"], |p| expr(count, p));
-            p.with(&[k, "value"], |p| expr(value, p));
-        }
+        Node::Array { name, count, value, .. } => p.named(k, name, |p| {
+            p.with(&["count"], |p| expr(count, p));
+            p.with(&["value"], |p| expr(value, p));
+        }),
         Node::Cond { test, then, otherwise } => {
             p.with(&[k, "if"], |p| expr(test, p));
             p.with(&[k, "then"], |p| body(then, p));
@@ -442,6 +478,8 @@ fn node(n: &Node, p: &mut Path) {
                 p.with(&[k, "else"], |p| body(b, p));
             }
         }
+        // under `binding` a group keys nothing: its draws are its bindings'
+        Node::Group { body: b, .. } if p.binding => p.with(&[k, "body"], |p| body(b, p)),
         Node::Group { name, body: b, .. } => {
             // its draws keyed by its name and their path within it, wherever it stands
             let outer = std::mem::replace(&mut p.parts, vec!["group".into(), escape(name)]);

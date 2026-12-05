@@ -50,7 +50,34 @@ SINCE: list = [
     ("0.38", "a `state` namespace", lambda ast: any(n.get("state") for n in ast.get("namespaces", {}).values())),
     ("0.39", "a measured group's `key` or `close`", lambda ast: _any_node(ast, lambda k, a: k == "group" and ("key" in a or "close" in a))),
     ("0.39", "a `count`", lambda ast: _any_node(ast, lambda k, a: k == "count")),
+    ("0.40", "a document's `sites`", lambda ast: "sites" in ast),
 ]
+
+
+def unbound_draws(ast: dict) -> list:
+    """Each draw, `pick`, and `fresh` in an actor's body outside the value of a `let` or an
+    `array`, by its document path and kind, sorted by path (rule V45, contract 0.40): under
+    `sites: "binding"` a binding's name is a draw's site. As the runner's `sites::annotate`."""
+    out = []
+
+    def walk(x, path, names=False):
+        if isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, path + [str(i)])
+        elif isinstance(x, dict):
+            if not names and len(x) == 1:
+                k, v = next(iter(x.items()))
+                if k in ("let", "array") and isinstance(v, dict) and "name" in v:
+                    return          # a binding's value: its name is the site
+                if k in ("draw", "pick", "fresh"):
+                    out.append(("/".join(path), k))
+            for k, v in x.items():
+                # an object handle's fields and a publish's or demand's values are names
+                walk(v, path + [k], names=not names and k in ("fields", "values") and isinstance(v, dict))
+    for name, actor in sorted(ast.get("actors", {}).items()):
+        if isinstance(actor, dict):
+            walk(actor.get("body", []), ["actors", name, "body"])
+    return sorted(out)
 
 
 def _has_key(v, key: str) -> bool:
@@ -811,6 +838,18 @@ class Check:
             self.errors.append(f"{self.name}: {'/'.join(at)}: a group with no `measure` has no instances to make one; "
                                "`key` and `close` are a measured group's (V43)")
 
+    def v45_sites(self):
+        """V45 (contract 0.40): under `sites: "binding"`, a draw, `pick`, or `fresh` in a body is
+        in a binding's value, which names its site. As the runner's `v45_sites`; a `sites` that
+        is neither `path` nor `binding` is the schema's refusal too."""
+        s = self.doc.get("sites")
+        if s is not None and s not in ("path", "binding"):
+            self.errors.append(f"{self.name}: sites: `{s}` is not one of path, binding")
+        if s == "binding":
+            for at, what in unbound_draws(self.doc):
+                self.errors.append(f"{self.name}: {at}: a `{what}` outside a binding's value: under `sites: \"binding\"` a draw's "
+                                   "site is the name of the `let` or `array` whose value holds it, so bind it and read the name (V45)")
+
     def layout_fields(self, d: dict, path: list):
         """V20 (the fields each layout takes) and V21 (access), contract 0.8."""
         layout = d["layout"]
@@ -871,6 +910,7 @@ class Check:
         if bad:
             self.err(["ast"], bad)
         self.v40_groups()
+        self.v45_sites()
         # V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
         # declared, an integer of default 1 that no flag sets
         for name in ("replicas", "gpus"):

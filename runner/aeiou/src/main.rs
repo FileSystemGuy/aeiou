@@ -992,6 +992,15 @@ struct DryRunArgs {
     /// goes on past it is not this workload's run. Not with --metrics or --emit-trace.
     #[arg(long, value_name = "RUN", help_heading = "Output")]
     order: Option<PathBuf>,
+    /// Write each judged measured-group instance to FILE, a JSON line each: its measure, actor
+    /// instance, its lane's indices where it ended, its starts and its D on the planned and the
+    /// demand clock (a diagnostic: which lanes make a percentile's tail).
+    #[arg(long, value_name = "FILE", help_heading = "Output")]
+    instances: Option<PathBuf>,
+    /// With --instances: the value of the binding NAME where each instance ended, null where none
+    /// is in scope; repeatable.
+    #[arg(long = "instance-let", value_name = "NAME", help_heading = "Output")]
+    instance_let: Vec<String>,
 }
 
 fn main() {
@@ -1984,7 +1993,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             let ch = &f["alpha_check"];
             if let (Some(m), Some(fl)) = (ch["measure"].as_str(), ch["floor_s"].as_f64()) {
                 let fits = if ch["fits"] == true { "under" } else { "NOT under" };
-                writeln!(out, "floor: {m} p{} {fl:.3} s on ideal storage, {fits} alpha {} × the SLA's {} s (shape.json, checked in CI)", ch["percentile"], ch["alpha"], ch["threshold_s"])?;
+                let at = match ch["seeds"].as_u64() {
+                    Some(k) => format!("p{}'s {} % bound over {k} seeds pooled", ch["percentile"], ch["bound"]),
+                    None => format!("p{}", ch["percentile"]),
+                };
+                writeln!(out, "floor: {m} {at} {fl:.3} s on ideal storage, {fits} alpha {} × the SLA's {} s (shape.json, checked in CI)", ch["alpha"], ch["threshold_s"])?;
             }
             doc.set("floor", f);
         }
@@ -2741,6 +2754,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     l.fixed("metrics-json", &a.metrics_json, a.metrics_json.is_some())?;
     l.fixed("emit-trace", &a.emit_trace, a.emit_trace.is_some())?;
     l.fixed("order", &a.order, a.order.is_some())?;
+    l.fixed("instances", &a.instances, a.instances.is_some())?;
+    l.fixed("instance-let", &a.instance_let, !a.instance_let.is_empty())?;
     let ranks = l.layered::<i64>("ranks", a.ranks, None)?;
     let threads = l.layered::<usize>("threads", a.threads, None)?;
     // an option that only narrows another is never ignored in silence: what it needs joins
@@ -2751,6 +2766,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     };
     if let Some(why) = needed_by(&[("steps", a.steps.is_some()), ("limit", a.limit.is_some())]) {
         miss.need(a.gpu.is_some(), "--gpu <G>", "the actor instance whose op stream is printed", Some(&why));
+    }
+    if let Some(why) = needed_by(&[("instance-let", !a.instance_let.is_empty())]) {
+        miss.need(a.instances.is_some(), "--instances <FILE>", "the file each judged measured-group instance is written to", Some(&why));
     }
     if let Some(why) = needed_by(&[("metrics-block", a.metrics_block.is_some())]) {
         miss.need(a.metrics || a.metrics_json.is_some(), "--metrics", "compute the locality metrics of the op stream (or --metrics-json <FILE>)", Some(&why));
@@ -2840,7 +2858,18 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             aeiou::usage!("--order {}: not a run's directory (no order/ in it, which aeiou run --results makes for a timeline of `order: run`)", a.order.as_ref().unwrap().display());
         }
     }
+    if a.instances.is_some() {
+        let _ = aeiou::vm::INSTANCES.set(a.instance_let.clone());
+    }
     let mut report = dryrun::run_ordered(&model, threads, filter, metrics, log.as_deref())?;
+    if let Some(path) = &a.instances {
+        let mut text = String::new();
+        for i in &report.total.tally.instances {
+            text.push_str(&i.to_string());
+            text.push('\n');
+        }
+        std::fs::write(path, text).with_context(|| format!("{}", path.display()))?;
+    }
     let projections = aeiou::project::project_all(&model, threads)?;
     let elapsed = started.elapsed();
     if let Some(path) = &a.metrics_json {
@@ -2853,6 +2882,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "seed": cfg.seed,
             "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
             "fingerprint": format!("{:016x}", report.total.fingerprint),
+            // the demand's fingerprint (contract 0.30), when a timeline states one
+            "demand": (report.total.demands > 0).then(|| format!("{:016x}", report.total.demand)),
             "block": a.metrics_block,
             "order": "round-robin",
             "templates": templates,

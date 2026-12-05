@@ -64,6 +64,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.38", what: "a `state` namespace", used: |ast| ast.namespaces.values().any(|n| n.state == Some(true)) },
     Since { version: "0.39", what: "a measured group's `key` or `close`", used: |ast| !ast.groups.unmeasured_key.is_empty() || ast.any_node(&|n| matches!(n, Node::Span { key: Some(_), .. } | Node::Span { close: Some(_), .. })) },
     Since { version: "0.39", what: "a `count`", used: |ast| ast.any_node(&|n| matches!(n, Node::Count { .. })) },
+    Since { version: "0.40", what: "a document's `sites`", used: |ast| ast.sites.is_some() },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -989,6 +990,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The document's `sites` (contract 0.40), and V45: under `binding`, a draw, `pick`, or
+    /// `fresh` in a body is in a binding's value, which names its site. Its paths are the
+    /// document's already (`sites::annotate` walks the document before the splice).
+    fn v45_sites(&mut self) {
+        let name = &self.ast.name;
+        if let Some(s) = self.ast.sites.as_deref() {
+            if !["path", "binding"].contains(&s) {
+                self.errors.push(format!("{name}: sites: `{s}` is not one of path, binding"));
+            }
+        }
+        let mut unbound: Vec<&(String, &str)> = self.ast.unbound.get().into_iter().flatten().collect();
+        unbound.sort();
+        for (at, what) in unbound {
+            self.errors.push(format!("{name}: {at}: a `{what}` outside a binding's value: under `sites: \"binding\"` a draw's site is the name of the `let` or `array` whose value holds it, so bind it and read the name (V45)"));
+        }
+    }
+
     /// V26: a channel is the actor's, shared by its sub-actors, so one declared in a sub-actor
     /// would be declared by each of them, and which declaration replaced which depends on timing.
     fn declared_outside_forks(&mut self, kind: &str, pp: &P, st: &ActorState<'a>) {
@@ -1020,6 +1038,7 @@ impl<'a> Checker<'a> {
             self.err(&vec!["ast".into()], bad);
         }
         self.v40_groups();
+        self.v45_sites();
         if !is_ident(&ast.name) {
             self.err(&vec!["name".into()], "not an identifier");
         }

@@ -31,7 +31,9 @@ The model has three parts:
   (`parallel`, and the PyTorch-shaped `loader`), channels, barriers, emulated compute, and
   the eighteen operations.
 
-**Determinism.** Randomness is *positional*: a draw at a site (the JSON pointer of its node)
+**Determinism.** Randomness is *positional*: a draw at a site (the JSON pointer of its node;
+under a document's `sites: "binding"`, contract 0.40, the name of the `let` or `array` whose
+value holds it and its place in that value)
 inside loops with indices `(i1 ... in)` on actor `a` is a pure function of `(seed, a, site,
 i1 ... in)`. There are no draw counters, no shared random state, and no inputs but the seed,
 the actor id, the site, the indices, the parameters, and dataset metadata: no clock, no
@@ -279,6 +281,9 @@ these, and the builder enforces most of them at construction:
 - **V40** Groups (contract 0.35): a `group`'s name is an identifier naming one group in the
   document, and a group is never an `answer`'s `op`; every other rule judges its statements
   where it stands, and an error names the document's path.
+- **V45** Under `sites: "binding"` (contract 0.40), a draw, `pick`, or `fresh` in an actor's
+  body stands in a `let`'s or an `array`'s value, whose name is its site; `sites` is `path` or
+  `binding`.
 - **V44** A `count` (contract 0.39) stands in a timeline, its name an identifier and its `n` an
   integer, never below zero when walked.
 - **V43** A measured group's `key` and `close` (contract 0.39) go together, on a measured group

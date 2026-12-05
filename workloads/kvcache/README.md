@@ -8,7 +8,7 @@ Also searched for as: kv cache, prefix cache, kv offload, inference.
 
 ## Mechanisms
 
-- [`lmcache-local-disk`](lmcache-local-disk/) ([fidelity](lmcache-local-disk/README.md#fidelity)): vllm-lmcache, lmcache-chunks; cases: [agentx-scout-h100](lmcache-local-disk/cases/agentx-scout-h100/README.md#fidelity), [agentx-tiered](lmcache-local-disk/cases/agentx-tiered/README.md#fidelity), [agentx-tiered-g4](lmcache-local-disk/cases/agentx-tiered-g4/README.md#fidelity)
+- [`lmcache-local-disk`](lmcache-local-disk/) ([fidelity](lmcache-local-disk/README.md#fidelity)): vllm-lmcache, lmcache-chunks; cases: [agentx-scout-b200](lmcache-local-disk/cases/agentx-scout-b200/README.md#fidelity), [agentx-tiered](lmcache-local-disk/cases/agentx-tiered/README.md#fidelity), [agentx-tiered-g4](lmcache-local-disk/cases/agentx-tiered-g4/README.md#fidelity)
 - [`lmcache-shared-fs`](lmcache-shared-fs/) ([fidelity](lmcache-shared-fs/README.md#fidelity)): vllm-lmcache, lmcache-chunks; cases: [chat-64-slots](lmcache-shared-fs/cases/chat-64-slots/README.md#fidelity), [sharegpt-chat](lmcache-shared-fs/cases/sharegpt-chat/README.md#fidelity)
 
 The catalog of every case: [`CATALOG.md`](../CATALOG.md).

@@ -2368,7 +2368,10 @@ numbers; the order is this note's.
 
 90. **A load point's knob calibrated over several seeds (raised 2026-12-04 while building stage
     6's deferred work of item 83 (i); queued by the user the same day, "queue the calibration";
-    not started; `DESIGN_REVIEW.md` §3.100, "Draw sites named by their binding: proposed").** A
+    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` 160
+    over twelve seeds pooled, the catalog judging the pooled floor; `DESIGN_REVIEW.md` §3.100, "Draw
+    sites named by their binding: proposed" and "Scout's variance, and the case moved to B200";
+    WGRulesToDo 52).** A
     case's `sessions_copy` is the largest whose ideal-storage floor at the SLA's percentile is
     under α × T (P6 (d)), measured today at one seed: Scout's 13 has a ttft floor of 1.944 s at
     p99 against 2.0 s, from 737 judged requests, the p99 about the 7th slowest. The same demand
@@ -2382,8 +2385,10 @@ numbers; the order is this note's.
     tooling to show the spread is ours.
 
 91. **Draw sites named by their binding (proposed 2026-12-04 at the user's word, "write up option
-    1"; not decided, not started; `DESIGN_REVIEW.md` §3.100, "Draw sites named by their binding:
-    proposed").** A draw's site is its JSON pointer, so an edit that moves no meaning (a statement
+    1"; ~~not decided, not started~~ decided and built the same day, (a) to (d) as recommended,
+    the guard of (d) in the catalog, `aeiou-catalog write --same-plan`, since a KV abstract has
+    no plan without a case; `DESIGN_REVIEW.md` §3.100, "Draw sites named by their binding:
+    proposed" and "...: decided and built").** A draw's site is its JSON pointer, so an edit that moves no meaning (a statement
     added, removed, or wrapped before it) moves its value, found by hand twice (item 87's padding,
     stage 6's deferred work). The proposal: a site the hash of the binding's name (unique since
     V38) and the draw's place within its value, opted into by a document's `sites: "binding"`

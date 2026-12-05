@@ -345,9 +345,45 @@ fn the_metrics_json_carries_the_open_turns() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let j: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
     assert_eq!((&j["groups"]["turn"]["n"], &j["groups"]["turn"]["open"]), (&json!(2), &json!(1)), "{}", j["groups"]);
+    assert_eq!(j["demand"], Value::Null, "no `demand`, no demand");
     let stdout = String::from_utf8_lossy(&r.stdout);
     assert!(stdout.contains("count steps: 5 from time zero, 5 in the judged window, as planned"), "{stdout}");
     assert!(stdout.contains("group turn: 1 judged instance(s) nothing closed"), "{stdout}");
+}
+
+/// `dry-run --instances FILE` (brief item 90's first step, a diagnostic): one JSON line per judged
+/// measured-group instance, with its lane's indices where it ended, its starts and its D on both
+/// clocks, and the values of the bindings `--instance-let` names, null where none is in scope.
+#[test]
+fn the_dry_run_writes_each_judged_instance() {
+    let i = json!({"index": "i"});
+    let body = json!([{"loop": {"index": "i", "to": 3, "body": [
+        {"let": {"name": "x", "value": {"add": [{"mul": [{"index": "s"}, 10]}, i]}}},
+        step("ttft", 100, 0)]}}]);
+    let text = crate::common::bound_once_text(&doc(None, 2, body).to_string());
+    let dir = crate::common::tmpdir("window", "instances");
+    let (ast, out) = (dir.join("t.ast.json"), dir.join("i.jsonl"));
+    std::fs::write(&ast, text).unwrap();
+    let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+        .args(["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--instances", out.to_str().unwrap(), "--instance-let", "x", "--instance-let", "nope"]).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), 6);
+    let mut seen: Vec<(i64, i64, i64)> = lines.iter().map(|l| (l["indices"]["s"].as_i64().unwrap(), l["indices"]["i"].as_i64().unwrap(), l["values"]["x"].as_i64().unwrap())).collect();
+    seen.sort();
+    assert_eq!(seen, [(0, 0, 0), (0, 1, 1), (0, 2, 2), (1, 0, 10), (1, 1, 11), (1, 2, 12)]);
+    for l in &lines {
+        assert_eq!(l["measure"], "ttft");
+        assert_eq!(l["actor"], 0);
+        assert_eq!(l["values"]["nope"], Value::Null);
+        assert_eq!(l["demand_ns"], 100, "{l}");
+        assert!(l["planned_ns"].as_i64().unwrap() >= 100 && l["start_ns"].as_i64().is_some() && l["plan_start_ns"].as_i64().is_some(), "{l}");
+    }
+    // one slot: the two lanes' instances wait on each other on the planned clock
+    assert!(lines.iter().any(|l| l["planned_ns"].as_i64().unwrap() > 100));
+    // --instance-let without --instances is a usage error
+    let bad = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--instance-let", "x"]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{}", String::from_utf8_lossy(&bad.stderr));
 }
 
 /// `aeiou run` reports the counts and the turns left open (contract 0.39) in its text and under

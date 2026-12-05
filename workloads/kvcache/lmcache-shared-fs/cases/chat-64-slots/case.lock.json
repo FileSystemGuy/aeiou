@@ -5,7 +5,7 @@
     {
       "name": "lmcache_shared_fs",
       "abstract": "kvcache/lmcache-shared-fs/lmcache_shared_fs.ast.json",
-      "ast_sha256": "b56c6fc8e2cb366e8ae6107725a431cf1865c2a050b0b48a55a2e4a44349231d",
+      "ast_sha256": "95ea780449904586b1d17ad9034119e5062f27e342e2bab742aca707923be741",
       "params": {
         "buf": {"default": {"from": "st_blksize", "of": "kv", "fallback": 1048576}},
         "chunk_bytes": {"default": 33554432},
@@ -90,7 +90,7 @@
     {
       "name": "lmcache_shared_fs_reader",
       "abstract": "kvcache/lmcache-shared-fs/lmcache_shared_fs_reader.ast.json",
-      "ast_sha256": "82be827be003ed1d4c8a7c7beef3df7f1e276b09c704cfbd1fa1cda215f99673",
+      "ast_sha256": "6f9d8813eac29a81591da0f700af25f8b61bd54500466659f48a2ef3dad45827",
       "params": {
         "buf": {"default": {"from": "st_blksize", "of": "kv", "fallback": 1048576}},
         "chunk_bytes": {"default": 33554432},

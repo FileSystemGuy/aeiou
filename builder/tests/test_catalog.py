@@ -720,6 +720,45 @@ def test_write_measures_only_the_stale_shapes(tree, monkeypatch, capsys):
     assert "2 of 2 shapes measured" in capsys.readouterr().out and len(calls["runs"]) == 2
 
 
+def test_write_same_plan_refuses_a_shape_whose_plan_moved(tree, monkeypatch, capsys):
+    """`write --same-plan` (brief item 91 (d)): an edit meant to move nothing is held to it. Each
+    shape re-measured keeps the plan's fingerprint and the demand its shape recorded, or nothing
+    is written and the case is named; a shape that recorded neither has nothing to hold to."""
+    shape = tree / CASE / "shape.json"
+    doc = json.loads(shape.read_text())
+    doc["runs"][0].update(params_sha256="0" * 64, fingerprint="00000000000000aa", demand=None)
+    shape.write_text(json.dumps(doc))
+    before = shape.read_text()
+    other = tree / OTHER / "shape.json"           # stale as well (another shape_version): measured too
+    od = json.loads(other.read_text())
+    od["runs"][0].update(fingerprint="00000000000000aa", demand=None)
+    other.write_text(json.dumps(od))
+    got = {"fingerprint": "00000000000000aa", "demand": None}
+
+    def begin(runner, run, gpus, length, pool, previous=None):
+        return {"run": run}
+    monkeypatch.setattr(catalog, "begin_shape", begin)
+    monkeypatch.setattr(catalog, "finish_shape", lambda state, attrs: {**doc["runs"][0], **got, "params_sha256": "1" * 64})
+    got["fingerprint"] = "00000000000000bb"
+    assert catalog.main(["write", "--workloads", str(tree), "--runner", "true", "--same-plan"]) == 1
+    out = capsys.readouterr().out
+    assert "toy-6-items/shape.json: dcp_save: its plan moved, fingerprint 00000000000000aa to 00000000000000bb (--same-plan); nothing written" in out, out
+    assert shape.read_text() == before
+    got.update(fingerprint="00000000000000aa", demand="00000000000000cc")
+    assert catalog.main(["write", "--workloads", str(tree), "--runner", "true", "--same-plan"]) == 1
+    assert "demand none to 00000000000000cc" in capsys.readouterr().out
+    got["demand"] = None
+    assert catalog.main(["write", "--workloads", str(tree), "--runner", "true", "--same-plan"]) == 0
+    assert '"params_sha256": "' + "1" * 64 in shape.read_text()
+    capsys.readouterr()
+    # a shape of no recorded plan
+    doc["runs"][0].pop("fingerprint")
+    doc["runs"][0]["params_sha256"] = "0" * 64
+    shape.write_text(json.dumps(doc))
+    assert catalog.main(["write", "--workloads", str(tree), "--runner", "true", "--same-plan"]) == 1
+    assert "dcp_save: its shape recorded no plan to hold to (--same-plan)" in capsys.readouterr().out
+
+
 def test_the_scheduler_runs_jobs_at_once_the_most_expensive_first():
     """`Scheduler(jobs)` runs at most `jobs` calls at once, from one queue: the highest cost first
     (an unknown cost, infinity, before any), in order of submission within one cost; nothing
@@ -779,7 +818,7 @@ def _search(monkeypatch, tmp_path, holds, jobs=8, previous=None, full=640):
     import time
     events, lock = [], threading.Lock()
 
-    def dry(runner, run, gpus, seed, length, tmp):
+    def dry(runner, run, gpus, seed, length, tmp, instances=False):
         with lock:
             events.append(("start", length[1]))
         time.sleep(0.01)
@@ -1098,6 +1137,41 @@ def test_alpha_holds_the_floor_under_its_share_of_the_sla(tree):
     sp = tree / CASE / "shape.json"
     sp.write_text(sp.read_text().replace(json.loads(sp.read_text())["runs"][0]["ast_sha256"], "0" * 64))
     assert _ours(problems(tree)) == []
+
+
+def test_the_floor_is_pooled_over_twelve_seeds_and_bounded(tree):
+    """Brief item 90 (2026-12-04): a windowed case's shape records each measured group's floor over
+    `FLOOR_SEEDS` pooled, its percentiles and their 95 % upper bounds, the order statistic the
+    runner's `bound_rank` names; `alpha` judges the SLA's bound of it when the shape has one, the
+    first seed's percentile otherwise."""
+    st = catalog._floor_stats(list(range(1000, 0, -1)))
+    assert st["n"] == 1000 and st["p99_ns"] == 990 and st["p99_c95_ns"] == 996 and st["p50_ns"] == 500
+    assert catalog._floor_stats(list(range(10)))["p99_c95_ns"] is None          # too few to bound
+    assert catalog.bound_rank(10_000, 0.99, 0.95) == 9917 and catalog.bound_rank(298, 0.99, 0.95) is None
+    assert catalog.FLOOR_SEEDS == tuple(range(1, 13)) and catalog.FLOOR_SEEDS[:3] == catalog.SEEDS
+    edit(tree / CASE / "case.toml", 'kind = "example"', 'kind = "example"\nalpha = 0.5')
+    (tree / CASE / "case.toml").write_text((tree / CASE / "case.toml").read_text() + SLA_TOML)
+    _with_groups(tree, 500_000_000)
+    assert _ours(problems(tree)) == []
+    sp = tree / CASE / "shape.json"
+    d = json.loads(sp.read_text())
+    d["runs"][0]["floor"] = {"seeds": 12, "groups": {"ttft": catalog._floor_stats([1_500_000_000] * 400)}}
+    sp.write_text(json.dumps(d))
+    assert any("the floor of `ttft` on ideal storage over 12 seeds pooled, p99's 95 % bound 1.500 s, is over alpha × the SLA's threshold, "
+               "0.5 × 2.0 s = 1.000 s" in p for p in problems(tree)), problems(tree)
+    d["runs"][0]["floor"]["groups"]["ttft"] = catalog._floor_stats([900_000_000] * 400)
+    sp.write_text(json.dumps(d))
+    assert _ours(problems(tree)) == []
+    d["runs"][0]["floor"]["groups"]["ttft"] = catalog._floor_stats([900_000_000] * 10)
+    sp.write_text(json.dumps(d))
+    assert any("too few judged instances to bound its p99" in p for p in problems(tree)), problems(tree)
+
+
+def test_pooled_instances_are_read_by_measure(tmp_path):
+    """`_instances`: a dry run's `--instances` file, each judged instance's planned D by measure."""
+    f = tmp_path / "i.jsonl"
+    f.write_text('{"measure":"ttft","planned_ns":5}\n{"measure":"ttft","planned_ns":7}\n{"measure":"load","planned_ns":0}\n')
+    assert catalog._instances(f) == {"ttft": [5, 7], "load": [0]}
 
 
 @pytest.mark.parametrize("alpha", ["0", "1.5", "true", '"half"'])

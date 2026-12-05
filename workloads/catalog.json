@@ -1011,10 +1011,10 @@
       ]
     },
     {
-      "name": "lmcache-local-disk/agentx-scout-h100",
-      "dir": "kvcache/lmcache-local-disk/cases/agentx-scout-h100",
-      "lock": "kvcache/lmcache-local-disk/cases/agentx-scout-h100/case.lock.json",
-      "description": "kvcache/lmcache-local-disk/cases/agentx-scout-h100/DESCRIPTION.md",
+      "name": "lmcache-local-disk/agentx-scout-b200",
+      "dir": "kvcache/lmcache-local-disk/cases/agentx-scout-b200",
+      "lock": "kvcache/lmcache-local-disk/cases/agentx-scout-b200/case.lock.json",
+      "description": "kvcache/lmcache-local-disk/cases/agentx-scout-b200/DESCRIPTION.md",
       "replicas": [
         1
       ],
@@ -1032,13 +1032,13 @@
         "modality": "agentic",
         "model-family": "llm",
         "model-architecture": "moe",
-        "accelerator": "h100"
+        "accelerator": "b200"
       },
       "runs": [
         {
           "ast": "lmcache_local_disk_tiered",
           "does": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
-          "is": "Llama-4-Scout-17B-16E served by vLLM with LMCache (brief item 85, E6; DESIGN_REVIEW.md §3.100, the note \"The case's model: a 1M-context engine, Llama-4-Scout proposed\"): 48 layers of 8 KV heads of 128 at bf16, 196,608 bytes of KV a token, a chunk of 256 tokens 50,331,648 bytes, one file a KV rank as LMCache 0.5.5 stores it (its 36 chunked-local layers as full attention); G1 keeps every token of the 12 global layers (49,152 bytes a token) and a window of 8,192 tokens of the 36 local layers (147,456 bytes a token) a running request; max_model_len 1,000,000 as vLLM's blog serves it on 8×H100 (config.json, unsloth's mirror of Meta's weights, and vllm.ai/blog/2025-04-05-llama4, read 2026-12-01). A load point (stage 4 of brief item 83 (i), interim): W and M 1,800 s each on the demand clock, H 0; life_s 1,692, E[min(L, 1,800 s)] by `kit/agentx.py life` with the interim compute constants. sessions_copy 13, interim: the largest N whose time to first token on ideal storage (the dry run's floor, seed 1) is at p99 under alpha × the SLA's placeholder threshold, 0.5 × 4.0 s (N 13: 1.944 s; 14: 2.433 s), the demand's own prefill about 1.9 s of it (DESIGN_REVIEW.md §3.100, \"Stage 4, built\"). An HGX H100 node, 8 GPUs of 80 GiB of HBM (NVIDIA's \"80GB\", the HBM3 stacks' binary size, not verified against nvidia-smi), Scout at TP 8 an engine a node: G1 the node's 687,194,767,360 bytes of HBM less Scout's bf16 weights, 217,283,587,072 bytes (model.safetensors.index.json's total_size, unsloth's mirror); G2 490 GiB and G3 a 7.68 TB drive a server, the WG's example sizes (DESIGN_REVIEW.md §3.99, the note \"Tier names\"). vLLM's gpu_memory_utilization and activations not taken off, as in agentx-tiered. The compute constants are interim (compute_interim 1), Scout's on this node from a roofline (DESIGN_REVIEW.md §3.100, P3 (d) as stage 0 amended it): 17B active parameters, 3.5×10¹⁰ FLOPs a token, attention over the whole context in 12 of 48 layers, eight H100s at 25 % of 7.9 PFLOP/s; so a 30 ms, b 18 µs, c 1.2×10⁻¹⁰ s a token per token of context, and decode 25 ms a token at 16 sequences and a 219k context, until the Scout capture calibrates them.",
+          "is": "Llama-4-Scout-17B-16E served by vLLM with LMCache (brief item 85, E6; DESIGN_REVIEW.md §3.100, the note \"The case's model: a 1M-context engine, Llama-4-Scout proposed\"): 48 layers of 8 KV heads of 128 at bf16, 196,608 bytes of KV a token, a chunk of 256 tokens 50,331,648 bytes, one file a KV rank as LMCache 0.5.5 stores it (its 36 chunked-local layers as full attention); G1 keeps every token of the 12 global layers (49,152 bytes a token) and a window of 8,192 tokens of the 36 local layers (147,456 bytes a token) a running request; max_model_len 1,000,000 as vLLM's blog serves it on 8×H100 (config.json, unsloth's mirror of Meta's weights, and vllm.ai/blog/2025-04-05-llama4, read 2026-12-01). A load point (stage 4 of brief item 83 (i), interim): W and M 1,800 s each on the demand clock, H 0; its life_s, slots, and sessions_copy are the accelerator's (b200x8.params.json, since 2026-12-04). An HGX B200 node, 8 GPUs of 180 GB of HBM3e at 8 TB/s and 4,500 TFLOP/s dense FP8 each (InferenceX's B200 page and Flopper's HGX B200 spec sheet, read 2026-12-04; NVIDIA's 72 PFLOPS FP8 a node is the sparse figure), Scout at TP 8 an engine a node in FP8 (the user, 2026-12-04): G1 the node's 1,440,000,000,000 bytes of HBM less Scout's FP8 weights, 114,642,119,680 bytes (model.safetensors.index.json's total_size, RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic, the checkpoint vLLM serves; the KV cache at bf16, vLLM's `auto` for it); G2 490 GiB and G3 a 7.68 TB drive a server, the WG's example sizes (DESIGN_REVIEW.md §3.99, the note \"Tier names\"). vLLM's gpu_memory_utilization and activations not taken off. slots 1,024, vLLM's max_num_seqs on a GPU of at least 160 GiB (`EngineArgs.get_batch_defaults`, vllm/engine/arg_utils.py, main, read 2026-12-04). The compute constants are interim (compute_interim 1), a roofline with no measurement of Scout on B200 to calibrate it (none found published, searched 2026-12-04; DESIGN_REVIEW.md §3.100, \"Scout on B200\"): prefill 3.5×10¹⁰ FLOPs a token and 245,760 FLOPs a token per token of context (attention over the whole context in 12 of 48 layers) at 40 % of the node's 36 PFLOP/s dense FP8, so a 30 ms, b 2,431 ns, c 1.7067×10⁻¹¹ s; decode 30 ms a token at the design batch, every slot busy, a step reading the node's 1.44 TB of HBM (weights and a full G1) at 75 % of its 64 TB/s (NVIDIA's 42,400 output tokens/s for FP8 Scout on B200 with TensorRT-LLM, its configuration unstated, gives 24 ms if it was one node at 1,024 sequences). A load point: life_s 1,705, E[min(L, 1,800 s)] by `kit/agentx.py life` at these constants; sessions_copy the largest whose floor holds under alpha × T over twelve seeds pooled (brief item 90).",
           "attributes": {
             "api": "sync",
             "writes": "yes",
@@ -1048,11 +1048,11 @@
             "run_length_write": "medium",
             "request_size_read": "medium",
             "request_size_write": "medium",
-            "read_share": "mixed",
+            "read_share": "read-mostly",
             "metadata": "high",
             "reads_own_writes": "yes",
             "reread": "repeated",
-            "skew": "skewed"
+            "skew": "uniform"
           }
         }
       ]
@@ -1093,7 +1093,7 @@
             "run_length_write": "large",
             "request_size_read": "large",
             "request_size_write": "large",
-            "read_share": "read-mostly",
+            "read_share": "mixed",
             "metadata": "high",
             "reads_own_writes": "yes",
             "reread": "repeated",

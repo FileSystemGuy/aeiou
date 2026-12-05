@@ -1,0 +1,16 @@
+{"params_version": 2, "abstract": "lmcache_local_disk_tiered",
+ "doc": "An HGX B200 node, 8 GPUs of 180 GB of HBM3e at 8 TB/s and 4,500 TFLOP/s dense FP8 each (InferenceX's B200 page and Flopper's HGX B200 spec sheet, read 2026-12-04; NVIDIA's 72 PFLOPS FP8 a node is the sparse figure), Scout at TP 8 an engine a node in FP8 (the user, 2026-12-04): G1 the node's 1,440,000,000,000 bytes of HBM less Scout's FP8 weights, 114,642,119,680 bytes (model.safetensors.index.json's total_size, RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic, the checkpoint vLLM serves; the KV cache at bf16, vLLM's `auto` for it); G2 490 GiB and G3 a 7.68 TB drive a server, the WG's example sizes (DESIGN_REVIEW.md §3.99, the note \"Tier names\"). vLLM's gpu_memory_utilization and activations not taken off. slots 1,024, vLLM's max_num_seqs on a GPU of at least 160 GiB (`EngineArgs.get_batch_defaults`, vllm/engine/arg_utils.py, main, read 2026-12-04). The compute constants are interim (compute_interim 1), a roofline with no measurement of Scout on B200 to calibrate it (none found published, searched 2026-12-04; DESIGN_REVIEW.md §3.100, \"Scout on B200\"): prefill 3.5×10¹⁰ FLOPs a token and 245,760 FLOPs a token per token of context (attention over the whole context in 12 of 48 layers) at 40 % of the node's 36 PFLOP/s dense FP8, so a 30 ms, b 2,431 ns, c 1.7067×10⁻¹¹ s; decode 30 ms a token at the design batch, every slot busy, a step reading the node's 1.44 TB of HBM (weights and a full G1) at 75 % of its 64 TB/s (NVIDIA's 42,400 output tokens/s for FP8 Scout on B200 with TensorRT-LLM, its configuration unstated, gives 24 ms if it was one node at 1,024 sequences). A load point: life_s 1,705, E[min(L, 1,800 s)] by `kit/agentx.py life` at these constants; sessions_copy the largest whose floor holds under alpha × T over twelve seeds pooled (brief item 90).",
+ "params": {
+  "tp": {"default": 8},
+  "gpus_node": {"default": 8},
+  "g1_bytes": {"default": 1325357880320},
+  "g2_bytes": {"default": 526133493760},
+  "g3_bytes": {"default": 7680000000000},
+  "prefill_a_ns": {"default": 30000000},
+  "prefill_b_ns": {"default": 2431},
+  "prefill_c_fs": {"default": 17067},
+  "decode_ns": {"default": 30000000},
+  "compute_interim": {"default": 1},
+  "slots": {"default": 1024},
+  "life_s": {"default": 1705},
+  "sessions_copy": {"default": 160}}}

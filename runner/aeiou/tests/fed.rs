@@ -624,10 +624,14 @@ fn the_dry_run_and_the_run_state_the_demand() {
     let out = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
     let a = ast.to_str().unwrap();
     let line = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("demand ")).map(str::to_string);
-    let dry = out(&["dry-run", a, "--replicas", "1"]);
+    let mj = dir.join("m.json");
+    let dry = out(&["dry-run", a, "--replicas", "1", "--metrics-json", mj.to_str().unwrap()]);
     assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
     let want = line(&dry).expect("the dry run states the demand");
     assert!(want.ends_with(" (3 statements)"), "{want}");
+    // and its metrics JSON, beside the plan's fingerprint (brief item 91 (d): the catalog's shapes record both)
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(&mj).unwrap()).unwrap();
+    assert_eq!(j["demand"], json!(want.split(' ').nth(1).unwrap()), "{j}");
     for posix in ["io_uring", "sync"] {
         let (root, res) = (dir.join(posix), crate::common::results("fed", posix));
         let log = res.prefix();
@@ -665,5 +669,5 @@ fn a_demand_is_read_at_the_floor() {
     let mut low = with.clone();
     low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.39`"), "{e}");
+    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.40`"), "{e}");
 }

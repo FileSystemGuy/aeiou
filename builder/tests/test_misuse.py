@@ -151,14 +151,14 @@ def test_what_the_misused_forms_build_when_used_right():
     assert dir(k.P) == ["n", "pp", "spf", "tp"]       # tp and pp the builder declares (contract 0.32)
     with k.w.actor("x") as a:
         assert a.indices == ()
-        a.stat(k.ds.pick(), expect="ENOENT")
+        a.stat(a.let("p0", k.ds.pick()), expect="ENOENT")
         a.channel("c", 2)
         with a.loop("i", k.ds.count, step=2):
             a.put("c", a.index)
             a.take("c")
-            a.compute(uniform(1, 2))
+            a.compute(a.draw("w", uniform(1, 2)))
         with a.loop("rep", 2):
-            a.read(k.ds.pick(), 4, repeat=3)
+            a.read(a.let("p1", k.ds.pick()), 4, repeat=3)
         f = a.let("f", k.ns.object(k=0))
         a.open(f, "WRONLY|CREAT")
         a.write(f, 8)
@@ -171,15 +171,17 @@ def test_what_the_misused_forms_build_when_used_right():
         a.rmdir(k.ns.object(k=1))
     ast = k.w.build()
     body = ast["actors"]["x"]["body"]
-    assert body[0] == {"stat": {"file": {"pick": {"dataset": "d"}}, "expect": ["ENOENT"]}}
-    assert body[2]["loop"]["to"] == {"count": "d"} and body[2]["loop"]["step"] == 2
-    assert body[2]["loop"]["body"][2] == {"compute": {"ns": {"draw": {"uniform": {"lo": 1, "hi": 2}}}}}
+    assert body[0] == {"let": {"name": "p0", "value": {"pick": {"dataset": "d"}}}}
+    assert body[1] == {"stat": {"file": {"ref": "p0"}, "expect": ["ENOENT"]}}
+    assert body[3]["loop"]["to"] == {"count": "d"} and body[3]["loop"]["step"] == 2
+    assert body[3]["loop"]["body"][2] == {"let": {"name": "w", "value": {"draw": {"uniform": {"lo": 1, "hi": 2}}}}}
+    assert body[3]["loop"]["body"][3] == {"compute": {"ns": {"ref": "w"}}}
     # the repeat's generated index does not shadow the author's `rep`
-    assert body[3]["loop"]["body"][0]["loop"]["index"] == "rep_1"
-    assert [next(iter(n)) for n in body[5:]] == ["open", "write", "ftruncate", "fallocate", "fallocate", "close",
+    assert body[4]["loop"]["body"][1]["loop"]["index"] == "rep_1"
+    assert [next(iter(n)) for n in body[6:]] == ["open", "write", "ftruncate", "fallocate", "fallocate", "close",
                                                  "truncate", "mkdir", "rmdir"]
-    assert "mode" not in body[8]["fallocate"] and body[9]["fallocate"]["mode"] == ["KEEP_SIZE", "PUNCH_HOLE"]
-    assert body[11]["truncate"]["len"] == 2
+    assert "mode" not in body[9]["fallocate"] and body[10]["fallocate"]["mode"] == ["KEEP_SIZE", "PUNCH_HOLE"]
+    assert body[12]["truncate"]["len"] == 2
 
 
 def test_a_workload_without_actors_is_refused():

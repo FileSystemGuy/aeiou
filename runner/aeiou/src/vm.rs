@@ -384,7 +384,15 @@ pub struct Tally {
     pub counts: BTreeMap<String, Count>,
     #[serde(default)]
     pub open: BTreeMap<String, u64>,
+    /// Under `aeiou dry-run --instances` (`INSTANCES`): each judged measured-group instance, a
+    /// JSON object, in no set order.
+    #[serde(skip)]
+    pub instances: Vec<serde_json::Value>,
 }
+
+/// `aeiou dry-run --instances`: set, each judged measured-group instance is recorded in the
+/// tally, with the values of these bindings where it ended (a diagnostic, brief item 90).
+pub static INSTANCES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 /// A `count`'s sum from time zero on, and its part where the lane's demand clock was in the
 /// judged window (contract 0.39), every instant without a window, as a measured group's.
@@ -407,6 +415,7 @@ impl Tally {
         for (k, n) in &o.open {
             *self.open.entry(k.clone()).or_default() += n;
         }
+        self.instances.extend(o.instances.iter().cloned());
         for (mine, theirs) in [(&mut self.at_w, &o.at_w), (&mut self.at_end, &o.at_end)] {
             for (k, f) in theirs {
                 let m = mine.entry(k.clone()).or_insert(CacheFill { capacity: Some(0), bytes: f.bytes, ..Default::default() });
@@ -1729,6 +1738,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         };
                         if judged {
                             g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
+                            if let Some(names) = INSTANCES.get() {
+                                let rec = v.instance_record(m, names, c, d);
+                                g.tally.instances.push(rec);
+                            }
                         }
                         v.dclock - d
                     };
@@ -1977,6 +1990,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     // ---- positions ----
+
+    /// A judged measured-group instance for `dry-run --instances`: its lane's indices and the
+    /// bindings `names` where it ended, its starts (`c` planned, `d` demand clock) and its D on
+    /// both clocks.
+    fn instance_record(&mut self, measure: &str, names: &[String], c: i64, d: i64) -> serde_json::Value {
+        let indices: serde_json::Map<String, serde_json::Value> = (0..self.depth).map(|f| (self.frames[f].name.to_string(), self.frame_index(f).into())).collect();
+        let mut values = serde_json::Map::new();
+        for n in names {
+            let v = match self.reference(n) {
+                Ok(Value::Int(x)) => serde_json::Value::from(x),
+                Ok(Value::Bool(b)) => serde_json::Value::from(b),
+                _ => serde_json::Value::Null,
+            };
+            values.insert(n.clone(), v);
+        }
+        serde_json::json!({"measure": measure, "actor": self.actor, "indices": indices, "values": values,
+            "plan_start_ns": c, "start_ns": d, "planned_ns": self.clock - c, "demand_ns": self.dclock - d})
+    }
 
     fn frame_index(&self, f: usize) -> i64 {
         for s in self.shifts.iter().rev() {

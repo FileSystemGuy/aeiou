@@ -6,7 +6,7 @@ One engine (vLLM with LMCache 0.5.5) serving agentic-coding sessions, each a tim
 main agent and its sub-agents, from the session generator fitted to the AgentX corpus
 (`kit/agentx.py sessions`, `kit/sessions.fit.json`, the scratch's `gen6`: planned-time order).
 Every request takes one of `slots` (first come first, waiting in planned time), then holds its
-prompt and its reply's blocks in G1, vLLM's KV pool in HBM (a held tier, freed least recently first
+prompt and its reply's blocks, and its window of the local layers, in G1, vLLM's KV pool in HBM (a held tier, freed least recently first
 and a request's tail first, `full: wait`). LMCache's multi-process server then looks the prompt up
 in G2 (host DRAM) from its start and, past G2's hit, in its L2 adapter G3 (node-local NVMe, the
 directory under test); the hit is the leading run G2 or G3 holds, and every chunk of it G2 lacks
@@ -68,9 +68,10 @@ after it, a tool's time, or at a turn's end the human's think time, the steps a 
 turn starts (`kit/gaps.py`'s classifier on the corpus's gaps). A request's compute (P3): prefill of
 the tokens it adds, a + b·n + c·n·(p + n/2) at their position p, and decode of its reply, `out ×
 decode_ns`, the demand; prefill of its stored tokens that neither G1 nor LMCache found, past the
-longest prefix found, the `recompute`, which follows the run. Its time to first token is the measured
+longest prefix found, the `recompute`, which follows the run; one prefill at a time an engine (its
+`prefill` resource, 2026-12-04). Its time to first token is the measured
 group `ttft` (and `ttft_main` or `ttft_sub` within it): the slot and G1's wait (`admit`), the lookup,
-the loads, and the prefill; LMCache's touches and stores follow it, the decode after them. The
+the loads, and the prefill with its wait for the engine; LMCache's touches and stores follow it, the decode after them. The
 constants are interim (`compute_interim`), from a roofline until a capture calibrates them.
 """
 import functools
@@ -205,7 +206,11 @@ def shape(name, doc, g4):
     SPAN = ceil_div(EG, P.gpus_node)
     SRV = when(SPAN > 1, SPAN, P.servers_node)
     RB = P.chunk_bytes // KVW
-    G1_BLOCKS = (P.g1_bytes - P.slots * P.g1_window_bytes) // when(P.g1_token_bytes > 0, P.g1_token_bytes * BL, P.chunk_bytes // P.per)
+    G1_UNIT = when(P.g1_token_bytes > 0, P.g1_token_bytes * BL, P.chunk_bytes // P.per)   # a G1 block's bytes
+    # ~~G1 less a window of the local layers for every slot~~ (2026-12-04: vLLM's hybrid allocator gives a running
+    # request its window's blocks as it runs, so each request holds its own, `admit`, and G1 is its bytes whole)
+    G1_BLOCKS = P.g1_bytes // G1_UNIT
+    WIN_BLOCKS = ceil_div(P.g1_window_bytes, G1_UNIT)   # a running request's window of the local layers, in G1's blocks
     G2_CHUNKS = P.g2_bytes * SPAN // P.chunk_bytes
     G3_CHUNKS = P.g3_bytes * SPAN // P.chunk_bytes
 
@@ -234,13 +239,13 @@ def shape(name, doc, g4):
         ADAPTERS.append(("g4", kv4, "store4"))
 
 
-    _n = [0]
-    def inv(c, table, cls=None):
+    def inv(c, bind, table, cls=None):
         """The fit's inverse CDF, × 1e6: the library's `quantile` over the table's rows in `tab`, a
-        segment by the grid's widths, then a point in it."""
-        _n[0] += 1
+        segment by the grid's widths, then a point in it. `bind` is its binding's name, the draws' site
+        (contract 0.40, brief item 91): named for its purpose and its caller's tag, never by a count of
+        the calls before it, so a call added elsewhere moves no other draw."""
         b = off[table] + (0 if cls is None else cls * NG)
-        return quantile(c, "q%d" % _n[0], P.tab, widths, at=b, points=FR)
+        return quantile(c, bind, P.tab, widths, at=b, points=FR)
 
     def inv_at(seg, frac, table):
         """inv() as one expression of a segment and a fraction drawn apart (an array's element)."""
@@ -249,9 +254,8 @@ def shape(name, doc, g4):
     def blocks(x):                                  # a fixed-point token count in whole blocks
         return x // (S * BL)
 
-    def chance(c, p):                               # true with probability p, p × 1e6
-        _n[0] += 1
-        return c.draw("u%d" % _n[0], uniform(0, S)) < p
+    def chance(c, bind, p):                         # true with probability p, p × 1e6; `bind` as inv's
+        return c.draw(bind, uniform(0, S)) < p
 
     def pick(c, who, last, cls):
         ks = getattr(P, "k_%s0" % who)
@@ -304,32 +308,32 @@ def shape(name, doc, g4):
         atsz = prev('atsz', extra['atsz0'])
         k0 = c.let(N('k0'), pick(c, W, last, cls))
         if W == 'main':
-            dsmall = chance(c, P.p_d_small[cls])
+            dsmall = chance(c, N('dsmall_u'), P.p_d_small[cls])
             k0 = c.let(N('k0b'), when((last != FS) & (last != FB) & (k0 != F) & (plen * BL * 2 < rm) & dsmall, Dk, k0))
         comp = c.let(N('comp'), (plen * BL * S >= atsz) & (k0 != F))
         k1 = c.let(N('k1'), when(comp, C, k0))
-        c.let(N('atsz'), when(comp, inv(c, 'c.dfrom', cls), atsz))
+        c.let(N('atsz'), when(comp, inv(c, N('dfrom'), 'c.dfrom', cls), atsz))
         k = c.let(N('k'), when((k1 != F) & (plen * BL >= P.cap) & ((k1 == E) | (k1 == O)), C if W == 'main' else Dk, k1))
         # F: a fresh prompt, its start perhaps an earlier prompt's
-        nf = blocks(inv(c, W + '.fresh', cls))
-        nw = c.let(N('nw'), blocks(inv(c, 'g.fnew_' + W)))
+        nf = blocks(inv(c, N('fresh_q'), W + '.fresh', cls))
+        nw = c.let(N('nw'), blocks(inv(c, N('fnew'), 'g.fnew_' + W)))
         flen, fseq, fkeep = reused(c, tl, tag + 'f', nf, nw)
         # E / O: extend the tip
         pf = (P.prof[(i * 10) // n] if W == 'main' else S)
-        d = max_(BL, rate * inv(c, 'g.z_' + W) // S * pf // S // S)
-        full = chance(c, P.p_ext_full)
+        d = max_(BL, rate * inv(c, N('ext'), 'g.z_' + W) // S * pf // S // S)
+        full = chance(c, N('full_u'), P.p_ext_full)
         # T, D, C, M: a cut, then new blocks
-        kf = when(k == C, inv(c, 'main.keepC', cls) if W == 'main' else 0,
-                  when(k == T, inv(c, W + '.keepT', cls), inv(c, W + '.keepD', cls)))
-        cn = when(k == C, inv(c, 'main.cutnewC', cls) if W == 'main' else 0,
-                  when(k == T, inv(c, W + '.cutnewT', cls), inv(c, W + '.cutnew', cls)))
+        kf = when(k == C, inv(c, N('keep_c'), 'main.keepC', cls) if W == 'main' else 0,
+                  when(k == T, inv(c, N('keep_t'), W + '.keepT', cls), inv(c, N('keep_d'), W + '.keepD', cls)))
+        cn = when(k == C, inv(c, N('cutnew_c'), 'main.cutnewC', cls) if W == 'main' else 0,
+                  when(k == T, inv(c, N('cutnew_t'), W + '.cutnewT', cls), inv(c, N('cutnew_d'), W + '.cutnew', cls)))
         ck = min_(when(k == M, P.mb, max_(1, plen * kf // S)), plen)
         keep = when(k == F, fkeep, when((k == E) | (k == O), when(full, plen, plen - 1), ck))
         ln = when(k == F, flen, when((k == E) | (k == O), when(full, plen, plen - 1) + max_(1, d // BL), ck + max_(1, blocks(cn))))
         sq = when(k == F, fseq, cat(prefix(pseq, keep), fresh(ln - keep)))
         if W == 'main':                             # the second prompt, the session's real start
-            new2 = c.let(N('new2'), blocks(inv(c, 'g.t2_new')))
-            n2 = max_(blocks(inv(c, 'c.t2', cls)), new2)
+            new2 = c.let(N('new2'), blocks(inv(c, N('t2new'), 'g.t2_new')))
+            n2 = max_(blocks(inv(c, N('t2len'), 'c.t2', cls)), new2)
             keep2 = min_(n2 - new2, first[0])
             ln = when(i == 1, keep2 + max_(1, new2), ln)
             sq = when(i == 1, cat(prefix(pseq, keep2), fresh(max_(1, new2))), sq)
@@ -346,7 +350,7 @@ def shape(name, doc, g4):
         # sent: the agent's own pool holds every prompt of it but the first
         with c.when(i >= 1):
             c.publish(tl, len=ln, seq=sq)
-        out = c.let(N('out'), max_(1, inv(c, 'g.out_' + W) // S))
+        out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) // S))
         return ln, out, kept, sq
 
 
@@ -355,13 +359,13 @@ def shape(name, doc, g4):
         main agent's a tool's time within a turn and the human's think time at its end, the steps left
         in the turn carried by `prev` and drawn anew when one starts (`kit/gaps.py`'s labels)."""
         if who == 'sub':
-            return c.let(tag + 'gap', inv(c, 'g.tool_sub') // 1000)
-        nsteps = lambda: max_(1, (inv(c, 'g.turn_steps') + S // 2) // S)   # noqa: E731
-        c.let(tag + 'left0', nsteps())
+            return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') // 1000)
+        nsteps = lambda nm: max_(1, (inv(c, tag + nm, 'g.turn_steps') + S // 2) // S)   # noqa: E731
+        c.let(tag + 'left0', nsteps('steps0'))
         left = c.ref(tag + 'left').prev(c.ref(tag + 'left0'))
         human = c.let(tag + 'human', left <= 1)
-        think, tool = inv(c, 'g.think_main'), inv(c, 'g.tool_main')
-        c.let(tag + 'left', when(human, nsteps(), left - 1))
+        think, tool = inv(c, tag + 'think', 'g.think_main'), inv(c, tag + 'tool', 'g.tool_main')
+        c.let(tag + 'left', when(human, nsteps('steps'), left - 1))
         return c.let(tag + 'gap', when(human, think, tool) // 1000)
 
 
@@ -406,10 +410,14 @@ def shape(name, doc, g4):
 
 
     def admit(c, tag, sq, out):  # the slot and G1
-        """A slot, then the prompt and its reply's blocks held in G1; the blocks G1 already held."""
+        """A slot, then the prompt and its reply's blocks held in G1, and the request's window of the
+        local layers (2026-12-04: as vLLM's hybrid allocator gives a running request its window's
+        blocks, its whole window of `g1_window_bytes`, most requests being longer than it; fresh blocks
+        after the prompt's, so they change no hit); the blocks G1 already held."""
         c.acquire("slots", 1, "slot", index=IX["eng"])
         gs = c.let(tag + "gs", cat(sq, fresh(ceil_div(out, BL))))
-        return c.lookup(LAYER["g1"][IX["eng"]], chunk_keys(gs, 1), tag + "gh", hold="kv")
+        gw = c.let(tag + "gw", cat(gs, fresh(WIN_BLOCKS)))
+        return c.lookup(LAYER["g1"][IX["eng"]], chunk_keys(gw, 1), tag + "gh", hold="kv")
 
 
     def finish(c, sq):
@@ -522,7 +530,11 @@ def shape(name, doc, g4):
                     found = c.let(tag + "found", max_(gh * BL, hit * P.per * BL))
                     r = c.let(tag + "rc", max_(0, kept * BL - found))
                     with c.group(tag + "prefill", measure="prefill"):
+                        # the engine's compute, one prefill at a time (2026-12-04): vLLM's chunked prefill when
+                        # the engine is prefill-bound, so the floor rises as its prefill saturates
+                        c.acquire("prefill", 1, "pf", index=IX["eng"])
                         c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
+                        c.release("pf")
             post()
             # what the run did (contract 0.39), last in the group so no draw moves: the request, the
             # tokens it recomputed, and a load skipped whole because G2 had not the room (WGRulesToDo 25)
@@ -651,15 +663,15 @@ def shape(name, doc, g4):
         with bt.parallel(pre + "k", sess.bsize[bt.index], join=join) as sa:
             st = sa.let(pre + "st", sa.draw(pre + "stu", uniform(0, 1_000_000)))   # the main request's end + U(0, 1) s, in us
             sa.compute(st * 1000)
-            hsp = sa.let(pre + "hsp", chance(sa, P.p_has_sp))
-            spf = sa.let(pre + "spf", blocks(inv(sa, 'g.sub_past')))
-            rlen, rseq, rkeep = reused(sa, tl, pre + 'sf_', blocks(inv(sa, 'g.sub_first')), blocks(inv(sa, 'g.first_new')), pub=mpub)
+            hsp = sa.let(pre + "hsp", chance(sa, pre + "hsp_u", P.p_has_sp))
+            spf = sa.let(pre + "spf", blocks(inv(sa, pre + "past", 'g.sub_past')))
+            rlen, rseq, rkeep = reused(sa, tl, pre + 'sf_', blocks(inv(sa, pre + "first", 'g.sub_first')), blocks(inv(sa, pre + "first_new", 'g.first_new')), pub=mpub)
             own = tl_all.group(sess.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
             first = (sa.let(pre + "fl", when(hsp, spl + max_(1, spf), rlen)),
                      sa.let(pre + "fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)),
                      sa.let(pre + "fkp", when(hsp, spl, rkeep)))
-            nturns = sa.let(pre + "ns", max_(1, (inv(sa, 'sub.turns', cls) + S // 2) // S))
-            rate_s = sa.let(pre + "rate_s", inv(sa, 'sub.rate', cls))
+            nturns = sa.let(pre + "ns", max_(1, (inv(sa, pre + "turns", 'sub.turns', cls) + S // 2) // S))
+            rate_s = sa.let(pre + "rate_s", inv(sa, pre + "rate_q", 'sub.rate', cls))
             with sa.loop(pre + "j", nturns) as j:
                 ln2, out2, kp2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, atsz0=1 << 62), pre + "s_")
                 gp2 = gap(sa, pre + "s_", 'sub')
@@ -689,7 +701,7 @@ def shape(name, doc, g4):
                 gpu.mkdir(kvdir.object(srv=gsrv(m)), expect=["EEXIST"])   # a state at time zero holds it (brief item 59, stage 5)
             S9 = 1_000_000_000
             with gpu.timeline("tl", caches=list(LAYER.values()),
-                              resources={"slots": (P.slots, CPN)},
+                              resources={"slots": (P.slots, CPN), "prefill": (1, CPN)},
                               # a chunk whose write has not landed stays pinned in LMCache's L1 (G2), so G2's bytes are
                               # what a run's unfinished stores may hold before one would have been dropped
                               workers=workers,
@@ -713,14 +725,14 @@ def shape(name, doc, g4):
                     IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
                     sess.compute(sess.draw("arrive", uniform(0, HWM * 1000)) * 1_000_000)
                     cls = sess.let("cls", draw(P.cls))
-                    nm = sess.let("nm", max_(1, (inv(sess, 'c.n_main', cls) + S // 2) // S))
-                    rate_m = sess.let("rate_m", inv(sess, 'main.rate', cls))
-                    deep = sess.let("deep", chance(sess, P.p_nodeep[cls]) == False)              # noqa: E712
-                    atsz0 = sess.let("atsz0", when(deep, inv(sess, 'c.dfrom', cls), 1 << 62))
-                    has_sub = sess.let("has_sub", chance(sess, P.p_sub[cls]))
-                    spl = sess.let("spl", when(has_sub, max_(1, (inv(sess, 'c.sp', cls) + S // 2) // S), 0))
-                    nb = sess.let("nb", when(has_sub, max_(1, (inv(sess, 'c.n_batch', cls) + S // 2) // S), 0))
-                    f0 = sess.let("f0", max_(1, blocks(inv(sess, 'g.first_main'))))
+                    nm = sess.let("nm", max_(1, (inv(sess, "n_main", 'c.n_main', cls) + S // 2) // S))
+                    rate_m = sess.let("rate_m", inv(sess, "main_rate", 'main.rate', cls))
+                    deep = sess.let("deep", chance(sess, "deep_u", P.p_nodeep[cls]) == False)              # noqa: E712
+                    atsz0 = sess.let("atsz0", when(deep, inv(sess, "dfrom0", 'c.dfrom', cls), 1 << 62))
+                    has_sub = sess.let("has_sub", chance(sess, "has_sub_u", P.p_sub[cls]))
+                    spl = sess.let("spl", when(has_sub, max_(1, (inv(sess, "sp_len", 'c.sp', cls) + S // 2) // S), 0))
+                    nb = sess.let("nb", when(has_sub, max_(1, (inv(sess, "n_batch", 'c.n_batch', cls) + S // 2) // S), 0))
+                    f0 = sess.let("f0", max_(1, blocks(inv(sess, "first_main", 'g.first_main'))))
                     # a batch's draws, once a session: segment and fraction apart, so each is one draw
                     seg = list(range(NG - 1))
                     sess.array("sp_s", nb, "sp_s_i", draw(empirical(seg, widths)))

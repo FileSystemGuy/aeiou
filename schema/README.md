@@ -1,7 +1,7 @@
 # The AST contract
 
-Version `0.39`, 2026-12-04 (~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, and 0.39's keyed measured group and `count`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+Version `0.40`, 2026-12-04 (~~`0.39`, the same day~~; ~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, and 0.40's `sites`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -105,7 +105,18 @@ builder/.venv/bin/python schema/check.py path/to/x.ast.json   # one file
   different abstracts. *Since contract 0.35* (brief item 87) a `group` is one statement in its
   parent whatever it holds, and a draw in it is keyed by the group's name and its path within
   it (the pointer `/group/NAME/body/...`), wherever the group stands: a helper that writes
-  more or fewer statements, wrapped in one, moves no draw outside it.
+  more or fewer statements, wrapped in one, moves no draw outside it. *Since contract 0.40*
+  (brief item 91, rule V45) a document may say `sites: "binding"` (the builder writes it
+  whenever an actor's body holds a draw, `pick`, or `fresh`): a draw in the value of a `let` or
+  an `array` is keyed by the binding's name and its place in the value (the pointer
+  `/binding/NAME/value/...`, or `/binding/NAME/count/...` in an array's count), unique since a
+  name is bound once in a document (V38), wherever the binding stands, so a statement added,
+  removed, or wrapped around it moves no value, a `group` keys nothing, and a draw in a body
+  outside a binding's value is refused. Renaming a binding, changing its expression, or moving
+  it into another loop moves its draws, each a change made on purpose; the loop indices key a
+  draw as before. A draw outside the actors' bodies (a parameter's default, a dataset's size,
+  an actor's count) is keyed by its pointer under either rule, which starts from a name.
+  `sites: "path"`, or none, is the rule above.
 
 ## 2. Vocabulary
 
@@ -672,6 +683,12 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   when its caller names none); `aeiou-build` refuses a script whose inner Python scope rebinds
   a name of an enclosing one, ~~or of `from aeiou import *`~~ and one with a star import
   (`builder/aeiou/scope.py`).
+- **V45 A draw's binding** (added 2026-12-04, contract 0.40; `DESIGN_REVIEW.md` §3.100, "Draw
+  sites named by their binding"; brief item 91). Under `sites: "binding"`, a draw, `pick`, or
+  `fresh` in an actor's body stands in the value (or an array's count) of a `let` or an `array`,
+  whose name is its site: one elsewhere (a `compute`'s `ns`, a loop's bound, a branch of a
+  `cond` statement, a handle in an op) is refused, by its path, the paths in order. `sites` is
+  `path` or `binding`.
 - **V44 A count** (added 2026-12-04, contract 0.39; `DESIGN_REVIEW.md` §3.100, "Stage 6's
   deferred work"). A `count`'s name is an identifier, it stands in a timeline, and its `n` is an
   integer (the walk refuses one below zero). Its `n` may read what follows the run: it counts
@@ -1138,6 +1155,15 @@ side of the wall between plan and run, why it is not library, and its refusals.
   the counters `requests`, `recompute_tokens`, and `g2_no_room`, last in each request's group.
   No draw moved: the demand and plan fingerprints of every KV case are those of 0.38.
   Reasoning in `DESIGN_REVIEW.md` §3.100, "Stage 6's deferred work, built".
+- **0.40** (2026-12-04, brief item 91): a document's `sites`, `binding` keying a draw by the
+  name of the binding that holds it, rule V45. An addition, so the floor stays 0.36 and `SINCE`
+  gains a row in both checkers; the builder writes `binding` whenever an actor's body holds a
+  draw, so the six abstracts with one (both KV abstracts, `lmcache_shared_fs` and its reader,
+  `diskann_search`, `faiss_ivf_ondisk`) moved once, their draws named, and the nine without
+  none. `lmcache_shared_fs`'s think time and `diskann_search`'s hop count, drawn inline before,
+  are bound; the KV generator's draws, named from a count of its helpers' calls before, are named
+  for their purpose and their caller's tag. Reasoning in `DESIGN_REVIEW.md` §3.100, "Draw sites
+  named by their binding: built".
 - **0.38** (2026-12-04, brief item 83 (i)'s stage 5): a namespace's `state`, rule V42. An
   addition, so the floor stays 0.36 and `SINCE` gains a row in both checkers. Both KV abstracts
   take it (`kv`, `kvdir`, and `kv4`), with an `EEXIST` expected of the `mkdir` of a server's G3

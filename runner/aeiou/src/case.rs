@@ -860,11 +860,17 @@ pub fn floor(lock: &Lock, dir: &Path, ast_sha256: &str, replicas: i64) -> Option
         }
         let name = format!("result.{}", l["result"].as_str()?);
         let (m, stat) = span_name(&name)?;
-        let (p, _) = bound_stat(stat)?;
-        Some((m.to_string(), p, r.as_f64()?))
+        let (p, cc) = bound_stat(stat)?;
+        Some((m.to_string(), p, cc, r.as_f64()?))
     });
     let check = match (alpha, sla) {
-        (Some(alpha), Some((m, p, threshold))) => {
+        // the floor over the seeds pooled, the SLA's bound of it, when the shape has it (brief item 90)
+        (Some(alpha), Some((m, p, cc, threshold))) if run["floor"].is_object() => {
+            let at = run["floor"]["groups"][&m][format!("p{p}_c{cc}_ns")].as_f64();
+            json!({"measure": m, "percentile": p, "bound": cc, "seeds": run["floor"]["seeds"], "threshold_s": threshold, "alpha": alpha,
+                "floor_s": at.map(|x| x / 1e9), "fits": at.map(|x| x / 1e9 <= alpha * threshold)})
+        }
+        (Some(alpha), Some((m, p, _, threshold))) => {
             let at = groups.get(&m).and_then(|g| g["planned_ns"][format!("p{p}")].as_f64());
             json!({"measure": m, "percentile": p, "threshold_s": threshold, "alpha": alpha, "floor_s": at.map(|x| x / 1e9),
                 "fits": at.map(|x| x / 1e9 <= alpha * threshold)})
@@ -945,6 +951,13 @@ mod tests {
         // an SLA on a group the shape does not have: no floor to judge
         let f = floor(&lock(vec![c(json!({"le": [{"result": "group.gone.p99_c95_s"}, 4]}))]), &dir, "aa", 1).unwrap();
         assert_eq!(f["alpha_check"]["fits"], Value::Null);
+        // brief item 90: a shape that pools its seeds' floor gives the SLA's bound of it, and says so
+        let pooled = json!({"runs": [{"ast_sha256": "aa", "replicas": 1, "seeds": [1, 2, 3], "groups": {"ttft": {"n": 5, "planned_ns": {"p99": 1.5e9}}},
+            "floor": {"seeds": 12, "groups": {"ttft": {"n": 4000, "p99_ns": 1.8e9, "p99_c95_ns": 1.9e9}}}}]});
+        std::fs::write(dir.join("shape.json"), pooled.to_string()).unwrap();
+        std::fs::write(dir.join("case.toml"), "alpha = 0.5\n").unwrap();
+        let f = floor(&lock(vec![sla.clone()]), &dir, "aa", 1).unwrap();
+        assert_eq!(f["alpha_check"], json!({"measure": "ttft", "percentile": 99, "bound": 95, "seeds": 12, "threshold_s": 4.0, "alpha": 0.5, "floor_s": 1.9, "fits": true}));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
