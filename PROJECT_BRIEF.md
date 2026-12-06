@@ -1781,6 +1781,20 @@ numbers; the order is this note's.
     and a span `load` in turn, no contract change; the note "Two spans"); ~~its all-or-nothing load when G2 cannot take the buffers~~ (built the same
     day: contract 0.27, `used`, a tier's fill read by a lane; the note "Contract 0.27"); ~~the single-tier
     abstract keeps the in-process connector's calls~~ (moved to the adapter's 2026-11-23, item 70). The rest of this item is not started.
+    *Folded in 2026-12-05 (the user's "fold 2 and 3 into item 74"; `DESIGN_REVIEW.md` §3.100,
+    "Power tools for traces and scaling"; not started):* (a) the tolerance file's comparisons by a
+    distance with units beside the ±%, the Wasserstein (earth mover's) distance between the
+    abstract's distributions and the pool model's (or the corpus's), with a Kolmogorov–Smirnov or
+    energy-distance test, and confidence intervals by the bootstrap over sessions (a block bootstrap
+    where order matters), the corpus's sampling limit (1.3 to 1.9 times between halves) measured
+    that way rather than from one split; (b) a Hurst exponent of the chunk reads and writes per
+    window, the corpus's replay against the generator's and the abstract's, measured on steady
+    state (a ramp fakes long-range dependence; the wavelet estimator of Abry and Veitch, the
+    aggregated variance beside it), and the tail index α of session lengths fitted by Clauset,
+    Shalizi, and Newman's method (maximum likelihood with x_min chosen by KS, against the
+    lognormal), checking whether the generator's variance seed to seed is the long-range dependence
+    heavy-tailed on/off sessions give (Willinger et al. 1997, H = (3 − α)/2), and from H the run
+    length or seed count a stated precision needs.
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2423,6 +2437,43 @@ numbers; the order is this note's.
     binding refused there (V45); the KV generator's counter-named draws renamed for their purpose;
     and a guard, `aeiou-build --expect-demand` and `--expect-fingerprint`, for any edit meant to
     move nothing. Decisions (a) to (d) of the note are the user's before any of it is built.
+
+92. **Power tools for traces and scaling (raised by the user 2026-12-05, "queue the rest";
+    queued, not started; `DESIGN_REVIEW.md` §3.100, "Power tools for traces and scaling"; two of
+    the review's five folded into item 74).** Techniques with the Feistel network's virtues
+    (stateless and positional, mergeable across hosts, or true at every scale), each to be weighed
+    on its own: (a) *miss-ratio curves*, Mattson's stack distance (1970) giving an LRU tier's hit
+    ratio at every size in one exact pass, the trace's curve against the generator's across G1 to
+    G4's sizes; ~~SHARDS (Waldspurger et al., FAST 2015) from a sample of keys chosen by
+    hash, and sampling by key hash as the way to scale a trace down or split it out with each kept
+    key's whole history (CloudPhysics held patents on SHARDS: to check before shipping it)~~
+    SHARDS was found relevant, but it is patented (US 9,336,141, "Hash-based spatial sampling for
+    efficient cache utility curve estimation and cache allocation", Park and Waldspurger, Cloud
+    Physics, filed 2013-03-13; US 9,405,686, its constant-space form), so no part of it is used:
+    no hash-sampled curve and no trace scaled down by sampling keys by hash (the user, 2026-12-05);
+    Counter Stacks (Wires et al., OSDI 2014) not used until its patent status is checked; (b) *variance reduction*,
+    a class's session count stratified to its weight rather than drawn, antithetic seeds, or
+    low-discrepancy sequences, fewer seeds a calibration (moves the demand once: the user's
+    decision); (c) *process mining*, a capture's per-handle or per-request call sequences as an
+    event log, a Petri net discovered (the inductive miner, PM4Py) and the abstract's emitted trace
+    scored against it by conformance checking (token replay, alignments), on the digest's
+    aggregated sequences; (d) *copulas*, a dependence between drawn quantities in general where the
+    gap by prompt band (item 83 (e)) is one by hand, held until the next such dependence;
+    (e) *mergeable sketches*, t-digest, DDSketch, or KLL for quantiles, HyperLogLog for working
+    sets, Count-Min for heavy hitters, over gigabyte traces and several hosts; (f) *counter-based
+    random numbers*, Philox and Threefry (Salmon et al., SC 2011), against the runner's keyed hash;
+    (g) *jump consistent or rendezvous hashing*, sessions over hosts with the fewest moved when
+    the host count changes; (h) *a coloured Petri net of the runtime's resources* (slots, G1,
+    `acquire`, `submit` and `join`) on small instances, checked for deadlock and liveness, the
+    class of "a G1 that can never hold this prompt"; and, added from the further search the same day (the user's
+    "Add your three picks to item 92"): (i) *extreme value theory*, peaks over a threshold fitted
+    by a generalized Pareto distribution, for a p99 bound from fewer requests (item 90's twelve
+    seeds); (j) *dependencies inferred from a trace*, //TRACE (Mesnier et al., FAST 2007: one node
+    delayed at a time to see who waits) and hfplayer (Haghdoost et al., FAST 2017: inferred from a
+    block trace to replay it on a scaled system), for what a capture's I/O waits on; (k) *grammars
+    grown from a trace*, Sequitur as Pilgrim and Recorder use it (loops become rules) and FBench
+    (arXiv 2606.30197, 2026: benchmarks generated from those grammars), read against the digest's
+    path from a trace to an abstract.
 
 ## 7. Environment
 

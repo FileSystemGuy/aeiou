@@ -16993,6 +16993,67 @@ layerwise path, LMCache's layerwise option and its default, any deadline policy)
 not taken. *Done:* each KV case's README says in its opening paragraph which parallelism it
 assumes and how a chunk is loaded.
 
+**Power tools for traces and scaling (2026-12-05; raised by the user: other techniques like the
+Feistel network for characterizing traces and reproducing them at other scales, whether fractal
+self-similarity helps, and whether coloured Petri nets do; "fold 2 and 3 into item 74, queue the
+rest", and a further search asked for).** *First answer, from knowledge:* five ranked, (1)
+miss-ratio curves (Mattson 1970; ~~SHARDS, Waldspurger et al., FAST 2015; Counter Stacks, Wires et
+al., OSDI 2014~~ SHARDS and Counter Stacks found relevant, then left out, below), (2) the Wasserstein distance and the bootstrap, (3) a Hurst exponent and the tail
+index of session lengths, (4) stratified class counts and other variance reduction, (5) process
+mining; with copulas, mergeable sketches, counter-based random numbers, and consistent hashing.
+*Self-similarity:* exact, a set of N copies of itself scaled by r, dimension log N / log(1/r)
+(box counting on data); statistical, a process whose law is unchanged when time is stretched by a
+and values scaled by a^H, in practice the variance of block means of size m falling as m^(2H−2),
+H = 0.5 short memory, 0.5 < H < 1 long-range dependence (Leland, Taqqu, Willinger, and Wilson
+1994, Ethernet; Gribble et al., SIGMETRICS 1998, file systems), estimated by aggregated variance,
+R/S, DFA, or wavelets (Abry and Veitch 1998). Its use here is a diagnostic, not a generator:
+heavy-tailed on/off sources superposed give H = (3 − α)/2 (Willinger et al. 1997), our sessions
+are such sources (median 8,050 s, mean 60,500 s), so the generator likely makes long-range
+dependent load, whose measured variance falls as T^(2H−2) rather than 1/T, 5.7 times the run to
+halve it at H = 0.8, which would explain twelve seeds and ±20 % reads; and scaling up means more
+sessions from the same generator, never the trace's clock stretched (think times and cache
+lifetimes are absolute). Fragile on short or non-stationary data. *Coloured Petri nets:* not the
+abstract's procedure but its concurrency and resources (slots, G1, `acquire`, `submit` and
+`join`); useful as process mining on traces (discovery and conformance checking, van der Aalst;
+PM4Py) and as a deadlock and liveness check on small instances; timed-net simulation would
+duplicate the dry run, and the gate's "no order explains this answer" is a reachability question
+already answered directly. *Folded into item 74:* (2) and (3). *Queued as brief item 92:* the
+rest. *The further search (2026-12-05, primary pages found, papers not read in full):*
+trace-to-benchmark work at scale, nearest to what aeiou does: ScalaTrace and ScalaBenchGen (Wu,
+Deshpande, and Mueller, IPDPS 2012; pattern-compressed MPI traces made benchmarks, run at other
+scales in a simulator); Pilgrim and Recorder (Wang, Snir, and others; Sequitur grammars grown
+online from MPI and I/O calls, loops as rules) and FBench (arXiv 2606.30197, 2026: a benchmark
+generated from Recorder's grammars for what-if runs of HPC I/O); //TRACE (Mesnier et al., FAST
+2007: inter-node dependencies and compute times between I/Os found by throttling one node at a
+time, replay error under 6 %); hfplayer (Haghdoost et al., FAST 2017: dependencies inferred from a
+block trace to replay it on a scaled system); Tarasov et al. (FAST 2012: a block trace made a
+model of multi-dimensional histograms a load generator replays, models 4 to 6 % of the trace's
+size, over 90 % accurate); clustered renewal processes with a stack-distance model (Abad et al.,
+Illinois: object request streams generated with their temporal locality). Statistics: Clauset,
+Shalizi, and Newman (SIAM Review 2009: a power law fitted by maximum likelihood, x_min by KS,
+tested against the lognormal; folded into item 74); SimPoint (Sherwood et al., ASPLOS 2002:
+intervals clustered by k-means on their code vectors, one representative each, with the warm-up
+problem of SIGMETRICS 2003), a model for choosing representative windows or session classes;
+extreme value theory, peaks over a threshold fitted by a generalized Pareto, for a p99 bound from
+fewer requests (item 90's twelve seeds). From knowledge, not searched: simulation-based inference
+(approximate Bayesian computation, the method of simulated moments) for fitting a generator's
+parameters to a trace's summaries; global sensitivity analysis (Sobol indices, Morris screening)
+for which fitted tables drive the reads' variance; change-point detection (PELT; Bayesian online
+change points) for where a trace's warm-up and ramp end; and coordinated omission (Tene), which
+the demand clock already avoids. ~~None decided; which join item 92 is the user's.~~ *Added to
+item 92 (the user's "Add your three picks to item 92"):* extreme value theory, the dependency
+inference of //TRACE and hfplayer, and the Sequitur grammars with FBench. *SHARDS avoided (the
+user's "if you can confirm that there are in fact patents on SHARDS, then we simply need to avoid
+it entirely"):* confirmed, US 9,336,141 ("Hash-based spatial sampling for efficient cache utility
+curve estimation and cache allocation", Park and Waldspurger, Cloud Physics, filed 2013-03-13,
+granted 2016-05-10) and US 9,405,686 (the curve sampled in constant space), their legal status today
+not checked; so no part of SHARDS is used, neither a hash-sampled curve nor a trace scaled down by
+keeping keys whose hash falls under a threshold, which was this note's own extension of it.
+Miss-ratio curves stay, by Mattson's exact stack algorithm (1970, decades in the open), on traces
+small enough to take it. Counter Stacks (Wires et al., OSDI 2014, Coho Data) is left out too until
+its patent status is checked. Not legal advice: whether a technique is clear is for the WG's
+counsel; this project's rule is to avoid what is found patented.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
