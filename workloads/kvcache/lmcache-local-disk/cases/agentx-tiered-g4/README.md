@@ -5,6 +5,11 @@ with LMCache's two L2 adapters active together, G3 on a node-local drive and G4 
 each a directory under test of its own (namespaces `kv` and `kv4`; `--endpoint kv4=DIR` places
 G4's on the shared system, `--root` or `--endpoint kv=DIR` G3's on the node's drive).
 
+As `agentx-tiered`, the model is dense and the engine one GPU (TP 1): no tensor or expert
+parallelism, a chunk one file a tier, loaded whole and asynchronously before the request's
+prefill, layer-by-layer loading not modelled (`DESIGN_REVIEW.md` §3.100, "Tensor parallel, not
+expert parallel", 2026-12-05).
+
 ## Characteristics
 
 At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-05 at contract 0.40, after

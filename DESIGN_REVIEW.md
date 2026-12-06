@@ -16949,6 +16949,50 @@ bands, the retired tables), `test_heldout_generates_the_main_agent_s_gap_by_the_
 (and a class's values drawn uniformly). **Left for (e):** item 74's tolerance file, the abstract's
 own dry-run counts against the pool model at the operating point.
 
+**Tensor parallel, not expert parallel: a colleague's question discussed (2026-12-05; the user's
+"Let's just document that we had this discussion"; nothing built, nothing queued).** *The
+question:* a colleague of the user's holds that serving has moved to GPUs that exchange tokens
+every step and so run in lockstep; that a KV read is then deadline-driven, a GPU whose read runs
+late doing better to abandon it and recompute its prefill; and that with smaller KV blocks this
+turns a bandwidth load into an IOPS and latency load. Should the WG offer such a workload beside
+this one, or require a submission of one to carry the other? *What was said (from this log's
+earlier readings of vLLM and LMCache and general knowledge, not read again for this note):* (1)
+tensor-parallel ranks always run in lockstep: each layer's weights are split across an engine's
+GPUs, combined by an all-reduce about twice a layer, and a request's KV is split by attention head
+among its KV ranks. This abstract already models that: a chunk is a file a KV rank, and a
+request's prefill waits for every rank's loads, as vLLM's scheduler waits for every worker to
+report its loads done. What runs independently in it are the engines, data-parallel copies. (2)
+"Exchanging tokens every step" is most likely expert parallelism for mixture-of-experts models,
+the way DeepSeek V3 and Kimi K2 are served at scale: attention data-parallel, each GPU holding the
+whole KV of its own requests, and an all-to-all of tokens to their experts at every MoE layer, so
+the data-parallel ranks step together across the EP group (vLLM runs dummy steps on an idle rank).
+Scout is MoE (16 experts), so it could be served either way; the case serves it at TP 8 and states
+MoE lockstep across data-parallel ranks as not modelled. (3) Whether a late read stalls anything
+depends on when KV is loaded, not on lockstep alone. Loaded before the step and asynchronously
+(LMCache's multi-process connector, `load_async`, the connector this workload models since the
+user's decision of 2026-11-09, §3.99), a request whose KV has not arrived is not scheduled and the
+engine serves others: a late load delays that request's first token and stalls no one. Loaded
+layer by layer during the forward pass (LMCache's layerwise mode, §3.99), attention at layer i
+waits for layer i's KV, a late read on one GPU stalls its step, and lockstep carries the stall to
+the whole TP or EP group; reads shrink too, Scout's 6 MiB rank file about 128 KiB a rank a layer.
+There the colleague's latency load is real. (4) Abandoning a read on a timer and recomputing is
+not known to be in a shipping vLLM, SGLang, or LMCache (vLLM recomputes on a load that *fails*);
+mid-step it is not simple, since layer i's KV for a prefix needs that prefix's states through layer
+i − 1; and a timeout that decides which reads complete and which tokens are recomputed is the
+adaptive behaviour the invariant "never learn from the run" excludes ("client timeouts"), so
+modelling it would weaken that rule a second time, on evidence. (5) Which is most common was not
+answered: no reliable numbers; wide EP with data-parallel attention is the direction for large MoE
+models at scale, TP within a node the default for dense and mid-size ones, and layerwise loading an
+option, not LMCache's default as far as known. *Recommended, not decided:* if lockstep layerwise
+loading proves real and common, it is a sibling case of this mechanism (the same sessions, demand,
+and chunks; the read size, the wait points, and any deadline differ), sharing its demand
+fingerprint, and the WG requiring both of a submitter, the bandwidth case and the latency case, is
+a WG rule for `WGRulesToDo.md`; no deadline policy until a shipping stack is shown to have one. A
+research pass on primary sources (vLLM's data-parallel and EP documents and its connector's
+layerwise path, LMCache's layerwise option and its default, any deadline policy) was offered and
+not taken. *Done:* each KV case's README says in its opening paragraph which parallelism it
+assumes and how a chunk is loaded.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

@@ -6,6 +6,12 @@ WG's example sizes (`DESIGN_REVIEW.md` §3.99, note "Tier names"): G1 is 180 GiB
 Llama 3.1 8B's bf16 weights (21,125 blocks of 64 tokens), G2 490 GiB of host DRAM (15,680
 chunks), G3 a 7.68 TB drive (228,881 chunks), at the model's 128 KiB of KV a token.
 
+The model is dense and the engine one GPU (TP 1), so neither tensor nor expert parallelism
+applies: a chunk is one file, loaded whole before the request's prefill by LMCache's multi-process
+server, asynchronously, so a late load delays that request's first token and stalls no other
+request. LMCache's layer-by-layer loading is not modelled (`DESIGN_REVIEW.md` §3.100, "Tensor
+parallel, not expert parallel", 2026-12-05).
+
 ## Characteristics
 
 At seed 1 and one replica (one engine of Llama 3.1 8B at TP 1, 40 sessions a copy alive at W on

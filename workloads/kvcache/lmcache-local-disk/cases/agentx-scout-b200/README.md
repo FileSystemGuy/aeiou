@@ -9,6 +9,16 @@ at vLLM's documented 1,000,000-token `max_model_len` (the corpus's longest promp
 tokens). This was `agentx-scout-h100` until 2026-12-04, when the user moved the reference to B200 in
 FP8 (an H100 too old to load a strong system under test) and retired the H100 case.
 
+Scout is a mixture-of-experts model served here with tensor parallelism, not expert parallelism:
+the engine's 8 GPUs split every layer and step together, each holding the KV of its attention
+heads, so a chunk is 8 rank files and a request's prefill waits for all 8 loads; the engines are
+data-parallel copies that run independently. A request's KV is loaded whole before its prefill by
+LMCache's multi-process server, asynchronously, so a late load delays that request's first token
+and stalls no other request. Not modelled: expert parallelism (data-parallel attention, tokens
+exchanged with their experts every MoE layer, the ranks of an EP group stepping together), and
+LMCache's layer-by-layer loading, whose smaller reads a stalled step waits on (`DESIGN_REVIEW.md`
+§3.100, "Tensor parallel, not expert parallel", 2026-12-05).
+
 ## Characteristics
 
 At seed 1 and one replica (one engine of TP 8 on one node, 140 sessions a copy alive at W on
