@@ -1605,6 +1605,11 @@ numbers; the order is this note's.
     way: a quantile table's top point the largest value, which made a sub-agent's tool time average
     45 s against the corpus's 10.9 s (`agentx.table`). The harness committed 2026-12-05 as
     `kit/heldout.py` (`check` reruns the whole grid).
+    *Held out again, 2026-12-05 (item 83 (e), the note "Item 83 (e) ported"):* with the main
+    agent's gap by the band of its prompt and a class's per-session draws its values, the whole
+    fit on the whole corpus reads −15 ± 20 % (6M), +12 ± 15 % (12M), −13 ± 20 % (ramp), writes
+    −4 ± 4 % on the ramp (held out −1 ± 5 and −3 ± 5, both within ±7 %) and +13 ± 7 % steady;
+    reads still not carried between halves.
 
 72. **The plan, domains, and events in the contract (decided by the user 2026-11-09 and 2026-11-10,
     `DESIGN_REVIEW.md` §3.99 items 4 to 9 and 13, and the note "The generator in the abstract, a
@@ -2082,9 +2087,15 @@ numbers; the order is this note's.
         §3.100, "Item 83 (e): the main agent's gap by the prompt before it"): the reads fall short
         in sample too because the main agent's gap does not grow with the prompt as the corpus's
         does; prototyped in `kit/heldout.py` (`bands`), ramp writes −2 ± 4 % on the whole fit and
-        −2 and −3 % held out, reads −21 ± 17 % (6M), +6 ± 13 % (12M), −24 ± 17 % (ramp); next the
+        −2 and −3 % held out, reads −21 ± 17 % (6M), +6 ± 13 % (12M), −24 ± 17 % (ramp); ~~next the
         sessions' sizes (119 main requests a session against the corpus's 145), then both ported
-        to the generator and Scout recalibrated.
+        to the generator and Scout recalibrated~~. *Ported the same day* (the note "Item 83 (e)
+        ported"): the sessions' sizes were the quantile tables of small classes losing their
+        tails, now a class's values; the gap by band and the values in `agentx.py sessions`, the
+        generator, and the KV abstracts; the whole fit reads −15 ± 20 % (6M), +12 ± 15 % (12M),
+        −13 ± 20 % (ramp), ramp writes −4 ± 4 %, held out −1 and −3 %, steady writes +13 ± 7 % a
+        stated band; Scout's `sessions_copy` stays 140. **Left for (e):** the tolerance file of
+        item 74, the abstract's own dry-run counts against the pool model at the operating point.
     (f) *A run at the case's sizes*, in a lab (the plan is 51.9 hours; the note "The plan is 51.9
         hours").
     (g) *The shared path on the multi-process server.* `lmcache-shared-fs`'s cases are the

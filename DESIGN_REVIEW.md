@@ -16907,6 +16907,48 @@ recalibrates Scout's `sessions_copy` (brief item 90's rule), done with the size 
 `test_heldout_bands_fit_the_main_agent_s_gap_by_the_prompt_before_it`,
 `test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt`.
 
+**Item 83 (e) ported (2026-12-05; the user's "yes, prototype the empirical values and rerun the
+grid", "Yes" to the cheaper check first, and "go ahead with the port").** *The size gap found:*
+`agentx.table` read a point as `s[int(g·(n−1))]`, and the grid's tail points .97 to .999 fall on
+one order statistic when a class has 16 to 92 sessions, so its largest tenth was squeezed into
+the table's last 0.1 %: the class tables of `n_main` kept 70 % to 97 % of their class's mean (86 %
+in all, the generator's 124 main requests a session against 145). The corpus-wide tables, built
+from thousands of values, keep their means (main prompts 1.002). Two other constructions were
+tried: quantiles interpolated between order statistics (safe, still up to 13 % short) and each
+segment's mean held to its values' (exact, but zigzagging past the largest value). *Chosen (the
+user's):* a class's per-session draws kept as its values, one drawn uniformly. Kept for every
+class table under 1,000 values (150 tables), the generator overshot (steady writes +22 to +51 %,
+sub-agents' tokens +22 %); a check without timing, 2,000 sessions a variant, found the
+per-session five (`n_main`, `n_batch`, `sp`, `t2`, `dfrom`) enough and right: chunks written a
+session 3,624 against the corpus's 3,629, sub-agent requests 107.7 against 106.9, sub-agents 4.4
+against 4.3 (the tables: 3,170, 86.1, 3.5). *The grid* (`heldout.py check`, 3 workers, a worker
+near 8 GB with the larger sessions; scratch `e75/grid11.jsonl`), the whole fit on the whole
+corpus, 12 seeds: reads −15 ± 20 % (6M), +12 ± 15 % (12M), −13 ± 20 % (ramp); writes +13 ± 7 %
+steady and −4 ± 4 % on the ramp; requests a second +2 % and −3 %. Held out, ramp writes −1 ± 5 %
+and −3 ± 5 %; steady +28 ± 8 % and +16 ± 9 %; reads still not carried between halves (the odd
+half's fit on the even half −66 %, −28 %, −67 %), the even half holding a few huge sessions the
+odd half never sees. *Stated, not chased:* steady writes +13 ± 7 %; the generator's median session
+lasts 8,050 s against the corpus's 10,135 s (means 60,500 s and 58,800 s), so a steady run starts
+more sessions, each writing its first prompts; the ramp, item 74's scored point, is within ±7 %.
+*Ported:* `agentx.py sessions` writes the five as `{"values": [...]}` and the main agent's gap
+per band of the prompt before it (`--bands`, default 50k, 100k, 200k, 400k tokens: `think_band`,
+`tool_band`, `p_human_band`), `think_main`, `tool_main`, and `turn_steps` retired; its fit equals
+the grid's `g11` fits for the whole corpus and each half. `heldout.generate` draws from it (the
+`bands` subcommand of the morning's prototype folded into `sessions`). The KV abstracts: `vals`,
+`vo`, `vn`, one uniform draw an index into a class's values (`vinv`), and the main agent's gap
+by `band_edges` of the step's prompt, `p_human` the human's share, the turn's close still
+`m_human`. *Moved, once:* the three KV cases' demand and plans (Scout `3df0395e37792767`, plan
+`fd8832a1474f4e49`, 80,810,121 ops, 91.9 TiB read and 12.6 TiB written against 52,865,833, 57.5
+and 10.0; both agentx-tiered cases `984fcfff5e16e943`). *Scout recalibrated* by brief item 90's
+rule (twelve seeds pooled at 80 to 160, scratch `cal5`): p99's bound 0.911, 1.009, 1.301, 1.547,
+2.005 s, so **`sessions_copy` stays 140**, 160 now 0.005 s over α × T. On ideal storage a run
+meets T in 92 % of one-engine runs and every run of four or six (95 % of four before). A turn now
+runs longer (seed 1: p50 112 s against 0.50 s), a human's gap a tenth of the main agent's gaps
+after a small prompt. Tests: `test_agentx_sessions_fits_the_session_generator` (the values, the
+bands, the retired tables), `test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt`
+(and a class's values drawn uniformly). **Left for (e):** item 74's tolerance file, the abstract's
+own dry-run counts against the pool model at the operating point.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

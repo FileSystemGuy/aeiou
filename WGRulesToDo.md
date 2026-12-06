@@ -217,7 +217,9 @@ is proposed, or is open. Nothing below is built.
     `DESIGN_REVIEW.md` §3.100, "Scout's variance, and the case moved to B200"); ~~none~~ since the
     case's recalibration to 140 sessions (the note "Brief item 71's held-out check rerun, and a
     table's top point"), a run of four in about 5 % of the combinations of its twelve seeds and a
-    run of six in none, so four is at the edge and the minimum's number is the WG's to set. The SLA is judged
+    run of six in none, so four is at the edge ~~and the minimum's number is the WG's to set~~;
+    since item 83 (e) (2026-12-05, the note "Item 83 (e) ported", the knob still 140) a run of four
+    in none of the 495 combinations, one engine still in 8 %. The minimum's number is the WG's to set. The SLA is judged
     over the whole run's requests, every host's pooled, never host by host. Also the WG's: the
     calibration rule itself (a case's knob the largest load whose floor over twelve seeds pooled,
     at the SLA's percentile and its 95 % bound, is under α × T), which puts the floor at α × T's

@@ -908,7 +908,9 @@ file's `provenance`; `agentx.py holds` checks a replay's holds against a simulat
 engine's prefix cache, and `agentx.py log` writes the reduced server log the kit keeps.
 `agentx.py sessions` writes the session generator's fit (`kit/sessions.fit.json`, brief item 71:
 classes of sessions by mean prompt, quantile tables of their requests, step kinds, batches, and
-gaps), which `lmcache_local_disk_tiered.py` reads at build time for its defaults (2026-11-13).
+gaps, a class's per-session draws as its values and the main agent's gaps by the band of the
+prompt before them since 2026-12-05, item 83 (e)), which `lmcache_local_disk_tiered.py` reads at
+build time for its defaults (2026-11-13); `heldout.py` judges a fit held out (brief item 71).
 `lmcache_shared_fs`'s kit is the same load on LMCache's `fs://` backend, twice: an engine on
 an empty store, then a restarted engine on the filled one, sent the same requests
 (`lmcache_local_disk`'s `kit/replay.py --save`, `--replay`). `workloads/kvcache/lmcache-shared-fs/lmcache_shared_fs.py` emits both abstracts,

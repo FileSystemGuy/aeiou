@@ -8,7 +8,7 @@ InferenceX AgentX sessions (Claude Code through a proxy, published on HuggingFac
     python agentx.py reference traces.jsonl [--traces N] [--context TOKENS] -o agentx.reference.json
     python agentx.py log serve.log -o agentx.lmcache.log
     python agentx.py holds traces.jsonl --replay replay.log serve.log [--pool TOKENS] [--timeline engine|paced|serial|rounds] [--service C_IN C_OUT] [--chunk-bytes B] [-o FILE]
-    python agentx.py sessions traces.jsonl [--classes 8] [--points 24] [--half even|odd] [--gaps gaps.json] -o sessions.fit.json
+    python agentx.py sessions traces.jsonl [--classes 8] [--points 24] [--half even|odd] [--gaps gaps.json] [--bands 50000,...] -o sessions.fit.json
     python agentx.py life traces.jsonl --params ACCELERATOR.params.json [--horizon H_PLUS_W_SECONDS]
 
 One line of the file is one session: `requests` in time order, each with `t` (seconds), `in`
@@ -788,18 +788,29 @@ def sessions(a):
     sub-agent batches, step kinds (E extend the tip, O an older tip, F fresh, T trim, D a deep cut,
     M a cut to the main prefix, C a compaction), kept shares, and new tokens; the corpus-wide tables
     are the first prompts, replies, service times, the main agent's gaps labelled a human's (think
-    time) or a tool's by `gaps.py`'s classifier (`--gaps`, its table recorded as `gaps`) and the
-    steps a turn they make, a sub-agent's gaps (all a tool's), growth, batch sizes, spawn points, and
-    synchrony (DESIGN_REVIEW.md §3.100, "Stage 4's points" (1) and (2): the long-gap state retired). Blocks of 64 tokens (the corpus's
+    time) or a tool's by `gaps.py`'s classifier (`--gaps`, its table recorded as `gaps`) ~~and the
+    steps a turn they make~~, in bands of the prompt before the gap (`--bands`; per band a human's
+    table, a tool's, and the human's share, item 83 (e), 2026-12-05), a sub-agent's gaps (all a tool's), growth, batch sizes, spawn points, and
+    synchrony (DESIGN_REVIEW.md §3.100, "Stage 4's points" (1) and (2): the long-gap state retired). A
+    class's per-session draws (`n_main`, `n_batch`, `sp`, `t2`, `dfrom`) are its values, not a table
+    (item 83 (e)). Blocks of 64 tokens (the corpus's
     `hash_ids`) in chunks of 256. `--half even|odd` fits on half the sessions (the held-out check)."""
     SUB = {"even": 0, "odd": 1}.get(a.half)
     K, POINTS = a.classes, a.points
     BL, CT = 64, 256
     MB = main_blocks(a.corpus)
     GT = json.loads(pathlib.Path(a.gaps).read_text())   # the gaps' classifier (gaps.py train)
+    EDGES = [int(x) for x in a.bands.split(',')]
+    BAND = {w: [[] for _ in range(len(EDGES) + 1)] for w in ('human', 'tool')}
     GRID = [i / POINTS for i in range(POINTS + 1)] + [.97, .99, .995, .999]; GRID = sorted(set(GRID))
     def tab(v):
         return table(v, GRID)
+
+    def values(v):
+        """A class's per-session draws as its values, one drawn uniformly (item 83 (e), 2026-12-05):
+        a class of 16 to 92 sessions on the shared grid put its largest tenth in the table's last
+        0.1 %, so the generator drew 14 % fewer main-agent requests than the corpus has; none, 0."""
+        return {'values': sorted(float(x) for x in v) or [0.0]}
     sess = []
     GL = collections.defaultdict(list); GLK = collections.defaultdict(collections.Counter); PROF = collections.defaultdict(list)
     with open(a.corpus) as f:
@@ -878,15 +889,13 @@ def sessions(a):
                     GL['tool_sub'] += gs_
                     continue
                 # the main agent's: each gap a human's (think time, a turn's end) or a tool's, by the
-                # classifier on the gap alone (`gaps.py`); a turn's steps its requests from one human
-                # input to the next, the session's first request starting the first
-                st_ = 1
-                for x_ in gs_:
-                    if gaps.classify(GT, x_) == 'human':
-                        GL['think_main'].append(x_); GL['turn_steps'].append(st_); st_ = 1
-                    else:
-                        GL['tool_main'].append(x_); st_ += 1
-                GL['turn_steps'].append(st_)
+                # classifier on the gap alone (`gaps.py`), in the band of the prompt before it (item 83
+                # (e), 2026-12-05: the corpus's gap grows with the context, 0.6 s at the median under
+                # 50k tokens and 7.9 s over 400k, a human's 10 % to 24 %, which a turn's steps drawn
+                # apart from the prompt missed)
+                for a_, x_ in zip(v, gs_):
+                    k_ = bisect.bisect_right(EDGES, a_['in'])
+                    BAND['human' if gaps.classify(GT, x_) == 'human' else 'tool'][k_].append(x_)
             S = sorted((v[0]['t'], max(r['t'] + r.get('api_time', 0) for r in v), g) for g, v in grp.items() if g >= 0)
             i = 0; bs = []
             while i < len(S):
@@ -916,13 +925,18 @@ def sessions(a):
         def col(f, who): return [y for x in b for y in x[f][who]]
         subbed = [x for x in b if x['n_sub']]
         dv = [y for x in b for y in x['dfrom']]; med = sorted(dv)[len(dv) // 2] if dv else 1 << 40; tall = [x for x in b if max(x['inn']) >= med]
-        C.append(dict(weight=len(b), n_compact=sum(len(x['dfrom']) for x in b) / len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'), n_main=tab([x['n_main'] for x in b]), p_sub=len(subbed) / len(b), n_batch=tab([x['n_batch'] for x in subbed]), sp=tab([x['sp'] for x in subbed]),
-            t2=tab([y for x in b for y in x['t2']]),
-            dfrom=tab(dv), p_nodeep=sum(1 for x in tall if not x['dfrom']) / max(1, len(tall)), main=dict(keepC=tab(col('keepC', 'main')), cutnewC=tab(col('cutnewC', 'main')), dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
+        C.append(dict(weight=len(b), n_compact=sum(len(x['dfrom']) for x in b) / len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'), n_main=values([x['n_main'] for x in b]), p_sub=len(subbed) / len(b), n_batch=values([x['n_batch'] for x in subbed]), sp=values([x['sp'] for x in subbed]),
+            t2=values([y for x in b for y in x['t2']]),
+            dfrom=values(dv), p_nodeep=sum(1 for x in tall if not x['dfrom']) / max(1, len(tall)), main=dict(keepC=tab(col('keepC', 'main')), cutnewC=tab(col('cutnewC', 'main')), dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
             sub=dict(steps=mix([x['steps']['sub'] for x in b]), rate=tab(col('rw', 'sub')), fresh=tab(col('fresh', 'sub')), keepT=tab(col('keepT', 'sub')), keepD=tab(col('keepD', 'sub')), cutnew=tab(col('cutnew', 'sub')), cutnewT=tab(col('cutnewT', 'sub')), turns=tab([y for x in b for y in x['sub_turns']]))))
     G = {k: tab(v) for k, v in GL.items() if k not in ('ext_full', 'sync', 'has_sp')}
     ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / len(GL['has_sp']); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])
     G['gaps'] = {k: GT[k] for k in ('bins', 'source', 'evaluated')}
+    G['band_edges'] = EDGES
+    G['think_band'] = [tab(x) for x in BAND['human']]
+    G['tool_band'] = [tab(x) for x in BAND['tool']]
+    G['p_human_band'] = [len(h) / max(1, len(h) + len(t)) for h, t in zip(BAND['human'], BAND['tool'])]
+    print('a human\'s gap by band of the prompt before it', [round(x, 3) for x in G['p_human_band']])
     G['afterF'] = {w: {k: v / sum(c.values()) for k, v in c.items()} for w, c in GLK.items()}; print('after a fresh prompt', G['afterF'])
     G['p_ext_full'] = sum(GL['ext_full']) / len(GL['ext_full']); G['p_sync'] = sum(GL['sync']) / len(GL['sync']); G['cap'] = max(x['maxin'] for x in sess); G['mb'] = MB; G['grid'] = GRID
     with open(a.out, 'w') as f_:
@@ -991,6 +1005,8 @@ def main():
     ap.add_argument("--classes", type=int, default=8, help="sessions: classes of sessions, by mean prompt")
     ap.add_argument("--points", type=int, default=24, help="sessions: equal steps of the quantile grid (its tail points added)")
     ap.add_argument("--half", choices=["even", "odd"], help="sessions: fit on half the sessions")
+    ap.add_argument("--bands", default="50000,100000,200000,400000",
+                    help="sessions: the edges of the bands of the prompt before a main-agent gap, tokens")
     ap.add_argument("--gaps", default=str(pathlib.Path(__file__).resolve().parent / "gaps.json"),
                     help="sessions: the gaps' classifier, `gaps.py train`'s table (default: the kit's)")
     ap.add_argument("--params", help="life: a parameter file whose defaults give the compute constants (the accelerator fragment)")

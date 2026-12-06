@@ -376,25 +376,35 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     requests) quantile tables on one grid, and the corpus-wide tables, shares, and constants."""
     corpus = _session_corpus(tmp_path)
     out = tmp_path / "fit.json"
-    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "-o", out)
+    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     g, cl = f["glob"], f["classes"]
     assert g["grid"] == [0.0, 0.25, 0.5, 0.75, 0.97, 0.99, 0.995, 0.999, 1.0]
     assert len(cl) == 2 and sum(c["weight"] for c in cl) == 4                 # two sessions each
-    assert all(len(c["n_main"]) == len(g["grid"]) for c in cl)
+    assert all(len(c["main"]["rate"]) == len(g["grid"]) for c in cl)
     assert all(len(c[w]["steps"]) and abs(sum(c[w]["steps"].values()) - 1) < 1e-3 for c in cl for w in ("main", "sub"))
     assert g["mb"] == 0 and g["cap"] == 64 * 22 + 10                          # no main-agent cut; the longest prompt
     assert len(g["prof"]) == 10
     for k in ("p_has_sp", "p_ext_full", "p_sync"):
         assert 0 <= g[k] <= 1, k
-    for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "think_main", "tool_main", "tool_sub", "turn_steps"):
+    for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "tool_sub"):
         assert len(g[k]) == len(g["grid"]), k
-    # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's): the main
-    # agent's 1 s gaps a tool's, its 91 s gaps a human's (each less its 2 s api_time), a turn's steps 3 (and the last turn's 2)
+    # a class's per-session tables are its values (item 83 (e), 2026-12-05: a class of 16 to 92
+    # sessions on the shared grid lost its tail, 14 % of the main agent's requests): eight main
+    # requests a session, one batch, no shared prefix, the second prompt's tokens, no compaction (0)
+    for c in cl:
+        assert c["n_main"] == {"values": [8.0, 8.0]} and c["n_batch"] == {"values": [1.0, 1.0]}
+        assert c["dfrom"] == {"values": [0.0]} and len(c["t2"]["values"]) == 2 and len(c["sp"]["values"]) == 2
+        assert all(isinstance(c[w]["fresh"], list) for w in ("main", "sub"))   # the step's tables keep the grid
+    # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's), by the
+    # band of the prompt before the gap (`--bands`, here 1000 tokens): the main agent's prompts are
+    # 522 to 1418 tokens, its 1 s gaps a tool's and its 91 s gaps (after every third request) a
+    # human's, each less its 2 s api_time; below 1000 tokens three tools' and a human's, from it two and one
     assert g["gaps"]["source"].startswith("semianalysisai/cc-traces-0")
-    assert g["tool_main"][0] == g["tool_main"][-1] == 1.0 and g["think_main"][0] == g["think_main"][-1] == 91.0
-    assert sorted(set(g["turn_steps"])) == [2, 3]
+    assert g["band_edges"] == [1000] and g["p_human_band"] == [0.25, pytest.approx(1 / 3)]
+    assert [set(t) for t in g["tool_band"]] == [{1.0}, {1.0}] and [set(t) for t in g["think_band"]] == [{91.0}, {91.0}]
+    assert not {"think_main", "tool_main", "turn_steps"} & set(g)              # a turn's steps retired for the bands
     assert not any(k.startswith(("idle_l_", "idle_s_", "plong_", "lam_")) for k in g) and "n_edges" not in g
     assert "sessions" in r.stdout and "numbers" in r.stdout
 
@@ -424,7 +434,7 @@ def session_fit(tmp_path):
     corpus's four rows as given (the main agent's second prompt counts as a bigger fresh one), and
     the test gives them: an extension after each."""
     corpus, out = _session_corpus(tmp_path), tmp_path / "fit.json"
-    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "-o", out)
+    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     for after in ("mainFb", "mainFs", "subFb", "subFs"):
@@ -517,39 +527,19 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
 
 
-def test_heldout_bands_fit_the_main_agent_s_gap_by_the_prompt_before_it(tmp_path, session_fit):
-    """`heldout.py bands`, item 83 (e)'s prototype (2026-12-05): the corpus's main-agent gap grows
-    with the prompt before it, so a fit gains, per band of that prompt's tokens, the gap's tables,
-    a human's and a tool's, and the share that is a human's, labelled by the fit's own classifier.
-    The four sessions' main prompts are 522 to 1418 tokens and their gaps 1 s (a tool's) and 91 s
-    after every third request (a human's): below 1000 tokens, three tools' and one human's; from
-    1000, two and one."""
-    corpus, fit = session_fit
-    out = tmp_path / "bands.json"
-    r = _heldout("bands", corpus, "--fit", fit, "--edges", 1000, "-o", out)
-    assert r.returncode == 0, r.stderr
-    g, g0 = json.loads(out.read_text())["glob"], json.loads(fit.read_text())["glob"]
-    assert g["band_edges"] == [1000] and g["p_human_band"] == [0.25, pytest.approx(1 / 3)]
-    assert [set(t) for t in g["tool_band"]] == [{1.0}, {1.0}] and [set(t) for t in g["think_band"]] == [{91.0}, {91.0}]
-    assert {k: v for k, v in g.items() if not k.endswith("band") and k != "band_edges"} == g0
-    assert "band 0" in r.stdout and "0.250" in r.stdout
-    r = _heldout("bands", corpus, "--fit", fit, "--half", "odd", "--edges", 1000, "-o", out)
-    assert r.returncode == 0, r.stderr
-    assert json.loads(out.read_text())["glob"]["p_human_band"] == [0.25, pytest.approx(1 / 3)]   # each session alike
-
-
 def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkeypatch, session_fit):
-    """With a fit's bands, `heldout.generate` draws the main agent's gap after a prompt from its
-    band's tables, a human's with its band's share, in place of a turn's steps; with no sub-agent
-    to wait for, the gap is exactly the one drawn (the four sessions' fit draws main prompts of 128
-    to 576 tokens; an edge at 512 splits them)."""
+    """`heldout.generate` draws the main agent's gap after a prompt from the tables of the prompt's
+    band, a human's with its band's share (item 83 (e)); with no sub-agent to wait for, the gap is
+    exactly the one drawn (the four sessions' fit draws main prompts of 128 to 576 tokens; an edge
+    at 512 splits them). A class's per-session values are drawn uniformly: here one session in
+    four of 3 main requests, the rest 9."""
     ho = _kit(monkeypatch, "heldout")
     f = json.loads(session_fit[1].read_text())
     n = len(f["glob"]["grid"])
     for c in f["classes"]:
-        c["p_sub"] = 0.0
+        c.update(p_sub=0.0, n_main={"values": [3.0, 9.0, 9.0, 9.0]})
     f["glob"].update(band_edges=[512], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n])
-    seen = set()
+    seen, nm = set(), collections.Counter()
     for seed in range(20):
         fl, _ = ho.generate(f, seed)
         assert (fl, _) == ho.generate(f, seed)
@@ -558,7 +548,9 @@ def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkey
             gap = round(b["t"] - a["t"] - a["api_time"], 6)
             assert gap == (2.0 if a["in"] < 512 else 70.0), (a["in"], gap)
             seen.add(a["in"] < 512)
+        nm[len(m)] += 1
     assert seen == {True, False}
+    assert set(nm) == {3, 9} and 2 <= nm[3] <= 9                              # 20 sessions, a quarter of 3
 
 
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):

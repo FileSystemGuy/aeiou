@@ -73,13 +73,17 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   agent's gap labelled a human's or a tool's by a classifier on the gap alone trained on the
   labelled `cc-traces-0` corpus (`kit/gaps.py`, `kit/gaps.json`: 89 % right on held-out
   sessions, a human input found 62 % of the time and right 74 % of the time when called human;
-  the boundary falls at 10^1.5 s), think time, tool time, and steps a turn from `062126` so
-  labelled. `life_s` from the same corpus (`kit/agentx.py life`). Held out (brief item 71) by
-  `kit/heldout.py`: the generator fitted to each half of the corpus against the other half's
-  sessions replayed on an engine, chunk reads and writes under the pool model (since 2026-12-05;
-  ramp writes −5 ± 5 % and −9 ± 5 %, reads not carried between halves, and 45 % short in sample:
-  the main agent's gap does not grow with the prompt as the corpus's does; `heldout.py bands`
-  prototypes the fix, not yet in the generator, brief item 83 (e)).
+  the boundary falls at 10^1.5 s), think time, tool time, ~~and steps a turn~~ and a human's
+  share, by the band of the prompt before the gap (since 2026-12-05, item 83 (e): the corpus's gap
+  grows with the context), from `062126` so labelled; a class's per-session draws its values,
+  not a table on the shared grid (item 83 (e)). `life_s` from the same corpus (`kit/agentx.py
+  life`). Held out (brief item 71) by `kit/heldout.py`: the generator fitted to each half of the
+  corpus against the other half's sessions replayed on an engine, chunk reads and writes under
+  the pool model (since 2026-12-05). The whole fit on the whole corpus, 12 seeds: reads −15 ± 20 %
+  (6M tokens), +12 ± 15 % (12M), −13 ± 20 % on the ramp; ramp writes −4 ± 4 %, held out −1 ± 5 %
+  and −3 ± 5 %; steady writes +13 ± 7 %, a stated band (the generator's median session is 8,050 s
+  against the corpus's 10,135 s, so steady runs start more sessions); reads still not carried
+  between halves (the odd half's fit on the even half −66 % and −67 %: a few huge sessions on one side).
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
@@ -112,8 +116,10 @@ fingerprinted: ~~`625f8b5e2e2c5331` for all three cases at seed 1 and one replic
 agentx-tiered cases (40)~~ since contract 0.40's sites and the B200 case (2026-12-04)
 ~~`3e4e6fda16a3fb5f` for `agentx-scout-b200` (160 sessions a copy) and `0f49020058fa858e` for both
 agentx-tiered cases (40)~~ since item 71's held-out rerun fixed the fit's tables (2026-12-04)
-`fdc24c1e9b492b5a` for `agentx-scout-b200` (140 sessions a copy) and `c6d67d47927fcb8b` for both
-agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
+~~`fdc24c1e9b492b5a` for `agentx-scout-b200` (140 sessions a copy) and `c6d67d47927fcb8b` for both
+agentx-tiered cases (40)~~ since item 83 (e) (2026-12-05) `3df0395e37792767` for
+`agentx-scout-b200` (140 sessions a copy) and `984fcfff5e16e943` for both agentx-tiered cases (40)
+at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
 moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
@@ -369,7 +375,7 @@ at the top).
 
 ```
 # from this directory; the corpus as in the AgentX section
-python kit/agentx.py sessions traces.jsonl -o kit/sessions.fit.json     # 393 sessions in 8 classes, 5,839 numbers
+python kit/agentx.py sessions traces.jsonl -o kit/sessions.fit.json     # 393 sessions in 8 classes, 6,191 numbers
 aeiou-build lmcache_local_disk_tiered.py
 aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```

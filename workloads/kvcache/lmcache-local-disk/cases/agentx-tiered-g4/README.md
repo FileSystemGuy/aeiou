@@ -7,12 +7,12 @@ G4's on the shared system, `--root` or `--endpoint kv=DIR` G3's on the node's dr
 
 ## Characteristics
 
-At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-04 at contract 0.37; the
-same sessions as `agentx-tiered`, its load point and saturated engine): 2,663,500 ops, 1,135,154
-`stat` (every lookup and store stats each tier), 446,473 `open` and as many `close`, 308,249
-whole-file reads of 32 MiB from the two tiers together (9.4 TiB; the split between G3 and G4 is
-not in the shape), 138,224 files written and renamed into place, 69,112 to each tier (4.2 TiB),
-50,702 `unlink`s, one `mkdir`. 0.68 of the bytes read, 5.0 metadata calls a data call, nearly every read a re-read of a file this
+At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-05 at contract 0.40, after
+item 83 (e); the same sessions as `agentx-tiered`, its load point and saturated engine): 2,565,845
+ops, 1,022,774 `stat` (every lookup and store stats each tier), 432,280 `open` and as many
+`close`, 255,048 whole-file reads of 32 MiB from the two tiers together (7.8 TiB; the split
+between G3 and G4 is not in the shape), 177,232 files written and renamed into place, 88,616 to
+each tier (5.4 TiB), 68,998 `unlink`s, one `mkdir`. 0.65 of the bytes read, 4.9 metadata calls a data call, nearly every read a re-read of a file this
 run wrote, the reads skewed. G3 (960 GB) is small enough to evict within the run and G4 (7.68 TB)
 serves what it dropped; both sizes are this project's, not the WG's.
 [`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these parameters, and the case's row

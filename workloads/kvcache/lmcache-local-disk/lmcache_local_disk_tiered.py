@@ -64,8 +64,9 @@ until H is chosen); sessions arrive uniformly over [-H, W + M], `sessions_copy �
 life_s` a copy, so that about `sessions_copy` are alive at W (`life_s` the mean of min(L, H + W) of a
 session's length L, `kit/agentx.py life`); no step whose demand-clock start is at or past W + M is
 issued (a `cond` on `demand_now`). A session is turns of steps: a step one model request and the gap
-after it, a tool's time, or at a turn's end the human's think time, the steps a turn drawn when a
-turn starts (`kit/gaps.py`'s classifier on the corpus's gaps). A request's compute (P3): prefill of
+after it, a tool's time, or at a turn's end the human's think time, ~~the steps a turn drawn when a
+turn starts~~ which of them and how long drawn by the band of the step's prompt (item 83 (e),
+2026-12-05; `kit/gaps.py`'s classifier on the corpus's gaps). A request's compute (P3): prefill of
 the tokens it adds, a + b·n + c·n·(p + n/2) at their position p, and decode of its reply, `out ×
 decode_ns`, the demand; prefill of its stored tokens that neither G1 nor LMCache found, past the
 longest prefix found, the `recompute`, which follows the run; one prefill at a time an engine (its
@@ -98,7 +99,8 @@ E, O, F, T, Dk, C, M, FS, FB, NONE = range(10)  # step kinds (agentx.py sessions
 KC = dict(E=E, O=O, F=F, T=T, D=Dk, C=C, M=M)
 
 def _tables():
-    """The fit's quantile tables, one row a table on the fit's grid, and each table's offset."""
+    """The fit's quantile tables, one row a table on the fit's grid, and each table's offset; the
+    main agent's gap tables a row a band of the prompt before it (`b.think`, `b.tool`)."""
     rows_all, at = [], {}
 
     def put(table, rows):
@@ -109,8 +111,8 @@ def _tables():
     for gk, gv in G.items():
         if isinstance(gv, list) and len(gv) == NG and gk != 'grid':
             put('g.' + gk, [gv])
-    for ck in ('n_main', 'n_batch', 'sp', 't2', 'dfrom'):
-        put('c.' + ck, [c[ck] for c in CL])
+    put('b.think', G['think_band'])
+    put('b.tool', G['tool_band'])
     for agent in ('main', 'sub'):
         for ak, av in CL[0][agent].items():
             if isinstance(av, list):
@@ -119,6 +121,15 @@ def _tables():
 
 
 tab, off = _tables()
+# a class's per-session draws as its values, one drawn uniformly (item 83 (e), 2026-12-05): `vals`
+# holds them, fixed point, and table t of class c starts at vo[t × NC + c] and has vn[t × NC + c]
+VK = ('n_main', 'n_batch', 'sp', 't2', 'dfrom')
+vals, vo, vn = [], [], []
+for _k in VK:
+    for _c in CL:
+        vo.append(len(vals))
+        vn.append(len(_c[_k]['values']))
+        vals.extend(round(x * S) for x in _c[_k]['values'])
 
 def shape(name, doc, g4):
     w = Workload(name, doc=doc)
@@ -180,6 +191,11 @@ def shape(name, doc, g4):
     w.param("store_lanes", 4, unit="count", doc="LMCache's store workers: a chunk's write queued to them, the forward step waiting only "
             "for its copy to host memory (0.5.5's local-disk path, read 2026-11-09, DESIGN_REVIEW.md §3.99 item 13 (4))")
     w.param("tab", tab, doc="[load, fitted] the fit's quantile tables, fixed point × 1e6, one row a table on the fit's grid")
+    w.param("vals", vals, doc="[load, fitted] a class's per-session draws, its values, fixed point × 1e6")
+    w.param("vo", vo, doc="[load, fitted] where table t of class c starts in vals, at t × classes + c")
+    w.param("vn", vn, doc="[load, fitted] how many values table t of class c has, at t × classes + c")
+    w.param("band_edges", G['band_edges'], unit="tokens", doc="[load, fitted] the bands of the prompt before a main-agent gap")
+    w.param("p_human", [round(x * S) for x in G['p_human_band']], doc="[load, fitted] a main-agent gap is a human's, by band")
     w.param("prof", [round(x * S) for x in G['prof']], doc="[load, fitted] the main agent's growth by tenth of its session")
     w.param("p_sub", [round(c['p_sub'] * S) for c in CL], doc="[load, fitted] a session has sub-agents, by class")
     w.param("p_nodeep", [round(c['p_nodeep'] * S) for c in CL], doc="[load, fitted] a tall session never compacts, by class")
@@ -247,6 +263,12 @@ def shape(name, doc, g4):
         b = off[table] + (0 if cls is None else cls * NG)
         return quantile(c, bind, P.tab, widths, at=b, points=FR)
 
+    def vinv(c, bind, key, cls):
+        """A class's per-session draw, × 1e6: one of its values, uniformly (`vals`). `bind` as inv's."""
+        i = VK.index(key) * NC + cls
+        u = c.draw(bind + "_u", uniform(0, S))
+        return c.let(bind, P.vals[P.vo[i] + u * P.vn[i] // S])
+
     def inv_at(seg, frac, table):
         """inv() as one expression of a segment and a fraction drawn apart (an array's element)."""
         return quantile_at(seg, frac, P.tab, at=off[table], points=FR)
@@ -312,7 +334,7 @@ def shape(name, doc, g4):
             k0 = c.let(N('k0b'), when((last != FS) & (last != FB) & (k0 != F) & (plen * BL * 2 < rm) & dsmall, Dk, k0))
         comp = c.let(N('comp'), (plen * BL * S >= atsz) & (k0 != F))
         k1 = c.let(N('k1'), when(comp, C, k0))
-        c.let(N('atsz'), when(comp, inv(c, N('dfrom'), 'c.dfrom', cls), atsz))
+        c.let(N('atsz'), when(comp, vinv(c, N('dfrom'), 'dfrom', cls), atsz))
         k = c.let(N('k'), when((k1 != F) & (plen * BL >= P.cap) & ((k1 == E) | (k1 == O)), C if W == 'main' else Dk, k1))
         # F: a fresh prompt, its start perhaps an earlier prompt's
         nf = blocks(inv(c, N('fresh_q'), W + '.fresh', cls))
@@ -333,7 +355,7 @@ def shape(name, doc, g4):
         sq = when(k == F, fseq, cat(prefix(pseq, keep), fresh(ln - keep)))
         if W == 'main':                             # the second prompt, the session's real start
             new2 = c.let(N('new2'), blocks(inv(c, N('t2new'), 'g.t2_new')))
-            n2 = max_(blocks(inv(c, N('t2len'), 'c.t2', cls)), new2)
+            n2 = max_(blocks(vinv(c, N('t2len'), 't2', cls)), new2)
             keep2 = min_(n2 - new2, first[0])
             ln = when(i == 1, keep2 + max_(1, new2), ln)
             sq = when(i == 1, cat(prefix(pseq, keep2), fresh(max_(1, new2))), sq)
@@ -354,18 +376,20 @@ def shape(name, doc, g4):
         return ln, out, kept, sq
 
 
-    def gap(c, tag, who):
+    def gap(c, tag, who, ln=None):
         """The gap after a step, in milliseconds (stage 4, point (2)): a sub-agent's a tool's time; the
-        main agent's a tool's time within a turn and the human's think time at its end, the steps left
-        in the turn carried by `prev` and drawn anew when one starts (`kit/gaps.py`'s labels)."""
+        main agent's a human's think time, a turn's end, or a tool's time (`kit/gaps.py`'s labels),
+        ~~the steps a turn drawn when a turn starts~~ drawn from the tables of the band of the step's
+        prompt of `ln` blocks, a human's with that band's share (item 83 (e), 2026-12-05: the corpus's
+        gap grows with the context, which a turn's steps drawn apart from it missed)."""
         if who == 'sub':
             return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') // 1000)
-        nsteps = lambda nm: max_(1, (inv(c, tag + nm, 'g.turn_steps') + S // 2) // S)   # noqa: E731
-        c.let(tag + 'left0', nsteps('steps0'))
-        left = c.ref(tag + 'left').prev(c.ref(tag + 'left0'))
-        human = c.let(tag + 'human', left <= 1)
-        think, tool = inv(c, tag + 'think', 'g.think_main'), inv(c, tag + 'tool', 'g.tool_main')
-        c.let(tag + 'left', when(human, nsteps('steps'), left - 1))
+        band = 0
+        for j in range(len(G['band_edges'])):
+            band = when(ln * BL >= P.band_edges[j], j + 1, band)
+        band = c.let(tag + 'band', band)
+        human = c.let(tag + 'human', chance(c, tag + 'human_u', P.p_human[band]))
+        think, tool = inv(c, tag + 'think', 'b.think', band), inv(c, tag + 'tool', 'b.tool', band)
         return c.let(tag + 'gap', when(human, think, tool) // 1000)
 
 
@@ -725,13 +749,13 @@ def shape(name, doc, g4):
                     IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
                     sess.compute(sess.draw("arrive", uniform(0, HWM * 1000)) * 1_000_000)
                     cls = sess.let("cls", draw(P.cls))
-                    nm = sess.let("nm", max_(1, (inv(sess, "n_main", 'c.n_main', cls) + S // 2) // S))
+                    nm = sess.let("nm", max_(1, (vinv(sess, "n_main", 'n_main', cls) + S // 2) // S))
                     rate_m = sess.let("rate_m", inv(sess, "main_rate", 'main.rate', cls))
                     deep = sess.let("deep", chance(sess, "deep_u", P.p_nodeep[cls]) == False)              # noqa: E712
-                    atsz0 = sess.let("atsz0", when(deep, inv(sess, "dfrom0", 'c.dfrom', cls), 1 << 62))
+                    atsz0 = sess.let("atsz0", when(deep, vinv(sess, "dfrom0", 'dfrom', cls), 1 << 62))
                     has_sub = sess.let("has_sub", chance(sess, "has_sub_u", P.p_sub[cls]))
-                    spl = sess.let("spl", when(has_sub, max_(1, (inv(sess, "sp_len", 'c.sp', cls) + S // 2) // S), 0))
-                    nb = sess.let("nb", when(has_sub, max_(1, (inv(sess, "n_batch", 'c.n_batch', cls) + S // 2) // S), 0))
+                    spl = sess.let("spl", when(has_sub, max_(1, (vinv(sess, "sp_len", 'sp', cls) + S // 2) // S), 0))
+                    nb = sess.let("nb", when(has_sub, max_(1, (vinv(sess, "n_batch", 'n_batch', cls) + S // 2) // S), 0))
                     f0 = sess.let("f0", max_(1, blocks(inv(sess, "first_main", 'g.first_main'))))
                     # a batch's draws, once a session: segment and fraction apart, so each is one draw
                     seg = list(range(NG - 1))
@@ -748,7 +772,7 @@ def shape(name, doc, g4):
                     tl = tl_all.group(sess.index * LANES)                     # the main agent's own pool
                     with sess.loop("i", nm) as i:
                         ln, out, kept, sq = chain(sess, tl, i, 'main', nm, (f0, f0s, min_(f0, P.mb)), cls, dict(rate=rate_m, atsz0=atsz0), 'm_')
-                        gp = gap(sess, 'm_', 'main')
+                        gp = gap(sess, 'm_', 'main', ln)
                         dem = prefill_ns(sess, 'm_', ln, kept)
 
                         def batches():
