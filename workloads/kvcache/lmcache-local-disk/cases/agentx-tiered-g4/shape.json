@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "lmcache_local_disk_tiered_g4",
-      "ast_sha256": "39f9da8940df2505db34822e36419e5f1df8a0c9ffc0ba7ff9f230c2728bed8e",
+      "ast_sha256": "65f190372c6f0a455fd7f5e5b21aee03b5ff8221285b72f20b37bfa937254b3d",
       "params": "case.lock.json",
-      "params_sha256": "42c74cc6a46ad8f2e5372d38c76a52461976bae4a0dab7b60ee9bb1a2020abef",
+      "params_sha256": "808fec011155d5e8949edf6b570a22bc70efac867c44263cd504cce5bd260229",
       "replicas": 1,
       "seeds": [
         1,

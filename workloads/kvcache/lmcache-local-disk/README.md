@@ -79,11 +79,16 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   not a table on the shared grid (item 83 (e)). `life_s` from the same corpus (`kit/agentx.py
   life`). Held out (brief item 71) by `kit/heldout.py`: the generator fitted to each half of the
   corpus against the other half's sessions replayed on an engine, chunk reads and writes under
-  the pool model (since 2026-12-05). The whole fit on the whole corpus, 12 seeds: reads −15 ± 20 %
+  the pool model (since 2026-12-05). The whole fit on the whole corpus, 12 seeds: reads ~~−15 ± 20 %
   (6M tokens), +12 ± 15 % (12M), −13 ± 20 % on the ramp; ramp writes −4 ± 4 %, held out −1 ± 5 %
-  and −3 ± 5 %; steady writes +13 ± 7 %, a stated band (the generator's median session is 8,050 s
+  and −3 ± 5 %; steady writes +13 ± 7 %~~ −22 ± 18 % (6M tokens), −0 ± 14 % (12M), −6 ± 22 % on
+  the ramp; ramp writes −2 ± 4 %, held out −0 ± 5 % and −1 ± 5 %; steady writes +14 ± 8 % (since
+  2026-12-07, the generator's pools each agent's own as the abstract's), a stated band (the generator's median session is 8,050 s
   against the corpus's 10,135 s, so steady runs start more sessions); reads still not carried
-  between halves (the odd half's fit on the even half −66 % and −67 %: a few huge sessions on one side).
+  between halves (the odd half's fit on the even half ~~−66 % and −67 %~~ −68 % and −62 %: a few huge
+  sessions on one side). The abstract against that generator at Scout's load point (brief item 74,
+  2026-12-07, `kit/heldout.py point`, 12 seeds, a seed's counts by its own demand): G3's chunks
+  loaded +0.6 ± 4.4 % and stored −0.2 ± 2.4 %.
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
@@ -151,7 +156,9 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   reported)~~ (both built the same day, contract 0.39, no draw moved: the measured group `turn`,
   from a human's input to the first token of the turn's last request, a turn the cut at W + M
   leaves open reported and not counted; the counts `requests`, `recompute_tokens`, and
-  `g2_no_room`). The agentx-tiered
+  `g2_no_room`; since 2026-12-07 each adapter's chunks loaded and stored, `g3_loads` and
+  `g3_stores`, and `g4_loads` and `g4_stores` in the G4 abstract, brief item 74's, no draw
+  moved). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
   13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ 140 on B200,
   calibrated over twelve seeds pooled (brief item 90, 2026-12-04).

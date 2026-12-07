@@ -19987,7 +19987,8 @@
                                                       }
                                                     }
                                                   }
-                                                }
+                                                },
+                                                "taken": "m_yt4"
                                               }
                                             },
                                             {
@@ -20274,6 +20275,38 @@
                                                     "then": 1,
                                                     "else": 0
                                                   }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g3_loads",
+                                                "n": {
+                                                  "ref": "m_l3"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g3_stores",
+                                                "n": {
+                                                  "len": "m_yt3"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g4_loads",
+                                                "n": {
+                                                  "ref": "m_l4"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g4_stores",
+                                                "n": {
+                                                  "len": "m_yt4"
                                                 }
                                               }
                                             }
@@ -32052,7 +32085,8 @@
                                                                               }
                                                                             }
                                                                           }
-                                                                        }
+                                                                        },
+                                                                        "taken": "ys_yt4"
                                                                       }
                                                                     },
                                                                     {
@@ -32339,6 +32373,38 @@
                                                                             "then": 1,
                                                                             "else": 0
                                                                           }
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_loads",
+                                                                        "n": {
+                                                                          "ref": "ys_l3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_stores",
+                                                                        "n": {
+                                                                          "len": "ys_yt3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g4_loads",
+                                                                        "n": {
+                                                                          "ref": "ys_l4"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g4_stores",
+                                                                        "n": {
+                                                                          "len": "ys_yt4"
                                                                         }
                                                                       }
                                                                     }
@@ -44137,7 +44203,8 @@
                                                                               }
                                                                             }
                                                                           }
-                                                                        }
+                                                                        },
+                                                                        "taken": "ns_yt4"
                                                                       }
                                                                     },
                                                                     {
@@ -44424,6 +44491,38 @@
                                                                             "then": 1,
                                                                             "else": 0
                                                                           }
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_loads",
+                                                                        "n": {
+                                                                          "ref": "ns_l3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_stores",
+                                                                        "n": {
+                                                                          "len": "ns_yt3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g4_loads",
+                                                                        "n": {
+                                                                          "ref": "ns_l4"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g4_stores",
+                                                                        "n": {
+                                                                          "len": "ns_yt4"
                                                                         }
                                                                       }
                                                                     }
@@ -44791,11 +44890,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "818df9df2df2d898b9a6c8ce8cc218ee2914535dec5b8f50db06b76b9e3e0435",
+      "sha256": "f2c7b3fc3a293e9b029eefc84b7690ac71e5d0b50472086d1b65d3e5b79a57ba",
       "builder_version": "0.7.0",
-      "git": "d03cead0b85f-dirty"
+      "git": "00047ae25105-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "2fe14d676c0255bacd77680fc80b138d6f0b42f932e304ec237c0bb51dc6971e"
+    "ast_sha256": "d4c8be7701a5adce120b86066499d02b4c5347c1aaff3e18ae51360d958dc0b3"
   }
 }

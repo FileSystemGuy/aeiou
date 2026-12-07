@@ -321,7 +321,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `close` `m_ywf3`.
                 - `rename` `m_ywf3` to the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_yw3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_yw3k`, key = `chunk_key(m_seq, m_yt2[m_yt3[m_yw3]], per)`, ext = `data`.
           - `m_yk4` is the indices, of the `len(m_yt2)` keys `chunk_key(m_seq, m_yt2[j_9], per)`, `j_9` from `0`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
-          - Stores, of the `len(m_yt2)` keys `chunk_key(m_seq, m_yt2[j_10], per)`, `j_10` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event.
+          - Stores, of the `len(m_yt2)` keys `chunk_key(m_seq, m_yt2[j_10], per)`, `j_10` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `m_yt4` is the indices it stored.
           - For `m_yc4` from 0 while below `len(m_yt2)`:
             - On a worker lane of `store4`, at this lane's planned time:
               - Once (`(if mla ≠ 0 then pp else tp × pp)`), `m_yc4k` = 0 to 0:
@@ -334,6 +334,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - Counts `1` toward `requests`, what the run did, reported after it.
           - Counts `m_rc` toward `recompute_tokens`, what the run did, reported after it.
           - Counts `(if not m_fits and m_n3 + m_n4 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+          - Counts `m_l3` toward `g3_loads`, what the run did, reported after it.
+          - Counts `len(m_yt3)` toward `g3_stores`, what the run did, reported after it.
+          - Counts `m_l4` toward `g4_loads`, what the run did, reported after it.
+          - Counts `len(m_yt4)` toward `g4_stores`, what the run did, reported after it.
         - Computes for `m_out × decode_ns`, no I/O.
         - Touches those of the `seq_len(m_seq) div per` keys `chunk_key(m_seq, j_11, per)`, `j_11` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
         - Releases `kv`.
@@ -565,7 +569,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - `close` `ys_ywf3`.
                         - `rename` `ys_ywf3` to the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_yw3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_yw3k`, key = `chunk_key(ys_seq, ys_yt2[ys_yt3[ys_yw3]], per)`, ext = `data`.
                   - `ys_yk4` is the indices, of the `len(ys_yt2)` keys `chunk_key(ys_seq, ys_yt2[j_21], per)`, `j_21` from `0`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
-                  - Stores, of the `len(ys_yt2)` keys `chunk_key(ys_seq, ys_yt2[j_22], per)`, `j_22` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event.
+                  - Stores, of the `len(ys_yt2)` keys `chunk_key(ys_seq, ys_yt2[j_22], per)`, `j_22` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `ys_yt4` is the indices it stored.
                   - For `ys_yc4` from 0 while below `len(ys_yt2)`:
                     - On a worker lane of `store4`, at this lane's planned time:
                       - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ys_yc4k` = 0 to 0:
@@ -578,6 +582,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Counts `1` toward `requests`, what the run did, reported after it.
                   - Counts `ys_rc` toward `recompute_tokens`, what the run did, reported after it.
                   - Counts `(if not ys_fits and ys_n3 + ys_n4 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+                  - Counts `ys_l3` toward `g3_loads`, what the run did, reported after it.
+                  - Counts `len(ys_yt3)` toward `g3_stores`, what the run did, reported after it.
+                  - Counts `ys_l4` toward `g4_loads`, what the run did, reported after it.
+                  - Counts `len(ys_yt4)` toward `g4_stores`, what the run did, reported after it.
                   - Computes for `ys_out × decode_ns`, no I/O.
                   - Touches those of the `seq_len(ys_seq) div per` keys `chunk_key(ys_seq, j_23, per)`, `j_23` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Releases `kv`.
@@ -808,7 +816,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - `close` `ns_ywf3`.
                         - `rename` `ns_ywf3` to the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_yw3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_yw3k`, key = `chunk_key(ns_seq, ns_yt2[ns_yt3[ns_yw3]], per)`, ext = `data`.
                   - `ns_yk4` is the indices, of the `len(ns_yt2)` keys `chunk_key(ns_seq, ns_yt2[j_33], per)`, `j_33` from `0`, whose keys cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)` holds now, every one, ascending; nothing changed.
-                  - Stores, of the `len(ns_yt2)` keys `chunk_key(ns_seq, ns_yt2[j_34], per)`, `j_34` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event.
+                  - Stores, of the `len(ns_yt2)` keys `chunk_key(ns_seq, ns_yt2[j_34], per)`, `j_34` from `0`, in cache `g4` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, those it lacks, as one event; `ns_yt4` is the indices it stored.
                   - For `ns_yc4` from 0 while below `len(ns_yt2)`:
                     - On a worker lane of `store4`, at this lane's planned time:
                       - Once (`(if mla ≠ 0 then pp else tp × pp)`), `ns_yc4k` = 0 to 0:
@@ -821,6 +829,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Counts `1` toward `requests`, what the run did, reported after it.
                   - Counts `ns_rc` toward `recompute_tokens`, what the run did, reported after it.
                   - Counts `(if not ns_fits and ns_n3 + ns_n4 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+                  - Counts `ns_l3` toward `g3_loads`, what the run did, reported after it.
+                  - Counts `len(ns_yt3)` toward `g3_stores`, what the run did, reported after it.
+                  - Counts `ns_l4` toward `g4_loads`, what the run did, reported after it.
+                  - Counts `len(ns_yt4)` toward `g4_stores`, what the run did, reported after it.
                   - Computes for `ns_out × decode_ns`, no I/O.
                   - Touches those of the `seq_len(ns_seq) div per` keys `chunk_key(ns_seq, j_35, per)`, `j_35` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Releases `kv`.

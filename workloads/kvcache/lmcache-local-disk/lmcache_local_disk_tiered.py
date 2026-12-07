@@ -506,7 +506,8 @@ def shape(name, doc, g4):
         def post4():
             c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=l3))
             c.touch(L("g4"), chunk_keys(sq, P.per, chunks=a4, count=l4))
-            stores4(c, tag + "y", sq, n, hit)
+            t3, t4 = stores4(c, tag + "y", sq, n, hit)
+            return dict(g3_loads=l3, g4_loads=l4, g3_stores=t3.len, g4_stores=t4.len)
         return hit, post4, fits, n3 + n4
 
     def stores4(c, tag, sq, n, hit):
@@ -527,13 +528,14 @@ def shape(name, doc, g4):
                 with c.loop(tag + "w3k", KVW) as r:
                     native_write(c, tag + "wf3", kv, chunk_key(sq, t2[t3[j]], P.per), r)
         k4 = c.holds(L("g4"), chunk_keys(sq, P.per, chunks=t2), tag + "k4")       # the plan: what the books hold
-        c.store(L("g4"), chunk_keys(sq, P.per, chunks=t2))
+        t4 = c.store(L("g4"), chunk_keys(sq, P.per, chunks=t2), taken=tag + "t4")  # what the books newly took, the plan's writes
         with c.loop(tag + "c4", t2.len) as j:
             with c.submit("store4"):
                 with c.loop(tag + "c4k", KVW) as r:
                     with c.answer(lambda: c.stat(final(kv4, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"]),
                                   errno="ENOENT", plan=k4.run(j) == 0):
                         native_write(c, tag + "wf4", kv4, chunk_key(sq, t2[j], P.per), r)
+        return t3, t4
 
     def chunk_ops(c, tag, who, sq, out, kept, dem):
         """A request through the engine and the server to its first token, then what follows it, one
@@ -559,12 +561,17 @@ def shape(name, doc, g4):
                         c.acquire("prefill", 1, "pf", index=IX["eng"])
                         c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
                         c.release("pf")
-            post()
+            tiers = post()
             # what the run did (contract 0.39), last in the group so no draw moves: the request, the
             # tokens it recomputed, and a load skipped whole because G2 had not the room (WGRulesToDo 25)
             c.count("requests", 1)
             c.count("recompute_tokens", r)
             c.count("g2_no_room", when(~fits & (want > 0), 1, 0))
+            # each adapter's chunks loaded and stored, a chunk its tp × pp rank files (brief item 74: the
+            # abstract's own counts in the judged window, against the pool model's), as planned; on a
+            # shared adapter a run's answers may load fewer and write fewer than its books took
+            for cname in sorted(tiers):
+                c.count(cname, tiers[cname])
 
     def lookup_load3(c, tag, sq):
         """LMCache 0.5.5's multi-process server over G2 and its L2 adapters, G3 alone or G3 and G4
@@ -629,13 +636,16 @@ def shape(name, doc, g4):
         def post3():
             for (tt, _, _), ta, tc in zip(ADAPTERS, loads, live):
                 c.touch(L(tt), chunk_keys(sq, P.per, chunks=ta, count=tc))
-            stores3(c, tag, sq, n, hit)
+            taken = stores3(c, tag, sq, n, hit)
+            return {**{tt + "_loads": tc for (tt, _, _), tc in zip(ADAPTERS, live)},
+                    **{tt + "_stores": tk.len for (tt, _, _), tk in zip(ADAPTERS, taken)}}
         return hit, post3, fits, functools.reduce(lambda x, y: x + y, counts)
 
     def stores3(c, tag, sq, n, hit):
         """What a request stores past its hit: G2 every chunk it lacks, then each adapter those G2 newly
         took that it lacks, a `stat` of each first, the writes on the adapter's workers."""
         t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
+        taken = []
         for tr, nsp, wk in ADAPTERS:
             with c.loop(tag + "c" + tr, t2.len) as j:                   # a store's check: each chunk statted first, on the adapter's workers
                 with c.submit(wk):
@@ -646,6 +656,8 @@ def shape(name, doc, g4):
                 with c.submit(wk):
                     with c.loop(tag + "w" + tr + "k", KVW) as r:
                         native_write(c, tag + "wf" + tr, nsp, chunk_key(sq, t2[tk[j]], P.per), r)
+            taken.append(tk)
+        return taken
 
 
     def native_read(a, b, expect=None):

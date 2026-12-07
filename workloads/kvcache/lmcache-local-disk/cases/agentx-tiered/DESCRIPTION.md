@@ -298,6 +298,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - Counts `1` toward `requests`, what the run did, reported after it.
           - Counts `m_rc` toward `recompute_tokens`, what the run did, reported after it.
           - Counts `(if not m_fits and m_n3 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+          - Counts `m_l3` toward `g3_loads`, what the run did, reported after it.
+          - Counts `len(m_tg3)` toward `g3_stores`, what the run did, reported after it.
         - Computes for `m_out × decode_ns`, no I/O.
         - Touches those of the `seq_len(m_seq) div per` keys `chunk_key(m_seq, j_7, per)`, `j_7` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
         - Releases `kv`.
@@ -515,6 +517,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Counts `1` toward `requests`, what the run did, reported after it.
                   - Counts `ys_rc` toward `recompute_tokens`, what the run did, reported after it.
                   - Counts `(if not ys_fits and ys_n3 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+                  - Counts `ys_l3` toward `g3_loads`, what the run did, reported after it.
+                  - Counts `len(ys_tg3)` toward `g3_stores`, what the run did, reported after it.
                   - Computes for `ys_out × decode_ns`, no I/O.
                   - Touches those of the `seq_len(ys_seq) div per` keys `chunk_key(ys_seq, j_15, per)`, `j_15` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Releases `kv`.
@@ -731,6 +735,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Counts `1` toward `requests`, what the run did, reported after it.
                   - Counts `ns_rc` toward `recompute_tokens`, what the run did, reported after it.
                   - Counts `(if not ns_fits and ns_n3 > 0 then 1 else 0)` toward `g2_no_room`, what the run did, reported after it.
+                  - Counts `ns_l3` toward `g3_loads`, what the run did, reported after it.
+                  - Counts `len(ns_tg3)` toward `g3_stores`, what the run did, reported after it.
                   - Computes for `ns_out × decode_ns`, no I/O.
                   - Touches those of the `seq_len(ns_seq) div per` keys `chunk_key(ns_seq, j_23, per)`, `j_23` from `0`, that are held in cache `g2` member `(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)`, as one event.
                   - Releases `kv`.

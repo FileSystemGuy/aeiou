@@ -1610,6 +1610,10 @@ numbers; the order is this note's.
     fit on the whole corpus reads −15 ± 20 % (6M), +12 ± 15 % (12M), −13 ± 20 % (ramp), writes
     −4 ± 4 % on the ramp (held out −1 ± 5 and −3 ± 5, both within ±7 %) and +13 ± 7 % steady;
     reads still not carried between halves.
+    *Again, 2026-12-07 (brief item 74; `DESIGN_REVIEW.md` §3.100, "Item 74 step 2: the abstract
+    against the reference"):* with the generator's pools each agent's own, as the abstract's, the
+    whole fit reads −22 ± 18 % (6M), −0 ± 14 % (12M), −6 ± 22 % (ramp), writes −2 ± 4 % on the
+    ramp (held out −0 ± 5 and −1 ± 5) and +14 ± 8 % steady; reads still not carried between halves.
 
 72. **The plan, domains, and events in the contract (decided by the user 2026-11-09 and 2026-11-10,
     `DESIGN_REVIEW.md` §3.99 items 4 to 9 and 13, and the note "The generator in the abstract, a
@@ -1795,6 +1799,18 @@ numbers; the order is this note's.
     lognormal), checking whether the generator's variance seed to seed is the long-range dependence
     heavy-tailed on/off sessions give (Willinger et al. 1997, H = (3 − α)/2), and from H the run
     length or seed count a stated precision needs.
+    *Started 2026-12-07 (the user's "go ahead with step 1", "(a) plus (b), please", and "yes, go
+    ahead; hold the commit until it passes"; `DESIGN_REVIEW.md` §3.100, "Item 74 step 2: the
+    abstract against the reference"):* step 1, the KV abstracts count each adapter's chunks
+    loaded and stored (`g3_loads`, `g3_stores`, and G4's), no draw moved; step 2, `kit/heldout.py
+    point`, the generator's sessions at a case's load point on one engine with vLLM's G1 and
+    LMCache 0.5.5's G2 and G3 as the abstract states them, written apart from it. At Scout's point,
+    12 seeds, a seed's counts by its own demand: G3's loads +0.6 ± 4.4 % and stores −0.2 ± 2.4 %,
+    the abstract against the reference, after four faults of the reference were fixed (the
+    generator's pool the session's, not each agent's; `kept` the longest stored prefix anywhere;
+    the main agent's shared prefix taken from a later prompt; `replay`'s trigger rule for the
+    corpus in place of the abstract's lanes). **Left:** step 3, the tolerance file and its check,
+    with (a) and (b) above.
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2109,7 +2125,10 @@ numbers; the order is this note's.
         generator, and the KV abstracts; the whole fit reads −15 ± 20 % (6M), +12 ± 15 % (12M),
         −13 ± 20 % (ramp), ramp writes −4 ± 4 %, held out −1 and −3 %, steady writes +13 ± 7 % a
         stated band; Scout's `sessions_copy` stays 140. **Left for (e):** the tolerance file of
-        item 74, the abstract's own dry-run counts against the pool model at the operating point.
+        item 74, the abstract's own dry-run counts against the pool model at the operating point
+        (its step 2 passed 2026-12-07, item 74; the grid rerun with the generator's pools each
+        agent's own: reads −22 ± 18 %, −0 ± 14 %, −6 ± 22 %, ramp writes −2 ± 4 %, held out −0
+        and −1 %, steady +14 ± 8 %).
     (f) *A run at the case's sizes*, in a lab (the plan is 51.9 hours; the note "The plan is 51.9
         hours").
     (g) *The shared path on the multi-process server.* `lmcache-shared-fs`'s cases are the

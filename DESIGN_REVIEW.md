@@ -17054,6 +17054,53 @@ small enough to take it. Counter Stacks (Wires et al., OSDI 2014, Coho Data) is 
 its patent status is checked. Not legal advice: whether a technique is clear is for the WG's
 counsel; this project's rule is to avoid what is found patented.
 
+**Item 74 step 2: the abstract against the reference (2026-12-07; the user's "go ahead with step
+1", "(a) plus (b), please", and "yes, go ahead; hold the commit until it passes").** *Step 1, the
+dry run at Scout's point (`sessions_copy` 140), 12 seeds:* the abstract reported what a request
+did, not G3's traffic, so (a) each adapter's chunks loaded and stored became counts,
+`g3_loads` and `g3_stores` (and `g4_loads`, `g4_stores` in the G4 abstract), last in a request's
+group so no draw moves (contract 0.40's `sites: "binding"`; `aeiou-catalog write --same-plan`
+held every KV case's plan and demand). *Step 2,* (b) `kit/heldout.py point`: `generate`'s sessions
+at a case's load point on one engine, vLLM's G1 (`G1`: prompt, reply, and window blocks held,
+`full: wait` in order) and LMCache 0.5.5's G2 and G3 (`Lmc`: G2's leading run, the run past it G2
+or G3 holds, its chunks G2 lacks loaded all or none, G2 storing what it lacks past the hit and G3
+what G2 took, every second at 0.8 of capacity a fifth of the keys least recently touched, a
+batch's tail first), the prefill one at a time with P3's recompute, the counts of the judged
+window; written from the abstract's statements, not its code, 103 s and 0.39 GB a seed. *First
+comparison:* requests −2 %, but G3's loads +19 ± 6.5 % and stores +15 ± 6 %, past any band, so
+diagnosed before step 3. *Four faults, all the reference's:* (1) `generate` drew a fresh prompt's
+start from the session's pool; the abstract has drawn it from the agent's own since 2026-11-29
+(the note "The generator's pool narrowed to the agent's own prompts"), never ported to the
+reference, so the item 83 (e) grid had judged a generator the runner does not run; (2) `point`'s
+`kept` was the longest prefix stored anywhere in the session, not the abstract's (the context's
+previous prompt, the pool's, or a shared prefix), recompute −17 %; `generate` now reports each
+request's `kept` and step kind; (3) `point` took the main agent's shared prefix by
+`agentx.main_prefix`, the first `mb` blocks of the first main prompt that long, which for a short
+first prompt is the second, sharing its fresh blocks across sessions (95 of 142 second prompts
+found beyond what they kept); the abstract's is the first prompt's first `mb` (`f0s`); (4)
+`point` borrowed `replay`'s trigger rule for the corpus (a request waits on the request of its
+session that last ended by its planned start, perhaps another lane's), so a sub-agent's request
+could run before its own previous one; `generate` now records `after`, what the abstract's lanes
+make a request wait for (its lane's previous request and gap; a sub-agent's first, the request
+that spawned it and U(0, 1) s; a main request after a synchronous batch, each member's last too),
+and `point` follows it, no draw moved. Seed 1's apparent +38 % in new chunks a request was the
+session classes' mix (12 seeds: 78.7 against 77.1 new blocks a request, each step kind's share
+alike); G3 switched off and G3 never full located (3) and (4) (G2's hit share 0.30 against 0.45;
+stores 1.00 a new chunk against 0.92). *After:* 12 seeds at Scout's point, a seed's counts by its
+own demand, G3's loads a prompt chunk +0.6 ± 4.4 %, stores a new chunk −0.2 ± 2.4 %, recompute
+−6 ± 25 %; totals requests −3.2 %, recompute −1.5 %, loads +1.9 %, stores −0.6 %; G3 off and
+G3 never full alike within 4 %. The abstract was not changed by the diagnosis. *The grid rerun*
+(`heldout.py check`, 3 workers, 46 minutes), the whole fit on the whole corpus, 12 seeds: reads
+−22 ± 18 % (6M), −0 ± 14 % (12M), −6 ± 22 % (ramp) against −15, +12, −13; writes −2 ± 4 % on the
+ramp (held out −0 ± 5 and −1 ± 5 against −1 and −3) and +14 ± 8 % steady; held out, reads still
+not carried between halves (even on odd +162 %, +73 %, +77 %; odd on even −68 %, −32 %, −62 %).
+(e)'s acceptance holds. `replay` keeps its trigger rule: the corpus carries no lanes, and the
+generator is judged against the corpus under one rule. Tests:
+`test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_kept` (the pools,
+`kept`, kinds, `after`), `test_heldout_lmcache_s_tiers_load_all_or_nothing_and_store_what_g2_took`,
+`test_heldout_point_counts_a_load_point_s_tiers_in_the_judged_window`. **Left:** step 3, the
+tolerance file and its check, with the statistics folded in on 2026-12-05.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

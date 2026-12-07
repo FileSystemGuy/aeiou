@@ -6,6 +6,7 @@ import collections
 import http.server
 import importlib
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -470,6 +471,61 @@ def test_heldout_generates_a_session_of_the_fit_in_planned_time_order(monkeypatc
     assert ho.generate(fit, 1) != ho.generate(fit, 2)
 
 
+def test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_kept(monkeypatch, session_fit):
+    """`heldout.generate` as the KV abstract draws since 2026-11-29 (brief item 74, 2026-12-07): a
+    fresh prompt's start is from its own agent's prompts, a sub-agent's first from the main agent's
+    as they stood when it was spawned, never a lane's running beside it; each request reports its
+    step's kind and `kept`, its leading blocks stored before as the abstract counts them (the main
+    agent's shared prefix for its first prompt, which the four sessions' fit has none of, the
+    sub-agents' shared prefix, or an earlier prompt's), and `after`, what it waits for as the
+    abstract's lanes do (its lane's previous request; a sub-agent's first, the request that spawned
+    it; a main request after a synchronous batch, also each member's last)."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+    fresh = json.loads(json.dumps(fit))             # a variant of the four sessions' fit: half its steps fresh, its batches synchronous
+    ng = len(fit["glob"]["grid"])
+    fresh["glob"].update(cap=1 << 30, mb=2, p_sync=1.0, fnew_main=[128.0] * ng, fnew_sub=[128.0] * ng)
+    fresh["glob"]["afterF"] = {k: {"F": 0.5, "E": 0.5} for k in fresh["glob"]["afterF"]}
+    for c in fresh["classes"]:
+        c["p_nodeep"] = 1.0
+        for agent in ("main", "sub"):
+            c[agent].update(steps={"F": 0.5, "E": 0.5}, fresh=[640.0] * ng)
+    kinds = collections.Counter()
+    for seed, f in itertools.product(range(12), (fit, fresh)):
+        fl, sp = ho.generate(f, seed)
+        sent = collections.defaultdict(list)            # a group's prompts so far
+        group = {r["id"]: g for g, r in fl}
+        last = {}                                       # a group's last request's id
+        for g, r in fl:
+            h, kept = r["hash_ids"], r["kept"]
+            assert 0 <= kept <= len(h)
+            # what it waits for: its lane's previous request, or for a sub-agent's first the main
+            # agent's request that spawned it, U(0, 1) s after its end; a main request also a
+            # synchronous batch's members' last requests
+            after = dict(r["after"])
+            assert all(j < r["id"] and d >= 0 for j, d in r["after"])
+            if g not in last:
+                assert after == {} if g < 0 else (len(after) == 1 and all(group[j] < 0 and d < 1 for j, d in after.items()))
+            else:
+                assert last[g] in after and all(group[j] >= 0 for j in after if j != last[g])
+                assert g < 0 or len(after) == 1
+                kinds["sync"] += len(after) > 1
+            last[g] = r["id"]
+            if not sent[g]:
+                assert r["kind"] == ""
+                if g < 0:
+                    assert kept == min(len(h), f["glob"]["mb"])
+                elif kept:                  # the main agent's pool: its prompts but its first
+                    assert (sp and h[:kept] == sp) or any(q[:kept] == h[:kept] for q in sent[-1][1:])
+            elif kept:
+                assert any(q[:kept] == h[:kept] for q in sent[g]), (g, r["kind"])
+            kinds[g < 0, r["kind"], kept > 0] += 1
+            sent[g].append(h)
+    assert fit["glob"]["mb"] == 0 and kinds[True, "", False] == kinds[True, "", True] == 12
+    assert kinds[True, "2", True] and kinds[True, "C", True]
+    assert all(kinds[w, k, True] for w in (True, False) for k in "EF") and kinds["sync"]
+
+
 def test_heldout_replay_counts_the_chunk_reads_and_writes_in_the_window(monkeypatch, session_fit):
     """`heldout.replay` (brief item 71's check, `sim5h.py`'s tree order): the corpus's sessions, a
     half's, or the generator's, on an engine's slots, steady or on the morning ramp; per pool, the
@@ -551,6 +607,65 @@ def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkey
         nm[len(m)] += 1
     assert seen == {True, False}
     assert set(nm) == {3, 9} and 2 <= nm[3] <= 9                              # 20 sessions, a quarter of 3
+
+
+def test_heldout_lmcache_s_tiers_load_all_or_nothing_and_store_what_g2_took(monkeypatch):
+    """`heldout.Lmc`, LMCache 0.5.5's multi-process server as the KV abstract states it: G2's leading
+    run, then the run past it that G2 or G3 holds, each chunk of it G2 lacks loaded from G3 when G2
+    has the room for every one and none when it has not; a store puts the chunks past the hit G2
+    lacks in G2 while it has room, and those G2 took in G3 when G3 lacks them; every second, at 0.8
+    of its capacity, a cache drops a fifth of its keys (at least one), least recently touched first,
+    a batch's tail first."""
+    ho = _kit(monkeypatch, "heldout")
+    lm = ho.Lmc(4, 100)
+    assert lm.lookup([1, 2, 3, 4, 5, 6]) == (0, 0, 0)                     # (hit, loaded, wanted)
+    assert lm.store([1, 2, 3, 4, 5, 6], 0, 0.0) == (4, 4)                 # (G2 took, G3 took): G2 full at 4
+    lm.tick(1.0)                                                           # 4 >= 0.8 x 4: one key, the batch's tail
+    assert list(lm.g2) == [1, 2, 3] and list(lm.g3) == [1, 2, 3, 4]
+    assert lm.lookup([1, 2, 3, 4, 5, 6]) == (4, 1, 1)                     # 4 from G3, G2's one free place
+    assert lm.store([1, 2, 3, 4, 5, 6], 4, 1.5) == (1, 1)                 # 5 taken, 6 no room
+    lm.touch([9, 1], 2.0)                                                  # only what G2 holds is touched
+    lm.tick(2.0)                                                           # 1 touched since: the oldest batch's tail goes, 3
+    assert set(lm.g2) == {1, 2, 5} and 9 not in lm.g2
+    tight = ho.Lmc(2, 100)
+    tight.store([1, 2], 0, 0.0)
+    tight.tick(1.0)
+    tight.store([9], 0, 1.0)
+    assert tight.lookup([1, 2]) == (1, 0, 1)                               # no room for the one it wants: none loaded
+    assert ho.Lmc(4, 0).store([1, 2], 0, 0.0) == (2, 0)
+
+
+def test_heldout_point_counts_a_load_point_s_tiers_in_the_judged_window(monkeypatch, session_fit, tmp_path):
+    """`heldout.point`: the generator's sessions on one engine at a load point as the KV abstract
+    states it (sessions arriving over [0, W + M], a slot and G1 before the lookup, one prefill at a
+    time, the decode, LMCache's tiers), the counts of the requests whose demand-clock start is in
+    [W, W + M). The demand never follows the tiers: the judged requests are the same whatever their
+    sizes. A G2 that never fills loads nothing from G3; a G3 of nothing stores nothing; with a G1 of 40
+    blocks, what G1 lost is recomputed, the more the less LMCache holds."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+    base = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000,
+                prefill_b_ns=1000, prefill_c_fs=0, decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4,
+                g1_window_bytes=0, chunk_bytes=1, g2_bytes=1 << 20, g3_bytes=1 << 20)
+    rows = {}
+    for name, kw in (("big", {}), ("small", dict(g2_bytes=1)), ("none", dict(g2_bytes=1, g3_bytes=0))):
+        rows[name] = ho.point(fit, 1, **{**base, **kw})
+        assert rows[name] == ho.point(fit, 1, **{**base, **kw})
+    big, small, none = rows["big"], rows["small"], rows["none"]
+    assert big["requests"] > 0 and big["requests"] == small["requests"] == none["requests"]
+    assert big["sessions"] == round(4 * 900 / 300) and big["window"] == [300, 900]
+    assert big["g3_loads"] == 0 and big["g3_stores"] > 0 and big["g2_no_room"] == 0
+    assert none["g3_stores"] == none["g3_loads"] == 0
+    assert 0 < big["recompute_tokens"] < small["recompute_tokens"] < none["recompute_tokens"]
+    assert small["g3_loads"] > 0 and small["g2_no_room"] > 0
+    assert ho.point(fit, 2, **base) != big
+    pf = tmp_path / "case.params.json"
+    pf.write_text(json.dumps({"params_version": 2, "abstract": "x", "params": {k: {"default": v} for k, v in base.items()}}))
+    r = _heldout("point", "--fit", session_fit[1], "--params", pf, "--seed", 1)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {**big, "seed": 1}
+    r = _heldout("point", "--fit", session_fit[1], "--seed", 1)
+    assert r.returncode == 2 and "--params" in r.stderr
 
 
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):

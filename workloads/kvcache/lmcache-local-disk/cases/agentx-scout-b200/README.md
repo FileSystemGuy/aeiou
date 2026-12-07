@@ -73,7 +73,8 @@ open by the cut~~ 448 judged, p50 112 s, p99 931 s, 144 left open by the cut (a 
 more steps: a human's gap is 10 % of the main agent's gaps after a small prompt). A run of the case reports the time to first token's p50, p90, p99, and the p99's
 95 % bound, what the storage added past the demand, the host's lateness share, the recompute
 time, each cache's fill at W and at the end, this floor (pooled, from `shape.json`) with its α
-check, each turn's latency, the counts `requests`, `recompute_tokens`, and `g2_no_room`, and an
+check, each turn's latency, the counts `requests`, `recompute_tokens`, `g2_no_room`, `g3_loads`, and
+`g3_stores` (G3's chunks loaded and stored, each a file a KV rank, as planned; since 2026-12-07), and an
 `identity` object a driver compares to know its k runs are one point.
 
 **Comparability.** Demand-level, as the mechanism's.

@@ -18709,6 +18709,22 @@
                                                   }
                                                 }
                                               }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g3_loads",
+                                                "n": {
+                                                  "ref": "m_l3"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "count": {
+                                                "name": "g3_stores",
+                                                "n": {
+                                                  "len": "m_tg3"
+                                                }
+                                              }
                                             }
                                           ]
                                         }
@@ -29514,6 +29530,22 @@
                                                                             "then": 1,
                                                                             "else": 0
                                                                           }
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_loads",
+                                                                        "n": {
+                                                                          "ref": "ys_l3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_stores",
+                                                                        "n": {
+                                                                          "len": "ys_tg3"
                                                                         }
                                                                       }
                                                                     }
@@ -40343,6 +40375,22 @@
                                                                           }
                                                                         }
                                                                       }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_loads",
+                                                                        "n": {
+                                                                          "ref": "ns_l3"
+                                                                        }
+                                                                      }
+                                                                    },
+                                                                    {
+                                                                      "count": {
+                                                                        "name": "g3_stores",
+                                                                        "n": {
+                                                                          "len": "ns_tg3"
+                                                                        }
+                                                                      }
                                                                     }
                                                                   ]
                                                                 }
@@ -40708,11 +40756,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "818df9df2df2d898b9a6c8ce8cc218ee2914535dec5b8f50db06b76b9e3e0435",
+      "sha256": "f2c7b3fc3a293e9b029eefc84b7690ac71e5d0b50472086d1b65d3e5b79a57ba",
       "builder_version": "0.7.0",
-      "git": "d03cead0b85f-dirty"
+      "git": "00047ae25105-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "c49f45a5887e891a6071bd26584ecb355e9c1b1648b5ee1c6e5140cb2bd9804e"
+    "ast_sha256": "28371ef6cc013bbd9b5a209275695e79d763a0d25e9f0c25107c99cea009423b"
   }
 }
