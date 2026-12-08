@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import pathlib
+import random
 import re
 import struct
 import subprocess
@@ -666,6 +667,148 @@ def test_heldout_point_counts_a_load_point_s_tiers_in_the_judged_window(monkeypa
     assert json.loads(r.stdout) == {**big, "seed": 1}
     r = _heldout("point", "--fit", session_fit[1], "--seed", 1)
     assert r.returncode == 2 and "--params" in r.stderr
+
+
+def test_heldout_lanes_reads_a_corpus_session_as_the_abstract_s_lanes(monkeypatch):
+    """`heldout.lanes` (brief item 74, step 3): a corpus session in the abstract's terms. The corpus
+    records each request's agent but not what it waited for, so the waits are inferred as the fit
+    infers batches: a request waits on its agent's previous one (the gap its delay); a sub-agent's
+    first on the main agent's request last started before it; the main agent's first request after a
+    synchronous batch (no main request inside it) also on each member's last. `kept` is the longest
+    prefix its own agent sent before, a sub-agent's first from the main agent's prompts but its first
+    or the sub-agents' shared prefix, the main agent's first its shared prefix."""
+    ho = _kit(monkeypatch, "heldout")
+    fl = []
+    ho.agentx.flatten([dict(r, api_time=0.5) if "type" not in r else r for r in CORPUS[0]], fl)
+    clamped = ho.lanes(fl, [], [1, 2])
+    q = [r for _, r in fl]
+    assert [r["id"] for r in q] == list(range(5)) and [g for g, _ in fl] == [-1, -1, 0, 0, -1]
+    assert [r["kept"] for r in q] == [2, 4, 2, 4, 4]
+    assert q[0]["after"] == []
+    assert q[1]["after"] == [(0, 0.5)]                   # main: its previous request's end (0.5) to 1
+    assert q[2]["after"] == [(1, 0.5)]                   # the sub-agent's first: main's request at 1, ended 1.5
+    assert q[3]["after"] == [(2, 1.0)]                   # the sub-agent's own previous (ended 2, api 0)
+    assert sorted(q[4]["after"]) == [(1, 2.5), (3, 1.0)] # main after the synchronous batch: its own, the member's last
+    assert clamped == 0
+    fl2 = [(-1, dict(t=0.0, api_time=5.0, hash_ids=[1], **{"in": 64})), (-1, dict(t=1.0, api_time=1.0, hash_ids=[1, 2], **{"in": 128}))]
+    assert ho.lanes(fl2, [], []) == 1 and fl2[1][1]["after"] == [(0, 0.0)]   # an overlap clamped at 0, and counted
+
+
+def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch, session_fit, tmp_path):
+    """`heldout.point` over the corpus's own sessions (brief item 74, step 3): drawn with replacement,
+    read by `lanes`, on the engine the generator's are; with `detail`, each judged request's session,
+    G3 loads, prompt and new chunks, G3 stores, and lookup time, which sum to the counts."""
+    ho = _kit(monkeypatch, "heldout")
+    base = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000,
+                prefill_b_ns=1000, prefill_c_fs=0, decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4,
+                g1_window_bytes=0, chunk_bytes=1, g2_bytes=8, g3_bytes=1 << 20)
+    c = ho.Corpus(str(session_fit[0]))
+    fit = json.loads(session_fit[1].read_text())
+    for row in (ho.point(None, 1, corpus=c, detail=True, **base), ho.point(fit, 1, detail=True, **base)):
+        assert row["requests"] > 0 and len(row["per"]) == row["requests"]
+        assert sum(x[1] for x in row["per"]) == row["g3_loads"] and sum(x[4] for x in row["per"]) == row["g3_stores"]
+        assert sum(x[2] for x in row["per"]) == row["prompt_chunks"] and sum(x[3] for x in row["per"]) == row["new_chunks"]
+        assert all(300 <= x[5] for x in row["per"])
+    assert ho.point(None, 1, corpus=c, **base) == {k: v for k, v in ho.point(None, 1, corpus=c, detail=True, **base).items()
+                                                  if k not in ("per", "prompt_chunks", "new_chunks")}
+    pf = tmp_path / "case.params.json"
+    pf.write_text(json.dumps({"params_version": 2, "abstract": "x", "params": {k: {"default": v} for k, v in base.items()}}))
+    r = _heldout("point", "--corpus", session_fit[0], "--params", pf, "--seed", 1, "--detail")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["form"] == "point.corpus"
+    r = _heldout("point", "--corpus", session_fit[0], "--fit", session_fit[1], "--params", pf, "--seed", 1)
+    assert r.returncode == 2 and "not allowed with" in r.stderr
+
+
+def test_heldout_statistics_measure_distances_memory_and_tails(monkeypatch):
+    """The tolerance file's statistics (brief item 74, folded in 2026-12-05), in plain Python: the
+    Wasserstein distance and the two-sample KS statistic and its p-value; the Hurst exponent by
+    aggregated variance and by Haar wavelets (about 0.5 for independent counts, near 1 for a
+    persistent series); the tail index of a power law by Clauset, Shalizi, and Newman's method,
+    against the lognormal by Vuong's test; a bootstrap interval of a ratio over sessions."""
+    ho = _kit(monkeypatch, "heldout")
+    assert ho.w1([0, 1, 2], [1, 2, 3]) == pytest.approx(1.0) and ho.w1([5, 5], [5, 5]) == 0
+    assert ho.ks([1, 2, 3], [1, 2, 3])[0] == 0 and ho.ks([1, 2, 3], [7, 8, 9])[0] == 1
+    rng = random.Random(1)
+    a, b = [rng.gauss(0, 1) for _ in range(2000)], [rng.gauss(0, 1) for _ in range(2000)]
+    assert ho.ks(a, b)[1] > 0.01 and ho.ks(a, [x + 0.5 for x in b])[1] < 1e-6
+    iid = [[rng.expovariate(1.0) for _ in range(2048)] for _ in range(4)]
+    for est in (ho.hurst_av, ho.hurst_wavelet):
+        assert abs(est(iid) - 0.5) < 0.1
+    walk = []
+    for row in iid:
+        x, w = 0.0, []
+        for v in row:
+            x = 0.99 * x + v - 1.0
+            w.append(x)
+        walk.append(w)
+    assert ho.hurst_av(walk) > 0.8 and ho.hurst_wavelet(walk) > 0.8
+    pareto = [rng.paretovariate(1.5) for _ in range(3000)]
+    t = ho.tail_index(pareto)
+    assert abs(t["alpha"] - 2.5) < 0.15 and t["xmin"] < 2 and t["n_tail"] > 1000 and t["lognormal_r"] > -5
+    logn = [rng.lognormvariate(0, 1) for _ in range(3000)]
+    assert ho.tail_index(logn)["n_tail"] < 3000
+    lo, hi = ho.boot_ratio([(1, 10), (2, 10), (3, 10)] * 20, 200, random.Random(2))
+    assert lo < 0.2 < hi
+
+
+def _point_rows(form, loads, stores, seeds=8, n=40):
+    """Rows as `point --detail` writes them: n sessions a seed, a request each, at t 300 + its index."""
+    rows = []
+    for s in range(1, seeds + 1):
+        rng = random.Random("%s%d" % (form, s))
+        per = [[i, loads + rng.randint(-1, 1), 10, 5, stores + rng.randint(-1, 1), 300 + i] for i in range(n)]
+        rows.append(dict(form=form, seed=s, window=[300, 900], requests=n, recompute_tokens=0, g2_no_room=0,
+                         g3_loads=sum(x[1] for x in per), g3_stores=sum(x[4] for x in per),
+                         prompt_chunks=10 * n, new_chunks=5 * n, per=per))
+    return rows
+
+
+def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
+    """`heldout.judge` (brief item 74, step 3): the tolerance file's links, each side's rows at its
+    seeds; a count judged by its mean per seed, by the demand it names, against two standard
+    deviations of the reference's or a percentage; each request's loads by the Wasserstein distance
+    relative to the reference's mean and the KS statistic; the rest reported. A run's rows come from
+    `abstract-row`, the dry run's counts and its instances."""
+    ho = _kit(monkeypatch, "heldout")
+    tol = {"aeiou_point_tolerances": 1, "case": "x", "claim": "c", "limit": "l", "seeds": 8,
+           "links": [{"name": "a on b", "a": "abstract", "b": "generator",
+                      "counts": {"g3_loads": {"per": "prompt_chunks", "band": {"sd": 2}},
+                                 "g3_stores": {"per": "new_chunks", "band": {"pct": 7}}},
+                      "per_request": {"loads": {"w1_rel": 0.1, "ks_d": 0.2}}}]}
+    good = {"abstract": _point_rows("a", 10, 4), "generator": _point_rows("g", 10, 4)}
+    v = ho.judge(tol, good, boots=50)
+    assert v["ok"] and v["links"][0]["counts"]["g3_stores"]["ok"] and v["links"][0]["per_request"]["loads"]["ok"]
+    assert set(v["hurst"]) == {"abstract", "generator"}
+    bad = dict(good, abstract=_point_rows("a", 10, 5))
+    v = ho.judge(tol, bad, boots=50)
+    assert not v["ok"] and not v["links"][0]["counts"]["g3_stores"]["ok"] and v["links"][0]["counts"]["g3_loads"]["ok"]
+    with pytest.raises(ValueError, match="seeds"):
+        ho.judge(tol, dict(good, generator=good["generator"][:3]))
+    # a dry run's rows: its counts in the judged window and its instances
+    dry = tmp_path / "dry.out"
+    dry.write_text("".join("count %s: 99 from time zero, %d in the judged window, as planned\n" % kv
+                           for kv in (("g2_no_room", 0), ("g3_loads", 7), ("g3_stores", 3), ("recompute_tokens", 64), ("requests", 2))))
+    inst = tmp_path / "inst.jsonl"
+    vals = lambda p, ln, kp, l3: {**{x + y: None for x in ("m_", "ys_", "ns_") for y in ("len", "kept", "l3")},
+                                  p + "len": ln, p + "kept": kp, p + "l3": l3}
+    inst.write_text("".join(json.dumps(d) + "\n" for d in (
+        {"measure": "admit", "indices": {"sess": 0}, "start_ns": 0, "values": vals("m_", 8, 4, 0)},
+        {"measure": "ttft", "indices": {"sess": 0}, "start_ns": 400 * 10**9, "values": vals("m_", 8, 4, 5)},
+        {"measure": "ttft", "indices": {"sess": 3, "b": 0}, "start_ns": 500 * 10**9, "values": vals("ys_", 12, 0, 2)})))
+    row = ho.abstract_row(str(dry), str(inst), seed=1, per=4, window=[300, 900])
+    assert row["requests"] == 2 and row["g3_loads"] == 7 and row["g3_stores"] == 3 and row["prompt_chunks"] == 5
+    assert row["per"] == [[0, 5, 2, 1.0, None, 400.0], [3, 2, 3, 3.0, None, 500.0]]
+    tf, rows = tmp_path / "t.json", {}
+    tf.write_text(json.dumps(tol))
+    for side, rs in good.items():
+        rows[side] = tmp_path / (side + ".jsonl")
+        rows[side].write_text("".join(json.dumps(r) + "\n" for r in rs))
+    r = _heldout("judge", tf, "--side", "abstract=%s" % rows["abstract"], "--side", "generator=%s" % rows["generator"], "--boots", 20)
+    assert r.returncode == 0, r.stderr
+    assert "a on b" in r.stdout and "ok" in r.stdout
+    r = _heldout("abstract-row", "--dry", dry, "--instances", inst, "--seed", 1, "--window", "300,900")
+    assert r.returncode == 0 and json.loads(r.stdout)["g3_loads"] == 7
 
 
 def test_agentx_life_is_the_mean_session_length_within_the_horizon(tmp_path, corpus):

@@ -35,15 +35,24 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the rerun's grid: each half's fit judged on the other half's table (held out) and its own
         (in sample), at ramp 0 (pools 6M, 12M) and ramp 3 (6M), and the whole fit on the whole table
     heldout.py summary OUT.jsonl...                     the generator against the table, per case
-    heldout.py point --fit FIT --params CASE.params.json... --seed S       one JSON line
-        brief item 74's reference (2026-12-07): the generator's sessions at the case's load point on
-        one engine, as the KV abstract states it, written apart from it (`point`, `G1`, `Lmc`): the
-        counts `aeiou dry-run` reports of the judged window, `requests`, `recompute_tokens`,
-        `g2_no_room`, `g3_loads`, and `g3_stores`
+    heldout.py point (--fit FIT | --corpus CORPUS) --params CASE.params.json... --seed S [--detail]
+        brief item 74's reference (2026-12-07): the generator's sessions (or the corpus's own, their
+        waits inferred by `lanes`) at the case's load point on one engine, as the KV abstract
+        states it, written apart from it (`point`, `G1`, `Lmc`): the counts `aeiou dry-run`
+        reports of the judged window, `requests`, `recompute_tokens`, `g2_no_room`, `g3_loads`,
+        and `g3_stores`, one JSON line; with --detail each judged request's numbers too
+    heldout.py abstract-row --dry OUT --instances INST --seed S --window W,W+M [--per 4]
+        a dry run's counts and its `ttft` instances as the same row
+    heldout.py judge TOLERANCES --side NAME=ROWS... [--boots 1000] [-o VERDICT]
+        the tolerance file's links judged on the sides' rows (exit 1 when one is outside), with
+        the Hurst exponents reported
+    heldout.py tail CORPUS --fit FIT [--sessions 2000]
+        the tail index of session lengths, the corpus's and the generator's (Clauset, Shalizi,
+        and Newman), reported
 
 The fits are `agentx.py sessions CORPUS --half even|odd -o FIT` and `agentx.py sessions CORPUS -o FIT`.
 """
-import argparse, array, bisect, collections, heapq, itertools, json, math, multiprocessing, os, random, statistics, sys
+import argparse, array, bisect, collections, heapq, itertools, json, math, multiprocessing, os, random, re, statistics, sys
 
 import agentx
 
@@ -394,6 +403,77 @@ def replay(corpus, seed, streams=64, slots=16, pools=(-1, 6291456, 12582912), ra
                 util=busy / (slots * W), mean_prompt=sum(R[j]['inn'] for j in M) / max(1, len(M)), pools=res)
 
 
+def lanes(fl, sp, pre):
+    """A corpus session (`agentx.flatten`'s, in time order) in the KV abstract's terms, for `point`
+    (brief item 74, step 3, 2026-12-07): each request's `id` (its place), `kept`, and `after`, as
+    `generate` gives them. The corpus records each request's agent but not what it waited for, so the
+    waits are inferred as `agentx.py sessions` infers batches: a request waits on its agent's previous
+    one, the gap between them its delay; a sub-agent's first on the main agent's request last started
+    before it; the main agent's first request after a synchronous batch (sub-agents whose spans overlap,
+    no main request inside it) also on each member's last. A delay is the time from that request's end
+    (`t` + `api_time`) to this one's start, 0 when they overlap. `kept` is the longest prefix its own
+    agent sent before; a sub-agent's first, of the main agent's prompts but its first or the
+    sub-agents' shared prefix `sp`; the main agent's first, of its shared prefix `pre`. Returns how
+    many delays were clamped at 0."""
+    def chained(h):
+        out, x = [], None
+        for b in h:
+            x = hash((x, b))
+            out.append(x)
+        return out
+
+    def longest(ch, *sets):
+        n = 0
+        while n < len(ch) and any(ch[n] in z for z in sets):
+            n += 1
+        return n
+    end = [q['t'] + q.get('api_time', 0.0) for _, q in fl]
+    clamped = [0]
+
+    def wait(j, t):
+        d = t - end[j]
+        clamped[0] += d < 0
+        return (j, max(0.0, d))
+    grp = collections.defaultdict(list)
+    for n, (g, q) in enumerate(fl):
+        grp[g].append(n)
+    joins = collections.defaultdict(list)          # a main request's id: the members' last requests it waits on
+    main = grp.get(-1, [])
+    S = sorted((fl[v[0]][1]['t'], max(end[i] for i in v), g) for g, v in grp.items() if g >= 0)
+    i = 0
+    while i < len(S):
+        j, e = i, S[i][1]
+        while j + 1 < len(S) and S[j + 1][0] < e:
+            j += 1
+            e = max(e, S[j][1])
+        if not any(S[i][0] + 1 < fl[m][1]['t'] < e for m in main):
+            nxt = next((m for m in main if fl[m][1]['t'] >= e), None)
+            if nxt is not None:
+                joins[nxt] += [grp[g][-1] for _, _, g in S[i:j + 1]]
+        i = j + 1
+    own = collections.defaultdict(set)              # a group's prompts sent, by their chained prefixes
+    pub, shared = set(), (set(chained(pre)), set(chained(sp)))
+    last, mains = {}, []
+    for n, (g, q) in enumerate(fl):
+        h, t = q['hash_ids'], q['t']
+        ch = chained(h)
+        if g not in last:
+            q['kept'] = longest(ch, shared[0]) if g < 0 else longest(ch, shared[1], pub)
+            q['after'] = [] if g < 0 else [wait(mains[-1], t)] if mains else []
+        else:
+            q['kept'] = longest(ch, own[g])
+            q['after'] = [wait(last[g], t)] + [wait(m, t) for m in joins.get(n, ())]
+        q['id'] = n
+        q.setdefault('kind', '')
+        own[g].update(ch)
+        if g < 0:
+            if g in last:
+                pub.update(ch)
+            mains.append(n)
+        last[g] = n
+    return clamped[0]
+
+
 class Lmc:
     """LMCache 0.5.5's multi-process server as the KV abstract states it (`lookup_load3`, `stores3`,
     the caches of `node`), written apart from it as brief item 74's reference: G2 and one L2 adapter,
@@ -500,7 +580,7 @@ POINT_NEEDS = ('sessions_copy', 'life_s', 'warmup_s', 'measured_s', 'slots', 'pr
                'decode_ns', 'g1_bytes', 'chunk_bytes', 'g2_bytes', 'g3_bytes')
 
 
-def point(D, seed, **case):
+def point(D, seed, corpus=None, detail=False, **case):
     """The generator's sessions at a load point on one engine, as the KV abstract states it, written
     apart from it (brief item 74, the abstract's own counts against this): ARR sessions arriving
     uniformly over [0, W + M] (H 0); a request's demand-clock start the latest of its `after`'s ends
@@ -511,7 +591,10 @@ def point(D, seed, **case):
     lookup, then the prefill, one at a time, of its new tokens and of the stored ones found nowhere
     (P3), then the stores, the decode, and the touches. Counts, of the requests whose demand-clock
     start is in [W, W + M): the requests, the tokens recomputed, the loads skipped for G2's room, and
-    G3's chunks loaded and stored."""
+    G3's chunks loaded and stored. With `corpus` (a `Corpus`; brief item 74, step 3), the corpus's
+    own sessions, drawn with replacement and read by `lanes`, in place of the generator's (`D`
+    unused); with `detail`, the judged requests' prompt and new chunks, and `per`, a list a request:
+    its session, G3 loads, prompt chunks, new chunks, G3 stores, and lookup time."""
     P = dict(POINT, **case)
     if P['history_s']:
         raise ValueError('point: H > 0 is not modelled')
@@ -522,20 +605,27 @@ def point(D, seed, **case):
     ct = P['per'] * BL
     g1, lm = G1(P['g1_bytes'] // unit), Lmc(P['g2_bytes'] // P['chunk_bytes'], P['g3_bytes'] // P['chunk_bytes'])
     a_s, b_s, c_s, dec_s = P['prefill_a_ns'] * 1e-9, P['prefill_b_ns'] * 1e-9, P['prefill_c_fs'] * 1e-15, P['decode_ns'] * 1e-9
-    R, mb = [], D['glob']['mb']
+    R = []
     for s in range(ARR):
         pr = random.Random('%d.%d.point' % (seed, s))
         arrive = pr.uniform(0, HWM)
-        fl, sp = generate(D, pr.randrange(1 << 40))
+        if corpus is None:
+            fl, sp = generate(D, pr.randrange(1 << 40))
+            pre = fl[0][1]['hash_ids'][:D['glob']['mb']]
+        else:
+            fl, sp = corpus.session(pr.randrange(len(corpus.off)))
+            pre = agentx.main_prefix(fl, corpus.mb)
+            lanes(fl, sp, pre)
         at = {b: -(1 << 40) - p for p, b in enumerate(sp)}             # keys as ints, packed: the shared prefixes
-        at.update({b: -1 - p for p, b in enumerate(fl[0][1]['hash_ids'][:mb])})   # negative, a session's own s << 32 | id
+        at.update({b: -1 - p for p, b in enumerate(pre)})              # negative, a session's own s << 32 | id
         base = len(R)
         idx = {q['id']: base + n for n, (_, q) in enumerate(fl)}
         for n, (g, q) in enumerate(fl):
             keys = array.array('q', [at.get(b, s << 32 | b) for b in q['hash_ids']])
             kept = q['kept']                        # the generator's, as the abstract counts it
             nt = q['in'] - kept * BL
-            r = dict(keys=keys, ch=array.array('q', agentx.chunk_ids(keys, q['in'], P['per'], ct)), out=q['out'], kept=kept * BL,
+            r = dict(keys=keys, ch=array.array('q', agentx.chunk_ids(keys, q['in'], P['per'], ct)), out=q['out'], kept=kept * BL, s=s,
+                     tok=q['in'],
                      dem=a_s + b_s * nt + c_s * nt * (kept * BL + nt // 2), succ=[], need=len(q['after']), ready=0.0)
             i = len(R)
             R.append(r)
@@ -554,7 +644,7 @@ def point(D, seed, **case):
             push(r['dstart'], 'ready', i)
     slotq, g1q, pfq = collections.deque(), collections.deque(), collections.deque()
     free, busy = P['slots'], [False]
-    out = dict(form='point', seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
+    out = dict(form='point' if corpus is None else 'point.corpus', seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
                g2_no_room=0, g3_loads=0, g3_stores=0)
 
     def fire(i, now):
@@ -579,6 +669,7 @@ def point(D, seed, **case):
             lm.touch(r['loadedk'], now, 'g3')
             if W <= r['dstart'] < HWM:
                 out['g3_stores'] += t3
+                r['t3'] = t3
             push(now + r['out'] * dec_s, 'done', i)
         else:                                       # done: LMCache touches every chunk, G1 and the slot freed
             lm.touch(r['ch'], now)
@@ -603,6 +694,7 @@ def point(D, seed, **case):
             rc = max(0, q['kept'] - found)
             q['pf'] = q['dem'] + b_s * rc + c_s * rc * (found + rc // 2)
             if W <= q['dstart'] < HWM:
+                q['seen'] = (len(q['ch']), loaded, now)
                 out['requests'] += 1
                 out['recompute_tokens'] += rc
                 out['g2_no_room'] += int(loaded == 0 and want > 0)
@@ -612,7 +704,331 @@ def point(D, seed, **case):
             busy[0] = True
             j = pfq.popleft()
             push(now + R[j]['pf'], 'ft', j)
+    if detail:
+        per = [[r['s'], r['seen'][1], r['seen'][0], (r['tok'] - r['kept']) / ct, r['t3'], r['seen'][2]]
+               for r in R if 'seen' in r]
+        out.update(prompt_chunks=sum(x[2] for x in per), new_chunks=sum(x[3] for x in per), per=per)
     return out
+
+
+def w1(a, b):
+    """The Wasserstein (earth mover's) distance between two samples' distributions, ∫ |F_a − F_b|."""
+    a, b = sorted(a), sorted(b)
+    i = j = 0
+    d, x = 0.0, None
+    while i < len(a) or j < len(b):
+        y = min(a[i] if i < len(a) else math.inf, b[j] if j < len(b) else math.inf)
+        if x is not None:
+            d += abs(i / len(a) - j / len(b)) * (y - x)
+        while i < len(a) and a[i] == y:
+            i += 1
+        while j < len(b) and b[j] == y:
+            j += 1
+        x = y
+    return d
+
+
+def ks(a, b):
+    """The two-sample Kolmogorov–Smirnov statistic D = sup |F_a − F_b| and its asymptotic p-value
+    (Numerical Recipes' series). With tens of thousands of requests a side, p rejects differences
+    too small to matter, so the tolerance file judges D itself and reports p."""
+    a, b = sorted(a), sorted(b)
+    i = j = 0
+    D = 0.0
+    while i < len(a) and j < len(b):
+        y = min(a[i], b[j])
+        while i < len(a) and a[i] == y:
+            i += 1
+        while j < len(b) and b[j] == y:
+            j += 1
+        D = max(D, abs(i / len(a) - j / len(b)))
+    D = max(D, abs(i / len(a) - j / len(b)))
+    if D == 0:
+        return 0.0, 1.0
+    en = math.sqrt(len(a) * len(b) / (len(a) + len(b)))
+    lam = (en + 0.12 + 0.11 / en) * D
+    p = 2 * sum((-1) ** (k - 1) * math.exp(-2 * k * k * lam * lam) for k in range(1, 101))
+    return D, min(1.0, max(0.0, p))
+
+
+def _detrend(x):
+    n = len(x)
+    mt, mx = (n - 1) / 2, sum(x) / n
+    v = sum((t - mt) ** 2 for t in range(n))
+    k = sum((t - mt) * (y - mx) for t, y in enumerate(x)) / v if v else 0.0
+    return [y - mx - k * (t - mt) for t, y in enumerate(x)]
+
+
+def _slope(xs, ys):
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+
+
+def hurst_av(series):
+    """The Hurst exponent by aggregated variance: each series detrended (a load point's window is a
+    fill, not a steady state, and a trend fakes long memory), the variance of its means over blocks of
+    m falling as m^(2H − 2), m from 1 to a tenth of its length, the series' normalized variances
+    averaged. None when no series varies."""
+    xs = [_detrend(x) for x in series if len(x) >= 20]
+    xs = [x for x in xs if any(x)]
+    if not xs:
+        return None
+    n = min(len(x) for x in xs)
+    ms = sorted({max(1, int(round(1.25 ** k))) for k in range(60) if 1.25 ** k <= n / 10})
+    lm, lv = [], []
+    for m in ms:
+        v = 0.0
+        for x in xs:
+            b = [sum(x[i:i + m]) / m for i in range(0, len(x) - m + 1, m)]
+            mu = sum(b) / len(b)
+            v += sum((y - mu) ** 2 for y in b) / len(b) / (sum(y * y for y in x) / len(x))
+        lm.append(math.log(m))
+        lv.append(math.log(v / len(xs)))
+    return 1 + _slope(lm, lv) / 2 if len(lm) > 1 else None
+
+
+def hurst_wavelet(series):
+    """The Hurst exponent by Haar wavelets (Abry and Veitch's log-scale diagram): each series
+    detrended, the mean square of its detail coefficients at octave j growing as 2^(j(2H − 1)),
+    pooled over the series, the octaves with 16 or more coefficients."""
+    xs = [_detrend(x) for x in series if len(x) >= 20]
+    xs = [x for x in xs if any(x)]
+    if not xs:
+        return None
+    acc = collections.defaultdict(lambda: [0.0, 0])
+    for a in xs:
+        j = 0
+        while len(a) >= 2:
+            j += 1
+            d = [(a[2 * k] - a[2 * k + 1]) / math.sqrt(2) for k in range(len(a) // 2)]
+            a = [(a[2 * k] + a[2 * k + 1]) / math.sqrt(2) for k in range(len(a) // 2)]
+            acc[j][0] += sum(v * v for v in d)
+            acc[j][1] += len(d)
+    js = [j for j in sorted(acc) if acc[j][1] >= 16 and acc[j][0] > 0]
+    if len(js) < 2:
+        return None
+    return (_slope(js, [math.log2(acc[j][0] / acc[j][1]) for j in js]) + 1) / 2
+
+
+def _lognormal_tail(x, xmin):
+    """The lognormal truncated below at xmin fitted by maximum likelihood (a pattern search on the
+    sums of ln x and its square, at most 20,000 steps: on a power law's tail the fit runs off towards
+    a very wide lognormal): each point's log-likelihood at the fit."""
+    lx = [math.log(v) for v in x]
+    n, s1, s2, lmin = len(lx), sum(lx), sum(v * v for v in lx), math.log(xmin)
+
+    def ll(mu, sg):
+        if sg <= 0:
+            return -math.inf
+        tail = 0.5 * math.erfc((lmin - mu) / (sg * math.sqrt(2)))
+        if tail <= 0:
+            return -math.inf
+        return -s1 - n * math.log(sg) - 0.5 * n * math.log(2 * math.pi) - (s2 - 2 * mu * s1 + n * mu * mu) / (2 * sg * sg) - n * math.log(tail)
+    mu = s1 / n
+    sg = max(1e-3, math.sqrt(max(0.0, s2 / n - mu * mu)))
+    best, step = ll(mu, sg), [1.0, 0.5]
+    for _ in range(20000):
+        if step[0] <= 1e-4:
+            break
+        for dm, ds in ((step[0], 0), (-step[0], 0), (0, step[1]), (0, -step[1])):
+            v = ll(mu + dm, sg + ds)
+            if v > best:
+                best, mu, sg = v, mu + dm, sg + ds
+                break
+        else:
+            step = [step[0] / 2, step[1] / 2]
+    tail = 0.5 * math.erfc((lmin - mu) / (sg * math.sqrt(2)))
+    return [-v - math.log(sg) - 0.5 * math.log(2 * math.pi) - (v - mu) ** 2 / (2 * sg * sg) - math.log(tail) for v in lx]
+
+
+def tail_index(xs):
+    """A power law's tail fitted by Clauset, Shalizi, and Newman's method (SIAM Review 2009): for each
+    candidate x_min (at most 200, spread over the values with 10 or more above them), α = 1 + n /
+    Σ ln(x / x_min) by maximum likelihood, the x_min whose KS distance to the fit is least; against a
+    lognormal truncated at the same x_min by Vuong's test (`lognormal_r` > 0 favours the power law,
+    `lognormal_p` its significance). `alpha` is the density's exponent; the on/off sources' Hurst
+    exponent it implies, H = (3 − (α − 1)) / 2 (Willinger et al. 1997, whose α is the survival
+    function's), is given when 2 < α < 3."""
+    x = sorted(v for v in xs if v > 0)
+    cands = sorted(set(x[:max(1, len(x) - 10)]))
+    if len(cands) > 200:
+        cands = [cands[int(i * (len(cands) - 1) / 199)] for i in range(200)]
+    best = None
+    for xm in cands:
+        t = x[bisect.bisect_left(x, xm):]
+        sl = sum(math.log(v / xm) for v in t)
+        if sl <= 0:
+            continue
+        a = 1 + len(t) / sl
+        D = max(max(abs(i / len(t) - (1 - (v / xm) ** (1 - a))), abs((i + 1) / len(t) - (1 - (v / xm) ** (1 - a))))
+                for i, v in enumerate(t))
+        if best is None or D < best[0]:
+            best = (D, xm, a, t)
+    if best is None:
+        return None
+    D, xm, a, t = best
+    lp = [math.log(a - 1) - math.log(xm) - a * math.log(v / xm) for v in t]
+    diff = [p - q for p, q in zip(lp, _lognormal_tail(t, xm))]
+    R = sum(diff)
+    mu = R / len(diff)
+    sd = math.sqrt(sum((d - mu) ** 2 for d in diff) / len(diff))
+    p = math.erfc(abs(R) / (sd * math.sqrt(2 * len(diff)))) if sd > 0 else 1.0
+    return dict(alpha=a, xmin=xm, ks_d=D, n_tail=len(t), n=len(x), lognormal_r=R, lognormal_p=p,
+                h_on_off=(4 - a) / 2 if 2 < a < 3 else None)
+
+
+def _boot(pairs, B, rng):
+    """B bootstrap ratios Σ num / Σ den over `pairs` (num, den) drawn with replacement, sorted."""
+    out = []
+    for _ in range(B):
+        num = den = 0.0
+        for _ in range(len(pairs)):
+            u, v = pairs[rng.randrange(len(pairs))]
+            num += u
+            den += v
+        out.append(num / den if den else math.nan)
+    return sorted(out)
+
+
+def boot_ratio(pairs, B, rng):
+    """The bootstrap's 95 % interval of Σ num / Σ den over sessions."""
+    r = _boot(pairs, B, rng)
+    return r[int(0.025 * (B - 1))], r[int(0.975 * (B - 1))]
+
+
+COUNTS = ('requests', 'recompute_tokens', 'g2_no_room', 'g3_loads', 'g3_stores')
+PER_FIELD = dict(loads=1, prompt_chunks=2, new_chunks=3, stores=4, g3_loads=1, g3_stores=4)
+
+
+def abstract_row(dry, instances, seed, per, window):
+    """`aeiou dry-run`'s judged counts (its output `dry`) and its `ttft` instances (`--instances`
+    with `--instance-let` of `m_`, `ys_`, and `ns_` `len`, `kept`, and `l3`) as a row of `point
+    --detail`'s shape: a request's session, G3 loads, prompt chunks, new chunks, G3 stores (not in
+    an instance: None), and its start."""
+    t = open(dry).read()
+    row = dict(form='abstract', seed=seed, window=list(window))
+    for k in COUNTS:
+        m = re.search(r'^count %s: \d+ from time zero, (\d+) in the judged window' % k, t, re.M)
+        if not m:
+            raise ValueError('%s: no count %s in the judged window' % (dry, k))
+        row[k] = int(m.group(1))
+    rows = []
+    for line in open(instances):
+        d = json.loads(line)
+        if d['measure'] != 'ttft':
+            continue
+        v = d['values']
+        p = next(x for x in ('ys_', 'ns_', 'm_') if v.get(x + 'len') is not None)
+        rows.append([d['indices']['sess'], v[p + 'l3'], v[p + 'len'] // per, (v[p + 'len'] - v[p + 'kept']) / per, None,
+                     d['start_ns'] / 1e9])
+    row.update(prompt_chunks=sum(x[2] for x in rows), new_chunks=sum(x[3] for x in rows), per=rows)
+    return row
+
+
+def _series(row, field):
+    W, HWM = row['window']
+    x = [0.0] * int(HWM - W)
+    for r in row['per']:
+        if r[field] is None:
+            return None
+        k = int(r[5] - W)
+        if 0 <= k < len(x):
+            x[k] += r[field]
+    return x
+
+
+def judge(tol, sides, boots=1000):
+    """The tolerance file `tol` (`aeiou_point_tolerances: 1`) over each side's rows (`point --detail`'s
+    or `abstract_row`'s, one a seed). A link compares side `a` with its reference `b`: a count by its
+    mean per seed, divided by the demand it names (`per`: `prompt_chunks`, `new_chunks`, or none), within
+    `band`, `sd` k (k standard deviations of the reference's seeds, brief item 74's reads) or `pct`
+    (brief item 74's writes); beside it two standard errors of the difference and the bootstrap's 95 %
+    interval over sessions. A per-request distribution (`loads`, `stores`), pooled over the seeds,
+    within `w1_rel` (the Wasserstein distance over the reference's mean) and `ks_d` (the KS statistic;
+    p is reported, too eager at these sample sizes to judge by). Reported, not judged: the Hurst
+    exponent of each side's chunk loads and stores a second in the window."""
+    for name, rows in sides.items():
+        if len(rows) < tol['seeds']:
+            raise ValueError('side %s has %d seeds, the tolerance file asks for %d or more' % (name, len(rows), tol['seeds']))
+    rng = random.Random(74)
+    out = dict(case=tol['case'], claim=tol['claim'], limit=tol['limit'], links=[], ok=True)
+    for L in tol['links']:
+        A, B = sides[L['a']], sides[L['b']]
+        lk = dict(name=L['name'], a=L['a'], b=L['b'], counts={}, per_request={}, ok=True)
+        for m, spec in L.get('counts', {}).items():
+            den = spec.get('per')
+            va = [r[m] / r[den] if den else r[m] for r in A]
+            vb = [r[m] / r[den] if den else r[m] for r in B]
+            ma, mb, sd = statistics.mean(va), statistics.mean(vb), statistics.stdev(vb)
+            rel = (ma - mb) / mb if mb else math.nan
+            band = spec['band']
+            ok = abs(ma - mb) <= band['sd'] * sd if 'sd' in band else abs(rel) <= band['pct'] / 100
+            c = dict(a=ma, b=mb, sd_b=sd, rel=rel, two_se=2 * math.sqrt(statistics.variance(va) / len(va) + statistics.variance(vb) / len(vb)),
+                     band=band, ok=ok, boot=None)
+            f = PER_FIELD[m] if m in PER_FIELD else None
+            if f is not None and all(x[f] is not None for r in A + B for x in r['per']):
+                def pairs(rows):
+                    acc = collections.defaultdict(lambda: [0.0, 0.0])
+                    for r in rows:
+                        for x in r['per']:
+                            k = acc[r['seed'], x[0]]
+                            k[0] += x[f]
+                            k[1] = k[1] + x[PER_FIELD[den]] if den else 1.0
+                    return list(map(tuple, acc.values()))
+                ba, bb = _boot(pairs(A), boots, rng), _boot(pairs(B), boots, rng)
+                rr = sorted(x / y - 1 for x, y in zip(ba, rng.sample(bb, len(bb))))
+                c['boot'] = [rr[int(0.025 * (boots - 1))], rr[int(0.975 * (boots - 1))]]
+            lk['counts'][m] = c
+            lk['ok'] &= ok
+        for m, spec in L.get('per_request', {}).items():
+            f = PER_FIELD[m]
+            xa = [x[f] for r in A for x in r['per']]
+            xb = [x[f] for r in B for x in r['per']]
+            if any(v is None for v in xa + xb):
+                raise ValueError('%s: %s is not a per-request field of both sides' % (L['name'], m))
+            d = w1(xa, xb)
+            mb = statistics.mean(xb)
+            D, p = ks(xa, xb)
+            ok = d / mb <= spec['w1_rel'] and D <= spec['ks_d']
+            lk['per_request'][m] = dict(w1=d, w1_rel=d / mb, ks_d=D, ks_p=p, spec=spec, ok=ok)
+            lk['ok'] &= ok
+        out['links'].append(lk)
+        out['ok'] &= lk['ok']
+    out['hurst'] = {}
+    for name, rows in sides.items():
+        h = {}
+        for m, f in (('loads', 1), ('stores', 4)):
+            ss = [_series(r, f) for r in rows]
+            if all(x is not None for x in ss):
+                h[m] = dict(av=hurst_av(ss), wavelet=hurst_wavelet(ss))
+        out['hurst'][name] = h
+    return out
+
+
+def report(v):
+    """`judge`'s verdict as text."""
+    f = lambda x: 'n/a' if x is None else '%.3f' % x
+    lines = ['%s: %s' % (v['case'], 'ok' if v['ok'] else 'OUTSIDE'), 'claim: ' + v['claim'], 'limit: ' + v['limit']]
+    for lk in v['links']:
+        lines.append('%s (%s against %s): %s' % (lk['name'], lk['a'], lk['b'], 'ok' if lk['ok'] else 'OUTSIDE'))
+        for m, c in lk['counts'].items():
+            band = '%g sd' % c['band']['sd'] if 'sd' in c['band'] else '%g %%' % c['band']['pct']
+            boot = '' if c['boot'] is None else ', bootstrap [%+.1f %%, %+.1f %%]' % (100 * c['boot'][0], 100 * c['boot'][1])
+            lines.append('  %-16s %.6g against %.6g (sd %.3g): %+.1f %% +- %.1f %%%s; band %s: %s' % (
+                m, c['a'], c['b'], c['sd_b'], 100 * c['rel'], 100 * c['two_se'] / c['b'] if c['b'] else math.nan, boot, band,
+                'ok' if c['ok'] else 'OUTSIDE'))
+        for m, c in lk['per_request'].items():
+            lines.append('  %-16s W1 %.4g (%.1f %% of the mean, at most %g %%), KS D %.4f (at most %g, p %.2g): %s' % (
+                m + ' a request', c['w1'], 100 * c['w1_rel'], 100 * c['spec']['w1_rel'], c['ks_d'], c['spec']['ks_d'], c['ks_p'],
+                'ok' if c['ok'] else 'OUTSIDE'))
+    for name, h in v['hurst'].items():
+        lines.append('Hurst (reported), %s: %s' % (name, '; '.join('%s av %s wavelet %s' % (m, f(x['av']), f(x['wavelet'])) for m, x in h.items())))
+    return '\n'.join(lines)
+
+
+def session_lengths(fl):
+    """A session's length, from its first request to its last's end."""
+    return max(q['t'] + q.get('api_time', 0.0) for _, q in fl) - min(q['t'] for _, q in fl)
 
 
 def _job(a):
@@ -705,9 +1121,27 @@ def main(argv=None):
     c.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)))
     c.add_argument('-o', '--out', required=True)
     pt = sub.add_parser('point')
-    pt.add_argument('--fit', required=True, help="the generator's fit, `agentx.py sessions`'s file")
+    who = pt.add_mutually_exclusive_group(required=True)
+    who.add_argument('--fit', help="the generator's fit, `agentx.py sessions`'s file")
+    who.add_argument('--corpus', help="the corpus, its own sessions read by `lanes`")
     pt.add_argument('--params', nargs='+', required=True, help="the case's parameter files, the load point's values")
     pt.add_argument('--seed', type=int, required=True)
+    pt.add_argument('--detail', action='store_true', help="each judged request's numbers, for `judge`")
+    ar = sub.add_parser('abstract-row')
+    ar.add_argument('--dry', required=True, help="`aeiou dry-run`'s output")
+    ar.add_argument('--instances', required=True, help="its --instances file, with --instance-let of m_, ys_, ns_ len, kept, l3")
+    ar.add_argument('--seed', type=int, required=True)
+    ar.add_argument('--per', type=int, default=4, help='blocks a chunk')
+    ar.add_argument('--window', required=True, help='W,W+M in seconds')
+    jg = sub.add_parser('judge')
+    jg.add_argument('tolerances', help='the tolerance file, aeiou_point_tolerances: 1')
+    jg.add_argument('--side', action='append', required=True, metavar='NAME=ROWS', help="a side's rows, one a seed (JSON lines)")
+    jg.add_argument('--boots', type=int, default=1000)
+    jg.add_argument('-o', '--out', help='the verdict as JSON')
+    tl = sub.add_parser('tail')
+    tl.add_argument('corpus')
+    tl.add_argument('--fit', required=True)
+    tl.add_argument('--sessions', type=int, default=2000, help="the generator's sessions")
     s = sub.add_parser('summary')
     s.add_argument('rows', nargs='+')
     a = ap.parse_args(argv)
@@ -715,6 +1149,24 @@ def main(argv=None):
         return summary(a.rows)
     if a.what == 'check':
         return check(a)
+    if a.what == 'abstract-row':
+        return print(json.dumps(abstract_row(a.dry, a.instances, a.seed, a.per, [float(x) for x in a.window.split(',')])))
+    if a.what == 'judge':
+        sides = {}
+        for x in a.side:
+            name, _, path = x.partition('=')
+            sides[name] = [json.loads(line) for line in open(path)]
+        v = judge(json.load(open(a.tolerances)), sides, a.boots)
+        if a.out:
+            json.dump(v, open(a.out, 'w'), indent=1)
+        print(report(v))
+        return 0 if v['ok'] else 1
+    if a.what == 'tail':
+        c = Corpus(a.corpus)
+        fit = json.load(open(a.fit))
+        lc = [session_lengths(c.session(i)[0]) for i in range(len(c.off))]
+        lg = [session_lengths(generate(fit, s)[0]) for s in range(a.sessions)]
+        return print(json.dumps(dict(corpus=tail_index(lc), generator=tail_index(lg))))
     if a.what == 'point':
         case = {}
         for f in a.params:
@@ -722,7 +1174,9 @@ def main(argv=None):
         miss = [k for k in POINT_NEEDS if k not in case]
         if miss:
             ap.error('point: the parameter files give no %s' % ', '.join(miss))
-        return print(json.dumps(point(json.load(open(a.fit)), a.seed, **case)))
+        if a.corpus:
+            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.corpus), detail=a.detail, **case)))
+        return print(json.dumps(point(json.load(open(a.fit)), a.seed, detail=a.detail, **case)))
     fit = json.load(open(a.fit)) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')
     row = replay(Corpus(a.corpus), a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)

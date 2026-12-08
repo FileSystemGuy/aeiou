@@ -1,0 +1,182 @@
+{
+ "case": "agentx-scout-b200",
+ "claim": "the bands claim that the abstract reproduces the generator and the generator the AgentX corpus's own sessions, at this case's load point under the same engine (kit/heldout.py point: vLLM's G1, LMCache 0.5.5's G2 and G3 as the abstract states them); they say nothing of how near either is to a real service",
+ "limit": "the corpus is 393 sessions: a fit on one half reads 1.3 to 1.9 times what the other half's sessions read (brief item 74), and a few huge sessions sit on one side; the corpus's waits are inferred from its times (kit/heldout.py lanes), not recorded",
+ "links": [
+  {
+   "name": "the abstract against the generator",
+   "a": "abstract",
+   "b": "generator",
+   "counts": {
+    "requests": {
+     "a": 7625.916666666667,
+     "b": 7880.333333333333,
+     "sd_b": 850.3948102695202,
+     "rel": -0.032285013324309386,
+     "two_se": 808.97476424912,
+     "band": {
+      "sd": 2
+     },
+     "ok": true,
+     "boot": null
+    },
+    "recompute_tokens": {
+     "a": 1.488864185028992,
+     "b": 1.5841191995303032,
+     "sd_b": 0.42462234210945315,
+     "rel": -0.06013121647004504,
+     "two_se": 0.3954120910123823,
+     "band": {
+      "sd": 2
+     },
+     "ok": true,
+     "boot": null
+    },
+    "g3_loads": {
+     "a": 0.6865372907268068,
+     "b": 0.6822784494725931,
+     "sd_b": 0.04138870634551842,
+     "rel": 0.006242086727941998,
+     "two_se": 0.029870787354979236,
+     "band": {
+      "sd": 2
+     },
+     "ok": true,
+     "boot": [
+      -0.026584850656153458,
+      0.034826632284240766
+     ]
+    },
+    "g3_stores": {
+     "a": 1.0942616738124957,
+     "b": 1.0962341478637712,
+     "sd_b": 0.02652262561022306,
+     "rel": -0.0017993181977766207,
+     "two_se": 0.02660783197044734,
+     "band": {
+      "pct": 7
+     },
+     "ok": true,
+     "boot": null
+    }
+   },
+   "per_request": {
+    "loads": {
+     "w1": 10.545757396322703,
+     "w1_rel": 0.05388922549586567,
+     "ks_d": 0.02504357056326212,
+     "ks_p": 8.658839576394535e-26,
+     "spec": {
+      "w1_rel": 0.1,
+      "ks_d": 0.05
+     },
+     "ok": true
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "the generator against the corpus",
+   "a": "generator",
+   "b": "corpus",
+   "counts": {
+    "requests": {
+     "a": 7880.333333333333,
+     "b": 7542.75,
+     "sd_b": 792.8784298651683,
+     "rel": 0.04475600190027948,
+     "two_se": 671.2742951230364,
+     "band": {
+      "sd": 2
+     },
+     "ok": true,
+     "boot": null
+    },
+    "g3_loads": {
+     "a": 1542128,
+     "b": 1312039.6666666667,
+     "sd_b": 151071.0694470612,
+     "rel": 0.1753669032872227,
+     "two_se": 126056.27903833232,
+     "band": {
+      "sd": 2
+     },
+     "ok": true,
+     "boot": [
+      0.059898060452941104,
+      0.26174372765386655
+     ]
+    },
+    "g3_stores": {
+     "a": 165648.75,
+     "b": 134876.83333333334,
+     "sd_b": 13766.879885721339,
+     "rel": 0.22814827354833597,
+     "two_se": 12170.751302618997,
+     "band": {
+      "pct": 7
+     },
+     "ok": false,
+     "boot": [
+      0.11570886390526991,
+      0.3102032285809615
+     ]
+    }
+   },
+   "per_request": {
+    "loads": {
+     "w1": 22.28189934498039,
+     "w1_rel": 0.1280958194742213,
+     "ks_d": 0.06949840937698176,
+     "ks_p": 1.1552523440033733e-194,
+     "spec": {
+      "w1_rel": 0.1,
+      "ks_d": 0.05
+     },
+     "ok": false
+    },
+    "stores": {
+     "w1": 4.371913609175858,
+     "w1_rel": 0.24449158955351516,
+     "ks_d": 0.030326864277516283,
+     "ks_p": 2.06434554438052e-37,
+     "spec": {
+      "w1_rel": 0.1,
+      "ks_d": 0.05
+     },
+     "ok": false
+    }
+   },
+   "ok": false
+  }
+ ],
+ "ok": false,
+ "hurst": {
+  "abstract": {
+   "loads": {
+    "av": 0.5808963486069498,
+    "wavelet": 0.5728202987501296
+   }
+  },
+  "generator": {
+   "loads": {
+    "av": 0.6230216331363181,
+    "wavelet": 0.6120470119411112
+   },
+   "stores": {
+    "av": 0.551233207615052,
+    "wavelet": 0.5461959875047552
+   }
+  },
+  "corpus": {
+   "loads": {
+    "av": 0.5853707692325614,
+    "wavelet": 0.5847963569817548
+   },
+   "stores": {
+    "av": 0.5498441113908293,
+    "wavelet": 0.5598657678556412
+   }
+  }
+ }
+}

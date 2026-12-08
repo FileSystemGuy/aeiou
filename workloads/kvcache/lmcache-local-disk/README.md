@@ -88,7 +88,13 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   between halves (the odd half's fit on the even half ~~−66 % and −67 %~~ −68 % and −62 %: a few huge
   sessions on one side). The abstract against that generator at Scout's load point (brief item 74,
   2026-12-07, `kit/heldout.py point`, 12 seeds, a seed's counts by its own demand): G3's chunks
-  loaded +0.6 ± 4.4 % and stored −0.2 ± 2.4 %.
+  loaded +0.6 ± 4.4 % and stored −0.2 ± 2.4 %. Judged by the case's tolerance file (brief item
+  74's step 3, `cases/agentx-scout-b200/point.tolerances.json`, `kit/heldout.py judge`, the verdict
+  `point.verdict.json`): the abstract holds against the generator on every measure; the generator
+  is **outside** against the corpus's own sessions on the same engine, G3's stores +22.8 % against
+  ±7 % and each request's loads and stores by their distributions (loads +17.5 %, inside two
+  standard deviations), about 8 points of the stores the corpus's reuse of prompts across agents,
+  which the generator forbids; being chased.
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of

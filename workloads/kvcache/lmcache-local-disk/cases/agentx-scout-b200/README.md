@@ -46,6 +46,12 @@ under vLLM's hybrid allocator, and `max_num_seqs`, are read from vLLM's source, 
 compute constants are a roofline with a chosen utilization, no measurement of Scout on B200 having
 been found (`b200x8.params.json`'s doc names each source and what it is worth).
 
+**Tolerances** (brief item 74, 2026-12-07). [`point.tolerances.json`](point.tolerances.json), the
+bands at this case's load point for the abstract against the generator and the generator against
+the corpus, written before any result; [`point.verdict.json`](point.verdict.json), `kit/heldout.py
+judge`'s verdict over 12 seeds a side: the first link holds, the second is outside (G3's stores
++22.8 %, each request's loads and stores).
+
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
 

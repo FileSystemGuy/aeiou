@@ -1,0 +1,32 @@
+{
+ "aeiou_point_tolerances": 1,
+ "case": "agentx-scout-b200",
+ "claim": "the bands claim that the abstract reproduces the generator and the generator the AgentX corpus's own sessions, at this case's load point under the same engine (kit/heldout.py point: vLLM's G1, LMCache 0.5.5's G2 and G3 as the abstract states them); they say nothing of how near either is to a real service",
+ "limit": "the corpus is 393 sessions: a fit on one half reads 1.3 to 1.9 times what the other half's sessions read (brief item 74), and a few huge sessions sit on one side; the corpus's waits are inferred from its times (kit/heldout.py lanes), not recorded",
+ "seeds": 8,
+ "links": [
+  {
+   "name": "the abstract against the generator",
+   "a": "abstract",
+   "b": "generator",
+   "counts": {
+    "requests": {"band": {"sd": 2}},
+    "recompute_tokens": {"per": "prompt_chunks", "band": {"sd": 2}},
+    "g3_loads": {"per": "prompt_chunks", "band": {"sd": 2}},
+    "g3_stores": {"per": "new_chunks", "band": {"pct": 7}}
+   },
+   "per_request": {"loads": {"w1_rel": 0.10, "ks_d": 0.05}}
+  },
+  {
+   "name": "the generator against the corpus",
+   "a": "generator",
+   "b": "corpus",
+   "counts": {
+    "requests": {"band": {"sd": 2}},
+    "g3_loads": {"band": {"sd": 2}},
+    "g3_stores": {"band": {"pct": 7}}
+   },
+   "per_request": {"loads": {"w1_rel": 0.10, "ks_d": 0.05}, "stores": {"w1_rel": 0.10, "ks_d": 0.05}}
+  }
+ ]
+}

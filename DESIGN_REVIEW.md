@@ -17101,6 +17101,59 @@ generator is judged against the corpus under one rule. Tests:
 `test_heldout_point_counts_a_load_point_s_tiers_in_the_judged_window`. **Left:** step 3, the
 tolerance file and its check, with the statistics folded in on 2026-12-05.
 
+**Item 74 step 3: the tolerance file, the generator outside against the corpus (2026-12-07; the
+user's "yes, proceed with the revised (A) plus (B) to (D)" and "lets do (3) then (1)").** *The
+chain:* the abstract against the generator (`kit/heldout.py point` on `generate`'s sessions), and
+the generator against the corpus (`point --corpus`, the corpus's own sessions on the same engine).
+The corpus records each request's agent and times but not what it waited for, so (A, revised)
+`lanes` infers it as the fit infers batches: a request waits on its agent's previous one, by the
+gap between them (a negative gap clamped to 0 and counted); a sub-agent's first on the main
+request last started before it; the first main request after a synchronous batch (overlapping
+sub-agent groups, no main request inside them) on each member's last; `kept` is the longest prefix
+in the agent's own prompts (a sub-agent's first from the shared prefixes and the main agent's
+prompts, the main agent's first from the session's main prefix), the abstract's rules read onto
+the corpus. (B) `cases/agentx-scout-b200/point.tolerances.json`, written before any result: 8 seeds
+or more a side; link 1 normalised by each seed's demand (recompute and loads by prompt chunks,
+stores by new chunks), link 2 raw; requests and loads within 2 standard deviations of the
+reference side's seeds, stores ±7 %; each request's loads (and on link 2 its stores), pooled over
+the seeds, by the Wasserstein-1 distance relative to the reference's mean (≤ 0.10) and the KS
+statistic D (≤ 0.05), the KS p-value reported only (at 90,000 requests it rejects any difference).
+(C) `judge` with a bootstrap over sessions (every seed's pooled) of a count's ratio, Hurst exponents by aggregated variance and Haar
+wavelets on detrended per-second series, reported; `tail`, Clauset, Shalizi, and Newman's α with
+Vuong's test against a truncated lognormal, reported, with H = (4 − α)/2 for 2 < α < 3 (α of the
+density; the brief's (3 − α)/2 is the same for the survival function's). (D) `abstract-row`, a dry
+run's counts and its `ttft` instances as a row; the abstract's per-request stores are not in its
+instances, so link 1 judges loads alone. *The verdict* at Scout's point, 12 seeds a side
+(`point.verdict.json`): **link 1 holds**, requests −3.2 %, recompute −6 %, loads +0.6 %
+(bootstrap −2.7 % to +3.5 %), stores −0.2 %, each request's loads W1 5.4 %, D 0.025; **link 2 is
+outside**: requests +4.5 % and loads +17.5 % (2 sd 1.26 × 10⁵ of 1.31 × 10⁶, bootstrap +6 % to
++26 %) within their bands, stores +22.8 % (bootstrap +11.6 % to +31.0 %) outside ±7 %, each
+request's loads W1 12.8 %, D 0.070, and stores W1 24.4 % (D 0.030), outside. Hurst of loads a second
+0.58 / 0.57 (abstract), 0.62 / 0.61 (generator), 0.59 / 0.58 (corpus), stores 0.55 alike: mild
+long-range dependence, the generator a little more. Session lengths: corpus α 2.05 (x_min 64,737 s,
+88 of 393 sessions in the tail, H 0.97, Vuong R −4.4, p 0.051), generator α 3.01 (x_min 230,366 s,
+H not defined), both leaning lognormal: the generator's tail is lighter. *Diagnosis so far:* new
+chunks a request agree (corpus 19.6, generator 19.3, abstract 19.8); the corpus stores 0.91 of
+them against 1.10 and loads 0.51 of its prompt chunks against 0.68, with 342 prompt chunks a
+request against 288. Part is reuse across agents, which the corpus has and the generator and the
+abstract forbid (2026-11-29, "The generator's pool narrowed to the agent's own prompts"): 4.5 % of
+the corpus's sub-agent requests find a longer prefix in another agent's prompts (0.7 % of the main
+agent's), mostly a sub-agent's first prompt from one that had ended (1,031 requests, 144 blocks
+each) and a later prompt from one ended (389, 348) or running (254, 813); a sub-agent request's new
+blocks 71.6 counted against its own prompts, 53.8 against the session's. A diagnostic corpus with
+each agent's blocks keyed apart moves stores to +14.6 ± 10.2 % (bootstrap +3.5 % to +24.9 %) and
+loads to +16.6 %, the per-request distributions still outside: about 8 of the 23 points. The rest
+matches the steady writes' +14 ± 8 % of item 83 (e), a stated band laid then to the generator's
+shorter median session. **Decided** (the user's "lets do (3) then (1)"): commit the tooling with
+the verdict recorded outside, then chase both causes: a sub-agent drawing from the prompts of
+members of earlier synchronous batches (ended by construction, so the demand still does not follow
+the run), which moves the demand and recalibrates Scout; then the rest of the stores and loads, the
+agent's return time first (G2 keeps a chunk only seconds). Tests:
+`test_heldout_lanes_reads_a_corpus_session_as_the_abstract_s_lanes`,
+`test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point`,
+`test_heldout_statistics_measure_distances_memory_and_tails`,
+`test_heldout_judge_holds_each_link_to_its_bands`.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

@@ -1809,8 +1809,23 @@ numbers; the order is this note's.
     the abstract against the reference, after four faults of the reference were fixed (the
     generator's pool the session's, not each agent's; `kept` the longest stored prefix anywhere;
     the main agent's shared prefix taken from a later prompt; `replay`'s trigger rule for the
-    corpus in place of the abstract's lanes). **Left:** step 3, the tolerance file and its check,
-    with (a) and (b) above.
+    corpus in place of the abstract's lanes). ~~**Left:** step 3, the tolerance file and its check,
+    with (a) and (b) above.~~
+    *Step 3, 2026-12-07 (the user's "yes, proceed with the revised (A) plus (B) to (D)" and "lets
+    do (3) then (1)"; `DESIGN_REVIEW.md` §3.100, "Item 74 step 3: the tolerance file, the generator
+    outside against the corpus"):* `cases/agentx-scout-b200/point.tolerances.json` and `kit/heldout.py
+    judge`, two links: the abstract against the generator, and the generator against the corpus's
+    own sessions on the same engine, their waits inferred by `lanes`; counts by 2 standard
+    deviations (reads, requests) or ±7 % (writes), each request's loads and stores by Wasserstein-1
+    (≤ 0.10 of the mean) and KS D (≤ 0.05), the bootstrap over sessions, Hurst and the tail index
+    reported, (a) and (b) above. The verdict at Scout's point, 12 seeds (`point.verdict.json`): the
+    abstract holds against the generator on every measure; **the generator is outside against the
+    corpus**: stores +22.8 % (bootstrap +11.6 % to +31.0 %), each request's loads (W1 12.8 %, D
+    0.070) and stores (W1 24.4 %); loads +17.5 % inside 2 sd. About 8 points of the stores are
+    reuse across agents, which the corpus has and the generator forbids. **Left:** (1) a sub-agent
+    drawing from the prompts of earlier synchronous batches' members, the demand moved and Scout
+    recalibrated; (2) the rest of link 2's stores and loads, the agent's return time first; then
+    the verdict rerun.
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2128,7 +2143,9 @@ numbers; the order is this note's.
         item 74, the abstract's own dry-run counts against the pool model at the operating point
         (its step 2 passed 2026-12-07, item 74; the grid rerun with the generator's pools each
         agent's own: reads −22 ± 18 %, −0 ± 14 %, −6 ± 22 %, ramp writes −2 ± 4 %, held out −0
-        and −1 %, steady +14 ± 8 %).
+        and −1 %, steady +14 ± 8 %); its step 3, 2026-12-07: the abstract holds against the
+        generator, the generator is outside against the corpus at Scout's point (stores +23 %,
+        each request's loads and stores), being chased (item 74).
     (f) *A run at the case's sizes*, in a lab (the plan is 51.9 hours; the note "The plan is 51.9
         hours").
     (g) *The shared path on the multi-process server.* `lmcache-shared-fs`'s cases are the
