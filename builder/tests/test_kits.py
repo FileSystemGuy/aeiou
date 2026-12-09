@@ -394,11 +394,13 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
         assert len(g[k]) == len(g["grid"]), k
     # a class's per-session tables are its values (item 83 (e), 2026-12-05: a class of 16 to 92
     # sessions on the shared grid lost its tail, 14 % of the main agent's requests): eight main
-    # requests a session, one batch, no shared prefix, the second prompt's tokens, no compaction (0)
+    # requests a session, one batch, no shared prefix, the second prompt's tokens; no prefix break
+    # (~~no compaction, `dfrom` 0~~: its threshold retired for `brk`, 2026-12-08)
     for c in cl:
         assert c["n_main"] == {"values": [8.0, 8.0]} and c["n_batch"] == {"values": [1.0, 1.0]}
-        assert c["dfrom"] == {"values": [0.0]} and len(c["t2"]["values"]) == 2 and len(c["sp"]["values"]) == 2
+        assert "dfrom" not in c and len(c["t2"]["values"]) == 2 and len(c["sp"]["values"]) == 2
         assert all(isinstance(c[w]["fresh"], list) for w in ("main", "sub"))   # the step's tables keep the grid
+    assert all(set(g["brk"][k]) == {0.0} for k in ("h_cut", "h_resend", "h_grow")) and g["brk"]["cut_new"] == {"values": [0.0]}
     # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's), by the
     # band of the prompt before the gap (`--bands`, here 1000 tokens): the main agent's prompts are
     # 522 to 1418 tokens, its 1 s gaps a tool's and its 91 s gaps (after every third request) a
@@ -409,6 +411,80 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert not {"think_main", "tool_main", "turn_steps"} & set(g)              # a turn's steps retired for the bands
     assert not any(k.startswith(("idle_l_", "idle_s_", "plong_", "lam_")) for k in g) and "n_edges" not in g
     assert "sessions" in r.stdout and "numbers" in r.stdout
+
+
+def test_agentx_sessions_counts_the_second_prompt_s_new_blocks_past_the_shared_prefix(tmp_path):
+    """`agentx.py sessions`' `t2_new`, what the main agent's second prompt writes, counts its blocks
+    past what the session stored and past the main agent's shared prefix, every session's tools and
+    system prompt (brief item 74, 2026-12-07): after a side call that shares nothing, the second
+    prompt opens with the prefix, which other sessions stored. Here the prefix is 4 blocks (each
+    session's cut keeps them), a chunk 4 blocks, and the second prompt 2 chunks: 1 new, not 2."""
+    sessions = []
+    for si in range(4):
+        own = [5000 + 100 * si + j for j in range(12)]
+        p2 = [1, 2, 3, 4] + own[:4]
+        p3 = p2 + own[4:8]
+        p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix: `main_blocks` finds 4
+        sub = {"type": "subagent", "requests": [_req(3.0, [7000 + si, 7100 + si], 128, 5), _req(3.5, [7000 + si, 7100 + si, 7200 + si], 192, 5)]}
+        sessions.append([_req(0.0, [900 + si], 64, 5), _req(2.0, p2, 64 * 8, 5), sub, _req(4.0, p3, 64 * 12, 5),
+                         _req(6.0, p4, 64 * 8, 5)])
+    corpus, out = tmp_path / "side.jsonl", tmp_path / "fit.json"
+    corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
+    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
+    assert r.returncode == 0, r.stderr
+    g = json.loads(out.read_text())["glob"]
+    assert g["mb"] == 4 and set(g["t2_new"]) == {256.0}
+    # the second prompt is its own step (`t2`, `t2_new`), never a fresh prompt's, though it shares
+    # nothing with the side call before it (2026-12-07: 306 such in the corpus's 1,174 fresh main
+    # prompts made a fresh prompt's new blocks a third too many); here the main agent has no other
+    c = json.loads(out.read_text())["classes"][0]
+    assert set(g["fnew_main"]) == {0.0} and set(c["main"]["fresh"]) == {0.0}
+
+
+def test_agentx_sessions_fits_the_main_agent_s_prefix_breaks(tmp_path):
+    """`agentx.py sessions`' `brk`, the main agent's prefix breaks (brief item 74, 2026-12-08): a
+    prompt from the third on that the fit calls a compaction (C) or a cut to the shared prefix (M)
+    breaks the prefix the prompt before it had, and every block past the break is new, whatever its
+    text, a block's hash covering every token before it (in the corpus not one of the 863,992 blocks
+    past its 427 breaks reuses an id). By the size of the prompt before it against the prompt before
+    (`--break-bands`), a break is a cut (under 0.7 of it: a summary), a re-send (0.7 to 1.1: the
+    context again after a change near its start), or a grow (past 1.1). The fit gives, by band of
+    the prompt before, each kind's share of the main agent's requests from the third on, and as
+    values each kind's depth (the tokens kept), a cut's new tokens, a re-send's ratio, and a grow's
+    size; the main agent's step kinds hold no C or M, and the compaction's threshold tables
+    (`dfrom`, `p_nodeep`, `keepC`, `cutnewC`) are gone. Here every session's main agent extends
+    twice past the 4-block prefix, then re-sends (16 blocks to 16, kept 4), cuts (16 to 6), and
+    grows (6 to 14), the last before 1000 tokens and the other two after."""
+    sessions = []
+    for si in range(4):
+        own = iter(range(5000 + 1000 * si, 6000 + 1000 * si))
+        nx = lambda n: [next(own) for _ in range(n)]          # noqa: E731
+        pre = [1, 2, 3, 4]
+        m1 = pre + nx(4)
+        m2 = m1 + nx(4)
+        m3 = m2 + nx(4)
+        m4 = pre + nx(12)                                      # a re-send: 16 blocks again, its 12 past the prefix new
+        m5 = pre + nx(2)                                       # a cut: a summary of 2 blocks
+        m6 = pre + nx(10)                                      # a grow: 6 blocks to 14
+        sub = {"type": "subagent", "requests": [_req(3.0, [7000 + si, 7100 + si], 128, 5), _req(3.5, [7000 + si, 7100 + si, 7200 + si], 192, 5)]}
+        main = [_req(2.0 * j, h, 64 * len(h), 5) for j, h in enumerate(([900 + si], m1, m2, m3, m4, m5, m6))]
+        sessions.append(main[:2] + [sub] + main[2:])
+    corpus, out = tmp_path / "breaks.jsonl", tmp_path / "fit.json"
+    corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
+    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "--break-bands", 1000, "-o", out)
+    assert r.returncode == 0, r.stderr
+    f = json.loads(out.read_text())
+    g, c = f["glob"], f["classes"][0]
+    assert g["mb"] == 4
+    b = g["brk"]
+    # the requests from the third: m2 (after 512 tokens), m3 (768), m6 (384) below 1000; m4 and m5 (1024) from it
+    assert b["edges"] == [1000]
+    assert b["h_cut"] == [0.0, 0.5] and b["h_resend"] == [0.0, 0.5] and b["h_grow"] == [pytest.approx(1 / 3), 0.0]
+    for k in ("depth_cut", "depth_resend", "depth_grow"):
+        assert b[k] == {"values": [256.0] * 4}, k               # each breaks past the prefix's 4 blocks
+    assert b["cut_new"] == {"values": [128.0] * 4} and b["resend"] == {"values": [1.0] * 4} and b["grow_to"] == {"values": [896.0] * 4}
+    assert not {"C", "M"} & set(c["main"]["steps"]) and not any({"C", "M"} & set(v) for k, v in g["afterF"].items() if k.startswith("main"))
+    assert not {"dfrom", "p_nodeep", "n_compact"} & set(c) and not {"keepC", "cutnewC"} & set(c["main"])
 
 
 def test_agentx_table_s_top_segment_keeps_the_mean_of_the_values_it_stands_for(monkeypatch):
@@ -458,8 +534,8 @@ def test_heldout_generates_a_session_of_the_fit_in_planned_time_order(monkeypatc
     seen = collections.Counter()
     for seed in range(12):
         for f in (fit, shared):
-            fl, sp = ho.generate(f, seed)
-            assert (fl, sp) == ho.generate(f, seed)
+            fl, sp, _ = ho.generate(f, seed)
+            assert (fl, sp, _) == ho.generate(f, seed)
             assert fl[0][0] == -1 and fl[0][1]["t"] == 0.0
             assert [r["t"] for _, r in fl] == sorted(r["t"] for _, r in fl)
             assert all(r["in"] == 64 * len(r["hash_ids"]) and r["out"] >= 1 for _, r in fl)
@@ -470,6 +546,85 @@ def test_heldout_generates_a_session_of_the_fit_in_planned_time_order(monkeypatc
     assert seen[False, "subs"] and seen[False, "opens"] == 0
     assert seen[True, "subs"] and seen[True, "opens"] == seen[True, "subs"]
     assert ho.generate(fit, 1) != ho.generate(fit, 2)
+
+
+def test_heldout_generates_the_main_conversation_after_the_shared_prefix(monkeypatch, session_fit):
+    """`heldout.generate`'s main agent as the corpus starts it (brief item 74, 2026-12-07): a session's
+    shared prefix (`pre`, returned) is `mb` blocks, its tools and system prompt, the same in every
+    session; a first prompt that long starts with it, a shorter one is a side call sharing nothing (in
+    the corpus 293 sessions of 393, none sharing a block with the prefix or the second prompt), and a
+    second prompt of `mb` blocks or more after it starts with the whole prefix, kept, and continues
+    fresh (276 of 276); a second prompt after a long first keeps of it as before."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+    ng = len(fit["glob"]["grid"])
+    for first, short in ((128.0, True), (384.0, False)):      # 2 blocks and 6, the prefix 4
+        f = json.loads(json.dumps(fit))
+        f["glob"].update(mb=4, first_main=[first] * ng, t2_new=[128.0] * ng)
+        for c in f["classes"]:
+            c["t2"] = {"values": [640.0]}                     # the second prompt 10 blocks, 2 of them new
+        for seed in range(6):
+            fl, sp, pre = ho.generate(f, seed)
+            m = [r for g, r in fl if g < 0]
+            h0, h1 = m[0]["hash_ids"], m[1]["hash_ids"]
+            assert len(pre) == 4 and len(h1) == (10 if short else 8)
+            if short:
+                assert len(h0) == 2 and m[0]["kept"] == 0 and not set(h0) & set(pre) and not set(h0) & set(h1)
+                assert h1[:4] == pre and m[1]["kept"] == 4 and not set(h1[4:]) & set(pre)
+            else:
+                assert len(h0) == 6 and h0[:4] == pre and m[0]["kept"] == 4
+                assert h1[:6] == h0 and m[1]["kept"] == 6         # 2 new past the 6 it keeps of the first
+
+
+def test_heldout_breaks_the_main_agent_s_prefix_as_the_fit_says(monkeypatch, session_fit):
+    """`heldout.generate`'s main agent breaks its prefix as the fit's `brk` says (brief item 74,
+    2026-12-08), in place of a compaction at a threshold drawn again after each: from the third prompt,
+    by the band of the prompt before it, a cut, a re-send, or a grow, each with its share; the break
+    keeps the depth drawn (never more than the prompt before) and every block past it is new; a cut
+    adds its new tokens, a re-send is the prompt before's size times its ratio, a grow is its size;
+    a prompt before at `cap` (the longest prompt, a full window) is cut when nothing else breaks it.
+    Each is the step kind C, and the main agent never has an M."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+
+    def variant(h, edges=(), cap=1 << 30):
+        f = json.loads(json.dumps(fit))
+        z = [0.0] * (len(edges) + 1)
+        f["glob"]["brk"] = dict(edges=list(edges), h_cut=z, h_resend=z, h_grow=z, depth_cut={"values": [128.0]},
+                                depth_resend={"values": [192.0]}, depth_grow={"values": [64.0]}, cut_new={"values": [256.0]},
+                                resend={"values": [1.5]}, grow_to={"values": [1280.0]})
+        f["glob"]["brk"].update(h)
+        f["glob"]["cap"] = cap
+        return f
+    size = {"cut": lambda k, n: k + 4, "resend": lambda k, n: max(k + 1, int(n * 1.5)), "grow": lambda k, n: max(k + 1, 20)}
+    depth = {"cut": 2, "resend": 3, "grow": 1}
+    for kind in ("cut", "resend", "grow"):
+        f = variant({"h_" + kind: [1.0]})
+        for seed in range(6):
+            m = [r for g, r in ho.generate(f, seed)[0] if g < 0]
+            for j in range(2, len(m)):                        # from the third prompt each a break of the one before
+                h0, h1 = m[j - 1]["hash_ids"], m[j]["hash_ids"]
+                kept = min(depth[kind], len(h0))
+                assert m[j]["kind"] == "C" and m[j]["kept"] == kept and h1[:kept] == h0[:kept], (kind, seed, j)
+                assert len(h1) == size[kind](kept, len(h0)), (kind, seed, j)
+                assert not set(h1[kept:]) & {b for r in m[:j] for b in r["hash_ids"]}   # every block past it new
+    # by the band of the prompt before: a re-send only after one of 640 tokens or more
+    f = variant({"h_resend": [0.0, 1.0]}, edges=[640])
+    seen = collections.Counter()
+    for seed in range(6):
+        m = [r for g, r in ho.generate(f, seed)[0] if g < 0]
+        for j in range(2, len(m)):
+            seen[m[j]["kind"] == "C"] += 1
+            assert (m[j]["kind"] == "C") == (len(m[j - 1]["hash_ids"]) * 64 >= 640), (seed, j)
+    assert seen[True] and seen[False]
+    # none: no C or M; at the cap (10 blocks), a cut
+    for cap in (1 << 30, 640):
+        for seed in range(6):
+            m = [r for g, r in ho.generate(variant({}, cap=cap), seed)[0] if g < 0]
+            assert all(r["kind"] != "M" for r in m)
+            for j in range(2, len(m)):
+                atcap = len(m[j - 1]["hash_ids"]) * 64 >= cap
+                assert (m[j]["kind"] == "C") == atcap and (not atcap or len(m[j]["hash_ids"]) == min(2, len(m[j - 1]["hash_ids"])) + 4)
 
 
 def test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_kept(monkeypatch, session_fit):
@@ -487,13 +642,14 @@ def test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_k
     ng = len(fit["glob"]["grid"])
     fresh["glob"].update(cap=1 << 30, mb=2, p_sync=1.0, fnew_main=[128.0] * ng, fnew_sub=[128.0] * ng)
     fresh["glob"]["afterF"] = {k: {"F": 0.5, "E": 0.5} for k in fresh["glob"]["afterF"]}
+    z = [0.0] * len(fit["glob"]["brk"]["h_cut"])
+    fresh["glob"]["brk"].update(h_cut=z, h_resend=[0.2] * len(z), h_grow=z, depth_resend={"values": [128.0]})   # a re-send now and then
     for c in fresh["classes"]:
-        c["p_nodeep"] = 1.0
         for agent in ("main", "sub"):
             c[agent].update(steps={"F": 0.5, "E": 0.5}, fresh=[640.0] * ng)
     kinds = collections.Counter()
     for seed, f in itertools.product(range(12), (fit, fresh)):
-        fl, sp = ho.generate(f, seed)
+        fl, sp, _ = ho.generate(f, seed)
         sent = collections.defaultdict(list)            # a group's prompts so far
         group = {r["id"]: g for g, r in fl}
         last = {}                                       # a group's last request's id
@@ -515,7 +671,7 @@ def test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_k
             if not sent[g]:
                 assert r["kind"] == ""
                 if g < 0:
-                    assert kept == min(len(h), f["glob"]["mb"])
+                    assert kept == (f["glob"]["mb"] if len(h) >= f["glob"]["mb"] else 0)
                 elif kept:                  # the main agent's pool: its prompts but its first
                     assert (sp and h[:kept] == sp) or any(q[:kept] == h[:kept] for q in sent[-1][1:])
             elif kept:
@@ -587,24 +743,24 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
 def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkeypatch, session_fit):
     """`heldout.generate` draws the main agent's gap after a prompt from the tables of the prompt's
     band, a human's with its band's share (item 83 (e)); with no sub-agent to wait for, the gap is
-    exactly the one drawn (the four sessions' fit draws main prompts of 128 to 576 tokens; an edge
-    at 512 splits them). A class's per-session values are drawn uniformly: here one session in
+    exactly the one drawn (the four sessions' fit draws main prompts of 512 to 1408 tokens, ~~128 to
+    576~~ before their compaction at a threshold of 0 was retired, 2026-12-08; an edge at 800 splits them). A class's per-session values are drawn uniformly: here one session in
     four of 3 main requests, the rest 9."""
     ho = _kit(monkeypatch, "heldout")
     f = json.loads(session_fit[1].read_text())
     n = len(f["glob"]["grid"])
     for c in f["classes"]:
         c.update(p_sub=0.0, n_main={"values": [3.0, 9.0, 9.0, 9.0]})
-    f["glob"].update(band_edges=[512], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n])
+    f["glob"].update(band_edges=[800], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n])
     seen, nm = set(), collections.Counter()
     for seed in range(20):
-        fl, _ = ho.generate(f, seed)
-        assert (fl, _) == ho.generate(f, seed)
+        fl, sp, pre = ho.generate(f, seed)
+        assert (fl, sp, pre) == ho.generate(f, seed)
         m = [r for g, r in fl if g == -1]
         for a, b in zip(m, m[1:]):
             gap = round(b["t"] - a["t"] - a["api_time"], 6)
-            assert gap == (2.0 if a["in"] < 512 else 70.0), (a["in"], gap)
-            seen.add(a["in"] < 512)
+            assert gap == (2.0 if a["in"] < 800 else 70.0), (a["in"], gap)
+            seen.add(a["in"] < 800)
         nm[len(m)] += 1
     assert seen == {True, False}
     assert set(nm) == {3, 9} and 2 <= nm[3] <= 9                              # 20 sessions, a quarter of 3
@@ -692,6 +848,13 @@ def test_heldout_lanes_reads_a_corpus_session_as_the_abstract_s_lanes(monkeypatc
     assert clamped == 0
     fl2 = [(-1, dict(t=0.0, api_time=5.0, hash_ids=[1], **{"in": 64})), (-1, dict(t=1.0, api_time=1.0, hash_ids=[1, 2], **{"in": 128}))]
     assert ho.lanes(fl2, [], []) == 1 and fl2[1][1]["after"] == [(0, 0.0)]   # an overlap clamped at 0, and counted
+    # a short first main prompt (a side call) shares nothing; the second starts with the shared prefix,
+    # stored before by other sessions, so it is kept (2026-12-07: counted against its own prompts alone,
+    # it was new)
+    fl3 = [(-1, dict(t=0.0, hash_ids=[9], **{"in": 64})), (-1, dict(t=1.0, hash_ids=[1, 2, 3], **{"in": 192})),
+           (-1, dict(t=2.0, hash_ids=[1, 2, 7], **{"in": 192}))]
+    ho.lanes(fl3, [], [1, 2])
+    assert [r["kept"] for _, r in fl3] == [0, 2, 2]
 
 
 def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch, session_fit, tmp_path):

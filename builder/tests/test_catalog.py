@@ -1133,8 +1133,16 @@ def test_alpha_holds_the_floor_under_its_share_of_the_sla(tree):
                for p in problems(tree)), problems(tree)
     edit(tree / CASE / "case.toml", "p99_c95_s", "p97_c95_s")
     assert any("the floor of `ttft` is not recorded at p97" in p for p in problems(tree))
-    # a shape of another abstract is stale, measured again by `write`: the floor is not read from it
+    # a shape of another parameter file is stale too (2026-12-08: a knob recalibrated, the old shape's
+    # floor over it held `write` from measuring the new one): the floor is not read from it
+    edit(tree / CASE / "case.toml", "p97_c95_s", "p99_c95_s")
     sp = tree / CASE / "shape.json"
+    good = sp.read_text()
+    sp.write_text(good.replace(json.loads(good)["runs"][0]["params_sha256"], "0" * 64))
+    assert _ours(problems(tree)) == []
+    sp.write_text(good)
+    assert _ours(problems(tree)) != []
+    # a shape of another abstract is stale, measured again by `write`: the floor is not read from it
     sp.write_text(sp.read_text().replace(json.loads(sp.read_text())["runs"][0]["ast_sha256"], "0" * 64))
     assert _ours(problems(tree)) == []
 

@@ -17145,14 +17145,99 @@ each agent's blocks keyed apart moves stores to +14.6 ± 10.2 % (bootstrap +3.5 
 loads to +16.6 %, the per-request distributions still outside: about 8 of the 23 points. The rest
 matches the steady writes' +14 ± 8 % of item 83 (e), a stated band laid then to the generator's
 shorter median session. **Decided** (the user's "lets do (3) then (1)"): commit the tooling with
-the verdict recorded outside, then chase both causes: a sub-agent drawing from the prompts of
+the verdict recorded outside, then chase both causes: ~~a sub-agent drawing from the prompts of
 members of earlier synchronous batches (ended by construction, so the demand still does not follow
-the run), which moves the demand and recalibrates Scout; then the rest of the stores and loads, the
-agent's return time first (G2 keeps a chunk only seconds). Tests:
+the run), which moves the demand and recalibrates Scout;~~ (dropped the same day, the user's "drop
+the rule so you can run that diagnostic": read onto the corpus it closes 10 % of the reuse across
+agents, a sub-agent request's new blocks 71.6 to 69.9 against 53.8 from any agent's earlier
+prompts, the rest from asynchronous batches' members or ones still running, which no lane may read
+without the demand following the run) then the rest of the stores and loads, ~~the agent's return
+time first (G2 keeps a chunk only seconds)~~ (ruled out: an agent's return time, main p50 4.95 s
+against 4.86 s and p90 131.5 s against 131.2 s, sub-agents' p50 1.41 s both; the reused prefix the
+agent's previous prompt for 98 % of main and 90 to 93 % of sub-agent requests on both sides, its age
+p50 17.6 s both for the main agent, 7.1 s against 7.5 s for sub-agents; sessions keyed apart, so no
+sharing between draws. Found: at one prompt size the corpus's G1 or G2 serves more, 0.65 and 0.58 of
+the prompt chunks of 100 to 200 and 200 to 400 against 0.45 and 0.27, G3's loads 0.22 and 0.35
+against 0.45 and 0.66, recompute alike, with the agents' blocks keyed apart too). Tests:
 `test_heldout_lanes_reads_a_corpus_session_as_the_abstract_s_lanes`,
 `test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point`,
 `test_heldout_statistics_measure_distances_memory_and_tails`,
 `test_heldout_judge_holds_each_link_to_its_bands`.
+
+**Item 74: the main agent's shared prefix and its prefix breaks (2026-12-07 and 12-08; the user's
+"Yes, proceed" to (a) to (c), "option 1, but before that please help me understand why a compaction
+would be done except when the context window is nearly full", "Yes, prototype the prefix-break
+model in the generator", and "Proceed with your recommended plan").** The diagnostic the step 3
+note left found three causes of link 2's gap. (a) `heldout.lanes` counted a main request's `kept`
+against its agent's own prompts only, not the shared prefix: the corpus side's new chunks and
+recompute were wrong, its raw counts not; fixed. (b) The generator and both KV abstracts took the
+main agent's shared prefix from the first prompt's first `mb` blocks, but 75 % of the corpus's
+first main prompts are short side calls (p50 7 blocks) sharing nothing (293 sessions of 393), the
+prefix is the tools and system prompt shared across sessions (31 distinct over 393), and all 276
+long second prompts open with the whole of it: now a first prompt of `mb` blocks or more opens with
+it, a shorter one is fresh with nothing kept, and a second prompt of `mb` or more after it is the
+prefix, kept, then fresh (`agentx.py sessions`' `t2_new` counted past it, its median about 40,000
+tokens to 10,000). A prototype of (b) alone matched the corpus's G3 loads (1.441M against 1.440M,
+3 seeds). (c) The fit put about 300 second prompts after a side call among the fresh prompts
+(`fnew_main`, a class's `main.fresh`), a fresh prompt writing 456 new blocks against the corpus's
+283; they are the second prompt's own now (297).
+
+The rest was compaction: 1.16 a session against the corpus's 0.73, repeating at small contexts.
+The user asked why a context would be compacted but near a full window, and whether a summary or a
+tool output removed does not change every block's hash after it. It does: a block's hash covers
+every token before it (vLLM's and LMCache's prefix hashing), and the corpus's ids are chained so
+(of the 863,992 blocks past its 427 breaks not one reuses an id), so what storage sees is where the
+first change is, not how much text survived. The fit's C (best ≤ 0.9 of the tip, the tip ≥ half the
+largest) and M (a cut to the shared prefix) are any prefix break: of the 286 C, 92 cut the prompt
+below 0.7 (p50 558k tokens before, kept 711 blocks, the prefix and about 200 more, then about 375
+new, a summary; about 36 near a 200k or 1M window by the session's models), 160 kept its size (a
+re-send, 74 breaking inside the tools and system prompt with the same model, the rest at or just
+past it, a model switch explaining about 25), and 34 grew; with M's 141, 427. A tool output
+cleared would break deep and shrink the prompt, which the re-sends do not (my guess of context
+editing withdrawn); what changes near the start the corpus cannot tell. The generator's
+compaction, at a threshold drawn from `dfrom` (every C's size, its median 200k from the re-sends)
+and drawn again after each, cutting to `keepC`, a share of the prompt, repeated where the corpus
+breaks once. ~~A regrowth ratio for the next threshold~~ (tried 2026-12-07, 1.32 a session, reverted.)
+
+**Decided and built: the prefix break.** From its third prompt the main agent breaks its prefix
+with a fitted chance by the band of the prompt before (`--break-bands`, ten edges from 25k to 800k
+tokens), as a cut (under 0.7 of the prompt before), a re-send (0.7 to 1.1), or a grow (past 1.1),
+kept to a depth drawn from the corpus's (tokens, absolute, not a share), every block past it new: a
+cut adds its new tokens, a re-send the prompt before's size times its ratio, a grow its size (a
+ratio first, which on a large prompt made prompts of 500k blocks and doubled the writes); a prompt
+at `cap` is cut when nothing else breaks it. No threshold is carried; C and M leave the main
+agent's step tables and those after a fresh prompt; `dfrom`, `p_nodeep`, `n_compact`, `keepC`, and
+`cutnewC` are gone (`agentx.py sessions`' `brk`; `heldout.generate`; both abstracts' `brk_edges`,
+`brk_cut`, `brk_resend`, `brk_grow`, `bv`, `bo`, `bn`, a session's `deep` and `atsz0` and a lane's
+`atsz` retired). The generator against the corpus, 2,400 seeds: breaks 1.04 a session against
+1.09 (cuts 0.27 against 0.24, re-sends 0.64 against 0.65, grows 0.11 against 0.19); the main agent's
+new blocks 8,228 ± 318 a session against 8,191, a re-send's writes 2,717 blocks against 2,146 (2.3
+standard errors, most of it the corpus's 255 events), the committed generator 8,198 with the mix
+wrong (re-sends 489 blocks a session against 1,403, grows 1,014 against 137, cuts 550 against
+131). The earlier "+5.5 %" was seed noise (600 seeds: ±6 %). Left: breaks spread over too many
+sessions (46 % break against 37 %, each drawn apart), which a class's own chances would fix; the
+second prompt writes 458 blocks against 341.
+
+**The demand moved; Scout recalibrated** (brief item 90's rule, twelve seeds pooled): at 140 sessions
+a copy the floor's p99 95 % bound is 3.011 s against α × T = 2.0 s, a re-send's whole prefill
+holding the engine's one prefill (only 0.04 % of requests need over 2 s of prefill alone); 130
+gives 2.091 s, 120 1.629 s (p99 1.444 s), 100 0.749 s, so `sessions_copy` is 120. On ideal storage
+83 % of one-engine runs meet T, 91 % of runs of four, 920 of 924 of six (92 %, all, and all at 140
+before): the re-sends make a seed's tail heavier. Demand `bbf9a96992e9aa6e` for Scout,
+`f8066dfa8c321d9d` for both agentx-tiered cases. `aeiou-catalog`'s α check judged a shape measured
+on the old parameter file, which held `write` from measuring the new one; a shape of another
+parameter file is now stale to it as one of another abstract was.
+
+**The verdict rerun** (12 seeds a side, `point.verdict.json`): link 1 holds (requests −6.3 %, loads
+−1.4 %, stores −0.7 %, each request's loads W1 7.1 %, D 0.023); link 2 is still outside, by less:
+G3's stores ~~+22.8 %~~ +8.5 % against ±7 % (bootstrap −3.2 % to +15.5 %), loads ~~+17.5 %~~ +3.6 %,
+requests +4.5 %; each request's loads W1 11.4 % (D 0.065) and stores W1 14.0 % (D 0.030) against
+10 % and 0.05. Tests: `test_agentx_sessions_fits_the_main_agent_s_prefix_breaks`,
+`test_agentx_sessions_counts_the_second_prompt_s_new_blocks_past_the_shared_prefix`,
+`test_heldout_generates_the_main_conversation_after_the_shared_prefix`,
+`test_heldout_breaks_the_main_agent_s_prefix_as_the_fit_says`,
+`test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one`, and
+`test_alpha_holds_the_floor_under_its_share_of_the_sla`'s stale parameter file.
 
 ## 4. Plan changes
 

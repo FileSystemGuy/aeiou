@@ -786,14 +786,20 @@ def sessions(a):
     prompt, equal shares of the requests; each class has quantile tables, on one grid of
     `--points` equal steps and the tail points .97 to .999, of its sessions' main-agent requests,
     sub-agent batches, step kinds (E extend the tip, O an older tip, F fresh, T trim, D a deep cut,
-    M a cut to the main prefix, C a compaction), kept shares, and new tokens; the corpus-wide tables
+    M a cut to the main prefix, C a compaction; the main agent's C and M are its prefix breaks, `brk`,
+    since 2026-12-08), kept shares, and new tokens; the corpus-wide tables
     are the first prompts, replies, service times, the main agent's gaps labelled a human's (think
     time) or a tool's by `gaps.py`'s classifier (`--gaps`, its table recorded as `gaps`) ~~and the
     steps a turn they make~~, in bands of the prompt before the gap (`--bands`; per band a human's
     table, a tool's, and the human's share, item 83 (e), 2026-12-05), a sub-agent's gaps (all a tool's), growth, batch sizes, spawn points, and
     synchrony (DESIGN_REVIEW.md §3.100, "Stage 4's points" (1) and (2): the long-gap state retired). A
-    class's per-session draws (`n_main`, `n_batch`, `sp`, `t2`, `dfrom`) are its values, not a table
-    (item 83 (e)). Blocks of 64 tokens (the corpus's
+    class's per-session draws (`n_main`, `n_batch`, `sp`, `t2`, ~~`dfrom`~~) are its values, not a table
+    (item 83 (e)). The main agent's prefix breaks (`brk`, brief item 74, 2026-12-08, replacing a
+    compaction's threshold, `dfrom` and `p_nodeep`, and its `keepC` and `cutnewC`): every block past a
+    break is new, a block's hash covering every token before it; by band of the prompt before
+    (`--break-bands`), each kind's share of the main agent's requests from the third on, a cut (under
+    0.7 of the prompt before), a re-send (0.7 to 1.1), or a grow (past 1.1), and as values each
+    kind's depth (tokens kept), a cut's new tokens, a re-send's ratio, and a grow's size. Blocks of 64 tokens (the corpus's
     `hash_ids`) in chunks of 256. `--half even|odd` fits on half the sessions (the held-out check)."""
     SUB = {"even": 0, "odd": 1}.get(a.half)
     K, POINTS = a.classes, a.points
@@ -801,6 +807,9 @@ def sessions(a):
     MB = main_blocks(a.corpus)
     GT = json.loads(pathlib.Path(a.gaps).read_text())   # the gaps' classifier (gaps.py train)
     EDGES = [int(x) for x in a.bands.split(',')]
+    BEDGES = [int(x) for x in a.break_bands.split(',')]
+    BRK = dict(n=[0] * (len(BEDGES) + 1), cut=[0] * (len(BEDGES) + 1), resend=[0] * (len(BEDGES) + 1), grow=[0] * (len(BEDGES) + 1),
+               depth_cut=[], depth_resend=[], depth_grow=[], cut_new=[], ratio=[], grow_to=[])
     BAND = {w: [[] for _ in range(len(EDGES) + 1)] for w in ('human', 'tool')}
     GRID = [i / POINTS for i in range(POINTS + 1)] + [.97, .99, .995, .999]; GRID = sorted(set(GRID))
     def tab(v):
@@ -818,12 +827,16 @@ def sessions(a):
             if SUB is not None and ti % 2 != SUB: continue
             d = json.loads(line); fl = []; flatten(d['requests'], fl)
             s = dict(ti=ti, n=len(fl), inn=[r['in'] for _, r in fl], steps=collections.defaultdict(collections.Counter), rate=collections.defaultdict(list), fresh=collections.defaultdict(list),
-                     keepT=collections.defaultdict(list), keepD=collections.defaultdict(list), cutnew=collections.defaultdict(list), turns=collections.defaultdict(list), step2=collections.Counter(), t2=[], dfrom=[], rw=collections.defaultdict(list), keepC=collections.defaultdict(list), cutnewC=collections.defaultdict(list), cutnewT=collections.defaultdict(list), small=0)
-            rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
+                     keepT=collections.defaultdict(list), keepD=collections.defaultdict(list), cutnew=collections.defaultdict(list), turns=collections.defaultdict(list), step2=collections.Counter(), t2=[], rw=collections.defaultdict(list), cutnewT=collections.defaultdict(list), small=0)
+            rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); pre0 = main_prefix(fl, MB); pre_ch = set(chunk_ids(pre0, len(pre0) * BL, CT // BL, CT)); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
             prev = {}
             for g, r in fl:
                 who = 'main' if g < 0 else 'sub'; h = r['hash_ids']; T = tips[g]; grp[g].append(r); i = idx[g]; idx[g] += 1
-                ch = chunk_ids(h, r['in'], CT // BL, CT); new = sum(1 for x in ch if x not in store); store.update(ch)
+                ch = chunk_ids(h, r['in'], CT // BL, CT); new = sum(1 for x in ch if x not in store)
+                # the second main prompt writes past the store and the main agent's shared prefix, which
+                # every session's prompts open with and others stored (2026-12-07)
+                new2 = sum(1 for x in ch if x not in store and x not in pre_ch) if who == 'main' and i == 1 else 0
+                store.update(ch)
                 rm = max(rm, r['in']) if who == 'main' else rm
                 GL['out_' + who].append(r['out']); GL['api_' + who].append(r.get('api_time', 0.0))
                 p = prev.get(g); c = common(p, h) if p is not None else 0
@@ -842,7 +855,9 @@ def sessions(a):
                         cc = common(q_, h)
                         if cc >= best and cc > 0: best, bi = cc, j
                     if bi < 0:
-                        k = 'F'; s['fresh'][who].append(r['in']); GL['fnew_' + who].append(new * CT)   # what it writes, in tokens, not a share of its size
+                        k = 'F'
+                        if not (who == 'main' and i == 1):  # the second prompt has its own tables (2026-12-07)
+                            s['fresh'][who].append(r['in']); GL['fnew_' + who].append(new * CT)   # what it writes, in tokens, not a share of its size
                     else:
                         q_ = T[bi]; n = len(T) - 1 - bi
                         if best >= len(q_) - 1:
@@ -855,16 +870,28 @@ def sessions(a):
                         else:
                             kept = min(1.0, max(0, r['in'] - new * CT) / (len(q_) * BL))
                             if best <= .9 * len(q_) and who == 'main' and len(q_) * BL >= .5 * rm:  # a compaction: the session's large context cut
-                                k = 'C'; s['dfrom'].append(len(q_) * BL); s['keepC']['main'].append(kept); s['cutnewC']['main'].append(new * CT)
+                                k = 'C'
                             elif abs(best - MB) <= 1: k = 'M'
                             elif best > .9 * len(q_): k = 'T'; s['keepT'][who].append(kept)
                             else: k = 'D'; s['keepD'][who].append(kept)
                         if k == 'T': s['cutnewT'][who].append(new * CT)
                         elif k in 'DM': s['cutnew'][who].append(new * CT)
                         T.pop(bi)
+                    # the main agent's prefix break (2026-12-08): by band of the prompt before it, against which
+                    # its size and depth (the blocks it keeps of it) are measured; none is a step kind
+                    brk = who == 'main' and i >= 2 and k in ('C', 'M')
+                    if who == 'main' and i >= 2:
+                        bd = bisect.bisect_right(BEDGES, len(p) * BL); BRK['n'][bd] += 1
+                        if brk:
+                            ratio = len(h) / len(p); bk = 'cut' if ratio < 0.7 else 'resend' if ratio < 1.1 else 'grow'
+                            BRK[bk][bd] += 1; BRK['depth_' + bk].append(c * BL)
+                            if bk == 'cut': BRK['cut_new'].append((len(h) - c) * BL)
+                            elif bk == 'resend': BRK['ratio'].append(ratio)
+                            else: BRK['grow_to'].append(len(h) * BL)
                     if who == 'main' and i == 1:
-                        s['t2'].append(r['in']); GL['t2_new'].append(new * CT)   # what it writes, in tokens
+                        s['t2'].append(r['in']); GL['t2_new'].append(new2 * CT)   # what it writes, in tokens
                         s['step2'][k] += 1
+                    elif brk: pass
                     elif lastk.get(g) in ('Fs', 'Fb'): GLK[who + lastk[g]][k] += 1
                     else:
                         s['steps'][who][k] += 1
@@ -924,11 +951,12 @@ def sessions(a):
     for b in bins:
         def col(f, who): return [y for x in b for y in x[f][who]]
         subbed = [x for x in b if x['n_sub']]
-        dv = [y for x in b for y in x['dfrom']]; med = sorted(dv)[len(dv) // 2] if dv else 1 << 40; tall = [x for x in b if max(x['inn']) >= med]
-        C.append(dict(weight=len(b), n_compact=sum(len(x['dfrom']) for x in b) / len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'), n_main=values([x['n_main'] for x in b]), p_sub=len(subbed) / len(b), n_batch=values([x['n_batch'] for x in subbed]), sp=values([x['sp'] for x in subbed]),
+        C.append(dict(weight=len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'), n_main=values([x['n_main'] for x in b]), p_sub=len(subbed) / len(b), n_batch=values([x['n_batch'] for x in subbed]), sp=values([x['sp'] for x in subbed]),
             t2=values([y for x in b for y in x['t2']]),
-            dfrom=values(dv), p_nodeep=sum(1 for x in tall if not x['dfrom']) / max(1, len(tall)), main=dict(keepC=tab(col('keepC', 'main')), cutnewC=tab(col('cutnewC', 'main')), dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
+            main=dict(dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
             sub=dict(steps=mix([x['steps']['sub'] for x in b]), rate=tab(col('rw', 'sub')), fresh=tab(col('fresh', 'sub')), keepT=tab(col('keepT', 'sub')), keepD=tab(col('keepD', 'sub')), cutnew=tab(col('cutnew', 'sub')), cutnewT=tab(col('cutnewT', 'sub')), turns=tab([y for x in b for y in x['sub_turns']]))))
+    for k in ('fnew_main', 'fnew_sub'):
+        GL[k]                                           # the generator reads them, empty or not
     G = {k: tab(v) for k, v in GL.items() if k not in ('ext_full', 'sync', 'has_sp')}
     ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / len(GL['has_sp']); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])
     G['gaps'] = {k: GT[k] for k in ('bins', 'source', 'evaluated')}
@@ -938,6 +966,11 @@ def sessions(a):
     G['p_human_band'] = [len(h) / max(1, len(h) + len(t)) for h, t in zip(BAND['human'], BAND['tool'])]
     print('a human\'s gap by band of the prompt before it', [round(x, 3) for x in G['p_human_band']])
     G['afterF'] = {w: {k: v / sum(c.values()) for k, v in c.items()} for w, c in GLK.items()}; print('after a fresh prompt', G['afterF'])
+    nb_ = [max(1, x) for x in BRK['n']]
+    G['brk'] = dict(edges=BEDGES, h_cut=[x / n for x, n in zip(BRK['cut'], nb_)], h_resend=[x / n for x, n in zip(BRK['resend'], nb_)],
+                    h_grow=[x / n for x, n in zip(BRK['grow'], nb_)], depth_cut=values(BRK['depth_cut']), depth_resend=values(BRK['depth_resend']),
+                    depth_grow=values(BRK['depth_grow']), cut_new=values(BRK['cut_new']), resend=values(BRK['ratio']), grow_to=values(BRK['grow_to']))
+    print('prefix breaks a main request by band (cut, re-send, grow)', [[round(G['brk'][k][j], 4) for k in ('h_cut', 'h_resend', 'h_grow')] for j in range(len(nb_))])
     G['p_ext_full'] = sum(GL['ext_full']) / len(GL['ext_full']); G['p_sync'] = sum(GL['sync']) / len(GL['sync']); G['cap'] = max(x['maxin'] for x in sess); G['mb'] = MB; G['grid'] = GRID
     with open(a.out, 'w') as f_:
         json.dump(dict(classes=C, glob=G), f_)
@@ -1007,6 +1040,8 @@ def main():
     ap.add_argument("--half", choices=["even", "odd"], help="sessions: fit on half the sessions")
     ap.add_argument("--bands", default="50000,100000,200000,400000",
                     help="sessions: the edges of the bands of the prompt before a main-agent gap, tokens")
+    ap.add_argument("--break-bands", default="25000,50000,75000,100000,150000,200000,300000,400000,600000,800000",
+                    help="sessions: the edges of the bands of the prompt before a main-agent prefix break, tokens")
     ap.add_argument("--gaps", default=str(pathlib.Path(__file__).resolve().parent / "gaps.json"),
                     help="sessions: the gaps' classifier, `gaps.py train`'s table (default: the kit's)")
     ap.add_argument("--params", help="life: a parameter file whose defaults give the compute constants (the accelerator fragment)")

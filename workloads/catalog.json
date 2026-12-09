@@ -1097,7 +1097,7 @@
             "metadata": "high",
             "reads_own_writes": "yes",
             "reread": "repeated",
-            "skew": "skewed"
+            "skew": "uniform"
           }
         }
       ]

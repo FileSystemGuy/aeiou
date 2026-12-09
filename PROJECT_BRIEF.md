@@ -1822,10 +1822,22 @@ numbers; the order is this note's.
     abstract holds against the generator on every measure; **the generator is outside against the
     corpus**: stores +22.8 % (bootstrap +11.6 % to +31.0 %), each request's loads (W1 12.8 %, D
     0.070) and stores (W1 24.4 %); loads +17.5 % inside 2 sd. About 8 points of the stores are
-    reuse across agents, which the corpus has and the generator forbids. **Left:** (1) a sub-agent
+    reuse across agents, which the corpus has and the generator forbids. **Left:** ~~(1) a sub-agent
     drawing from the prompts of earlier synchronous batches' members, the demand moved and Scout
-    recalibrated; (2) the rest of link 2's stores and loads, the agent's return time first; then
-    the verdict rerun.
+    recalibrated;~~ (dropped the same day, the user's "drop the rule": on the corpus it closes 10 %
+    of the reuse across agents, a sub-agent request's new blocks 71.6 to 69.9 against 53.8 from any
+    agent) (2) the rest of link 2's stores and loads, ~~the agent's return time first~~ (the return
+    time, the reused prefix's source and age all match the corpus; the corpus's G2 serves more of
+    a prompt of the same size); then the verdict rerun. **Done 2026-12-08** (`DESIGN_REVIEW.md`
+    §3.100, "Item 74: the main agent's shared prefix and its prefix breaks"): the main agent's
+    shared prefix as the corpus has it, a fresh prompt's tables cleaned of second prompts, and
+    compaction replaced by prefix breaks (a cut, a re-send, or a grow by the band of the prompt
+    before, every block past the break new), in the fit, the generator, and both abstracts; Scout
+    recalibrated to `sessions_copy` 120; the verdict rerun: link 1 holds, link 2 outside by less
+    (stores +8.5 % against ±7 %, bootstrap −3.2 % to +15.5 %; each request's loads W1 11.4 %,
+    D 0.065, and stores W1 14.0 %). **Left:** link 2's per-request distributions and the stores'
+    last points; breaks spread over too many sessions (a class's own chances); the second prompt's
+    writes (458 blocks against 341).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2445,7 +2457,7 @@ numbers; the order is this note's.
 
 90. **A load point's knob calibrated over several seeds (raised 2026-12-04 while building stage
     6's deferred work of item 83 (i); queued by the user the same day, "queue the calibration";
-    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` ~~160~~ 140 (after item 71's rerun fixed the fit's tables)
+    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` ~~160~~ ~~140 (after item 71's rerun fixed the fit's tables)~~ 120 (after brief item 74's prefix breaks, 2026-12-08)
     over twelve seeds pooled, the catalog judging the pooled floor; `DESIGN_REVIEW.md` §3.100, "Draw
     sites named by their binding: proposed" and "Scout's variance, and the case moved to B200";
     WGRulesToDo 52).** A

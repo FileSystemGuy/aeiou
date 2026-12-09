@@ -64,7 +64,14 @@ MID, SC, SPREAD, WIN = 1500.0, 1800.0 / 5.889, 300.0, 300.0
 
 def generate(D, seed):
     """One session of the fit `D` (`agentx.py sessions`'s document) at `seed`: (flat [(group,
-    request)] in time order, the sub-agents' shared prefix as hash ids)."""
+    request)] in time order, the sub-agents' shared prefix, the main agent's shared prefix of `mb`
+    blocks, both as hash ids). The main agent's is every session's (its tools and system prompt): a
+    first prompt that long starts with it, a shorter one is a side call sharing nothing, and a second
+    prompt that long after it starts with it (2026-12-07, as the corpus). From its third prompt the
+    main agent breaks its prefix as the fit's `brk` says (2026-12-08), ~~compacts at a threshold drawn
+    from `dfrom`, drawn again after each~~: by the band of the prompt before, a cut (a summary), a
+    re-send (the context again), or a grow, at a depth drawn, every block past it new; a prompt at
+    `cap` is cut when nothing else breaks it."""
     G = D['glob']
     GR = G['grid']
     r = random.Random(seed)
@@ -98,7 +105,7 @@ def generate(D, seed):
             return q[:min(keep, len(q))] + fresh(new), min(keep, len(q))
         return fresh(new if pool else n), 0
 
-    def chain(who, n, first, W, pool):
+    def chain(who, n, first, W, pool, pre=None):
         """The prompts of one context, one a step, each drawn when the scheduler reaches its planned time:
         (prompt, kept, kind), `kept` its leading blocks stored before as the abstract counts them (an
         earlier prompt's of this context or of the pool, or a shared prefix), `first` (prompt, kept).
@@ -107,18 +114,40 @@ def generate(D, seed):
         rm = len(first) * BL
         rate = inv(W['rate'])
         pri, last = first, ''
-        at_size = inv(P['dfrom']) if who == 'main' and r.random() >= P['p_nodeep'] else float('inf')
         yield first, kept0, ''
         for i in range(1, n):
             if who == 'main' and i == 1:
                 new2 = int(inv(G['t2_new'])) // BL
                 n2 = max(int(inv(P['t2'])) // BL, new2)
-                pri = first[:min(n2 - new2, len(first))] + fresh(new2)
+                if len(first) < len(pre) <= n2:                 # after a side call, the conversation: the shared prefix, then its own
+                    pri, k2 = pre + fresh(n2 - len(pre)), len(pre)
+                else:
+                    pri, k2 = first[:min(n2 - new2, len(first))] + fresh(new2), min(n2 - new2, len(first))
                 rm = max(rm, len(pri) * BL)
                 last = 'Fb'
                 pool.append((now[0], pri))
-                yield pri, min(n2 - new2, len(first)), '2'
+                yield pri, k2, '2'
                 continue
+            if who == 'main':                           # a prefix break (2026-12-08), by the band of the prompt before
+                B = G['brk']
+                bd, u, t = bisect.bisect_right(B['edges'], len(pri) * BL), r.random(), None
+                for tt in ('cut', 'resend', 'grow'):
+                    u -= B['h_' + tt][bd]
+                    if u < 0:
+                        t = tt
+                        break
+                if t is None and len(pri) * BL >= G['cap']:
+                    t = 'cut'
+                if t:
+                    kept = min(int(inv(B['depth_' + t])) // BL, len(pri))
+                    nn = (int(inv(B['cut_new'])) // BL if t == 'cut' else int(len(pri) * inv(B['resend'])) - kept if t == 'resend'
+                          else int(inv(B['grow_to'])) // BL - kept)
+                    pri = pri[:kept] + fresh(max(1, nn))
+                    last = 'C'
+                    pool.append((now[0], pri))
+                    rm = max(rm, len(pri) * BL)
+                    yield pri, kept, 'C'
+                    continue
             if last in ('Fs', 'Fb'):
                 k = kind(G['afterF'][who + last])
             elif who == 'main':
@@ -127,23 +156,20 @@ def generate(D, seed):
                     k = 'D'
             else:
                 k = kind(W['steps'])
-            if len(pri) * BL >= at_size and k != 'F':
-                k = 'C'
-                at_size = inv(P['dfrom'])
             if k == 'F':
                 h, kept = reused(int(inv(W['fresh'])) // BL, G['fnew_' + who], pool)
             else:
                 p = pri
-                if len(p) * BL >= G['cap'] and k in 'EO':
-                    k = 'C' if who == 'main' else 'D'
+                if who == 'sub' and len(p) * BL >= G['cap'] and k in 'EO':     # the main agent's is a break's
+                    k = 'D'
                 if k in 'EO':
                     d = max(BL, rate * inv(G['z_' + who]) * (G['prof'][i * 10 // n] if who == 'main' else 1.0))
                     kept = len(p) if r.random() < G['p_ext_full'] else len(p) - 1
                     h = p[:kept] + fresh(int(d) // BL)
                 else:
-                    keep = G['mb'] if k == 'M' else max(1, int(len(p) * inv(W['keepC' if k == 'C' else 'keepT' if k == 'T' else 'keepD'])))
+                    keep = G['mb'] if k == 'M' else max(1, int(len(p) * inv(W['keepT' if k == 'T' else 'keepD'])))
                     kept = min(keep, len(p))
-                    h = p[:kept] + fresh(int(inv(W['cutnewC' if k == 'C' else 'cutnewT' if k == 'T' else 'cutnew'])) // BL)
+                    h = p[:kept] + fresh(int(inv(W['cutnewT' if k == 'T' else 'cutnew'])) // BL)
             last = ('Fs' if len(pri) > len(h) else 'Fb') if k == 'F' else k
             if k in 'EOTC' or len(h) >= len(pri) / 2:
                 pri = h
@@ -184,9 +210,13 @@ def generate(D, seed):
     def push(t, lane):
         heapq.heappush(heap, (t, next(seq), lane))
     first_main = fresh(int(inv(G['first_main'])) // BL)
+    # the shared prefix, the session's tools and system prompt (the same in every session): a first
+    # prompt that long starts with it; a shorter one is a side call sharing nothing (2026-12-07)
+    mb = G['mb']
+    pre = first_main[:mb] if len(first_main) >= mb else fresh(mb) if mb else []
     pool = []                       # (planned time, prompt): the main agent's prompts already sent
-    push(0.0, dict(who='main', it=chain('main', nm, (first_main, min(len(first_main), G['mb'])), P['main'], pool), m=0, wait=0, be=0.0, x=None,
-                   after=[]))
+    push(0.0, dict(who='main', it=chain('main', nm, (first_main, mb if len(first_main) >= mb else 0), P['main'], pool, pre), m=0, wait=0,
+                   be=0.0, x=None, after=[]))
     while heap:
         t, _, L = heapq.heappop(heap)
         now[0] = t
@@ -226,7 +256,7 @@ def generate(D, seed):
             emit(L['gid'], h, t, y, L)
             push(t + y['api'] + y['idle'], L)
     fl.sort(key=lambda gr: gr[1]['t'])
-    return fl, sp
+    return fl, sp, pre
 
 
 class Corpus:
@@ -261,7 +291,7 @@ def replay(corpus, seed, streams=64, slots=16, pools=(-1, 6291456, 12582912), ra
         """A session's requests in time order: (group, t, api, in, out, hash ids); the block keys of
         its shared prefixes, made common to every session as `agentx.holds` does, in at_[ti]."""
         if ti not in raw:
-            fl, sp = generate(fit, ti) if fit else corpus.session(ti)
+            fl, sp = generate(fit, ti)[:2] if fit else corpus.session(ti)
             at = {b: 'sub %d' % p for p, b in enumerate(sp)}
             at.update({b: 'main %d' % p for p, b in enumerate(agentx.main_prefix(fl, corpus.mb))})
             at_[ti] = at
@@ -413,8 +443,9 @@ def lanes(fl, sp, pre):
     no main request inside it) also on each member's last. A delay is the time from that request's end
     (`t` + `api_time`) to this one's start, 0 when they overlap. `kept` is the longest prefix its own
     agent sent before; a sub-agent's first, of the main agent's prompts but its first or the
-    sub-agents' shared prefix `sp`; the main agent's first, of its shared prefix `pre`. Returns how
-    many delays were clamped at 0."""
+    sub-agents' shared prefix `sp`; the main agent's, of its own and its shared prefix `pre` (a short
+    first prompt is a side call sharing nothing, the second starts with `pre`). Returns how many delays
+    were clamped at 0."""
     def chained(h):
         out, x = [], None
         for b in h:
@@ -461,7 +492,7 @@ def lanes(fl, sp, pre):
             q['kept'] = longest(ch, shared[0]) if g < 0 else longest(ch, shared[1], pub)
             q['after'] = [] if g < 0 else [wait(mains[-1], t)] if mains else []
         else:
-            q['kept'] = longest(ch, own[g])
+            q['kept'] = longest(ch, own[g], shared[0]) if g < 0 else longest(ch, own[g])
             q['after'] = [wait(last[g], t)] + [wait(m, t) for m in joins.get(n, ())]
         q['id'] = n
         q.setdefault('kind', '')
@@ -610,8 +641,7 @@ def point(D, seed, corpus=None, detail=False, **case):
         pr = random.Random('%d.%d.point' % (seed, s))
         arrive = pr.uniform(0, HWM)
         if corpus is None:
-            fl, sp = generate(D, pr.randrange(1 << 40))
-            pre = fl[0][1]['hash_ids'][:D['glob']['mb']]
+            fl, sp, pre = generate(D, pr.randrange(1 << 40))
         else:
             fl, sp = corpus.session(pr.randrange(len(corpus.off)))
             pre = agentx.main_prefix(fl, corpus.mb)

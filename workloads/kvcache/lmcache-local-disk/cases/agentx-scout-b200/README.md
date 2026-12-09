@@ -49,31 +49,38 @@ been found (`b200x8.params.json`'s doc names each source and what it is worth).
 **Tolerances** (brief item 74, 2026-12-07). [`point.tolerances.json`](point.tolerances.json), the
 bands at this case's load point for the abstract against the generator and the generator against
 the corpus, written before any result; [`point.verdict.json`](point.verdict.json), `kit/heldout.py
-judge`'s verdict over 12 seeds a side: the first link holds, the second is outside (G3's stores
-+22.8 %, each request's loads and stores).
+judge`'s verdict over 12 seeds a side: the first link holds, the second is outside (~~G3's stores
++22.8 %, each request's loads and stores~~ since the main agent's shared prefix and prefix breaks,
+2026-12-08, G3's stores +8.5 % against ±7 %, its bootstrap −3.2 % to +15.5 %, and each request's
+loads, W1 11.4 % and D 0.065, and stores, W1 14.0 %, against 10 % and 0.05).
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
 
-**Reproducibility.** Demand ~~`3e4e6fda16a3fb5f`~~ ~~`fdc24c1e9b492b5a`~~ `3df0395e37792767` at
-seed 1 and one replica (2026-12-05, item 83 (e); before it 2026-12-04, contract 0.40's sites,
+**Reproducibility.** Demand ~~`3e4e6fda16a3fb5f`~~ ~~`fdc24c1e9b492b5a`~~ ~~`3df0395e37792767`~~
+`bbf9a96992e9aa6e` at seed 1 and one replica (2026-12-08, brief item 74's shared prefix and prefix
+breaks, 120 sessions a copy; before it 2026-12-05, item 83 (e), and 2026-12-04, contract 0.40's sites,
 ~~160~~ 140 sessions a copy, the fit's tables fixed); plan fingerprint ~~`9354ac8eac5e5bbf`~~
-~~`43146bfc91e48fdb`~~ `fd8832a1474f4e49`; across seeds `stable = false`, ~~`read_share`,
+~~`43146bfc91e48fdb`~~ ~~`fd8832a1474f4e49`~~ `a79928c7cafec545`; across seeds `stable = false`, ~~`read_share`,
 `reread`, and~~ `skew` moving.
 
 **The load point** (brief items 83 (i) and 90; `DESIGN_REVIEW.md` §3.100, "Stage 4, built" and
 "Scout's variance, and the case moved to B200"). Its SLA, `result.group.ttft.p99_c95_s <= 4.0`, and
 the host's lateness budget, `late_p99_s <= 0.2` (invalid past it), both placeholders until the
-WG's; `alpha = 0.5`. `sessions_copy` ~~160~~ 140 (since item 71's held-out rerun fixed the fit's
+WG's; `alpha = 0.5`. `sessions_copy` ~~160~~ ~~140 (since item 71's held-out rerun fixed the fit's
 tables, a sub-agent's tool time among them, 2026-12-04; `DESIGN_REVIEW.md` §3.100, "Brief item
-71's held-out check rerun, and a table's top point") is the largest whose floor on ideal storage,
-over twelve seeds pooled (~~70,931~~ 91,514 judged requests), has its p99's 95 % bound under α × T = 2.0 s:
-~~1.901 s (p99 1.810 s; 120 sessions 1.457 s, 160 2.139 s)~~ 1.547 s (p99 1.470 s; 120 sessions
-1.301 s, 160 2.005 s; recalibrated 2026-12-05 after item 83 (e), the knob unchanged), the demand's
-own prefill about 0.27 s of it at p99, the rest one prefill at a time on the engine. ~~So the knob
-stands at α × T's edge, as the rule puts it:~~ On ideal storage a run meets T in 92 % of
-one-engine runs, ~~95 %~~ every run of four (495 combinations of the twelve seeds), and every run
-of six (WGRulesToDo 52, a minimum run size). At seed 1 alone the floor's p99 is ~~1.87 s~~ 1.31 s.
+71's held-out check rerun, and a table's top point")~~ 120 (since the main agent's prefix breaks,
+2026-12-08; `DESIGN_REVIEW.md` §3.100, "Item 74: the main agent's shared prefix and its prefix
+breaks") is the largest whose floor on ideal storage,
+over twelve seeds pooled (~~70,931~~ ~~91,514~~ 75,794 judged requests), has its p99's 95 % bound under α × T = 2.0 s:
+~~1.901 s (p99 1.810 s; 120 sessions 1.457 s, 160 2.139 s)~~ ~~1.547 s (p99 1.470 s; 120 sessions
+1.301 s, 160 2.005 s; recalibrated 2026-12-05 after item 83 (e), the knob unchanged)~~ 1.629 s (p99
+1.444 s; 100 sessions 0.749 s, 130 2.091 s, 140 3.011 s), the demand's
+own prefill about ~~0.27 s~~ 0.30 s of it at p99, the rest one prefill at a time on the engine, a
+re-send's whole prefill holding it (only 0.04 % of requests need over 2 s of prefill alone). ~~So the knob
+stands at α × T's edge, as the rule puts it:~~ On ideal storage a run meets T in ~~92 %~~ 83 % of
+one-engine runs (10 of 12), ~~95 %~~ ~~every run of four~~ 91 % of runs of four (450 of the 495 combinations of the twelve seeds), and ~~every run
+of six~~ 920 of 924 runs of six (WGRulesToDo 52, a minimum run size): the re-sends make a seed's tail heavier. At seed 1 alone the floor's p99 is ~~1.87 s~~ ~~1.31 s~~ 0.67 s.
 Each turn's latency on ideal storage at seed 1: ~~648 judged, p50 0.50 s, p99 897 s, 109 left
 open by the cut~~ 448 judged, p50 112 s, p99 931 s, 144 left open by the cut (a turn now runs
 more steps: a human's gap is 10 % of the main agent's gaps after a small prompt). A run of the case reports the time to first token's p50, p90, p99, and the p99's
@@ -98,7 +105,7 @@ layers, 49,152 bytes a token, and a window of 8,192 tokens of the local ones a r
 and `b200x8.params.json`, the node's and the engine's (TP 8, 8 GPUs a node, G1 the node's
 1.44 TB of HBM less Scout's 114,642,119,680 bytes of FP8 weights, G2 and G3 the WG's example
 sizes a server, the compute constants, `slots` 1,024 as vLLM's `max_num_seqs` on a B200,
-`life_s` 1,705, and `sessions_copy` 140).
+`life_s` 1,705, and `sessions_copy` ~~140~~ 120).
 
 `case.toml` states two constraints judged at resolve: vLLM's startup check (one request of
 `max_model_len` fits G1, `_check_enough_kv_cache_memory` in 0.30.0) and the corpus's longest

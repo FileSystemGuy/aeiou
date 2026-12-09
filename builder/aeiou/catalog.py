@@ -490,9 +490,12 @@ def _check_load_point(case: dict, rec: dict, path, root, problems: Problems) -> 
     except (OSError, ValueError, KeyError):
         return              # no shape yet: `aeiou-catalog write` measures it, and the check after holds it
     current = {x["ast"]: x["abstract"]["sha256"] for x in case["runs"]}
+    pfile = {x["ast"]: _sha256(x["params"]) if x["params"] else None for x in case["runs"]}
     for r in runs:
         if current.get(r.get("ast")) != r.get("ast_sha256"):
             continue        # a shape of another abstract: stale, which the check reports, and `write` measures again
+        if pfile.get(r.get("ast")) not in (None, r.get("params_sha256")):
+            continue        # or of another parameter file, a knob recalibrated (2026-12-08): stale the same way
         pooled = r.get("floor")
         if pooled is not None:
             # the floor over FLOOR_SEEDS pooled, its percentile's upper bound (brief item 90)

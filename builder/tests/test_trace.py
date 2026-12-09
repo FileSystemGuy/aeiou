@@ -1058,6 +1058,28 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
         assert "chunk_key" in json.dumps(turn["last"])
 
 
+def test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one():
+    """Brief item 74 (2026-12-07 and 12-08), the generator's main agent as the corpus has it, in both
+    KV abstracts: its shared prefix (`mb` blocks, its tools and system prompt) opens a first prompt
+    that long, a shorter one a side call sharing nothing, and a second prompt that long after it
+    (`m_side2`); from its third prompt a prefix break by the band of the prompt before (`m_bband`,
+    `brk_edges`), a cut, a re-send, or a grow (`m_bt` from `brk_cut`, `brk_resend`, `brk_grow`), kept
+    to a depth and sized from the break's values (`bv`, `bo`, `bn`). A compaction's threshold
+    (`dfrom`, `p_nodeep`, a session's `deep` and `atsz0`, a lane's `atsz`) is gone, and a sub-agent
+    never breaks a prefix."""
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        names = {l["name"] for l in walk(ast, "let")}
+        assert {"long0", "m_side2", "m_bband", "m_bt", "m_bkept", "m_blen"} <= names, name
+        assert not {n for n in names if n.startswith(("ys_b", "ns_b")) and n not in ("ys_band", "ns_band")}, name
+        assert not {n for n in names if "atsz" in n or "dfrom" in n or n == "deep"}, name
+        assert {"brk_edges", "brk_cut", "brk_resend", "brk_grow", "bv", "bo", "bn"} <= set(ast["params"]) and "p_nodeep" not in ast["params"]
+        bt = next(l["value"] for l in walk(ast, "let") if l["name"] == "m_bt")
+        assert bt["cond"]["if"] == {"ge": [{"index": "i"}, 2]}           # from the third prompt
+        f0s = json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == "f0s"))
+        assert '"ref": "long0"' in f0s and '"shared"' in f0s
+
+
 def walk(x, kind):
     """Every node of `kind` under `x`, a document's JSON."""
     if isinstance(x, dict):

@@ -91,10 +91,14 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   loaded +0.6 ± 4.4 % and stored −0.2 ± 2.4 %. Judged by the case's tolerance file (brief item
   74's step 3, `cases/agentx-scout-b200/point.tolerances.json`, `kit/heldout.py judge`, the verdict
   `point.verdict.json`): the abstract holds against the generator on every measure; the generator
-  is **outside** against the corpus's own sessions on the same engine, G3's stores +22.8 % against
+  is **outside** against the corpus's own sessions on the same engine, ~~G3's stores +22.8 % against
   ±7 % and each request's loads and stores by their distributions (loads +17.5 %, inside two
   standard deviations), about 8 points of the stores the corpus's reuse of prompts across agents,
-  which the generator forbids; being chased.
+  which the generator forbids; being chased~~ since the main agent's shared prefix and prefix
+  breaks (2026-12-08) by less: G3's stores +8.5 % against ±7 % (bootstrap −3.2 % to +15.5 %), loads
+  +3.6 % inside two standard deviations, and each request's loads (W1 11.4 % of the mean, D 0.065)
+  and stores (W1 14.0 %, D 0.030 within 0.05) against W1 10 % and D 0.05; the abstract against the
+  generator holds (loads −1.4 %, stores −0.7 %).
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
@@ -128,9 +132,11 @@ agentx-tiered cases (40)~~ since contract 0.40's sites and the B200 case (2026-1
 ~~`3e4e6fda16a3fb5f` for `agentx-scout-b200` (160 sessions a copy) and `0f49020058fa858e` for both
 agentx-tiered cases (40)~~ since item 71's held-out rerun fixed the fit's tables (2026-12-04)
 ~~`fdc24c1e9b492b5a` for `agentx-scout-b200` (140 sessions a copy) and `c6d67d47927fcb8b` for both
-agentx-tiered cases (40)~~ since item 83 (e) (2026-12-05) `3df0395e37792767` for
-`agentx-scout-b200` (140 sessions a copy) and `984fcfff5e16e943` for both agentx-tiered cases (40)
-at seed 1 and one replica. The ops follow the run; the plan a
+agentx-tiered cases (40)~~ since item 83 (e) (2026-12-05) ~~`3df0395e37792767` for
+`agentx-scout-b200` (140 sessions a copy) and `984fcfff5e16e943` for both agentx-tiered cases (40)~~
+since the main agent's shared prefix and prefix breaks (2026-12-08, brief item 74)
+`bbf9a96992e9aa6e` for `agentx-scout-b200` (120 sessions a copy) and `f8066dfa8c321d9d` for both
+agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
 moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
@@ -166,8 +172,9 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   `g3_stores`, and `g4_loads` and `g4_stores` in the G4 abstract, brief item 74's, no draw
   moved). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
-  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ 140 on B200,
-  calibrated over twelve seeds pooled (brief item 90, 2026-12-04).
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ 120 on B200,
+  calibrated over twelve seeds pooled (brief item 90, 2026-12-04; 120 since the prefix breaks,
+  2026-12-08, a re-send's whole prefill holding the engine's one prefill).
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one
   request at a time an engine (since 2026-12-04; never slowed by the decodes it shares a step with)
@@ -512,6 +519,22 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   corpus (`kit/prefix_source.py`): a sub-agent's blocks are 93.94% its own and 0.12% an
   ancestor's; the 1.28% from a sub-agent already finished and the 0.76% from one running are
   not modelled. Both abstracts drew another sample (the cases' READMEs); no contract change.
+- *The main agent's shared prefix and its prefix breaks* (brief item 74, 2026-12-07 and 12-08;
+  `DESIGN_REVIEW.md` §3.100, "Item 74: the main agent's shared prefix and its prefix breaks"): the
+  main agent's shared prefix is `mb` blocks, its tools and system prompt, the same in every
+  session (31 distinct over the corpus's 393 sessions): a first prompt that long opens with it, a
+  shorter one is a side call sharing nothing (293 sessions of 393), and a second prompt that long
+  after it opens with all of it (276 of 276), ~~the first prompt's first `mb` blocks~~. From its
+  third prompt the main agent breaks its prefix by the band of the prompt before (`brk_edges`):
+  a cut (a summary, 0.24 a session in the corpus), a re-send (the context again after a change near
+  its start, 0.65), or a grow (0.19), each kept to a depth drawn from the corpus's (at or just past
+  the shared prefix) with every block past it new, a block's hash covering every token before it
+  (not one of the corpus's 863,992 blocks past its 427 breaks reuses an id); a prompt at `cap` is
+  cut. ~~A compaction at a threshold drawn from `dfrom`, drawn again after each, keeping a share
+  `keepC` of the prompt~~ (1.16 a session against the corpus's 0.73 compactions, the corpus's
+  re-sends counted among them). Which change causes a re-send the corpus cannot tell; it is
+  measured, not explained. The breaks spread over too many sessions (46 % break against the
+  corpus's 37 %, each break drawn apart): the totals match, a session's variance does not.
 - *One adapter* (2026-11-23, brief item 70): `lmcache_local_disk_tiered` is the same code path
   with G3 alone, in place of the in-process connector's calls it had (their captures stay in
   `kit/captures/` as evidence, and `kit/lmcache.agentx.odirect.yaml`'s `O_DIRECT` run with
