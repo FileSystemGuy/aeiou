@@ -17277,6 +17277,77 @@ sessions (46 % against 37 %). Tests: `test_agentx_sessions_fits_the_second_promp
 `test_heldout_generates_the_main_conversation_after_the_shared_prefix`, and
 `test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one`, each red first.
 
+**Item 74: a session's traits drawn together, its pace, and the main agent's opening (2026-12-09;
+the user's "diagnose link 2's per-request distributions", "Prototype (b)", and "Yes, lets keep
+(B), commit and push").** Link 2 was outside only on each request's distributions (loads W1
+12.6 % of the mean, D 0.053; stores W1 10.1 %). **Diagnosis** (12 seeds, each request tagged by
+its role: main step 1, 2, 3–5, 6–20, 21+, sub-agent step 1, 2–5, 6+): each role's prompt sizes
+match the corpus's; the window's *mix* of roles does not. Main step 21+ was 15 % of the judged
+window's requests against the corpus's 23 %, sub-agent steps 6+ 41 % against 34 %, and resampling
+the generator's rows to the corpus's role shares alone gave loads W1 8.4 %, D 0.028. Three causes:
+(1) **pace**: a session's own pace varies, and the fit drew each reply and gap apart, so every
+session ran at the average one. Between sessions the corpus holds 14 % of the log-reply variance
+and 15 % of the log-gap variance, the generator 2 % and 6 %; the corpus's fast sessions reach
+the main agent's step 21 within the hour. (2) **joint traits**: a session's main requests, its
+sub-agents, and its batches were each drawn apart from a class's values; a Gaussian copula on
+reply and gap alone moved m21+ to 17 % but overshot requests (+20 %) and loads (+21 %), so pace
+must come with the session's length. (3) **synchrony by batch size**: the corpus's batch is
+synchronous 0.87 of the time with one sub-agent, 0.83, 0.75, 0.65, 0.50 with two to five, 0.27
+with six or more; the fit pooled it at 0.77, so 77 % of groups held the main agent against 54 %.
+Also found: a sub-agent's `sp` of 0 exists only in the corpus's 29 single-sub-agent sessions, and
+the generator drew it for many-member sessions too, as tiny first prompts. **Found while
+building:** the main agent's **opening**: against its session's own mean, a main reply at step 1,
+2, and 3–5 is 0.16, 0.72, and 0.86 (6–10: 1.17), and the gap before step 2 is 0.07 of the
+session's (geometric; 3–5 0.51, 6–10 0.66), where the generator had about 1 at every position.
+
+**Built** (prototyped in scratch, then ported unchanged; the fit identical to the prototype's):
+`agentx.py sessions` gives each class `sess`, its sessions' rows `[n_main, has_sub, n_batch, sp,
+fo, fg]`, one drawn whole (a class's `n_main`, `n_batch`, and `p_sub` gone; `sp` kept as the
+class's non-zero shared prefixes, from which a row's 0 is drawn); `fo` a session's mean reply,
+`fg` the geometric mean of its gaps (each at least 0.05 s, so one human pause sets no session's
+pace), both divided out of the reply and gap tables; `pos_edges` (1, 2, 3, 6, 11, 21, 41, 81),
+`prof_out` (arithmetic) and `prof_gap` (geometric, the gap's position the request after it), the
+opening, divided out in turn; and `p_sync_size`, in place of `p_sync`. `heldout.generate` and
+both KV abstracts (`srow`, `fo`, `fg`, `m_pos`, `m_gpos`; parameters `sv`, `so`, `sn`, `pos_edges`,
+`prof_out`, `prof_gap`, `p_sync_size`; `p_sub` and `p_sync` gone) draw a row and scale a reply by
+`fo` × the opening at its position, a gap by `fg` × the opening of the request after it, a
+sub-agent's by `fg`, and a batch's synchrony by its size. The generator against the corpus:
+between-session shares 0.13 and 0.17 against 0.14 and 0.15; main steps per session, with and
+without sub-agents, the corpus's; synchronous and asynchronous groups 2.29 and 1.84 a session
+against 2.33 and 1.99. `life_s` is the corpus's (`agentx.py life`) and did not move. The demand
+moved (Scout `13a9ab389f3be74c` at 190, both agentx-tiered cases `ee992045c420187c`).
+
+**Scout recalibrated to 190** (brief item 90's rule, twelve seeds pooled): the floor's p99 95 %
+bound at 160 sessions a copy 1.293 s, 180 1.856 s, 190 1.920 s, 200 2.711 s, against α × T =
+2.0 s, so `sessions_copy` is 190 (at 190 on ideal storage 10 of 12 one-engine runs meet T, all
+495 runs of four, all 924 of six; why the floor fell at 160, from 1.424 s to 1.293 s, was not
+measured).
+
+**The verdict rerun** (12 seeds a side). At 160, before the recalibration: link 1 holds (loads
+−0.5 %, stores −1.1 %, each request's loads W1 3.1 %, D 0.017); link 2's counts all inside
+(requests −0.6 %, loads −3.4 %, stores −0.0 %) and outside by less on each request's distributions,
+loads W1 12.1 % (D 0.050) and stores W1 10.6 % (D 0.036). At 190 (`point.verdict.json`): link 1
+holds (requests −2.5 %, loads +0.6 %, stores −1.5 %, each request's loads W1 2.3 %, D 0.012); link
+2's counts all inside (requests −3.5 %, G3's loads −8.4 % within two standard deviations, bootstrap
+−13.5 % to −0.7 %; stores −6.4 % within ±7 %, bootstrap −11.1 % to +0.6 %); each request's stores
+now inside (W1 7.9 %, D 0.040) and its loads further outside (W1 14.0 %, D 0.057). Each request's
+loads moved with the knob, from 12.1 % to 14.0 %; why is not measured, and is part of (1) below. Tests: `test_agentx_sessions_fits_each_session_s_pace_and_the_main_agent_s_opening`,
+`test_heldout_draws_a_session_s_row_and_its_pace_together`, and
+`test_kv_tiered_draws_a_session_s_row_and_its_pace_together`, each red first;
+`test_agentx_sessions_fits_the_session_generator` and
+`test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt` follow the rows.
+
+**Left in item 74:** (1) sub-agent requests from step 6 load about 50 % more than the corpus's
+(140 chunks against 94 at 160, prompts 261 against 264 chunks, stores equal): a cache effect, those
+chunks in G3 and no longer in G2 more often in the generator, to be diagnosed by how long a
+sub-agent's chunks stay in G2; it partly hides (2) main step 21+ still 16 % of the window's
+requests against 23 %, and its loads' shape within the role (W1 0.36 of its mean, the mean
+matching); (3) the breaks spread over too many sessions (46 % against 37 %). **The bands:** two
+halves of the corpus itself, 6 seeds each, differ by loads W1 4.1 % and **D 0.066**, so at these
+sizes the D bound of 0.05 is below the corpus's own sampling noise; W1's floor within one source is
+4 to 7 %, so the generator's remaining W1 is real. The tolerance file, written before any result,
+is unchanged; whether D's bound should follow the corpus's own noise is the user's to decide.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

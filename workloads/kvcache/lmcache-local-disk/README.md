@@ -75,8 +75,13 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   sessions, a human input found 62 % of the time and right 74 % of the time when called human;
   the boundary falls at 10^1.5 s), think time, tool time, ~~and steps a turn~~ and a human's
   share, by the band of the prompt before the gap (since 2026-12-05, item 83 (e): the corpus's gap
-  grows with the context), from `062126` so labelled; a class's per-session draws its values,
-  not a table on the shared grid (item 83 (e)). `life_s` from the same corpus (`kit/agentx.py
+  grows with the context), from `062126` so labelled; ~~a class's per-session draws its values,
+  not a table on the shared grid (item 83 (e))~~ since 2026-12-09 a class's sessions' rows, one
+  drawn whole (main requests, sub-agents, batches, their shared prefix, and the session's pace: its
+  mean reply and its gaps' geometric mean, divided out of the reply and gap tables), the main
+  agent's opening by the position of its request (a session's first reply 0.16 of its mean, the
+  gap before its second request 0.07 of its gaps'), and a batch synchronous by its size (0.87 of
+  single sub-agents to 0.27 of six or more). `life_s` from the same corpus (`kit/agentx.py
   life`). Held out (brief item 71) by `kit/heldout.py`: the generator fitted to each half of the
   corpus against the other half's sessions replayed on an engine, chunk reads and writes under
   the pool model (since 2026-12-05). The whole fit on the whole corpus, 12 seeds: reads ~~−15 ± 20 %
@@ -98,11 +103,17 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   breaks (2026-12-08) by less: G3's stores +8.5 % against ±7 % (bootstrap −3.2 % to +15.5 %), loads
   +3.6 % inside two standard deviations, and each request's loads (W1 11.4 % of the mean, D 0.065)
   and stores (W1 14.0 %, D 0.030 within 0.05) against W1 10 % and D 0.05; the abstract against the
-  generator holds (loads −1.4 %, stores −0.7 %)~~ since the second prompt's fix (2026-12-09, at
+  generator holds (loads −1.4 %, stores −0.7 %)~~ ~~since the second prompt's fix (2026-12-09, at
   160 sessions a copy) only on each request's distributions, its loads (W1 12.6 % of the mean, D
   0.053) and stores (W1 10.1 %, D 0.033) against W1 10 % and D 0.05; every count inside (G3's
   stores +2.0 %, bootstrap −8.3 % to +7.5 %, loads −1.8 %); the abstract against the generator
-  holds (loads +1.3 %, stores +0.0 %).
+  holds (loads +1.3 %, stores +0.0 %)~~ since a session's traits are drawn together with its pace
+  (2026-12-09, at 190 sessions a copy) only on each request's loads (W1 14.0 % of the mean, D
+  0.057, against W1 10 % and D 0.05; 12.1 % at 160), sub-agent steps 6+ loading about half again
+  the corpus's at equal prompts and main step 21+ 16 % of the window against 23 %; every count
+  inside (G3's loads −8.4 %, bootstrap −13.5 % to −0.7 %; stores −6.4 %) and each request's stores
+  inside (W1 7.9 %); the abstract against the generator holds (loads +0.6 %, stores −1.5 %). The D
+  bound sits below the corpus's own noise: two halves of it differ by D 0.066.
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
@@ -176,10 +187,10 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   `g3_stores`, and `g4_loads` and `g4_stores` in the G4 abstract, brief item 74's, no draw
   moved). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
-  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ ~~120~~ 160 on B200,
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ ~~120~~ ~~160~~ 190 on B200,
   calibrated over twelve seeds pooled (brief item 90, 2026-12-04; ~~120 since the prefix breaks,
-  2026-12-08, a re-send's whole prefill holding the engine's one prefill~~ 160 since the second
-  prompt's fix, 2026-12-09).
+  2026-12-08, a re-send's whole prefill holding the engine's one prefill~~ ~~160 since the second
+  prompt's fix, 2026-12-09~~ 190 since a session's traits are drawn together, 2026-12-09).
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one
   request at a time an engine (since 2026-12-04; never slowed by the decodes it shares a step with)

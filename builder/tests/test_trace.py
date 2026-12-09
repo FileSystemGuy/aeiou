@@ -1085,6 +1085,30 @@ def test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one():
         assert '"ref": "long0"' in f0s and '"shared"' in f0s
 
 
+def test_kv_tiered_draws_a_session_s_row_and_its_pace_together():
+    """Brief item 74 (2026-12-09), in both KV abstracts as in `heldout.generate`: a session draws one of
+    its class's rows (`sv`, `so`, `sn`: the fit's `sess`, `[n_main, has_sub, n_batch, sp, fo, fg]`) and
+    takes from it together its main requests, sub-agents, batches, their shared prefix (a row's 0 drawn
+    from the class's `sp`), and its pace: a reply `fo` × the main agent's opening at its position
+    (`prof_out`, by `pos_edges`), a gap `fg` × the opening of the request after it (`prof_gap`), a
+    sub-agent's `fg` × its tool's; a batch synchronous by its size (`p_sync_size`). A class's `n_main`,
+    `n_batch`, and `p_sub`, drawn apart, and the pooled `p_sync` are gone."""
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        lets = {l["name"]: json.dumps(l["value"]) for l in walk(ast, "let")}
+        assert {"srow", "fo", "fg", "nm", "has_sub", "spl", "nb", "m_pos", "m_out", "ys_out"} <= set(lets), name
+        assert {"sv", "so", "sn", "pos_edges", "prof_out", "prof_gap", "p_sync_size"} <= set(ast["params"]), name
+        assert not {"p_sub", "p_sync"} & set(ast["params"]), name
+        for k in ("nm", "has_sub", "nb", "spl"):
+            assert '"array": "sv"' in lets[k] and '"ref": "srow"' in lets[k], (name, k)
+        assert '"ref": "fo"' in lets["m_out"] and '"array": "prof_out"' in lets["m_out"], name
+        assert '"ref": "fo"' in lets["ys_out"] and "prof_out" not in lets["ys_out"], name
+        assert '"ref": "fg"' in lets["m_gap"] and '"array": "prof_gap"' in lets["m_gap"], name
+        assert '"ref": "fg"' in lets["ys_gap"], name
+        bsync = json.dumps(next(a for a in walk(ast, "array") if a.get("name") == "bsync"))
+        assert '"array": "p_sync_size"' in bsync and '"array": "bsize"' in bsync, name
+
+
 def walk(x, kind):
     """Every node of `kind` under `x`, a document's JSON."""
     if isinstance(x, dict):

@@ -8,6 +8,7 @@ import importlib
 import importlib.util
 import itertools
 import json
+import math
 import os
 import pathlib
 import random
@@ -388,30 +389,78 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert all(len(c[w]["steps"]) and abs(sum(c[w]["steps"].values()) - 1) < 1e-3 for c in cl for w in ("main", "sub"))
     assert g["mb"] == 0 and g["cap"] == 64 * 22 + 10                          # no main-agent cut; the longest prompt
     assert len(g["prof"]) == 10
-    for k in ("p_has_sp", "p_ext_full", "p_sync"):
+    for k in ("p_has_sp", "p_ext_full"):
         assert 0 <= g[k] <= 1, k
+    assert len(g["p_sync_size"]) == 6 and "p_sync" not in g                  # by batch size (2026-12-09)
     for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "tool_sub", "t2_ext"):
         assert len(g[k]) == len(g["grid"]), k
-    # a class's per-session tables are its values (item 83 (e), 2026-12-05: a class of 16 to 92
-    # sessions on the shared grid lost its tail, 14 % of the main agent's requests): eight main
-    # requests a session, one batch, no shared prefix, the second prompt's tokens; no prefix break
-    # (~~no compaction, `dfrom` 0~~: its threshold retired for `brk`, 2026-12-08)
+    # a class's per-session draws are its sessions' rows, one drawn whole (2026-12-09, ~~its values a
+    # table, each drawn apart~~, item 83 (e)): eight main requests a session, sub-agents, one batch,
+    # a shared prefix of 4 blocks (`sp`, also the table a row's 0 is drawn from), the pace; no prefix
+    # break (~~no compaction, `dfrom` 0~~: its threshold retired for `brk`, 2026-12-08)
     for c in cl:
-        assert c["n_main"] == {"values": [8.0, 8.0]} and c["n_batch"] == {"values": [1.0, 1.0]}
-        assert "dfrom" not in c and len(c["sp"]["values"]) == 2
+        assert [x[:4] for x in c["sess"]] == [[8, 1, 1, 4], [8, 1, 1, 4]]
+        assert not {"n_main", "n_batch", "p_sub", "dfrom"} & set(c) and c["sp"] == {"values": [4.0, 4.0]}
         assert c["t2"] == {"values": [0.0]}         # no shared prefix: every first prompt is long, its second `t2_ext`'s
         assert all(isinstance(c[w]["fresh"], list) for w in ("main", "sub"))   # the step's tables keep the grid
     assert all(set(g["brk"][k]) == {0.0} for k in ("h_cut", "h_resend", "h_grow")) and g["brk"]["cut_new"] == {"values": [0.0]}
     # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's), by the
     # band of the prompt before the gap (`--bands`, here 1000 tokens): the main agent's prompts are
     # 522 to 1418 tokens, its 1 s gaps a tool's and its 91 s gaps (after every third request) a
-    # human's, each less its 2 s api_time; below 1000 tokens three tools' and a human's, from it two and one
+    # human's, each less its 2 s api_time; below 1000 tokens three tools' and a human's, from it two and one;
+    # labelled by the gap as measured, each table holds it divided by its session's pace and the opening
+    # (2026-12-09; ~~1 s and 91 s~~), a human's still 91 times a tool's at a position
     assert g["gaps"]["source"].startswith("semianalysisai/cc-traces-0")
     assert g["band_edges"] == [1000] and g["p_human_band"] == [0.25, pytest.approx(1 / 3)]
-    assert [set(t) for t in g["tool_band"]] == [{1.0}, {1.0}] and [set(t) for t in g["think_band"]] == [{91.0}, {91.0}]
+    assert all(min(h) > 10 * max(t) for h, t in zip(g["think_band"], g["tool_band"]))
     assert not {"think_main", "tool_main", "turn_steps"} & set(g)              # a turn's steps retired for the bands
     assert not any(k.startswith(("idle_l_", "idle_s_", "plong_", "lam_")) for k in g) and "n_edges" not in g
     assert "sessions" in r.stdout and "numbers" in r.stdout
+
+
+def test_agentx_sessions_fits_each_session_s_pace_and_the_main_agent_s_opening(tmp_path):
+    """`agentx.py sessions` draws a session's traits together (brief item 74, 2026-12-09): a class's
+    `sess` holds each of its sessions' rows, `[n_main, has_sub, n_batch, sp, fo, fg]`, one drawn whole,
+    so a session's length, sub-agents, and pace keep the corpus's joint law (the corpus's fast sessions
+    reach the main agent's step 21 within the hour; drawn apart, too few did). Its pace: `fo`, the mean
+    of its replies' tokens, and `fg`, the geometric mean of its gaps (each at least 0.05 s; a human's
+    long pause would set an arithmetic mean), and the reply and gap tables are fitted to what is left
+    once a session's own is divided out. The main agent's opening, by the position of its request
+    (`pos_edges`): `prof_out`, a reply's mean against the session's (arithmetic), and `prof_gap`, the
+    gap before the request's (geometric), divided out of the tables in turn. A batch is synchronous by
+    its size, `p_sync_size`, 1 to 6 and more (in the corpus 0.87 of single sub-agents, 0.27 of six).
+    Here two sessions, one twice as fast as the other: replies of 10 and 20 tokens and gaps of 1 and 2 s,
+    the main agent's first reply a fifth of the rest, and the gap before its second request half the rest."""
+    sessions = []
+    for si, pace in enumerate((1, 2)):
+        base, t, main = list(range(1000 * si, 1000 * si + 8)), 0.0, []
+        for i in range(6):
+            main.append(_req(t, base + list(range(1000 * si + 100, 1000 * si + 100 + 2 * i)), 64 * (8 + 2 * i), (2 if i == 0 else 10) * pace))
+            main[-1]["api_time"] = 0.0
+            t += (0.5 if i == 0 else 1.0) * pace
+        sessions.append(main)
+    corpus, out = tmp_path / "pace.jsonl", tmp_path / "fit.json"
+    corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
+    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000000, "-o", out)
+    assert r.returncode == 0, r.stderr
+    f = json.loads(out.read_text())
+    g, c = f["glob"], f["classes"][0]
+    fo = [(2 + 5 * 10) * p / 6 for p in (1, 2)]
+    fg = [math.exp((math.log(0.5) + 4 * math.log(1.0)) / 5) * p for p in (1, 2)]
+    assert [x[:4] for x in c["sess"]] == [[6, 0, 0, 0], [6, 0, 0, 0]]
+    assert [x[4] for x in c["sess"]] == pytest.approx(fo) and [x[5] for x in c["sess"]] == pytest.approx(fg)
+    assert g["pos_edges"] == [1, 2, 3, 6, 11, 21, 41, 81]
+    # what is left once the session's pace is divided out is the same for both: a reply 2/(52/6)
+    # of the mean at the first request and 10/(52/6) after, so the opening's profile is a fifth
+    po = g["prof_out"]
+    assert po[0] == pytest.approx(12 / 52) and po[1:4] == pytest.approx([60 / 52] * 3)   # positions 1, 2, 3-5, 6-10
+    assert po[4:] == [1.0] * 4                                                # no request there
+    assert set(round(x, 6) for x in g["out_main"]) == {1.0}                   # both divided out
+    pg = g["prof_gap"]                                                        # the gap before the second request, geometric
+    assert pg[1] == pytest.approx(0.5 / math.exp(math.log(0.5) / 5)) and pg[2] == pytest.approx(1 / math.exp(math.log(0.5) / 5))
+    assert pg[0] == 1.0 and all(x == 1.0 for x in pg[4:])
+    assert set(round(x, 6) for x in g["tool_band"][0]) == {1.0}               # every gap a tool's, under the band's edge
+    assert g["p_sync_size"] == [0.0] * 6                                      # no batch
 
 
 def test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length(tmp_path):
@@ -653,7 +702,7 @@ def test_heldout_generates_each_agent_s_prompts_from_its_own_pool_with_what_it_k
     fit = json.loads(session_fit[1].read_text())
     fresh = json.loads(json.dumps(fit))             # a variant of the four sessions' fit: half its steps fresh, its batches synchronous
     ng = len(fit["glob"]["grid"])
-    fresh["glob"].update(cap=1 << 30, mb=2, p_sync=1.0, fnew_main=[128.0] * ng, fnew_sub=[128.0] * ng)
+    fresh["glob"].update(cap=1 << 30, mb=2, p_sync_size=[1.0] * 6, fnew_main=[128.0] * ng, fnew_sub=[128.0] * ng)
     fresh["glob"]["afterF"] = {k: {"F": 0.5, "E": 0.5} for k in fresh["glob"]["afterF"]}
     z = [0.0] * len(fit["glob"]["brk"]["h_cut"])
     fresh["glob"]["brk"].update(h_cut=z, h_resend=[0.2] * len(z), h_grow=z, depth_resend={"values": [128.0]})   # a re-send now and then
@@ -753,18 +802,51 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
 
 
-def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkeypatch, session_fit):
-    """`heldout.generate` draws the main agent's gap after a prompt from the tables of the prompt's
-    band, a human's with its band's share (item 83 (e)); with no sub-agent to wait for, the gap is
-    exactly the one drawn (the four sessions' fit draws main prompts of 512 to 1408 tokens, ~~128 to
-    576~~ before their compaction at a threshold of 0 was retired, 2026-12-08; an edge at 800 splits them). A class's per-session values are drawn uniformly: here one session in
-    four of 3 main requests, the rest 9."""
+def test_heldout_draws_a_session_s_row_and_its_pace_together(monkeypatch, session_fit):
+    """`heldout.generate` draws one of its class's session rows (brief item 74, 2026-12-09) and takes
+    from it together the main agent's requests, whether it has sub-agents, its batches, their shared
+    prefix (a row's 0, a single sub-agent's, drawn from the class's `sp`), and its pace: a reply is
+    `fo` × the main agent's opening at its position (`prof_out`) × the table's, a gap `fg` × the
+    opening of the request after it (`prof_gap`) × the table's, a sub-agent's `fg` × its tool's. A
+    batch is synchronous by its size (`p_sync_size`)."""
     ho = _kit(monkeypatch, "heldout")
     f = json.loads(session_fit[1].read_text())
     n = len(f["glob"]["grid"])
     for c in f["classes"]:
-        c.update(p_sub=0.0, n_main={"values": [3.0, 9.0, 9.0, 9.0]})
-    f["glob"].update(band_edges=[800], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n])
+        c.update(sess=[[5, 1, 1, 0, 2.0, 3.0]], sp={"values": [3.0]})
+    f["glob"].update(out_main=[10.0] * n, out_sub=[4.0] * n, tool_band=[[2.0] * n, [2.0] * n], p_human_band=[0.0, 0.0], tool_sub=[1.0] * n,
+                     prof_out=[0.5] + [1.0] * 7, prof_gap=[1.0, 0.1] + [1.0] * 6, batch=[1.0] * n, spawn=[0.5] * n,
+                     p_sync_size=[1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    for seed in range(5):
+        fl, sp, pre = ho.generate(f, seed)
+        m = [r for g, r in fl if g == -1]
+        assert len(m) == 5 and len(sp) == 3
+        assert [r["out"] for r in m] == [10, 20, 20, 20, 20]
+        subs = [r for g, r in fl if g >= 0]
+        assert subs and {r["out"] for r in subs} == {8}
+        for a, b in zip(m, m[1:]):
+            if a is m[2]:                                    # the synchronous batch after the third request holds main
+                continue
+            assert round(b["t"] - a["t"] - a["api_time"], 6) == (0.6 if a is m[0] else 6.0)
+        s = [r for r in subs]
+        for a, b in zip(s, s[1:]):
+            if b["after"][0][0] == a["id"]:
+                assert round(b["t"] - a["t"] - a["api_time"], 6) == 3.0
+
+
+def test_heldout_generates_the_main_agent_s_gap_by_the_band_of_its_prompt(monkeypatch, session_fit):
+    """`heldout.generate` draws the main agent's gap after a prompt from the tables of the prompt's
+    band, a human's with its band's share (item 83 (e)); with no sub-agent to wait for, the gap is
+    exactly the one drawn (the four sessions' fit draws main prompts of 512 to 1408 tokens, ~~128 to
+    576~~ before their compaction at a threshold of 0 was retired, 2026-12-08; an edge at 800 splits them). A class's session rows are drawn uniformly: here one session in
+    four of 3 main requests, the rest 9, none with sub-agents, at the tables' pace (`fo`, `fg` 1, no opening)."""
+    ho = _kit(monkeypatch, "heldout")
+    f = json.loads(session_fit[1].read_text())
+    n = len(f["glob"]["grid"])
+    for c in f["classes"]:
+        c.update(sess=[[3, 0, 0, 0, 1.0, 1.0]] + [[9, 0, 0, 0, 1.0, 1.0]] * 3)
+    f["glob"].update(band_edges=[800], p_human_band=[0.0, 1.0], tool_band=[[2.0] * n, [3.0] * n], think_band=[[50.0] * n, [70.0] * n],
+                     prof_out=[1.0] * 8, prof_gap=[1.0] * 8)
     seen, nm = set(), collections.Counter()
     for seed in range(20):
         fl, sp, pre = ho.generate(f, seed)

@@ -105,7 +105,7 @@ parameters is compared with: per request, the whole 256-token chunks its prompt 
 many of them the session had stored before of its model (the prefix the store would hit), and how many
 are new (stored now), with totals, means, and equal shares.
 """
-import argparse, bisect, collections, datetime, json, pathlib, re, statistics
+import argparse, bisect, collections, datetime, json, math, pathlib, re, statistics
 
 from fit import conditions, kept, write
 import gaps
@@ -793,8 +793,11 @@ def sessions(a):
     steps a turn they make~~, in bands of the prompt before the gap (`--bands`; per band a human's
     table, a tool's, and the human's share, item 83 (e), 2026-12-05), a sub-agent's gaps (all a tool's), growth, batch sizes, spawn points, and
     synchrony (DESIGN_REVIEW.md §3.100, "Stage 4's points" (1) and (2): the long-gap state retired). A
-    class's per-session draws (`n_main`, `n_batch`, `sp`, `t2`, ~~`dfrom`~~) are its values, not a table
-    (item 83 (e)). The main agent's prefix breaks (`brk`, brief item 74, 2026-12-08, replacing a
+    class's per-session draws (~~`n_main`, `n_batch`,~~ `sp`, `t2`, ~~`dfrom`~~) are its values, not a table
+    (item 83 (e)); since 2026-12-09 a session's traits are drawn together, its row of the class's `sess`,
+    `[n_main, has_sub, n_batch, sp, fo, fg]` (`fo` its replies' mean, `fg` its gaps' geometric mean, its
+    pace, divided out of the reply and gap tables), with the main agent's opening by the position of its
+    request (`pos_edges`, `prof_out`, `prof_gap`), and a batch synchronous by its size (`p_sync_size`). The main agent's prefix breaks (`brk`, brief item 74, 2026-12-08, replacing a
     compaction's threshold, `dfrom` and `p_nodeep`, and its `keepC` and `cutnewC`): every block past a
     break is new, a block's hash covering every token before it; by band of the prompt before
     (`--break-bands`), each kind's share of the main agent's requests from the third on, a cut (under
@@ -824,6 +827,8 @@ def sessions(a):
         return {'values': sorted(float(x) for x in v) or [0.0]}
     sess = []
     GL = collections.defaultdict(list); GLK = collections.defaultdict(collections.Counter); PROF = collections.defaultdict(list)
+    POS = collections.defaultdict(list)             # a main reply's or gap's position: the request's, the request after the gap's
+    BANDP = {w: [[] for _ in range(len(EDGES) + 1)] for w in ('human', 'tool')}
     with open(a.corpus) as f:
         for ti, line in enumerate(f):
             if SUB is not None and ti % 2 != SUB: continue
@@ -837,7 +842,7 @@ def sessions(a):
                 ch = chunk_ids(h, r['in'], CT // BL, CT); new = sum(1 for x in ch if x not in store)
                 store.update(ch)
                 rm = max(rm, r['in']) if who == 'main' else rm
-                GL['out_' + who].append(r['out']); GL['api_' + who].append(r.get('api_time', 0.0))
+                s.setdefault('outs', []).append((who, r['out'], i)); GL['api_' + who].append(r.get('api_time', 0.0))
                 p = prev.get(g); c = common(p, h) if p is not None else 0
                 wr += r['in'] // CT - min(c * BL // CT, r['in'] // CT); prev[g] = h
                 if not T:
@@ -913,21 +918,32 @@ def sessions(a):
             M = grp.get(-1, []); s['n_main'] = max(1, len(M))
             s['sub_turns'] = [len(v) for g, v in grp.items() if g >= 0]; s['n_sub'] = len(s['sub_turns'])
             s['sp'] = len(shared_prefix(fl, CT // BL))
+            # the session's pace (2026-12-09): `fo`, its replies' mean, and `fg`, its gaps' geometric mean
+            # (each at least 0.05 s, so a human's long pause sets no session's pace); the tables take what
+            # is left once they are divided out (between sessions 14 % of the corpus's log-reply variance
+            # and 15 % of its log-gap variance, 2 % and 6 % drawn apart)
+            s['fo'] = max(1.0, sum(x for _, x, _ in s['outs']) / len(s['outs']))
+            for w_, x, i_ in s['outs']:
+                GL['out_' + w_].append(x / s['fo'])
+                if w_ == 'main': POS['out'].append(i_ + 1)
+            gall = [max(0.0, b['t'] - a['t'] - a.get('api_time', 0.0)) for v in grp.values() for a, b in zip(v, v[1:])]
+            s['fg'] = math.exp(sum(math.log(max(0.05, x)) for x in gall) / len(gall)) if gall else 1.0
             for g, v in grp.items():
                 who = 'main' if g < 0 else 'sub'
                 gs_ = [max(0.0, b['t'] - a['t'] - a.get('api_time', 0.0)) for a, b in zip(v, v[1:])]
                 GL['idle_' + who] += gs_
                 if who == 'sub':                    # nobody types to a sub-agent: its gaps are its tools'
-                    GL['tool_sub'] += gs_
+                    GL['tool_sub'] += [x / s['fg'] for x in gs_]
                     continue
                 # the main agent's: each gap a human's (think time, a turn's end) or a tool's, by the
                 # classifier on the gap alone (`gaps.py`), in the band of the prompt before it (item 83
                 # (e), 2026-12-05: the corpus's gap grows with the context, 0.6 s at the median under
                 # 50k tokens and 7.9 s over 400k, a human's 10 % to 24 %, which a turn's steps drawn
                 # apart from the prompt missed)
-                for a_, x_ in zip(v, gs_):
+                for j_, (a_, x_) in enumerate(zip(v, gs_)):
                     k_ = bisect.bisect_right(EDGES, a_['in'])
-                    BAND['human' if gaps.classify(GT, x_) == 'human' else 'tool'][k_].append(x_)
+                    w_ = 'human' if gaps.classify(GT, x_) == 'human' else 'tool'
+                    BAND[w_][k_].append(x_ / s['fg']); BANDP[w_][k_].append(j_ + 2)
             S = sorted((v[0]['t'], max(r['t'] + r.get('api_time', 0) for r in v), g) for g, v in grp.items() if g >= 0)
             i = 0; bs = []
             while i < len(S):
@@ -955,15 +971,37 @@ def sessions(a):
     C = []
     for b in bins:
         def col(f, who): return [y for x in b for y in x[f][who]]
-        subbed = [x for x in b if x['n_sub']]
-        C.append(dict(weight=len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'), n_main=values([x['n_main'] for x in b]), p_sub=len(subbed) / len(b), n_batch=values([x['n_batch'] for x in subbed]), sp=values([x['sp'] for x in subbed]),
+        # a session's traits drawn together, its row (2026-12-09; ~~`n_main`, `p_sub`, `n_batch`, `sp`
+        # each drawn apart~~): `sp` is left a table of the class's sub-agents' shared prefixes, a row's 0
+        # (a single sub-agent, nothing to share) drawn from it
+        C.append(dict(weight=len(b), target=rw_(b, 'mean'), target_wpr=rw_(b, 'wpr'), target_main=rw_(b, 'main'),
+            sess=[[x['n_main'], 1 if x['n_sub'] else 0, x['n_batch'], x['sp'], x['fo'], x['fg']] for x in b],
+            sp=values([x['sp'] for x in b if x['n_sub'] and x['sp']]),
             t2=values([y for x in b for y in x['t2']]),
             main=dict(dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
             sub=dict(steps=mix([x['steps']['sub'] for x in b]), rate=tab(col('rw', 'sub')), fresh=tab(col('fresh', 'sub')), keepT=tab(col('keepT', 'sub')), keepD=tab(col('keepD', 'sub')), cutnew=tab(col('cutnew', 'sub')), cutnewT=tab(col('cutnewT', 'sub')), turns=tab([y for x in b for y in x['sub_turns']]))))
     for k in ('fnew_main', 'fnew_sub', 't2_ext'):
         GL[k]                                           # the generator reads them, empty or not
+    # the main agent's opening by the position of its request (2026-12-09): a reply's mean against the
+    # session's (arithmetic) and a gap's against the session's (geometric, the gap's position the request
+    # after it), each divided out of its tables; in the corpus a session's first reply is 0.16 of its
+    # mean and the gap before its second request 0.07 of its gaps', which drawn alike were near 1
+    PE = [1, 2, 3, 6, 11, 21, 41, 81]
+    pb = lambda k: bisect.bisect_right(PE, k) - 1            # noqa: E731
+    def opening(v, pos, lg):
+        f = (lambda x: math.log(max(0.05, x))) if lg else (lambda x: x)
+        m = sum(map(f, v)) / max(1, len(v)); acc = collections.defaultdict(list)
+        for x, p in zip(v, pos): acc[pb(p)].append(f(x))
+        return [((math.exp(sum(acc[j]) / len(acc[j]) - m) if lg else sum(acc[j]) / len(acc[j]) / m) if acc[j] else 1.0) for j in range(len(PE))]
+    PO = opening(GL['out_main'], POS['out'], False)
+    GL['out_main'] = [x / PO[pb(p)] for x, p in zip(GL['out_main'], POS['out'])]
+    PG = opening([x for w in BAND for t in BAND[w] for x in t], [p for w in BANDP for t in BANDP[w] for p in t], True)
+    for w in BAND:
+        BAND[w] = [[x / PG[pb(p)] for x, p in zip(t, tp)] for t, tp in zip(BAND[w], BANDP[w])]
+    print('the main agent\'s opening by position %s: reply %s, gap %s' % (PE, [round(x, 2) for x in PO], [round(x, 2) for x in PG]))
     G = {k: tab(v) for k, v in GL.items() if k not in ('ext_full', 'sync', 'has_sp')}
-    ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / len(GL['has_sp']); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])
+    G['pos_edges'], G['prof_out'], G['prof_gap'] = PE, PO, PG
+    ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / max(1, len(GL['has_sp'])); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])
     G['gaps'] = {k: GT[k] for k in ('bins', 'source', 'evaluated')}
     G['band_edges'] = EDGES
     G['think_band'] = [tab(x) for x in BAND['human']]
@@ -976,7 +1014,11 @@ def sessions(a):
                     h_grow=[x / n for x, n in zip(BRK['grow'], nb_)], depth_cut=values(BRK['depth_cut']), depth_resend=values(BRK['depth_resend']),
                     depth_grow=values(BRK['depth_grow']), cut_new=values(BRK['cut_new']), resend=values(BRK['ratio']), grow_to=values(BRK['grow_to']))
     print('prefix breaks a main request by band (cut, re-send, grow)', [[round(G['brk'][k][j], 4) for k in ('h_cut', 'h_resend', 'h_grow')] for j in range(len(nb_))])
-    G['p_ext_full'] = sum(GL['ext_full']) / len(GL['ext_full']); G['p_sync'] = sum(GL['sync']) / len(GL['sync']); G['cap'] = max(x['maxin'] for x in sess); G['mb'] = MB; G['grid'] = GRID
+    G['p_ext_full'] = sum(GL['ext_full']) / len(GL['ext_full']); BS = collections.defaultdict(list)
+    for n_, y_ in zip(GL['batch'], GL['sync']): BS[min(n_, 6)].append(y_)
+    # a batch synchronous by its size (2026-12-09; ~~one share, 0.77~~): in the corpus 0.87 of single sub-agents, 0.27 of six or more
+    G['p_sync_size'] = [sum(BS[k]) / max(1, len(BS[k])) for k in range(1, 7)]; print('a batch synchronous by size', [round(x, 2) for x in G['p_sync_size']])
+    G['cap'] = max(x['maxin'] for x in sess); G['mb'] = MB; G['grid'] = GRID
     with open(a.out, 'w') as f_:
         json.dump(dict(classes=C, glob=G), f_)
     def count(o): return 1 if not isinstance(o, (dict, list)) else sum(count(v) for v in (o.values() if isinstance(o, dict) else o))

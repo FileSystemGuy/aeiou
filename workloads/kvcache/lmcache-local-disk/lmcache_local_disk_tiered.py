@@ -123,13 +123,23 @@ def _tables():
 tab, off = _tables()
 # a class's per-session draws as its values, one drawn uniformly (item 83 (e), 2026-12-05): `vals`
 # holds them, fixed point, and table t of class c starts at vo[t × NC + c] and has vn[t × NC + c]
-VK = ('n_main', 'n_batch', 'sp', 't2')         # ~~'dfrom'~~: a compaction's threshold retired for the prefix breaks, 2026-12-08
+VK = ('sp', 't2')         # ~~'dfrom'~~: a compaction's threshold retired for the prefix breaks, 2026-12-08; ~~'n_main', 'n_batch'~~ a session's row's, 2026-12-09
 vals, vo, vn = [], [], []
 for _k in VK:
     for _c in CL:
         vo.append(len(vals))
         vn.append(len(_c[_k]['values']))
         vals.extend(round(x * S) for x in _c[_k]['values'])
+# a class's sessions, one drawn whole (brief item 74, 2026-12-09; `agentx.py sessions`' `sess`): a row of
+# SW, [n_main, has_sub, n_batch, sp, fo, fg], its pace `fo` (a reply's tokens) and `fg` (a gap's seconds)
+# fixed point × SV; class c's rows start at row so[c] and are sn[c]
+SW, SV = 6, 1000
+sv, so, sn = [], [], []
+for _c in CL:
+    so.append(len(sv) // SW)
+    sn.append(len(_c['sess']))
+    for _r in _c['sess']:
+        sv.extend([int(_r[0]), int(_r[1]), int(_r[2]), int(_r[3]), round(_r[4] * SV), round(_r[5] * SV)])
 # the main agent's prefix breaks (brief item 74, 2026-12-08; `agentx.py sessions`' `brk`): their values,
 # the corpus's, one drawn uniformly, fixed point; table t starts at bo[t] and has bn[t]
 BRK = G['brk']
@@ -206,7 +216,14 @@ def shape(name, doc, g4):
     w.param("band_edges", G['band_edges'], unit="tokens", doc="[load, fitted] the bands of the prompt before a main-agent gap")
     w.param("p_human", [round(x * S) for x in G['p_human_band']], doc="[load, fitted] a main-agent gap is a human's, by band")
     w.param("prof", [round(x * S) for x in G['prof']], doc="[load, fitted] the main agent's growth by tenth of its session")
-    w.param("p_sub", [round(c['p_sub'] * S) for c in CL], doc="[load, fitted] a session has sub-agents, by class")
+    w.param("sv", sv, doc="[load, fitted] a class's sessions, a row of 6 each: main requests, has sub-agents, batches, their shared "
+            "prefix in blocks (0: drawn from `sp`), and its pace, a reply's mean tokens and a gap's geometric mean in seconds, × 1000")
+    w.param("so", so, doc="[load, fitted] the row class c's sessions start at in sv")
+    w.param("sn", sn, doc="[load, fitted] how many sessions class c has in sv")
+    w.param("pos_edges", G['pos_edges'], unit="count", doc="[load, fitted] the main agent's request positions, from 1, its opening is fitted by")
+    w.param("prof_out", [round(x * S) for x in G['prof_out']], doc="[load, fitted] a main reply against its session's mean, by position")
+    w.param("prof_gap", [round(x * S) for x in G['prof_gap']], doc="[load, fitted] a main gap against its session's, by the position of the request after it")
+    w.param("p_sync_size", [round(x * S) for x in G['p_sync_size']], doc="[load, fitted] a batch is synchronous, by its size 1 to 6 and more")
     w.param("brk_edges", BRK['edges'], unit="tokens", doc="[load, fitted] the bands of the prompt before a main-agent prefix break")
     for bk in ('cut', 'resend', 'grow'):
         w.param("brk_" + bk, [round(x * S) for x in BRK['h_' + bk]],
@@ -215,7 +232,7 @@ def shape(name, doc, g4):
     w.param("bo", bo, doc="[load, fitted] where break table t starts in bv: " + ", ".join(BK))
     w.param("bn", bn, doc="[load, fitted] how many values break table t has")
     w.param("p_d_small", [round(c['main']['p_D_small'] * S) for c in CL], doc="[load, fitted] a deep cut of a small tip, by class")
-    for pname in ('p_has_sp', 'p_ext_full', 'p_sync'):
+    for pname in ('p_has_sp', 'p_ext_full'):
         w.param(pname, round(G[pname] * S), doc="[load, fitted]")
     w.param("cap", G['cap'], unit="tokens", doc="[load, fitted] the longest prompt: the main agent's context at it is cut when nothing else breaks it, a sub-agent's cut deep")
     w.param("mb", G['mb'], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
@@ -417,25 +434,39 @@ def shape(name, doc, g4):
         # sent: the agent's own pool holds every prompt of it but the first
         with c.when(i >= 1):
             c.publish(tl, len=ln, seq=sq)
-        out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) // S))
+        # the reply: the session's pace × the table's, the main agent's × its opening at its position (2026-12-09)
+        fo = extra['fo']
+        if W == 'main':
+            pb = 0
+            for j in range(1, len(G['pos_edges'])):
+                pb = when(i + 1 >= P.pos_edges[j], j, pb)
+            pb = c.let(N('pos'), pb)
+            out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV * P.prof_out[pb] // S // S))
+        else:
+            out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV // S))
         return ln, out, kept, sq
 
 
-    def gap(c, tag, who, ln=None):
+    def gap(c, tag, who, fg, ln=None, i=None):
         """The gap after a step, in milliseconds (stage 4, point (2)): a sub-agent's a tool's time; the
         main agent's a human's think time, a turn's end, or a tool's time (`kit/gaps.py`'s labels),
         ~~the steps a turn drawn when a turn starts~~ drawn from the tables of the band of the step's
         prompt of `ln` blocks, a human's with that band's share (item 83 (e), 2026-12-05: the corpus's
-        gap grows with the context, which a turn's steps drawn apart from it missed)."""
+        gap grows with the context, which a turn's steps drawn apart from it missed). Since 2026-12-09
+        × the session's pace `fg`, the main agent's × the opening of the request after it, at `i` + 2."""
         if who == 'sub':
-            return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') // 1000)
+            return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') * fg // SV // 1000)
         band = 0
         for j in range(len(G['band_edges'])):
             band = when(ln * BL >= P.band_edges[j], j + 1, band)
         band = c.let(tag + 'band', band)
         human = c.let(tag + 'human', chance(c, tag + 'human_u', P.p_human[band]))
         think, tool = inv(c, tag + 'think', 'b.think', band), inv(c, tag + 'tool', 'b.tool', band)
-        return c.let(tag + 'gap', when(human, think, tool) // 1000)
+        gb = 0
+        for j in range(1, len(G['pos_edges'])):
+            gb = when(i + 2 >= P.pos_edges[j], j, gb)
+        gb = c.let(tag + 'gpos', gb)
+        return c.let(tag + 'gap', when(human, think, tool) * fg // SV // 1000 * P.prof_gap[gb] // S)
 
 
     def prefill_ns(c, tag, ln, kept):
@@ -746,6 +777,7 @@ def shape(name, doc, g4):
             sa.compute(st * 1000)
             hsp = sa.let(pre + "hsp", chance(sa, pre + "hsp_u", P.p_has_sp))
             spf = sa.let(pre + "spf", blocks(inv(sa, pre + "past", 'g.sub_past')))
+            fo, fg = sess.ref("fo"), sess.ref("fg")
             rlen, rseq, rkeep = reused(sa, tl, pre + 'sf_', blocks(inv(sa, pre + "first", 'g.sub_first')), blocks(inv(sa, pre + "first_new", 'g.first_new')), pub=mpub)
             own = tl_all.group(sess.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
             first = (sa.let(pre + "fl", when(hsp, spl + max_(1, spf), rlen)),
@@ -754,8 +786,8 @@ def shape(name, doc, g4):
             nturns = sa.let(pre + "ns", max_(1, (inv(sa, pre + "turns", 'sub.turns', cls) + S // 2) // S))
             rate_s = sa.let(pre + "rate_s", inv(sa, pre + "rate_q", 'sub.rate', cls))
             with sa.loop(pre + "j", nturns) as j:
-                ln2, out2, kp2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s), pre + "s_")
-                gp2 = gap(sa, pre + "s_", 'sub')
+                ln2, out2, kp2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, fo=fo), pre + "s_")
+                gp2 = gap(sa, pre + "s_", 'sub', fg)
                 dem2 = prefill_ns(sa, pre + "s_", ln2, kp2)
                 step(sa, pre + "s_", 'sub', ln2, kp2, out2, gp2, sq2, dem2)
                 demand(sa, ln2, kp2, out2, gp2, sq2)
@@ -806,11 +838,18 @@ def shape(name, doc, g4):
                     IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
                     sess.compute(sess.draw("arrive", uniform(0, HWM * 1000)) * 1_000_000)
                     cls = sess.let("cls", draw(P.cls))
-                    nm = sess.let("nm", max_(1, (vinv(sess, "n_main", 'n_main', cls) + S // 2) // S))
+                    # one of the class's sessions, its traits together (brief item 74, 2026-12-09; ~~`n_main`,
+                    # `p_sub`, `n_batch`, `sp` drawn apart~~): main requests, sub-agents, batches, their shared
+                    # prefix (a row's 0, a single sub-agent's, drawn from the class's `sp`), and its pace
+                    srow = sess.let("srow", (P.so[cls] + sess.draw("srow_u", uniform(0, S)) * P.sn[cls] // S) * SW)
+                    nm = sess.let("nm", max_(1, P.sv[srow]))
+                    fo = sess.let("fo", P.sv[srow + 4])
+                    fg = sess.let("fg", P.sv[srow + 5])
                     rate_m = sess.let("rate_m", inv(sess, "main_rate", 'main.rate', cls))
-                    has_sub = sess.let("has_sub", chance(sess, "has_sub_u", P.p_sub[cls]))
-                    spl = sess.let("spl", when(has_sub, max_(1, (vinv(sess, "sp_len", 'sp', cls) + S // 2) // S), 0))
-                    nb = sess.let("nb", when(has_sub, max_(1, (vinv(sess, "n_batch", 'n_batch', cls) + S // 2) // S), 0))
+                    has_sub = sess.let("has_sub", P.sv[srow + 1] > 0)
+                    spr = vinv(sess, "sp_len", 'sp', cls)
+                    spl = sess.let("spl", when(has_sub, max_(1, when(P.sv[srow + 3] > 0, P.sv[srow + 3], (spr + S // 2) // S)), 0))
+                    nb = sess.let("nb", when(has_sub, max_(1, P.sv[srow + 2]), 0))
                     f0 = sess.let("f0", max_(1, blocks(inv(sess, "first_main", 'g.first_main'))))
                     # a batch's draws, once a session: segment and fraction apart, so each is one draw
                     seg = list(range(NG - 1))
@@ -822,7 +861,8 @@ def shape(name, doc, g4):
                     A = lambda n: ArrayRef(n)
                     sess.bspawn = sess.array("bspawn", nb, "bspawn_i", lambda bb: inv_at(A("sp_s")[bb], A("sp_f")[bb], 'g.spawn'))
                     sess.bsize = sess.array("bsize", nb, "bsize_i", lambda bb: max_(1, (inv_at(A("bz_s")[bb], A("bz_f")[bb], 'g.batch') + S // 2) // S))
-                    sess.bsync = sess.array("bsync", nb, "bsync_i", lambda bb: A("bsy_u")[bb] < P.p_sync)
+                    # a batch synchronous by its size (2026-12-09; ~~one share, `p_sync`~~)
+                    sess.bsync = sess.array("bsync", nb, "bsync_i", lambda bb: A("bsy_u")[bb] < P.p_sync_size[min_(A("bsize")[bb], 6) - 1])
                     # the main agent's shared prefix, its tools and system prompt, `mb` blocks the same in every
                     # session: a first prompt that long opens with it, a shorter one is a side call sharing
                     # nothing (2026-12-07: in the corpus 293 sessions of 393, ~~its first `mb` blocks shared~~)
@@ -830,8 +870,8 @@ def shape(name, doc, g4):
                     f0s = sess.let("f0s", when(long0, cat(shared(0, P.mb), fresh(f0 - P.mb)), fresh(f0)))
                     tl = tl_all.group(sess.index * LANES)                     # the main agent's own pool
                     with sess.loop("i", nm) as i:
-                        ln, out, kept, sq = chain(sess, tl, i, 'main', nm, (f0, f0s, when(long0, P.mb, 0)), cls, dict(rate=rate_m), 'm_')
-                        gp = gap(sess, 'm_', 'main', ln)
+                        ln, out, kept, sq = chain(sess, tl, i, 'main', nm, (f0, f0s, when(long0, P.mb, 0)), cls, dict(rate=rate_m, fo=fo), 'm_')
+                        gp = gap(sess, 'm_', 'main', fg, ln, i)
                         dem = prefill_ns(sess, 'm_', ln, kept)
 
                         def batches():

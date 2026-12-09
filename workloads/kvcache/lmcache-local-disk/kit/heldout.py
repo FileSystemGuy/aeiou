@@ -72,7 +72,8 @@ def generate(D, seed):
     main agent breaks its prefix as the fit's `brk` says (2026-12-08), ~~compacts at a threshold drawn
     from `dfrom`, drawn again after each~~: by the band of the prompt before, a cut (a summary), a
     re-send (the context again), or a grow, at a depth drawn, every block past it new; a prompt at
-    `cap` is cut when nothing else breaks it."""
+    `cap` is cut when nothing else breaks it. A session's traits and pace are one of its class's sessions'
+    (2026-12-09), the main agent's opening by position."""
     G = D['glob']
     GR = G['grid']
     r = random.Random(seed)
@@ -89,6 +90,13 @@ def generate(D, seed):
     def kind(m):
         return r.choices(list(m), list(m.values()))[0]
     P = r.choices(D['classes'], [c['weight'] for c in D['classes']])[0]
+    # one of the class's sessions, its traits together (2026-12-09): its main requests, whether it has
+    # sub-agents, its batches, their shared prefix, and its pace, `fo` and `fg`
+    nm, has_sub, nbat, sp0, FO, FG = P['sess'][min(len(P['sess']) - 1, int(r.random() * len(P['sess'])))]
+    PE = G['pos_edges']
+
+    def opening(prof, k):                       # the main agent's opening at its request's position k, from 1
+        return prof[bisect.bisect_right(PE, k) - 1]
     ids = itertools.count()
 
     def fresh(n):
@@ -181,22 +189,26 @@ def generate(D, seed):
                 rm = max(rm, len(h) * BL)
             yield h, kept, k
 
-    def times(who, n=0):
-        x = dict(out=max(1, int(inv(G['out_' + who]))), api=inv(G['api_' + who]))
+    def times(who, n=0, k=0):
+        """A request's reply, service time, and the gap after it: the reply the session's `fo` × the table's,
+        the main agent's × its opening at its position `k`; the gap the session's `fg` × the table's, the
+        main agent's × the opening of the request after it (2026-12-09)."""
+        x = dict(out=max(1, int(FO * (opening(G['prof_out'], k) if who == 'main' else 1.0) * inv(G['out_' + who]))), api=inv(G['api_' + who]))
         if who == 'sub':
-            x['idle'] = inv(G['tool_sub'])
+            x['idle'] = FG * inv(G['tool_sub'])
             return x
-        k = bisect.bisect_right(G['band_edges'], n)    # the main agent's gap by the band of the prompt before it
-        x['idle'] = inv(G['think_band'][k]) if r.random() < G['p_human_band'][k] else inv(G['tool_band'][k])
+        b = bisect.bisect_right(G['band_edges'], n)    # the main agent's gap by the band of the prompt before it
+        x['idle'] = FG * opening(G['prof_gap'], k + 1) * (inv(G['think_band'][b]) if r.random() < G['p_human_band'][b] else inv(G['tool_band'][b]))
         return x
 
-    nm = max(1, round(inv(P['n_main'])))
+    nm = max(1, int(nm))
     sp, batches = [], {}
-    if r.random() < P['p_sub']:
-        sp = fresh(int(round(inv(P['sp']))))
-        for _ in range(max(1, round(inv(P['n_batch'])))):
+    if has_sub:
+        sp = fresh(int(sp0 or round(inv(P['sp']))))    # a single sub-agent's 0: the class's
+        for _ in range(max(1, int(nbat))):
             at = min(nm - 1, int(inv(G['spawn']) * nm))
-            batches.setdefault(at, []).append((max(1, round(inv(G['batch']))), r.random() < G['p_sync']))
+            size = max(1, round(inv(G['batch'])))
+            batches.setdefault(at, []).append((size, r.random() < G['p_sync_size'][min(size, 6) - 1]))
     fl, gids, seq = [], itertools.count(), itertools.count()
 
     def emit(gid, hk, t0, x, L):
@@ -230,7 +242,7 @@ def generate(D, seed):
             L['it'] = chain('sub', max(1, round(inv(P['sub']['turns']))), first, P['sub'], [])
         h = next(L['it'], None)
         if L['who'] == 'main':
-            x = times('main', len(h[0]) * BL)
+            x = times('main', len(h[0]) * BL, L['m'] + 1)
             emit(-1, h, t, x, L)
             end = t + x['api']
             L['x'] = x
