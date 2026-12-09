@@ -393,14 +393,17 @@ def shape(name, doc, g4):
         ln = when(k == F, flen, when((k == E) | (k == O), when(full, plen, plen - 1) + max_(1, d // BL), cl_))
         sq = when(k == F, fseq, cat(prefix(pseq, keep), fresh(ln - keep)))
         if W == 'main':                             # the second prompt, the session's real start
-            new2 = c.let(N('new2'), blocks(inv(c, N('t2new'), 'g.t2_new')))
-            n2 = max_(blocks(vinv(c, N('t2len'), 't2', cls)), new2)
-            # after a side call shorter than the shared prefix, a second prompt that long opens with all of
-            # it, kept, and goes on fresh (2026-12-07: in the corpus 276 of 276); else it keeps of the first
-            side = c.let(N('side2'), (first[0] < P.mb) & (P.mb <= n2))
-            keep2 = when(side, P.mb, min_(n2 - new2, first[0]))
-            ln = when(i == 1, when(side, n2, keep2 + max_(1, new2)), ln)
-            sq = when(i == 1, when(side, cat(shared(0, P.mb), fresh(n2 - P.mb)), cat(prefix(pseq, keep2), fresh(max_(1, new2)))), sq)
+            # by the first's length (2026-12-09): after a first as long as the shared prefix, the whole
+            # first, kept, and `t2_ext` new (in the corpus 82 of 82); after a side call shorter than the
+            # prefix, `t2` alone (~~the larger of it and `t2_new`, kept of the first~~), a second prompt
+            # that long opening with all of the prefix, kept, and going on fresh (2026-12-07: 276 of 276),
+            # a shorter one the prefix's start, all of it kept (17 of 17 write nothing)
+            ext2 = max_(1, blocks(inv(c, N('t2ext'), 'g.t2_ext')))
+            n2 = max_(1, blocks(vinv(c, N('t2len'), 't2', cls)))
+            side = c.let(N('side2'), first[0] < P.mb)
+            keep2 = when(side, min_(n2, P.mb), first[0])
+            ln = when(i == 1, when(side, n2, first[0] + ext2), ln)
+            sq = when(i == 1, when(side, cat(shared(0, keep2), fresh(n2 - keep2)), cat(prefix(pseq, first[0]), fresh(ext2))), sq)
             keep = when(i == 1, keep2, keep)
         kept = c.let(N('kept'), when(i == 0, first[2], keep))
         ln = c.let(N('len'), when(i == 0, first[0], ln))

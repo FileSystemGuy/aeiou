@@ -94,11 +94,15 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   is **outside** against the corpus's own sessions on the same engine, ~~G3's stores +22.8 % against
   ±7 % and each request's loads and stores by their distributions (loads +17.5 %, inside two
   standard deviations), about 8 points of the stores the corpus's reuse of prompts across agents,
-  which the generator forbids; being chased~~ since the main agent's shared prefix and prefix
+  which the generator forbids; being chased~~ ~~since the main agent's shared prefix and prefix
   breaks (2026-12-08) by less: G3's stores +8.5 % against ±7 % (bootstrap −3.2 % to +15.5 %), loads
   +3.6 % inside two standard deviations, and each request's loads (W1 11.4 % of the mean, D 0.065)
   and stores (W1 14.0 %, D 0.030 within 0.05) against W1 10 % and D 0.05; the abstract against the
-  generator holds (loads −1.4 %, stores −0.7 %).
+  generator holds (loads −1.4 %, stores −0.7 %)~~ since the second prompt's fix (2026-12-09, at
+  160 sessions a copy) only on each request's distributions, its loads (W1 12.6 % of the mean, D
+  0.053) and stores (W1 10.1 %, D 0.033) against W1 10 % and D 0.05; every count inside (G3's
+  stores +2.0 %, bootstrap −8.3 % to +7.5 %, loads −1.8 %); the abstract against the generator
+  holds (loads +1.3 %, stores +0.0 %).
 - *Estimated, not measured:* a request's compute, P3's prefill and decode constants for Scout on
   ~~eight H100s~~ eight B200s in FP8 (since 2026-12-04; the two `agentx-tiered` cases keep the
   H100's) from a roofline (`compute_interim` 1), until a capture calibrates them; no measurement of
@@ -172,9 +176,10 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   `g3_stores`, and `g4_loads` and `g4_stores` in the G4 abstract, brief item 74's, no draw
   moved). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
-  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ 120 on B200,
-  calibrated over twelve seeds pooled (brief item 90, 2026-12-04; 120 since the prefix breaks,
-  2026-12-08, a re-send's whole prefill holding the engine's one prefill).
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ ~~120~~ 160 on B200,
+  calibrated over twelve seeds pooled (brief item 90, 2026-12-04; ~~120 since the prefix breaks,
+  2026-12-08, a re-send's whole prefill holding the engine's one prefill~~ 160 since the second
+  prompt's fix, 2026-12-09).
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one
   request at a time an engine (since 2026-12-04; never slowed by the decodes it shares a step with)
@@ -524,7 +529,11 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   main agent's shared prefix is `mb` blocks, its tools and system prompt, the same in every
   session (31 distinct over the corpus's 393 sessions): a first prompt that long opens with it, a
   shorter one is a side call sharing nothing (293 sessions of 393), and a second prompt that long
-  after it opens with all of it (276 of 276), ~~the first prompt's first `mb` blocks~~. From its
+  after it opens with all of it (276 of 276), ~~the first prompt's first `mb` blocks~~, a shorter
+  one is the prefix's start (17 of 17 write nothing), each sized by a class's `t2` alone; a second
+  prompt after a first that long is all of the first, kept, and `t2_ext` new (82 of 82; since
+  2026-12-09, ~~a share of the first and `t2_new`'s new blocks~~, the second prompt's writes 344
+  blocks a session against the corpus's 342, from 440). From its
   third prompt the main agent breaks its prefix by the band of the prompt before (`brk_edges`):
   a cut (a summary, 0.24 a session in the corpus), a re-send (the context again after a change near
   its start, 0.65), or a grow (0.19), each kept to a depth drawn from the corpus's (at or just past

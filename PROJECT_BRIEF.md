@@ -1836,8 +1836,14 @@ numbers; the order is this note's.
     recalibrated to `sessions_copy` 120; the verdict rerun: link 1 holds, link 2 outside by less
     (stores +8.5 % against ±7 %, bootstrap −3.2 % to +15.5 %; each request's loads W1 11.4 %,
     D 0.065, and stores W1 14.0 %). **Left:** link 2's per-request distributions and the stores'
-    last points; breaks spread over too many sessions (a class's own chances); the second prompt's
-    writes (458 blocks against 341).
+    last points; breaks spread over too many sessions (a class's own chances); ~~the second prompt's
+    writes (458 blocks against 341)~~. **Done 2026-12-09** (`DESIGN_REVIEW.md` §3.100, "Item 74: the
+    main agent's second prompt by the first's length"): the second prompt fitted and drawn by the
+    first's length (after a long first, the whole first and `t2_ext` new; after a side call, `t2`
+    alone; `t2_new` gone), 344 new blocks a session against the corpus's 342; Scout recalibrated
+    to `sessions_copy` 160; the verdict rerun: link 1 holds, link 2's counts all inside (stores
+    +2.0 %), link 2 outside on each request's loads (W1 12.6 %, D 0.053) and stores (W1 10.1 %).
+    **Left:** those per-request distributions; breaks spread over too many sessions.
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2457,7 +2463,7 @@ numbers; the order is this note's.
 
 90. **A load point's knob calibrated over several seeds (raised 2026-12-04 while building stage
     6's deferred work of item 83 (i); queued by the user the same day, "queue the calibration";
-    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` ~~160~~ ~~140 (after item 71's rerun fixed the fit's tables)~~ 120 (after brief item 74's prefix breaks, 2026-12-08)
+    ~~not started~~ built the same day with the Scout case moved to B200 in FP8, `sessions_copy` ~~160~~ ~~140 (after item 71's rerun fixed the fit's tables)~~ ~~120 (after brief item 74's prefix breaks, 2026-12-08)~~ 160 (after item 74's second prompt, 2026-12-09)
     over twelve seeds pooled, the catalog judging the pooled floor; `DESIGN_REVIEW.md` §3.100, "Draw
     sites named by their binding: proposed" and "Scout's variance, and the case moved to B200";
     WGRulesToDo 52).** A

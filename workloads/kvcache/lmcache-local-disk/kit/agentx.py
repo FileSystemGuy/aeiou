@@ -799,7 +799,9 @@ def sessions(a):
     break is new, a block's hash covering every token before it; by band of the prompt before
     (`--break-bands`), each kind's share of the main agent's requests from the third on, a cut (under
     0.7 of the prompt before), a re-send (0.7 to 1.1), or a grow (past 1.1), and as values each
-    kind's depth (tokens kept), a cut's new tokens, a re-send's ratio, and a grow's size. Blocks of 64 tokens (the corpus's
+    kind's depth (tokens kept), a cut's new tokens, a re-send's ratio, and a grow's size. The main
+    agent's second prompt by the first's length (2026-12-09): after a side call its size, a class's `t2`;
+    after a first as long as the shared prefix what it adds past all of it, `t2_ext` (~~`t2_new`~~). Blocks of 64 tokens (the corpus's
     `hash_ids`) in chunks of 256. `--half even|odd` fits on half the sessions (the held-out check)."""
     SUB = {"even": 0, "odd": 1}.get(a.half)
     K, POINTS = a.classes, a.points
@@ -828,14 +830,11 @@ def sessions(a):
             d = json.loads(line); fl = []; flatten(d['requests'], fl)
             s = dict(ti=ti, n=len(fl), inn=[r['in'] for _, r in fl], steps=collections.defaultdict(collections.Counter), rate=collections.defaultdict(list), fresh=collections.defaultdict(list),
                      keepT=collections.defaultdict(list), keepD=collections.defaultdict(list), cutnew=collections.defaultdict(list), turns=collections.defaultdict(list), step2=collections.Counter(), t2=[], rw=collections.defaultdict(list), cutnewT=collections.defaultdict(list), small=0)
-            rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); pre0 = main_prefix(fl, MB); pre_ch = set(chunk_ids(pre0, len(pre0) * BL, CT // BL, CT)); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
+            rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
             prev = {}
             for g, r in fl:
                 who = 'main' if g < 0 else 'sub'; h = r['hash_ids']; T = tips[g]; grp[g].append(r); i = idx[g]; idx[g] += 1
                 ch = chunk_ids(h, r['in'], CT // BL, CT); new = sum(1 for x in ch if x not in store)
-                # the second main prompt writes past the store and the main agent's shared prefix, which
-                # every session's prompts open with and others stored (2026-12-07)
-                new2 = sum(1 for x in ch if x not in store and x not in pre_ch) if who == 'main' and i == 1 else 0
                 store.update(ch)
                 rm = max(rm, r['in']) if who == 'main' else rm
                 GL['out_' + who].append(r['out']); GL['api_' + who].append(r.get('api_time', 0.0))
@@ -889,7 +888,13 @@ def sessions(a):
                             elif bk == 'resend': BRK['ratio'].append(ratio)
                             else: BRK['grow_to'].append(len(h) * BL)
                     if who == 'main' and i == 1:
-                        s['t2'].append(r['in']); GL['t2_new'].append(new2 * CT)   # what it writes, in tokens
+                        # the second prompt by the first's length (2026-12-09): after a first as long as the
+                        # shared prefix, what it adds past the whole first (82 of 82 keep it); after a side
+                        # call, its size (the prefix, then new; ~~`t2_new`, what it wrote past the store and
+                        # the prefix, one table for both~~, its writes 29 % too many)
+                        f0 = grp[-1][0]['hash_ids']
+                        if len(f0) >= MB: GL['t2_ext'].append(max(0, len(h) - common(f0, h)) * BL)
+                        else: s['t2'].append(r['in'])
                         s['step2'][k] += 1
                     elif brk: pass
                     elif lastk.get(g) in ('Fs', 'Fb'): GLK[who + lastk[g]][k] += 1
@@ -955,7 +960,7 @@ def sessions(a):
             t2=values([y for x in b for y in x['t2']]),
             main=dict(dshare=tab([x['dshare'] for x in b]), steps=mix([x['steps']['main'] for x in b]), rate=tab(col('rw', 'main')), fresh=tab(col('fresh', 'main')), keepT=tab(col('keepT', 'main')), keepD=tab(col('keepD', 'main')), cutnew=tab(col('cutnew', 'main')), cutnewT=tab(col('cutnewT', 'main')), p_D_small=sum(x['steps']['main']['D'] for x in b) / max(1, sum(x['small'] for x in b))),
             sub=dict(steps=mix([x['steps']['sub'] for x in b]), rate=tab(col('rw', 'sub')), fresh=tab(col('fresh', 'sub')), keepT=tab(col('keepT', 'sub')), keepD=tab(col('keepD', 'sub')), cutnew=tab(col('cutnew', 'sub')), cutnewT=tab(col('cutnewT', 'sub')), turns=tab([y for x in b for y in x['sub_turns']]))))
-    for k in ('fnew_main', 'fnew_sub'):
+    for k in ('fnew_main', 'fnew_sub', 't2_ext'):
         GL[k]                                           # the generator reads them, empty or not
     G = {k: tab(v) for k, v in GL.items() if k not in ('ext_full', 'sync', 'has_sp')}
     ov = sum(sum(v) for v in PROF.values()) / sum(len(v) for v in PROF.values()); G['prof'] = [round(sum(PROF[d]) / max(1, len(PROF[d])) / ov, 3) for d in range(10)]; G['p_has_sp'] = sum(GL['has_sp']) / len(GL['has_sp']); print('growth profile', G['prof'], 'p_has_sp %.2f' % G['p_has_sp'])

@@ -67,7 +67,8 @@ def generate(D, seed):
     request)] in time order, the sub-agents' shared prefix, the main agent's shared prefix of `mb`
     blocks, both as hash ids). The main agent's is every session's (its tools and system prompt): a
     first prompt that long starts with it, a shorter one is a side call sharing nothing, and a second
-    prompt that long after it starts with it (2026-12-07, as the corpus). From its third prompt the
+    prompt that long after it starts with it (2026-12-07, as the corpus), a shorter one is the prefix's
+    start; a second prompt after a long first is the whole first, extended (2026-12-09). From its third prompt the
     main agent breaks its prefix as the fit's `brk` says (2026-12-08), ~~compacts at a threshold drawn
     from `dfrom`, drawn again after each~~: by the band of the prompt before, a cut (a summary), a
     re-send (the context again), or a grow, at a depth drawn, every block past it new; a prompt at
@@ -117,12 +118,14 @@ def generate(D, seed):
         yield first, kept0, ''
         for i in range(1, n):
             if who == 'main' and i == 1:
-                new2 = int(inv(G['t2_new'])) // BL
-                n2 = max(int(inv(P['t2'])) // BL, new2)
-                if len(first) < len(pre) <= n2:                 # after a side call, the conversation: the shared prefix, then its own
-                    pri, k2 = pre + fresh(n2 - len(pre)), len(pre)
+                # by the first's length (2026-12-09): after a first as long as the shared prefix, the whole
+                # first and `t2_ext` new (82 of 82 in the corpus); after a side call, `t2` alone (~~the
+                # larger of it and `t2_new`~~), the shared prefix then its own, or within the prefix
+                if len(first) >= len(pre):
+                    pri, k2 = first + fresh(int(inv(G['t2_ext'])) // BL), len(first)
                 else:
-                    pri, k2 = first[:min(n2 - new2, len(first))] + fresh(new2), min(n2 - new2, len(first))
+                    n2 = max(1, int(inv(P['t2'])) // BL)
+                    pri, k2 = (pre + fresh(n2 - len(pre)), len(pre)) if n2 >= len(pre) else (pre[:n2], n2)
                 rm = max(rm, len(pri) * BL)
                 last = 'Fb'
                 pool.append((now[0], pri))

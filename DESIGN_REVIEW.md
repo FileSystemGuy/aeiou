@@ -17216,12 +17216,13 @@ standard errors, most of it the corpus's 255 events), the committed generator 8,
 wrong (re-sends 489 blocks a session against 1,403, grows 1,014 against 137, cuts 550 against
 131). The earlier "+5.5 %" was seed noise (600 seeds: ±6 %). Left: breaks spread over too many
 sessions (46 % break against 37 %, each drawn apart), which a class's own chances would fix; the
-second prompt writes 458 blocks against 341.
+~~second prompt writes 458 blocks against 341~~ (2026-12-09: 344 against 342, the next note).
 
 **The demand moved; Scout recalibrated** (brief item 90's rule, twelve seeds pooled): at 140 sessions
 a copy the floor's p99 95 % bound is 3.011 s against α × T = 2.0 s, a re-send's whole prefill
 holding the engine's one prefill (only 0.04 % of requests need over 2 s of prefill alone); 130
-gives 2.091 s, 120 1.629 s (p99 1.444 s), 100 0.749 s, so `sessions_copy` is 120. On ideal storage
+gives 2.091 s, 120 1.629 s (p99 1.444 s), 100 0.749 s, so `sessions_copy` ~~is~~ was 120 (160 since
+the second prompt's fix, 2026-12-09, the next note). On ideal storage
 83 % of one-engine runs meet T, 91 % of runs of four, 920 of 924 of six (92 %, all, and all at 140
 before): the re-sends make a seed's tail heavier. Demand `bbf9a96992e9aa6e` for Scout,
 `f8066dfa8c321d9d` for both agentx-tiered cases. `aeiou-catalog`'s α check judged a shape measured
@@ -17238,6 +17239,43 @@ requests +4.5 %; each request's loads W1 11.4 % (D 0.065) and stores W1 14.0 % (
 `test_heldout_breaks_the_main_agent_s_prefix_as_the_fit_says`,
 `test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one`, and
 `test_alpha_holds_the_floor_under_its_share_of_the_sla`'s stale parameter file.
+
+**Item 74: the main agent's second prompt by the first's length (2026-12-08 and 12-09; the user's
+"push, then (B)" and "Proceed with the changes you recommended, and when all is green, push
+it").** The second prompt wrote 440 new blocks a session against the corpus's 342 (600 seeds).
+By the first and second prompts' lengths against the shared prefix (`mb`, 511 blocks), the corpus's
+393 sessions: a long first then a long second, 82 (0.21), every one keeping the whole first and
+adding a median of 11 chunks (196 blocks a session on average); a side call then a long second,
+276 (0.70), 425 blocks; a side call then a short second, 17 (0.04), each within what was stored
+(nothing new); a long first then a short second, 18 (0.05). Three causes, all the second prompt's:
+(1) after a long first, the generator kept only part of it and wrote `t2_new`'s new blocks, a
+table fitted mostly on second prompts after a side call: 434 blocks against 196, about 70 of the
+98; (2) a short second prompt after a side call was fresh (198 blocks against none); (3) after a
+side call the size was the larger of `t2` and `t2_new`, drawn apart, which biased it up (median
+855 blocks against 806). **Built:** the fit splits the second prompt by the first's length (a
+first as long as the prefix: `t2_ext`, what the second adds past all of it; a side call: a class's
+`t2`, its size); `t2_new` is gone. The generator and both KV abstracts (`m_t2ext`, `m_t2len`,
+`m_side2`) extend a long first prompt by `t2_ext`, and after a side call size the second by `t2`
+alone, the prefix and then fresh, or the prefix's start when shorter. The generator against the
+corpus, 2,400 seeds: 344 new blocks a session against 342 (a long first 164 against 196, the 82
+sessions' own spread; a side call 431 against 425, quartiles 46, 73, 138 chunks against 46, 74,
+129). The demand moved (Scout `154ee7b0ca61b206`, both agentx-tiered cases `8e0b5bac48265421`).
+
+**Scout recalibrated to 160** (brief item 90's rule, twelve seeds pooled): the floor's p99 95 %
+bound at 120 sessions a copy 0.923 s, 140 1.266 s, 160 1.424 s (p99 1.329 s), 170 2.644 s, 180
+2.369 s, 200 5.444 s, against α × T = 2.0 s, so `sessions_copy` is 160 (170 and 180 both over, the
+floor noisy at the edge: a long first prompt's second no longer re-prefills most of the first). On
+ideal storage 9 of 12 one-engine runs meet T, 494 of 495 runs of four, 924 of 924 of six.
+
+**The verdict rerun** (12 seeds a side, at 160): link 1 holds (requests −5.8 %, loads +1.3 %,
+stores +0.0 %, each request's loads W1 3.8 %, D 0.027); link 2's counts are all inside, G3's stores
+~~+8.5 %~~ +2.0 % (bootstrap −8.3 % to +7.5 %), loads −1.8 %, requests +4.0 %; link 2 is still
+outside on each request's distributions: loads W1 12.6 % of the mean (D 0.053) and stores W1 10.1 %
+(D 0.033) against 10 % and 0.05. Left: those distributions, and the breaks spread over too many
+sessions (46 % against 37 %). Tests: `test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length`
+(in place of `..._counts_the_second_prompt_s_new_blocks_past_the_shared_prefix`),
+`test_heldout_generates_the_main_conversation_after_the_shared_prefix`, and
+`test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one`, each red first.
 
 ## 4. Plan changes
 

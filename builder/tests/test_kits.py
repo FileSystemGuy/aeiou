@@ -390,7 +390,7 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert len(g["prof"]) == 10
     for k in ("p_has_sp", "p_ext_full", "p_sync"):
         assert 0 <= g[k] <= 1, k
-    for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "tool_sub"):
+    for k in ("first_main", "sub_first", "out_main", "api_main", "z_main", "batch", "spawn", "tool_sub", "t2_ext"):
         assert len(g[k]) == len(g["grid"]), k
     # a class's per-session tables are its values (item 83 (e), 2026-12-05: a class of 16 to 92
     # sessions on the shared grid lost its tail, 14 % of the main agent's requests): eight main
@@ -398,7 +398,8 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     # (~~no compaction, `dfrom` 0~~: its threshold retired for `brk`, 2026-12-08)
     for c in cl:
         assert c["n_main"] == {"values": [8.0, 8.0]} and c["n_batch"] == {"values": [1.0, 1.0]}
-        assert "dfrom" not in c and len(c["t2"]["values"]) == 2 and len(c["sp"]["values"]) == 2
+        assert "dfrom" not in c and len(c["sp"]["values"]) == 2
+        assert c["t2"] == {"values": [0.0]}         # no shared prefix: every first prompt is long, its second `t2_ext`'s
         assert all(isinstance(c[w]["fresh"], list) for w in ("main", "sub"))   # the step's tables keep the grid
     assert all(set(g["brk"][k]) == {0.0} for k in ("h_cut", "h_resend", "h_grow")) and g["brk"]["cut_new"] == {"values": [0.0]}
     # the gaps labelled by the kit's classifier (gaps.json: 10^1.5 s and longer a human's), by the
@@ -413,31 +414,37 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     assert "sessions" in r.stdout and "numbers" in r.stdout
 
 
-def test_agentx_sessions_counts_the_second_prompt_s_new_blocks_past_the_shared_prefix(tmp_path):
-    """`agentx.py sessions`' `t2_new`, what the main agent's second prompt writes, counts its blocks
-    past what the session stored and past the main agent's shared prefix, every session's tools and
-    system prompt (brief item 74, 2026-12-07): after a side call that shares nothing, the second
-    prompt opens with the prefix, which other sessions stored. Here the prefix is 4 blocks (each
-    session's cut keeps them), a chunk 4 blocks, and the second prompt 2 chunks: 1 new, not 2."""
+def test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length(tmp_path):
+    """`agentx.py sessions` fits the main agent's second prompt by the first's length (brief item 74,
+    2026-12-09): after a side call, a first prompt shorter than the shared prefix, the second's size,
+    `t2` (it opens with the prefix, every session's tools and system prompt, and the rest is new); after
+    a first prompt as long as the prefix, what the second adds past all of it, `t2_ext` (in the corpus 82
+    of 82 such second prompts keep the whole first). `t2_new`, one table for both and the cause of a
+    second prompt's writes 29 % too many, is gone. Here the prefix is 4 blocks (each session's cut keeps
+    them): two sessions open with a side call and two with the prefix, extended by 3 blocks."""
     sessions = []
     for si in range(4):
         own = [5000 + 100 * si + j for j in range(12)]
-        p2 = [1, 2, 3, 4] + own[:4]
+        side = si < 2
+        p1 = [900 + si] if side else [1, 2, 3, 4, 800 + si]
+        p2 = [1, 2, 3, 4] + own[:4] if side else p1 + own[:3]
         p3 = p2 + own[4:8]
         p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix: `main_blocks` finds 4
         sub = {"type": "subagent", "requests": [_req(3.0, [7000 + si, 7100 + si], 128, 5), _req(3.5, [7000 + si, 7100 + si, 7200 + si], 192, 5)]}
-        sessions.append([_req(0.0, [900 + si], 64, 5), _req(2.0, p2, 64 * 8, 5), sub, _req(4.0, p3, 64 * 12, 5),
+        sessions.append([_req(0.0, p1, 64 * len(p1), 5), _req(2.0, p2, 64 * len(p2), 5), sub, _req(4.0, p3, 64 * len(p3), 5),
                          _req(6.0, p4, 64 * 8, 5)])
     corpus, out = tmp_path / "side.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
     r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     g = json.loads(out.read_text())["glob"]
-    assert g["mb"] == 4 and set(g["t2_new"]) == {256.0}
-    # the second prompt is its own step (`t2`, `t2_new`), never a fresh prompt's, though it shares
-    # nothing with the side call before it (2026-12-07: 306 such in the corpus's 1,174 fresh main
-    # prompts made a fresh prompt's new blocks a third too many); here the main agent has no other
     c = json.loads(out.read_text())["classes"][0]
+    assert g["mb"] == 4 and "t2_new" not in g
+    assert set(g["t2_ext"]) == {192.0}                                   # 3 blocks past the first's 5
+    assert c["t2"] == {"values": [512.0, 512.0]}                          # the side calls' second prompts only
+    # the second prompt is its own step, never a fresh prompt's, though after a side call it shares
+    # nothing with the prompt before it (2026-12-07: 306 such in the corpus's 1,174 fresh main
+    # prompts made a fresh prompt's new blocks a third too many); here the main agent has no other
     assert set(g["fnew_main"]) == {0.0} and set(c["main"]["fresh"]) == {0.0}
 
 
@@ -553,27 +560,33 @@ def test_heldout_generates_the_main_conversation_after_the_shared_prefix(monkeyp
     shared prefix (`pre`, returned) is `mb` blocks, its tools and system prompt, the same in every
     session; a first prompt that long starts with it, a shorter one is a side call sharing nothing (in
     the corpus 293 sessions of 393, none sharing a block with the prefix or the second prompt), and a
-    second prompt of `mb` blocks or more after it starts with the whole prefix, kept, and continues
-    fresh (276 of 276); a second prompt after a long first keeps of it as before."""
+    second prompt after it is sized by `t2` alone (2026-12-09: no longer the larger of it and `t2_new`,
+    which drew it too long), and one of `mb` blocks or more starts with the whole prefix, kept, and
+    continues fresh (276 of 276), a shorter one is the prefix's start (17 of 17 write nothing); a second
+    prompt after a long first is the whole first, kept, extended by `t2_ext` (82 of 82)."""
     ho = _kit(monkeypatch, "heldout")
     fit = json.loads(session_fit[1].read_text())
     ng = len(fit["glob"]["grid"])
-    for first, short in ((128.0, True), (384.0, False)):      # 2 blocks and 6, the prefix 4
+    for first, t2, want in ((128.0, 640.0, 10), (128.0, 192.0, 3), (384.0, 640.0, 9)):   # 2 blocks and 6, the prefix 4
         f = json.loads(json.dumps(fit))
-        f["glob"].update(mb=4, first_main=[first] * ng, t2_new=[128.0] * ng)
+        f["glob"].update(mb=4, first_main=[first] * ng, t2_ext=[192.0] * ng)
+        f["glob"].pop("t2_new", None)
         for c in f["classes"]:
-            c["t2"] = {"values": [640.0]}                     # the second prompt 10 blocks, 2 of them new
+            c["t2"] = {"values": [t2]}
         for seed in range(6):
             fl, sp, pre = ho.generate(f, seed)
             m = [r for g, r in fl if g < 0]
             h0, h1 = m[0]["hash_ids"], m[1]["hash_ids"]
-            assert len(pre) == 4 and len(h1) == (10 if short else 8)
-            if short:
+            assert len(pre) == 4 and len(h1) == want
+            if first < 256:
                 assert len(h0) == 2 and m[0]["kept"] == 0 and not set(h0) & set(pre) and not set(h0) & set(h1)
-                assert h1[:4] == pre and m[1]["kept"] == 4 and not set(h1[4:]) & set(pre)
+                if want >= 4:
+                    assert h1[:4] == pre and m[1]["kept"] == 4 and not set(h1[4:]) & set(pre)
+                else:
+                    assert h1 == pre[:want] and m[1]["kept"] == want      # within the prefix, nothing new
             else:
                 assert len(h0) == 6 and h0[:4] == pre and m[0]["kept"] == 4
-                assert h1[:6] == h0 and m[1]["kept"] == 6         # 2 new past the 6 it keeps of the first
+                assert h1[:6] == h0 and m[1]["kept"] == 6 and not set(h1[6:]) & set(h0)   # the first, then 3 new
 
 
 def test_heldout_breaks_the_main_agent_s_prefix_as_the_fit_says(monkeypatch, session_fit):
@@ -608,14 +621,14 @@ def test_heldout_breaks_the_main_agent_s_prefix_as_the_fit_says(monkeypatch, ses
                 assert m[j]["kind"] == "C" and m[j]["kept"] == kept and h1[:kept] == h0[:kept], (kind, seed, j)
                 assert len(h1) == size[kind](kept, len(h0)), (kind, seed, j)
                 assert not set(h1[kept:]) & {b for r in m[:j] for b in r["hash_ids"]}   # every block past it new
-    # by the band of the prompt before: a re-send only after one of 640 tokens or more
-    f = variant({"h_resend": [0.0, 1.0]}, edges=[640])
+    # by the band of the prompt before: a re-send only after one of 1000 tokens or more
+    f = variant({"h_resend": [0.0, 1.0]}, edges=[1000])
     seen = collections.Counter()
     for seed in range(6):
         m = [r for g, r in ho.generate(f, seed)[0] if g < 0]
         for j in range(2, len(m)):
             seen[m[j]["kind"] == "C"] += 1
-            assert (m[j]["kind"] == "C") == (len(m[j - 1]["hash_ids"]) * 64 >= 640), (seed, j)
+            assert (m[j]["kind"] == "C") == (len(m[j - 1]["hash_ids"]) * 64 >= 1000), (seed, j)
     assert seen[True] and seen[False]
     # none: no C or M; at the cap (10 blocks), a cut
     for cap in (1 << 30, 640):

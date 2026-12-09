@@ -1070,7 +1070,12 @@ def test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one():
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
         names = {l["name"] for l in walk(ast, "let")}
-        assert {"long0", "m_side2", "m_bband", "m_bt", "m_bkept", "m_blen"} <= names, name
+        assert {"long0", "m_side2", "m_bband", "m_bt", "m_bkept", "m_blen", "m_t2ext", "m_t2len"} <= names, name
+        # the second prompt by the first's length (2026-12-09): after a long first, the whole first
+        # and `t2_ext` new; after a side call, `t2` alone, its draw no longer `t2_new`'s
+        assert "m_new2" not in names and "m_t2new" not in names, name
+        ext = json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == "m_t2ext"))
+        assert '"array": "tab"' in ext, name
         assert not {n for n in names if n.startswith(("ys_b", "ns_b")) and n not in ("ys_band", "ns_band")}, name
         assert not {n for n in names if "atsz" in n or "dfrom" in n or n == "deep"}, name
         assert {"brk_edges", "brk_cut", "brk_resend", "brk_grow", "bv", "bo", "bn"} <= set(ast["params"]) and "p_nodeep" not in ast["params"]
