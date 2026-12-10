@@ -29,7 +29,7 @@ A clone of the repository is for changing aeiou, not for running it: its README'
 ## First run
 
 ```
-tar xzf aeiou-0.7.0-x86_64-linux.tar.gz && cd aeiou-0.7.0-x86_64-linux     # or -aarch64-linux
+tar xzf aeiou-0.8.0-x86_64-linux.tar.gz && cd aeiou-0.8.0-x86_64-linux     # or -aarch64-linux
 export PATH=$PWD/bin:$PATH
 
 # 1. the runner validates every shipped abstract and prints its hash and op counts
@@ -106,6 +106,83 @@ demand, the host's lateness share, each cache's fill at the measured window's st
 end, and the case's floor on ideal storage; its `identity` object is what to compare to know two
 runs are the same load point.
 
+## The Scout KV cache workload
+
+The case `lmcache-local-disk/agentx-scout-b200` is the KV cache of agentic coding sessions
+(a main agent and its sub-agents, drawn from a fit to a real corpus) served by
+Llama-4-Scout-17B-16E in FP8 on vLLM with LMCache. **One replica is one inference engine: one
+node of eight B200 GPUs running one copy of the model at tensor parallelism 8.** `--replicas N`
+is N such engines, each with its own sessions (190 alive at a time), its own G1 (GPU memory) and
+G2 (host DRAM), which are modelled and issue no I/O, and its own G3, a directory of LMCache
+chunk files on the storage under test, `kv/SERVER/` under `--root`, 7.68 TB of capacity an
+engine. Each request looks its prompt's chunks up in G3 (`stat`), loads the chunks of the hit
+that G2 lacks (`open`, one whole-file `read`, `close`; none when G2 has no room, and the
+engine recomputes them instead), stores the new ones (write to a temporary name,
+`rename` into place), and G3 evicts by `unlink` when it is full.
+
+**How tensor parallelism appears in the I/O.** A chunk (256 tokens of KV) is eight files of
+6 MiB, one for each TP rank, because each GPU holds only its own attention heads' share of the
+KV. A request's chunks are loaded whole, all eight ranks' files, before its prefill starts, and
+off the engine's critical path (LMCache's multi-process server): a slow load delays that one
+request's first token, and every other request keeps running. The workload does **not** model
+LMCache's layer-by-layer loading, where the eight GPUs read each layer's KV just as the forward
+pass reaches that layer, so one slow read stalls the step of every request in the batch on all
+eight GPUs at once. Nor does it model expert parallelism. The case's `README.md` gives the
+reasons and the other limits.
+
+**What a run is.** A run is a load point on a demand clock: 1,800 s of warm-up then 1,800 s
+measured, so about an hour, plus a few minutes of planning before the start gate. Per engine,
+at seed 1, the plan is about 65 million ops: 13 million whole-file reads (73 TiB, about 20 GiB/s
+averaged over the hour), 1.9 million files written (11 TiB), 18 million `stat`s, and a million
+`unlink`s. That is the plan on ideal storage. Which tier holds a chunk follows the run (the
+order of the cache events is the run's), so on real storage the loads, stores, and unlinks
+change with its timing; the demand (the sessions, their arrival, their prompts) never changes.
+Planning one engine took 155 s and 0.55 GB on 20 threads, and four engines took 250 s and
+2.1 GB.
+
+The case passes when the 95 % upper bound of the p99 time to first token over the measured
+window's requests is at most 4.0 s, a placeholder until the WG sets the threshold. On ideal
+storage that bound is under 2.0 s, the compute's share of the SLA. A run whose host fell behind
+its own schedule (lateness p99 above 0.2 s) is invalid. One engine's p99 is noisy: on ideal
+storage, 2 of 12 seeds miss 4.0 s at one replica, and none at four or more. So run at least
+`--replicas 4`, as the WG's draft rules propose (`WGRulesToDo.md` item 52, not in force).
+
+```
+C=lmcache-local-disk/agentx-scout-b200
+aeiou cases agentx-scout-b200                # the case: model, node, parameters, commands
+
+# 1. the plan on ideal storage: its demand fingerprint, the floor of time to first token
+aeiou dry-run --case $C --replicas 4 --seed 1
+
+# 2. make the state G3 starts from (empty at this case's history of 0 s, ~5 min of planning)
+aeiou datagen --case $C --replicas 4 --root /mnt/sut/aeiou-kv
+
+# 3. the run: about an hour; the report in /mnt/results/scout-<UTC time>/
+aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
+    --expect-demand 06cfc0c7b86fc661 --results /mnt/results/scout
+```
+
+- `--expect-demand` refuses a run whose demand differs from the published one. The value is
+  the `demand` line of step 1's dry run, and it depends on `--replicas` and `--seed`:
+  `13a9ab389f3be74c` at one replica and seed 1, `06cfc0c7b86fc661` at four.
+- The run's report gives the time to first token's p50, p90, p99, and the p99's bound, judged
+  against the SLA. It also gives what the storage added to each request past its demand, the
+  host's lateness share, the recompute time (prompts whose KV the storage could not give back
+  in time), each cache's fill, the counts of requests and G3 loads and stores, and the floor on
+  ideal storage. Two runs are the same load point when their reports' `identity` objects are
+  equal. Exit 0 means it passed, 3 that it ran but missed the SLA, and 1 that the run was
+  invalid.
+- `aeiou run` drops every client's caches first, which needs root (`sudo -n`). Without root,
+  give `--no-drop-caches`, and the report records the warm start.
+- A run leaves G3 dirty, and the next run is refused until step 2 runs again with the same
+  options. That reset reads the run's order log in its results directory, so keep the
+  directory.
+- On several client hosts, give the same command to `aeiou-launch` (see **First run** above).
+  The engines are split across the hosts, and each engine's G3 directory stays its own.
+- For a first try at smaller sizes, `--param sessions_copy=40 --param g3_bytes=500000000000`
+  (40 sessions an engine, a 500 GB G3) runs on less storage. That is another load point: its
+  `identity` and demand differ, and it does not compare with the case's results.
+
 ## Other workloads
 
 Every `workloads/**/*.ast.json` runs the same way. Most abstracts require the values of a
@@ -127,14 +204,14 @@ abstract:
 ```
 uv venv --python "$(cat wheel/python-version)" --managed-python .venv
 uv pip install --python .venv/bin/python --require-hashes -r wheel/requirements.txt
-uv pip install --python .venv/bin/python --no-deps wheel/aeiou-0.7.0-py3-none-any.whl
+uv pip install --python .venv/bin/python --no-deps wheel/aeiou-0.8.0-py3-none-any.whl
 ```
 
 That is the environment the release was tested in: the Python in `wheel/python-version`, one
 [uv](https://docs.astral.sh/uv/) downloads (never the system's), and every library at the
 version and hash in `wheel/requirements.txt`. Without uv, `python3 -m venv .venv &&
 .venv/bin/pip install --require-hashes -r wheel/requirements.txt && .venv/bin/pip install
---no-deps wheel/aeiou-0.7.0-py3-none-any.whl` installs the same libraries under whatever
+--no-deps wheel/aeiou-0.8.0-py3-none-any.whl` installs the same libraries under whatever
 Python 3.12 or later the system has.
 
 The manual pages, in `share/man/` and as Markdown in `man/`: **aeiou**(1), the runner;
