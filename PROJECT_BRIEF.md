@@ -159,6 +159,9 @@ with; paths in it are the new ones.
 
 ## 6. Open items / next steps
 
+**Order of work, 2026-12-14 (the user's):** IO500 (item 88, stage A then B) above every other
+open item; the vector database (item 81) and item 74's remainder after it.
+
 **Order of work (2026-10-09, the user's).** The access layers come first (item 25,
 `DESIGN_REVIEW.md` §3.65): (1) ~~decide the axes, the per-namespace binding, the object mapping,
 and the contract change;~~ decided 2026-10-09; (2) refactor the runner to those axes with no
@@ -2445,9 +2448,20 @@ numbers; the order is this note's.
 88. **IO500 as a validation of aeiou (raised by the user 2026-12-03, "create a workload
     dirctory hierarchy for the IO500 benchmark and all of it's component parts"; planned and
     decided the same day, D1 to D8 as recommended and every addition, "include all of them, write
-    it up and push"; queued, not started: resumed after the initial versions of KV, item 83's in
-    items, and the vector database, item 81, are finished; `DESIGN_REVIEW.md` §3.100, the note
-    "IO500 as a validation of aeiou, planned and queued").** IO500's I/O is known exactly from its
+    it up and push"; ~~queued, not started: resumed after the initial versions of KV, item 83's in
+    items, and the vector database, item 81, are finished~~ resumed 2026-12-14 above every other
+    open item, its purpose widened to a contest of load generation, "start stage A";
+    `DESIGN_REVIEW.md` §3.100, the notes "IO500 as a validation of aeiou, planned and queued"
+    and "IO500 resumed first: a contest of load generation").** **Revised 2026-12-14:** the
+    question that leads is whether aeiou generates IO500's operations as efficiently as IOR and
+    mdtest on the same hardware (Hammerspace's benchmark engineer to run it) and whether its
+    coordinator and host packing scale as MPI's do. Stage A, the contest: the sources read, the
+    timer of each phase IOR's and mdtest's, the same counts (a helper reading a real IO500 run's),
+    the same CPU work (standalone `ior` and `mdtest` with flags matching aeiou's as a third arm),
+    the same backend (`sync`), ranks as threads and as processes, CPU per op and a ceiling test
+    where storage is not the bound, the runner profiled, the coordinator's barriers at ten nodes,
+    and a package the engineer runs; then stage B, the analysis checks below (the blind digest,
+    the timing flagged, the application records, the MPI capture). IO500's I/O is known exactly from its
     source, so it tests whether the capture, the trace analysis, the contract, and the runner reach
     problems outside AI; the deliverable is a register of gaps, each fixed or a stated limit.
     `workloads/benchmarks/io500/` gains `ior-easy`, `ior-hard`, `mdtest-easy`, `mdtest-hard`,

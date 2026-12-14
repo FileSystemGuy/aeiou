@@ -15591,8 +15591,10 @@ known exactly, from its source, so it is the one workload where a fault of the c
 trace analysis, the contract, or the runner can be told apart from a fact of the application;
 it tests whether aeiou reaches problems outside AI (HPC metadata at scale, shared-file strided
 writes, parallel tree walks). The IO500 abstracts are the means; the deliverable is what aeiou
-could and could not do with them. *Resumed* after the initial versions of KV (item 83's in items)
-and the vector database (item 81) are finished; nothing built before then.
+could and could not do with them. ~~*Resumed* after the initial versions of KV (item 83's in items)
+and the vector database (item 81) are finished; nothing built before then.~~ *Resumed* 2026-12-14
+ahead of both, its purpose widened to a contest of load generation and its order revised (the
+note "IO500 resumed first: a contest of load generation", below).
 
 *What IO500 does* (its source, `github.com/IO500/io500` at `81c4196`, 2026-11-12, read phase by
 phase; IOR, mdtest, pfind, and md-workbench, the tools it runs, not yet read). In run order:
@@ -17347,6 +17349,77 @@ halves of the corpus itself, 6 seeds each, differ by loads W1 4.1 % and **D 0.06
 sizes the D bound of 0.05 is below the corpus's own sampling noise; W1's floor within one source is
 4 to 7 %, so the generator's remaining W1 is real. The tolerance file, written before any result,
 is unchanged; whether D's bound should follow the corpus's own noise is the user's to decide.
+
+**IO500 resumed first: a contest of load generation (2026-12-14; the user's "I'd like to insert
+the IO500 emulation just above the things that are currently on our To Do list… we need some
+real-world validation that the scale-out techniques we're using are general and efficient, and
+we also need validation that the runner's code itself is efficient… pit aeiou against ior and
+mdtest to see if one is more efficient at generating load than the other", then "Yes, record it
+and start stage A"; brief item 88).** *The purpose widened.* The plan of 2026-12-03 (the note
+"IO500 as a validation of aeiou, planned and queued", above) judged whether aeiou *reproduces*
+IO500's operations, its capture and trace analysis the main things under test. The user adds a
+second question, which now leads: on the same hardware, does aeiou generate the same operations
+as efficiently as IOR and mdtest (Hammerspace's benchmark engineer to run it), and do the
+coordinator's barriers and the runner's host packing scale as MPI's do. It goes above every
+other open item: the vector database (item 81) and item 74's remainder wait for it. D1 to D8
+stand. IO500's rules (io500.org/rules/submission, read 2026-12-14) confirm D8: no edit of the
+benchmark or the programs it runs is allowed (rule 2), so no result of aeiou's is an IO500 score;
+rule 12 forbids storage reducing data by its content, so D3's content ratios matter to the
+contest; rule 6 makes ten physical client nodes the scale of the awards; rules 14 and 15 allow
+another find tool that meets IO500's find specification, its source published.
+
+*Recommended and accepted (Claude's recommendations, the user's "Yes"):*
+1. **Two stages.** *Stage A, the contest:* the four tools' sources read (the plan's step 0 and 1),
+   contract 0.36's `sync` and `hosts` (D4), `ior-easy`, `ior-hard`, `mdtest-easy`, `mdtest-hard`
+   each judged against a toy capture, then `suite`, the efficiency measures (5 to 9), and a
+   package for the engineer (10). *Stage B, the analysis:* the blind digest test, the timing-
+   dependent behaviour flagged, the application records, and the capture of MPI programs
+   (the 2026-12-03 additions 1, 2, 6, 7), after stage A. `md-workbench` and `find` close stage A
+   (`find` as 4 below says). The register of gaps is the deliverable of both.
+2. **The same work.** D1's counts as parameters, plus a helper that reads the counts a real IO500
+   run reached (its stonewall results) into an aeiou parameter file, so both tools do the same
+   ops and time is the only difference; and aeiou alone sized to 300 s, the 2026-12-03 check.
+3. **The same timer.** Each phase timed at the events IOR and mdtest time it at (IOR: from the
+   barrier before the open to the barrier after the close, `fsync` included, to be confirmed from
+   its source), reported as IO500 reports it, before any code; else the scores differ by
+   bookkeeping.
+4. **The same CPU work.** If IO500's reads verify the data (`-R`, `-X` in the 12-03 note, to be
+   confirmed from IOR's source; IO500's rules require no content check), aeiou, which never
+   checks, would be charged less: a third arm, standalone `ior` and `mdtest` with flags matching
+   aeiou's (no verification), beside the real IO500. The content's compressibility and dedupe
+   matched to IOR's (D3, rule 12). `find`: pfind's work stealing against D2's fixed partition
+   loses by design, not efficiency, so its rate is reported apart.
+5. **Processes against threads.** IOR and mdtest run a process a rank; aeiou a thread a rank in
+   one process, which shares the file table and the address space, and so their kernel locks,
+   under mdtest's storms of create, open, close, and unlink. Both shapes measured (aeiou's ranks
+   as processes on one host, as the coordinator's tests run them): either result is a finding.
+6. **The same backend.** The contest runs `sync`, IOR's and mdtest's API; `io_uring` is a
+   separately labelled result, never mixed in (§3.48; charge a backend only its API).
+7. **Efficiency measured, not only the score.** On storage either tool saturates, the scores tie
+   and say nothing. Per run, every client's CPU seconds a phase and per op (`getrusage`, in
+   aeiou's report); a ceiling test where storage is not the bound (tmpfs, then local NVMe on few
+   cores), the ops a second a core each tool reaches; and on the engineer's hardware the least
+   clients (nodes, cores a node) each needs to reach its best score.
+8. **The runner profiled.** `perf record` of `aeiou run` in the ceiling test (mdtest-easy first):
+   its hot spots (per-op histograms, the fingerprint, name expressions, the VM) into the register,
+   fixed or a stated limit.
+9. **Scale.** The coordinator's barriers (IOR's around every open and close) against
+   `MPI_Barrier` at ten client nodes and more; the plan's time and memory at millions of files a
+   rank, and the gate's checks of empty roots: outside the timed phases, but they decide whether
+   the tool is usable at IO500's scale.
+10. **A package the engineer can run without learning aeiou:** a script running IO500, the
+    standalone tools, and aeiou in turn, interleaved and repeated, reporting every phase with its
+    spread; a `QUICKSTART.md` section.
+11. **A loss is a result.** Where aeiou loses, the register says where and why; agreed in advance.
+
+*The order, stage A:* (A0) the IOR, mdtest, pfind, and IO500 sources read at IO500's pinned
+versions: the timer's events, verification, IOR's open flags and its `-C -Q 1` shift, mdtest's
+`-N 1`, its `-Y` sync, its directory layout, pfind's test order; the register started; (A1)
+contract 0.36's `sync` and `hosts` for the user's review; (A2) IO500 and an MPI built in the
+scratchpad, toy captures of each phase; (A3) `ior-easy`, `ior-hard`, `mdtest-easy`,
+`mdtest-hard`, each with its script, AST, toy case, capture, compare, README, and catalog, and the
+counts helper; (A4) the ceiling test, CPU accounting, profile, and fixes; (A5) `suite`,
+`md-workbench`, `find`; (A6) the package and its section.
 
 ## 4. Plan changes
 

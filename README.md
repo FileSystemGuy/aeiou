@@ -668,6 +668,13 @@ that is not the lock's. Submitters run the release.
 
 Not built, in rough order of interest:
 
+- IO500 as a validation of aeiou outside AI, first since 2026-12-14 (brief item 88, planned
+  2026-12-03, resumed and revised 2026-12-14, stage A started): its components and whole run
+  under `workloads/benchmarks/io500/`, judged against captures of the real benchmark; aeiou
+  against IOR and mdtest on the same hardware, for the same ops, as a contest of load
+  generation (the same timer, CPU per op, a ceiling test, ranks as threads and as processes, the
+  coordinator at ten nodes); and a register of the gaps found.
+
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a
   stored chunk found missing and~~ ~~the count of "G2 has no room" (deferred: it needs a counter statement in the contract)~~ (built 2026-12-04, contract 0.39's `count`), load points and the SLA
@@ -680,11 +687,6 @@ Not built, in rough order of interest:
   order log; the difference to another plan; `--drop-caches` on by default), built 2026-12-04, on several hosts the same day; stage 6, the report's remaining fields (the run's `identity` in one object with each state's manifest hash, each measured group's p90, p99 bound, lateness share, and the latency it added past its demand-clock D, the recompute time, each cache's fill at W and at the end, and the case's floor with its α check) and the docs, built 2026-12-04, ~~but for the turns' latencies, which need the session's steps grouped by turn, and the count of "G2 has no room" and recompute in tokens, which need a counter statement, deferred~~ and its deferred work the same day, contract 0.39: a measured group's `key` and `close`, the KV generator's `turn` from a human's input to the first token of the turn's last request, and the `count` statement, its `requests`, `recompute_tokens`, and `g2_no_room`, no KV draw moved; then contract 0.40, a draw's site named by its binding (`sites: "binding"`, rule V45, brief item 91) with `aeiou-catalog write --same-plan` as the guard for an edit meant to move nothing, and brief item 90, the Scout case moved to B200 in FP8 (`agentx-scout-b200`, the H100 case retired), one prefill at a time an engine and a request's G1 window held as it runs, and `sessions_copy` ~~160~~ 140 calibrated over twelve seeds pooled (140 since item 71's held-out rerun fixed the fit's tables, 2026-12-04), the catalog judging the pooled floor, `aeiou dry-run --instances` the diagnostic, built 2026-12-04), and ~~the multi-node
   question (brief item 84)~~ a run of the KV case on several real hosts (brief item 84's stages
   built 2026-12-02).
-
-- IO500 as a validation of aeiou outside AI (brief item 88, planned 2026-12-03, queued until
-  the initial KV and vector database versions are finished): its components and whole run under
-  `workloads/benchmarks/io500/`, judged against captures of the real benchmark, its rates
-  compared on the same storage, and a register of the gaps found.
 
 - The capture's other sources (brief item 54): ~~the HTTP-head shim for object requests (phase
   2),~~ (built 2026-11-03) ~~eBPF system calls that do not slow the application (phase 3),~~
