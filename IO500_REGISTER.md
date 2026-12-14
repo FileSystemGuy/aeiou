@@ -64,11 +64,37 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
 - **F10, mdtest's create.** Per item `open(O_CREAT|O_WRONLY)`, for mdtest-hard a 3,901-byte write
   at offset 0, `close` (`mdtest.c` 370–438); the fill a no-op under `timestamp` (F3).
 
+- **F11, sync's place in IOR (added 2026-12-14, the user's question whether `system("sync")` is
+  a callout for a vendor's sync, as find's `external-script` is).** It is not, by the code and
+  the docs. `-Y` came in as a shell command (`4df051b`, 2019-08-26, "New option -Y to invoke the
+  sync command"; its help, "call the sync command after each phase (included in the timing;
+  note it causes all IO to be flushed from your node)"), and six days later moved into the
+  backend interface (`e3db175`, `.sync` in `aiori.h` 114, "synchronize every pending operation
+  for this storage"): DAOS's DFS calls `dfs_sync`, and CephFS, IME, Gfarm, CHFS, FINCHFS, and
+  both S3 backends have their own (`.sync =` in each `aiori-*.c`); libnfs has none. The vendor's
+  hook is the backend, chosen for the whole run by IO500's `api`; the POSIX backend's shell
+  command is its plain form (`sync(1)` with no argument calls `sync(2)`). IO500 has callouts
+  only for `drop-caches-cmd` and the find phases' `external-script`; mdtest's `prologue` and
+  `epilogue` shell hooks are not passed by IO500. A `sync` found first on `PATH` would be
+  taken, but nothing documents it and rule 2 (no edits) argues against it.
+- **F12, IOR's clock over nodes.** `GetTimeStamp` is `gettimeofday` (`utilities.c` 969–979), and
+  F1's earliest start and latest end are taken from each node's own clock; the skew correction
+  is commented out as obsolete (`TimeDeviation`, `utilities.c` 981–1007; `ior.c` 303). A node's
+  clock offset enters IOR's phase time as it is; mdtest's time is rank 0's alone (F8).
+- **F13, IOR's buffer under `timestamp`, exactly.** Filled once (`generate_memory_pattern`,
+  `utilities.c` 160–193): 8-byte word *i* is `rank << 32 | (signature + i)`, little-endian, and
+  each byte past the last whole word is the low byte of its own index in the buffer; the
+  signature is `-G`'s value, which IO500 sets per phase (`u_phase_unique_random_number`).
+  ior-hard's 47,008 bytes are 5,876 whole words; mdtest-hard's 3,901 are 487 and five bytes
+  (mdtest's own fill to be read in A2).
+
 ## Gaps
 
-- **G1, contract: no `sync` op** (F9). D4 named it for contract 0.36, which went to `group`
-  (2026-12-03); now 0.41. Open: `sync(2)` issued directly, or the fork and `sync(1)` mdtest
-  makes, its cost the application's.
+- **G1, contract: no `sync` op** (F9, F11). D4 named it for contract 0.36, which went to `group`
+  (2026-12-03); now 0.41. ~~Open: `sync(2)` issued directly, or the fork and `sync(1)` mdtest
+  makes, its cost the application's.~~ Proposed: `sync(2)` issued directly (F11: a vendor's
+  sync is another backend, not another command); mdtest's fork and exec, once a rank a write
+  phase, a stated difference (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed").
 - **G2, contract: no hosts' count or ranks a host** (F6). `replicas` reserves the ranks; IOR's
   shift needs the ranks on node 0, so `hosts` (or ranks a host) reserved, and the placement
   (blocks or round-robin) a parameter of the case.
@@ -76,8 +102,15 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   its ops' I/O time; it reports no wall time from a barrier to a barrier over every rank, and a
   measured `group` outside a timeline may not hold a `barrier`. A phase's time as IOR and mdtest
   take it is needed before any rate is compared.
-- **G4, contest: content** (F3). Whether aeiou's generator can write every op of an actor with
+- **G4, contest: content** (F3, F13). Whether aeiou's generator can write every op of an actor with
   the same bytes, at no CPU a write, and what its own fill costs a write: to be measured in A4.
+  Rule 12 makes content irrelevant to a valid system's work, but not to the client's: at ratio
+  1 aeiou does no compression work, yet fills every byte of every write with a fresh SFC64
+  stream (`run.rs` `fill`, `payload.rs` `Filler`), where IOR fills once. So turning off
+  compression and dedupe saves nothing; a content filled once an actor does. Proposed
+  (2026-12-14): a namespace's `content` of a word formula, filled once an actor and every write
+  a prefix of it, written as IOR's F13 bytes, so the CPU is equal and real IOR's `-R` can
+  verify what aeiou wrote (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed").
 - **G5, contest: verification's CPU** (F4). IO500's reads pay a compare of every word; aeiou
   never compares. The third arm, standalone `ior` and `mdtest` without `-R` and `-X`, is the
   equal comparison; IO500 itself is reported beside it.
@@ -85,3 +118,7 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   `ior-easy.stonewall`, `ior-hard.stonewall`, `mdtest-easy.stonewall`, `mdtest-hard.stonewall`
   in IO500's result directory, each the count alone as a decimal integer, written by rank 0
   (`utilities.c` 1052–1062).
+- **G7, contest: the clock over hosts** (F12). aeiou's phase time over several hosts, put on rank
+  0's clock by the offsets the coordinator measures (`Server::clocks`), is the truer one; IOR's
+  is each node's raw clock. Both reported, with the largest offset, so a gap that is skew is
+  seen as skew.

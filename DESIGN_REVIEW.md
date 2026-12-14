@@ -17421,6 +17421,80 @@ scratchpad, toy captures of each phase; (A3) `ior-easy`, `ior-hard`, `mdtest-eas
 counts helper; (A4) the ceiling test, CPU accounting, profile, and fixes; (A5) `suite`,
 `md-workbench`, `find`; (A6) the package and its section.
 
+**Contract 0.41 proposed: what IO500's phases need (2026-12-14; the user's "Yes, add them and
+write the 0.41 proposal"; brief item 88, stage A1; proposed, not decided, nothing built).** From
+`IO500_REGISTER.md`'s gaps G1 to G4 and G7. Three changes to the contract, one to the runner's
+report. Before this: the user asked whether mdtest's `system("sync")` is a callout for a vendor's
+sync (no: the vendor's hook is IOR's backend, F11) and whether, rule 12 forbidding the storage to
+reduce data, aeiou could turn off its compression and dedupe generation (it could, and it would
+save nothing: the cost is filling every byte of every write, which IOR does once, G4).
+
+*P1, a `sync` op (G1).* `sync {expect}`: `sync(2)`, every dirty page of the host to its storage,
+on NFS every file's (D4). No file; its fingerprint hash the kind's alone, with no path. Under
+`io_uring`, `libaio`, and `posix-aio` it runs inline on the loop thread, as `lseek` does (no
+opcode). Under the object engine it touches only what the host has mounted, so an abstract that
+writes objects alone gains nothing by it; not refused. mdtest forks and runs `sync(1)` (F9), once
+a rank a write phase: a stated difference, the fork and exec mdtest's own cost, milliseconds
+against a 300-second phase. *Considered and not proposed:* an op that runs a command (a vendor's
+sync, mdtest's literal call): a command is no storage op, it would let an abstract run anything on
+the submitter's hosts, and a vendor's sync is another backend (F11), as aeiou's `--posix` is. A
+`syncfs(fd)` is not needed by anything traced; added when something is.
+
+*P2, `hosts` reserved (G2).* The run's host count, as `replicas` is its ranks (V2's reserved names
+become `replicas`, `tp`, `pp`, `gpus`, `hosts`): `--ranks` (1 when absent), in the identity
+document beside G; `aeiou dry-run --ranks R` already takes it and now plans with it. The instances
+stay where they are placed today, contiguous blocks of `ceil(replicas / hosts)` (`runner/REFERENCE.md`
+§4, "Ranks"), MPI's default placement by slot, so IOR's read-back under `-C -Q 1` with ranks in
+blocks (F6) is `(id + ceil(replicas / hosts)) mod replicas`, which on one host is the rank's own
+file, as IOR's is. A case run with ranks placed round-robin is another case. The invariant
+"never learn from the run" already names the host count among what the ops may follow; the
+fingerprint and the workload id of an abstract that reads `hosts` change with it, those of every
+other abstract do not (it only adds). `--rank-rotate` is unchanged: which host runs which block.
+No committed abstract binds the name (checked 2026-12-14).
+
+*P3, a phase's wall time (G3, G7), the runner's report, no contract version.* Each `phase` already
+reports its ops, bytes, and summed I/O time. Added: its **wall time**, from the earliest instant any
+instance enters a phase of that name to the latest instant any leaves it, over every host, each
+host's instants put on rank 0's clock by the offsets the coordinator measures (`Server::clocks`),
+reported beside the same span on each host's raw clock (IOR's, F12) and the largest offset; and
+`result.phase.NAME.wall_s`, `.ops.KIND`, and `.bytes` for a case's constraints (D1's check of
+300 seconds a write phase, exit 3). IOR's time (F1) is then the abstract's `barrier` then a
+`phase` holding open, `barrier`, the transfers, `fsync`, `barrier`, close; mdtest's (F8) a phase
+holding the items, `sync`, and the closing `barrier`. The IO500 formula over aeiou's phases (D8)
+is computed by the contest's package (stage A6) from these results, not by the runner. Its cost:
+two clock reads an instance a phase. *Not proposed:* a measured `group` holding a `barrier`
+outside a timeline (its D is one instance's; IOR's time is over every rank).
+
+*P4, a namespace's `content` (G4).* A namespace may declare `content {word}`: `word` an integer
+expression of the word index `word` (bound in it alone), `actor: id`, parameters, and literals;
+an instance's buffer is filled once, its 8-byte word *i* the expression at *i*, little-endian,
+each byte past the last whole word the low byte of its own index in the buffer (IOR's rule,
+F13), and every write the instance makes to the namespace carries the buffer's first `len` bytes,
+whatever its offset. IO500's cases write `actor_id × 2^32 + signature + word`, the signature the
+case's per phase as IO500 sets `-G`, so a file aeiou writes is the file IOR writes and real IOR's
+`-R` read can check it, and aeiou's write path spends what IOR's does. With no `content`, a
+namespace's bytes are as now. **What it changes:** schema §5's "namespace content is a function
+of (namespace seed, hash(path), offset)" gains its exception, a declared content a function of
+(actor, offset within the write); the payload invariant (reproducible, not self-describing,
+controlled ratios, no per-block headers) holds, the ratio being the content's own (each rank's
+transfers alike, as IO500 defines them); `--write-compress` given for a run whose namespaces all
+declare `content` is a usage error, and the namespace manifest records the content.
+*Considered:* a constant buffer (cheaper still, but not IOR's bytes, so no cross-check by IOR, and
+another workload on storage that reduces data); `--write-compress 1` alone (G4: saves nothing).
+
+*Versions.* P1 and P4 are additions, rows of `SINCE` at 0.41, and an abstract carries 0.41 only
+if it uses one; P2 reserves a name no committed abstract uses, an addition by the same test
+(V2 refuses a parameter of that name from 0.41); P3 is the runner's. No committed fingerprint,
+lock, or workload id moves.
+
+*Questions for the user:* (1) P1's `sync(2)` with mdtest's fork as a stated difference, or the
+fork imitated (a child process that calls `sync(2)`), charging aeiou mdtest's cost; recommended:
+`sync(2)`, by "charge a backend only its API". (2) P2's placement in blocks only, or a parameter
+for round-robin too; recommended: blocks only until a case needs round-robin. (3) P3's reported
+time: corrected by the measured offsets, with the raw beside it; recommended as written. (4) P4's
+exception to §5 for a declared content; recommended, as the only way to equal IOR's CPU on writes
+and have IOR check aeiou's files.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint
