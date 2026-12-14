@@ -16,7 +16,7 @@ fn doc(body: Value) -> String {
 }
 
 fn model(body: Value) -> &'static Model<'static> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&doc(body)).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -25,7 +25,7 @@ fn model(body: Value) -> &'static Model<'static> {
 
 /// Everything the planner gives for actor 0 of `gpu` of a whole document.
 fn planned_doc(doc: Value) -> Vec<Planned> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));

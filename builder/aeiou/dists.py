@@ -191,6 +191,20 @@ def demand_now() -> Expr:
     return Plain({"demand_now": {}})
 
 
+def clock() -> Expr:
+    """The run's clock in nanoseconds from its start (contract 0.41, rule V46): outside a
+    timeline alone, and its value reaches only an `emit`, through `let`s, added and subtracted.
+    0 in a dry run."""
+    from .nodes import Plain
+    return Plain({"clock": {}})
+
+
+def word() -> Expr:
+    """In a namespace's `content` alone (contract 0.41, rule V48): the index of the word made."""
+    from .nodes import Plain
+    return Plain({"word": {}})
+
+
 def victim() -> Expr:
     """The key of the entry an `on_evict` body runs for (contract 0.19, rule V35), as
     `chunk_key` gives it."""

@@ -33,12 +33,12 @@ OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
               "phase", "group", "trace", "timeline", "publish", "demand", "count", "array", "acquire", "release", "holds",
-              "set", "touch", "store", "submit", "answered", "answer", "keep") + OPS
+              "set", "touch", "store", "submit", "answered", "answer", "keep", "hook", "emit") + OPS
 DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "zipf", "hotset", "mixture")
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
          "le", "gt", "ge", "and", "or", "not", "cond", "published", "entry", "prev", "fresh", "shared", "prefix", "cat",
-         "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member")
+         "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word")
 HANDLES = ("ref", "file", "dir", "object", "inventory", "consume", "pick", "unit", "column")
 
 # The measured attributes in a few words each (the dictionary has their meanings in full).
@@ -324,6 +324,8 @@ class Describer:
             return "now"
         if k == "demand_now":
             return "demand_now"
+        if k in ("clock", "word"):
+            return k
         if k == "cached":
             return f"cached.{a}"
         if k in ("used", "entries"):
@@ -785,6 +787,10 @@ class Describer:
             return [pad + f"States its demand, the same whatever the run does: {vals}."]
         if k == "count":
             return [pad + f"Counts `{self.sym(a['n'])}` toward `{a['name']}`, what the run did, reported after it."]
+        if k == "hook":
+            return [pad + self.node_gist(k, a)[0].upper() + self.node_gist(k, a)[1:] + ", or the command the run binds to `" + a["name"] + "`."]
+        if k == "emit":
+            return [pad + f"Reports `{self.sym(a['value'])}` as `result.emit.{a['name']}`, reduced by `{a['reduce']}` over every instance and host."]
         if k == "array":
             return [pad + f"An array `{a['name']}` of {self.value(a['count'], 'count')} values, "
                     f"each `{self.sym(a['value'])}` at its `{a['index']}`."]
@@ -993,8 +999,11 @@ class Describer:
             return f"put an item on `{a['channel']}`"
         if k == "compute":
             return "" if self.const(a["ns"]) == 0 else f"compute for {self.bare(a['ns'], 'ns')}"
-        if k in ("demand", "count"):
+        if k in ("demand", "count", "emit"):
             return ""
+        if k == "hook":
+            what = {"sync": "a sync", "drop_caches": "a drop of the client's caches"}.get(a["name"], f"hook `{a['name']}`")
+            return what + {"instance": "", "host": ", once a host", "run": ", once for the run"}[a["scope"]]
         if k == "barrier":
             return {"global": "a barrier with every GPU", "host": "a barrier with its host's GPUs"}.get(a["scope"], f"barrier `{a['scope']}`")
         if k == "trace":

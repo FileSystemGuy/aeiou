@@ -193,7 +193,7 @@ fn expr(e: &Expr, p: &mut Path) {
     };
     match node {
         ExprNode::Param(_) | ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
+        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) | ExprNode::Clock(_) | ExprNode::Word(_) => {}
         ExprNode::DemandNow(_) => p.demand_now = true,
         ExprNode::Used(c) | ExprNode::Entries(c) => {
             if let Some(i) = c.index() {
@@ -419,6 +419,8 @@ fn node(n: &Node, p: &mut Path) {
             p.with(&[k, "body"], |p| body(b, p))
         }
         Node::Count { n, .. } => p.with(&[k, "n"], |p| expr(n, p)),
+        Node::Emit { value, .. } => p.with(&[k, "value"], |p| expr(value, p)),
+        Node::Hook { .. } => {}
         Node::Answered { from, count, body: b, .. } => {
             if let Some(e) = from {
                 p.with(&[k, "from"], |p| expr(e, p));

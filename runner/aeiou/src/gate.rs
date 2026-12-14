@@ -501,6 +501,7 @@ mod tests {
             positioned: false,
             seed: 0,
             capped: false,
+            content: None,
             ctx: crate::trace::OwnedCtx { template: "node".into(), actor: 3, indices: vec![], phase: None },
             edges: vec![],
         };

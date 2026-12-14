@@ -152,7 +152,9 @@ class Params:
         object.__setattr__(self, "_wl", wl)
 
     def __getattr__(self, name):
-        if name in ("replicas", "gpus"):              # the runner's (contract 0.32)
+        # the runner's: the replicas and GPUs (contract 0.32), the hosts (`--ranks`) and the
+        # instances on host 0 (contract 0.41)
+        if name in ("replicas", "gpus", "hosts", "host_ranks"):
             from .nodes import Param
             return Param(name)
         try:
@@ -315,6 +317,9 @@ class Workload:
         if name in ("replicas", "gpus") or (name in ("tp", "pp") and not getattr(self, "_reserved", False)):
             raise BuildError(f"`{name}` is reserved (contract 0.32): `replicas` the runner sets from --replicas, "
                              "`tp` and `pp` every abstract declares, `gpus` their product")
+        if name in ("hosts", "host_ranks"):
+            raise BuildError(f"`{name}` is reserved (contract 0.41): `hosts` the runner sets from --ranks, "
+                             "`host_ranks` the instances on host 0, ceil(replicas / hosts)")
         if name in self._params:
             raise BuildError(f"parameter {name!r} declared twice")
         if unit is not None and unit not in ("bytes", "ns", "count", "ratio", "tokens", "none"):
@@ -425,7 +430,7 @@ class Workload:
     # ---- namespaces ----
     def namespace(self, name: str, *, pattern: str, fields: dict, size, seed: int,
                   input: bool = False, same_run: bool = False, protocol: str | None = None,
-                  state: bool = False, doc: str | None = None) -> Namespace:
+                  state: bool = False, content=None, doc: str | None = None) -> Namespace:
         """Workload-created objects. `size` is an expression over the fields and params, or
         "as_written" (the size the writes that create the object leave it, the end of the
         furthest; schema/README.md V4).
@@ -436,7 +441,17 @@ class Workload:
         the writer's (schema/README.md V15).
         `state=True` (contract 0.38): the objects are made before the run by `aeiou datagen`, as the
         history the plan walks before time zero leaves them, and changed in place by the run; never
-        with `input`, never on an object store (schema/README.md V42)."""
+        with `input`, never on an object store (schema/README.md V42).
+        `content=word` (contract 0.41, rule V48): every write to it carries the instance's words,
+        word i (8 bytes, little-endian) `word` at `word()` = i, from the write's start, and past
+        its last whole word each byte the low byte of its index, in place of the positional
+        payload: IOR's buffer, `content=gpu_id * 2**32 + 7 + word()`. `word` reads `word()`,
+        the instance, parameters, and literals; never with `input`, `state`, or an object store."""
+        for bad, why in ((input, "an `input` namespace, which this abstract never writes"),
+                         (state, "a `state` namespace, whose files `aeiou datagen` writes, not an instance"),
+                         (protocol == "s3", "an object store, whose objects are sent whole at `close`")):
+            if content is not None and bad:
+                raise BuildError(f"namespace {name}: `content` on {why} (schema/README.md V48)")
         if state and input:
             raise BuildError(f"namespace {name}: `state` with `input`: a state is made before the run and changed "
                              f"by it, an input only read (schema/README.md V42)")
@@ -481,7 +496,8 @@ class Workload:
                                  f"`state` differs; a root has one manifest (schema/README.md V42)")
         spec = {"pattern": pattern, "fields": fields, "size": size, "seed": _seed(seed, name),
                 "input": True if input else None, "same_run": True if same_run else None,
-                "state": True if state else None, "protocol": protocol, "doc": doc}
+                "state": True if state else None, "protocol": protocol, "doc": doc,
+                "content": None if content is None else {"word": ast_of(lift(content, f"namespace {name} content"))}}
         self._namespaces[name] = ns = Namespace(name, spec, fields, input=bool(input))
         return ns
 
@@ -1409,6 +1425,32 @@ class Cursor:
     def _need_channel(self, name):
         if name not in self._top.channels:
             raise BuildError(f"channel {name!r} not declared in this actor")
+
+    def hook(self, name: str, scope: str = "instance"):
+        """A callout here by name (contract 0.41, rule V47): `sync` (sync(2)) or `drop_caches`
+        (what `aeiou run --drop-caches` does), each name's generic meaning the runner's and a
+        command the person running may bind in its place (`--hook NAME=COMMAND`). `scope`:
+        `instance`, each instance where it stands; `host`, once a host, every instance waiting
+        for it; `run`, once, on rank 0. Issues no op; never in a timeline."""
+        if name not in ("drop_caches", "sync"):
+            raise BuildError(f"hook `{name}`: no such hook; this contract's are `drop_caches`, `sync` (V47)")
+        if scope not in ("instance", "host", "run"):
+            raise BuildError(f"hook `{name}`: scope {scope!r} is not `instance`, `host`, or `run`")
+        if self._timeline_frame() is not None:
+            raise BuildError("a `hook` inside a timeline: a run issues a lane's ops at their planned times (V47)")
+        self._emit({"hook": {"name": name, "scope": scope}})
+
+    def emit(self, name: str, value, reduce: str):
+        """Report `value` under `result.emit.NAME`, reduced over every instance on every host
+        by `min`, `max`, `sum`, or `hist` (contract 0.41, rule V46). A value read from `clock()`
+        is a duration (readings that net to none: `t1 - t0`) or an instant (one net: `t0`), an
+        instant reduced by `min` or `max` and put on rank 0's clock. Never in a timeline."""
+        check_ident(name, "emit")
+        if reduce not in ("min", "max", "sum", "hist"):
+            raise BuildError(f"emit `{name}`: reduce {reduce!r} is not `min`, `max`, `sum`, or `hist`")
+        if self._timeline_frame() is not None:
+            raise BuildError("an `emit` inside a timeline: a run issues a lane's ops at their planned times (V46)")
+        self._emit({"emit": {"name": name, "value": ast_of(lift(value, f"emit {name}")), "reduce": reduce}})
 
     def barrier(self, scope: str = "global"):
         if scope not in ("global", "host"):

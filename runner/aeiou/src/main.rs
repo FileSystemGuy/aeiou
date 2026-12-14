@@ -717,6 +717,14 @@ struct RunCmd {
     /// and reported; one staler makes the run invalid. An identity option. Default 60.
     #[arg(long, allow_negative_numbers = true, value_name = "SECS", help_heading = "Timeline")]
     stale_window: Option<f64>,
+    /// Bind the abstract's hook NAME (`sync`, `drop_caches`) to COMMAND, run by `sh -c` wherever
+    /// the abstract calls the hook out, in place of its generic meaning (sync(2); what
+    /// --drop-caches does), with AEIOU_HOOK, AEIOU_HOOK_INSTANCE, AEIOU_HOOK_RANK, and, with
+    /// --results, AEIOU_HOOK_RUN_DIR in its environment; a command that fails fails the run.
+    /// Repeatable. An identity option, from the command line alone: the report records each
+    /// command and its SHA-256.
+    #[arg(long = "hook", value_name = "NAME=COMMAND", help_heading = "Run")]
+    hooks: Vec<String>,
     /// Make the run's directory PREFIX-<UTC time>/ and write everything the run writes there
     /// (runner/REFERENCE.md §12): `report.json` (rank 0's, the merged one of several hosts; every
     /// other rank's `rank-R.report.json`), written when the run fails too, with the error; each
@@ -758,6 +766,8 @@ struct RunOptions {
     write_compress: u64,
     time_scale: f64,
     stale_window: f64,
+    /// `--hook`, each bound name's command (contract 0.41).
+    hooks: std::collections::BTreeMap<String, String>,
     iowq_max_workers: Option<u32>,
     sqpoll: Option<u32>,
     sqpoll_shared: bool,
@@ -829,6 +839,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     l.fixed("expect-dataset-id", &a.expect_dataset_ids, !a.expect_dataset_ids.is_empty())?;
     l.fixed("clean-namespaces", &a.clean_namespaces, a.clean_namespaces || a.no_clean_namespaces)?;
     l.fixed("ignore-limits", &a.ignore_limits, a.ignore_limits || a.no_ignore_limits)?;
+    l.fixed("hook", &a.hooks, !a.hooks.is_empty())?;
     let r = usage::root("run");
     let root = miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2));
     let endpoints = l.layered::<Vec<String>>("endpoint", (!a.endpoints.is_empty()).then_some(a.endpoints), None)?.unwrap_or_default();
@@ -886,6 +897,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         expect_dataset_ids: a.expect_dataset_ids,
         clean_namespaces: a.clean_namespaces,
         ignore_limits: a.ignore_limits,
+        hooks: aeiou::hook::parse(&a.hooks).map_err(|e| usage::err(format!("{e:#}")))?,
         case,
     };
     for (name, v) in [("write-compress", o.write_compress.to_string()), ("time-scale", o.time_scale.to_string()), ("stale-window", o.stale_window.to_string()), ("rank-rotate", o.rank_rotate.to_string())] {
@@ -1272,6 +1284,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
         aeiou::usage!("--compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece)", a.compress, aeiou::payload::MAX_COMPRESS);
     }
     let mut cfg = parse_config(&a.shape, a.replicas, 0)?;
+    cfg.hosts = ranks; // contract 0.41's `hosts`
     // at a dataset root, rank 0 alone reads the manifest (DESIGN_REVIEW.md §3.70): with several
     // hosts it listens first, decides, and gives every rank the manifest with `Welcome`, so a
     // refusal reaches them all and no host reads a manifest another is replacing
@@ -1706,9 +1719,20 @@ fn pass_over_flag(layers: &mut Layers, name: &str, value: &mut bool, usable: boo
 
 fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report::Doc) -> Result<()> {
     let mut cfg = parse_config(&a.run.shape, a.replicas, a.run.seed.unwrap_or(0))?;
+    cfg.hosts = a.ranks; // contract 0.41's `hosts`
     // the run is the process: the abstract and the model live for the threads' lifetime
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&a.abstract_path)?));
     warn_incomplete(loaded);
+    // contract 0.41: a declared content's bytes are its words, which no compression ratio changes
+    let written: Vec<&aeiou::ast::Namespace> = loaded.ast.namespaces.values().filter(|n| !n.input.unwrap_or(false)).collect();
+    if a.write_compress != 1 && !written.is_empty() && written.iter().all(|n| n.content.is_some()) {
+        aeiou::usage!("--write-compress {}: every namespace this abstract writes declares its content, whose bytes no compression ratio changes", a.write_compress);
+    }
+    for name in a.hooks.keys() {
+        if !loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Hook { name: h, .. } if h == name)) {
+            aeiou::usage!("--hook {name}: the abstract calls out no hook `{name}`");
+        }
+    }
     if let Some(c) = &a.case {
         case_layer(c, &mut cfg, loaded)?;
     }
@@ -2131,6 +2155,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             "write_compress": opts.write_compress,
             "time_scale": opts.time_scale,
             "stale_window": a.stale_window,
+            "hooks": (!a.hooks.is_empty()).then(|| aeiou::hook::identity(&a.hooks)),
             "io_uring": backend.uring().then_some(&opts.uring),
             "aio_depth": a.aio_depth,
             "mmap_mode": (backend.mmap()).then(|| mmap.name()),
@@ -2178,7 +2203,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     let (coord, tcp): (Arc<dyn Coordinator>, Option<Arc<Tcp>>) = match &a.coordinator {
         Some(addr) if a.ranks > 1 => {
             let dataset_ids: Vec<&str> = checks.iter().map(|c| c.id.as_str()).collect();
-            let identity = serde_json::json!({
+            let mut identity = serde_json::json!({
                 "ast_sha256": loaded.sha256,
                 "seed": cfg.seed,
                 "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
@@ -2196,6 +2221,10 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 "drop_caches": a.drop_caches,
                 "state_fills": state_fills,
             });
+            // contract 0.41: the hooks bound, only where any are, so no other identity moves
+            if !a.hooks.is_empty() {
+                identity["hooks"] = aeiou::hook::identity(&a.hooks);
+            }
             let hash = aeiou::canon::sha256_hex(&identity);
             let t = Arc::new(Tcp::connect(addr, a.rank, a.ranks, &run::hostname(), &identity, &layers.json(), &participants, aborted.clone())?);
             writeln!(out, "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, a.rank, a.ranks, &hash[..16])?;
@@ -2405,8 +2434,11 @@ fn run_connected(
     // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
     // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
     let gated = loaded.ast.has_run_order();
+    // contract 0.41: an emit's instants and the phases' marks are put on rank 0's clock by the
+    // same measure, before the gate
+    let marked = loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Emit { instant: true, .. } | aeiou::ast::Node::Phase { .. }));
     let clocks_start = match (tcp, server) {
-        (Some(_), Some(s)) if gated => {
+        (Some(_), Some(s)) if gated || marked => {
             s.wait_connected()?;
             Some(s.clocks(aeiou::capture::CLOCK_ROUNDS)?)
         }
@@ -2437,6 +2469,9 @@ fn run_connected(
         }
         out.flush()?;
     }
+    // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
+    aeiou::clock::start(started);
+    aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
     let mut report = run::run_with(model, opts.clone(), input_objects, coord, aborted)?;
     report.cold = vec![cold];
     let finished = started + since.elapsed().as_secs_f64();
@@ -2554,7 +2589,11 @@ fn run_connected(
         (Some(t), Some(s)) => {
             t.report(&report)?;
             out.flush()?;
-            let merged = s.merged()?;
+            let mut merged = s.merged()?;
+            // contract 0.41: every rank's clock against rank 0's, as measured before the gate
+            if let Some(start) = clocks_start.as_ref() {
+                merged.clock_offsets = start.iter().map(|(r, (o, _))| (*r, (o * 1e9).round() as i64)).collect();
+            }
             doc.merged = Some(aeiou::report::result(&merged, doc.full_takes)?);
             doc.fingerprint = Some(merged.stats.fingerprint);
             doc.whole_run = true;
@@ -2564,7 +2603,7 @@ fn run_connected(
             }
             run::write_report(out, &merged)?;
             memory(out, doc, s.facts().into_values().collect())?;
-            let judged = match clocks_start.as_ref() {
+            let judged = match clocks_start.as_ref().filter(|_| gated) {
                 Some(start) => (|| -> Result<()> {
                     let clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
                     s.judge(serde_json::json!({"mutations": merged.stats.mutations, "clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64}));
@@ -2720,7 +2759,7 @@ fn parse_config(a: &ShapeArgs, replicas: i64, seed: u64) -> Result<Config> {
     for p in &a.param_files {
         sets.push(ParamSet::load(p)?);
     }
-    Ok(Config { seed, replicas, overrides, sets, st_blksize: Default::default() })
+    Ok(Config { seed, replicas, overrides, sets, st_blksize: Default::default(), hosts: 1 })
 }
 
 /// The parameters in effect, as the header line prints them: the files (with their hashes)
@@ -2803,6 +2842,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     }
     let (abstract_path, gpus) = (abstract_path.expect("checked"), gpus.expect("checked"));
     let mut cfg = parse_config(&a.run.shape, gpus, seed)?;
+    cfg.hosts = ranks.unwrap_or(1); // contract 0.41's `hosts`
     let loaded = aeiou::load(&abstract_path)?;
     warn_incomplete(&loaded);
     if let Some(c) = &case {

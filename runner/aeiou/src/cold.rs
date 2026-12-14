@@ -318,7 +318,7 @@ mod tests {
             "datasets": {"d": {"layout": "chunked", "access": "indexed", "pattern": "d/{id}/{k}", "count": 3, "chunk": 4096, "size": {"const": 10000}, "seed": 1}},
             "actors": {"gpu": {"body": []}}}"#;
         let loaded = crate::load_str(text).unwrap();
-        let cfg = crate::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+        let cfg = crate::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
         let params = crate::eval::Params::new(&loaded.ast, &cfg).unwrap();
         let model = crate::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
         let root = std::env::temp_dir().join(format!("aeiou-residency-chunked-{}", std::process::id()));

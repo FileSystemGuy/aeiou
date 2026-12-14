@@ -187,6 +187,7 @@ in it.
 | `answer` | Steered by the storage's answer to an op, which a run feeds the walk (contract 0.34; only a timeline whose order follows the run has one) | `answer`, `answered` |
 | `await` | Hands ops to workers its measured group waits for, binding the keys they answered present (contract 0.34) | `answered` |
 | `keep` | Keeps an eviction's victim in its place (contract 0.34) | `keep` |
+| `call` | Calls out of the abstract, or reports what the run measured (contract 0.41, V46 and V47: a lane's ops are issued at their planned times, among which neither stands) | `hook`, `emit` |
 
 `let`, `loop`, `cond`, `phase`, `group`, `array`, and `set` have no effect of their own (a `group`, contract 0.35, is one statement in its parent for the draws' keys alone: its statements stand where it stands, and its effects are theirs). Four expressions
 carry an effect, and give it to the statement they stand in: `published` and `entry` read the
@@ -206,8 +207,8 @@ in [W, W + M]. On the wall (§15) all three are plan: the demand clock is the pl
 
 | Context | Allows | Why |
 |---|---|---|
-| An actor's body outside a timeline | `op`, `time`, `fork` (joined), `sync`, `nest`, `measure` | No shared order exists, so no timeline state; `measure` since contract 0.24 |
-| A measured group's body outside a timeline | `op`, `fork` (joined), `measure` | Contract 0.24: its D is the elapsed time of its own ops and a joined `parallel`'s, so no emulated compute and no wait on another actor in it; measured groups nest since contract 0.36 |
+| An actor's body outside a timeline | `op`, `time`, `fork` (joined), `sync`, `nest`, `measure`, `call` | No shared order exists, so no timeline state; `measure` since contract 0.24; `call` since 0.41 |
+| A measured group's body outside a timeline | `op`, `fork` (joined), `measure`, `call` | Contract 0.24: its D is the elapsed time of its own ops and a joined `parallel`'s, so no emulated compute and no wait on another actor in it; measured groups nest since contract 0.36; a callout's time counts in its D, as IOR's fsync in its timer (contract 0.41) |
 | A timeline's lane | `op`, `time`, `wait`, `stall`, `read`, `write`, `fork` (joined or not), `hand`, `measure`, `answer` | Lanes wait on one another only in planned time, so no `sync`; one planned order, so no `nest`; no `await`, since only a measured group waits for what it hands |
 | A measured group's body | `op`, `time`, `wait`, `stall`, `read`, `write`, `hand`, `measure`, `answer`, `await` | ~~Its D is a storage wait, so nothing in it may move or wait on the planned clock~~ Contract 0.36: its D is a lane's own time, a request's wait for its slot and its compute included, and measured groups nest; never a fork of the lane, ~~nor a stall for room~~ (contract 0.37: a stall for room too, G1's admission in a request's time to first token) |
 | A `submit`'s body | `op`, `answer` | A worker's ops stand at the submitting lane's instant: it plans no time, and neither reads nor changes the timeline's state; an answer chooses only which of its ops are issued |

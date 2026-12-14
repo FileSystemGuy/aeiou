@@ -34,7 +34,8 @@
         "0.37",
         "0.38",
         "0.39",
-        "0.40"
+        "0.40",
+        "0.41"
       ],
       "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
     },
@@ -844,6 +845,18 @@
               "type": "object",
               "maxProperties": 0,
               "description": "The key of the entry an `on_evict` body runs for (contract 0.19, rule V35), only in that body."
+            },
+            "clock": {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 0,
+              "description": "Contract 0.41 (rule V46): the run's clock in nanoseconds where the statement stands, from the run's start on rank 0's clock: after the op before it has completed (an instance has one op in flight), after a `parallel`'s join. Outside a timeline alone; its value, and any value computed from it, reaches only a `let`, which carries it on, and an `emit`'s `value`, and is only added and subtracted. Under `aeiou dry-run`, 0."
+            },
+            "word": {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 0,
+              "description": "Contract 0.41 (rule V48): in a namespace's `content` alone, the index of the 8-byte word being made."
             }
           }
         }
@@ -1416,6 +1429,19 @@
         },
         "doc": {
           "type": "string"
+        },
+        "content": {
+          "type": "object",
+          "required": [
+            "word"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "word": {
+              "$ref": "#/$defs/expr"
+            }
+          },
+          "description": "Contract 0.41 (rule V48): the bytes every write to this namespace carries, in place of the positional payload: an instance's buffer filled once, its 8-byte word i (little-endian) the expression `word` at `word` = i, each byte past a write's last whole word the low byte of its own index in the write; every write the instance makes to the namespace carries the buffer's first `len` bytes, whatever its offset. `word` reads `word`, the instance (`actor`), parameters, and literals. Not on an `input` or a `state` namespace, or on an object store."
         }
       }
     },
@@ -2533,6 +2559,59 @@
             }
           },
           "description": "Those of `keys` a cache lacks, stored as one event (the same `stored` for all, `pos` each one's index), `size` each exactly when the cache counts bytes. Those it holds are left as they are (`present: keep`, the default) or touched in the same event before anything is stored (`touch`, contract 0.23); `renew`, which stored them again as new, went with contract 0.29. With `hold` (contract 0.23, rule V34; only with `present: touch`), the entries it touched and stored are this lane's under that name until its `release`, never victims meanwhile. On a cache whose `full` is `wait` or `fail`, a store of `present: touch` decides before it changes anything: all it would store fits, or the lane waits in planned time (or the walk fails); a cache of `full: wait` takes no other store. With `found`, the leading run of the keys held before it changed anything, bound as an integer, not positional; with `taken`, an array of the indices it stored, in the order acted on, read with `len` and `elem` after it. The leading run held after it, a store's `bind` until 0.29, is a `holds` after it and its `run`. A lookup that stores what it missed, the `lookup` node of contracts 0.16 to 0.22, is a store of `present: touch` with `found` (contract 0.19; a key range since contract 0.23; rule V33)."
+        },
+        "hook": {
+          "type": "object",
+          "required": [
+            "name",
+            "scope"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "enum": [
+                "drop_caches",
+                "sync"
+              ],
+              "description": "What the callout does, by name; each name's generic meaning is the runner's: `sync`, sync(2); `drop_caches`, what `aeiou run --drop-caches` does. The person running may bind a command of their own to a name (`aeiou run --hook NAME=COMMAND`), recorded in the run's identity and report."
+            },
+            "scope": {
+              "enum": [
+                "instance",
+                "host",
+                "run"
+              ],
+              "description": "Who calls out: each instance where it stands (`instance`), once a host with every instance of the host waiting for it (`host`), or once for the run, on rank 0, with every instance waiting (`run`)."
+            }
+          },
+          "description": "Contract 0.41 (rule V47): a callout at this point, a vendor's or a technology's (a sync, a cache drop), named by what it must do. Issues no op of the abstract and is in neither fingerprint; its time is in its phase's. Never inside a timeline; with scope `host` or `run`, never inside a `parallel`, a `loader`, or a `submit` (as a `barrier`)."
+        },
+        "emit": {
+          "type": "object",
+          "required": [
+            "name",
+            "value",
+            "reduce"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/ident"
+            },
+            "value": {
+              "$ref": "#/$defs/expr"
+            },
+            "reduce": {
+              "enum": [
+                "min",
+                "max",
+                "sum",
+                "hist"
+              ],
+              "description": "How every instance's values on every host become one: the least, the greatest, the sum, or a histogram (p50, p90, p99, max). An instant (a value of one clock reading, net) takes `min` or `max` alone."
+            }
+          },
+          "description": "Contract 0.41 (rule V46): reports `value` under `result.emit.NAME`, reduced over every instance on every host. A value of the clock is a duration (its readings net to 0) or an instant (net 1), an instant put on rank 0's clock by the offsets the coordinator measures and reported raw beside it. Issues nothing, changes nothing, and is in neither fingerprint. Never inside a timeline."
         }
       }
     },

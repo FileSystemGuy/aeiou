@@ -597,6 +597,9 @@ pub struct PhaseStats {
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub io_ns: u64,
+    /// Its first op issued and last completed on the run's clock (contract 0.41).
+    #[serde(default)]
+    pub marks: crate::clock::Marks,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -635,6 +638,15 @@ pub struct Stats {
     pub puts: u64,
     pub takes: u64,
     pub phases: BTreeMap<String, PhaseStats>,
+    /// Each `emit`'s values (contract 0.41), by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub emits: BTreeMap<String, crate::clock::Emitted>,
+    /// Each hook's calls (contract 0.41), by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hooks: BTreeMap<String, crate::hook::Calls>,
+    /// The host and run hooks this actor has passed (`hook::claims`); never sent.
+    #[serde(skip)]
+    pub hook_seq: u64,
     pub threads: u64,
     /// Opens of objects of input namespaces, and of those the ones written on this host.
     pub input_opens: u64,
@@ -828,6 +840,20 @@ impl Stats {
             e.bytes_read += p.bytes_read;
             e.bytes_written += p.bytes_written;
             e.io_ns += p.io_ns;
+            e.marks.merge(&p.marks);
+        }
+        for (k, v) in &o.emits {
+            match self.emits.get_mut(k) {
+                Some(e) => e.merge(v),
+                None => {
+                    self.emits.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        for (k, c) in &o.hooks {
+            let e = self.hooks.entry(k.clone()).or_default();
+            e.calls += c.calls;
+            e.ns += c.ns;
         }
         self.threads += o.threads;
         self.input_opens += o.input_opens;
@@ -1651,6 +1677,30 @@ impl ActorState {
         }
     }
 
+    /// A `hook` or an `emit` (contract 0.41), under every backend: a hook called out where this
+    /// instance claims it (`hook::claims`), an emit's value kept under its name.
+    pub(crate) fn callout(&mut self, c: &Control, ctx: &OpCtx, rank: i64) -> Result<()> {
+        match *c {
+            Control::Hook { name, scope } => {
+                if scope != crate::ast::HookScope::Instance {
+                    self.st.hook_seq += 1;
+                }
+                if crate::hook::claims(scope, self.st.hook_seq, rank) {
+                    let took = crate::hook::call(name, &crate::hook::Place { instance: ctx.actor, rank })
+                        .with_context(|| format!("{}#{}", ctx.template, ctx.actor))?;
+                    let e = self.st.hooks.entry(name.to_string()).or_default();
+                    e.calls += 1;
+                    e.ns += took.as_nanos() as u64;
+                }
+            }
+            Control::Emit { name, value, reduce, instant } => {
+                self.st.emits.entry(name.to_string()).or_insert_with(|| crate::clock::Emitted::new(reduce, instant)).add(value);
+            }
+            _ => unreachable!("a hook or an emit"),
+        }
+        Ok(())
+    }
+
     fn record(&mut self, op: &Op, ctx: &OpCtx, ns: u64, transferred: u64) {
         self.pace = None;
         self.st.ops += 1;
@@ -1667,6 +1717,10 @@ impl ActorState {
             let e = self.st.phases.entry(p.to_string()).or_default();
             e.ops += 1;
             e.io_ns += ns;
+            if crate::clock::running() {
+                let end = crate::clock::now();
+                e.marks.add(end - ns as i64, end);
+            }
             match op.kind {
                 OpKind::Read => e.bytes_read += transferred,
                 OpKind::Write => e.bytes_written += transferred,
@@ -2048,6 +2102,16 @@ pub(crate) fn issue_timed(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState,
 
 /// A write's content: the positional payload of the object at the op's offset (§5).
 pub(crate) fn fill(a: &mut ActorState, op: &Op, buf: &mut [u8]) {
+    // contract 0.41: a declared content's words, every write of an instance the same bytes at
+    // its start, and past its last whole word each byte the low byte of its index (IOR's)
+    if let Some(c) = op.content {
+        let whole = buf.len() / 8 * 8;
+        buf[..whole].copy_from_slice(&c[..whole]);
+        for (i, b) in buf[whole..].iter_mut().enumerate() {
+            *b = (whole + i) as u8;
+        }
+        return;
+    }
     let seed = payload::object_seed(op.seed, op.path);
     a.filler.fill_range(|b| payload::block_seed(seed, 0, b), op.offset as u64, buf);
 }
@@ -2354,6 +2418,7 @@ impl Sink<'static, 'static> for Runner {
                 }
                 self.a.computed(ns);
             }
+            Control::Hook { .. } | Control::Emit { .. } => self.a.callout(&c, ctx, self.sh.opts.rank)?,
             Control::Barrier { scope } => {
                 if !self.a.main {
                     bail!("barrier `{scope}` inside a sub-actor is not supported");
@@ -3060,6 +3125,13 @@ fn barrier_scopes(ast: &Ast) -> Result<HashMap<String, Vec<String>>> {
                     }
                     out.insert(scope.clone());
                 }
+                // contract 0.41: a hook of a host or the run stands between two barriers of its scope
+                Node::Hook { name, scope } if *scope != crate::ast::HookScope::Instance => {
+                    if nested {
+                        bail!("hook `{name}` of scope `{}` inside a `parallel` or `loader` is not supported by `aeiou run`", if *scope == crate::ast::HookScope::Run { "run" } else { "host" });
+                    }
+                    out.insert(crate::vm::hook_barrier(*scope).to_string());
+                }
                 Node::Loop { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } => walk(body, nested, out)?,
                 Node::Submit { body, .. } | Node::Answered { body, .. } => walk(body, true, out)?,
                 Node::Parallel { body, .. } | Node::Loader { body, .. } => walk(body, true, out)?,
@@ -3131,6 +3203,30 @@ pub struct Report {
     /// The object engine's requests sent again, when a name is placed in an object store.
     #[serde(default)]
     pub object: Option<ObjectReport>,
+    /// Each rank's clock less rank 0's, nanoseconds, as measured before the run (contract 0.41):
+    /// what puts every host's instants and phase marks on rank 0's clock. Filled on rank 0.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clock_offsets: BTreeMap<i64, i64>,
+}
+
+/// What the run reports of its `emit`s and its phases' marks (contract 0.41), by name under
+/// `result.`: `emit.NAME[.STAT]` in the emit's own unit, and `phase.NAME.{start_s,end_s,wall_s}`,
+/// seconds on rank 0's clock from the run's start.
+pub fn emitted(report: &Report) -> BTreeMap<String, f64> {
+    let mut out = BTreeMap::new();
+    for (name, e) in &report.stats.emits {
+        for (stat, v) in e.results(&report.clock_offsets) {
+            out.insert(if stat.is_empty() { format!("emit.{name}") } else { format!("emit.{name}.{stat}") }, v);
+        }
+    }
+    for (name, p) in &report.stats.phases {
+        if let Some((a, b)) = p.marks.span(&report.clock_offsets) {
+            out.insert(format!("phase.{name}.start_s"), a as f64 / 1e9);
+            out.insert(format!("phase.{name}.end_s"), b as f64 / 1e9);
+            out.insert(format!("phase.{name}.wall_s"), (b - a) as f64 / 1e9);
+        }
+    }
+    out
 }
 
 fn one() -> f64 {
@@ -3176,7 +3272,7 @@ impl Report {
     pub fn merge_all(reports: Vec<Report>) -> Report {
         let mut it = reports.into_iter();
         let Some(mut m) = it.next() else {
-            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], created: vec![], removed: vec![], host: String::new(), time_scale: 1.0, object: None };
+            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], created: vec![], removed: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new() };
         };
         let mut hosts = vec![m.host.clone()];
         let mut departures: BTreeMap<String, u64> = m.departure_releases.drain(..).collect();
@@ -3374,7 +3470,15 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
     if let Some(w) = &sh.series {
         w.lock().unwrap().flush().context("--series")?;
     }
-    let stats = std::mem::take(&mut *sh.stats.lock().unwrap());
+    let mut stats = std::mem::take(&mut *sh.stats.lock().unwrap());
+    // contract 0.41: this host's instants and phase marks kept under its rank, for rank 0 to put
+    // on its own clock once the hosts' reports are merged
+    for e in stats.emits.values_mut() {
+        e.seal(sh.opts.rank);
+    }
+    for p in stats.phases.values_mut() {
+        p.marks.seal(sh.opts.rank);
+    }
     let mut actors = std::mem::take(&mut *sh.actors.lock().unwrap());
     actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
     let (created, removed) = net(std::mem::take(&mut *sh.created.lock().unwrap()), std::mem::take(&mut *sh.removed.lock().unwrap()));
@@ -3408,6 +3512,7 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
         host: sh.host.clone(),
         time_scale: sh.opts.time_scale,
         object: sh.opts.endpoints.any_object().then(|| ObjectReport { retries: crate::object::retries() }),
+        clock_offsets: BTreeMap::new(),
     })
 }
 
@@ -3627,8 +3732,18 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     }
     let mut phases: Vec<_> = s.phases.iter().collect();
     phases.sort_by(|a, b| b.1.ops.cmp(&a.1.ops).then(a.0.cmp(b.0)));
+    let marked = emitted(r);
     for (name, p) in phases {
-        writeln!(out, "phase {:<16} ops={:<10} read={:<12} written={:<12} io-time={}", name, p.ops, human_bytes(p.bytes_read), human_bytes(p.bytes_written), human_ns(p.io_ns as i128))?;
+        // contract 0.41: a phase's wall time, its first op issued to its last completed over
+        // every instance, on rank 0's clock
+        let wall = marked.get(&format!("phase.{name}.wall_s")).map(|w| format!(" wall={w:.6} s")).unwrap_or_default();
+        writeln!(out, "phase {:<16} ops={:<10} read={:<12} written={:<12} io-time={}{wall}", name, p.ops, human_bytes(p.bytes_read), human_bytes(p.bytes_written), human_ns(p.io_ns as i128))?;
+    }
+    for (name, v) in marked.iter().filter(|(n, _)| n.starts_with("emit.")) {
+        writeln!(out, "result.{name} = {v}")?;
+    }
+    for (name, c) in &s.hooks {
+        writeln!(out, "hook {name} calls={} time={}", c.calls, human_ns(c.ns as i128))?;
     }
     writeln!(
         out,

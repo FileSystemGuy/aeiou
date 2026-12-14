@@ -59,6 +59,8 @@ pub struct Record {
     pub positioned: bool,
     pub seed: u64,
     pub capped: bool,
+    /// A write's declared content (contract 0.41).
+    pub content: Option<Arc<[u8]>>,
     pub ctx: OwnedCtx,
     /// The records (by `seq`) it waits for, ascending.
     pub edges: Vec<u64>,
@@ -66,7 +68,7 @@ pub struct Record {
 
 impl Record {
     pub fn op(&self) -> Op<'_> {
-        Op { kind: self.kind, path: &self.path, path2: self.path2.as_deref(), offset: self.offset, len: self.len, bytes: self.bytes, aux: self.aux, expect: &self.expect, positioned: self.positioned, seed: self.seed, capped: self.capped }
+        Op { kind: self.kind, path: &self.path, path2: self.path2.as_deref(), offset: self.offset, len: self.len, bytes: self.bytes, aux: self.aux, expect: &self.expect, positioned: self.positioned, seed: self.seed, capped: self.capped, content: self.content.as_ref() }
     }
 
     pub fn ctx(&self) -> OpCtx<'_> {
@@ -166,6 +168,7 @@ impl Planner {
             positioned: op.positioned,
             seed: op.seed,
             capped: op.capped,
+            content: op.content.cloned(),
             ctx: OwnedCtx::of(ctx),
             edges,
         }
@@ -466,5 +469,7 @@ fn control_name(c: &Control) -> &'static str {
         Control::Take { .. } => "take",
         Control::Channel { .. } => "channel",
         Control::Compute { .. } => "compute",
+        Control::Hook { .. } => "hook",
+        Control::Emit { .. } => "emit",
     }
 }

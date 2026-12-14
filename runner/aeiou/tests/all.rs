@@ -20,6 +20,7 @@ mod object;
 mod options;
 mod report;
 mod run;
+mod callouts;
 mod trace;
 mod strace_corpus;
 mod digest_corpus;

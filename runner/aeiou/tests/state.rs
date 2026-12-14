@@ -49,7 +49,7 @@ pub struct Plan {
 /// The toy at `replicas`, seed 1, with `params` given.
 pub fn plan(replicas: i64, params: &[(&str, &str)]) -> Plan {
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc().to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     Plan { loaded, cfg, model }
@@ -243,7 +243,7 @@ fn a_difference_reaches_the_target_plan_however_many_options_change() {
     let root = common_tmp("seed");
     make(&start, &root);
     let mut other = plan(1, &[]);
-    other.cfg = Box::leak(Box::new(Config { seed: 2, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    other.cfg = Box::leak(Box::new(Config { seed: 2, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&other.loaded.ast, other.cfg).unwrap()));
     other.model = Box::leak(Box::new(build_model(&other.loaded.ast, other.cfg, params).unwrap()));
     make(&other, &root);
@@ -318,7 +318,7 @@ fn the_dry_run_reports_the_state_at_time_zero() {
 }
 
 fn op<'c>(kind: aeiou::vm::OpKind, path: &'c str, path2: Option<&'c str>, offset: i64, len: i64, aux: u64) -> aeiou::vm::Op<'c> {
-    aeiou::vm::Op { kind, path, path2, offset, len, bytes: len, aux, expect: &[], positioned: true, seed: 9, capped: false }
+    aeiou::vm::Op { kind, path, path2, offset, len, bytes: len, aux, expect: &[], positioned: true, seed: 9, capped: false, content: None }
 }
 
 /// The table applies every kind of op the history may hold to the files of the roots alone.

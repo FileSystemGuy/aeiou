@@ -10,7 +10,7 @@ fn dry(name: &str, gpus: i64, params: &[(&str, &str)], threads: usize, opts: Opt
     let text = std::fs::read_to_string(crate::common::workload_ast(name)).unwrap();
     // the LMCache abstracts at the values their defaults held until 2026-10-23 (the shared store's unsettled case chat-64-slots)
     let params = if name.starts_with("lmcache") { crate::common::lmcache(params) } else { params.to_vec() };
-    let cfg = Config { seed: 1, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: crate::common::sets_for(name), st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: crate::common::sets_for(name), st_blksize: Default::default(), hosts: 1 };
     let loaded = aeiou::load_str(&text).expect("valid abstract");
     let params = Params::new(&loaded.ast, &cfg).unwrap();
     let model = build_model(&loaded.ast, &cfg, &params).unwrap();

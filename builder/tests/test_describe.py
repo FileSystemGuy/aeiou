@@ -201,3 +201,17 @@ def test_a_keyed_group_and_a_count_are_described():
                                 "where `last` holds, with what stands between them:"), lines
     assert lines[-1].strip() == "- Counts `1` toward `skipped`, what the run did, reported after it.", lines
     assert d.gist([{"count": {"name": "skipped", "n": 1}}]) == "", d.gist([{"count": {"name": "skipped", "n": 1}}])
+
+
+def test_hooks_emits_and_the_clock_are_described():
+    """Contract 0.41: a hook by its scope, an emit by its reduction, `clock` and `word` by name."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    b = [{"hook": {"name": "sync", "scope": "host"}},
+         {"emit": {"name": "x", "value": {"sub": [{"clock": {}}, {"ref": "t0"}]}, "reduce": "hist"}},
+         {"hook": {"name": "drop_caches", "scope": "run"}}, {"hook": {"name": "sync", "scope": "instance"}}]
+    assert d.body(b, 0) == ["- A sync, once a host, or the command the run binds to `sync`.",
+                            "- Reports `clock − t0` as `result.emit.x`, reduced by `hist` over every instance and host.",
+                            "- A drop of the client's caches, once for the run, or the command the run binds to `drop_caches`.",
+                            "- A sync, or the command the run binds to `sync`."]
+    assert d.gist(b) == "a sync, once a host; a drop of the client's caches, once for the run; a sync"
+    assert d.sym({"word": {}}) == "word"

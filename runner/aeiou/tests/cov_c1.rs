@@ -154,7 +154,7 @@ fn d() -> Value {
 
 fn with_model<T>(text: &str, gpus: i64, seed: u64, overrides: &[(&str, &str)], f: impl FnOnce(&Model) -> Result<T, String>) -> Result<T, String> {
     let loaded = aeiou::load_str(text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed, replicas: gpus, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed, replicas: gpus, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 };
     let params = Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))?;
     let model = build_model(&loaded.ast, &cfg, &params).map_err(|e| format!("{e:#}"))?;
     f(&model)
@@ -604,7 +604,7 @@ fn parameters_given_are_held_to_their_declarations() {
     let text = doc(json!({"n": {"default": 3}, "fixed": {"default": 1, "cli": false}, "arr": {"default": [1, 2]}}), d(), json!({}), json!([]));
     let given = |overrides: &[(&str, &str)], sets: Vec<ParamSet>| {
         let loaded = aeiou::load_str(&text).unwrap();
-        let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets, st_blksize: Default::default() };
+        let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets, st_blksize: Default::default(), hosts: 1 };
         Params::new(&loaded.ast, &cfg).map(|_| ()).map_err(|e| format!("{e:#}"))
     };
     assert_eq!(given(&[("gpus", "2")], vec![]).unwrap_err(), "`gpus` is set by the runner (--replicas), not --param");

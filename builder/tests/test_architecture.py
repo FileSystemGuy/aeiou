@@ -69,6 +69,8 @@ INSTANCES = {
     "publish": {"timeline": "tl", "values": {"a": 1}},
     "demand": {"values": {"a": 1}},
     "count": {"name": "c", "n": 1},
+    "hook": {"name": "sync", "scope": "instance"},       # contract 0.41
+    "emit": {"name": "e", "value": 1, "reduce": "sum"},
     "holds": {**CACHE, "bind": "b"},
     "set": {"bind": "x", "op": "union", "of": ["s0", "s0"]},
     "touch": {**CACHE},

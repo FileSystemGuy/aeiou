@@ -290,6 +290,20 @@ read what follows the run (a load skipped for want of room), reported after the 
 every draw of its body, so that adding one moves no draw.~~ (Since contract 0.40 a statement added
 anywhere moves no draw, below.)
 
+**Callouts, the run's clock, and content (contract 0.41, 2026-12-14; brief item 88).**
+`c.hook(name, scope="instance")` calls out `sync` (sync(2)) or `drop_caches` (what `aeiou run
+--drop-caches` does) here, by each instance, once a host (`"host"`), or once for the run on rank
+0 (`"run"`), a command the person running may bind in its place (`aeiou run --hook
+NAME=COMMAND`). `clock()` is the run's clock in nanoseconds from its start (0 in a dry run), and
+`c.emit(name, value, reduce)` reports `value` as `result.emit.NAME`, reduced over every
+instance and host by `"min"`, `"max"`, `"sum"`, or `"hist"`; a clock's value reaches only an
+emit, through `let`s, added and subtracted (`t1 - t0`, a duration; `t0`, an instant, `min` or
+`max` alone), which the checker holds (V46). Neither stands in a timeline. `wl.namespace(...,
+content=word)` makes every write to it carry the instance's words, `word` at `word()` = i,
+IOR's buffer being `content=gpu_id * 2**32 + 7 + word()`; never with `input`, `state`, or an
+object store (V48). `P.hosts` and `P.host_ranks` read the run's hosts (`--ranks`) and the
+instances on host 0, `ceil(replicas / hosts)`, which no abstract declares.
+
 Since contract 0.40 (2026-12-04, brief item 91, V45): a document whose actors' bodies hold a
 draw, `pick`, or `fresh` carries `sites: "binding"`, written by the builder: each such draw is
 keyed by the name of the `let` or `array` whose value holds it and its place in that value, not

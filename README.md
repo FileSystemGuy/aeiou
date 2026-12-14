@@ -673,7 +673,10 @@ Not built, in rough order of interest:
   under `workloads/benchmarks/io500/`, judged against captures of the real benchmark; aeiou
   against IOR and mdtest on the same hardware, for the same ops, as a contest of load
   generation (the same timer, CPU per op, a ceiling test, ranks as threads and as processes, the
-  coordinator at ten nodes); and a register of the gaps found.
+  coordinator at ten nodes); and a register of the gaps found (`IO500_REGISTER.md`). Stage A1
+  built 2026-12-14: contract 0.41's `hook` (`aeiou run --hook NAME=COMMAND`), the run's `clock`
+  and `emit`, every phase's wall time over the hosts, a namespace's `content` (IOR's buffer),
+  and `hosts` and `host_ranks`; the IO500 mechanisms themselves not yet.
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a

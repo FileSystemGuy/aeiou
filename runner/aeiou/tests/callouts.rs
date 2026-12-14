@@ -1,0 +1,201 @@
+//! Contract 0.41 (brief item 88, stage A1; `DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed",
+//! P1′ to P4): a `hook` called out by instance, host, or run, its generic meaning or the command
+//! `--hook` binds; `clock` and `emit`, the run's clock read and reported, an instant on rank 0's
+//! clock; each phase's marks; `hosts` and `host_ranks`; and a namespace's `content`, IOR's words.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// An IOR-like abstract: each instance writes `n` transfers of `xfer` bytes to its own file of
+/// a namespace whose content is IOR's `timestamp` words (`id << 32 | 7 + word`), in a phase,
+/// then calls out `hooks`, and emits the write's start, end, and duration and `host_ranks`.
+fn doc(hooks: &[(&str, &str)]) -> Value {
+    let mut body = vec![
+        json!({"let": {"name": "t0", "value": {"clock": {}}}}),
+        json!({"phase": {"name": "write", "body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "w", "fields": {"k": {"actor": "id"}}}}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}},
+            {"loop": {"index": "i", "to": {"param": "n"}, "body": [{"write": {"file": {"ref": "f"}, "len": {"param": "xfer"}}}]}},
+            {"close": {"file": {"ref": "f"}}}]}}),
+    ];
+    for (name, scope) in hooks {
+        body.push(json!({"hook": {"name": name, "scope": scope}}));
+    }
+    body.extend([
+        json!({"let": {"name": "t1", "value": {"clock": {}}}}),
+        json!({"emit": {"name": "write_start", "value": {"ref": "t0"}, "reduce": "min"}}),
+        json!({"emit": {"name": "write_end", "value": {"ref": "t1"}, "reduce": "max"}}),
+        json!({"emit": {"name": "write_ns", "value": {"sub": [{"ref": "t1"}, {"ref": "t0"}]}, "reduce": "hist"}}),
+        json!({"emit": {"name": "bytes", "value": {"mul": [{"param": "n"}, {"param": "xfer"}]}, "reduce": "sum"}}),
+        json!({"emit": {"name": "host_ranks", "value": {"param": "host_ranks"}, "reduce": "max"}}),
+    ]);
+    json!({"ast": "0.41", "name": "ior_toy",
+        "params": {"xfer": {"default": 1001}, "n": {"default": 3}},
+        "namespaces": {"w": {"pattern": "f.{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 3,
+            "content": {"word": {"add": [{"mul": [{"actor": "id"}, 4294967296_i64]}, {"add": [7, {"word": {}}]}]}}}},
+        "actors": {"gpu": {"count": {"param": "replicas"}, "body": body}}})
+}
+
+fn write(dir: &Path, d: &Value) -> PathBuf {
+    let p = dir.join("ior_toy.ast.json");
+    std::fs::write(&p, serde_json::to_string_pretty(d).unwrap()).unwrap();
+    p
+}
+
+fn aeiou() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.env_remove("AEIOU_CONFIG");
+    c
+}
+
+fn out(o: &std::process::Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+/// The bytes IOR's `timestamp` buffer gives a transfer of `len` for instance `id`.
+fn ior_bytes(id: u64, len: usize) -> Vec<u8> {
+    let mut v: Vec<u8> = (0..len / 8).flat_map(|i| ((id << 32) | (7 + i as u64)).to_le_bytes()).collect();
+    v.extend((len / 8 * 8..len).map(|i| i as u8));
+    v
+}
+
+fn lines(p: &Path) -> Vec<String> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+#[test]
+fn one_host_writes_ior_s_words_calls_out_by_scope_and_reports_its_emits() {
+    for posix in ["sync", "io_uring"] {
+        let t = crate::common::tmpdir("callouts", posix);
+        let root = t.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let ast = write(&t, &doc(&[("sync", "instance"), ("drop_caches", "host")]));
+        let res = crate::common::results("callouts", posix);
+        let (ilog, hlog) = (t.join("instance.log"), t.join("host.log"));
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "3", "--no-drop-caches", "--posix", posix]).arg("--root").arg(&root)
+            .arg("--results").arg(res.prefix())
+            .arg("--hook").arg(format!("sync=echo $AEIOU_HOOK $AEIOU_HOOK_INSTANCE $AEIOU_HOOK_RANK >> {}", ilog.display()))
+            .arg("--hook").arg(format!("drop_caches=echo $AEIOU_HOOK $AEIOU_HOOK_INSTANCE >> {}; test -d \"$AEIOU_HOOK_RUN_DIR\"", hlog.display()))
+            .output().unwrap();
+        assert!(o.status.success(), "{posix}: {}", out(&o));
+        // every transfer of an instance carries the same bytes: its words, then the tail's
+        // bytes the low byte of their index
+        for id in 0..3u64 {
+            let got = std::fs::read(root.join(format!("f.{id}"))).unwrap();
+            assert_eq!(got, ior_bytes(id, 1001).repeat(3), "{posix}: f.{id}");
+        }
+        let mut il = lines(&ilog);
+        il.sort();
+        assert_eq!(il, ["sync 0 0", "sync 1 0", "sync 2 0"], "{posix}: an instance's hook, each instance");
+        assert_eq!(lines(&hlog).len(), 1, "{posix}: a host's hook, once: {:?}", lines(&hlog));
+        let r = res.json();
+        let host = &r["result"];
+        let results = &host["results"];
+        assert_eq!(results["emit.host_ranks"], json!(3.0), "{posix}: {results}");
+        assert_eq!(results["emit.bytes"], json!(3.0 * 3003.0));
+        assert_eq!(results["emit.write_ns.count"], json!(3.0));
+        let (s, e) = (results["emit.write_start"].as_f64().unwrap(), results["emit.write_end"].as_f64().unwrap());
+        assert!(0.0 <= s && s < e, "{posix}: {results}");
+        assert_eq!(results["emit.write_start.raw"], results["emit.write_start"]);
+        let wall = results["phase.write.wall_s"].as_f64().unwrap();
+        assert!(wall > 0.0 && wall <= (e - s) / 1e9, "{posix}: the phase lies within the emits: {results}");
+        assert_eq!(host["hooks"]["sync"]["calls"], json!(3));
+        assert_eq!(host["hooks"]["drop_caches"]["calls"], json!(1));
+        let text = String::from_utf8_lossy(&o.stdout);
+        assert!(text.contains("result.emit.host_ranks = 3") && text.contains("hook drop_caches calls=1") && text.contains(" wall="), "{text}");
+    }
+}
+
+#[test]
+fn a_generic_hook_is_called_out_with_no_binding() {
+    let t = crate::common::tmpdir("callouts", "generic");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = write(&t, &doc(&[("sync", "run")]));
+    let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "2", "--no-drop-caches"]).arg("--root").arg(&root).output().unwrap();
+    assert!(o.status.success(), "{}", out(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("hook sync calls=1"), "{}", out(&o));
+}
+
+#[test]
+fn two_hosts_call_out_a_run_hook_on_rank_0_and_put_instants_on_its_clock() {
+    let t = crate::common::tmpdir("callouts", "two");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = write(&t, &doc(&[("sync", "run"), ("drop_caches", "host")]));
+    let (rlog, hlog) = (t.join("run.log"), t.join("host.log"));
+    let res = crate::common::results("callouts", "two");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut children = Vec::new();
+    for rank in 0..2 {
+        let mut c = aeiou();
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "3", "--no-drop-caches", "--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")])
+            .arg("--root").arg(&root).arg("--results").arg(res.prefix())
+            .arg("--hook").arg(format!("sync=echo $AEIOU_HOOK_RANK >> {}", rlog.display()))
+            .arg("--hook").arg(format!("drop_caches=echo $AEIOU_HOOK_RANK >> {}", hlog.display()));
+        children.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
+        if rank == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    for c in children {
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "{}", out(&o));
+    }
+    assert_eq!(lines(&rlog), ["0"], "the run's hook, on rank 0 alone");
+    let mut h = lines(&hlog);
+    h.sort();
+    assert_eq!(h, ["0", "1"], "a host's hook, once on each host");
+    for id in 0..3u64 {
+        assert_eq!(std::fs::read(root.join(format!("f.{id}"))).unwrap(), ior_bytes(id, 1001).repeat(3));
+    }
+    let r = res.json();
+    let merged = &r["result"];
+    let results = &merged["results"];
+    // 3 instances on 2 hosts: 2 on host 0, so host 0's block is `ceil(3 / 2)`
+    assert_eq!(results["emit.host_ranks"], json!(2.0), "{results}");
+    assert!(merged["clock_offsets_ns"].get("1").is_some(), "{merged}");
+    assert!(results["phase.write.wall_s"].as_f64().unwrap() > 0.0);
+    assert_eq!(merged["hooks"]["sync"]["calls"], json!(1));
+    assert_eq!(merged["hooks"]["drop_caches"]["calls"], json!(2));
+}
+
+#[test]
+fn host_ranks_enters_the_plan_and_the_dry_run_reads_no_clock() {
+    let t = crate::common::tmpdir("callouts", "plan");
+    let mut d = doc(&[]);
+    // a loop over the instances on host 0, as IOR's read-back reads a neighbour's file
+    d["actors"]["gpu"]["body"].as_array_mut().unwrap().push(json!({"loop": {"index": "h", "to": {"param": "host_ranks"}, "body": [
+        {"let": {"name": "g", "value": {"object": {"namespace": "w", "fields": {"k": {"mod": [{"add": [{"actor": "id"}, {"param": "host_ranks"}]}, {"param": "replicas"}]}}}}}},
+        {"stat": {"file": {"ref": "g"}}}]}}));
+    let ast = write(&t, &d);
+    let ops = |ranks: &str| {
+        let o = aeiou().args(["dry-run", ast.to_str().unwrap(), "--replicas", "4", "--ranks", ranks]).output().unwrap();
+        assert!(o.status.success(), "{}", out(&o));
+        let s = String::from_utf8_lossy(&o.stdout).into_owned();
+        s.lines().find(|l| l.starts_with("fingerprint ")).unwrap().to_string()
+    };
+    assert_ne!(ops("1"), ops("2"), "`hosts` changes what an abstract that reads it plans");
+}
+
+#[test]
+fn the_run_refuses_a_hook_it_cannot_bind_and_a_compression_no_content_takes() {
+    let t = crate::common::tmpdir("callouts", "usage");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = write(&t, &doc(&[("sync", "instance")]));
+    for (extra, want) in [
+        (vec!["--hook", "fsync=true"], "no hook `fsync`"),
+        (vec!["--hook", "sync"], "expected NAME=COMMAND"),
+        (vec!["--hook", "drop_caches=true"], "the abstract calls out no hook `drop_caches`"),
+        (vec!["--write-compress", "2"], "declares its content"),
+        (vec!["--hook", "sync=false"], "hook `sync`: `false` ended"),
+    ] {
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches"]).arg("--root").arg(&root).args(&extra).output().unwrap();
+        assert!(!o.status.success(), "{extra:?}");
+        assert!(out(&o).contains(want), "{extra:?}: {}", out(&o));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+    }
+}

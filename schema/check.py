@@ -34,7 +34,10 @@ FLOOR = VERSIONS[0]
 
 # The names of the run's scale (contract 0.32, brief item 85), read by `{param: NAME}` whether
 # declared or not: `replicas` and `gpus` the runner's, `tp` and `pp` 1 when undeclared.
-RESERVED = ("replicas", "tp", "pp", "gpus")
+RESERVED = ("replicas", "tp", "pp", "gpus", "hosts", "host_ranks")
+# set by the runner, never declared (V2): the replicas, the GPUs, and since contract 0.41 the hosts
+# (`--ranks`) and the instances on host 0 (`host_ranks`, `ceil(replicas / hosts)`)
+RUNNER_SET = ("replicas", "gpus", "hosts", "host_ranks")
 
 
 # Emptied when the floor rose to 0.32 (2026-12-01, brief item 85: the run's scale reserved, not
@@ -51,7 +54,24 @@ SINCE: list = [
     ("0.39", "a measured group's `key` or `close`", lambda ast: _any_node(ast, lambda k, a: k == "group" and ("key" in a or "close" in a))),
     ("0.39", "a `count`", lambda ast: _any_node(ast, lambda k, a: k == "count")),
     ("0.40", "a document's `sites`", lambda ast: "sites" in ast),
+    ("0.41", "a `hook`", lambda ast: _any_node(ast, lambda k, a: k == "hook")),
+    ("0.41", "an `emit`", lambda ast: _any_node(ast, lambda k, a: k == "emit")),
+    ("0.41", "a `clock`", lambda ast: _has_key(ast.get("actors", {}), "clock")),
+    ("0.41", "a `word`", lambda ast: _has_key(ast.get("actors", {}), "word")),
+    ("0.41", "a namespace's `content`", lambda ast: any("content" in n for n in ast.get("namespaces", {}).values())),
+    ("0.41", "`hosts` or `host_ranks`", lambda ast: _reads_param(ast, ("hosts", "host_ranks"))),
 ]
+
+
+def _reads_param(v, names) -> bool:
+    """Whether `v` anywhere reads one of the parameters `names` (`{param: NAME}`)."""
+    if isinstance(v, list):
+        return any(_reads_param(x, names) for x in v)
+    if isinstance(v, dict):
+        if len(v) == 1 and v.get("param") in names:
+            return True
+        return any(_reads_param(x, names) for x in v.values())
+    return False
 
 
 def unbound_draws(ast: dict) -> list:
@@ -136,10 +156,17 @@ def version_error(ast: dict):
             f"version that holds what it uses, `{need}`")
 
 CONTROL = {"let", "loop", "parallel", "channel", "put", "take", "loader", "barrier",
-           "compute", "cond", "phase", "group", "trace", "timeline", "publish", "demand", "count", "array",
+           "compute", "cond", "phase", "group", "trace", "timeline", "publish", "demand", "count", "array", "hook", "emit",
            "acquire", "release", "holds", "set", "touch", "store", "submit", "answered", "answer", "keep", "span"}
 # V30: what a timeline's lanes may not hold: they are planned, never waiting on one another
 NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
+# V46, V47 (contract 0.41): neither a callout nor a reading of the run's clock stands among a
+# timeline's lanes, whose ops a run issues at their planned times
+NOT_IN_TIMELINE_041 = {"emit": ("an", "V46"), "hook": ("a", "V47")}
+HOOKS = ("drop_caches", "sync")
+# V46: what a clock's value is combined by, and V48: what a content's word is made of
+CLOCK_OPS = ("add", "sub", "neg")
+CONTENT_OPS = ("add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg")
 INDEX_BINDERS = {"loop", "parallel", "loader"}
 FALLOC_SIZED = ("COLLAPSE_RANGE", "INSERT_RANGE", "WRITE_ZEROES")   # take no KEEP_SIZE (V29)
 
@@ -431,6 +458,116 @@ def fed_read(v, fed):
     if k == "chunk_key":
         return fed_read(a["seq"], fed) or fed_read(a["chunk"], fed) or fed_read(a["per"], fed)
     return None
+
+
+def clock_names(ast: dict) -> dict:
+    """V46: the names whose value reads the run's clock, each with its readings net (`clock_degree`):
+    every `let` whose value reads `clock` or such a name, to a fixed point. By name: a name is
+    bound once in a document (V38)."""
+    lets = []
+
+    def walk(v):
+        if isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, dict):
+            if len(v) == 1 and "let" in v and isinstance(v["let"], dict) and "name" in v["let"]:
+                lets.append((v["let"]["name"], v["let"].get("value")))
+            for x in v.values():
+                walk(x)
+    walk(ast.get("actors", {}))
+    # first which names read the clock, to a fixed point; then their readings, again to one (a
+    # name's value may read a name found later in the walk), at most one round a binding
+    timed = {}
+    while True:
+        more = {n: 0 for n, e in lets if n not in timed and clock_read(e, timed)}
+        if not more:
+            break
+        timed.update(more)
+    value = dict(lets)
+    for _ in range(len(lets) + 1):
+        nxt = {n: clock_degree(value[n], timed) for n in timed}
+        if nxt == timed:
+            break
+        timed = nxt
+    return timed
+
+
+def clock_read(v, timed):
+    """V46: what in `v` reads the run's clock, in the document's words (`clock`, or a name of
+    `timed`), or None."""
+    if isinstance(v, list):
+        return next((r for r in (clock_read(x, timed) for x in v) if r), None)
+    if not isinstance(v, dict):
+        return None
+    if len(v) == 1:
+        k, a = next(iter(v.items()))
+        if k == "clock":
+            return "clock"
+        if k == "ref" and a in timed:
+            return a
+        if k == "at" and isinstance(a, dict) and a.get("ref") in timed:
+            return a["ref"]
+    return next((r for r in (clock_read(x, timed) for x in v.values()) if r), None)
+
+
+def clock_combined(v, timed):
+    """V46: the first expression kind other than `add`, `sub`, and `neg` that takes a clock's
+    value as an operand, or None."""
+    if isinstance(v, list):
+        return next((r for r in (clock_combined(x, timed) for x in v) if r), None)
+    if not isinstance(v, dict) or len(v) != 1:
+        return None
+    k, a = next(iter(v.items()))
+    if k in ("clock", "ref", "at"):
+        return None
+    if k not in CLOCK_OPS and clock_read(a, timed):
+        return k
+    return clock_combined(a, timed)
+
+
+def clock_degree(v, timed) -> int:
+    """V46: a value's clock readings, net: `clock` 1, a timed name its own, `add` the sum,
+    `sub` the difference, `neg` the negation, anything else 0."""
+    if not isinstance(v, dict) or len(v) != 1:
+        return 0
+    k, a = next(iter(v.items()))
+    if k == "clock":
+        return 1
+    if k == "ref":
+        return timed.get(a, 0)
+    if k == "at" and isinstance(a, dict):
+        return timed.get(a.get("ref"), 0)
+    if k == "add":
+        return clock_degree(a[0], timed) + clock_degree(a[1], timed)
+    if k == "sub":
+        return clock_degree(a[0], timed) - clock_degree(a[1], timed)
+    if k == "neg":
+        return -clock_degree(a, timed)
+    return 0
+
+
+def content_word(e, params) -> bool:
+    """V48: whether a content's `word` reads `word`, the instance, parameters, and literals
+    alone, combined by the arithmetic of `CONTENT_OPS`."""
+    if isinstance(e, bool) or e is None:
+        return False
+    if isinstance(e, int):
+        return True
+    if not isinstance(e, dict) or len(e) != 1:
+        return False
+    k, a = next(iter(e.items()))
+    if k == "word":
+        return True
+    if k == "actor":
+        return a in ("id", "count")
+    if k == "param":
+        return a in params or a in RESERVED
+    if k == "neg":
+        return content_word(a, params)
+    if k in CONTENT_OPS:
+        return isinstance(a, list) and all(content_word(x, params) for x in a)
+    return False
 
 
 def fed_names(nodes):
@@ -913,7 +1050,7 @@ class Check:
         self.v45_sites()
         # V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
         # declared, an integer of default 1 that no flag sets
-        for name in ("replicas", "gpus"):
+        for name in RUNNER_SET:
             if name in self.params:
                 self.err(["params", name], f"`{name}` is reserved and set by the runner (V2)")
         for name in ("tp", "pp"):
@@ -1014,6 +1151,18 @@ class Check:
             # V15: `same_run` compares this run with the writer's manifest, which only an input has
             if n.get("same_run") and not inp:
                 self.err(["namespaces", nname], "`same_run` without `input`: only an input namespace has a writer to compare with (V15)")
+            # V48 (contract 0.41): a declared content is an instance's, written by the run
+            if "content" in n:
+                if inp:
+                    self.err(["namespaces", nname], "`content` on an `input` namespace, which this abstract never writes (V48)")
+                if state:
+                    self.err(["namespaces", nname], "`content` on a `state` namespace, whose files `aeiou datagen` writes, not an instance (V48)")
+                if proto == "s3":
+                    self.err(["namespaces", nname], "`content` on an object store, whose objects are sent whole at `close` (V48)")
+                if not content_word(n["content"]["word"], self.params):
+                    self.err(["namespaces", nname, "content", "word"],
+                             "a content's word reads `word`, the instance (`actor`), parameters, and literals, by "
+                             + ", ".join(f"`{o}`" for o in CONTENT_OPS[:-1]) + f", and `{CONTENT_OPS[-1]}` (V48)")
         for aname, a in self.ast["actors"].items():
             scope = Scope(self)
             if "count" in a:
@@ -1025,7 +1174,60 @@ class Check:
         self.v6_one_consume()
         self.v19()
         self.v38_one_namespace()
+        self.v46_clock()
         return self.errors
+
+    def v46_clock(self):
+        """V46 (contract 0.41): the run's clock is read outside a timeline alone, and its value,
+        through `let`s alone, reaches an `emit`'s `value` and nothing else (no op, count,
+        condition, draw, or binding read by one), added and subtracted only; an emit's value is
+        a duration (its readings net 0) or an instant (net 1), an instant reduced by `min` or
+        `max`. Names are bound once in a document (V38), so a clock's names are found by name.
+        As the runner's `v46_clock`."""
+        timed = clock_names(self.ast)
+
+        def stmts(nodes, path, in_tl):
+            for i, node in enumerate(nodes):
+                kind, a = next(iter(node.items()))
+                p = path + [i, kind]
+                if not isinstance(a, dict):
+                    continue
+                tl = in_tl or kind == "timeline"
+                for key, v in a.items():
+                    if key in ("body", "then", "else") and isinstance(v, list):
+                        stmts(v, p + [key], tl)
+                    elif key == "op" and kind == "answer":
+                        stmts([v], p + [key], tl)
+                    elif key == "caches" and kind == "timeline":
+                        for j, c in enumerate(v):
+                            if isinstance(c, dict) and "on_evict" in c:
+                                stmts(c["on_evict"]["body"], p + ["caches", j, "on_evict", "body"], True)
+                    else:
+                        field(kind, a, key, v, p + [key], tl)
+
+        def field(kind, a, key, v, p, in_tl):
+            if in_tl and _has_key(v, "clock"):
+                self.err(p, "clock: inside a timeline, whose lanes have a planned clock (`now`) and measured groups (V46)")
+                return
+            read = clock_read(v, timed)
+            if not read:
+                return
+            if (kind, key) not in (("let", "value"), ("emit", "value")):
+                self.err(p, f"reads the clock (`{read}`): a clock's value reaches only an `emit` (V46)")
+                return
+            bad = clock_combined(v, timed)
+            if bad:
+                self.err(p, f"`{bad}` of a clock's value: a clock's values are only added and subtracted (V46)")
+                return
+            if kind == "emit":
+                deg = clock_degree(v, timed)
+                if deg not in (0, 1):
+                    self.err(p[:-1], f"emit `{a['name']}`: {deg} clock readings, net; an emit's value is a duration (0) or an instant (1) (V46)")
+                elif deg == 1 and a.get("reduce") not in ("min", "max"):
+                    self.err(p[:-1], f"emit `{a['name']}`: an instant is reduced by `min` or `max` (V46)")
+
+        for aname, actor in self.ast["actors"].items():
+            stmts(actor["body"], ["actors", aname, "body"], False)
 
     def v6_one_consume(self):
         """V6: a dataset is consumed in one place. A `consume` has no site: its sample is a
@@ -1188,7 +1390,7 @@ class Check:
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
             return kinds.pop() if len(kinds) == 1 else None
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
-                 "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member"):
+                 "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
             return "int"
         if k in ("fresh", "shared", "prefix", "cat"):
             return "seq"
@@ -1305,6 +1507,11 @@ class Check:
                 self.closed_later(args, nodes[i + 1:], p, scope)
             if kind in NOT_IN_TIMELINE and self.timeline is not None:
                 self.err(p, f"a `{kind}` inside a timeline: its lanes are planned, never waiting on one another but by a joined `parallel` (V30)")
+                continue
+            if kind in NOT_IN_TIMELINE_041 and self.timeline is not None:
+                art, rule = NOT_IN_TIMELINE_041[kind]
+                self.err(p, f"{art} `{kind}` inside a timeline: a run issues a lane's ops at their planned times, so neither a callout "
+                            f"nor a reading of the run's clock stands among them ({rule})")
                 continue
             getattr(self, "n_" + kind, self.n_op)(args, p, scope)
         return scope
@@ -1428,7 +1635,7 @@ class Check:
         if not isinstance(e, dict):
             return False
         k, a = next(iter(e.items()))
-        if k in ("index", "at", "published", "entry", "prev", "now", "demand_now", "cached", "used", "entries", "victim", "member"):
+        if k in ("index", "at", "published", "entry", "prev", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
             return True
         if k == "fresh":                     # new blocks at every position, as a draw
             return bool(scope.indices) or self.varies(a, scope)
@@ -2159,6 +2366,10 @@ class Check:
         elif k == "now":
             if self.timeline is None:
                 self.err(p, "now: outside a timeline, where nothing is planned (V30)")
+        elif k == "clock":
+            pass                        # where its value may go is V46's, judged over the document
+        elif k == "word":
+            self.err(p, "word: outside a namespace's `content` (V48)")
         elif k == "demand_now":
             if self.timeline is None:
                 self.err(p, "demand_now: outside a timeline, where nothing is planned (V41)")

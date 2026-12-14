@@ -11,7 +11,7 @@ use aeiou::plan::{Plan, Planned};
 use serde_json::{json, Value};
 
 fn model_of(doc: String) -> &'static Model<'static> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));

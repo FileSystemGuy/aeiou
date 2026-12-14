@@ -1475,7 +1475,7 @@ mod tests {
     fn rec(seq: u64, lane: usize, plan: i64, kind: OpKind, edges: &[u64]) -> Planned {
         Planned::Op(Record {
             seq, lane, plan, outside: false, fed: false, kind, path: Arc::from(format!("p{seq}")), path2: None, offset: 0, len: 4096, bytes: 4096, aux: 0,
-            expect: vec![], positioned: true, seed: 0, capped: false,
+            expect: vec![], positioned: true, seed: 0, capped: false, content: None,
             ctx: OwnedCtx { template: "gpu".into(), actor: 0, indices: vec![], phase: None }, edges: edges.to_vec(),
         })
     }

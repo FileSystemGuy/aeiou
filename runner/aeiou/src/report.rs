@@ -315,6 +315,18 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
         m.insert("demand_statements".into(), json!(r.stats.demands));
     }
     m.extend(stats(&r.stats, secs));
+    // contract 0.41: the `emit`s and the phases' marks under their `result.` names, and the
+    // hooks called out; only where there are any, so no other report changes
+    let emitted = crate::run::emitted(r);
+    if !emitted.is_empty() {
+        m.insert("results".into(), json!(emitted));
+        if !r.clock_offsets.is_empty() {
+            m.insert("clock_offsets_ns".into(), json!(r.clock_offsets));
+        }
+    }
+    if !r.stats.hooks.is_empty() {
+        m.insert("hooks".into(), json!(r.stats.hooks));
+    }
     m.insert("threads_peak".into(), json!(r.threads_peak));
     m.insert("counters".into(), serde_json::to_value(&r.counters)?);
     m.insert("io_uring".into(), serde_json::to_value(&r.uring)?);

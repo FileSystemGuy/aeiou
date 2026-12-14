@@ -10,7 +10,7 @@ use aeiou::plan::{Plan, Planned, Record};
 use serde_json::{json, Value};
 
 fn model_of(doc: String) -> &'static Model<'static> {
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&crate::common::bound_once_text(&doc)).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -275,7 +275,7 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     // that can never fit (2026-12-01, DESIGN_REVIEW.md §3.100, "Stage 1 built"); seed 0 is one of
     // them since item 84 moved the abstract's sites, and this test is of run order, not of that;
     // seed 1 too since item 83 (e) (2026-12-05) moved the sessions, so seed 3
-    let cfg = Box::leak(Box::new(Config { seed: 3, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 3, replicas: 1, overrides, sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
     if order_run {
         set(&mut doc);                  // its version the abstract's own: 0.34 since its answers (V39)
@@ -670,5 +670,5 @@ fn a_demand_is_read_at_the_floor() {
     let mut low = with.clone();
     low["ast"] = json!("0.31");
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
-    assert!(e.contains("ast version `0.31` is not one this runner reads, `0.36` to `0.40`"), "{e}");
+    assert!(e.contains(&format!("ast version `0.31` is not one this runner reads, `0.36` to `{}`", aeiou::ast::AST_VERSION)), "{e}");
 }

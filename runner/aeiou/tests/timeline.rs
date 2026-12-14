@@ -31,7 +31,7 @@ fn doc(params: Value, body: Value) -> String {
 
 fn walk_with(text: &str, seed: u64) -> Result<Vec<String>, String> {
     let loaded = aeiou::load_str(text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
     let params = Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))?;
     let model = build_model(&loaded.ast, &cfg, &params).map_err(|e| format!("{e:#}"))?;
     let mut out = Vec::new();

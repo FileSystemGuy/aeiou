@@ -19,7 +19,7 @@ fn tmpdir(tag: &str) -> crate::common::TempDir {
 }
 
 fn config(gpus: i64, seed: u64, params: &[(&str, &str)]) -> Config {
-    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
+    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 }
 }
 
 /// A run is the process: the model is leaked so the actor threads can borrow it.

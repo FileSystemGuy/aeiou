@@ -1704,6 +1704,9 @@ impl<E: Engine> Loop<E> {
                                 return Ok(());
                             }
                         }
+                        // contract 0.41: a callout blocks this loop, whose other actors stand
+                        // at its barriers when it is a host's or the run's
+                        Control::Hook { .. } | Control::Emit { .. } => t.io.a.callout(&c, &ctx, sh.opts.rank)?,
                         Control::Barrier { scope } => {
                             if !t.io.a.main {
                                 bail!("barrier `{scope}` inside a sub-actor is not supported");

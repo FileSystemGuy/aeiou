@@ -11,6 +11,7 @@ pub mod ast;
 pub mod aio;
 pub mod backend;
 pub mod canon;
+pub mod clock;
 pub mod capture;
 pub mod case;
 pub mod compare;
@@ -23,6 +24,7 @@ pub mod endpoint;
 #[cfg(feature = "formats")]
 pub mod formats;
 pub mod gate;
+pub mod hook;
 pub mod digest;
 pub mod dryrun;
 pub mod ebpf;

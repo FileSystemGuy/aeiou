@@ -13,7 +13,7 @@ fn model(body: Value) -> &'static Model<'static> {
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": body}}})).to_string();
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -217,7 +217,7 @@ fn agentx_tiered_through_the_executor() {
         .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
     overrides.push(("sessions_copy".into(), sessions));
-    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load(&root.join("lmcache_local_disk_tiered.ast.json")).unwrap();
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -256,7 +256,7 @@ fn agentx_tiered_g4_through_the_executor() {
     overrides.push(("sessions_copy".into(), sessions));
     // G2 small enough to drop chunks its two sessions come back for, so that some are loaded
     overrides.iter_mut().find(|o| o.0 == "g2_bytes").unwrap().1 = "6710886400".into();
-    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 0, replicas: 1, overrides, sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load(&root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap();
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));
@@ -412,7 +412,7 @@ fn run_at(version: &str, lanes: i64, body: Value, latency: impl FnMut(&Record, i
            "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/{id}", "count": 1000, "size": {"const": 1}, "seed": 1}},
            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
            "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": lanes, "staging": 8192}], "body": body}}]}}})).to_string();
-    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let loaded = aeiou::load_str(&doc).unwrap_or_else(|e| panic!("{e:#}"));
     let ast = Box::leak(Box::new(loaded.ast));
     let params = Box::leak(Box::new(Params::new(ast, cfg).unwrap()));

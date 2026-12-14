@@ -357,6 +357,25 @@ pub fn count_name(name: &str) -> Option<(&str, bool)> {
     is_ident(n).then_some((n, judged))
 }
 
+/// The statistics of an `emit` a `result.emit.NAME.STAT` name reads (contract 0.41): an
+/// instant's `raw`, a `hist`'s the rest; the bare name its value.
+pub const EMIT_STATS: &[&str] = &["raw", "count", "mean", "p50", "p90", "p99", "max"];
+
+/// The `emit` a `result.emit.<name>[.<stat>]` name reads (contract 0.41), with the statistic
+/// (`""` for its value).
+pub fn emit_name(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("result.emit.")?;
+    let (n, stat) = rest.split_once('.').unwrap_or((rest, ""));
+    (is_ident(n) && (stat.is_empty() || EMIT_STATS.contains(&stat))).then_some((n, stat))
+}
+
+/// The phase a `result.phase.<name>.<start_s|end_s|wall_s>` name reads (contract 0.41): any
+/// phase name, the last dot's suffix the mark.
+fn phase_name(name: &str) -> Option<(&str, &str)> {
+    let (n, stat) = name.strip_prefix("result.phase.")?.rsplit_once('.')?;
+    (!n.is_empty() && matches!(stat, "start_s" | "end_s" | "wall_s")).then_some((n, stat))
+}
+
 /// The measured group a `result.group.<measure>.<stat>` name reads, with the statistic.
 fn span_name(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("result.group.")?;
@@ -417,7 +436,9 @@ pub fn when_of(name: &str) -> Option<When> {
     if name.strip_prefix("param.").is_some_and(is_ident) {
         return Some(When::Resolve);
     }
-    if span_name(name).is_some() || count_name(name).is_some() || name.strip_prefix("result.lag.").is_some_and(|s| LAG_STATS.iter().any(|(x, _)| *x == s)) {
+    if span_name(name).is_some() || count_name(name).is_some() || emit_name(name).is_some() || phase_name(name).is_some()
+        || name.strip_prefix("result.lag.").is_some_and(|s| LAG_STATS.iter().any(|(x, _)| *x == s))
+    {
         return Some(When::After);
     }
     None
@@ -533,7 +554,7 @@ impl Constraint {
             w = w.max(when_of(&n).ok_or_else(|| {
                 let span: Vec<&str> = SPAN_STATS.iter().map(|(s, _)| *s).collect();
                 let lag: Vec<&str> = LAG_STATS.iter().map(|(s, _)| *s).collect();
-                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.group.MEASURE.{{{},pPP_cCC_s}}, result.lag.{{{}}}, result.count.NAME[.judged])", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","))
+                anyhow!("constraint `{}`: `{n}` is not a name of the runner ({}, result.group.MEASURE.{{{},pPP_cCC_s}}, result.lag.{{{}}}, result.count.NAME[.judged], result.emit.NAME[.{{{}}}], result.phase.NAME.{{start_s,end_s,wall_s}})", self.text, NAMES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", "), span.join(","), lag.join(","), EMIT_STATS.join(","))
             })?);
         }
         Ok(w)
@@ -810,6 +831,10 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
     // a keyed group whose every judged instance was left open has no D, its count alone
     for (name, n) in &report.stats.tally.open {
         out.entry(format!("result.group.{name}.open")).or_insert(Num::I(*n as i64));
+    }
+    // each `emit` and each phase's marks (contract 0.41)
+    for (name, v) in crate::run::emitted(report) {
+        out.insert(format!("result.{name}"), Num::F(v));
     }
     // each `count` (contract 0.39): from time zero on, and the judged window's part
     for (name, c) in &report.stats.tally.counts {

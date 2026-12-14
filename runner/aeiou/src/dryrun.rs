@@ -237,6 +237,8 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
             Control::Take { .. } => self.takes += 1,
             Control::Put { .. } => self.puts += 1,
             Control::Channel { .. } => {}
+            // contract 0.41: a dry run calls nothing out and reads no clock
+            Control::Hook { .. } | Control::Emit { .. } => {}
         }
         Ok(())
     }

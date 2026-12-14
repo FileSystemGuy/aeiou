@@ -817,6 +817,22 @@ turns it off, and the last one on the line wins.
   workload id only of an abstract with such a timeline. Default 60, the Linux NFS client's
   default `acdirmax`. *Layered.*
 
+**Run**
+
+- **--hook** *NAME=COMMAND*
+
+  Bind the abstract's hook *NAME* (contract 0.41: `sync` or `drop_caches`) to *COMMAND*,
+  run by `sh -c` wherever the abstract calls the hook out, in place of its generic meaning
+  (sync(2); what **--drop-caches** does): a vendor's or a file system's own way to make the
+  written data durable or to empty the client's caches. The command has `AEIOU_HOOK`,
+  `AEIOU_HOOK_INSTANCE`, `AEIOU_HOOK_RANK`, and, with **--results**, `AEIOU_HOOK_RUN_DIR` in
+  its environment; one that fails fails the run. A hook of the abstract's `host` scope is
+  called once a host, between two barriers of its instances; one of `run` scope once, on
+  rank 0, between two barriers of every instance. A name the abstract never calls out is
+  refused. Repeatable. An identity option, from the command line alone: the report records
+  each command and its SHA-256, and every host must bind the same. Whether, where, and on what
+  terms a submission may bind a hook is a benchmark's rules' (`WGRulesToDo.md` item 53).
+
 **Report**
 
 - **--results** *PREFIX*

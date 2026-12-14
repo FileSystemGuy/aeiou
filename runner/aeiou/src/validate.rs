@@ -39,7 +39,12 @@ pub fn protocols(ast: &Ast, traces: bool) -> Protocols {
 
 /// The names of the run's scale (contract 0.32, brief item 85), read by `{param: NAME}` whether
 /// declared or not: `replicas` and `gpus` the runner's, `tp` and `pp` 1 when undeclared.
-pub const RESERVED: [&str; 4] = ["replicas", "tp", "pp", "gpus"];
+/// Since contract 0.41 also `hosts` (`--ranks`) and `host_ranks` (`ceil(replicas / hosts)`),
+/// the runner's.
+pub const RESERVED: [&str; 6] = ["replicas", "tp", "pp", "gpus", "hosts", "host_ranks"];
+
+/// The hooks a `hook` names (contract 0.41, rule V47), each one's generic meaning the runner's.
+pub const HOOKS: [&str; 2] = ["drop_caches", "sync"];
 
 /// What a contract version past the floor added (brief item 80): the version, the thing in a
 /// document that needs it, and the test of a document that uses it. An addition to the
@@ -65,6 +70,12 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.39", what: "a measured group's `key` or `close`", used: |ast| !ast.groups.unmeasured_key.is_empty() || ast.any_node(&|n| matches!(n, Node::Span { key: Some(_), .. } | Node::Span { close: Some(_), .. })) },
     Since { version: "0.39", what: "a `count`", used: |ast| ast.any_node(&|n| matches!(n, Node::Count { .. })) },
     Since { version: "0.40", what: "a document's `sites`", used: |ast| ast.sites.is_some() },
+    Since { version: "0.41", what: "a `hook`", used: |ast| ast.any_node(&|n| matches!(n, Node::Hook { .. })) },
+    Since { version: "0.41", what: "an `emit`", used: |ast| ast.any_node(&|n| matches!(n, Node::Emit { .. })) },
+    Since { version: "0.41", what: "a `clock`", used: |ast| ast.uses_041.clock },
+    Since { version: "0.41", what: "a `word`", used: |ast| ast.uses_041.word },
+    Since { version: "0.41", what: "a namespace's `content`", used: |ast| ast.namespaces.values().any(|n| n.content.is_some()) },
+    Since { version: "0.41", what: "`hosts` or `host_ranks`", used: |ast| ast.uses_041.hosts },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -415,7 +426,8 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
             out.insert(name.as_str());
         }
         ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => {}
+        | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_)
+        | ExprNode::Clock(_) | ExprNode::Word(_) => {}
         ExprNode::Published(arg) => arg.group().into_iter().for_each(|g| expr_refs(g, out)),
         ExprNode::Entry { group, index, .. } => {
             group.iter().for_each(|g| expr_refs(g, out));
@@ -783,6 +795,29 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::ChunkKey { .. } => Some("chunk_key"),
         ExprNode::Now(_) => Some("now"),
         ExprNode::DemandNow(_) => Some("demand_now"),
+        ExprNode::Clock(_) => Some("clock"),
+        ExprNode::Word(_) => Some("word"),
+    }
+}
+
+/// V48: whether a content's `word` reads `word`, the instance, parameters, and literals alone,
+/// combined by `add`, `sub`, `mul`, `div`, `mod`, `ceil_div`, `min`, `max`, and `neg`. As
+/// `schema/check.py`'s `content_word`.
+fn content_word(e: &Expr, ast: &Ast) -> bool {
+    let n = match e {
+        Expr::Lit(Literal::Int(_)) => return true,
+        Expr::Lit(_) => return false,
+        Expr::Node(n) => n,
+    };
+    match n.as_ref() {
+        ExprNode::Word(_) => true,
+        ExprNode::Actor(_) => true,
+        ExprNode::Param(name) => ast.params.contains_key(name) || RESERVED.contains(&name.as_str()),
+        ExprNode::Neg(x) => content_word(x, ast),
+        ExprNode::Add(x) | ExprNode::Sub(x) | ExprNode::Mul(x) | ExprNode::Div(x) | ExprNode::Mod(x) | ExprNode::CeilDiv(x) | ExprNode::Min(x) | ExprNode::Max(x) => {
+            x.iter().all(|x| content_word(x, ast))
+        }
+        _ => false,
     }
 }
 
@@ -1062,7 +1097,7 @@ impl<'a> Checker<'a> {
         }
         // V2 (contract 0.32, brief item 85): the run's scale is the runner's; `tp` and `pp`, when
         // declared, an integer of default 1 that no flag sets
-        for name in ["replicas", "gpus"] {
+        for name in ["replicas", "gpus", "hosts", "host_ranks"] {
             if ast.params.contains_key(name) {
                 self.err(&vec!["params".into(), name.into()], format!("`{name}` is reserved and set by the runner (V2)"));
             }
@@ -1263,6 +1298,21 @@ impl<'a> Checker<'a> {
             if n.same_run.unwrap_or(false) && !inp {
                 self.err(&path, "`same_run` without `input`: only an input namespace has a writer to compare with (V15)".to_string());
             }
+            // V48 (contract 0.41): a declared content is an instance's, written by the run
+            if let Some(c) = &n.content {
+                if inp {
+                    self.err(&path, "`content` on an `input` namespace, which this abstract never writes (V48)".to_string());
+                }
+                if state {
+                    self.err(&path, "`content` on a `state` namespace, whose files `aeiou datagen` writes, not an instance (V48)".to_string());
+                }
+                if proto == Protocol::S3 {
+                    self.err(&path, "`content` on an object store, whose objects are sent whole at `close` (V48)".to_string());
+                }
+                if !content_word(&c.word, ast) {
+                    self.err(&p(&path, &["content", "word"]), "a content's word reads `word`, the instance (`actor`), parameters, and literals, by `add`, `sub`, `mul`, `div`, `mod`, `ceil_div`, `min`, `max`, and `neg` (V48)".to_string());
+                }
+            }
         }
         for (aname, a) in &ast.actors {
             let path = vec!["actors".into(), aname.clone()];
@@ -1281,6 +1331,10 @@ impl<'a> Checker<'a> {
         self.v6_one_consume();
         self.v19();
         self.v38_one_namespace();
+        // V46 (contract 0.41): judged by `ast::parse` over the document as written
+        for e in &ast.v46 {
+            self.errors.push(format!("{}: {e}", ast.name));
+        }
     }
 
     /// V38 (contract 0.33): every name an expression reads is bound by one statement in the
@@ -1392,7 +1446,8 @@ impl<'a> Checker<'a> {
         };
         match &**n {
             ExprNode::Index(_) | ExprNode::At { .. } | ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } | ExprNode::Now(_) | ExprNode::DemandNow(_)
-            | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_) => true,
+            | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_)
+            | ExprNode::Clock(_) | ExprNode::Word(_) => true,
             ExprNode::Ref(name) => scope.is_varying(name),
             ExprNode::Draw(_) => !scope.indices.is_empty(),
             ExprNode::Len(a) => scope.taken.contains(a.as_str()),
@@ -1646,6 +1701,23 @@ impl<'a> Checker<'a> {
             }
             Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. } | Node::Take { .. } | Node::Barrier { .. } | Node::Trace { .. } if st.timeline.is_some() => {
                 self.err(pp, format!("a `{}` inside a timeline: its lanes are planned, never waiting on one another but by a joined `parallel` (V30)", node.kind()));
+            }
+            // V46, V47 (contract 0.41): a run issues a lane's ops at their planned times
+            Node::Hook { .. } | Node::Emit { .. } if st.timeline.is_some() => {
+                let (art, rule) = if matches!(node, Node::Emit { .. }) { ("an", "V46") } else { ("a", "V47") };
+                self.err(pp, format!("{art} `{}` inside a timeline: a run issues a lane's ops at their planned times, so neither a callout nor a reading of the run's clock stands among them ({rule})", node.kind()));
+            }
+            Node::Hook { name, .. } => {
+                if !HOOKS.contains(&name.as_str()) {
+                    self.err(pp, format!("hook `{name}`: no such hook; this contract's are {} (V47)", HOOKS.iter().map(|h| format!("`{h}`")).collect::<Vec<_>>().join(", ")));
+                }
+            }
+            Node::Emit { name, value, .. } => {
+                if !is_ident(name) {
+                    self.err(&p(pp, &["name"]), "not an identifier");
+                }
+                self.expr(value, &p(pp, &["value"]), scope, st, None);
+                self.int(value, &p(pp, &["value"]), scope);
             }
             Node::Loader { name, index, workers, prefetch, batches, body, .. } => {
                 if !is_ident(name) {
@@ -3015,6 +3087,9 @@ impl<'a> Checker<'a> {
                     self.err(path, "now: outside a timeline, where nothing is planned (V30)");
                 }
             }
+            // where a clock's value may go is V46's, judged over the document (`v46_clock`)
+            ExprNode::Clock(_) => {}
+            ExprNode::Word(_) => self.err(path, "word: outside a namespace's `content` (V48)"),
             ExprNode::DemandNow(_) => {
                 if st.timeline.is_none() {
                     self.err(path, "demand_now: outside a timeline, where nothing is planned (V41)");

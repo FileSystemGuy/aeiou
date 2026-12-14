@@ -20,7 +20,7 @@ const EVERY: [BackendKind; 9] = [
 
 fn leaked(text: &str) -> (&'static aeiou::Loaded, &'static Model<'static>) {
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(text).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     (loaded, Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap())))
 }
@@ -196,7 +196,7 @@ fn a_loop_with_more_requests_than_its_rings_hold_submits_them_all() {
     // is submitted to make room, and the completions overflow its completion queue (4096); the
     // AIO context of the smallest depth is full, and the loop reaps to make room
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(WIDE).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 5000, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 5000, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     let dry = aeiou::dryrun::run(model, 1, None).unwrap();
@@ -271,7 +271,7 @@ fn a_traces_gaps_are_waited_out_on_the_event_loops_as_on_the_threads() {
     let ast = format!(r#"{{"ast": "0.36", "name": "gaps", "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{sha}"}}}}]}}}}}}"#);
     std::fs::write(d.join("t.ast.json"), ast).unwrap();
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&d.join("t.ast.json")).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static mut Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     model.traces = loaded.traces.clone();

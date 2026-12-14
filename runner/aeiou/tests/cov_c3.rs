@@ -347,7 +347,7 @@ fn a_silent_coordinator_is_declared_gone() {
 fn dg(text: &str, root: &std::path::Path) -> (&'static aeiou::Loaded, &'static aeiou::eval::Config, &'static aeiou::eval::Params, &'static aeiou::eval::Model<'static>, aeiou::datagen::DatagenOpts) {
     use aeiou::eval::{build_model, Config, Model, Params};
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(text).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     let opts = aeiou::datagen::DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: true, state: None };

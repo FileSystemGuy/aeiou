@@ -29,7 +29,7 @@ fn doc(params: Value) -> String {
 
 fn params(text: &str, overrides: &[(&str, &str)]) -> Result<Params, String> {
     let loaded = aeiou::load_str(text).map_err(|e| format!("{e:#}"))?;
-    let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 };
     Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))
 }
 
@@ -86,6 +86,7 @@ fn a_storage_reported_value_is_the_number_given_else_its_fallback() {
             overrides: o.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             sets: vec![],
             st_blksize: st.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            hosts: 1,
         };
         match Params::new(&loaded.ast, &cfg).unwrap().values["b"] {
             aeiou::ast::PValue::Scalar(aeiou::ast::Literal::Int(n)) => n,

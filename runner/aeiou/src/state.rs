@@ -266,15 +266,21 @@ pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, 
 }
 
 /// The plan's identity a state is made for: what decides its table.
+/// The hosts are in it only for an abstract that reads `hosts` or `host_ranks` (contract 0.41),
+/// whose plan alone they decide.
 pub fn identity(loaded: &crate::Loaded, cfg: &Config, compress: u64) -> Result<Value> {
-    Ok(json!({
+    let mut id = json!({
         "ast_sha256": loaded.sha256,
         "abstract": loaded.ast.name,
         "params": Value::Object(crate::payload::param_values(&loaded.doc, cfg)?.into_iter().collect()),
         "seed": cfg.seed,
         "replicas": cfg.replicas,
         "compress": compress,
-    }))
+    });
+    if loaded.ast.uses_041.hosts {
+        id["hosts"] = json!(cfg.hosts.max(1));
+    }
+    Ok(id)
 }
 
 /// This host: its name and `/etc/machine-id`.
@@ -505,6 +511,7 @@ fn model_of_manifest<'a>(loaded: &'a crate::Loaded, m: &Value) -> Result<(&'a Co
         overrides,
         sets: vec![],
         st_blksize: Default::default(),
+        hosts: plan["hosts"].as_i64().unwrap_or(1),
     }));
     let params = Box::leak(Box::new(Params::new(&loaded.ast, cfg)?));
     let model = Box::leak(Box::new(build_model(&loaded.ast, cfg, params)?));

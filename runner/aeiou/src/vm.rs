@@ -125,6 +125,9 @@ pub struct Op<'c> {
     /// length `bytes`, never past the size at the run's count, while `len` (hashed) stays what
     /// the application asks. Not hashed.
     pub capped: bool,
+    /// A write to a namespace that declares its content (contract 0.41, V48): the instance's
+    /// words, at least `len` rounded up to a word, in place of the positional payload. Not hashed.
+    pub content: Option<&'c Arc<[u8]>>,
 }
 
 impl Op<'_> {
@@ -151,6 +154,10 @@ pub enum Control<'a> {
     Put { channel: &'a str, seq: i64 },
     Take { channel: &'a str },
     Channel { name: &'a str, capacity: i64, ordered: bool },
+    /// A callout (contract 0.41, V47): never in a timeline.
+    Hook { name: &'a str, scope: crate::ast::HookScope },
+    /// A value reported under `result.emit.NAME` (contract 0.41, V46): never in a timeline.
+    Emit { name: &'a str, value: i64, reduce: crate::ast::Reduce, instant: bool },
 }
 
 /// A `parallel` or `loader` node: the sub-actors a sink may run concurrently.
@@ -394,6 +401,14 @@ pub struct Tally {
 /// tally, with the values of these bindings where it ended (a diagnostic, brief item 90).
 pub static INSTANCES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
+/// The barrier a `hook` of `host` or `run` scope stands between (contract 0.41).
+pub fn hook_barrier(scope: crate::ast::HookScope) -> &'static str {
+    match scope {
+        crate::ast::HookScope::Run => "global",
+        _ => "host",
+    }
+}
+
 /// A `count`'s sum from time zero on, and its part where the lane's demand clock was in the
 /// judged window (contract 0.39), every instant without a window, as a measured group's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -521,6 +536,8 @@ struct Target {
     entries: Option<i64>,
     /// An inventory read under `--subset`: reads are issued no further than `size`.
     capped: bool,
+    /// A namespace that declares its content (contract 0.41): its index.
+    content: Option<usize>,
 }
 
 /// What a sub-actor starts from: the parent's position (frames, with the fork's frame last),
@@ -711,6 +728,7 @@ struct Pending<'a> {
     positioned: bool,
     seed: u64,
     capped: bool,
+    content: Option<Arc<[u8]>>,
 }
 
 /// How many ops a `read`/`write` statement still has to issue.
@@ -734,6 +752,8 @@ struct IoSeq<'a> {
     as_written: bool,
     capped: bool,
     left: Left,
+    /// A write's declared content (contract 0.41).
+    content: Option<Arc<[u8]>>,
 }
 
 /// The walk's explicit stack: what the recursive walk kept on the thread's stack, so the walk
@@ -751,6 +771,9 @@ enum Cont<'a> {
     Fork { body: &'a [Node], iters: i64, k: i64, open: HashMap<Arc<str>, FileState>, written: HashMap<Arc<str>, i64> },
     /// Pop the phase label when the phase body ends.
     PhaseEnd,
+    /// A `hook` of `host` or `run` scope (contract 0.41): a barrier of its scope has been
+    /// yielded; next the callout (`stage` 0), then a barrier again (1), then done (2).
+    Hook { name: &'a str, scope: crate::ast::HookScope, stage: u8 },
     /// A timeline lane's `span` body ended.
     SpanEnd,
     Io(IoSeq<'a>),
@@ -1120,6 +1143,11 @@ pub struct Vm<'m, 'a> {
     /// hashes, with the actor instance left out.
     lane_keys: bool,
     clock: i64,
+    /// In a namespace's `content` being made, the word's index (contract 0.41, V48).
+    word: i64,
+    /// Each content namespace's words as this instance has made them, by namespace index
+    /// (contract 0.41, V48): grown to the longest write, made once.
+    contents: HashMap<usize, Arc<[u8]>>,
     /// This lane's demand clock (contract 0.37): `clock` with every op and wait taking none and
     /// a `compute`'s `recompute` none.
     dclock: i64,
@@ -1214,6 +1242,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             lane_keys: false,
             clock: 0,
+            word: 0,
+            contents: HashMap::new(),
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
@@ -1268,6 +1298,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             tl: None,
             lane_keys: false,
             clock: 0,
+            word: 0,
+            contents: HashMap::new(),
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
@@ -1605,6 +1637,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         Control::Put { .. } => "put",
                         Control::Take { .. } => "take",
                         Control::Channel { .. } => "channel",
+                        Control::Hook { .. } => "hook",
+                        Control::Emit { .. } => "emit",
                         Control::Compute { .. } => unreachable!(),
                     };
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
@@ -1920,7 +1954,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 _ => "",
             },
         };
-        (Op { kind: p.kind, path, path2: p.path2.as_deref(), offset: p.offset, len: p.len, bytes: p.bytes, aux: p.aux, expect: p.expect, positioned: p.positioned, seed: p.seed, capped: p.capped }, self.ctx())
+        (Op { kind: p.kind, path, path2: p.path2.as_deref(), offset: p.offset, len: p.len, bytes: p.bytes, aux: p.aux, expect: p.expect, positioned: p.positioned, seed: p.seed, capped: p.capped, content: p.content.as_ref() }, self.ctx())
     }
 
     /// The member a statement names (contract 0.31): its `index`, 0 when it gives none.
@@ -2117,6 +2151,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Value::Int(self.clock)
             }
+            // the run's clock (contract 0.41, V46): what `aeiou run` set, 0 in a dry run
+            ExprNode::Clock(_) => Value::Int(crate::clock::now()),
+            ExprNode::Word(_) => Value::Int(self.word),
             ExprNode::DemandNow(_) => {
                 self.positional_only("demand_now")?;
                 if self.tl.is_none() {
@@ -3145,19 +3182,19 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         Ok(match &hv {
             HVal::Sample { ds: d, id } => {
                 let file = self.container_of(*d, *id);
-                Target { path: ds[*d].file_path(file, None)?, size: Some(self.file_size(*d, file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false }
+                Target { path: ds[*d].file_path(file, None)?, size: Some(self.file_size(*d, file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
             }
             HVal::File { ds: d, file } | HVal::Unit { ds: d, file, .. } | HVal::Column { ds: d, file, .. } => {
-                Target { path: ds[*d].file_path(*file, None)?, size: Some(self.file_size(*d, *file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false }
+                Target { path: ds[*d].file_path(*file, None)?, size: Some(self.file_size(*d, *file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
             }
-            HVal::Chunk { ds: d, file, k } => Target { path: ds[*d].file_path(*file, Some(*k))?, size: Some(ds[*d].chunk_size(*file, *k)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false },
-            HVal::Slot { ds: d, .. } | HVal::ArrayFile { ds: d } => Target { path: ds[*d].file_path(0, None)?, size: Some(ds[*d].file_size(0)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false },
-            HVal::Dir { ds: d, d: dir } => Target { path: ds[*d].dir_path(*dir)?, size: None, as_written: false, seed: ds[*d].dataset_seed(), entries: ds[*d].dir_entries(*dir), capped: false },
+            HVal::Chunk { ds: d, file, k } => Target { path: ds[*d].file_path(*file, Some(*k))?, size: Some(ds[*d].chunk_size(*file, *k)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
+            HVal::Slot { ds: d, .. } | HVal::ArrayFile { ds: d } => Target { path: ds[*d].file_path(0, None)?, size: Some(ds[*d].file_size(0)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
+            HVal::Dir { ds: d, d: dir } => Target { path: ds[*d].dir_path(*dir)?, size: None, as_written: false, seed: ds[*d].dataset_seed(), entries: ds[*d].dir_entries(*dir), capped: false, content: None },
             HVal::Inventory { ds: d } => {
                 let Some((path, size, capped)) = ds[*d].inventory() else { return other(format!("dataset `{}` has no inventory", ds[*d].name())) };
-                Target { path, size: Some(size), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped }
+                Target { path, size: Some(size), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped, content: None }
             }
-            HVal::Object { ns, path, size } => Target { path: path.clone(), size: *size, as_written: size.is_none(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false },
+            HVal::Object { ns, path, size } => Target { path: path.clone(), size: *size, as_written: size.is_none(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| *ns) },
         })
     }
 
@@ -3233,6 +3270,22 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 Cont::PhaseEnd => {
                     self.stack.pop();
                     self.phases.pop();
+                }
+                Cont::Hook { name, scope, stage } => {
+                    let (name, scope, stage) = (*name, *scope, *stage);
+                    match stage {
+                        0 => {
+                            *self.stack.last_mut().unwrap() = Cont::Hook { name, scope, stage: 1 };
+                            return Ok(Some(self.ctl(Control::Hook { name, scope })?.unwrap()));
+                        }
+                        1 => {
+                            *self.stack.last_mut().unwrap() = Cont::Hook { name, scope, stage: 2 };
+                            return Ok(Some(self.ctl(Control::Barrier { scope: hook_barrier(scope) })?.unwrap()));
+                        }
+                        _ => {
+                            self.stack.pop();
+                        }
+                    }
                 }
                 Cont::SpanEnd => {
                     self.stack.pop();
@@ -3892,6 +3945,19 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             Node::Take { channel } => self.ctl(Control::Take { channel }),
             Node::Barrier { scope } => self.ctl(Control::Barrier { scope }),
+            // a callout of a host or the run stands between two barriers of its scope: every
+            // instance has come to it before it runs, and none goes on until it has ended
+            Node::Hook { name, scope } => match scope {
+                crate::ast::HookScope::Instance => self.ctl(Control::Hook { name, scope: *scope }),
+                _ => {
+                    self.stack.push(Cont::Hook { name, scope: *scope, stage: 0 });
+                    self.ctl(Control::Barrier { scope: hook_barrier(*scope) })
+                }
+            },
+            Node::Emit { name, value, reduce, instant, .. } => {
+                let value = self.expr(value)?.as_int()?;
+                self.ctl(Control::Emit { name, value, reduce: *reduce, instant: *instant })
+            }
             Node::Compute { ns, recompute } => {
                 let ns = self.expr(ns)?.as_int()?;
                 let re = match recompute {
@@ -3995,6 +4061,29 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         }
     }
 
+    /// Namespace `ns`'s content as this instance makes it (contract 0.41, V48), at least `len`
+    /// bytes rounded up to a word: word i, little-endian, is the content's `word` at `word` = i.
+    /// Made once, and again only for a longer write, twice as long.
+    fn content(&mut self, ns: usize, len: i64) -> ER<Arc<[u8]>> {
+        let need = (len.max(0) as usize).div_ceil(8) * 8;
+        if let Some(c) = self.contents.get(&ns).filter(|c| c.len() >= need) {
+            return Ok(c.clone());
+        }
+        let have = self.contents.get(&ns).map_or(0, |c| c.len());
+        let make = need.max(have * 2);
+        let word = self.model.namespaces[ns].content.expect("a content namespace's");
+        let mut buf = Vec::with_capacity(make);
+        let outer = self.word;
+        for i in 0..make / 8 {
+            self.word = i as i64;
+            buf.extend_from_slice(&self.expr(word)?.as_int()?.to_le_bytes());
+        }
+        self.word = outer;
+        let c: Arc<[u8]> = buf.into();
+        self.contents.insert(ns, c.clone());
+        Ok(c)
+    }
+
     /// One op of the `read`/`write` statement on top of the stack, or finish it.
     fn io_step(&mut self) -> ER<Option<Next<'a>>> {
         let Some(Cont::Io(io)) = self.stack.last_mut() else { unreachable!("io_step without an Io on the stack") };
@@ -4030,12 +4119,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             return Ok(None);
         };
-        let (seed, expect, positioned, as_written, capped) = (io.seed, io.expect, io.positioned, io.as_written, io.capped);
+        let (seed, expect, positioned, as_written, capped, content) = (io.seed, io.expect, io.positioned, io.as_written, io.capped, io.content.clone());
         if kind == OpKind::Write && as_written {
             let path = io.path.clone();
             self.add_written(path, off, len);
         }
-        self.set_pending(Pending { kind, path: None, path2: None, offset: off, len, bytes, aux: 0, expect, positioned, seed, capped });
+        self.set_pending(Pending { kind, path: None, path2: None, offset: off, len, bytes, aux: 0, expect, positioned, seed, capped, content });
         Ok(Some(Next::Op))
     }
 
@@ -4057,7 +4146,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     #[allow(clippy::too_many_arguments)]
     fn emit(&mut self, kind: OpKind, t: Target, path2: Option<Arc<str>>, offset: i64, len: i64, bytes: i64, aux: u64, expect: &'a Expect, positioned: bool) -> ER<Option<Next<'a>>> {
         let capped = t.capped && kind == OpKind::Read;
-        self.set_pending(Pending { kind, path: Some(t.path), path2, offset, len, bytes, aux, expect: expect.as_deref().unwrap_or(&[]), positioned, seed: t.seed, capped });
+        let content = match t.content {
+            Some(ns) if kind == OpKind::Write => Some(self.content(ns, len)?),
+            _ => None,
+        };
+        self.set_pending(Pending { kind, path: Some(t.path), path2, offset, len, bytes, aux, expect: expect.as_deref().unwrap_or(&[]), positioned, seed: t.seed, capped, content });
         Ok(Some(Next::Op))
     }
 
@@ -4178,7 +4271,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         Left::UntilEof { size, tail_done: false }
                     }
                 };
-                self.stack.push(Cont::Io(IoSeq { kind: OpKind::Read, path: t.path, seed: t.seed, off, len, size, positioned: positioned.is_some(), expect: expect.as_deref().unwrap_or(&[]), as_written: st.as_written, capped: st.capped, left }));
+                self.stack.push(Cont::Io(IoSeq { kind: OpKind::Read, path: t.path, seed: t.seed, off, len, size, positioned: positioned.is_some(), expect: expect.as_deref().unwrap_or(&[]), as_written: st.as_written, capped: st.capped, left, content: None }));
                 Ok(None)
             }
             Node::Write { file, len, offset, repeat, expect } => {
@@ -4207,7 +4300,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     return self.emit(OpKind::Write, t, None, off, len, len, 0, expect, positioned.is_some());
                 }
-                self.stack.push(Cont::Io(IoSeq { kind: OpKind::Write, path: t.path, seed: t.seed, off, len, size: None, positioned: positioned.is_some(), expect: expect.as_deref().unwrap_or(&[]), as_written: st.as_written, capped: false, left: Left::Count(n) }));
+                let content = match t.content {
+                    Some(ns) => Some(self.content(ns, len)?),
+                    None => None,
+                };
+                self.stack.push(Cont::Io(IoSeq { kind: OpKind::Write, path: t.path, seed: t.seed, off, len, size: None, positioned: positioned.is_some(), expect: expect.as_deref().unwrap_or(&[]), as_written: st.as_written, capped: false, left: Left::Count(n), content }));
                 Ok(None)
             }
             Node::Lseek { file, offset, whence } => {
@@ -4331,7 +4428,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
 impl Pending<'_> {
     fn empty() -> Self {
-        Pending { kind: OpKind::Open, path: None, path2: None, offset: 0, len: 0, bytes: 0, aux: 0, expect: &[], positioned: false, seed: 0, capped: false }
+        Pending { kind: OpKind::Open, path: None, path2: None, offset: 0, len: 0, bytes: 0, aux: 0, expect: &[], positioned: false, seed: 0, capped: false, content: None }
     }
 }
 
@@ -4556,7 +4653,7 @@ mod tests {
                   "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"file": {{"dataset": "d", "id": 0}}}}}}}}]}}}}}}"#
             );
             let loaded = crate::load_str(&text).unwrap_or_else(|e| panic!("{e:#}"));
-            let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+            let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
             let params = Params::new(&loaded.ast, &cfg).unwrap();
             let model = build_model(&loaded.ast, &cfg, &params).unwrap();
             let meta = &model.datasets[0];

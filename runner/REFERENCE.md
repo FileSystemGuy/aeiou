@@ -1070,6 +1070,49 @@ join: about 130 µs of elapsed time per hop of four sub-actors, and about 15 µs
 table), which the `sync` rows carry as well. Cold was not run (it needs the cache drop,
 as root). The same runs on the loopback NFS mount are §7.
 
+### Hooks, the run's clock, emits, and content (contract 0.41, 2026-12-14)
+
+Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" and "Contract
+0.41, built"); what IO500's phases need of an abstract, under every POSIX backend.
+
+- **A `hook`** (`hook.rs`) is a `Control::Hook` event. One of `instance` scope is called by
+  the instance where it stands. One of `host` or `run` scope the VM yields as a barrier of its
+  scope (`host`, `global`; `vm::hook_barrier`), the callout, and the barrier again, so every
+  sink runs it between barriers it already has, the `io_uring` loop's included; between them
+  each instance counts the host and run hooks it has passed, and the first instance of the
+  host to come to its k-th claims it (`hook::claims`), on rank 0 alone for `run`. `aeiou run`
+  refuses such a hook in a `parallel` or `loader` as it refuses a barrier there
+  (`barrier_scopes`). The callout runs on the instance's thread, and under the `io_uring`
+  and `libaio` loops blocks that loop, whose other instances stand at its barriers when it is
+  a host's or the run's. A hook's generic meaning is `libc::sync()` for `sync` and
+  `cold::drop_caches` for `drop_caches`; `--hook NAME=COMMAND` runs `sh -c COMMAND` in its
+  place, with `AEIOU_HOOK`, `AEIOU_HOOK_INSTANCE`, `AEIOU_HOOK_RANK`, and `AEIOU_HOOK_RUN_DIR`
+  (with `--results`); a failing command fails the run. Each hook's calls and their time are
+  the report's `hooks` and the text's `hook NAME calls=N time=T`. A binding is in the identity
+  the hosts compare (`hooks`, each command and its SHA-256) only where one is given, so no
+  other run's identity moves.
+- **The run's clock** (`clock.rs`): `clock` reads this host's wall clock less the run's start,
+  the start gate's time, which `Tcp::ready` gives every host from rank 0 (a single host's own
+  start). 0 under `aeiou dry-run` and before the gate. A run of several hosts whose abstract
+  has an instant emit or a phase measures every rank's clock against rank 0's before the gate
+  (`Server::clocks`, as a run-ordered timeline's gate does), and the merged report carries the
+  offsets, `clock_offsets_ns`.
+- **An `emit`** is a `Control::Emit` with its value; the actor's `Stats.emits` keep, by name,
+  the count, least, greatest, sum, and for `hist` a histogram (`run::LatHist`). When a host's
+  run ends each instant's least and greatest are kept under its rank (`Emitted::seal`); rank
+  0, merging, takes each rank's less its offset: `result.emit.NAME` on rank 0's clock and
+  `.raw`, the hosts' clocks taken as one. A duration and a sum are not corrected.
+- **A phase's marks**: every op recorded in a phase outside a timeline moves the phase's first
+  issue (completion less latency) and last completion on the run's clock, sealed by rank as an
+  instant is; `result.phase.NAME.start_s`, `.end_s`, and `.wall_s` (IOR's and mdtest's timer:
+  the first op of any instance to the last), and `wall=` on the text's phase line.
+- **A `content`**: the VM makes an instance's words once (`Vm::content`), for the longest write
+  so far, twice as long when a longer comes, and lends them to each write as `Op.content`;
+  `run::fill` copies them into the write buffer, and past the last whole word writes each
+  byte's index, in place of the positional payload. A copy per write, as the payload's fill is a
+  pass per write: a write straight from the words, with no copy, is item 88's A4. A run of an
+  abstract whose every written namespace declares its content refuses `--write-compress`.
+
 ## 5. `aeiou datagen`, the payload, and the manifest
 
 - **Payload** (`payload.rs`). Content is cut into 1 MiB blocks; block `b` of unit `u` under
@@ -3380,6 +3423,8 @@ defined once here; a change of a definition is a recorded decision:
 | `result.group.MEASURE.sum_s`, `.p50_s`, `.p90_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median, 90th (since 2026-12-04, stage 6 of brief item 83 (i)) and 99th percentile, and largest, in seconds |
 | `result.group.MEASURE.added_p50_s`, `.added_p90_s`, `.added_p99_s`, `.added_max_s` | after | stage 6 of brief item 83 (i), P7 (h): in a timeline, what each instance took past its D on its lane's demand clock (its `compute`s' demand parts; §2), the latency the storage and the run's order added to it, nearest-rank, in seconds; absent outside a timeline |
 | `result.group.MEASURE.open` | after | contract 0.39 (V43): a keyed measured group's judged instances that nothing closed (a turn the cut at W + M left open), counted in none of the other statistics |
+| `result.emit.NAME`, `.raw`, and for `hist` `.count`, `.mean`, `.p50`, `.p90`, `.p99`, `.max` | after | contract 0.41 (V46): an `emit`'s value reduced over every instance and host, in its own unit; an instant's on rank 0's clock, `.raw` the hosts' own (§4, "Hooks, the run's clock, emits, and content") |
+| `result.phase.NAME.start_s`, `.end_s`, `.wall_s` | after | contract 0.41: a phase outside a timeline, its first op's issue and its last op's completion over every instance and host, seconds from the run's start on rank 0's clock, and between them |
 | `result.count.NAME`, `result.count.NAME.judged` | after | contract 0.39 (V44): a `count`'s sum from time zero on, and its part where the lane's demand clock was in the judged window (every instant without a window); NAME must be a `count` of the abstract, checked when the lock is read |
 | `result.group.MEASURE.late_share` | after | P7 (h): the host's lateness summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |

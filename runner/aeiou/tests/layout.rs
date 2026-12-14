@@ -12,7 +12,7 @@ use aeiou::run::{self, RunOpts};
 use aeiou::vm::{run_actor, Op, OpCtx, OpKind, Sink};
 
 fn config(gpus: i64) -> Config {
-    Config { seed: 1, replicas: gpus, overrides: vec![], sets: vec![], st_blksize: Default::default() }
+    Config { seed: 1, replicas: gpus, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }
 }
 
 #[derive(Default)]

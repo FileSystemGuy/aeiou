@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.40";
+pub const AST_VERSION: &str = "0.41";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -69,6 +69,15 @@ pub struct Ast {
     /// `sites::annotate` as `prev_names` is.
     #[serde(skip)]
     pub demand_now: std::sync::atomic::AtomicBool,
+    /// Rule V46's refusals (contract 0.41), judged by `parse` over the document as written
+    /// (`clock::v46`), each `path: message`; reported last, as `schema/check.py` reports them.
+    #[serde(skip)]
+    pub v46: Vec<String>,
+    /// What of contract 0.41 the document's actors use, found by `parse` in the JSON as
+    /// `schema/check.py`'s `SINCE` finds it: a `clock`, a `word`, and a read of `hosts` or
+    /// `host_ranks` anywhere.
+    #[serde(skip)]
+    pub uses_041: Uses041,
     /// Under `sites: "binding"` (contract 0.40), each draw, `pick`, or `fresh` in a body outside
     /// a binding's value, by its document path and kind, filled by `sites::annotate`: rule V45
     /// refuses them.
@@ -636,6 +645,50 @@ pub enum ExprNode {
     /// In an `on_evict` body, the member of the cache its victim was evicted from (contract
     /// 0.31; 0 for a cache declared without `count`).
     Member(NowArg),
+    /// The run's clock in nanoseconds where the statement stands, from the run's start (contract
+    /// 0.41, rule V46): reaches only an `emit`. 0 under `aeiou dry-run`.
+    Clock(NowArg),
+    /// In a namespace's `content` alone, the index of the 8-byte word being made (contract
+    /// 0.41, rule V48).
+    Word(NowArg),
+}
+
+/// What of contract 0.41 a document's actors use that is no statement of its own (`Ast::uses_041`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Uses041 {
+    pub clock: bool,
+    pub word: bool,
+    pub hosts: bool,
+}
+
+/// Who calls out at a `hook` (contract 0.41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookScope {
+    /// Each instance, where it stands.
+    Instance,
+    /// Once a host, every instance of the host waiting for it.
+    Host,
+    /// Once for the run, on rank 0, every instance waiting for it.
+    Run,
+}
+
+/// How an `emit`'s values become one (contract 0.41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reduce {
+    Min,
+    Max,
+    Sum,
+    Hist,
+}
+
+/// A namespace's declared content (contract 0.41, rule V48): word `i` of an instance's buffer
+/// is `word` at `word` = i.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Content {
+    pub word: Expr,
 }
 
 /// A timeline's window (contract 0.37, rule V41), each in nanoseconds of the demand clock: its
@@ -1048,6 +1101,10 @@ pub struct Namespace {
     /// and changed in place by the run (contract 0.38, V42, brief item 59).
     #[serde(default)]
     pub state: Option<bool>,
+    /// The bytes every write to it carries in place of the positional payload (contract 0.41,
+    /// rule V48).
+    #[serde(default)]
+    pub content: Option<Content>,
     /// Where the dataset or namespace lives: a file system (`posix`, absent) or an object
     /// store (`object`) (`DESIGN_REVIEW.md` §3.65, contract 0.6). Not part of its identity.
     #[serde(default)]
@@ -1313,6 +1370,14 @@ pub enum Node {
     /// count of what the run did, from time zero on and apart in the judged window, never demand
     /// and in neither fingerprint.
     Count { name: String, n: Expr },
+    /// A callout at this point by name (contract 0.41, rule V47): `sync`, `drop_caches`; each
+    /// name's generic meaning the runner's, a command the person running may bind in its place
+    /// (`aeiou run --hook NAME=COMMAND`). Issues no op of the abstract; in neither fingerprint.
+    Hook { name: String, scope: HookScope },
+    /// Reports `value` under `result.emit.NAME`, reduced over every instance on every host
+    /// (contract 0.41, rule V46). `instant`: its clock readings net to one (`parse` sets it), so
+    /// the run puts it on rank 0's clock.
+    Emit { name: String, value: Expr, reduce: Reduce, #[serde(skip)] instant: bool, #[serde(skip)] timed: bool },
     Trace { file: String, sha256: String },
     /// Lanes planned together, taken in planned order (contract 0.15, rule V30).
     Timeline {
@@ -1493,6 +1558,8 @@ impl Node {
             Node::Publish { .. } => "publish",
             Node::Demand { .. } => "demand",
             Node::Count { .. } => "count",
+            Node::Hook { .. } => "hook",
+            Node::Emit { .. } => "emit",
             Node::Array { .. } => "array",
             Node::Acquire { .. } => "acquire",
             Node::Release { .. } => "release",
@@ -1529,6 +1596,7 @@ impl Node {
                 | Node::Take { .. } | Node::Loader { .. } | Node::Barrier { .. } | Node::Compute { .. }
                 | Node::Cond { .. } | Node::Phase { .. } | Node::Group { .. } | Node::Trace { .. }
                 | Node::Timeline { .. } | Node::Publish { .. } | Node::Demand { .. } | Node::Count { .. } | Node::Array { .. }
+                | Node::Hook { .. } | Node::Emit { .. }
                 | Node::Acquire { .. } | Node::Release { .. } | Node::Holds { .. } | Node::Set { .. } | Node::Touch { .. } | Node::Store { .. }
                 | Node::Submit { .. } | Node::Answered { .. } | Node::Answer { .. } | Node::Keep { .. } | Node::Span { .. }
         )
@@ -1710,6 +1778,19 @@ pub enum CacheUnit {
 /// Its draws' sites are annotated (`sites::annotate`) and then its `group`s spliced away.
 pub fn parse(text: &str) -> anyhow::Result<Ast> {
     let mut ast: Ast = serde_json::from_str(text)?;
+    // these passes are over the JSON; a document that never names what they look for has
+    // nothing for them, and is not parsed twice
+    if ["\"clock\"", "\"word\"", "\"hosts\"", "\"host_ranks\""].iter().any(|k| text.contains(k)) {
+        let doc: serde_json::Value = serde_json::from_str(text)?;
+        ast.v46 = crate::clock::v46(&doc);
+        let timed = crate::clock::names(&doc["actors"]);
+        crate::clock::annotate(&mut ast, &timed);
+        ast.uses_041 = Uses041 {
+            clock: crate::clock::has_key(&doc["actors"], "clock"),
+            word: crate::clock::has_key(&doc["actors"], "word"),
+            hosts: crate::clock::reads_param(&doc, &["hosts", "host_ranks"]),
+        };
+    }
     if !version_key(&ast.ast).is_some_and(|k| version_key(AST_FLOOR) <= Some(k) && Some(k) <= version_key(AST_VERSION)) {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
     }

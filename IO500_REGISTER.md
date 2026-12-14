@@ -96,15 +96,22 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   sync is another backend, not another command); mdtest's fork and exec, once a rank a write
   phase, a stated difference (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed"); revised the
   same day to a named hook, `hook {name: sync, scope: instance}`, `sync(2)` by default and a
-  command the person running may bind (P1′; `WGRulesToDo.md` 53).
+  command the person running may bind (P1′; `WGRulesToDo.md` 53). **Fixed 2026-12-14**, contract
+  0.41 built: `hook` of scope `instance`, `host`, or `run`, and `aeiou run --hook NAME=COMMAND`
+  (`DESIGN_REVIEW.md` §3.100, "Contract 0.41, built").
 - **G2, contract: no hosts' count or ranks a host** (F6). `replicas` reserves the ranks; IOR's
   shift needs the ranks on node 0, so `hosts` (or ranks a host) reserved, and the placement
-  (blocks or round-robin) a parameter of the case.
+  (blocks or round-robin) a parameter of the case. **Fixed 2026-12-14**, contract 0.41: `hosts`
+  and `host_ranks` reserved, blocks alone (P2′), IOR's read-back `(id + host_ranks) mod
+  replicas`.
 - **G3, contest and runner: IOR's and mdtest's timer** (F1, F8). aeiou's per-phase report sums
   its ops' I/O time; it reports no wall time from a barrier to a barrier over every rank, and a
   measured `group` outside a timeline may not hold a `barrier`. A phase's time as IOR and mdtest
   take it is needed before any rate is compared. Proposed 2026-12-14: `clock` and `emit` with a
   reduction over every instance (P3′), the clock's values reaching only an `emit` (V46).
+  **Fixed 2026-12-14**, contract 0.41: `clock` and `emit`, and every phase marked by the runner
+  from its first op's issue to its last op's completion over every host
+  (`result.phase.NAME.wall_s`, rank 0's clock).
 - **G4, contest: content** (F3, F13). Whether aeiou's generator can write every op of an actor with
   the same bytes, at no CPU a write, and what its own fill costs a write: to be measured in A4.
   Rule 12 makes content irrelevant to a valid system's work, but not to the client's: at ratio
@@ -113,7 +120,9 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   compression and dedupe saves nothing; a content filled once an actor does. Proposed
   (2026-12-14): a namespace's `content` of a word formula, filled once an actor and every write
   a prefix of it, written as IOR's F13 bytes, so the CPU is equal and real IOR's `-R` can
-  verify what aeiou wrote (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed").
+  verify what aeiou wrote (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed"). **Contract
+  part fixed 2026-12-14**, contract 0.41's `content`: an instance's words made once and copied
+  into each write; the copy's cost, and a write with none, are A4's to measure.
 - **G5, contest: verification's CPU** (F4). IO500's reads pay a compare of every word; aeiou
   never compares. The third arm, standalone `ior` and `mdtest` without `-R` and `-X`, is the
   equal comparison; IO500 itself is reported beside it.

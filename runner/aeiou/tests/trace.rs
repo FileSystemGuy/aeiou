@@ -38,7 +38,7 @@ fn abstract_with(dir: &Path, lines: &str, count: Option<i64>) -> PathBuf {
 
 fn leaked(path: &Path, gpus: i64) -> (&'static aeiou::Loaded, &'static Model<'static>) {
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(path).unwrap()));
-    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: gpus, overrides: vec![], sets: vec![], st_blksize: Default::default() }));
+    let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas: gpus, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static mut Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
     model.traces = loaded.traces.clone();

@@ -10,7 +10,7 @@ use aeiou::eval::{build_model, Config, Params};
 use aeiou::vm::{run_actor, Op, OpCtx, OpKind, Sink};
 
 fn config(gpus: i64, seed: u64, params: &[(&str, &str)]) -> Config {
-    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default() }
+    Config { seed, replicas: gpus, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 }
 }
 
 /// `config` for file_per_sample: its old defaults under `params` (required since 2026-10-22).

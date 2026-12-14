@@ -2491,11 +2491,14 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # 0.36 (2026-12-03, brief item 83 (i)'s stage 2: `span` retired for a measured group) raised the floor and emptied the table
     # 0.37 (2026-12-03, its stage 3) added a compute's recompute, demand_now, and a timeline's window;
     # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace;
-    # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count; 0.40 (brief item 91, the same day) a document's `sites`
+    # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count; 0.40 (brief item 91, the same day) a document's `sites`;
+    # 0.41 (brief item 88, 2026-12-14) a hook, an emit, the run's clock, a content and its word, and `hosts` and `host_ranks`
     assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
                                                   ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace"),
-                                                  ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`"), ("0.40", "a document's `sites`")]
-    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40"]
+                                                  ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`"), ("0.40", "a document's `sites`"),
+                                                  ("0.41", "a `hook`"), ("0.41", "an `emit`"), ("0.41", "a `clock`"), ("0.41", "a `word`"),
+                                                  ("0.41", "a namespace's `content`"), ("0.41", "`hosts` or `host_ranks`")]
+    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40", "0.41"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2566,7 +2569,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39', '0.40'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39', '0.40', '0.41'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"
@@ -3103,4 +3106,65 @@ def test_a_recompute_demand_now_and_a_window_serialize_validate_and_are_contract
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["loop"]["body"][0]["cond"]["then"][0]["compute"]["ns"] = {"now": {}}
     with pytest.raises(BuildError, match=r"reads `now`, which follows the run: a `compute`'s `ns` in a timeline is its demand part"):
+        validate(bad)
+
+
+def test_hooks_emits_the_clock_and_a_content_serialize_validate_and_are_contract_0_41():
+    """Contract 0.41 (brief item 88, stage A1; DESIGN_REVIEW.md §3.100, "Contract 0.41
+    proposed"): a `hook` by name and scope (V47), `clock()` read and its value given to an
+    `emit` (V46), `hosts` and `host_ranks` read, and a namespace's `content` of `word()` (V48).
+    Each makes a document 0.41's; the builder refuses a hook or emit in a timeline, an unknown
+    hook or reduction, and a content where no instance writes; the checker a clock's value
+    anywhere but an emit."""
+    w, P, ds = _wl()
+    ns = w.namespace("o", pattern="o/{k}", fields={"k": int}, size="as_written", seed=5,
+                     content=gpu_id * 2**32 + 7 + word())
+    with w.actor("gpu") as a:
+        t0 = a.let("t0", clock())
+        f = a.let("f", ns.object(k=gpu_id))
+        a.open(f, flags=["WRONLY", "CREAT"])
+        a.write(f, P.n)
+        a.close(f)
+        a.hook("sync", "host")
+        t1 = a.let("t1", clock())
+        a.emit("start", t0, "min")
+        a.emit("took", t1 - t0, "hist")
+        a.emit("hr", P.host_ranks + P.hosts, "max")
+    ast = w.build()
+    assert ast["ast"] == "0.41"
+    assert ast["namespaces"]["o"]["content"] == {"word": {"add": [{"add": [{"mul": [{"actor": "id"}, 2**32]}, 7]}, {"word": {}}]}}
+    body = ast["actors"]["gpu"]["body"]
+    assert {"hook": {"name": "sync", "scope": "host"}} in body
+    assert {"emit": {"name": "took", "value": {"sub": [{"ref": "t1"}, {"ref": "t0"}]}, "reduce": "hist"}} in body
+    validate(ast)
+    # each alone makes 0.41's
+    for body in (lambda a: a.hook("drop_caches"), lambda a: a.emit("x", 1, "sum"), lambda a: a.emit("x", P.hosts, "max")):
+        w, P, ds = _wl()
+        with w.actor("gpu") as a:
+            body(a)
+        assert w.build()["ast"] == "0.41"
+    w, P, ds = _wl()
+    with w.actor("gpu") as a:
+        for call, want in ((lambda: a.hook("fsync"), r"hook `fsync`: no such hook"),
+                           (lambda: a.hook("sync", "node"), r"scope 'node' is not"),
+                           (lambda: a.emit("x", 1, "mean"), r"reduce 'mean' is not")):
+            with pytest.raises(BuildError, match=want):
+                call()
+        with a.timeline("tl"):
+            with pytest.raises(BuildError, match=r"a `hook` inside a timeline: .*\(V47\)"):
+                a.hook("sync")
+            with pytest.raises(BuildError, match=r"an `emit` inside a timeline: .*\(V46\)"):
+                a.emit("x", 1, "sum")
+    for kw, why in (({"input": True}, "an `input` namespace"), ({"state": True}, "a `state` namespace"),
+                    ({"protocol": "s3"}, "an object store")):
+        w, P, ds = _wl()
+        with pytest.raises(BuildError, match=f"`content` on {re.escape(why)}"):
+            w.namespace("q", pattern="q/{k}", fields={"k": int}, size="as_written", seed=6, content=word(), **kw)
+    for name in ("hosts", "host_ranks"):
+        w, P, ds = _wl()
+        with pytest.raises(BuildError, match=f"`{name}` is reserved \\(contract 0.41\\)"):
+            w.param(name, 1)
+    bad = json.loads(json.dumps(ast))
+    bad["actors"]["gpu"]["body"][3]["write"]["len"] = {"ref": "t0"}
+    with pytest.raises(BuildError, match=r"reads the clock \(`t0`\): a clock's value reaches only an `emit` \(V46\)"):
         validate(bad)

@@ -34,7 +34,7 @@ fn doc(body: Value) -> String {
 }
 
 fn walk_doc(text: &str, check: bool) -> Result<(Vec<String>, u64), String> {
-    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
     let ast = if check {
         aeiou::load_str(text).map_err(|e| format!("{e:#}"))?.ast
     } else {

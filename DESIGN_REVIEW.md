@@ -17562,6 +17562,62 @@ identity, its admission the WG's; recommended. (2) P2 as before. (3) P3′'s V46
 `clock`; recommended. (4) P4 as before. (5) Whether `count` becomes an `emit` now or later;
 recommended later, its own small change.
 
+**Decided (2026-12-14, the user: "I accept all five recommendations, build contract 0.41").**
+(1) A hook's binding is a host option of `aeiou run`, recorded in the identity; whether a
+submission may bind one is the WG's (`WGRulesToDo.md` item 53). (2) P2′ as revised: `hosts` and
+`host_ranks` reserved, blocks only. (3) V46 guards `clock`. (4) P4 as proposed. (5) `count`
+stays as it is; making it an `emit` is a later change of its own.
+
+**Contract 0.41, built (2026-12-14).** As decided, with what building it settled:
+
+- *Both checkers.* `SINCE` gains six rows (a `hook`, an `emit`, a `clock`, a `word`, a
+  namespace's `content`, a read of `hosts` or `host_ranks`); V2 refuses declaring the two new
+  reserved names at every version, so such a document stays at its own; V46, V47, and V48 as
+  `schema/README.md` states them. V46 is judged over the document as written, in both
+  checkers the same walk over the JSON (`schema/check.py`'s `v46_clock`, the runner's
+  `clock::v46`), reported last: a name is bound once in a document (V38), so a clock's names
+  are found by name, to a fixed point, and then their readings, again to one. Building it found
+  that a `let` whose value reads `clock` and a clock name found in the same pass took its
+  readings before that name's (`d = clock − t0` read as an instant); fixed in both, a shared
+  accepted case. Fourteen refusal cases and one accepted case join the shared corpus.
+- *Emit names are identifiers*, not the proposal's dotted names (`ior_easy_write_start`, not
+  `ior_easy_write.start`): the result's name `result.emit.NAME.STAT` keeps the dot for the
+  statistic.
+- *A phase's marks are its first op's issue and its last op's completion*, not the phase's
+  entry and exit: the same instants IOR's timer takes (its first open to its last close), and
+  read where every op is already recorded, with no event for a phase. Outside timelines and in
+  `aeiou run` alone; `result.phase.NAME.{start_s,end_s,wall_s}`.
+- *A host or run hook is two barriers and a callout*, which the VM yields in turn, so the
+  `io_uring` loop's barriers, which do not block, serve it unchanged; the first instance of a
+  host to come to it calls it, by a count of the host and run hooks each instance has passed
+  (they pass the same ones in lockstep between the barriers). A callout blocks an event loop's
+  thread; for a host's or the run's, its other instances stand at the barrier anyway.
+- *Clock offsets* are measured before the gate for any run of several hosts whose abstract has
+  an instant emit or a phase (before, only a run-ordered timeline's), and the answers' gate
+  after the run stays a run-ordered timeline's alone.
+- *A content's words* are made once an instance, for the longest write so far, and copied into
+  each write's buffer: a copy per write, where the payload's fill was a generation per write.
+  Writing straight from the words is A4's (the contest's CPU accounting decides whether it
+  matters). Words are little-endian, as IOR's `unsigned long long` buffer on x86-64 and
+  aarch64. `--write-compress` is refused when every written namespace declares its content.
+- *A state's identity* carries `hosts` only for an abstract that reads it, so no state made
+  before moves.
+- *The builder*: `Cursor.hook`, `Cursor.emit`, `clock()`, `word()`, a namespace's `content=`,
+  `P.hosts` and `P.host_ranks`; `describe.py` says a hook.
+
+No committed abstract uses 0.41, so no fingerprint, lock, workload id, or catalog shape moved.
+
+*Rank 0's coordinator under load (the user's question, 2026-12-14).* Nothing 0.41 adds crosses
+the wire during the run: emits and phase marks accumulate in each actor's `Stats` and travel in
+the one report a host sends at the end; the clock rounds are before the gate. During the run
+rank 0 carries barriers' `Arrive` and `Release`, heartbeats, and claims, on dedicated reader
+threads that an actor's I/O never blocks; the exposure is CPU scheduling on a saturated rank 0,
+a barrier's release reaching the other hosts later. Not separated yet. Added to A4: report rank
+0's coordinator threads' CPU time and each barrier's release latency (rank 0's arrival to the
+last host's release), and compare rank 0's throughput with the others' at ten nodes; if they
+show a cost, a coordinator that runs no instances (optional, never required) is a small change
+behind the `Coordinator` trait, the rank only a host index.
+
 ## 4. Plan changes
 
 - Paper abstracts first, derived from `strace` of real loaders. Added a fourth: checkpoint

@@ -25,6 +25,8 @@ pub struct Config {
     /// file at the gate under `aeiou run`, `--st-blksize` under `aeiou dry-run`. A dataset not
     /// here takes each storage-reported parameter's `fallback`.
     pub st_blksize: BTreeMap<String, i64>,
+    /// The hosts of the run (contract 0.41, `hosts`): `--ranks`, 1 when absent (0 is taken as 1).
+    pub hosts: i64,
 }
 
 impl Config {
@@ -175,11 +177,13 @@ pub struct Scale {
     pub replicas: i64,
     pub tp: i64,
     pub pp: i64,
+    /// The hosts (contract 0.41), from `--ranks`.
+    pub hosts: i64,
 }
 
 impl Default for Scale {
     fn default() -> Self {
-        Scale { replicas: 1, tp: 1, pp: 1 }
+        Scale { replicas: 1, tp: 1, pp: 1, hosts: 1 }
     }
 }
 
@@ -189,6 +193,13 @@ impl Scale {
         self.replicas.saturating_mul(self.tp).saturating_mul(self.pp)
     }
 
+    /// The instances on host 0 (contract 0.41, `host_ranks`): `ceil(replicas / hosts)`, the
+    /// block of ids the runner places on each host but the last.
+    pub fn host_ranks(&self) -> i64 {
+        let h = self.hosts.max(1);
+        (self.replicas + h - 1) / h
+    }
+
     /// A reserved name's value (contract 0.32), `None` for any other name.
     pub fn get(&self, name: &str) -> Option<i64> {
         match name {
@@ -196,6 +207,8 @@ impl Scale {
             "tp" => Some(self.tp),
             "pp" => Some(self.pp),
             "gpus" => Some(self.gpus()),
+            "hosts" => Some(self.hosts),
+            "host_ranks" => Some(self.host_ranks()),
             _ => None,
         }
     }
@@ -211,7 +224,7 @@ impl Scale {
 pub fn scale_of(ast: &Ast, cfg: &Config) -> Scale {
     match Params::new(ast, cfg) {
         Ok(p) => p.scale,
-        Err(_) => Scale { replicas: cfg.replicas, ..Scale::default() },
+        Err(_) => Scale { replicas: cfg.replicas, hosts: cfg.hosts.max(1), ..Scale::default() },
     }
 }
 
@@ -391,7 +404,7 @@ impl Params {
             Some(PValue::Scalar(Literal::Int(v))) => *v,
             _ => 1,
         };
-        let scale = Scale { replicas: cfg.replicas, tp: int("tp"), pp: int("pp") };
+        let scale = Scale { replicas: cfg.replicas, tp: int("tp"), pp: int("pp"), hosts: cfg.hosts.max(1) };
         if scale.tp < 1 || scale.pp < 1 {
             bail!("tp {} and pp {}: each at least 1", scale.tp, scale.pp);
         }
@@ -1347,6 +1360,8 @@ pub struct NsMeta<'a> {
     pub size: Option<&'a Expr>, // None = as_written
     pub seed: u64,
     pub input: bool,
+    /// Its declared content's word (contract 0.41, V48).
+    pub content: Option<&'a Expr>,
 }
 
 /// Everything the VM reads: the AST, the parameters in effect, and the resolved datasets.
@@ -1596,7 +1611,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
             NsSize::Expr(e) => Some(e),
         };
         ns_index.insert(name.as_str(), namespaces.len());
-        namespaces.push(NsMeta { name, pattern, fields: &n.fields, size, seed: n.seed, input: n.input.unwrap_or(false) });
+        namespaces.push(NsMeta { name, pattern, fields: &n.fields, size, seed: n.seed, input: n.input.unwrap_or(false), content: n.content.as_ref().map(|c| &c.word) });
     }
     drop(vm);
 
@@ -1644,7 +1659,7 @@ pub(crate) mod tests {
 
     fn with_model(text: &str, f: impl FnOnce(&Model)) {
         let loaded = crate::load_str(text).expect("valid abstract");
-        let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default() };
+        let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
         let params = Params::new(&loaded.ast, &cfg).unwrap();
         f(&build_model(&loaded.ast, &cfg, &params).unwrap())
     }
