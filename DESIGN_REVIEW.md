@@ -17598,7 +17598,7 @@ stays as it is; making it an `emit` is a later change of its own.
 - *A content's words* are made once an instance, for the longest write so far, and copied into
   each write's buffer: a copy per write, where the payload's fill was a generation per write.
   Writing straight from the words is A4's (the contest's CPU accounting decides whether it
-  matters). Words are little-endian, as IOR's `unsigned long long` buffer on x86-64 and
+  matters). It did: built 2026-12-14, "Stage A4, first measures" below. Words are little-endian, as IOR's `unsigned long long` buffer on x86-64 and
   aarch64. `--write-compress` is refused when every written namespace declares its content.
 - *A state's identity* carries `hosts` only for an abstract that reads it, so no state made
   before moves.
@@ -17713,3 +17713,37 @@ helper. What building them settled or found:
 
 No committed abstract other than the four new ones changed: no fingerprint, lock, workload id,
 or shape moved.
+
+**Stage A4, first measures (2026-12-14; brief item 88, the user's "push, then start A4").** The
+ceiling test on tmpfs (this host: an i7-13800H, 6 hyperthreaded P-cores and 8 E-cores, so 16
+ranks share cores in both tools): standalone `ior` and `mdtest` with IO500's flags less
+verification and the stonewall, under `mpirun`, against `aeiou run` at the same counts; 1, 4,
+and 16 ranks, two sizes, three repeats; each tool's own phase time (IOR's total, mdtest's rate,
+aeiou's emits) and the CPU of every process (`getrusage` of the children). The harness and its
+results are the scratchpad's (`a4/ceiling.py`), to go into the package of A6.
+
+1. *ior-hard* was within 7 % (write 2.49 s against 2.33 s at 16 ranks × 8,000 segments).
+2. *ior-easy* lost on the content: made by the interpreter a word at a time, about 25 ms an
+   instance inside its first write's timer, then copied into every write's buffer, where IOR
+   writes the one buffer it filled once; at 16 ranks × 256 transfers aeiou spent 4.2 s of user
+   CPU to IOR's 0.96 s with MPI. **Fixed**, for a namespace that declares `content` only (the
+   positional payload of every other abstract differs at every offset and is generated per
+   write as before): an expression `base + k · word` is decomposed once (`vm.rs`
+   `affine_in_word`, any other made by the interpreter) and filled by a loop; and a write of
+   whole words under a buffered cache through the blocking path (`sync`, `mmap`, a timeline's
+   lanes, the event loop's inline ops) is written from the words with no copy (`run.rs`
+   `issue_blocking`); a tail, `--cache direct`, and the event-loop backends' buffers still copy.
+   After: 0.16 to 0.22 s of user CPU, the write phase 0.32 to 0.48 s against IOR's 0.475 s.
+   Tests first: `affine_in_word`'s unit test, and `a_content_s_bytes_are_its_words_on_every_path`
+   (`tests/callouts.rs`). No op, fingerprint, or byte moved.
+3. *mdtest* loses on cheap metadata ops: at 16 ranks × 20,000 items, mdtest-easy's write 0.19 s
+   against 0.11, its stat 0.075 against 0.04, mdtest-hard's read 0.22 against 0.09. aeiou's own
+   cost is about 0.4 µs an op on one thread (the dry run's, no syscalls) to mdtest's 0.1, which
+   on tmpfs, where a `stat` is about a microsecond, shows; on NFS at about 100 µs an op it would
+   be under 1 %. Its hot spots wait for a profiler (none on this host; the user asked).
+4. *Threads against processes* (recommendation 5): aeiou's 16 replicas as one process or as 16
+   (`--ranks 16`) take the same time within noise on mdtest-easy (write 0.17 against 0.19 s), so
+   the gap of 3 is aeiou's per-op cost, not a shared file table.
+
+Open in A4: the profile and its fixes, each phase's CPU in aeiou's report, rank 0's
+coordinator threads' CPU and each barrier's release latency.

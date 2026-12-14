@@ -4073,7 +4073,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let make = need.max(have * 2);
         let word = self.model.namespaces[ns].content.expect("a content namespace's");
         let mut buf = Vec::with_capacity(make);
+        // `base + k · word` (IOR's words) made by a loop, every word as the interpreter makes it;
+        // anything else, or a word past i64, by the interpreter a word at a time (A4)
         let outer = self.word;
+        self.word = 0;
+        let affine = affine_in_word(word, &mut |x| Ok(self.expr(x)?.as_int()?));
+        self.word = outer;
+        if let Ok(Some((base, k))) = affine {
+            let n = (make / 8) as i64;
+            // the words run from base to base + k · (n - 1), so the last in range is every one
+            if k.checked_mul(n - 1).and_then(|x| x.checked_add(base)).is_some() {
+                for i in 0..n {
+                    buf.extend_from_slice(&(base + k * i).to_le_bytes());
+                }
+                let c: Arc<[u8]> = buf.into();
+                self.contents.insert(ns, c.clone());
+                return Ok(c);
+            }
+        }
         for i in 0..make / 8 {
             self.word = i as i64;
             buf.extend_from_slice(&self.expr(word)?.as_int()?.to_le_bytes());
@@ -4579,9 +4596,71 @@ pub fn actor_counts<'a>(model: &'a Model<'a>) -> Result<Vec<(&'a str, i64)>> {
     Ok(out)
 }
 
+/// A content's expression as `(base, k)`, its value `base + k · word` (A4): sums, differences,
+/// negations, and products by a factor free of `word`, of `word` terms; every part free of `word`
+/// evaluated by `eval` once. `None` for anything else (a `word` under another node, a product of
+/// two, a part past i64), which the interpreter then makes a word at a time. A node is free of
+/// `word` when its debug form names none: a false "names one" only costs the fast path.
+fn affine_in_word<'a>(e: &'a Expr, eval: &mut dyn FnMut(&'a Expr) -> ER<i64>) -> ER<Option<(i64, i64)>> {
+    let node = match e {
+        Expr::Lit(_) => return Ok(Some((eval(e)?, 0))),
+        Expr::Node(n) => n.as_ref(),
+    };
+    let add = |a: (i64, i64), b: (i64, i64)| Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?));
+    let neg = |a: (i64, i64)| Some((a.0.checked_neg()?, a.1.checked_neg()?));
+    Ok(match node {
+        ExprNode::Word(_) => Some((0, 1)),
+        ExprNode::Add([a, b]) => match (affine_in_word(a, eval)?, affine_in_word(b, eval)?) {
+            (Some(x), Some(y)) => add(x, y),
+            _ => None,
+        },
+        ExprNode::Sub([a, b]) => match (affine_in_word(a, eval)?, affine_in_word(b, eval)?) {
+            (Some(x), Some(y)) => neg(y).and_then(|y| add(x, y)),
+            _ => None,
+        },
+        ExprNode::Neg(a) => affine_in_word(a, eval)?.and_then(neg),
+        ExprNode::Mul([a, b]) => match (affine_in_word(a, eval)?, affine_in_word(b, eval)?) {
+            (Some((c, 0)), Some((b0, k))) | (Some((b0, k)), Some((c, 0))) => b0.checked_mul(c).zip(k.checked_mul(c)),
+            _ => None,
+        },
+        _ if format!("{node:?}").contains("Word(") => None,
+        _ => Some((eval(e)?, 0)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A content's expression read as `base + k · word` (A4: the words of IOR's buffer made by
+    /// a loop, not the interpreter, a word at a time): sums, differences, negations, and products
+    /// by a word-free factor of one `word` term decompose, the word-free parts evaluated once;
+    /// anything else, a `word` under any other node or multiplied by itself, does not.
+    #[test]
+    fn a_content_affine_in_its_word_decomposes_and_nothing_else_does() {
+        let e = |j: &str| serde_json::from_str::<Expr>(j).unwrap();
+        fn ok<T>(r: ER<T>) -> T {
+            r.unwrap_or_else(|_| panic!("an evaluation error"))
+        }
+        let lit = |x: &Expr| match x {
+            Expr::Lit(l) => match Value::from_literal(l) {
+                Value::Int(n) => Ok(n),
+                v => other(format!("{v:?}")),
+            },
+            _ => other("not a literal"),
+        };
+        let ior = e(r#"{"add": [{"mul": [3, 4294967296]}, {"add": [7, {"word": {}}]}]}"#);
+        assert_eq!(ok(affine_in_word(&ior, &mut |x| lit(x))), Some((3 * (1 << 32) + 7, 1)));
+        let mixed = e(r#"{"sub": [{"mul": [{"word": {}}, 3]}, {"neg": {"add": [{"word": {}}, 2]}}]}"#);
+        assert_eq!(ok(affine_in_word(&mixed, &mut |x| lit(x))), Some((2, 4)), "3w - (-(w + 2)) = 4w + 2");
+        assert_eq!(ok(affine_in_word(&e("5"), &mut |x| lit(x))), Some((5, 0)));
+        for no in [r#"{"mod": [{"word": {}}, 5]}"#, r#"{"mul": [{"word": {}}, {"word": {}}]}"#, r#"{"max": [{"word": {}}, 1]}"#] {
+            assert_eq!(ok(affine_in_word(&e(no), &mut |x| lit(x))), None, "{no}");
+        }
+        // an overflow is the interpreter's to report: no decomposition
+        assert_eq!(ok(affine_in_word(&e(r#"{"add": [9223372036854775807, {"word": {}}]}"#), &mut |x| lit(x))), Some((i64::MAX, 1)));
+        assert_eq!(ok(affine_in_word(&e(r#"{"mul": [{"add": [9223372036854775807, 1]}, {"word": {}}]}"#), &mut |x| lit(x))), None);
+    }
 
     fn int(v: Option<Value>) -> Option<i64> {
         v.map(|v| match v {

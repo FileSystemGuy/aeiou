@@ -199,3 +199,32 @@ fn the_run_refuses_a_hook_it_cannot_bind_and_a_compression_no_content_takes() {
         std::fs::create_dir_all(&root).unwrap();
     }
 }
+
+/// A4: a content's bytes are its words whichever way they are made and written: an expression
+/// affine in `word` filled by a loop, any other by the interpreter; a write of whole words
+/// straight from them under a buffered backend, a write with a tail, or under `--cache direct`,
+/// copied into the aligned buffer. Every file is the formula's bytes, every transfer the same.
+#[test]
+fn a_content_s_bytes_are_its_words_on_every_path() {
+    let affine = json!({"sub": [{"mul": [{"word": {}}, 3]}, {"neg": {"add": [{"actor": "id"}, 2]}}]});
+    let other = json!({"add": [{"mod": [{"word": {}}, 5]}, {"mul": [{"actor": "id"}, 1000]}]});
+    let cases: [(&str, Value, fn(u64, u64) -> u64); 2] = [("affine", affine, |id, i| 3 * i + id + 2), ("other", other, |id, i| i % 5 + 1000 * id)];
+    for (name, word, f) in cases {
+        for (posix, xfer) in [("per-open", 4096), ("per-open", 1001), ("direct", 4096)] {
+            let t = crate::common::tmpdir("callouts", &format!("bytes-{name}-{posix}-{xfer}"));
+            let root = t.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            let mut d = doc(&[]);
+            d["namespaces"]["w"]["content"]["word"] = word.clone();
+            d["params"]["xfer"]["default"] = json!(xfer);
+            let ast = write(&t, &d);
+            let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "2", "--no-drop-caches", "--posix", "sync", "--cache", posix]).arg("--root").arg(&root).output().unwrap();
+            assert!(o.status.success(), "{name} {posix} {xfer}: {}", out(&o));
+            for id in 0..2u64 {
+                let mut one: Vec<u8> = (0..xfer / 8).flat_map(|i| f(id, i as u64).to_le_bytes()).collect();
+                one.extend((xfer / 8 * 8..xfer).map(|i| i as u8));
+                assert_eq!(std::fs::read(root.join(format!("f.{id}"))).unwrap(), one.repeat(3), "{name} {posix} {xfer}: f.{id}");
+            }
+        }
+    }
+}

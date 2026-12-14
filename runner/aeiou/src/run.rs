@@ -1944,8 +1944,17 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
         }
         OpKind::Write => {
             let fd = a.fd(op.path)?;
-            let buf = wbuf.slice(op.len as usize)?;
-            fill(a, op, buf);
+            let len = op.len as usize;
+            let buf: &[u8] = match &op.content {
+                // a declared content's words written as they are, as IOR writes its one buffer
+                // (A4): a write of whole words under a buffered cache needs no copy of them
+                Some(c) if len % 8 == 0 && len <= c.len() && !sh.opts.backend.direct() => &c[..len],
+                _ => {
+                    let buf = wbuf.slice(len)?;
+                    fill(a, op, buf);
+                    buf
+                }
+            };
             let off = if op.positioned || be.positional() { Some(op.offset) } else { None };
             let n = be.write(&fd, buf, off)? as i64;
             if off.is_none() && op.bytes != op.len && n == op.len {
