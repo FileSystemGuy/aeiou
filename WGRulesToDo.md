@@ -227,3 +227,20 @@ is proposed, or is open. Nothing below is built.
     choice), with constants that are a roofline until measured. *(Raised 2026-12-04; not decided.)*
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).
+
+## 11. Callouts (hooks), any workload
+
+Added 2026-12-14 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed", P1′; brief item 88). Not
+about the KV workload alone: any abstract may name a hook.
+
+53. Whether a submission may bind a command of its own to an abstract's hook (`aeiou run --hook
+    NAME=COMMAND`): a vendor's sync, cache drop, or find in place of the generic one. The command
+    runs where the abstract's hook stands, its time counted in its phase, and is recorded in the
+    run's identity and report with its SHA-256, so a result with an override is never taken for
+    one without. Open for the WG: in which divisions an override is admitted (CLOSED: none, as
+    every system under test must see the same operations and a command's own I/O is unseen by
+    the runner; OPEN: perhaps, as IO500 admits an external find that meets its specification);
+    whether its source must be published with the result, as IO500's rules 14 and 15 require of
+    a find; and what a hook's command may not do (touch the data of a later phase, which no
+    rule but review can see). *(Raised 2026-12-14; not decided.)*
+

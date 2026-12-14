@@ -17422,14 +17422,17 @@ counts helper; (A4) the ceiling test, CPU accounting, profile, and fixes; (A5) `
 `md-workbench`, `find`; (A6) the package and its section.
 
 **Contract 0.41 proposed: what IO500's phases need (2026-12-14; the user's "Yes, add them and
-write the 0.41 proposal"; brief item 88, stage A1; proposed, not decided, nothing built).** From
+write the 0.41 proposal", then three questions toward "a typical programming model for the
+abstract, a bit less bespoke DSL" and "Yes, revise the proposal and record the hook question";
+brief item 88, stage A1; proposed, not decided, nothing built; revised the same day, P1 and P3
+replaced, below).** From
 `IO500_REGISTER.md`'s gaps G1 to G4 and G7. Three changes to the contract, one to the runner's
 report. Before this: the user asked whether mdtest's `system("sync")` is a callout for a vendor's
 sync (no: the vendor's hook is IOR's backend, F11) and whether, rule 12 forbidding the storage to
 reduce data, aeiou could turn off its compression and dedupe generation (it could, and it would
 save nothing: the cost is filling every byte of every write, which IOR does once, G4).
 
-*P1, a `sync` op (G1).* `sync {expect}`: `sync(2)`, every dirty page of the host to its storage,
+*P1, a `sync` op (G1).* (superseded by the revision below) ~~`sync {expect}`: `sync(2)`, every dirty page of the host to its storage,
 on NFS every file's (D4). No file; its fingerprint hash the kind's alone, with no path. Under
 `io_uring`, `libaio`, and `posix-aio` it runs inline on the loop thread, as `lseek` does (no
 opcode). Under the object engine it touches only what the host has mounted, so an abstract that
@@ -17438,7 +17441,7 @@ a rank a write phase: a stated difference, the fork and exec mdtest's own cost, 
 against a 300-second phase. *Considered and not proposed:* an op that runs a command (a vendor's
 sync, mdtest's literal call): a command is no storage op, it would let an abstract run anything on
 the submitter's hosts, and a vendor's sync is another backend (F11), as aeiou's `--posix` is. A
-`syncfs(fd)` is not needed by anything traced; added when something is.
+`syncfs(fd)` is not needed by anything traced; added when something is.~~
 
 *P2, `hosts` reserved (G2).* The run's host count, as `replicas` is its ranks (V2's reserved names
 become `replicas`, `tp`, `pp`, `gpus`, `hosts`): `--ranks` (1 when absent), in the identity
@@ -17452,7 +17455,7 @@ fingerprint and the workload id of an abstract that reads `hosts` change with it
 other abstract do not (it only adds). `--rank-rotate` is unchanged: which host runs which block.
 No committed abstract binds the name (checked 2026-12-14).
 
-*P3, a phase's wall time (G3, G7), the runner's report, no contract version.* Each `phase` already
+*P3, a phase's wall time (G3, G7), the runner's report, no contract version.* (superseded by the revision below) ~~Each `phase` already
 reports its ops, bytes, and summed I/O time. Added: its **wall time**, from the earliest instant any
 instance enters a phase of that name to the latest instant any leaves it, over every host, each
 host's instants put on rank 0's clock by the offsets the coordinator measures (`Server::clocks`),
@@ -17463,7 +17466,7 @@ reported beside the same span on each host's raw clock (IOR's, F12) and the larg
 holding the items, `sync`, and the closing `barrier`. The IO500 formula over aeiou's phases (D8)
 is computed by the contest's package (stage A6) from these results, not by the runner. Its cost:
 two clock reads an instance a phase. *Not proposed:* a measured `group` holding a `barrier`
-outside a timeline (its D is one instance's; IOR's time is over every rank).
+outside a timeline (its D is one instance's; IOR's time is over every rank).~~
 
 *P4, a namespace's `content` (G4).* A namespace may declare `content {word}`: `word` an integer
 expression of the word index `word` (bound in it alone), `actor: id`, parameters, and literals;
@@ -17482,18 +17485,82 @@ declare `content` is a usage error, and the namespace manifest records the conte
 *Considered:* a constant buffer (cheaper still, but not IOR's bytes, so no cross-check by IOR, and
 another workload on storage that reduces data); `--write-compress 1` alone (G4: saves nothing).
 
-*Versions.* P1 and P4 are additions, rows of `SINCE` at 0.41, and an abstract carries 0.41 only
+*Versions* (superseded by the revision below) ~~* P1 and P4 are additions, rows of `SINCE` at 0.41, and an abstract carries 0.41 only
 if it uses one; P2 reserves a name no committed abstract uses, an addition by the same test
 (V2 refuses a parameter of that name from 0.41); P3 is the runner's. No committed fingerprint,
-lock, or workload id moves.
+lock, or workload id moves.~~
 
-*Questions for the user:* (1) P1's `sync(2)` with mdtest's fork as a stated difference, or the
+*Questions for the user:* ~~(1) P1's `sync(2)` with mdtest's fork as a stated difference, or the
 fork imitated (a child process that calls `sync(2)`), charging aeiou mdtest's cost; recommended:
-`sync(2)`, by "charge a backend only its API". (2) P2's placement in blocks only, or a parameter
-for round-robin too; recommended: blocks only until a case needs round-robin. (3) P3's reported
-time: corrected by the measured offsets, with the raw beside it; recommended as written. (4) P4's
+`sync(2)`, by "charge a backend only its API".~~ (2) P2's placement in blocks only, or a parameter
+for round-robin too; recommended: blocks only until a case needs round-robin. ~~(3) P3's reported
+time: corrected by the measured offsets, with the raw beside it; recommended as written.~~ (4) P4's
 exception to §5 for a declared content; recommended, as the only way to equal IOR's CPU on writes
 and have IOR check aeiou's files.
+
+*Revised the same day (the user's three questions).* The rule they led to: the builder is the
+general programming language, the AST an instruction set whose plan is known before the run, so
+a construct may be as generic in form as a language's, restricted in where its values may flow.
+
+*P1′, named hooks, in place of P1's `sync` op (the user: a primitive equal to `system("")`, for
+every vendor- or technology-specific callout).* A command in the abstract was weighed and not
+proposed: its I/O is invisible to the runner (no fingerprint, no check), so it may prefetch,
+warm a cache, or copy data, which the interposition test puts on the solution's side and which
+breaks CLOSED; an abstract is published data and its author is not the owner of the hosts that
+run it, so a command in it runs anything there; and a command's behaviour differs by host. In its
+place `hook {name, scope}`: the abstract says where a callout stands and what it must do,
+`scope` `instance` (each instance, mdtest's `-Y`), `host` (once a host, its instances arriving
+as at a host barrier), or `run` (once, rank 0); the runner holds each name's generic meaning, and
+the person running may bind a command to a name, `aeiou run --hook NAME=COMMAND`, a host's
+option, run where the hook stands, with the instance's id, the host's index, and the run's
+directory in its environment. A hook's time is in its phase's. A binding is in the run's identity
+document and its report (the command and its file's SHA-256), so a result with an override is
+never taken for one without; whether a division admits one is the WG's (`WGRulesToDo.md` 53).
+The names of 0.41: `sync`, `sync(2)` (F11: IOR's vendor hook is the backend, IO500's
+`api`; mdtest's fork and exec of `sync(1)` a stated difference); `drop_caches`, what
+`--drop-caches` does at the start today, where the abstract puts it (IO500 drops before each I/O
+phase when asked). A name is added by a contract version, with its generic meaning; an abstract
+using an unknown one is refused. IO500's find `external-script` is a later name (`find`, stage
+A5), its generic meaning the abstract's own find.
+
+*P2′, P2 as written (the user's question: a primitive for the shift, or the "who am I"
+arithmetic?).* P2 proposed no primitive: the shift is arithmetic on `actor: id`, and only the host
+count is new. Counts may enter the plan, a host's identity may not: an `actor: host` would make
+which host runs a block change the ops, against `--rank-rotate`. Added: the placement as a
+reserved name, `host_ranks`, the instances on host 0 (`ceil(replicas / hosts)` under the blocks
+the runner places), so an abstract reads the placement rather than repeating its rule, and a
+later placement (round-robin) changes one definition. IOR's read-back is then
+`(id + host_ranks) mod replicas`. Not proposed: a function of an instance's host
+(`host_of(id)`), which nothing needs yet.
+
+*P3′, `clock()` and `emit`, in place of P3's phase wall time (the user: a variable set at the
+start of a measured region and read at its end).* `clock` is an expression, the run's clock in
+nanoseconds where the statement stands (after the op before it has completed, one op being in
+flight an instance; after a `parallel`, its join); under `aeiou dry-run` the planned clock.
+`emit {name, value, reduce}` reports `value` under `result.emit.NAME`, reduced over every instance
+on every host by `min`, `max`, `sum`, or `hist` (a histogram with p50, p90, p99, max). **V46:** a
+value read from `clock`, or computed from one, reaches only an `emit`'s `value`: never an op's
+operand, a loop's count, a condition, a draw, a `demand`, or a binding read by any of them;
+both checkers judge it from the document before the run, so the plan stays a function of the
+abstract, its parameters, the seeds, and the counts. Clock values are emitted on rank 0's clock
+by the offsets the coordinator measures, and raw beside them (IOR's own, F12) with the largest
+offset. IOR's phase is then `barrier`, `let t0 = clock`, `emit {name: "ior_easy_write.start",
+value: t0, reduce: min}`, the phase's ops, `emit {name: "ior_easy_write.end", value: clock,
+reduce: max}`; mdtest's the same around its items, `sync` hook, and closing barrier, and
+`emit {name: "mdtest_easy_write.items", value: 1, reduce: sum}` an item. The runner also emits a
+phase's start and end for every `phase` by itself, so an abstract need not. A case's constraints
+read `result.emit.*` (D1's 300 seconds: end less start). Later, by its own decision: contract
+0.39's `count` is an `emit` with `sum`, and could become one; measured groups stay (their D on
+the demand clock is more than a duration).
+
+*Versions, revised.* P1′ (`hook`), P3′ (`clock`, `emit`, V46), and P4 are additions at 0.41, a
+document carrying it only if it uses one; P2′ reserves `hosts` and `host_ranks`, which no
+committed abstract binds. No committed fingerprint, lock, or workload id moves.
+
+*Questions for the user, revised:* (1) P1′'s hook binding as a host option recorded in the
+identity, its admission the WG's; recommended. (2) P2 as before. (3) P3′'s V46 as the guard for
+`clock`; recommended. (4) P4 as before. (5) Whether `count` becomes an `emit` now or later;
+recommended later, its own small change.
 
 ## 4. Plan changes
 
