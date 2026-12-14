@@ -283,6 +283,26 @@ pub fn comparable_options(m: &Value) -> String {
 
 /// A root's record: the path as given, resolved, and its mount (NFS's server and export split
 /// out of the source).
+/// What changed in each root's mount since it was recorded: a root no longer there (an
+/// application that removes its data directory at its end, as IO500 does) said once, with why.
+fn root_changes(roots: &[Value], mounts: &[Mount]) -> Vec<Value> {
+    let mut changes = Vec::new();
+    for r in roots {
+        let Some(path) = r["path"].as_str() else { continue };
+        let (now, err) = root_record(path, mounts);
+        if let Some(e) = err.filter(|_| now["fs_type"].is_null()) {
+            changes.push(json!(format!("--root {path}: not there at the end ({e})")));
+            continue;
+        }
+        for k in ["fs_type", "source", "options", "super_options"] {
+            if now[k] != r[k] {
+                changes.push(json!(format!("--root {path}: {k} was {} and is {}", r[k], now[k])));
+            }
+        }
+    }
+    changes
+}
+
 fn root_record(path: &str, mounts: &[Mount]) -> (Value, Option<String>) {
     let resolved = match std::fs::canonicalize(path) {
         Ok(p) if p.is_dir() => p,
@@ -1395,17 +1415,7 @@ pub fn run(o: Opts) -> Result<i32> {
     };
 
     // the checks again at the end: what changed during the capture
-    let mounts = mounts_now();
-    let mut changes = Vec::new();
-    for r in &roots {
-        let Some(path) = r["path"].as_str() else { continue };
-        let (now, _) = root_record(path, &mounts);
-        for k in ["fs_type", "source", "options", "super_options"] {
-            if now[k] != r[k] {
-                changes.push(json!(format!("--root {path}: {k} was {} and is {}", r[k], now[k])));
-            }
-        }
-    }
+    let mut changes = root_changes(&roots, &mounts_now());
     let clock_end = clock_state();
     let clock_start = checks.iter().find(|c| c.name == "clock").map(|c| c.ok);
     if clock_end["synchronized"].as_bool() != clock_start {
@@ -1595,6 +1605,23 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_root_the_application_removed_is_said_removed_and_an_unchanged_one_says_nothing() {
+        // IO500 removes its data directory at its end (found 2026-12-14, brief item 88's A2)
+        let d = std::env::temp_dir().join(format!("aeiou-capture-root-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.to_str().unwrap().to_string();
+        let mounts = mounts_now();
+        let (rec, err) = root_record(&path, &mounts);
+        assert!(err.is_none(), "{err:?}");
+        assert!(root_changes(&[rec.clone()], &mounts).is_empty());
+        std::fs::remove_dir(&d).unwrap();
+        let c = root_changes(&[rec], &mounts);
+        assert_eq!(c.len(), 1, "{c:?}");
+        let c = c[0].as_str().unwrap();
+        assert!(c.starts_with(&format!("--root {path}: not there at the end (")) && c.contains("No such file"), "{c}");
+    }
 
     #[test]
     fn the_command_is_found_as_execvp_finds_it_in_the_users_environment() {

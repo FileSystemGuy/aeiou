@@ -61,8 +61,13 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
 - **F9, mdtest's `-Y` is a shell command.** The POSIX backend's sync is `system("sync")`
   (`aiori-POSIX.c` 870–875): every rank forks and runs `sync(1)` once a write phase, inside the
   timer.
-- **F10, mdtest's create.** Per item `open(O_CREAT|O_WRONLY)`, for mdtest-hard a 3,901-byte write
-  at offset 0, `close` (`mdtest.c` 370–438); the fill a no-op under `timestamp` (F3).
+- **F10, mdtest's create.** ~~Per item `open(O_CREAT|O_WRONLY)`, for mdtest-hard a 3,901-byte write
+  at offset 0, `close` (`mdtest.c` 370–438); the fill a no-op under `timestamp` (F3).~~ Corrected
+  by the capture (F15): mdtest asks the backend for `IOR_WRONLY|IOR_CREAT` (`mdtest.c` 370–438),
+  and IOR's POSIX create opens `O_RDWR|O_CREAT` whatever is asked (F2), so per item
+  `openat(O_RDWR|O_CREAT)`, for mdtest-hard `lseek(0, SEEK_SET)` and a 3,901-byte `write`, then
+  `close`; mdtest-easy's items empty, no write. The fill a no-op under `timestamp` (F3), the
+  buffer filled once (`mdtest.c` 2560–2561).
 
 - **F11, sync's place in IOR (added 2026-12-14, the user's question whether `system("sync")` is
   a callout for a vendor's sync, as find's `external-script` is).** It is not, by the code and
@@ -86,7 +91,45 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   each byte past the last whole word is the low byte of its own index in the buffer; the
   signature is `-G`'s value, which IO500 sets per phase (`u_phase_unique_random_number`).
   ior-hard's 47,008 bytes are 5,876 whole words; mdtest-hard's 3,901 are 487 and five bytes
-  (mdtest's own fill to be read in A2).
+  (mdtest's own fill read in A2: the same, F16).
+
+- **F14, mdtest sleeps a second before every test** (`mdtest.c` 2645, unconditional, in the loop
+  over process counts, once under IO500). IO500 times a phase around `phase->run()`
+  (`main.c` 475–478), so every mdtest phase's printed time, and its check against the stonewall
+  (484–490), hold that second; its rate does not, being mdtest's own items over its own time
+  (`phase_mdtest.c` 4–9, F8). Found in the toy capture as 1.04 s with no call on either rank
+  before the first stat; the capture's `--seccomp-bpf` filter traces no sleep.
+- **F15, the toy capture, phase by phase (A2, 2026-12-14).** IO500 at its pins built in the
+  scratchpad, two ranks under Open MPI 4.1.6 on one host (ext4), a one-second stonewall and toy
+  sizes (ior-easy 2 MiB transfers, 32 MiB a rank; ior-hard 1,000 segments; mdtest 1,000 items a
+  rank), captured by `aeiou-trace capture --source strace` (10 s, 21 MB). The calls on the data
+  directory of each rank, phase by phase (phases split at rank 0's create of `results/PHASE.txt`):
+  - ior-easy-write: `openat(O_RDWR|O_CREAT)`, 16 × (`lseek SEEK_SET`, `write` 2 MiB), `fsync`,
+    `close`; ior-hard-write the same on the one shared file, 1,000 × 47,008 bytes (F2).
+  - mdtest-easy-write: 1,000 × (`openat(O_RDWR|O_CREAT)`, `close`), a `mkdir` a rank's directory;
+    then each rank's `/bin/sh` and `/usr/bin/sync` by `vfork` (F9). mdtest-hard-write: 1,000 ×
+    (`openat(O_RDWR|O_CREAT)`, `lseek`, `write` 3,901, `close`) and the same sync (F10).
+  - find (pfind, inside IO500's process, its `find.csv` written at its end): `getdents64` × 12 and
+    `newfstatat` × about 18 a rank.
+  - ior-easy-read, ior-hard-read: `openat(O_RDONLY)`, (`lseek`, `read`) a transfer, `close`, no
+    `fsync`; ior-rnd4K-easy-read 8,192 × (`lseek`, `read` 4,096).
+  - mdtest-easy-stat, mdtest-hard-stat: 1,000 × `newfstatat` a rank; mdtest-hard-read 1,000 ×
+    (`openat(O_RDONLY)`, `lseek`, `read` 3,901, `close`); the deletes 1,000 × `unlink` a rank and
+    each directory's `rmdir`.
+  - Outside the items: rank 0's `access` and `statfs` of the data directory once a phase, and
+    `newfstatat` of IOR's file before and after (F1). No `O_TRUNC`, `O_EXCL`, or `O_DIRECT`
+    anywhere.
+- **F16, the bytes (A2, 2026-12-14).** Files written by the built `ior` (`-G 12345`, ior-hard's
+  shared file, 2 ranks, 3 segments) and `mdtest` (`-w 3901 -G 777`) match F13's formula at every
+  transfer and every item, rank by rank. The same files written by `aeiou run` under contract
+  0.41's `content` (`actor.id << 32 | 777 + word`, 3,901 bytes, 2 replicas) are byte-identical
+  to mdtest's (`cmp`).
+
+How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
+1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
+(`ACLOCAL_PATH=/usr/share/aclocal`, else `PKG_CHECK_MODULES` goes unexpanded and autoconf blames
+`AC_SUBST`); Open MPI's headers from Ubuntu's `libopenmpi-dev` 4.1.6 unpacked (`dpkg -x`) beside
+the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare.sh`.
 
 ## Gaps
 
@@ -134,3 +177,10 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   0's clock by the offsets the coordinator measures (`Server::clocks`), is the truer one; IOR's
   is each node's raw clock. Both reported, with the largest offset, so a gap that is skew is
   seen as skew.
+- **G8, capture: a root removed during the capture** (F15). IO500 removes its data directory at its
+  end, and the capture's check at the end said each of the root's mount fields "was ... and is
+  null". **Fixed 2026-12-14**: one line, `--root PATH: not there at the end (why)`
+  (`capture.rs` `root_changes`).
+- **G9, contest: mdtest's second** (F14). An aeiou phase holds no sleep; a comparison of phase
+  times with IO500's printed ones takes the second off IO500's, or compares rates, which hold
+  none. The standalone arm (G5) runs mdtest with the same sleep.
