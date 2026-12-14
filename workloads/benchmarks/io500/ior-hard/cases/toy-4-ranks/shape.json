@@ -1,0 +1,86 @@
+{
+  "shape_version": 4,
+  "tool": "aeiou-catalog",
+  "runs": [
+    {
+      "ast": "ior_hard",
+      "ast_sha256": "e6503f9d85b9276a860a5757faae6846365ffb74bf7c3ad6173c3b0f8637bc82",
+      "params": "case.lock.json",
+      "params_sha256": "a6c3abc7372b887b257f8d30b4932e8e15b50d13052f41ed0023e32830362a54",
+      "replicas": 4,
+      "seeds": [
+        1,
+        2,
+        3
+      ],
+      "length": null,
+      "stable": true,
+      "moving": [],
+      "fingerprint": "463ca62e44386e17",
+      "demand": null,
+      "ops": 16044,
+      "counts": {
+        "close": 8,
+        "fsync": 4,
+        "lseek": 8000,
+        "mkdir": 2,
+        "open": 8,
+        "read": 4000,
+        "rmdir": 4,
+        "stat": 13,
+        "unlink": 5,
+        "write": 4000
+      },
+      "bytes_read": 188032000,
+      "bytes_written": 188032000,
+      "datasets": [],
+      "attributes": {
+        "run_length_read": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "run_length_write": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "request_size_read": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "request_size_write": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "read_share": {
+          "value": 0.5,
+          "spread": 0.0,
+          "class": "mixed"
+        },
+        "metadata": {
+          "value": 0.005,
+          "spread": 0.0,
+          "class": "none"
+        },
+        "reads_own_writes": {
+          "value": 1.0,
+          "spread": 0.0,
+          "class": "yes"
+        },
+        "reread": {
+          "value": 0.0,
+          "spread": 0.0,
+          "class": "none"
+        },
+        "skew": {
+          "value": 0.01,
+          "spread": 0.0,
+          "class": "uniform"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "aeiou_metrics": 2,
+  "block": null,
+  "chain_gap_us": null,
+  "contexts": 22,
+  "instances": 4,
+  "notes": {
+    "calls_outside_instances": 6139,
+    "not_counted:access": 6,
+    "not_counted:statfs": 4,
+    "not_counted:sync": 4
+  },
+  "order": "completion",
+  "roots": [
+    "/tmp/claude-1000/s/641416580427/scratchpad/a2/datafiles"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 15604000,
+    "bytes_written": 15604000,
+    "counts": {
+      "close": 8000,
+      "lseek": 8000,
+      "mkdir": 5,
+      "open": 8000,
+      "read": 4000,
+      "rmdir": 7,
+      "stat": 4004,
+      "unlink": 4005,
+      "write": 4000
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 40021,
+    "popularity_bytes": {
+      "accesses": 31208000,
+      "counts": [
+        [
+          2,
+          15604000
+        ]
+      ],
+      "distinct": 15604000,
+      "max": 2,
+      "top_0_1_pct": 0.001,
+      "top_10_pct": 0.1,
+      "top_1_pct": 0.01
+    },
+    "popularity_objects": {
+      "accesses": 8000,
+      "counts": [
+        [
+          2,
+          4000
+        ]
+      ],
+      "distinct": 4000,
+      "max": 2,
+      "top_0_1_pct": 0.001,
+      "top_10_pct": 0.1,
+      "top_1_pct": 0.01
+    },
+    "request_size": {
+      "read": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ]
+        ],
+        "max": 3901,
+        "mean": 3901.0,
+        "n": 4000
+      },
+      "write": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ]
+        ],
+        "max": 3901,
+        "mean": 3901.0,
+        "n": 4000
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 15604000,
+        "write": 15604000
+      },
+      "partial": 0,
+      "read_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "read_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "whole": 0,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ]
+          ],
+          "max": 3901,
+          "mean": 3901.0,
+          "n": 4000
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              4000
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 4000
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ]
+          ],
+          "max": 3901,
+          "mean": 3901.0,
+          "n": 4000
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              4000
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 4000
+        }
+      }
+    }
+  },
+  "trace": "/tmp/claude-1000/s/641416580427/scratchpad/a2/cap-mdtest-hard/trace.txt"
+}

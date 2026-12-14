@@ -1,0 +1,30 @@
+{
+  "lock_version": 1,
+  "name": "ior-hard/toy-4-ranks",
+  "runs": [
+    {
+      "name": "ior_hard",
+      "abstract": "benchmarks/io500/ior-hard/ior_hard.ast.json",
+      "ast_sha256": "7d368c2bd245c401da609612923a1735d9c652cbbea4d952290e993bbd16130c",
+      "params": {
+        "pp": {"default": 1},
+        "segments": {"default": 1000},
+        "signature": {"default": 4711},
+        "tp": {"default": 1},
+        "xfer": {"default": 47008}
+      },
+      "sources": {
+        "pp": "abstract",
+        "segments": "benchmarks/io500/ior-hard/cases/toy-4-ranks/params.json",
+        "signature": "abstract",
+        "tp": "abstract",
+        "xfer": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/ior-hard/cases/toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/ior-hard/cases/toy-4-ranks/params.json", "sha256": "43aadba508c89cf65984c8c51340ca718e724843a0291bfcda786f84e477a2db"}]
+  }
+}

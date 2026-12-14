@@ -1,0 +1,28 @@
+{
+  "lock_version": 1,
+  "name": "mdtest-easy/toy-4-ranks",
+  "runs": [
+    {
+      "name": "mdtest_easy",
+      "abstract": "benchmarks/io500/mdtest-easy/mdtest_easy.ast.json",
+      "ast_sha256": "3d83d3b2b621156a3d116f1ed8e556bdfaedb61c6e7514c9052127043576e4ed",
+      "params": {
+        "items": {"default": 1000},
+        "pp": {"default": 1},
+        "stride": {"default": 1},
+        "tp": {"default": 1}
+      },
+      "sources": {
+        "items": "benchmarks/io500/mdtest-easy/cases/toy-4-ranks/params.json",
+        "pp": "abstract",
+        "stride": "abstract",
+        "tp": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/mdtest-easy/cases/toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/mdtest-easy/cases/toy-4-ranks/params.json", "sha256": "2460f0a0b5a76bd07d85eb5c269b49b19b721341df7d4ae3a40f011023799197"}]
+  }
+}

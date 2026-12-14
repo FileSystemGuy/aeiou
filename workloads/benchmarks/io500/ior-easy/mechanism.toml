@@ -1,0 +1,7 @@
+# The curated attributes of the mechanism (workloads/attributes.toml).
+category = "benchmarks"
+class = "io500"
+application = "ior"
+format = "file-per-rank"
+phase = ["benchmarking"]
+domain = ["hpc"]

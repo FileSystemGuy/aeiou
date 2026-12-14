@@ -1,0 +1,7 @@
+# The curated attributes of the mechanism (workloads/attributes.toml).
+category = "benchmarks"
+class = "io500"
+application = "mdtest"
+format = "small-files-shared-dir"
+phase = ["benchmarking"]
+domain = ["hpc"]

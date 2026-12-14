@@ -85,6 +85,7 @@ inference = { meaning = "A model serving requests (its weights loaded, its KV ca
 indexing = { meaning = "Building an index offline for later search." }
 preparation = { meaning = "Preparing data before a job uses it." }
 production = { meaning = "A non-AI system doing its work (a build, a database, a simulation)." }
+benchmarking = { meaning = "A benchmark's defined operations, run to measure storage, never an application's (IO500 and the like).", search = ["benchmark"] }
 
 [attribute.domain]
 meaning = "The field the mechanism's applications come from; several when it serves more than one (a filter, in place of a directory per field)."
@@ -116,6 +117,8 @@ transformers-safetensors = { meaning = "Hugging Face from_pretrained over safete
 faiss = { meaning = "FAISS (Meta)." }
 diskann = { meaning = "DiskANN (Microsoft), through diskannpy." }
 vllm-lmcache = { meaning = "vLLM with LMCache's storage backends.", search = ["vllm", "lmcache"] }
+ior = { meaning = "IOR (github.com/hpc/ior), the parallel I/O benchmark, under its POSIX backend, as IO500 runs it.", search = ["io500"] }
+mdtest = { meaning = "mdtest (in IOR's repository), the metadata benchmark, under IOR's POSIX backend, as IO500 runs it.", search = ["io500"] }
 
 [attribute.format]
 meaning = "How the data is laid out in files."
@@ -133,6 +136,10 @@ safetensors = { meaning = "safetensors shards: a JSON header and the tensors' by
 faiss-ivf-ondisk = { meaning = "A FAISS index file and an inverted-lists file mapped whole." }
 diskann-index = { meaning = "DiskANN's disk index of 4 KiB sectors, its PQ file, and build temporaries." }
 lmcache-chunks = { meaning = "One file per KV chunk of a fixed number of tokens, named by prefix hash.", search = ["kv chunks"] }
+file-per-rank = { meaning = "One file per process, written and read in transfers of one size.", search = ["file per process", "n-n"] }
+shared-strided = { meaning = "One file shared by every process, the processes' transfers interleaved by rank.", search = ["shared file", "n-1"] }
+empty-files = { meaning = "Empty files, one per item, in a directory per process.", search = ["metadata"] }
+small-files-shared-dir = { meaning = "Small files of one size, one per item, in one directory every process shares.", search = ["metadata", "small files"] }
 
 # ---- curated: the case ----
 

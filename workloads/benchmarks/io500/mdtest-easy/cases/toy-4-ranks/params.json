@@ -1,0 +1,3 @@
+{"params_version": 2, "abstract": "mdtest_easy",
+ "doc": "IO500's mdtest-easy at the toy size it was captured at (2026-12-14): four ranks on one host, 1,000 items a rank (n = 1000 reached before a one-second stonewall).",
+ "params": {"items": {"default": 1000}}}

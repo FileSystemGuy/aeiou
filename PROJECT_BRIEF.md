@@ -2474,6 +2474,13 @@ numbers; the order is this note's.
     timing-dependent behaviour flagged, real IO500 and the suite's rates compared on the same
     storage, `aeiou run` captured and compared, production scale and several hosts, application
     records for the four tools, capture of an MPI process tree, and later IOR's S3 backend.
+    **Progress:** A0 (the register) and A1 (contract 0.41) 2026-12-14; A2 (IO500 built at its
+    pins and captured, toy sized) the same day; A3 the same day: `ior-easy`, `ior-hard`,
+    `mdtest-easy`, and `mdtest-hard`, each with its script, AST, example case `toy-4-ranks`,
+    capture judged `accepted`, READMEs, and catalog entries, and the counts helper
+    `workloads/benchmarks/io500/kit/io500_counts.py` (`DESIGN_REVIEW.md` §3.100, "Stage A3,
+    built"); open for the user, `IO500_REGISTER.md` G10 (`access` and `statfs`) and G11 (rnd4K's
+    permutation). Next: A4.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

@@ -1,0 +1,917 @@
+{
+  "ast": "0.41",
+  "name": "mdtest_hard",
+  "doc": "IO500's mdtest-hard: 3,901-byte files in one shared directory, created and written, synced, stated, read, and removed by the neighbouring ranks, as IO500 runs mdtest.",
+  "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "items": {
+      "unit": "count",
+      "doc": "items a rank creates, and so stats, reads, and removes: IO500's count after stonewalling, the same on every rank (D1)",
+      "kind": "int"
+    },
+    "item_bytes": {
+      "default": 3901,
+      "unit": "bytes",
+      "doc": "mdtest's -w and -e: every item's size, fixed by IO500"
+    },
+    "stride": {
+      "default": 1,
+      "unit": "count",
+      "doc": "mdtest's -N: the neighbour, in ranks, whose items a later phase takes"
+    },
+    "signature": {
+      "default": 4711,
+      "unit": "count",
+      "doc": "mdtest's timestamp signature (-G): IO500 hashes the phase's name with the run's start time, so it changes every run; its words are rank << 32 | signature + i"
+    }
+  },
+  "namespaces": {
+    "io500_dirs": {
+      "pattern": "{name}",
+      "fields": {
+        "name": "str"
+      },
+      "size": 0,
+      "seed": 1069071
+    },
+    "mdtest_hard_item": {
+      "pattern": "{base}/test-dir.0-0/mdtest_tree.0/file.mdtest.{owner}.{i}",
+      "fields": {
+        "base": "str",
+        "owner": "int",
+        "i": "int"
+      },
+      "size": {
+        "param": "item_bytes"
+      },
+      "seed": 1069071,
+      "content": {
+        "word": {
+          "add": [
+            {
+              "add": [
+                {
+                  "mul": [
+                    {
+                      "actor": "id"
+                    },
+                    4294967296
+                  ]
+                },
+                {
+                  "param": "signature"
+                }
+              ]
+            },
+            {
+              "word": {}
+            }
+          ]
+        }
+      }
+    },
+    "ior_easy_file": {
+      "pattern": "{dir}/ior_file_easy.{rank:08}",
+      "fields": {
+        "dir": "str",
+        "rank": "int"
+      },
+      "size": 0,
+      "seed": 1069071
+    }
+  },
+  "actors": {
+    "rank": {
+      "count": {
+        "param": "replicas"
+      },
+      "body": [
+        {
+          "phase": {
+            "name": "setup",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "barrier": {
+            "scope": "global"
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-write",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "ci",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "let": {
+                        "name": "f",
+                        "value": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "actor": "id"
+                              },
+                              "i": {
+                                "index": "ci"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "open": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "flags": [
+                          "RDWR",
+                          "CREAT"
+                        ],
+                        "mode": 436
+                      }
+                    },
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "offset": 0,
+                        "whence": "SET"
+                      }
+                    },
+                    {
+                      "write": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "len": {
+                          "param": "item_bytes"
+                        }
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "ref": "f"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "hook": {
+                  "name": "sync",
+                  "scope": "instance"
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_start",
+                  "value": {
+                    "ref": "write_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_end",
+                  "value": {
+                    "ref": "write_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-stat",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "stat_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "si",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          1,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "si"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "stat_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_start",
+                  "value": {
+                    "ref": "stat_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_end",
+                  "value": {
+                    "ref": "stat_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-read",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "read_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "ri",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "let": {
+                        "name": "g",
+                        "value": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          2,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "ri"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "open": {
+                        "file": {
+                          "ref": "g"
+                        },
+                        "flags": [
+                          "RDONLY"
+                        ]
+                      }
+                    },
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "g"
+                        },
+                        "offset": 0,
+                        "whence": "SET"
+                      }
+                    },
+                    {
+                      "read": {
+                        "file": {
+                          "ref": "g"
+                        },
+                        "len": {
+                          "param": "item_bytes"
+                        }
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "ref": "g"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "read_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_start",
+                  "value": {
+                    "ref": "read_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_end",
+                  "value": {
+                    "ref": "read_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-delete",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "di",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          3,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "di"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_start",
+                  "value": {
+                    "ref": "delete_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_end",
+                  "value": {
+                    "ref": "delete_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "cleanup",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "unlink": {
+                  "file": {
+                    "object": {
+                      "namespace": "ior_easy_file",
+                      "fields": {
+                        "dir": "ior-easy",
+                        "rank": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard/file"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "generator": {
+      "script": "mdtest_hard.py",
+      "sha256": "f5184459cb5300213228380c0dbc763c87340dfc7ed7f23b0412503b302407e9",
+      "builder_version": "0.8.0",
+      "git": "0de067e7c827-dirty"
+    },
+    "python": "3.12.13",
+    "built_twice_identical": true,
+    "ast_sha256": "965058d384e4a1851dc3d34d92b5799d94f60fd5e02947b17e916299ed4934b4"
+  }
+}

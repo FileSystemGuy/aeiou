@@ -17667,3 +17667,49 @@ behind the `Coordinator` trait, the rank only a host index.
 - ~~MPI as the multi-host mechanism.~~ Superseded on 2026-09-28 by the TCP coordinator; see
   §3.7.
 - Timer wheel for compute sleeps rather than one `IORING_OP_TIMEOUT` per actor.
+
+**Stage A3, built (2026-12-14; brief item 88, the user's "push and start stage A3").** The four
+IOR and mdtest mechanisms under `workloads/benchmarks/io500/`, each a script, its AST, an example
+case `toy-4-ranks` at four ranks, its capture of real IO500 (A2's build) judged by
+`aeiou-trace compare --judge` with each rank's process an instance, `accepted` on all four (29,
+29, 9, and 27 rows within tolerance, none outside), READMEs, and catalog entries; and the counts
+helper. What building them settled or found:
+
+1. *IO500's directories in a field.* A namespace's root is the constant prefix of its pattern,
+   which the runner makes at the gate and requires empty, so IO500's setup's own `mkdir` of
+   `ior-easy` found it there (`EEXIST`). Each pattern starts with a field, `{dir}/...`, so the
+   run's root is IO500's data directory and every directory under it is made by the ops that
+   make it in IO500. The data directory's own removal at IO500's end is left out: it is the
+   run's root, where its manifest goes.
+2. *Instances.* Reuse is measured per instance, so a trace's metrics need `--instance-root` for
+   each rank's io500 process (the four that `execve` it); without them ior-easy's reuse distance
+   was 128 MiB against the abstract's 32 MiB. An instance is counted only where it moves data,
+   so mdtest-easy's metrics say 0 instances with the four given.
+3. *The calls rank by rank.* Read off the captures (`IO500_REGISTER.md` F15) and reproduced: for
+   ior-hard only rank 0 `stat`s the file before the create, every rank opening it with `O_CREAT`;
+   IO500's cleanup has every rank unlink its ior-easy file whatever ran (`ENOENT`), then rank 0
+   the rest; mdtest-easy's items in order 0 … n − 1 in every phase, under F7's tree rule; the
+   read-back on one host each rank's own file or blocks (`host_ranks` = replicas). `aeiou run` of
+   ior-easy, captured the same way, issued each rank's calls in IO500's order but for `access`.
+4. *G10 and G11, open for the user.* `access(F_OK)` and `statfs` (IOR before its create, rank 0
+   once a phase) are left out until a contract after 0.41 decides an `access` op; and
+   ior-rnd4K-easy-read's offsets are IOR's LFSR permutation, which no expression of the contract
+   issues (G11, new): a `permute` naming the generator, or the order a stated limit with the
+   multiset kept. `ior_easy` holds no rnd4K phase until then.
+5. *The counts helper (G6 corrected).* IO500's cleanup unlinks the `.stonewall` status files the
+   register named, so `io500_counts.py` reads what stays: IOR's `stonewalling pairs accessed
+   min: A max: B` and mdtest's CSV row `all,ITEMS`, never mdtest's `N tasks, M files`, printed
+   at its start with the configured `-n`. Checked on two stonewalled toy runs (mdtest-easy at
+   max 86,303 under `-n 5000000`; ior-easy at max 836 under `blockSize 2g`); tests first in
+   `builder/tests/test_kits.py`.
+6. *The tests met their first captures of this kind.* `test_capture_pair_against_the_tolerances`
+   read every capture's `block`, null in a capture taken since the block metrics became optional
+   (2026-10-22, §3.79); it now passes `--metrics-block` only where one is recorded. Its ids name
+   the mechanism, as four cases share the name `toy-4-ranks`; `test_catalog.py` admits captures
+   at four replicas.
+7. *Attributes.* `phase` `benchmarking`; applications `ior` and `mdtest`; formats
+   `file-per-rank`, `shared-strided`, `empty-files`, and `small-files-shared-dir`
+   (`workloads/attributes.toml`).
+
+No committed abstract other than the four new ones changed: no fingerprint, lock, workload id,
+or shape moved.

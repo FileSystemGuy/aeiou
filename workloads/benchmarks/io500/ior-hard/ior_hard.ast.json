@@ -1,0 +1,687 @@
+{
+  "ast": "0.41",
+  "name": "ior_hard",
+  "doc": "IO500's ior-hard: one shared file, 47,008-byte transfers interleaved by rank, written, fsynced, and read back by another rank, as IO500 runs IOR.",
+  "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "segments": {
+      "unit": "count",
+      "doc": "segments a rank writes and reads, one transfer each: IO500's count after stonewalling, the same on every rank (D1)",
+      "kind": "int"
+    },
+    "xfer": {
+      "default": 47008,
+      "unit": "bytes",
+      "doc": "IOR's transfer and block size in ior-hard, fixed by IO500"
+    },
+    "signature": {
+      "default": 4711,
+      "unit": "count",
+      "doc": "IOR's timestamp signature (-G): IO500 hashes the phase's name with the run's start time, so it changes every run; its words are rank << 32 | signature + i"
+    }
+  },
+  "namespaces": {
+    "io500_dirs": {
+      "pattern": "{name}",
+      "fields": {
+        "name": "str"
+      },
+      "size": 0,
+      "seed": 1069067
+    },
+    "ior_hard_file": {
+      "pattern": "{dir}/file",
+      "fields": {
+        "dir": "str"
+      },
+      "size": "as_written",
+      "seed": 1069067,
+      "content": {
+        "word": {
+          "add": [
+            {
+              "add": [
+                {
+                  "mul": [
+                    {
+                      "actor": "id"
+                    },
+                    4294967296
+                  ]
+                },
+                {
+                  "param": "signature"
+                }
+              ]
+            },
+            {
+              "word": {}
+            }
+          ]
+        }
+      }
+    },
+    "ior_easy_file": {
+      "pattern": "{dir}/ior_file_easy.{rank:08}",
+      "fields": {
+        "dir": "str",
+        "rank": "int"
+      },
+      "size": 0,
+      "seed": 1069067
+    }
+  },
+  "actors": {
+    "rank": {
+      "count": {
+        "param": "replicas"
+      },
+      "body": [
+        {
+          "let": {
+            "name": "f",
+            "value": {
+              "object": {
+                "namespace": "ior_hard_file",
+                "fields": {
+                  "dir": "ior-hard"
+                }
+              }
+            }
+          }
+        },
+        {
+          "phase": {
+            "name": "setup",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "barrier": {
+            "scope": "global"
+          }
+        },
+        {
+          "cond": {
+            "if": {
+              "eq": [
+                {
+                  "actor": "id"
+                },
+                0
+              ]
+            },
+            "then": [
+              {
+                "stat": {
+                  "file": {
+                    "ref": "f"
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "ior-hard-write",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t_open",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "open": {
+                  "file": {
+                    "ref": "f"
+                  },
+                  "flags": [
+                    "RDWR",
+                    "CREAT"
+                  ],
+                  "mode": 436
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "loop": {
+                  "index": "write_s",
+                  "to": {
+                    "param": "segments"
+                  },
+                  "body": [
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "offset": {
+                          "mul": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "index": "write_s"
+                                    },
+                                    {
+                                      "param": "replicas"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "actor": "id"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "xfer"
+                            }
+                          ]
+                        },
+                        "whence": "SET"
+                      }
+                    },
+                    {
+                      "write": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "len": {
+                          "param": "xfer"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "fsync": {
+                  "file": {
+                    "ref": "f"
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "close": {
+                  "file": {
+                    "ref": "f"
+                  }
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t_close",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "stat": {
+                  "file": {
+                    "ref": "f"
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_start",
+                  "value": {
+                    "ref": "write_t_open"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_end",
+                  "value": {
+                    "ref": "write_t_close"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_bytes",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "segments"
+                      },
+                      {
+                        "param": "xfer"
+                      }
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "ior-hard-read",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "read_t_open",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "open": {
+                  "file": {
+                    "ref": "f"
+                  },
+                  "flags": [
+                    "RDONLY"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "loop": {
+                  "index": "read_s",
+                  "to": {
+                    "param": "segments"
+                  },
+                  "body": [
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "offset": {
+                          "mul": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "index": "read_s"
+                                    },
+                                    {
+                                      "param": "replicas"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "mod": [
+                                    {
+                                      "add": [
+                                        {
+                                          "actor": "id"
+                                        },
+                                        {
+                                          "param": "host_ranks"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "param": "replicas"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "param": "xfer"
+                            }
+                          ]
+                        },
+                        "whence": "SET"
+                      }
+                    },
+                    {
+                      "read": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "len": {
+                          "param": "xfer"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "close": {
+                  "file": {
+                    "ref": "f"
+                  }
+                }
+              },
+              {
+                "let": {
+                  "name": "read_t_close",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "stat": {
+                  "file": {
+                    "ref": "f"
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_start",
+                  "value": {
+                    "ref": "read_t_open"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_end",
+                  "value": {
+                    "ref": "read_t_close"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "read_bytes",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "segments"
+                      },
+                      {
+                        "param": "xfer"
+                      }
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "cleanup",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "unlink": {
+                  "file": {
+                    "object": {
+                      "namespace": "ior_easy_file",
+                      "fields": {
+                        "dir": "ior-easy",
+                        "rank": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "unlink": {
+                        "file": {
+                          "ref": "f"
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "generator": {
+      "script": "ior_hard.py",
+      "sha256": "5cc73f2ee8a2cde63ad73432d1317d4082509360c9441b3721d6b74e1773f087",
+      "builder_version": "0.8.0",
+      "git": "0de067e7c827-dirty"
+    },
+    "python": "3.12.13",
+    "built_twice_identical": true,
+    "ast_sha256": "7d368c2bd245c401da609612923a1735d9c652cbbea4d952290e993bbd16130c"
+  }
+}

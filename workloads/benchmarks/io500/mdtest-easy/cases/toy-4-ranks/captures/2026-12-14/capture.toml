@@ -1,0 +1,12 @@
+# The capture (DESIGN_REVIEW.md §3.66): what `aeiou-trace compare --judge` gives on each of its traces against
+# the case's abstract at the capture's parameters, at the case's first GPU count, the abstract at three
+# other seeds as its own spread (builder/tests/test_trace.py walks these files).
+raw_trace = "not retained"   # the metrics and the capture record (trace.capture.json, with the trace's SHA-256) are kept, never the trace
+# IO500 81c4196 with mdtest e4e4578, three phases run (mdtest-easy-write, mdtest-easy-stat, mdtest-easy-delete; every other phase run = FALSE),
+# a one-second stonewall, n 1000, under Open MPI 4.1.6, mpirun -np 4 on one host (ext4),
+# traced by aeiou-trace capture --source strace; metrics with each rank's process an instance (--instance-root)
+
+[[pair]]
+trace = "trace"   # trace.metrics.json
+ast = "mdtest_easy"
+verdict = "accepted"

@@ -6,4 +6,7 @@ The IO500 suite: IOR easy and hard, mdtest easy and hard, find.
 
 ## Mechanisms
 
-None yet. A mechanism goes in `workloads/benchmarks/io500/<mechanism>/` (`workloads/README.md`, "Adding one").
+- [`ior-easy`](ior-easy/) ([fidelity](ior-easy/README.md#fidelity)): ior, file-per-rank; cases: [toy-4-ranks](ior-easy/cases/toy-4-ranks/README.md#fidelity)
+- [`ior-hard`](ior-hard/) ([fidelity](ior-hard/README.md#fidelity)): ior, shared-strided; cases: [toy-4-ranks](ior-hard/cases/toy-4-ranks/README.md#fidelity)
+- [`mdtest-easy`](mdtest-easy/) ([fidelity](mdtest-easy/README.md#fidelity)): mdtest, empty-files; cases: [toy-4-ranks](mdtest-easy/cases/toy-4-ranks/README.md#fidelity)
+- [`mdtest-hard`](mdtest-hard/) ([fidelity](mdtest-hard/README.md#fidelity)): mdtest, small-files-shared-dir; cases: [toy-4-ranks](mdtest-hard/cases/toy-4-ranks/README.md#fidelity)

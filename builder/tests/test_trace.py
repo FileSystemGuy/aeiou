@@ -1179,18 +1179,20 @@ def test_every_trace_of_a_capture_is_a_pair():
 
 @pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
 @pytest.mark.parametrize("capture, which, ast, params, gpus, verdict", CAPTURE_PAIRS,
-                         ids=[f"{str(c).split('/cases/')[1]}:{t}" for c, t, *_ in CAPTURE_PAIRS])
+                         ids=[f"{c.parents[3].name}/{str(c).split('/cases/')[1]}:{t}" for c, t, *_ in CAPTURE_PAIRS])
 def test_capture_pair_against_the_tolerances(tmp_path, capsys, capture, which, ast, params, gpus, verdict):
     """`aeiou-trace compare --judge` on a committed trace and its abstract at the fitted
     parameters, with the abstract at three other seeds as its own spread. The verdict is
     the recorded one, every row outside has its reason in the pair's file, and the file
     has no entry that matches nothing."""
     # the trace's own unit: the KV captures measure in chunks, every access being one whole chunk (the
-    # shares and distances are those at 4 KiB, the counts 768 times fewer, and so the work)
+    # shares and distances are those at 4 KiB, the counts 768 times fewer, and so the work); none in a
+    # capture taken since the block metrics became optional (2026-10-22), whose extent metrics are all
     block = json.loads((capture / f"{which}.metrics.json").read_text())["block"]
+    by_block = ["--metrics-block", str(block)] if block is not None else []
     docs = [tmp_path / f"dry.{seed}.json" for seed in (1, 2, 3, 4)]
     runs = [subprocess.Popen([str(RUNNER), "dry-run", *catalog.runner_args(ast_path(ast), ast, params), "--replicas", str(gpus), "--seed", str(seed),
-                              "--metrics-json", str(doc), "--metrics-block", str(block)],
+                              "--metrics-json", str(doc), *by_block],
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             for seed, doc in zip((1, 2, 3, 4), docs)]               # the seeds at once: a dry run's metrics take one core
     for p in runs:

@@ -35,13 +35,17 @@ directories, a contribution going in the one whose description fits.
 | `database/` | — | — | Database engines' I/O: data pages and a write-ahead log, a key-value store's compaction. |
 | `genomics/` | — | — | Sequencing pipelines: alignment, sorting, variant calling. |
 | `hpc/` | — | — | Scientific simulation and analysis: N-to-N and N-to-1 output, analysis reads (checkpoint and restart are checkpointing). |
-| `benchmarks/io500/` | — | — | The IO500 suite: IOR easy and hard, mdtest easy and hard, find. |
+| `benchmarks/io500/` | 4 | 4 | The IO500 suite: IOR easy and hard, mdtest easy and hard, find. |
 | `benchmarks/specstorage/` | — | — | SPECstorage Solution: its workloads' defined operation mixes (SWBUILD, VDA, EDA, AI_IMAGE, GENOMICS, …). |
 
 ## Mechanisms
 
 | Mechanism | Application | Format | Phase | Domain | Cases |
 |---|---|---|---|---|---|
+| `benchmarks/io500/ior-easy` | ior | file-per-rank | benchmarking | hpc | toy-4-ranks |
+| `benchmarks/io500/ior-hard` | ior | shared-strided | benchmarking | hpc | toy-4-ranks |
+| `benchmarks/io500/mdtest-easy` | mdtest | empty-files | benchmarking | hpc | toy-4-ranks |
+| `benchmarks/io500/mdtest-hard` | mdtest | small-files-shared-dir | benchmarking | hpc | toy-4-ranks |
 | `checkpointing/dcp-load` | torch-dcp | dcp | training | ai | four-items, mixed-9-items, name-order-17-items, small-last-6-items |
 | `checkpointing/dcp-save` | torch-dcp | dcp | training | ai | four-items, toy-6-items |
 | `input-pipeline/map/file-per-sample` | pytorch-dataloader | file-per-sample | training | ai | imagefolder-jpeg, jpeg-50m |
@@ -60,6 +64,10 @@ directories, a contribution going in the one whose description fits.
 
 | Mechanism | Case | Kind | Modality | Model family | AST | API | Writes | Inputs | Status | Replicas |
 |---|---|---|---|---|---|---|---|---|---|---|
+| `benchmarks/io500/ior-easy` | toy-4-ranks | example | — | — | `ior_easy` | sync | yes | no | accepted | 4 |
+| `benchmarks/io500/ior-hard` | toy-4-ranks | example | — | — | `ior_hard` | sync | yes | no | accepted | 4 |
+| `benchmarks/io500/mdtest-easy` | toy-4-ranks | example | — | — | `mdtest_easy` | sync | yes | no | accepted | 4 |
+| `benchmarks/io500/mdtest-hard` | toy-4-ranks | example | — | — | `mdtest_hard` | sync | yes | no | accepted | 4 |
 | `checkpointing/dcp-load` | four-items | unsettled | model-state | — | `dcp_load` | sync | no | yes | untraced | 2 |
 | `checkpointing/dcp-load` | mixed-9-items | example | model-state | — | `dcp_load` | sync | no | yes | accepted | 2 |
 | `checkpointing/dcp-load` | name-order-17-items | example | model-state | — | `dcp_load` | sync | no | yes | accepted | 2 |
@@ -94,6 +102,14 @@ directories, a contribution going in the one whose description fits.
 
 Each case in a paragraph, generated from its AST, parameters, records, and measured shape; its
 `DESCRIPTION.md` has the account in full (`DESIGN_REVIEW.md` §3.76).
+
+**`benchmarks/io500/ior-easy`, toy-4-ranks** ([description](benchmarks/io500/ior-easy/cases/toy-4-ranks/DESCRIPTION.md), [fidelity](benchmarks/io500/ior-easy/cases/toy-4-ranks/README.md#fidelity)). IO500's ior-easy: a file per rank, 2 MiB transfers written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-easy`: application `ior`, format `file-per-rank`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_easy_file`, each as written. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; on an object of `ior_easy_file`, stat; in phase `ior-easy-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 16 times: lseek, write 2 MiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-easy-read`, a barrier with every GPU; open; a barrier with every GPU; 16 times: lseek, read 2 MiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (303 ops: 128 lseek, 64 read, 64 write, 16 stat, 8 close, 8 open, 5 unlink, 4 fsync, 4 rmdir, 2 mkdir; 128 MiB read, 128 MiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: medium (2 MiB); write requests: medium (2 MiB); share of bytes read: mixed (50%); metadata ops per data op: low (0.336); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+
+**`benchmarks/io500/ior-hard`, toy-4-ranks** ([description](benchmarks/io500/ior-hard/cases/toy-4-ranks/DESCRIPTION.md), [fidelity](benchmarks/io500/ior-hard/cases/toy-4-ranks/README.md#fidelity)). IO500's ior-hard: one shared file, 47,008-byte transfers interleaved by rank, written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-hard`: application `ior`, format `shared-strided`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_hard_file`, each as written. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; when `actor id = 0`, stat; in phase `ior-hard-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 1,000 times: lseek, write 45.9 KiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-hard-read`, a barrier with every GPU; open; a barrier with every GPU; 1,000 times: lseek, read 45.9 KiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (16,044 ops: 8,000 lseek, 4,000 read, 4,000 write, 13 stat, 8 close, 8 open, 5 unlink, 4 fsync, 4 rmdir, 2 mkdir; 179.3 MiB read, 179.3 MiB written): read runs: small (40 KiB); write runs: small (40 KiB); read requests: small (40 KiB); write requests: small (40 KiB); share of bytes read: mixed (50%); metadata ops per data op: none (0.005); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+
+**`benchmarks/io500/mdtest-easy`, toy-4-ranks** ([description](benchmarks/io500/mdtest-easy/cases/toy-4-ranks/DESCRIPTION.md), [fidelity](benchmarks/io500/mdtest-easy/cases/toy-4-ranks/README.md#fidelity)). IO500's mdtest-easy: empty files in a tree per rank, created and synced, stated, and removed by the neighbouring ranks, as IO500 runs mdtest. In the catalog it is `benchmarks/io500/mdtest-easy`: application `mdtest`, format `empty-files`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_easy_tree`, each 0 bytes. It writes the objects of `mdtest_easy_item`, each 0 bytes. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-easy-write`, when `actor id = 0`, mkdir twice; a barrier with every GPU; mkdir; a barrier with every GPU; 1,000 times: on an object of `mdtest_easy_item`, open for writing, close; a sync; a barrier with every GPU; in phase `mdtest-easy-stat`, a barrier with every GPU; 1,000 times: stat; a barrier with every GPU; in phase `mdtest-easy-delete`, a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; rmdir; a barrier with every GPU; when `actor id = 0`, rmdir; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (16,026 ops: 4,005 unlink, 4,004 stat, 4,000 close, 4,000 open, 9 rmdir, 8 mkdir; nothing read, nothing written): reads its own writes: no.
+
+**`benchmarks/io500/mdtest-hard`, toy-4-ranks** ([description](benchmarks/io500/mdtest-hard/cases/toy-4-ranks/DESCRIPTION.md), [fidelity](benchmarks/io500/mdtest-hard/cases/toy-4-ranks/README.md#fidelity)). IO500's mdtest-hard: 3,901-byte files in one shared directory, created and written, synced, stated, read, and removed by the neighbouring ranks, as IO500 runs mdtest. In the catalog it is `benchmarks/io500/mdtest-hard`: application `mdtest`, format `small-files-shared-dir`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_hard_item`, each 3.8 KiB. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-hard-write`, when `actor id = 0`, mkdir 3 times; a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open for writing, lseek, write 3.8 KiB, close; a sync; a barrier with every GPU; in phase `mdtest-hard-stat`, a barrier with every GPU; 1,000 times: stat; a barrier with every GPU; in phase `mdtest-hard-read`, a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open, lseek, read 3.8 KiB, close; a barrier with every GPU; in phase `mdtest-hard-delete`, a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (40,020 ops: 8,000 close, 8,000 lseek, 8,000 open, 4,005 unlink, 4,004 stat, 4,000 read, 4,000 write, 6 rmdir, 5 mkdir; 14.9 MiB read, 14.9 MiB written): read runs: tiny (3.5 KiB); write runs: tiny (3.5 KiB); read requests: tiny (3.5 KiB); write requests: tiny (3.5 KiB); share of bytes read: mixed (50%); metadata ops per data op: high (3); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 **`checkpointing/dcp-load`, four-items** ([description](checkpointing/dcp-load/cases/four-items/DESCRIPTION.md), [fidelity](checkpointing/dcp-load/cases/four-items/README.md#fidelity)). DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`). In the catalog it is `checkpointing/dcp-load`: application `torch-dcp`, format `dcp`, phase training, domain ai. Not yet decided between the two; the case's README says why (`four-items`: model-state data), its parameters holding at 2 replicas. Not traced yet. It reads the objects of `ckpt`, each 72.0 MiB. It reads the objects of `ckpt_meta`, each 2 MiB. Each of the 2 `gpu` actors (one per GPU): in phase `restore`, on an object of `ckpt_meta`, open, fstat, ioctl TCGETS, lseek; twice: read 1 MiB; close; on an object of `ckpt`, open, fstat, ioctl TCGETS, lseek; 4 times: when `not head_in`, lseek; lseek; when `not head_in`, lseek; twice: lseek; when `not head_in`, read 1 MiB; twice: lseek; when `not end_in`, when `o + n > be`, lseek; lseek 4 times, read 1 MiB; when `far`, lseek; lseek; when `far`, read 1 MiB; when `last`, 6 times: lseek, read 1 MiB; 8 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 5 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 3 times: lseek; when `far and hdr + item_bytes[t] > buf`, read `hdr + item_bytes[t] − buf`, otherwise 21 times: lseek; close; a barrier with every GPU. Measured by dry run at 2 replicas (368 ops: 288 lseek, 64 read, 4 close, 4 fstat, 4 ioctl, 4 open; 178.0 MiB read, nothing written): read runs: medium (16 MiB); read requests: medium (14 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.188); reads its own writes: no; share of bytes read that are re-reads: some (16.9%); share of accessed bytes on the most accessed 1% of bytes: uniform (4.16%).
 
@@ -165,6 +181,10 @@ dataset: they describe the case at its length.
 
 | Mechanism | Case | Length | `run_length_read` | `run_length_write` | `request_size_read` | `request_size_write` | `read_share` | `metadata` | `reads_own_writes` | `reread` | `skew` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| `benchmarks/io500/ior-easy` | toy-4-ranks | — | large (32 MiB) | large (32 MiB) | medium (2 MiB) | medium (2 MiB) | mixed (0.50) | low (0.34) | yes | none (0.00) | uniform (0.01) |
+| `benchmarks/io500/ior-hard` | toy-4-ranks | — | small (40 KiB) | small (40 KiB) | small (40 KiB) | small (40 KiB) | mixed (0.50) | none (0.01) | yes | none (0.00) | uniform (0.01) |
+| `benchmarks/io500/mdtest-easy` | toy-4-ranks | — | — | — | — | — | — | — | no | — | — |
+| `benchmarks/io500/mdtest-hard` | toy-4-ranks | — | tiny (3.5 KiB) | tiny (3.5 KiB) | tiny (3.5 KiB) | tiny (3.5 KiB) | mixed (0.50) | high (3.00) | no | none (0.00) | uniform (0.01) |
 | `checkpointing/dcp-load` | four-items | — | medium (16 MiB) | — | medium (14 MiB) | — | read-only (1.00) | low (0.19) | no | some (0.17) | uniform (0.04) |
 | `checkpointing/dcp-load` | mixed-9-items | — | medium (16 MiB) | — | medium (14 MiB) | — | read-only (1.00) | low (0.19) | no | some (0.16) | uniform (0.04) |
 | `checkpointing/dcp-load` | name-order-17-items | — | medium (8 MiB) | — | medium (1 MiB) | — | read-only (1.00) | low (0.24) | no | some (0.22) | uniform (0.03) |
@@ -246,6 +266,7 @@ When in a system's life the mechanism's I/O happens; several when its cases span
 - `indexing`: Building an index offline for later search.
 - `preparation`: Preparing data before a job uses it.
 - `production`: A non-AI system doing its work (a build, a database, a simulation).
+- `benchmarking`: A benchmark's defined operations, run to measure storage, never an application's (IO500 and the like). *Also: benchmark.*
 
 ### `domain`
 
@@ -272,6 +293,8 @@ The library or program whose I/O the mechanism reproduces, as traced. *(curated,
 - `faiss`: FAISS (Meta).
 - `diskann`: DiskANN (Microsoft), through diskannpy.
 - `vllm-lmcache`: vLLM with LMCache's storage backends. *Also: vllm, lmcache.*
+- `ior`: IOR (github.com/hpc/ior), the parallel I/O benchmark, under its POSIX backend, as IO500 runs it. *Also: io500.*
+- `mdtest`: mdtest (in IOR's repository), the metadata benchmark, under IOR's POSIX backend, as IO500 runs it. *Also: io500.*
 
 ### `format`
 
@@ -287,6 +310,10 @@ How the data is laid out in files. *(curated, mechanism, required)*
 - `faiss-ivf-ondisk`: A FAISS index file and an inverted-lists file mapped whole.
 - `diskann-index`: DiskANN's disk index of 4 KiB sectors, its PQ file, and build temporaries.
 - `lmcache-chunks`: One file per KV chunk of a fixed number of tokens, named by prefix hash. *Also: kv chunks.*
+- `file-per-rank`: One file per process, written and read in transfers of one size. *Also: file per process, n-n.*
+- `shared-strided`: One file shared by every process, the processes' transfers interleaved by rank. *Also: shared file, n-1.*
+- `empty-files`: Empty files, one per item, in a directory per process. *Also: metadata.*
+- `small-files-shared-dir`: Small files of one size, one per item, in one directory every process shares. *Also: metadata, small files.*
 
 ### `kind`
 

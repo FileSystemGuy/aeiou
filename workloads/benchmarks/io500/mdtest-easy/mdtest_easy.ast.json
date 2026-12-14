@@ -1,0 +1,810 @@
+{
+  "ast": "0.41",
+  "name": "mdtest_easy",
+  "doc": "IO500's mdtest-easy: empty files in a tree per rank, created and synced, stated, and removed by the neighbouring ranks, as IO500 runs mdtest.",
+  "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "items": {
+      "unit": "count",
+      "doc": "items a rank creates, and so stats and removes: IO500's count after stonewalling, the same on every rank (D1)",
+      "kind": "int"
+    },
+    "stride": {
+      "default": 1,
+      "unit": "count",
+      "doc": "mdtest's -N: the neighbour, in ranks, whose items a later phase takes"
+    }
+  },
+  "namespaces": {
+    "io500_dirs": {
+      "pattern": "{name}",
+      "fields": {
+        "name": "str"
+      },
+      "size": 0,
+      "seed": 1069069
+    },
+    "mdtest_easy_tree": {
+      "pattern": "{base}/test-dir.0-0/mdtest_tree.{t}.0",
+      "fields": {
+        "base": "str",
+        "t": "int"
+      },
+      "size": 0,
+      "seed": 1069069
+    },
+    "mdtest_easy_item": {
+      "pattern": "{base}/test-dir.0-0/mdtest_tree.{t}.0/file.mdtest.{owner}.{i}",
+      "fields": {
+        "base": "str",
+        "t": "int",
+        "owner": "int",
+        "i": "int"
+      },
+      "size": 0,
+      "seed": 1069069
+    },
+    "ior_easy_file": {
+      "pattern": "{dir}/ior_file_easy.{rank:08}",
+      "fields": {
+        "dir": "str",
+        "rank": "int"
+      },
+      "size": 0,
+      "seed": 1069069
+    }
+  },
+  "actors": {
+    "rank": {
+      "count": {
+        "param": "replicas"
+      },
+      "body": [
+        {
+          "phase": {
+            "name": "setup",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "barrier": {
+            "scope": "global"
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-easy-write",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "mkdir": {
+                  "dir": {
+                    "object": {
+                      "namespace": "mdtest_easy_tree",
+                      "fields": {
+                        "base": "mdtest-easy",
+                        "t": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "mode": 509
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "ci",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "let": {
+                        "name": "f",
+                        "value": {
+                          "object": {
+                            "namespace": "mdtest_easy_item",
+                            "fields": {
+                              "base": "mdtest-easy",
+                              "t": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          1,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "owner": {
+                                "actor": "id"
+                              },
+                              "i": {
+                                "index": "ci"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "open": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "flags": [
+                          "RDWR",
+                          "CREAT"
+                        ],
+                        "mode": 436
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "ref": "f"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "hook": {
+                  "name": "sync",
+                  "scope": "instance"
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_start",
+                  "value": {
+                    "ref": "write_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_end",
+                  "value": {
+                    "ref": "write_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-easy-stat",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "stat_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "si",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "mdtest_easy_item",
+                            "fields": {
+                              "base": "mdtest-easy",
+                              "t": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          2,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          1,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "si"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "stat_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_start",
+                  "value": {
+                    "ref": "stat_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_end",
+                  "value": {
+                    "ref": "stat_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "stat_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-easy-delete",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "di",
+                  "to": {
+                    "param": "items"
+                  },
+                  "body": [
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "mdtest_easy_item",
+                            "fields": {
+                              "base": "mdtest-easy",
+                              "t": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          4,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          3,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "di"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_start",
+                  "value": {
+                    "ref": "delete_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_end",
+                  "value": {
+                    "ref": "delete_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_items",
+                  "value": {
+                    "param": "items"
+                  },
+                  "reduce": "sum"
+                }
+              },
+              {
+                "rmdir": {
+                  "dir": {
+                    "object": {
+                      "namespace": "mdtest_easy_tree",
+                      "fields": {
+                        "base": "mdtest-easy",
+                        "t": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "cleanup",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "unlink": {
+                  "file": {
+                    "object": {
+                      "namespace": "ior_easy_file",
+                      "fields": {
+                        "dir": "ior-easy",
+                        "rank": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard/file"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "generator": {
+      "script": "mdtest_easy.py",
+      "sha256": "4b1e3346ca0ec4e7fe95d9ea76a556f570181bd4ca99ef87c00860cd7e6a457b",
+      "builder_version": "0.8.0",
+      "git": "0de067e7c827-dirty"
+    },
+    "python": "3.12.13",
+    "built_twice_identical": true,
+    "ast_sha256": "3d83d3b2b621156a3d116f1ed8e556bdfaedb61c6e7514c9052127043576e4ed"
+  }
+}

@@ -1,0 +1,3 @@
+{"params_version": 2, "abstract": "mdtest_hard",
+ "doc": "IO500's mdtest-hard at the toy size it was captured at (2026-12-14): four ranks on one host, 1,000 items a rank (n = 1000 reached before a one-second stonewall). mdtest's signature is the run's own and changes every run; 4711 is IO500's value when its hash is degenerate.",
+ "params": {"items": {"default": 1000}}}

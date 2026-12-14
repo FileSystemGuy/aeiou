@@ -2197,3 +2197,92 @@ def test_cc_timing_refuses_a_path_that_is_not_there(tmp_path):
     r = subprocess.run([sys.executable, str(KV / "cc_timing.py"), str(tmp_path / "none"), "-o", str(tmp_path / "o.json")],
                        capture_output=True, text=True)
     assert r.returncode == 2 and "no such file or directory" in r.stderr
+
+
+# --- the IO500 kit (workloads/benchmarks/io500/kit) ------------------------------------------------
+
+IO500_KIT = ROOT / "workloads" / "benchmarks" / "io500" / "kit" / "io500_counts.py"
+
+# the lines of IO500's result files the helper reads, as IOR e4e4578 and mdtest e4e4578 print them
+# (ior.c 1932, ior-output.c; mdtest.c 2668's "%d tasks, %llu files" at its start, the configured
+# count, and 1478's CSV row "all,ITEMS", the count the phase ran)
+IOR_EASY_WRITE = """IOR-4.1.0+dev: MPI Coordinated Test of Parallel I/O
+access              : file-per-process
+tasks               : 4
+xfersize            : 2 MiB
+blocksize           : 32 MiB
+stonewalling pairs accessed min: 11 max: 16 -- min data: 0.0 GiB mean data: 0.0 GiB time: 1.0s
+write     2989.19    1507.90    0.002653    32768      2048.00    0.000148   0.042443   0.000211   0.042821   0
+"""
+IOR_HARD_WRITE = """access              : single-shared-file
+segments            : 100000
+tasks               : 4
+xfersize            : 47008 bytes
+blocksize           : 47008 bytes
+stonewalling pairs accessed min: 990 max: 1000 -- min data: 0.0 GiB mean data: 0.0 GiB time: 1.0s
+"""
+
+
+def _csv(items):
+    return "rank,items,rate-File creation,time-File creation\nall,%d,2.0e+05,1.9e-02\n0,,8.8e+04,1.1e-02\n" % items
+
+
+def _results(d, files):
+    d.mkdir()
+    for name, text in files.items():
+        (d / name).write_text(text)
+    return d
+
+
+def _counts(tmp_path, res, *extra):
+    out = tmp_path / "out"
+    r = subprocess.run([sys.executable, str(IO500_KIT), str(res), "-o", str(out), *extra], capture_output=True, text=True)
+    return r, out
+
+
+def test_io500_counts_writes_each_phases_parameters_from_its_result_files(tmp_path):
+    """Every rank goes on to the largest count any reached (F5, stonewalling's wear-out): IOR's
+    `max`, and mdtest's count from a later phase, its files over its tasks."""
+    res = _results(tmp_path / "results", {
+        "ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE,
+        "mdtest-easy-write.txt": "4 tasks, 400000 files\n", "mdtest-easy-write.csv": _csv(950),
+        "mdtest-easy-stat.txt": "4 tasks, 400000 files\n", "mdtest-easy-stat.csv": _csv(950),
+        "mdtest-hard-write.txt": "4 tasks, 4000 files\n", "mdtest-hard-write.csv": _csv(1000)})
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0, r.stderr
+    p = {f.name: json.loads(f.read_text()) for f in out.iterdir()}
+    assert sorted(p) == ["ior_easy.params.json", "ior_hard.params.json", "mdtest_easy.params.json", "mdtest_hard.params.json"]
+    assert values_of(p["ior_easy.params.json"]) == {"transfers": 16, "xfer": 2 << 20}
+    assert values_of(p["ior_hard.params.json"]) == {"segments": 1000}
+    assert values_of(p["mdtest_easy.params.json"]) == {"items": 950}
+    assert values_of(p["mdtest_hard.params.json"]) == {"items": 1000}
+    assert all(v["params_version"] == 2 and str(res) in v["doc"] for v in p.values())
+    assert p["mdtest_easy.params.json"]["abstract"] == "mdtest_easy"
+    assert "--replicas 4" in r.stdout
+
+
+def test_io500_counts_takes_mdtests_count_from_a_later_phase_before_the_write(tmp_path):
+    """The stat, read, and delete phases run the count the write left in the status file, whatever
+    their `-n`; the write's CSV is read only when none of them ran."""
+    res = _results(tmp_path / "results", {"mdtest-hard-write.txt": "4 tasks, 4000 files\n", "mdtest-hard-write.csv": _csv(1000),
+                                          "mdtest-hard-delete.txt": "4 tasks, 4000 files\n", "mdtest-hard-delete.csv": _csv(500)})
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0, r.stderr
+    assert values_of(json.loads((out / "mdtest_hard.params.json").read_text())) == {"items": 500}
+
+
+def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_path):
+    res = _results(tmp_path / "a", {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE.replace("tasks               : 4", "tasks               : 8")})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "4 and 8 ranks" in r.stderr
+    res = _results(tmp_path / "b", {"ior-hard-write.txt": "tasks               : 4\n"})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "ior-hard-write.txt: no 'stonewalling pairs accessed' line" in r.stderr
+    res = _results(tmp_path / "d", {"mdtest-easy-write.txt": "4 tasks, 4000 files\n", "mdtest-easy-write.csv": "rank,items\n"})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "mdtest-easy-write.csv: no 'all,ITEMS' line" in r.stderr
+    res = _results(tmp_path / "c", {"result.txt": ""})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "no ior-easy, ior-hard, mdtest-easy, or mdtest-hard result" in r.stderr
+    r, _ = _counts(tmp_path, tmp_path / "none")
+    assert r.returncode == 2 and "no such directory" in r.stderr

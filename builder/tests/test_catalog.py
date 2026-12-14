@@ -41,7 +41,7 @@ def test_every_capture_pair_is_read_from_its_record():
     # has its own fit since the AgentX replays' four went to the KV kit with their retired abstract (2026-11-14,
     # DESIGN_REVIEW.md §3.99, the addendum "The slot model retired"; tests/test_trace.py's KIT_CAPTURES)
     assert {p.name for _, _, _, p, _, _ in pairs} == {"case.lock.json"}
-    assert {g for *_, g, _ in pairs} == {1, 2}
+    assert {g for *_, g, _ in pairs} == {1, 2, 4}                     # 4: IO500's toy captures, a rank a replica
 
 
 # ---------------------------------------------------------------- the measures

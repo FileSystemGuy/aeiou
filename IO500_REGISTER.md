@@ -54,7 +54,13 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   placement detected at run time (`ior.c` 894–898, 1347–1354). Which file a rank reads depends
   on the ranks a node. (G2's proposal: `(id + host_ranks) mod replicas`, P2′.)
 - **F7, mdtest's neighbour.** `-N 1` counts ranks, not nodes: a rank creates its own items, stats
-  rank + N's, reads rank + 2N's, removes rank + 3N's (`mdtest.c` 807–810, 758).
+  rank + N's, reads rank + 2N's, removes rank + 3N's (`mdtest.c` 807–810, 758). Confirmed by a capture on four ranks
+  (F15's toy, `-np 4`, 2026-12-14), with the directories it left out: under `-u` (mdtest-easy)
+  rank r makes tree r (`mdtest_tree.r.0`) and, after a barrier, creates its items in tree r + N,
+  stats in tree r + 2N, reads in r + 3N, removes in r + 4N (`mdtest.c` 814–823, 316–325), so
+  every stage touches a tree another rank made; without `-u` (mdtest-hard) every item is in the
+  one `mdtest_tree.0`. IOR's read-back on one host reads each rank's own file (F6's shift the
+  ranks on node 0, all four).
 - **F8, mdtest's timer.** `t_start` after a barrier, then every item, then `phase_end`: `-Y`'s
   sync and a barrier, then `t_end` (`mdtest.c` 1251–1286, 293–307); the rate is the items over
   `t_end − t_start` (932–942).
@@ -169,10 +175,21 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
 - **G5, contest: verification's CPU** (F4). IO500's reads pay a compare of every word; aeiou
   never compares. The third arm, standalone `ior` and `mdtest` without `-R` and `-X`, is the
   equal comparison; IO500 itself is reported beside it.
-- **G6, analysis: the counts are the clock's** (F5). The counts helper reads the status files
+- **G6, analysis: the counts are the clock's** (F5). ~~The counts helper reads the status files
   `ior-easy.stonewall`, `ior-hard.stonewall`, `mdtest-easy.stonewall`, `mdtest-hard.stonewall`
   in IO500's result directory, each the count alone as a decimal integer, written by rank 0
-  (`utilities.c` 1052–1062).
+  (`utilities.c` 1052–1062).~~ Corrected 2026-12-14 by A3: each phase's `cleanup` unlinks its
+  status file (`phase_ior_easy.c` 28–29 and the other three), so a finished run has none. **Fixed
+  2026-12-14**: `workloads/benchmarks/io500/kit/io500_counts.py RESULTS_DIR -o OUT_DIR` writes the
+  four mechanisms' parameter files from what stays: IOR's write `.txt`, its line `stonewalling
+  pairs accessed min: A max: B` (`ior.c` 1932), B a rank's transfers or segments, and ior-easy's
+  `xfersize`; mdtest's `.csv` (`--saveRankPerformanceDetails`), its row `all,ITEMS` the count
+  the phase ran (`mdtest.c` 1478: the worn-out maximum in the write, 1228, the status file's
+  count in the later phases, 1299), a later phase's first; never mdtest's `N tasks, M files`,
+  printed at its start with the configured `-n` (2668). Checked on two stonewalled toy runs
+  (four ranks, one second): mdtest-easy at `-n 5000000` stopped at max 86,303, every phase's
+  CSV row 86,303, its `.txt` still `-n 5000000`; ior-easy at `blockSize 2g`, `max: 836`, so
+  `transfers` 836. `builder/tests/test_kits.py` (`test_io500_counts_*`).
 - **G7, contest: the clock over hosts** (F12). aeiou's phase time over several hosts, put on rank
   0's clock by the offsets the coordinator measures (`Server::clocks`), is the truer one; IOR's
   is each node's raw clock. Both reported, with the largest offset, so a gap that is skew is
@@ -181,6 +198,19 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   end, and the capture's check at the end said each of the root's mount fields "was ... and is
   null". **Fixed 2026-12-14**: one line, `--root PATH: not there at the end (why)`
   (`capture.rs` `root_changes`).
+- **G10, contract: `access` and `statfs`** (F15). Before its create each IOR rank calls
+  `access(F_OK)` on its file (after a `stat` that finds none), and rank 0 calls `access` and
+  `statfs` on the data directory once a phase; the contract has neither call. Open: an `access`
+  op (a generic call, on NFS an ACCESS or GETATTR of its own) in a contract after 0.41, and
+  `statfs` the same or a stated limit (rank 0, once a phase, outside IOR's timer). Until decided
+  the abstracts leave both out, said in their Fidelity.
+- **G11, contract: ior-rnd4K's permutation** (F2). `ior-rnd4K-easy-read` (`-z -z -z`, IOR's
+  random offsets) reads ior-easy's file in 4 KiB transfers at offsets permuted by IOR's LFSR,
+  seeded by its pretend rank + 1; the contract has a positional draw but no expression for a
+  given generator's permutation, so the abstract cannot issue IOR's offsets, only offsets of the
+  same multiset in another order. Open: a `permute` expression naming the generator (IOR's LFSR,
+  defined by its source), or the order stated as a limit with the multiset kept. Until decided
+  `ior_easy` holds no rnd4K phase, and the plan's rnd4K case waits.
 - **G9, contest: mdtest's second** (F14). An aeiou phase holds no sleep; a comparison of phase
   times with IO500's printed ones takes the second off IO500's, or compares rates, which hold
   none. The standalone arm (G5) runs mdtest with the same sleep.
