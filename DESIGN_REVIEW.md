@@ -17787,3 +17787,63 @@ during the third check (green) saw the WSL2 host step its wall clock back by 1.3
 30 to 45 s. The run's clock (`clock.rs`, `SystemTime`) and the gate after the run read that clock,
 so a run on such a host can judge an answer illegal by a step; a question for the user (a run's
 clock from a monotonic one, set once against the wall), not changed here.
+
+**Stage A4, the profile (2026-12-14; samply 0.13.1 built in the scratchpad, the user's
+`perf_event_paranoid` 1).** 16 ranks × 20,000 items on tmpfs, sampled at 4 kHz over the whole
+run. *mdtest-hard* is the kernel's: `open` 45 % and `unlink` 31 % of the samples, contending on
+the one shared directory, which mdtest pays as well; aeiou's own code under 10 %. *mdtest-easy*
+is where aeiou loses: the calls 57 % (`open` 25, `unlink` 21, `fstatat` 8, `close` 4), aeiou's
+own code about 40 %, mdtest's next to none: the VM's walk to each op's path (`Vm::next_at`)
+23.5 % (SipHash on every name looked up about 4.5, the name pattern formatted into a fresh
+`String` 4.8, expressions about 6); the actor's bookkeeping (`record`, `settle`, `opened`,
+`create`, `remove`) about 10; the path built (`Endpoints::path`, `Path::join`, `CString`) about
+4.5, three allocations an op; the clock read twice an op 2.4; rank 0's merge of the created and
+removed paths (`assemble`, `net`) 2.3.
+*Fixes 1 and 2, built (the user's "build 1 and 2, write 3 up as a design note").* (1) The VM's
+maps and the actor's open files under `fasthash.rs`, rustc's Fx mixing, unkeyed: a run's keys
+are its own abstract's names, so SipHash's defence against chosen collisions buys nothing;
+nothing hashed into a fingerprint, seed, or file goes through it. Held by its unit test (every
+byte and the length move the hash; a million names kept and found). (2) A path built into the
+thread's buffer with its NUL (`Endpoints::c_path`, held to `path`'s bytes for every placement,
+trailing `/`, empty and absolute names by `a_c_path_is_the_path_s_bytes_and_a_nul`, written
+first) and passed to the backends as `&CStr` (the `Backend` trait's path arguments), no
+allocation an op. Against the pushed binary, five runs each interleaved, medians: user CPU of
+the whole run −6.8 % (mdtest-easy) and −5.2 % (mdtest-hard); the phases' wall times within
+noise (−8 to +4 %), bound on this host by the kernel at 16 ranks on 20 hardware threads. The
+clock reads stay: they are the latency histograms.
+
+**Stage A4, the created paths: proposed (2026-12-14, not decided).** *What is there.* Every
+open with `O_CREAT`, `mkdir`, and rename target pushes `(path, instance, time)` onto its
+actor's list (`run.rs` `ActorState::create`), every unlink, rmdir, and rename source
+`(path, time)` (`remove`); each host's lists go to rank 0, which nets them (`net`: a create
+counts if no remove of the name came after it) into the namespace manifest's `objects`, each
+object with the GPU id that wrote it (§3.24's per-object writer record, capped at 100,000
+objects beyond which only the count is kept), and `objects_created`, the count. A reading run
+uses the list for one thing: whether an input object it opens was written on its own host, the
+report's `warm_opens` (and the first object's `st_blksize` for a parameter that reads it).
+*What it costs.* A structure per file, which the invariants forbid outside brief item 59's two
+stated exceptions; the list is gathered whole even where the manifest will keep only the count.
+Measured: peak RSS grows by about 320 bytes a file for mdtest-easy (80,000 to 640,000 files:
+36 to 212 MiB) and 240 for mdtest-hard; IO500's real runs are millions of files a rank, so at
+64 ranks a host and a million items a rank a host holds about 20 GB of lists, and rank 0 every
+host's to net. The CPU is about 4 % of mdtest-easy's run (`create`, `remove`, `net`, the merge).
+*Options.* (a) **The list from the plan** (recommended): names and the GPU that issues each op
+are a function of the abstract, its parameters, the seeds, and the counts ("never learn from
+the run"), and the manifest already records all of them (abstract hash, params, seed, gpus,
+ranks); a run-ordered timeline's names follow its order log, which `dry-run --order` already
+replays. So the run keeps no paths: each actor counts its creates and removes for the report;
+the manifest keeps the identity and the count; a reading run that needs the writer of its
+objects walks the writer's plan (the dry run's machinery, in parallel by GPU, about 0.4 µs an
+op on one core) before its gate, and the net count is the same walk's. The per-file structure
+goes, with no cap. Cost: a reader's walk, seconds for millions of ops; a namespace written by a
+`trace` node needs its trace file, which the manifest would name. (b) **Hashes, not paths**:
+`(name hash, GPU, time)` in 24 bytes a record in place of a `String`, the manifest's list a
+list of hashes; a tenth of the memory, no allocation an op, but still a structure per file.
+(c) **Stop at the cap**: record names only while a host holds fewer than the cap; net counts
+become inexact past it (a create may have no record to cancel), and the memory is bounded but
+the semantics change. Recommendation (a); (b) only as a stopgap if (a) waits. Questions: (1)
+(a)? (2) Should `warm_opens` stay at all, or is `--rank-rotate` with the manifest's ranks
+(which host ran which GPU range) enough to judge a reader's warmth without any per-object
+record? The VM's `written` map (the as-written byte sums of the objects an actor created, for a
+namespace whose size is `as_written`) is a structure per open object of the same kind, freed at
+the actor's end; it is not part of this proposal.

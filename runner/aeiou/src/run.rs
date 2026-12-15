@@ -1330,13 +1330,14 @@ struct Instance {
     watch: Arc<Watch>,
 }
 
-type Fds = HashMap<Arc<str>, Arc<OpenFile>>;
+// an actor's open files by path, under the fast unkeyed hash (A4)
+type Fds = crate::fasthash::HashMap<Arc<str>, Arc<OpenFile>>;
 
 /// Files opened by this actor, plus what the parent had open at the fork.
 pub(crate) struct FdTable {
     pub(crate) own: Fds,
     inherited: Option<Arc<FdTable>>,
-    closed: HashSet<Arc<str>>,
+    closed: crate::fasthash::HashSet<Arc<str>>,
 }
 
 impl FdTable {
@@ -1589,7 +1590,7 @@ impl ActorState {
     /// `threads` is what this actor adds to the report's OS thread count (1 when it is one).
     pub(crate) fn new(sh: &Shared, template: &'static str, actor: i64, main: bool, inherited: Option<Arc<FdTable>>, threads: u64) -> Self {
         ActorState {
-            fds: FdTable { own: HashMap::new(), inherited, closed: HashSet::new() },
+            fds: FdTable { own: Default::default(), inherited, closed: Default::default() },
             filler: Filler::new(sh.opts.write_compress),
             st: Stats { threads, ..Default::default() },
             takes: Vec::new(),
@@ -1911,6 +1912,13 @@ impl ActorState {
     }
 }
 
+thread_local! {
+    /// The buffers a thread builds an op's paths in (`Endpoints::c_path`): its path, and a
+    /// rename's target.
+    static C_PATH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static C_PATH2: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Issue the op through a blocking backend; `Ok(n)` is the count it returned (bytes, entries,
 /// or 0). The `sync` sink's whole backend, and what the `io_uring` loop runs inline for the
 /// ops the ring has no opcode for (`lseek`, `ioctl`, `readdir`) or the kernel lacks.
@@ -1921,12 +1929,22 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
     if let Some((store, rest)) = sh.opts.endpoints.object(op.path) {
         return crate::object::issue(&store, rest, sh, a, rbuf, op);
     }
-    let full = |rel: &str| sh.opts.path(rel);
+    // a path built into this thread's buffer for the one call that takes it (A4: no allocation)
+    let full = |rel: &str, f: &mut dyn FnMut(&std::ffi::CStr) -> std::io::Result<i64>| -> std::io::Result<i64> {
+        C_PATH.with(|b| {
+            let mut b = b.borrow_mut();
+            f(sh.opts.endpoints.c_path(&sh.opts.root, rel, &mut b)?)
+        })
+    };
     match op.kind {
         OpKind::Open => {
             let mode = crate::vm::open_mode(op.aux).unwrap_or(0o644);
-            let fd = be.open(&full(op.path), op.aux & 0xffff_ffff, mode)?;
-            a.opened(sh, op.path, op.aux, fd);
+            let mut fd = None;
+            full(op.path, &mut |c| {
+                fd = Some(be.open(c, op.aux & 0xffff_ffff, mode)?);
+                Ok(0)
+            })?;
+            a.opened(sh, op.path, op.aux, fd.expect("opened"));
             Ok(0)
         }
         OpKind::Close => {
@@ -1979,7 +1997,7 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             let fd = a.fd(op.path)?;
             be.fstat(&fd)
         }
-        OpKind::Stat => be.stat(&full(op.path)),
+        OpKind::Stat => full(op.path, &mut |c| be.stat(c)),
         OpKind::Fsync => {
             let fd = a.fd(op.path)?;
             be.fsync(&fd).map(|_| 0)
@@ -1989,13 +2007,13 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             be.fdatasync(&fd).map(|_| 0)
         }
         OpKind::Unlink => {
-            be.unlink(&full(op.path))?;
+            full(op.path, &mut |c| be.unlink(c).map(|_| 0))?;
             a.remove(op.path);
             Ok(0)
         }
         OpKind::Truncate => {
             let open = a.fds.get(op.path);
-            be.truncate(&full(op.path), op.len, open.as_deref())?;
+            full(op.path, &mut |c| be.truncate(c, op.len, open.as_deref()).map(|_| 0))?;
             resized(be, sh, op);
             Ok(0)
         }
@@ -2010,17 +2028,23 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             be.fallocate(&fd, op.offset, op.len, op.aux).map(|_| 0)
         }
         OpKind::Mkdir => {
-            be.mkdir(&full(op.path), op.aux as u32)?;
+            full(op.path, &mut |c| be.mkdir(c, op.aux as u32).map(|_| 0))?;
             a.create(op.path);
             Ok(0)
         }
         OpKind::Rmdir => {
-            be.rmdir(&full(op.path))?;
+            full(op.path, &mut |c| be.rmdir(c).map(|_| 0))?;
             a.remove(op.path);
             Ok(0)
         }
         OpKind::Rename => {
-            be.rename(&full(op.path), &full(op.path2.unwrap_or("")))?;
+            full(op.path, &mut |from| {
+                C_PATH2.with(|b| {
+                    let mut b = b.borrow_mut();
+                    let to = sh.opts.endpoints.c_path(&sh.opts.root, op.path2.unwrap_or(""), &mut b)?;
+                    be.rename(from, to).map(|_| 0)
+                })
+            })?;
             a.remove(op.path);
             a.create(op.path2.unwrap_or(""));
             Ok(0)
@@ -2229,7 +2253,7 @@ impl Pool {
                     let mut vm: Option<Vm<'static, 'static>> = None;
                     while let Ok(Job { snap, k, fds, fork }) = rx.recv() {
                         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            sink.a.fds = FdTable { own: HashMap::new(), inherited: Some(fds), closed: HashSet::new() };
+                            sink.a.fds = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
                             sink.a.fork = fork;
                             sink.a.takes.clear();
                             let vm = match &mut vm {
@@ -2244,7 +2268,7 @@ impl Pool {
                             let r = drive(vm, &mut sink).and_then(|_| sink.a.unclosed());
                             sink.a.finish_shared(&sh);
                             // the sub-actor's own files end here, before the parent's join
-                            sink.a.fds = FdTable { own: HashMap::new(), inherited: None, closed: HashSet::new() };
+                            sink.a.fds = FdTable { own: Default::default(), inherited: None, closed: Default::default() };
                             r
                         }));
                         let (err, dead) = match r {
@@ -2335,7 +2359,7 @@ impl Runner {
             }
             None => Vm::resume(snap.clone()),
         };
-        let table = FdTable { own: HashMap::new(), inherited: Some(fds), closed: HashSet::new() };
+        let table = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
         let (fds, takes, main) = (std::mem::replace(&mut self.a.fds, table), std::mem::take(&mut self.a.takes), self.a.main);
         self.a.main = false;
         self.a.fork.push((fork.0, fork.1, 0));

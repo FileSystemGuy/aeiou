@@ -15,10 +15,11 @@
 //! as the event loops do. The event-loop backends are `uring.rs` (`io_uring`) and `aio.rs`
 //! (`libaio`, the kernel AIO system calls).
 
+use std::ffi::CStr;
+#[cfg(test)]
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::path::Path;
 use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -307,7 +308,7 @@ pub trait Backend: Send {
     fn positional(&self) -> bool {
         false
     }
-    fn open(&mut self, path: &Path, flags: u64, mode: u32) -> io::Result<OpenFile>;
+    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile>;
     /// `read(2)` at the file position, or `pread(2)` at `offset`.
     fn read(&mut self, file: &OpenFile, buf: &mut [u8], offset: Option<i64>) -> io::Result<usize>;
     fn write(&mut self, file: &OpenFile, buf: &[u8], offset: Option<i64>) -> io::Result<usize>;
@@ -317,22 +318,22 @@ pub trait Backend: Send {
     fn fadvise(&mut self, file: &OpenFile, offset: i64, len: i64, advice: Advice) -> io::Result<()>;
     /// Returns `st_size`.
     fn fstat(&mut self, file: &OpenFile) -> io::Result<i64>;
-    fn stat(&mut self, path: &Path) -> io::Result<i64>;
+    fn stat(&mut self, path: &CStr) -> io::Result<i64>;
     fn fsync(&mut self, file: &OpenFile) -> io::Result<()>;
     fn fdatasync(&mut self, file: &OpenFile) -> io::Result<()>;
-    fn unlink(&mut self, path: &Path) -> io::Result<()>;
+    fn unlink(&mut self, path: &CStr) -> io::Result<()>;
     /// `truncate(2)`; `open` is this actor's open of the path, if it has one, for a backend
     /// that keeps state per open (a mapping's size).
-    fn truncate(&mut self, path: &Path, len: i64, open: Option<&OpenFile>) -> io::Result<()>;
+    fn truncate(&mut self, path: &CStr, len: i64, open: Option<&OpenFile>) -> io::Result<()>;
     /// Another open of a path a `truncate(2)` just set to `len` (a trace's, held by any lane),
     /// for a backend that keeps state per open; nothing to do for the others.
     fn resized(&mut self, _file: &OpenFile, _len: i64) {}
     fn ftruncate(&mut self, file: &OpenFile, len: i64) -> io::Result<()>;
     /// `mode` is `fallocate(2)`'s (`ast::FallocFlag` bits).
     fn fallocate(&mut self, file: &OpenFile, offset: i64, len: i64, mode: u64) -> io::Result<()>;
-    fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()>;
-    fn rmdir(&mut self, path: &Path) -> io::Result<()>;
-    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()>;
+    fn mkdir(&mut self, path: &CStr, mode: u32) -> io::Result<()>;
+    fn rmdir(&mut self, path: &CStr) -> io::Result<()>;
+    fn rename(&mut self, from: &CStr, to: &CStr) -> io::Result<()>;
     /// Read the whole directory through `getdents64`; returns the number of entries, not
     /// counting `.`, `..`, and `.aeiou*` (`schema/README.md` §6).
     fn readdir(&mut self, file: &OpenFile) -> io::Result<usize>;
@@ -432,11 +433,6 @@ pub fn errno_is(name: &str, code: i32) -> bool {
     ERRNO_NAMES.iter().chain(ERRNO_ALIASES).any(|(c, n)| *c == code && *n == name) || name.strip_prefix('E').and_then(|d| d.parse::<i32>().ok()) == Some(code)
 }
 
-fn cpath(p: &Path) -> io::Result<CString> {
-    use std::os::unix::ffi::OsStrExt;
-    CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))
-}
-
 fn check(r: libc::c_long) -> io::Result<libc::c_long> {
     if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r) }
 }
@@ -450,8 +446,8 @@ pub struct Sync {
 }
 
 impl Backend for Sync {
-    fn open(&mut self, path: &Path, flags: u64, mode: u32) -> io::Result<OpenFile> {
-        let c = cpath(path)?;
+    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile> {
+        let c = path;
         let mut f = open_flags(flags);
         if self.direct && f & libc::O_DIRECTORY == 0 {
             f |= libc::O_DIRECT;
@@ -527,8 +523,8 @@ impl Backend for Sync {
         Ok(st.st_size)
     }
 
-    fn stat(&mut self, path: &Path) -> io::Result<i64> {
-        let c = cpath(path)?;
+    fn stat(&mut self, path: &CStr) -> io::Result<i64> {
+        let c = path;
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         check_int(unsafe { libc::stat(c.as_ptr(), &mut st) })?;
         Ok(st.st_size)
@@ -542,13 +538,13 @@ impl Backend for Sync {
         check_int(unsafe { libc::fdatasync(file.as_raw_fd()) })
     }
 
-    fn unlink(&mut self, path: &Path) -> io::Result<()> {
-        let c = cpath(path)?;
+    fn unlink(&mut self, path: &CStr) -> io::Result<()> {
+        let c = path;
         check_int(unsafe { libc::unlink(c.as_ptr()) })
     }
 
-    fn truncate(&mut self, path: &Path, len: i64, _open: Option<&OpenFile>) -> io::Result<()> {
-        let c = cpath(path)?;
+    fn truncate(&mut self, path: &CStr, len: i64, _open: Option<&OpenFile>) -> io::Result<()> {
+        let c = path;
         check_int(unsafe { libc::truncate(c.as_ptr(), len) })
     }
 
@@ -560,19 +556,18 @@ impl Backend for Sync {
         check_int(unsafe { libc::fallocate(file.as_raw_fd(), mode as libc::c_int, offset, len) })
     }
 
-    fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
-        let c = cpath(path)?;
+    fn mkdir(&mut self, path: &CStr, mode: u32) -> io::Result<()> {
+        let c = path;
         check_int(unsafe { libc::mkdir(c.as_ptr(), mode as libc::mode_t) })
     }
 
-    fn rmdir(&mut self, path: &Path) -> io::Result<()> {
-        let c = cpath(path)?;
+    fn rmdir(&mut self, path: &CStr) -> io::Result<()> {
+        let c = path;
         check_int(unsafe { libc::rmdir(c.as_ptr()) })
     }
 
-    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        let a = cpath(from)?;
-        let b = cpath(to)?;
+    fn rename(&mut self, from: &CStr, to: &CStr) -> io::Result<()> {
+        let (a, b) = (from, to);
         check_int(unsafe { libc::rename(a.as_ptr(), b.as_ptr()) })
     }
 
@@ -644,7 +639,7 @@ impl Backend for PosixAio {
         true
     }
 
-    fn open(&mut self, path: &Path, flags: u64, mode: u32) -> io::Result<OpenFile> {
+    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile> {
         self.sync.open(path, flags, mode)
     }
 
@@ -678,7 +673,7 @@ impl Backend for PosixAio {
         self.sync.fstat(file)
     }
 
-    fn stat(&mut self, path: &Path) -> io::Result<i64> {
+    fn stat(&mut self, path: &CStr) -> io::Result<i64> {
         self.sync.stat(path)
     }
 
@@ -694,11 +689,11 @@ impl Backend for PosixAio {
         Self::wait(&mut cb).map(|_| ())
     }
 
-    fn unlink(&mut self, path: &Path) -> io::Result<()> {
+    fn unlink(&mut self, path: &CStr) -> io::Result<()> {
         self.sync.unlink(path)
     }
 
-    fn truncate(&mut self, path: &Path, len: i64, open: Option<&OpenFile>) -> io::Result<()> {
+    fn truncate(&mut self, path: &CStr, len: i64, open: Option<&OpenFile>) -> io::Result<()> {
         self.sync.truncate(path, len, open)
     }
 
@@ -710,15 +705,15 @@ impl Backend for PosixAio {
         self.sync.fallocate(file, offset, len, mode)
     }
 
-    fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+    fn mkdir(&mut self, path: &CStr, mode: u32) -> io::Result<()> {
         self.sync.mkdir(path, mode)
     }
 
-    fn rmdir(&mut self, path: &Path) -> io::Result<()> {
+    fn rmdir(&mut self, path: &CStr) -> io::Result<()> {
         self.sync.rmdir(path)
     }
 
-    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    fn rename(&mut self, from: &CStr, to: &CStr) -> io::Result<()> {
         self.sync.rename(from, to)
     }
 
@@ -936,7 +931,7 @@ impl Backend for Mmap {
         true
     }
 
-    fn open(&mut self, path: &Path, flags: u64, mode: u32) -> io::Result<OpenFile> {
+    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile> {
         self.sync.open(path, flags, mode)
     }
 
@@ -1011,7 +1006,7 @@ impl Backend for Mmap {
         Ok(n)
     }
 
-    fn stat(&mut self, path: &Path) -> io::Result<i64> {
+    fn stat(&mut self, path: &CStr) -> io::Result<i64> {
         self.sync.stat(path)
     }
 
@@ -1023,11 +1018,11 @@ impl Backend for Mmap {
         self.sync.fdatasync(file)
     }
 
-    fn unlink(&mut self, path: &Path) -> io::Result<()> {
+    fn unlink(&mut self, path: &CStr) -> io::Result<()> {
         self.sync.unlink(path)
     }
 
-    fn truncate(&mut self, path: &Path, len: i64, open: Option<&OpenFile>) -> io::Result<()> {
+    fn truncate(&mut self, path: &CStr, len: i64, open: Option<&OpenFile>) -> io::Result<()> {
         self.sync.truncate(path, len, None)?;
         // as at `ftruncate`: this actor's mapping of the path stops at the new size
         if let Some(file) = open {
@@ -1061,15 +1056,15 @@ impl Backend for Mmap {
         Ok(())
     }
 
-    fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+    fn mkdir(&mut self, path: &CStr, mode: u32) -> io::Result<()> {
         self.sync.mkdir(path, mode)
     }
 
-    fn rmdir(&mut self, path: &Path) -> io::Result<()> {
+    fn rmdir(&mut self, path: &CStr) -> io::Result<()> {
         self.sync.rmdir(path)
     }
 
-    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    fn rename(&mut self, from: &CStr, to: &CStr) -> io::Result<()> {
         self.sync.rename(from, to)
     }
 
@@ -1081,6 +1076,13 @@ impl Backend for Mmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    /// A path as the backends take it.
+    fn c(p: &Path) -> CString {
+        use std::os::unix::ffi::OsStrExt;
+        CString::new(p.as_os_str().as_bytes()).unwrap()
+    }
     use std::io::Write;
 
     /// `close` closes with the last reference and returns what `close(2)` returned, where a
@@ -1109,7 +1111,7 @@ mod tests {
         let stats = Arc::new(MmapStats::default());
         let make = || BackendKind::Mmap.make(MmapMode::Fault, MmapConsume::Copy, &stats);
         let (mut a, mut b) = (make(), make());
-        let file = Arc::new(OpenFile::from(a.open(&path, 1 << (OpenFlag::RDONLY as u8), 0).unwrap()));
+        let file = Arc::new(OpenFile::from(a.open(&c(&path), 1 << (OpenFlag::RDONLY as u8), 0).unwrap()));
         let mut buf = vec![0u8; 4096];
         // two backends (two actors) read the one open file: one mapping
         assert_eq!(a.read(&file, &mut buf, Some(0)).unwrap(), 4096);
@@ -1133,7 +1135,7 @@ mod tests {
         assert_eq!(buf[0], 9);
         assert_eq!((stats.maps.load(Ordering::Relaxed), stats.mapped_bytes.load(Ordering::Relaxed)), (2, 8192 + 12288));
         // a second open of the same path is its own mapping
-        let other = OpenFile::from(a.open(&path, 1 << (OpenFlag::RDONLY as u8), 0).unwrap());
+        let other = OpenFile::from(a.open(&c(&path), 1 << (OpenFlag::RDONLY as u8), 0).unwrap());
         assert_eq!(a.read(&other, &mut buf, Some(0)).unwrap(), 4096);
         assert_eq!(stats.maps.load(Ordering::Relaxed), 3);
         std::fs::remove_file(&path).unwrap();
@@ -1151,7 +1153,7 @@ mod tests {
         let rd = 1 << (OpenFlag::RDONLY as u8);
         let mut buf = vec![0u8; 16384];
         // the safetensors shape: `open`, `fstat`, the mapping at the size that fstat returned
-        let file = OpenFile::from(be.open(&path, rd, 0).unwrap());
+        let file = OpenFile::from(be.open(&c(&path), rd, 0).unwrap());
         assert_eq!(be.fstat(&file).unwrap(), 8192);
         // the file grows after the application learned its size: the mapping is the
         // application's length, so the reads end there, as they would through its mapping
@@ -1163,7 +1165,7 @@ mod tests {
         drop(file);
         // an open read without the abstract's `fstat`: the backend asks once, at the first
         // read, and never again for the reads past the end (`until_eof`'s size + 1, then 0)
-        let file = OpenFile::from(be.open(&path, rd, 0).unwrap());
+        let file = OpenFile::from(be.open(&c(&path), rd, 0).unwrap());
         assert_eq!(be.read(&file, &mut buf[..12289], Some(0)).unwrap(), 12288);
         assert_eq!(be.read(&file, &mut buf[..1], Some(12288)).unwrap(), 0);
         assert_eq!(be.read(&file, &mut buf[..1], Some(12288)).unwrap(), 0);
@@ -1171,7 +1173,7 @@ mod tests {
         drop(file);
         // writes through the open grow the size it knows: the read-back is mapped again
         // without asking
-        let file = OpenFile::from(be.open(&path, 1 << (OpenFlag::RDWR as u8), 0).unwrap());
+        let file = OpenFile::from(be.open(&c(&path), 1 << (OpenFlag::RDWR as u8), 0).unwrap());
         assert_eq!(be.fstat(&file).unwrap(), 12288);
         assert_eq!(be.read(&file, &mut buf[..1], Some(0)).unwrap(), 1);
         assert_eq!(be.write(&file, &[5u8; 4096], Some(12288)).unwrap(), 4096);
@@ -1210,10 +1212,10 @@ mod tests {
             let d = scratch(kind.api.name());
             let mut be = kind.make(MmapMode::Fault, MmapConsume::Touch, &stats);
             let what = kind.describe();
-            be.mkdir(&d.join("sub"), 0o755).unwrap();
-            assert_eq!(errno(be.mkdir(&d.join("sub"), 0o755)), libc::EEXIST, "{what}");
+            be.mkdir(&c(&d.join("sub")), 0o755).unwrap();
+            assert_eq!(errno(be.mkdir(&c(&d.join("sub")), 0o755)), libc::EEXIST, "{what}");
             let p = d.join("sub/f");
-            let f = be.open(&p, bits(&[OpenFlag::RDWR, OpenFlag::CREAT]), 0o644).unwrap();
+            let f = be.open(&c(&p), bits(&[OpenFlag::RDWR, OpenFlag::CREAT]), 0o644).unwrap();
             assert_eq!(be.write(&f, &[3u8; 8192], Some(0)).unwrap(), 8192, "{what}");
             // at the file position: the backend's API has none, the descriptor does
             assert_eq!(be.lseek(&f, 8192, Whence::SET).unwrap(), 8192, "{what}");
@@ -1242,24 +1244,23 @@ mod tests {
             // a mode the kernel refuses is refused, never issued as another (V29)
             assert_eq!(errno(be.fallocate(&f, 0, 1, 0x02)), libc::EOPNOTSUPP, "{what}: PUNCH_HOLE without KEEP_SIZE");
             drop(f);
-            assert_eq!(be.stat(&p).unwrap(), 4096, "{what}");
+            assert_eq!(be.stat(&c(&p)).unwrap(), 4096, "{what}");
             std::fs::write(d.join("sub/.aeiou-hidden"), b"").unwrap();
-            let dir = be.open(&d.join("sub"), bits(&[OpenFlag::RDONLY, OpenFlag::DIRECTORY]), 0).unwrap();
+            let dir = be.open(&c(&d.join("sub")), bits(&[OpenFlag::RDONLY, OpenFlag::DIRECTORY]), 0).unwrap();
             assert_eq!(be.readdir(&dir).unwrap(), 1, "{what}: `.`, `..`, and `.aeiou*` are not counted");
             drop(dir);
-            assert_eq!(errno(be.rmdir(&d.join("sub"))), libc::ENOTEMPTY, "{what}");
-            be.truncate(&p, 100, None).unwrap();
-            assert_eq!(be.stat(&p).unwrap(), 100, "{what}: truncate by path");
-            assert_eq!(errno(be.truncate(&d.join("none"), 0, None)), libc::ENOENT, "{what}");
-            be.rename(&p, &d.join("g")).unwrap();
-            assert_eq!(errno(be.stat(&p)), libc::ENOENT, "{what}");
-            be.unlink(&d.join("g")).unwrap();
-            assert_eq!(errno(be.unlink(&d.join("g"))), libc::ENOENT, "{what}");
+            assert_eq!(errno(be.rmdir(&c(&d.join("sub")))), libc::ENOTEMPTY, "{what}");
+            be.truncate(&c(&p), 100, None).unwrap();
+            assert_eq!(be.stat(&c(&p)).unwrap(), 100, "{what}: truncate by path");
+            assert_eq!(errno(be.truncate(&c(&d.join("none")), 0, None)), libc::ENOENT, "{what}");
+            be.rename(&c(&p), &c(&d.join("g"))).unwrap();
+            assert_eq!(errno(be.stat(&c(&p))), libc::ENOENT, "{what}");
+            be.unlink(&c(&d.join("g"))).unwrap();
+            assert_eq!(errno(be.unlink(&c(&d.join("g")))), libc::ENOENT, "{what}");
             std::fs::remove_file(d.join("sub/.aeiou-hidden")).unwrap();
-            be.rmdir(&d.join("sub")).unwrap();
+            be.rmdir(&c(&d.join("sub"))).unwrap();
             // the failures of the calls that take a path
-            assert_eq!(errno(be.open(&d.join("none"), bits(&[OpenFlag::RDONLY]), 0)), libc::ENOENT, "{what}");
-            assert_eq!(be.open(Path::new("a\0b"), 0, 0).err().unwrap().kind(), io::ErrorKind::InvalidInput, "{what}");
+            assert_eq!(errno(be.open(&c(&d.join("none")), bits(&[OpenFlag::RDONLY]), 0)), libc::ENOENT, "{what}");
             std::fs::remove_dir_all(&d).unwrap();
         }
     }
@@ -1269,10 +1270,10 @@ mod tests {
         // the request is accepted and fails in glibc's thread: `aio_error`, not the submit
         let d = scratch("aio-errno");
         let mut be = BackendKind::PosixAio.make(MmapMode::Fault, MmapConsume::Touch, &Arc::new(MmapStats::default()));
-        let f = be.open(&d.join("w"), bits(&[OpenFlag::WRONLY, OpenFlag::CREAT]), 0o644).unwrap();
+        let f = be.open(&c(&d.join("w")), bits(&[OpenFlag::WRONLY, OpenFlag::CREAT]), 0o644).unwrap();
         let mut buf = [0u8; 16];
         assert_eq!(errno(be.read(&f, &mut buf, Some(0))), libc::EBADF);
-        let r = be.open(&d.join("w"), bits(&[OpenFlag::RDONLY]), 0).unwrap();
+        let r = be.open(&c(&d.join("w")), bits(&[OpenFlag::RDONLY]), 0).unwrap();
         assert_eq!(errno(be.write(&r, &buf, Some(0))), libc::EBADF);
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1291,7 +1292,7 @@ mod tests {
         ] {
             let stats = Arc::new(MmapStats::default());
             let mut be = BackendKind::Mmap.make(mode, consume, &stats);
-            let f = be.open(&p, rd, 0).unwrap();
+            let f = be.open(&c(&p), rd, 0).unwrap();
             let mut buf = vec![0u8; 8388];
             // from inside page 0 to the end of the file: the end of page 0, pages 1 and 2, and
             // the 100 bytes of page 3 (four pages touched)
@@ -1315,7 +1316,7 @@ mod tests {
         let mut be = BackendKind::Mmap.make(MmapMode::Fault, MmapConsume::Touch, &stats);
         // an empty file read before its size is asked: the backend asks, maps nothing, reads 0
         std::fs::write(d.join("empty"), b"").unwrap();
-        let f = be.open(&d.join("empty"), bits(&[OpenFlag::RDONLY]), 0).unwrap();
+        let f = be.open(&c(&d.join("empty")), bits(&[OpenFlag::RDONLY]), 0).unwrap();
         let mut buf = vec![0u8; 4096];
         assert_eq!(be.read(&f, &mut buf, Some(0)).unwrap(), 0);
         assert_eq!(be.read(&f, &mut buf, Some(0)).unwrap(), 0);
@@ -1323,18 +1324,18 @@ mod tests {
         drop(f);
         // a read of no bytes inside a mapping touches nothing
         std::fs::write(d.join("one"), vec![1u8; 4096]).unwrap();
-        let f = be.open(&d.join("one"), bits(&[OpenFlag::RDONLY]), 0).unwrap();
+        let f = be.open(&c(&d.join("one")), bits(&[OpenFlag::RDONLY]), 0).unwrap();
         assert_eq!(be.read(&f, &mut buf[..0], Some(10)).unwrap(), 0);
         assert_eq!((stats.maps.load(Ordering::Relaxed), stats.touched_pages.load(Ordering::Relaxed)), (1, 0));
         drop(f);
         // a read through a write-only open: no read mapping of it is possible
         std::fs::write(d.join("w"), vec![1u8; 4096]).unwrap();
-        let f = be.open(&d.join("w"), bits(&[OpenFlag::WRONLY]), 0).unwrap();
+        let f = be.open(&c(&d.join("w")), bits(&[OpenFlag::WRONLY]), 0).unwrap();
         assert_eq!(errno(be.read(&f, &mut buf, Some(0))), libc::EACCES);
         drop(f);
         // a write at the file position, or an allocation past the end, moves the size the
         // open knows: the next read past the old end maps the file again
-        let f = be.open(&d.join("w"), bits(&[OpenFlag::RDWR]), 0).unwrap();
+        let f = be.open(&c(&d.join("w")), bits(&[OpenFlag::RDWR]), 0).unwrap();
         assert_eq!(be.fstat(&f).unwrap(), 4096);
         assert_eq!(be.read(&f, &mut buf, Some(0)).unwrap(), 4096);
         assert_eq!(be.lseek(&f, 0, Whence::END).unwrap(), 4096);

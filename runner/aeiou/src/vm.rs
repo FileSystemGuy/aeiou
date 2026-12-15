@@ -23,7 +23,9 @@
 //!   its index); `published` and `entry` read what the lanes published before the reading step.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap};
+// the VM's own maps under a fast unkeyed hash (A4)
+use crate::fasthash::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -1224,16 +1226,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             actor,
             actor_count,
             frames: Vec::new(),
-            scopes: vec![ScopeLevel { bindings: HashMap::new(), arrays: HashMap::new(), body: &[], depth: 0 }],
+            scopes: vec![ScopeLevel { bindings: HashMap::default(), arrays: HashMap::default(), body: &[], depth: 0 }],
             shifts: Vec::new(),
             at_cache: AtCache::default(),
             depth: 0,
             fields: None,
-            open: HashMap::new(),
-            written: HashMap::new(),
+            open: HashMap::default(),
+            written: HashMap::default(),
             phases: Vec::new(),
             indices_buf: Vec::new(),
-            unit_lens: HashMap::new(),
+            unit_lens: HashMap::default(),
             geom: Vec::new(),
             sub_body: None,
             stack: Vec::new(),
@@ -1243,18 +1245,18 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             lane_keys: false,
             clock: 0,
             word: 0,
-            contents: HashMap::new(),
+            contents: HashMap::default(),
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
-            keyed: HashMap::new(),
+            keyed: HashMap::default(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
             demand: (0, 0),
             groups: BTreeMap::new(),
             tally: Tally::default(),
-            prev_slots: HashMap::new(),
+            prev_slots: HashMap::default(),
             key_memo: Vec::new(),
             cached: None,
             tier_state: None,
@@ -1289,7 +1291,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             written: snap.written,
             phases: snap.phases,
             indices_buf: Vec::new(),
-            unit_lens: HashMap::new(),
+            unit_lens: HashMap::default(),
             geom: Vec::new(),
             sub_body: Some(snap.body),
             stack: Vec::new(),
@@ -1299,18 +1301,18 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             lane_keys: false,
             clock: 0,
             word: 0,
-            contents: HashMap::new(),
+            contents: HashMap::default(),
             dclock: 0,
             compute_demand: 0,
             gstack: Vec::new(),
-            keyed: HashMap::new(),
+            keyed: HashMap::default(),
             tlrun: None,
             order_src: OrderSrc::None,
             bound: i64::MAX,
             demand: (0, 0),
             groups: BTreeMap::new(),
             tally: Tally::default(),
-            prev_slots: HashMap::new(),
+            prev_slots: HashMap::default(),
             key_memo: Vec::new(),
             cached: None,
             tier_state: None,
@@ -2005,7 +2007,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     fn push_body(&mut self, nodes: &'a [Node]) {
-        self.scopes.push(ScopeLevel { bindings: HashMap::new(), arrays: HashMap::new(), body: nodes, depth: self.frames.len() });
+        self.scopes.push(ScopeLevel { bindings: HashMap::default(), arrays: HashMap::default(), body: nodes, depth: self.frames.len() });
         self.stack.push(Cont::Body { nodes, i: 0 });
     }
 
@@ -2794,7 +2796,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
         }
         let saved_depth = self.depth;
-        self.shifts.push(Shift { frame, idx: i, body, level, pos, memo: HashMap::new() });
+        self.shifts.push(Shift { frame, idx: i, body, level, pos, memo: HashMap::default() });
         self.depth = depth;
         let r = self.exprlike(def);
         self.depth = saved_depth;
@@ -2932,7 +2934,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Handle::Object { namespace, fields } => {
                 let ns = self.model.namespace(namespace)?;
                 let meta = &self.model.namespaces[ns];
-                let mut vals: HashMap<&'a str, Value<'a>> = HashMap::with_capacity(fields.len());
+                let mut vals: HashMap<&'a str, Value<'a>> = HashMap::with_capacity_and_hasher(fields.len(), Default::default());
                 for (name, e) in fields {
                     let v = self.expr(e)?;
                     match (meta.fields.get(name), &v) {
@@ -3403,9 +3405,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 // a run walks the history in memory at its start, each op planned before zero
                 // done at its planned time and never issued, from the state at time zero
                 // `aeiou datagen` made (brief item 59, stage 5 of item 83 (i)'s build)
-                let mut tiers = HashMap::new();
+                let mut tiers = HashMap::default();
                 let mut evict = Vec::new();
-                let mut members = HashMap::new();
+                let mut members = HashMap::default();
                 let mut idx = 0i64;
                 for t in caches {
                     let count = match &t.count {
@@ -3463,17 +3465,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         timed: t.evict.is_some(),
                         on_evict: t.on_evict.is_some(),
                         keep: keeps,
-                        aside: HashMap::new(),
+                        aside: HashMap::default(),
                         used: 0,
                         unheld: 0,
                         stamp: 0,
-                        entries: HashMap::new(),
+                        entries: HashMap::default(),
                         victims: Default::default(),
                     };
                     tiers.insert((t.name.as_str(), "", m), tier);
                     }
                 }
-                let mut res = HashMap::new();
+                let mut res = HashMap::default();
                 for r in resources {
                     let n = self.expr(&r.capacity)?.as_int()?;
                     if n < 0 {
@@ -3503,7 +3505,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
-                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::new(), tiers, resources: res, members, waiters: HashMap::new(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
+                let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::default(), tiers, resources: res, members, waiters: HashMap::default(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
                 let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
@@ -3514,7 +3516,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 main.dclock = -history;
                 main.push_body(body);
                 let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
-                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::new() };
+                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::default() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
                 Ok(Some(Next::Timeline))

@@ -277,6 +277,51 @@ impl Endpoints {
         root.join(rel)
     }
 
+    /// `path`'s bytes and a NUL in `buf`, reused from op to op (A4: no allocation an op), as
+    /// the `CStr` the system calls take; a name holding a NUL is refused as `CString` refuses it.
+    pub fn c_path<'b>(&self, root: &Path, rel: &str, buf: &'b mut Vec<u8>) -> std::io::Result<&'b std::ffi::CStr> {
+        use std::os::unix::ffi::OsStrExt;
+        // `Path::join` on Unix: an absolute name replaces the base, else one `/` between them
+        // unless the base is empty or ends with one
+        fn join(buf: &mut Vec<u8>, base: &Path, rel: &str) {
+            buf.clear();
+            if !rel.starts_with('/') {
+                let b = base.as_os_str().as_bytes();
+                buf.extend_from_slice(b);
+                if !b.is_empty() && !b.ends_with(b"/") {
+                    buf.push(b'/');
+                }
+            }
+            buf.extend_from_slice(rel.as_bytes());
+        }
+        let mut placed = false;
+        for p in &self.placed {
+            if p.root.is_empty() {
+                join(buf, &p.dir, rel);
+                placed = true;
+                break;
+            }
+            if let Some(rest) = rel.strip_prefix(p.root.as_str()) {
+                if rest.is_empty() {
+                    join(buf, &p.dir, "");
+                    buf.truncate(p.dir.as_os_str().len());
+                    placed = true;
+                    break;
+                }
+                if let Some(rest) = rest.strip_prefix('/') {
+                    join(buf, &p.dir, rest);
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if !placed {
+            join(buf, root, rel);
+        }
+        buf.push(0);
+        std::ffi::CStr::from_bytes_with_nul(buf).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))
+    }
+
     /// What a run prints of its endpoints: one line each, and a warning for one on another
     /// file system than `--root`, whose mount the report's counters do not cover.
     pub fn lines(&self, root: &Path) -> Vec<String> {
@@ -351,6 +396,26 @@ mod tests {
         let e = Endpoints::parse(&a, &["flat=/f".into()]).unwrap();
         assert_eq!(e.path(root, "flat/f_1"), PathBuf::from("/f/f_1"));
         assert_eq!(e.path(root, "kv/7.pt"), PathBuf::from("/r/kv/7.pt"));
+    }
+
+    /// `c_path` (A4: a run's paths built into one buffer, no allocation an op) is `path`'s bytes
+    /// and a NUL, for every placement, a root with and without its trailing `/`, an empty or
+    /// absolute name, and a buffer reused from a longer path; a NUL in the name is refused.
+    #[test]
+    fn a_c_path_is_the_path_s_bytes_and_a_nul() {
+        use std::os::unix::ffi::OsStrExt;
+        let a = ast();
+        let mut buf = b"/a/much/longer/path/left/from/the/last/op/xxxxxxxxxxxxxxxx".to_vec();
+        for e in [Endpoints::default(), Endpoints::parse(&a, &["kv=/n".into(), "sysp=/s/".into()]).unwrap(), Endpoints::parse(&a, &["flat=/f".into()]).unwrap()] {
+            for root in ["/r", "/r/", "r", ""] {
+                for rel in ["kv/sys/0001/blk", "kv/sys", "kv/sys/", "kv/7.pt", "kvx/7.pt", "flat/f_1", "flat", "", "/abs/x", "a//b"] {
+                    let want = e.path(Path::new(root), rel);
+                    let got = e.c_path(Path::new(root), rel, &mut buf).unwrap();
+                    assert_eq!(got.to_bytes(), want.as_os_str().as_bytes(), "root {root:?} rel {rel:?}");
+                }
+            }
+        }
+        assert!(Endpoints::default().c_path(Path::new("/r"), "a\0b", &mut buf).is_err());
     }
 
     #[test]
