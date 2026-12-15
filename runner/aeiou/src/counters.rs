@@ -55,6 +55,11 @@ pub struct HostCounters {
     /// runner makes (`backend::open_files_peak`), not sampled.
     #[serde(default)]
     pub open_files_peak: u64,
+    /// The on-CPU time over the run of this host's coordinator threads (`coord-*`: the client's
+    /// reader, and on rank 0 the server's accept and connection threads), nanoseconds, from
+    /// `/proc/self/task/*/schedstat` (A4: rank 0's cost of carrying barriers); 0 on one host.
+    #[serde(default)]
+    pub coord_cpu_ns: u64,
     /// The mount `--root` is on, when `/proc/self/mountstats` lists one.
     pub mount: Option<MountCounters>,
 }
@@ -143,6 +148,7 @@ impl HostCounters {
         self.minor_faults += o.minor_faults;
         self.major_faults += o.major_faults;
         self.open_files_peak += o.open_files_peak;
+        self.coord_cpu_ns += o.coord_cpu_ns;
         match (&mut self.mount, &o.mount) {
             (Some(m), Some(n)) => m.merge(n),
             (None, Some(n)) => self.mount = Some(n.clone()),
@@ -312,12 +318,23 @@ fn io_threads() -> (u64, u64) {
     (wrk, sqp)
 }
 
+/// The on-CPU nanoseconds so far of this process's threads whose name begins with `prefix`
+/// (`schedstat`'s first field, the time the thread has run).
+pub fn threads_cpu_ns(prefix: &str) -> u64 {
+    let Ok(rd) = std::fs::read_dir("/proc/self/task") else { return 0 };
+    rd.filter_map(|e| e.ok())
+        .filter(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.starts_with(prefix)))
+        .filter_map(|e| std::fs::read_to_string(e.path().join("schedstat")).ok()?.split_whitespace().next()?.parse::<u64>().ok())
+        .sum()
+}
+
 /// Counters open around a run: `Sampler::start` before the actors are spawned, `finish`
 /// after they are joined.
 pub struct Sampler {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<(u64, u64)>>,
     ru0: Rusage,
+    coord0: u64,
     mount0: Option<MountSnapshot>,
     root: std::path::PathBuf,
 }
@@ -352,6 +369,7 @@ impl Sampler {
             stop,
             handle,
             ru0: rusage(),
+            coord0: threads_cpu_ns("coord-"),
             mount0: MountSnapshot::for_path(root),
             root: root.to_path_buf(),
         }
@@ -398,6 +416,7 @@ impl Sampler {
             minor_faults: ru1.minflt.saturating_sub(self.ru0.minflt),
             major_faults: ru1.majflt.saturating_sub(self.ru0.majflt),
             open_files_peak: crate::backend::open_files_peak(),
+            coord_cpu_ns: threads_cpu_ns("coord-").saturating_sub(self.coord0),
             mount,
         }
     }

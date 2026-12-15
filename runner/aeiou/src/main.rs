@@ -2433,10 +2433,10 @@ fn run_connected(
     // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
     let gated = loaded.ast.has_run_order();
     // contract 0.41: an emit's instants and the phases' marks are put on rank 0's clock by the
-    // same measure, before the gate
-    let marked = loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Emit { instant: true, .. } | aeiou::ast::Node::Phase { .. }));
+    // same measure, before the gate; and since A4 every run of several hosts measures it, each
+    // host's receipt of a barrier's release put on rank 0's clock by its offset
     let clocks_start = match (tcp, server) {
-        (Some(_), Some(s)) if gated || marked => {
+        (Some(_), Some(s)) => {
             s.wait_connected()?;
             Some(s.clocks(aeiou::capture::CLOCK_ROUNDS)?)
         }

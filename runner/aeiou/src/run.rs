@@ -561,6 +561,12 @@ pub struct PhaseStats {
     /// Its first op issued and last completed on the run's clock (contract 0.41).
     #[serde(default)]
     pub marks: crate::clock::Marks,
+    /// The thread time of its instances while in it, user and system (A4): where an instance
+    /// has a thread of its own; none under an event loop, whose thread is every instance's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_user_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_sys_ns: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -807,6 +813,12 @@ impl Stats {
             e.bytes_written += p.bytes_written;
             e.io_ns += p.io_ns;
             e.marks.merge(&p.marks);
+            if let Some(u) = p.cpu_user_ns {
+                *e.cpu_user_ns.get_or_insert(0) += u;
+            }
+            if let Some(s) = p.cpu_sys_ns {
+                *e.cpu_sys_ns.get_or_insert(0) += s;
+            }
         }
         for (k, v) in &o.emits {
             match self.emits.get_mut(k) {
@@ -1532,6 +1544,11 @@ pub(crate) struct ActorState {
     pub(crate) compute_from: Option<Instant>,
     /// The spans outside a timeline this actor is in, with when it reached each (contract 0.24).
     pub(crate) spans: Vec<(&'static str, Instant)>,
+    /// Each phase's CPU (A4): on where this state has a thread of its own; the phase of its
+    /// last op and the thread's time when its ops entered it.
+    pub(crate) phase_cpu: bool,
+    pub(crate) cur_phase: Option<String>,
+    pub(crate) cur_cpu: (u64, u64),
 }
 
 impl ActorState {
@@ -1551,7 +1568,33 @@ impl ActorState {
             step: None,
             compute_from: None,
             spans: Vec::new(),
+            phase_cpu: !sh.opts.backend.event_loop(),
+            cur_phase: None,
+            cur_cpu: (0, 0),
         }
+    }
+
+    /// This thread's CPU time, user and system, nanoseconds.
+    fn thread_cpu() -> (u64, u64) {
+        let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut ru) } != 0 {
+            return (0, 0);
+        }
+        let ns = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1000;
+        (ns(ru.ru_utime), ns(ru.ru_stime))
+    }
+
+    /// The ops have moved to phase `next` (or out of every phase): the thread time since they
+    /// entered the last one is that phase's.
+    fn switch_phase(&mut self, next: Option<&str>) {
+        let now = Self::thread_cpu();
+        if let Some(p) = self.cur_phase.take() {
+            let e = self.st.phases.entry(p).or_default();
+            *e.cpu_user_ns.get_or_insert(0) += now.0.saturating_sub(self.cur_cpu.0);
+            *e.cpu_sys_ns.get_or_insert(0) += now.1.saturating_sub(self.cur_cpu.1);
+        }
+        self.cur_phase = next.map(str::to_string);
+        self.cur_cpu = now;
     }
 
     /// A sub-actor's state: sees the files this one has open at the fork, and has its forks.
@@ -1650,8 +1693,15 @@ impl ActorState {
             _ => {}
         }
         self.st.fingerprint = self.st.fingerprint.wrapping_add(op_hash(op, ctx));
+        if self.phase_cpu && ctx.phase != self.cur_phase.as_deref() {
+            self.switch_phase(ctx.phase);
+        }
         if let Some(p) = ctx.phase {
-            let e = self.st.phases.entry(p.to_string()).or_default();
+            // the phase's entry found by its name, made once (no allocation an op)
+            if !self.st.phases.contains_key(p) {
+                self.st.phases.insert(p.to_string(), PhaseStats::default());
+            }
+            let e = self.st.phases.get_mut(p).expect("inserted");
             e.ops += 1;
             e.io_ns += ns;
             if crate::clock::running() {
@@ -1812,6 +1862,9 @@ impl ActorState {
     /// What every actor hands to the run when it ends: for a main line its barrier departures,
     /// its take record, and its statistics (a sub-actor's statistics go to its parent).
     pub(crate) fn finish_shared(&mut self, sh: &Shared) {
+        if self.phase_cpu && self.cur_phase.is_some() {
+            self.switch_phase(None);
+        }
         if self.main {
             // the last step has its compute and no next step to be delayed
             if let Some(s) = self.step.take() {
@@ -3160,6 +3213,10 @@ pub struct Report {
     /// what puts every host's instants and phase marks on rank 0's clock. Filled on rank 0.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub clock_offsets: BTreeMap<i64, i64>,
+    /// Every release of a barrier across hosts, from rank 0's sending to a host's receipt on
+    /// rank 0's clock (A4; none on one host).
+    #[serde(default)]
+    pub barrier_release: Option<LatHist>,
 }
 
 /// What the run reports of its `emit`s and its phases' marks (contract 0.41), by name under
@@ -3225,7 +3282,7 @@ impl Report {
     pub fn merge_all(reports: Vec<Report>) -> Report {
         let mut it = reports.into_iter();
         let Some(mut m) = it.next() else {
-            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new() };
+            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new(), barrier_release: None };
         };
         let mut hosts = vec![m.host.clone()];
         let mut departures: BTreeMap<String, u64> = m.departure_releases.drain(..).collect();
@@ -3239,6 +3296,11 @@ impl Report {
             }
             m.threads_peak += r.threads_peak;
             m.counters.merge(&r.counters);
+            match (&mut m.barrier_release, &r.barrier_release) {
+                (Some(a), Some(b)) => a.merge(b),
+                (None, Some(b)) => m.barrier_release = Some(b.clone()),
+                _ => {}
+            }
             match (&mut m.uring, &r.uring) {
                 (Some(a), Some(b)) => a.merge(b),
                 (None, Some(b)) => m.uring = Some(b.clone()),
@@ -3436,6 +3498,7 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
         ranks: vec![rank_record],
         actors,
         departure_releases: sh.coord.departure_releases(),
+        barrier_release: sh.coord.release_latency(),
         counters,
         uring,
         aio,
@@ -3467,13 +3530,15 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
 fn write_counters(out: &mut impl Write, c: &HostCounters) -> std::io::Result<()> {
     writeln!(
         out,
-        "host: tasks peak {}  open files peak {}  io-wq workers peak {}{}  cpu user {} sys {}  maxrss {}  faults minor {} major {}",
+        "host: tasks peak {}  open files peak {}  io-wq workers peak {}{}  cpu user {} sys {}{}  maxrss {}  faults minor {} major {}",
         c.tasks_peak,
         c.open_files_peak,
         c.iowq_workers_peak,
         if c.sqpoll_threads > 0 { format!("  sqpoll threads {}", c.sqpoll_threads) } else { String::new() },
         human_ns(c.cpu_user_ns as i128),
         human_ns(c.cpu_sys_ns as i128),
+        // the coordinator threads' share (A4), on a run of several hosts
+        if c.coord_cpu_ns > 0 { format!(" (coordinator {})", us(c.coord_cpu_ns)) } else { String::new() },
         human_bytes(c.maxrss_bytes),
         c.minor_faults,
         c.major_faults
@@ -3680,7 +3745,11 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     for (name, p) in phases {
         // contract 0.41: a phase's wall time, its first op issued to its last completed over
         // every instance, on rank 0's clock
-        let wall = marked.get(&format!("phase.{name}.wall_s")).map(|w| format!(" wall={w:.6} s")).unwrap_or_default();
+        let mut wall = marked.get(&format!("phase.{name}.wall_s")).map(|w| format!(" wall={w:.6} s")).unwrap_or_default();
+        // its instances' thread time while in it, user + system (A4)
+        if let (Some(u), Some(s)) = (p.cpu_user_ns, p.cpu_sys_ns) {
+            wall.push_str(&format!(" cpu={:.3}+{:.3} s", u as f64 / 1e9, s as f64 / 1e9));
+        }
         writeln!(out, "phase {:<16} ops={:<10} read={:<12} written={:<12} io-time={}{wall}", name, p.ops, human_bytes(p.bytes_read), human_bytes(p.bytes_written), human_ns(p.io_ns as i128))?;
     }
     for (name, v) in marked.iter().filter(|(n, _)| n.starts_with("emit.")) {
@@ -3710,6 +3779,11 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         if s.fill_ns > 0 { format!(" ({:.2} GB/s a thread)", s.fill_bytes as f64 / s.fill_ns as f64) } else { String::new() }
     )?;
     write_counters(out, &r.counters)?;
+    if let Some(h) = &r.barrier_release {
+        // A4: what carrying a barrier across hosts costs, rank 0's sending of a release to a
+        // host's receipt, on rank 0's clock
+        writeln!(out, "barrier releases {}: p50 {}  p99 {}  max {} (rank 0's send to a host's receipt)", h.count, us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max))?;
+    }
     if let Some(o) = &r.object {
         let n = o.total();
         writeln!(out, "object retries {n}{}", if n > 0 { format!("  ({})", o.causes()) } else { String::new() })?;

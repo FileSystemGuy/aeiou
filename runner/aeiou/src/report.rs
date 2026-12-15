@@ -154,7 +154,15 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
     let phases: Map<String, Value> = s
         .phases
         .iter()
-        .map(|(name, p)| (name.clone(), json!({"ops": p.ops, "bytes_read": p.bytes_read, "bytes_written": p.bytes_written, "io_ns": p.io_ns})))
+        .map(|(name, p)| {
+            let mut v = json!({"ops": p.ops, "bytes_read": p.bytes_read, "bytes_written": p.bytes_written, "io_ns": p.io_ns});
+            // its instances' thread time while in it, where each has a thread (A4)
+            if let (Some(u), Some(s)) = (p.cpu_user_ns, p.cpu_sys_ns) {
+                v["cpu_user_ns"] = json!(u);
+                v["cpu_sys_ns"] = json!(s);
+            }
+            (name.clone(), v)
+        })
         .collect();
     m.insert("phases".into(), Value::Object(phases));
     m.insert("compute_ns".into(), json!(s.compute_ns));
@@ -329,6 +337,8 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     }
     m.insert("threads_peak".into(), json!(r.threads_peak));
     m.insert("counters".into(), serde_json::to_value(&r.counters)?);
+    // every barrier release across hosts, rank 0's sending to a host's receipt (A4)
+    m.insert("barrier_release".into(), r.barrier_release.as_ref().map_or(Value::Null, hist));
     m.insert("io_uring".into(), serde_json::to_value(&r.uring)?);
     m.insert("libaio".into(), serde_json::to_value(&r.aio)?);
     m.insert("mmap".into(), serde_json::to_value(&r.mmap)?);

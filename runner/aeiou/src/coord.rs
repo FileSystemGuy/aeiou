@@ -51,6 +51,10 @@ pub trait Coordinator: Send + Sync {
     fn abort_reason(&self) -> Option<String> {
         None
     }
+    /// The releases this host received from rank 0 and how late (A4); none on one host.
+    fn release_latency(&self) -> Option<crate::run::LatHist> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------- one host
@@ -215,10 +219,21 @@ enum Msg {
         hosts: Vec<String>,
         #[serde(default, skip_serializing_if = "Value::is_null")]
         share: Value,
+        /// Each rank's wall clock less rank 0's, seconds, as rank 0 measured them before the
+        /// gate (`Server::clocks`): what a host puts its receipt of a release on rank 0's clock
+        /// by (A4).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        offsets: BTreeMap<i64, f64>,
     },
     Arrive { scope: String },
     Leave { scope: String },
-    Release { scope: String, generation: u64 },
+    /// `sent`: rank 0's wall clock when it sent the release (Unix seconds; A4).
+    Release {
+        scope: String,
+        generation: u64,
+        #[serde(default)]
+        sent: f64,
+    },
     Report(Box<Report>),
     /// Client → server: this host's part of a `datagen` is written (its counts and host); the
     /// reduction of a datagen, which has no report.
@@ -396,6 +411,12 @@ struct ClientState {
     grants: Mutex<Grants>,
     /// The server said `Halt`.
     halted: AtomicBool,
+    /// This host's rank, and its clock less rank 0's (seconds, from `Start`).
+    rank: i64,
+    offset: Mutex<f64>,
+    /// Each release received, from rank 0's sending to this host's receipt on rank 0's clock
+    /// (A4: what carrying a barrier across hosts costs).
+    release: Mutex<crate::run::LatHist>,
 }
 
 impl ClientState {
@@ -487,6 +508,9 @@ impl Tcp {
             efds: Eventfds::default(),
             grants: Mutex::new(Grants::default()),
             halted: AtomicBool::new(false),
+            rank,
+            offset: Mutex::new(0.0),
+            release: Mutex::new(crate::run::LatHist::default()),
         });
         send(&writer, &Msg::Hello { rank, ranks, host: host.to_string(), identity: identity.clone(), layers: layers.clone(), participants: participants.to_vec(), facts: crate::run::host_facts() })?;
         let reader = {
@@ -595,11 +619,16 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
                 st.events.lock().unwrap().welcome = Some(doc);
                 st.ecv.notify_all();
             }
-            Msg::Start { t0, hosts, share } => {
+            Msg::Start { t0, hosts, share, offsets } => {
+                *st.offset.lock().unwrap() = offsets.get(&st.rank).copied().unwrap_or(0.0);
                 st.events.lock().unwrap().started = Some((t0, hosts, share));
                 st.ecv.notify_all();
             }
-            Msg::Release { scope, generation } => {
+            Msg::Release { scope, generation, sent } => {
+                if sent > 0.0 {
+                    let got = unix_now() - *st.offset.lock().unwrap();
+                    st.release.lock().unwrap().add(((got - sent).max(0.0) * 1e9) as u64);
+                }
                 if let Some(b) = st.bars.lock().unwrap().get_mut(&scope) {
                     b.generation = generation;
                 }
@@ -638,6 +667,11 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
 }
 
 impl Coordinator for Tcp {
+    fn release_latency(&self) -> Option<crate::run::LatHist> {
+        let h = self.st.release.lock().unwrap();
+        (h.count > 0).then(|| h.clone())
+    }
+
     fn barrier(&self, scope: &str, aborted: &AtomicBool) -> Result<Duration> {
         let t = Instant::now();
         let my_gen = self.arrive(scope)?;
@@ -764,6 +798,8 @@ struct SState {
     /// Each rank's last `ClockReply`: its round, its clock, and this side's when it arrived.
     clock: BTreeMap<i64, (u64, f64, f64)>,
     clock_seq: u64,
+    /// The offsets of the last clock rounds before the gate, which `Start` carries (A4).
+    offsets: BTreeMap<i64, f64>,
     /// With --results, every host's verdict on the run's directory, read from its ready file
     /// before the gate opened (`results.rs`).
     results_ready: Vec<Value>,
@@ -802,7 +838,7 @@ impl ServerState {
             if by_departure {
                 b.departure_releases += 1;
             }
-            let m = Msg::Release { scope: scope.to_string(), generation: b.generation };
+            let m = Msg::Release { scope: scope.to_string(), generation: b.generation, sent: unix_now() };
             self.broadcast(s, &m);
         }
     }
@@ -1020,6 +1056,10 @@ impl Server {
                 }
             }
             out.insert(rank, best.expect("a round at least"));
+        }
+        let mut s = self.st.m.lock().unwrap();
+        if s.started.is_none() {
+            s.offsets = out.iter().map(|(r, (o, _))| (*r, *o)).collect();
         }
         Ok(out)
     }
@@ -1281,7 +1321,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
                     let t0 = unix_now();
                     s.started = Some(t0);
                     let hosts: Vec<String> = s.hosts.values().cloned().collect();
-                    st.broadcast(&s, &Msg::Start { t0, hosts, share: s.share.clone() });
+                    st.broadcast(&s, &Msg::Start { t0, hosts, share: s.share.clone(), offsets: s.offsets.clone() });
                 }
             }
             Msg::Arrive { scope } => {

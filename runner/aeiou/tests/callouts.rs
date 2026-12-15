@@ -159,6 +159,16 @@ fn two_hosts_call_out_a_run_hook_on_rank_0_and_put_instants_on_its_clock() {
     assert!(results["phase.write.wall_s"].as_f64().unwrap() > 0.0);
     assert_eq!(merged["hooks"]["sync"]["calls"], json!(1));
     assert_eq!(merged["hooks"]["drop_caches"]["calls"], json!(2));
+    // A4: every barrier release rank 0 sent, from its sending to each host's receipt on rank
+    // 0's clock (the hooks' barriers here), and each host's coordinator threads' CPU
+    let host1: Value = serde_json::from_slice(&std::fs::read(res.run().join("rank-1.report.json")).unwrap()).unwrap();
+    let (all, h0, h1) = (&merged["barrier_release"], &r["this_host"]["barrier_release"], &host1["result"]["barrier_release"]);
+    let n = |h: &Value| h["count"].as_u64().unwrap_or_else(|| panic!("no count: {h}"));
+    assert!(n(h0) > 0 && n(h0) == n(h1) && n(all) == n(h0) + n(h1), "{all} {h0} {h1}");
+    assert!(all["max_ns"].as_u64().unwrap() < 2_000_000_000, "{all}");
+    for (who, d) in [("rank 0", &r["this_host"]), ("rank 1", &host1["result"])] {
+        assert!(d["counters"]["coord_cpu_ns"].as_u64().unwrap() > 0, "{who}: {}", d["counters"]);
+    }
 }
 
 #[test]
@@ -254,5 +264,42 @@ fn the_bytes_made_for_writes_are_reported_apart() {
         assert_eq!(fill["ns"].as_u64().unwrap() > 0, made > 0, "{what}: {fill}");
         let text = String::from_utf8_lossy(&o.stdout);
         assert!(text.contains("write buffers made: "), "{what}: {text}");
+    }
+}
+
+/// A4: each phase's CPU, the thread time of the instances while in it (user and system), where an
+/// instance has a thread of its own; an event loop's thread is every instance's, so under
+/// `io_uring` the phases carry none.
+#[test]
+fn a_phase_s_cpu_is_its_instances_thread_time() {
+    let mut d = doc(&[]);
+    d["params"]["xfer"]["default"] = json!(1 << 20);
+    d["params"]["n"]["default"] = json!(64);
+    d["namespaces"]["w"].as_object_mut().unwrap().remove("content");
+    let body = d["actors"]["gpu"]["body"].as_array_mut().unwrap();
+    body.push(json!({"phase": {"name": "look", "body": [
+        {"let": {"name": "g", "value": {"object": {"namespace": "w", "fields": {"k": {"actor": "id"}}}}}},
+        {"stat": {"file": {"ref": "g"}}}]}}));
+    for posix in ["sync", "io_uring"] {
+        let t = crate::common::tmpdir("callouts", &format!("phase-cpu-{posix}"));
+        let root = t.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let ast = write(&t, &d);
+        let res = crate::common::results("callouts", &format!("phase-cpu-{posix}"));
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "2", "--no-drop-caches", "--posix", posix]).arg("--root").arg(&root).arg("--results").arg(res.prefix()).output().unwrap();
+        assert!(o.status.success(), "{posix}: {}", out(&o));
+        let r = res.json();
+        let ph = &r["result"]["phases"];
+        let cpu = |p: &str| ph[p]["cpu_user_ns"].as_u64().zip(ph[p]["cpu_sys_ns"].as_u64()).map(|(u, s)| u + s);
+        let text = String::from_utf8_lossy(&o.stdout);
+        if posix == "sync" {
+            // 128 MiB of payload made in the write phase: milliseconds of CPU; a stat each, far less
+            let (w, l) = (cpu("write").expect("write's cpu"), cpu("look").expect("look's cpu"));
+            assert!(w > 5_000_000 && w > 10 * l, "write {w} ns, look {l} ns: {ph}");
+            assert!(text.lines().any(|l| l.starts_with("phase write") && l.contains(" cpu=")), "{text}");
+        } else {
+            assert_eq!((cpu("write"), cpu("look")), (None, None), "{ph}");
+            assert!(!text.lines().any(|l| l.starts_with("phase write") && l.contains(" cpu=")), "{text}");
+        }
     }
 }

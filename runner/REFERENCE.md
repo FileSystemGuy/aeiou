@@ -1603,11 +1603,20 @@ building it is `DESIGN_REVIEW.md` §3.25.
   arrival sends `Arrive`; the server sends `Release` with the generation once every host
   with participants in the scope has arrived. A host whose participants have all left sends
   `Leave`; a generation completed by a host leaving is a host-level departure release,
-  reported with the in-host ones.
-- **Reduction.** Each host sends its report (stats, histograms, per-take records, created
-  and removed objects, its rank record) and prints its own; the server merges them
-  (`Report::merge_all`: fingerprint modulo 2^64, histograms bucket-wise, created objects net
-  of every host's removals in the order they happened, elapsed the longest host's). Rank 0 prints the merged report,
+  reported with the in-host ones. *What a barrier costs across hosts (2026-12-14, brief item
+  88's A4):* every run of several hosts has rank 0 measure each host's clock offset before the
+  gate (`Server::clocks`, as the gate after the run and contract 0.41's instants do), and
+  `Start` gives each host its own; `Release` carries rank 0's wall clock when it sent it, and a
+  host records its receipt less its offset less that, into `barrier_release`, a latency
+  histogram of every release every host received, merged over the hosts. The coordinator's own
+  threads' on-CPU time over the run is each host's `counters.coord_cpu_ns`
+  (`/proc/self/task/*/schedstat` of the threads named `coord-*`; on rank 0 the server's accept
+  and connection threads and its client's reader).
+- **Reduction.** Each host sends its report (stats, histograms, per-take records, ~~created
+  and removed objects,~~ its rank record) and prints its own; the server merges them
+  (`Report::merge_all`: fingerprint modulo 2^64, histograms bucket-wise, ~~created objects net
+  of every host's removals in the order they happened,~~ elapsed the longest host's; no
+  created or removed paths since 2026-12-14). Rank 0 prints the merged report,
   writes the namespace manifests with every rank's host and GPU range, applies
   `--expect-fingerprint` to the merged fingerprint (and `--expect-demand` to the demand, summed
   as the fingerprint is), and sends the verdict (`Result`) to every
@@ -2443,12 +2452,12 @@ until contract 0.7); a tool that compares runs compares only those where every o
 ```
 host, ranks [{rank, host, gpus}], templates {name: instances}, elapsed_ns, fingerprint,
 ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_bytes_per_s},
-by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns}},
+by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns, cpu_user_ns, cpu_sys_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
 io_ns, fill {bytes, ns}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
 departure_releases {scope: n}, warnings [text],
-counters {…§4…}, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
+counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
 take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_ns, stall_p99_ns, stall_max_ns, busy,
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},
@@ -2468,6 +2477,13 @@ timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99
 instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_records [[stall_ns, compute_ns], …]}]
 ```
 
+- **Each phase's CPU (2026-12-14, brief item 88's A4).** `cpu_user_ns` and `cpu_sys_ns` of
+  a phase are its instances' thread time while their ops were in it (`getrusage(RUSAGE_THREAD)`
+  read when an instance's ops move from one phase to another and at its end): the time from
+  one phase's ops to the next's goes to the earlier phase, a barrier's wait and a compute's
+  sleep cost none. Where an instance has a thread of its own (`sync`, `posix-aio`, `mmap`, and
+  their sub-actors); an event loop's thread is every instance's, so under `io_uring` and
+  `libaio` the fields are absent. The text's phase line ends `cpu=USER+SYS s`.
 - **The bytes made for writes (2026-12-14, brief item 88's stage A4; `DESIGN_REVIEW.md` §3.100,
   "Stage A4, the generator").** `fill` is what aeiou spent making writes' buffers, the bytes
   (the positional payload generated, a declared content copied) and the CPU time, summed over

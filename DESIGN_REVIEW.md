@@ -17868,3 +17868,26 @@ list now read the storage. `what_a_run_leaves_is_netted_in_the_order_it_happened
 with what it tested. No op, fingerprint, or byte moved.
 Measured after: mdtest-easy's peak RSS at 16 ranks is 11.4 MiB at 320,000 files and 11.6 MiB at
 640,000 (112 and 212 MiB before), flat in the file count.
+
+**Stage A4, the phases' CPU and the coordinator's cost (2026-12-14; the open items of "Stage
+A4, first measures", which the user accepted into A4 with the coordinator question).** *Each
+phase's CPU:* an instance with a thread of its own reads `getrusage(RUSAGE_THREAD)` when its
+ops move from one phase to another and at its end, and the phase it leaves gets the difference
+(`run.rs` `ActorState::switch_phase`; `PhaseStats::cpu_user_ns`, `cpu_sys_ns`; absent under an
+event loop, whose thread is every instance's). mdtest-easy at 16 threads: the write phase 0.91
+s user and 1.65 s system, delete 0.59 and 1.15, stat 0.54 and 0.40, summing to the process's
+user time. Found on the way: each op recorded in a phase allocated its phase's name to find its
+entry; now the name is looked up and made once. *The coordinator:* rank 0 measures each host's
+clock offset before the gate in every run of several hosts (before only when the abstract had
+a run-ordered timeline or put instants on rank 0's clock), `Start` gives each host its own, and
+each `Release` carries rank 0's send time, so a host puts its receipt on rank 0's clock:
+`barrier_release`, a histogram of every release every host received; each host's coordinator
+threads' on-CPU time is `counters.coord_cpu_ns` (`schedstat`, nanoseconds: `/proc`'s `utime`
+is 10 ms ticks). Measured here, 16 processes on one host over loopback, mdtest-easy: rank 0's
+coordinator threads 6.8 ms over the run, another host's 0.3 ms; 176 releases (11 barriers × 16
+hosts) received 164 µs after rank 0 sent them at p50, 524 µs at p99, 583 µs at most; ior-easy
+and mdtest-hard alike. Against `MPI_Barrier` over shared memory (microseconds) that is slower,
+and over a network the release is one more message after the last `Arrive`; whether it matters
+at ten nodes waits for stage B's cluster, the comparison of rank 0's throughput with the
+others' with it. Held by `a_phase_s_cpu_is_its_instances_thread_time` and the two-host hook
+test's new assertions, both written first and failing.
