@@ -1,0 +1,87 @@
+{
+  "shape_version": 4,
+  "tool": "aeiou-catalog",
+  "runs": [
+    {
+      "ast": "ior_easy_rnd4k",
+      "ast_sha256": "f2d7b9e7f4c22e0a3591f2515f91ea0fe35dd6aa47403b7160a334ba4fcb8b73",
+      "params": "case.lock.json",
+      "params_sha256": "a651d83764643255b452a6a76c607075be33ecfc8a0a83af5a91afedf28dadef",
+      "replicas": 4,
+      "seeds": [
+        1,
+        2,
+        3
+      ],
+      "length": null,
+      "stable": true,
+      "moving": [],
+      "fingerprint": "8432e0f6d9c8c238",
+      "demand": null,
+      "ops": 49711,
+      "counts": {
+        "access": 4,
+        "close": 8,
+        "fsync": 4,
+        "lseek": 24828,
+        "mkdir": 2,
+        "open": 8,
+        "read": 24764,
+        "rmdir": 4,
+        "stat": 20,
+        "unlink": 5,
+        "write": 64
+      },
+      "bytes_read": 101433344,
+      "bytes_written": 134217728,
+      "datasets": [],
+      "attributes": {
+        "run_length_read": {
+          "value": 4096,
+          "spread": 0,
+          "class": "tiny"
+        },
+        "run_length_write": {
+          "value": 33554432,
+          "spread": 0,
+          "class": "large"
+        },
+        "request_size_read": {
+          "value": 4096,
+          "spread": 0,
+          "class": "tiny"
+        },
+        "request_size_write": {
+          "value": 2097152,
+          "spread": 0,
+          "class": "medium"
+        },
+        "read_share": {
+          "value": 0.430439,
+          "spread": 0.0,
+          "class": "mixed"
+        },
+        "metadata": {
+          "value": 0.00205413,
+          "spread": 0.0,
+          "class": "none"
+        },
+        "reads_own_writes": {
+          "value": 1.0,
+          "spread": 0.0,
+          "class": "yes"
+        },
+        "reread": {
+          "value": 0.0,
+          "spread": 0.0,
+          "class": "none"
+        },
+        "skew": {
+          "value": 0.0113912,
+          "spread": 0.0,
+          "class": "uniform"
+        }
+      }
+    }
+  ]
+}

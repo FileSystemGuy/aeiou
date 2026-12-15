@@ -77,6 +77,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.41", what: "a namespace's `content`", used: |ast| ast.namespaces.values().any(|n| n.content.is_some()) },
     Since { version: "0.41", what: "`hosts` or `host_ranks`", used: |ast| ast.uses_041.hosts },
     Since { version: "0.42", what: "an `access`", used: |ast| ast.any_node(&|n| matches!(n, Node::Access { .. })) },
+    Since { version: "0.42", what: "a `permute`", used: |ast| ast.uses_042.permute },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -443,6 +444,7 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
             expr_refs(b, out);
         }
         ExprNode::ChunkKey { seq, chunk, per } => [seq, chunk, per].into_iter().for_each(|e| expr_refs(e, out)),
+        ExprNode::Permute(pm) => [&pm.n, &pm.seed, &pm.at].into_iter().for_each(|e| expr_refs(e, out)),
         ExprNode::Draw(d) => distref_refs(&d.dist, out),
         ExprNode::Size(h) | ExprNode::Offset(h) | ExprNode::UnitIndex(h) | ExprNode::Units(h) | ExprNode::Chunks(h) => handle_refs(h, out),
         ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
@@ -513,6 +515,7 @@ fn unpositional(v: &ExprLike) -> Option<&'static str> {
             ExprNode::Fresh(f) => walk(&f.n),
             ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => walk(a).or_else(|| walk(b)),
             ExprNode::ChunkKey { seq, chunk, per } => walk(seq).or_else(|| walk(chunk)).or_else(|| walk(per)),
+            ExprNode::Permute(pm) => walk(&pm.n).or_else(|| walk(&pm.seed)).or_else(|| walk(&pm.at)),
             ExprNode::Cond(c) => walk(&c.test).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
                 ExprLike::Expr(e) => walk(e),
                 _ => None,
@@ -546,6 +549,7 @@ fn fed_read(e: &Expr, fed: &BTreeSet<&str>) -> Option<String> {
         ExprNode::Fresh(f) => fed_read(&f.n, fed),
         ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => both(a, b),
         ExprNode::ChunkKey { seq, chunk, per } => both(seq, chunk).or_else(|| fed_read(per, fed)),
+        ExprNode::Permute(pm) => both(&pm.n, &pm.seed).or_else(|| fed_read(&pm.at, fed)),
         ExprNode::Cond(c) => fed_read(&c.test, fed).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
             ExprLike::Expr(e) => fed_read(e, fed),
             _ => None,
@@ -794,6 +798,7 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::Cat(_) => Some("cat"),
         ExprNode::SeqLen(_) => Some("seq_len"),
         ExprNode::ChunkKey { .. } => Some("chunk_key"),
+        ExprNode::Permute(_) => Some("permute"),
         ExprNode::Now(_) => Some("now"),
         ExprNode::DemandNow(_) => Some("demand_now"),
         ExprNode::Clock(_) => Some("clock"),
@@ -1465,6 +1470,7 @@ impl<'a> Checker<'a> {
             ExprNode::Fresh(f) => !scope.indices.is_empty() || self.varies(&f.n, scope),
             ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => self.varies(a, scope) || self.varies(b, scope),
             ExprNode::ChunkKey { seq, chunk, per } => [seq, chunk, per].into_iter().any(|e| self.varies(e, scope)),
+            ExprNode::Permute(pm) => [&pm.n, &pm.seed, &pm.at].into_iter().any(|e| self.varies(e, scope)),
         }
     }
 
@@ -2766,7 +2772,7 @@ impl<'a> Checker<'a> {
             }
             ExprNode::Draw(d) => self.draw_kind(&d.dist, scope),
             ExprNode::Fresh(_) | ExprNode::Shared { .. } | ExprNode::Prefix(_) | ExprNode::Cat(_) => Some("seq"),
-            ExprNode::SeqLen(_) | ExprNode::ChunkKey { .. } => Some("int"),
+            ExprNode::SeqLen(_) | ExprNode::ChunkKey { .. } | ExprNode::Permute(_) => Some("int"),
             _ => None,
         }
     }
@@ -3213,6 +3219,24 @@ impl<'a> Checker<'a> {
                 self.expr(s, path, scope, st, None);
                 self.seq_arg(s, "seq_len", path, scope);
             }
+            ExprNode::Permute(pm) => {
+                // V49: integer operands; a literal `n` below 1 or `at` below 0 refused here, an
+                // expression's at the run
+                for (k, e) in [("n", &pm.n), ("seed", &pm.seed), ("at", &pm.at)] {
+                    self.expr(e, &p(path, &[k]), scope, st, None);
+                    self.int(e, &p(path, &[k]), scope);
+                }
+                if let Expr::Lit(Literal::Int(n)) = pm.n {
+                    if n < 1 {
+                        self.err(&p(path, &["n"]), format!("permute: n {n}, not at least 1 (V49)"));
+                    }
+                }
+                if let Expr::Lit(Literal::Int(a)) = pm.at {
+                    if a < 0 {
+                        self.err(&p(path, &["at"]), format!("permute: at {a}, not at least 0 (V49)"));
+                    }
+                }
+            }
             ExprNode::ChunkKey { seq, chunk, per } => {
                 self.expr(seq, &p(path, &["seq"]), scope, st, None);
                 self.seq_arg(seq, "chunk_key", &p(path, &["seq"]), scope);
@@ -3347,7 +3371,7 @@ impl<'a> Checker<'a> {
                 ExprNode::Add([a, b]) => {
                     (self.at_least(a, k, scope) && self.at_least(b, 0, scope)) || (self.at_least(a, 0, scope) && self.at_least(b, k, scope))
                 }
-                ExprNode::Mod(_) if k == 0 => true,
+                ExprNode::Mod(_) | ExprNode::Permute(_) if k == 0 => true,
                 ExprNode::Index(i) if k == 0 => scope.nonneg_indices.contains(i.as_str()),
                 _ => false,
             },

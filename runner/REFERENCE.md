@@ -178,6 +178,19 @@ each is a recorded decision and the golden tests pin them.
   ≥ N (unbalanced halves when the bit count is odd), round function SplitMix64's mixer over
   `(key, round, half)`, cycle-walked until the image is below N. Tested as a bijection at
   N = 50M.
+- **`permute`'s generators** (contract 0.42, 2026-12-15, V49, `permute.rs`; `IO500_REGISTER.md`
+  G11). `ior_lfsr` is IOR's `u_lfsr_range` (`src/utilities-rand.c` at e4e4578) ported line for
+  line: for each set bit b of n, low bits first, a Fibonacci LFSR of b bits with
+  IOR's taps (`lfsr_configs`), its state `splitmix64(rng) | 1` masked to b bits, covering the
+  `2^b` blocks after the smaller ones'; a step draws `splitmix64(rng) mod remaining`, picks the
+  LFSR whose share holds it, and returns its base plus its state, or its base alone as its last
+  (the zero state, in no LFSR's cycle), then steps it (b ≥ 2); after n steps the range is made
+  again seeded by `splitmix64(rng)`. Value `at` is the `at`-th step from `u_lfsr_range_init(n,
+  seed)`. Not a draw: neither `--seed` nor a site is in it. The generator is sequential, so
+  each thread keeps, per `(n, seed)`, the state after the last `at` it gave (up to 4096 pairs):
+  the next `at` costs one step, an earlier one a replay from the start. IOR's own code is the
+  definition: `tests/permute/` holds goldens it printed (eighteen `(n, seed)` pairs from 1 to
+  3,000,000 blocks, past n where small), and a change to it changes fingerprints.
 - **`consume` position.** With the nearest enclosing `loader` (else the innermost loop) as
   the batch frame: `b` is the row-major ordinal of the frames down to and including it, `j`
   and `B` the ordinal and the product of the iteration counts of the frames inside it. An

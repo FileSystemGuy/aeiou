@@ -2258,6 +2258,15 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 Value::Seq(seq::cat(&a, &b))
             }
             ExprNode::SeqLen(s) => Value::Int(self.seq_of(s, "seq_len")?.len()),
+            ExprNode::Permute(pm) => {
+                let n = self.expr(&pm.n)?.as_int()?;
+                let seed = self.expr(&pm.seed)?.as_int()?;
+                let at = self.expr(&pm.at)?.as_int()?;
+                match crate::permute::ior_lfsr(n, seed, at) {
+                    Ok(v) => Value::Int(v),
+                    Err(e) => return other(e.to_string()),
+                }
+            }
             ExprNode::ChunkKey { seq: s, chunk, per } => {
                 let s = self.seq_of(s, "chunk_key")?;
                 let c = self.expr(chunk)?.as_int()?;

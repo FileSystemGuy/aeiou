@@ -263,6 +263,11 @@ fn expr(e: &Expr, p: &mut Path) {
         ExprNode::Prefix(a) => args(a, "prefix", p),
         ExprNode::Cat(a) => args(a, "cat", p),
         ExprNode::SeqLen(e) => p.with(&["seq_len"], |p| expr(e, p)),
+        ExprNode::Permute(pm) => {
+            p.with(&["permute", "n"], |p| expr(&pm.n, p));
+            p.with(&["permute", "seed"], |p| expr(&pm.seed, p));
+            p.with(&["permute", "at"], |p| expr(&pm.at, p));
+        }
         ExprNode::ChunkKey { seq, chunk, per } => {
             p.with(&["chunk_key", "seq"], |p| expr(seq, p));
             p.with(&["chunk_key", "chunk"], |p| expr(chunk, p));

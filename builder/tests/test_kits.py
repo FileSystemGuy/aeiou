@@ -2324,6 +2324,34 @@ def test_io500_counts_gives_each_find_that_ran_the_counts_of_the_writes_before_i
     assert r.returncode == 1 and "find.csv: find ran, but not ior-easy, ior-hard, mdtest-hard" in r.stderr
 
 
+# ior-rnd4K-easy-read's result file (IOR e4e4578, IO500's -t=4096 -b=4096 -s=-1 with wear-out)
+IOR_RND4K_READ = """access              : file-per-process
+tasks               : 4
+xfersize            : 4096 bytes
+blocksize           : 4096 bytes
+stonewalling pairs accessed min: 3125 max: 6191 -- min data: 0.0 GiB mean data: 0.0 GiB time: 1.0s
+"""
+
+
+def test_io500_counts_gives_the_rnd4k_read_ior_easys_counts_and_its_reads(tmp_path):
+    """ior-rnd4K-easy-read reads ior-easy's files (G11): its abstract `ior_easy_rnd4k` takes
+    ior-easy's transfers and transfer size and, as `reads`, its own `max` (every rank goes on to it,
+    stonewalling's wear-out); a read whose files' write did not run is refused."""
+    res = _results(tmp_path / "r", {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-rnd4K-easy-read.txt": IOR_RND4K_READ})
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0, r.stderr
+    p = json.loads((out / "ior_easy_rnd4k.params.json").read_text())
+    assert p["abstract"] == "ior_easy_rnd4k"
+    assert values_of(p) == {"transfers": 16, "xfer": 2 << 20, "reads": 6191}
+    res = _results(tmp_path / "alone", {"ior-hard-write.txt": IOR_HARD_WRITE, "ior-rnd4K-easy-read.txt": IOR_RND4K_READ})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "ior-rnd4K-easy-read.txt: it ran, but not ior-easy, whose files it reads" in r.stderr
+    res = _results(tmp_path / "eight", {"ior-easy-write.txt": IOR_EASY_WRITE,
+                                        "ior-rnd4K-easy-read.txt": IOR_RND4K_READ.replace(": 4\n", ": 8\n")})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "4 and 8 ranks" in r.stderr
+
+
 def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_path):
     res = _results(tmp_path / "a", {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE.replace("tasks               : 4", "tasks               : 8")})
     r, _ = _counts(tmp_path, res)

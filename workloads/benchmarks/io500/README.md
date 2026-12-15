@@ -7,7 +7,7 @@ The IO500 suite: IOR easy and hard, mdtest easy and hard, find, and md-workbench
 ## Mechanisms
 
 - [`find`](find/) ([fidelity](find/README.md#fidelity)): pfind, directory-tree; cases: [easy-toy-4-ranks](find/cases/easy-toy-4-ranks/README.md#fidelity), [hard-toy-4-ranks](find/cases/hard-toy-4-ranks/README.md#fidelity), [whole-toy-4-ranks](find/cases/whole-toy-4-ranks/README.md#fidelity)
-- [`ior-easy`](ior-easy/) ([fidelity](ior-easy/README.md#fidelity)): ior, file-per-rank; cases: [toy-4-ranks](ior-easy/cases/toy-4-ranks/README.md#fidelity)
+- [`ior-easy`](ior-easy/) ([fidelity](ior-easy/README.md#fidelity)): ior, file-per-rank; cases: [rnd4k-toy-4-ranks](ior-easy/cases/rnd4k-toy-4-ranks/README.md#fidelity), [toy-4-ranks](ior-easy/cases/toy-4-ranks/README.md#fidelity)
 - [`ior-hard`](ior-hard/) ([fidelity](ior-hard/README.md#fidelity)): ior, shared-strided; cases: [toy-4-ranks](ior-hard/cases/toy-4-ranks/README.md#fidelity)
 - [`md-workbench`](md-workbench/) ([fidelity](md-workbench/README.md#fidelity)): md-workbench, small-files-sets; cases: [toy-4-ranks](md-workbench/cases/toy-4-ranks/README.md#fidelity)
 - [`mdtest-easy`](mdtest-easy/) ([fidelity](mdtest-easy/README.md#fidelity)): mdtest, empty-files; cases: [toy-4-ranks](mdtest-easy/cases/toy-4-ranks/README.md#fidelity)

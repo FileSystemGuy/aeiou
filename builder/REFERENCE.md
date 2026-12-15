@@ -135,6 +135,10 @@ outside one, an array in a loop or named as a parameter); `check.py` the rest.
 Since contract 0.16 (the same day, brief item 75, provisional likewise): the `seq` functions
 `fresh(n)`, `shared(id, n)`, `prefix(s, k)`, `cat(a, b)`, `seq_len(s)`, and `chunk_key(s, chunk,
 per)` (a sequence is not a number: `+` on one is refused by V27, use `cat`);
+since contract 0.42 (2026-12-15, V49): `permute(gen, *, n, seed, at)`, the `at`-th value of the
+generator's permutations of `0..n`, `"ior_lfsr"` IOR's LFSR (an unknown generator, a literal `n`
+below 1, or a literal `at` below 0 refused at the build; `ior_easy.py`'s `ior_easy_rnd4k` reads
+IOR's random offsets with it);
 ~~`c.timeline(name, caches={"lm": [tier("disk", lru(), capacity=..., unit="bytes"), ...]})`, a
 `tier(name, evict="none"|"lru", capacity=None, unit="entries"|"bytes")`~~ ~~`tier(name,
 order=None, capacity=None, unit="entries"|"bytes", full="skip"|"wait"|"fail")` (contract 0.18)~~

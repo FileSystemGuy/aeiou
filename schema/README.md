@@ -1,7 +1,7 @@
 # The AST contract
 
 Version `0.42`, 2026-12-15 (~~`0.41`, 2026-12-14~~; ~~`0.40`, 2026-12-04~~; ~~`0.39`, the same day~~; ~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, and 0.42's `access`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, and 0.42's `access` and `permute`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -197,6 +197,15 @@ clock, `now`); its value, through `let`s, reaches an `emit`'s `value` and nothin
 and subtracted alone, so no op, count, condition, draw, or binding the plan reads follows the
 run's time. `word`, `{"word": {}}`, in a namespace's `content` alone (V48): the index of the
 word being made.
+Since contract 0.42 (2026-12-15, V49, `IO500_REGISTER.md` G11): `permute {gen, n, seed, at}`,
+the `at`-th value of the generator `gen`'s permutations of `0..n`, an integer from 0 to n − 1,
+a pure function of its integer operands (`n` ≥ 1, `at` ≥ 0, a literal outside refused by the
+checkers, an expression's value at the run). Not a draw: the run's seed is not in it, and it
+does not move under `sites`. One generator, `ior_lfsr`: IOR's `u_lfsr_range` (its
+`src/utilities-rand.c` at e4e4578) over `n` blocks seeded by `seed`, value `at` the `at`-th of
+its steps, each `n` of them a permutation, the next made from the generator's state; IOR's code
+is the definition, and the runner's `tests/permute/` holds it to goldens that code printed
+(`runner/REFERENCE.md` §2).
 Since contract 0.37 (V41): `demand_now`, `{"demand_now": {}}`, the lane's **demand clock** in
 nanoseconds: the clock ideal storage gives it, its planned time with every op and every wait (a
 resource's, a full cache's, a fed op's completion) taking none and a `compute`'s `recompute`
@@ -709,6 +718,10 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   when its caller names none); `aeiou-build` refuses a script whose inner Python scope rebinds
   a name of an enclosing one, ~~or of `from aeiou import *`~~ and one with a star import
   (`builder/aeiou/scope.py`).
+- **V49 A permute** (added 2026-12-15, contract 0.42; `DESIGN_REVIEW.md` §3.100, "Contract
+  0.42 proposed", P2). A `permute`'s `gen` is `ior_lfsr`; its `n`, `seed`, and `at` are
+  integers, a literal `n` at least 1 and a literal `at` at least 0; an expression's value outside
+  those is refused at the run.
 - **V50 An access's mode** (added 2026-12-15, contract 0.42; `DESIGN_REVIEW.md` §3.100,
   "Contract 0.42 proposed", P1). An `access`'s `mode` is one `access(2)` takes: `F_OK` alone,
   or some of `R_OK`, `W_OK`, `X_OK`, each once.
@@ -1210,7 +1223,10 @@ side of the wall between plan and run, why it is not library, and its refusals.
   Reasoning in `DESIGN_REVIEW.md` §3.100, "Stage 6's deferred work, built".
 - **0.42** (2026-12-15, brief item 88, stage A5 step 3): the `access` op (V50), `access(2)`
   of a path, which IOR, mdtest, and pfind issue (`IO500_REGISTER.md` G10). An addition, so the
-  floor stays 0.36 and `SINCE` gains a row in both checkers. Reasoning in `DESIGN_REVIEW.md`
+  floor stays 0.36 and `SINCE` gains a row in both checkers. ~~Reasoning in~~ Then `permute`
+  (V49, the same day, G11), the `at`-th value of a named generator's permutations, IOR's LFSR,
+  `ior_lfsr`, the first, so IO500's ior-rnd4K-easy-read reads IOR's offsets in IOR's order; a
+  second `SINCE` row. Reasoning in `DESIGN_REVIEW.md`
   §3.100, "Contract 0.42 proposed".
 - **0.41** (2026-12-14, brief item 88, stage A1): a `hook` (V47), `emit` and the run's
   `clock` (V46), a namespace's `content` and `word` (V48), and the reserved names `hosts` and

@@ -61,6 +61,7 @@ SINCE: list = [
     ("0.41", "a namespace's `content`", lambda ast: any("content" in n for n in ast.get("namespaces", {}).values())),
     ("0.41", "`hosts` or `host_ranks`", lambda ast: _reads_param(ast, ("hosts", "host_ranks"))),
     ("0.42", "an `access`", lambda ast: _any_node(ast, lambda k, a: k == "access")),
+    ("0.42", "a `permute`", lambda ast: _has_key(ast.get("actors", {}), "permute")),
 ]
 
 
@@ -426,6 +427,8 @@ def unpositional(v):
         return unpositional(a["id"]) or unpositional(a["n"])
     if k == "chunk_key":
         return unpositional(a["seq"]) or unpositional(a["chunk"]) or unpositional(a["per"])
+    if k == "permute":
+        return unpositional(a["n"]) or unpositional(a["seed"]) or unpositional(a["at"])
     return None
 
 
@@ -458,6 +461,8 @@ def fed_read(v, fed):
         return fed_read(a["id"], fed) or fed_read(a["n"], fed)
     if k == "chunk_key":
         return fed_read(a["seq"], fed) or fed_read(a["chunk"], fed) or fed_read(a["per"], fed)
+    if k == "permute":
+        return fed_read(a["n"], fed) or fed_read(a["seed"], fed) or fed_read(a["at"], fed)
     return None
 
 
@@ -1391,7 +1396,7 @@ class Check:
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
             return kinds.pop() if len(kinds) == 1 else None
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
-                 "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
+                 "seq_len", "chunk_key", "permute", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
             return "int"
         if k in ("fresh", "shared", "prefix", "cat"):
             return "seq"
@@ -1642,6 +1647,8 @@ class Check:
             return bool(scope.indices) or self.varies(a, scope)
         if k in ("shared", "chunk_key"):
             return any(self.varies(v, scope) for v in a.values())
+        if k == "permute":
+            return any(self.varies(a[f], scope) for f in ("n", "seed", "at"))
         if k == "ref":
             return scope.is_varying(a)
         if k in self.DRAWS:
@@ -2461,6 +2468,16 @@ class Check:
         elif k == "seq_len":
             self.expr(a, p, scope)
             self.seq_arg(a, "seq_len", p, scope)
+        elif k == "permute":
+            # V49: integer operands; a literal `n` below 1 or `at` below 0 refused here, an
+            # expression's at the run
+            for f in ("n", "seed", "at"):
+                self.expr(a[f], p + [f], scope)
+                self.typed(a[f], p + [f], scope)
+            if isinstance(a["n"], int) and not isinstance(a["n"], bool) and a["n"] < 1:
+                self.err(p + ["n"], f"permute: n {a['n']}, not at least 1 (V49)")
+            if isinstance(a["at"], int) and not isinstance(a["at"], bool) and a["at"] < 0:
+                self.err(p + ["at"], f"permute: at {a['at']}, not at least 0 (V49)")
         elif k == "chunk_key":
             self.expr(a["seq"], p + ["seq"], scope)
             self.seq_arg(a["seq"], "chunk_key", p + ["seq"], scope)
@@ -2613,7 +2630,7 @@ class Check:
             return ((self.at_least(x, k, scope) and self.at_least(y, 0, scope))
                     or (self.at_least(x, 0, scope) and self.at_least(y, k, scope)))
         if k == 0:
-            if kind == "mod":
+            if kind in ("mod", "permute"):
                 return True
             if kind == "index":
                 return a in scope.nonneg_indices

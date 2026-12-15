@@ -6,6 +6,10 @@ of IO500's defined operations, never an IO500 score (`DESIGN_REVIEW.md` §3.100,
 `toy-4-ranks`, the size it was captured at. A real run's counts become a case's parameters by
 `../kit/io500_counts.py` (G6).
 
+Since contract 0.42 (2026-12-15, G11) `ior_easy.py` emits a second abstract, `ior_easy_rnd4k`:
+ior-easy-write, then `ior-rnd4K-easy-read` in place of ior-easy-read, with its case
+`rnd4k-toy-4-ranks`.
+
 ## Characteristics
 
 Write, then read back, then remove. Each rank is an actor instance (`--replicas` the ranks, D5).
@@ -20,12 +24,22 @@ Write, then read back, then remove. Each rank is an actor instance (`--replicas`
   - Each rank reads the file of the rank `host_ranks` past it, `(id + host_ranks) mod replicas`
     (`-C -Q 1`, ranks placed on hosts in blocks).
   - On one host that is the rank's own file.
+- **Random read** (`ior-rnd4K-easy-read`, `ior_easy_rnd4k` alone; IO500's `-z -z -z -t 4096
+  -b 4096 -s -1 -C -Q 2` with wear-out):
+  - Each rank `stat`s the file of the rank `2 × host_ranks` past it, IOR's pretend rank, for its
+    size, the LFSR's range.
+  - Then the read's steps with `reads` × (`lseek(SET)`, `read 4096`), read k at 4096 × value k of
+    IOR's LFSR permutation of the file's `transfers × xfer / 4096` blocks seeded by the pretend
+    rank + 1 (contract 0.42's `permute`, `ior_lfsr`): each block at most once while `reads` is at
+    most the blocks, in no order a storage system can predict but by IOR's generator.
+  - `reads` is IO500's count after stonewalling, every rank going on to the largest (D1).
 - **Cleanup**: each rank unlinks its file, then rank 0 removes the directories. Rank 0 also
   unlinks `ior-hard/file` and removes `mdtest-easy` and `mdtest-hard`, expecting `ENOENT`.
 - **Data**: IOR's `timestamp` words, `rank << 32 | signature + i`, the same bytes in every
   transfer of a rank (contract 0.41's `content`, F13).
 - **Emits**: `write_start`, `write_end` and `read_start`, `read_end`, IOR's timer from the
-  earliest open to the latest close over the ranks (F1). Also `write_bytes` and `read_bytes`.
+  earliest open to the latest close over the ranks (F1). Also `write_bytes` and `read_bytes`;
+  the random read's as `rnd4k_read_start`, `rnd4k_read_end`, `rnd4k_read_bytes`.
 - **Scaling**: by `transfers` (IO500's count after stonewalling, D1), `xfer` (2 MiB by default),
   and the ranks.
 
@@ -35,6 +49,7 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 
 **Kind.**
 - One example case, `toy-4-ranks`: four ranks, 16 transfers of 2 MiB a rank.
+- One of `ior_easy_rnd4k`, `rnd4k-toy-4-ranks`: the same write, then 6,191 reads of 4 KiB a rank.
 - No use case yet. A use case at IO500's 300-second stonewall, with its check after the run, is
   stage A5's `suite`.
 
@@ -44,6 +59,8 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
   - Run under Open MPI 4.1.6 as `mpirun -np 4` on one host (ext4, Linux 6.18).
   - Only the two phases ran, with a one-second stonewall.
   - Traced from the start by `aeiou-trace capture --source strace`.
+- `ior_easy_rnd4k`'s of 2026-12-15 (`cases/rnd4k-toy-4-ranks/captures/2026-12-15/`), the same way
+  with ior-easy-write and ior-rnd4K-easy-read alone.
 - What the traces and sources showed is `IO500_REGISTER.md` F1 to F16.
 - The metrics and the capture record (`trace.capture.json`, the trace's SHA-256) are kept; the
   raw trace is not.
@@ -58,6 +75,8 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 - Since contract 0.42 (2026-12-15, G10) each rank's `access(F_OK)` of its file after the `stat`
   that finds none, before its create, as the capture shows: the capture's metrics, made again by
   the `aeiou-trace` that counts `access`, hold 4 of them, and the verdict is unchanged.
+- `ior_easy_rnd4k`: `accepted`, 30 rows within tolerance, every distance 0; every rank's 6,191 read
+  offsets in the trace are IOR's LFSR's, one by one (the case's README).
 - The bytes follow F13's formula. The same `content` gave files byte-identical to mdtest's (F16).
 
 **Reproducibility.**
@@ -75,7 +94,8 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 - Not issued:
   - ~~IOR's `access(F_OK)` before its create, and~~ rank 0's `statfs` once a phase (G10: `statfs` a
     stated limit; `access` issued since contract 0.42).
-  - ior-rnd4K-easy-read's LFSR-permuted 4 KiB reads (G11, open).
+  - ~~ior-rnd4K-easy-read's LFSR-permuted 4 KiB reads (G11, open).~~ Issued since contract 0.42
+    (2026-12-15, G11) by `ior_easy_rnd4k`.
   - The data directory's own removal; the run's root is kept.
 - Not done: IOR's verification of every word read (`-R`, F4). The runner never interprets data,
   and the standalone arm without `-R` is the equal comparison (G5).

@@ -162,6 +162,32 @@ def chunk_key(seq, chunk, per) -> Expr:
     return SeqOp("chunk_key", {"seq": lift(seq, "chunk_key"), "chunk": lift(chunk, "chunk_key chunk"), "per": lift(per, "chunk_key per")})
 
 
+PERMUTE_GENS = ("ior_lfsr",)
+
+
+class _Permute(Expr):
+    """A `permute` (contract 0.42, rule V49)."""
+    __slots__ = ("gen", "args")
+
+    def __init__(self, gen, args):
+        self.gen, self.args = gen, args
+
+    def ast(self):
+        return {"permute": {"gen": self.gen, **{k: ast_of(v) for k, v in self.args.items()}}}
+
+
+def permute(gen: str, *, n, seed, at) -> Expr:
+    """Value `at` of the generator `gen`'s permutations of `0..n` (contract 0.42, rule V49), an
+    integer from 0 to n - 1: `ior_lfsr`, IOR's `u_lfsr_range` over `n` blocks seeded by `seed`, a
+    new permutation after every `n`. A pure function of its operands, not a draw."""
+    if gen not in PERMUTE_GENS:
+        raise BuildError(f"permute: generator {gen!r}, not one of {', '.join(PERMUTE_GENS)} (V49)")
+    for k, v in (("n", n), ("at", at)):
+        if isinstance(v, int) and not isinstance(v, bool) and v < (1 if k == "n" else 0):
+            raise BuildError(f"permute: {k} {v}, not at least {1 if k == 'n' else 0} (V49)")
+    return _Permute(gen, {"n": lift(n, "permute n"), "seed": lift(seed, "permute seed"), "at": lift(at, "permute at")})
+
+
 CACHED = ("stored", "touched", "freed", "hits", "pos", "size")
 
 

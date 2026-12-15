@@ -81,3 +81,83 @@ fn access_needs_contract_0_42_and_a_known_mode() {
     let o = aeiou().args(["check", write(&t, &d).to_str().unwrap()]).output().unwrap();
     assert!(!o.status.success() && out(&o).contains("F_OK"), "{}", out(&o));
 }
+
+/// `ior_lfsr` is IOR's `u_lfsr_range` (`utilities-rand.c` at e4e4578), held to the goldens its own
+/// code printed (`tests/permute/`): every value, or a long run's head, samples, and sums, a new
+/// permutation after every n among them; asked in order, out of order, and again.
+#[test]
+fn ior_lfsr_is_ior_s_own_sequence() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/permute/ior_lfsr.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&text).unwrap();
+    assert_eq!(cases.len(), 18);
+    for c in &cases {
+        let (n, seed) = (c["n"].as_i64().unwrap(), c["seed"].as_i64().unwrap());
+        let at = |k: i64| aeiou::permute::ior_lfsr(n, seed, k).unwrap() as u64;
+        if let Some(v) = c["values"].as_array() {
+            let got: Vec<u64> = (0..v.len() as i64).map(at).collect();
+            let want: Vec<u64> = v.iter().map(|x| x.as_u64().unwrap()).collect();
+            assert_eq!(got, want, "n {n} seed {seed}");
+            // backwards: each a replay from the start
+            for k in (0..v.len()).rev().step_by(7) {
+                assert_eq!(at(k as i64), want[k], "n {n} seed {seed} at {k}, asked again");
+            }
+        } else {
+            let count = c["count"].as_i64().unwrap();
+            let (mut sum, mut weighted) = (0u128, 0u128);
+            for k in 0..count {
+                let x = at(k) as u128;
+                sum += x;
+                weighted = (weighted + (k as u128 + 1) * x) % (1u128 << 61);
+            }
+            assert_eq!(sum, c["sum"].as_u64().unwrap() as u128, "n {n} seed {seed}");
+            assert_eq!(weighted, c["weighted"].as_u64().unwrap() as u128, "n {n} seed {seed}");
+            for (k, x) in c["head"].as_array().unwrap().iter().enumerate() {
+                assert_eq!(at(k as i64), x.as_u64().unwrap(), "n {n} seed {seed} head {k}");
+            }
+            for kv in c["at"].as_array().unwrap() {
+                assert_eq!(at(kv[0].as_i64().unwrap()), kv[1].as_u64().unwrap(), "n {n} seed {seed} at {kv}");
+            }
+        }
+    }
+    // V49 at the run: n at least 1, at at least 0
+    assert!(aeiou::permute::ior_lfsr(0, 1, 0).unwrap_err().to_string().contains("V49"));
+    assert!(aeiou::permute::ior_lfsr(5, 1, -1).unwrap_err().to_string().contains("V49"));
+}
+
+/// IOR's ior-rnd4K read in miniature: each instance reads `reads` blocks of its file at
+/// `permute(ior_lfsr, n = blocks, seed = id + 1, at = k)` × the block, and the dry run's trace of
+/// it has IOR's offsets; the document needs 0.42, and V49 refuses a literal `n` below 1.
+#[test]
+fn permute_places_reads_at_ior_s_offsets() {
+    let t = crate::common::tmpdir("contract42", "permute");
+    let doc = |n: i64, ver: &str| json!({"ast": ver, "name": "rnd_toy",
+        "params": {"blocks": {"default": n}, "reads": {"default": 10}},
+        "namespaces": {"w": {"pattern": "f.{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 3}},
+        "actors": {"gpu": {"count": {"param": "replicas"}, "body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "w", "fields": {"k": {"actor": "id"}}}}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["RDWR", "CREAT"]}},
+            {"write": {"file": {"ref": "f"}, "len": {"mul": [{"param": "blocks"}, 4096]}}},
+            {"loop": {"index": "k", "to": {"param": "reads"}, "body": [
+                {"read": {"file": {"ref": "f"}, "len": 4096, "offset": {"mul": [4096,
+                    {"permute": {"gen": "ior_lfsr", "n": {"param": "blocks"}, "seed": {"add": [{"actor": "id"}, 1]}, "at": {"index": "k"}}}]}}}]}},
+            {"close": {"file": {"ref": "f"}}}]}}});
+    let ast = write(&t, &doc(13, "0.42"));
+    let trace = t.join("t.jsonl");
+    let o = aeiou().args(["dry-run", ast.to_str().unwrap(), "--replicas", "2", "--emit-trace"]).arg(&trace).output().unwrap();
+    assert!(o.status.success(), "{}", out(&o));
+    let lines: Vec<Value> = std::fs::read_to_string(&trace).unwrap().lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    for id in 0..2i64 {
+        let got: Vec<i64> = lines.iter().filter(|l| l["op"] == "read" && l["lane"] == json!(id)).map(|l| l["offset"].as_i64().unwrap()).collect();
+        let want: Vec<i64> = (0..10).map(|k| 4096 * aeiou::permute::ior_lfsr(13, id + 1, k).unwrap()).collect();
+        assert_eq!(got, want, "instance {id}");
+    }
+    let o = aeiou().args(["check", write(&t, &doc(13, "0.41")).to_str().unwrap()]).output().unwrap();
+    assert!(!o.status.success() && out(&o).contains("0.42"), "{}", out(&o));
+    // a literal n below 1 is refused by the checker, a parameter's at the run
+    let mut lit = doc(13, "0.42");
+    lit["actors"]["gpu"]["body"][3]["loop"]["body"][0]["read"]["offset"]["mul"][1]["permute"]["n"] = json!(0);
+    let o = aeiou().args(["check", write(&t, &lit).to_str().unwrap()]).output().unwrap();
+    assert!(!o.status.success() && out(&o).contains("V49"), "{}", out(&o));
+    let o = aeiou().args(["dry-run", write(&t, &doc(0, "0.42")).to_str().unwrap(), "--replicas", "1"]).output().unwrap();
+    assert!(!o.status.success() && out(&o).contains("V49"), "{}", out(&o));
+}

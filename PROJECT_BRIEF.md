@@ -2490,7 +2490,9 @@ numbers; the order is this note's.
     builder (G12) and G14's partition, three toy cases judged `accepted` (2026-12-15; "Stage A5,
     step 2 built"); step 3, contract 0.42, its P1 the `access` op (G10) issued where IOR,
     mdtest, and pfind call it, every IO500 verdict unchanged (2026-12-15; "Contract 0.42, P1
-    built"). Next: 0.42's P2 `permute` (G11) and P3 a content's name fields (G13), then `suite`.
+    built"); its P2 `permute` (G11), IOR's LFSR, and `ior_easy_rnd4k` with its case judged
+    `accepted` (the same day; "Contract 0.42, P2 built"). Next: ~~0.42's P2 `permute` (G11) and~~
+    P3 a content's name fields (G13), then `suite`.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

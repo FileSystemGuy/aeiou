@@ -808,6 +808,33 @@
               },
               "description": "The key of whole chunk `chunk` (from 0) of `per` blocks of a `seq`, a non-negative integer: the chained hash of every block to the chunk's end (runner/REFERENCE.md §2), so two sequences give one key exactly when they hold the same blocks up to it (contract 0.16)."
             },
+            "permute": {
+              "type": "object",
+              "required": [
+                "gen",
+                "n",
+                "seed",
+                "at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "gen": {
+                  "enum": [
+                    "ior_lfsr"
+                  ]
+                },
+                "n": {
+                  "$ref": "#/$defs/expr"
+                },
+                "seed": {
+                  "$ref": "#/$defs/expr"
+                },
+                "at": {
+                  "$ref": "#/$defs/expr"
+                }
+              },
+              "description": "Contract 0.42 (rule V49, IO500_REGISTER.md G11): the `at`-th value of the generator `gen`'s permutations of `0..n`, an integer from 0 to n - 1, a pure function of `n`, `seed`, and `at` (each an integer; `n` at least 1, `at` at least 0). `ior_lfsr`: IOR's `u_lfsr_range` (src/utilities-rand.c at e4e4578) over `n` blocks seeded by `seed`, value `at` of its `u_lfsr_range_step`s, a new permutation from the generator's state after every `n`; its definition is IOR's code, and the runner's tests/permute/ holds the runner to goldens that code printed. Not a draw: aeiou's seeds are not in it."
+            },
             "now": {
               "type": "object",
               "maxProperties": 0,

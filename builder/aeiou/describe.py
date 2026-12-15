@@ -38,7 +38,8 @@ DISTS = ("const", "uniform", "uniform64", "normal", "lognormal", "empirical", "z
 EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "below", "sum", "size", "offset", "unit_index", "units",
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
          "le", "gt", "ge", "and", "or", "not", "cond", "published", "entry", "prev", "fresh", "shared", "prefix", "cat",
-         "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word")
+         "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word",
+         "permute")
 HANDLES = ("ref", "file", "dir", "object", "inventory", "consume", "pick", "unit", "column")
 
 # The measured attributes in a few words each (the dictionary has their meanings in full).
@@ -338,6 +339,8 @@ class Describer:
             return "member"
         if k == "chunk_key":
             return f"chunk_key({self.sym(a['seq'])}, {self.sym(a['chunk'])}, {self.sym(a['per'])})"
+        if k == "permute":
+            return f"{a['gen']}({self.sym(a['n'])}, seed {self.sym(a['seed'])})[{self.sym(a['at'])}]"
         if k == "entry":
             g = f" of group {self.sym(a['group'])}" if "group" in a else ""
             return f"{a['timeline']}[{self.sym(a['index'])}{g}].{a['key']}"

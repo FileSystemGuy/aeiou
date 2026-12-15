@@ -270,7 +270,13 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   `ior_easy` holds no rnd4K phase, and the plan's rnd4K case waits. **Decided 2026-12-14** (the user,
   "I agree with both recommendations"): a `permute` expression naming the generator, IOR's LFSR
   defined from its source, in contract 0.42, so the random reads issue IOR's offsets in IOR's
-  order. Not built yet.
+  order. ~~Not built yet.~~ **Built 2026-12-15** (contract 0.42, V49): `permute {gen: ior_lfsr,
+  n, seed, at}`, IOR's `u_lfsr_range` ported line for line (`runner/aeiou/src/permute.rs`), held
+  to goldens IOR's own `utilities-rand.c` printed (`runner/aeiou/tests/permute/`, eighteen
+  `(n, seed)` pairs); `ior_easy.py` emits `ior_easy_rnd4k`, ior-easy-write then
+  ior-rnd4K-easy-read, with its case `rnd4k-toy-4-ranks` judged `accepted` against a capture of
+  real IO500 (every distance 0, and each rank's 6,191 read offsets IOR's one by one); its count
+  `reads` from the read's result file (`kit/io500_counts.py`).
 - **G9, contest: mdtest's second** (F14). An aeiou phase holds no sleep; a comparison of phase
   times with IO500's printed ones takes the second off IO500's, or compares rates, which hold
   none. The standalone arm (G5) runs mdtest with the same sleep.

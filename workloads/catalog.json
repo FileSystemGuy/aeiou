@@ -449,6 +449,50 @@
       ]
     },
     {
+      "name": "ior-easy/rnd4k-toy-4-ranks",
+      "dir": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks",
+      "lock": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/case.lock.json",
+      "description": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/DESCRIPTION.md",
+      "replicas": [
+        4
+      ],
+      "attributes": {
+        "category": "benchmarks",
+        "class": "io500",
+        "application": "ior",
+        "format": "file-per-rank",
+        "phase": [
+          "benchmarking"
+        ],
+        "domain": [
+          "hpc"
+        ],
+        "kind": "example"
+      },
+      "runs": [
+        {
+          "ast": "ior_easy_rnd4k",
+          "does": "IO500's ior-easy-write and ior-rnd4K-easy-read: a file per rank in 2 MiB transfers, fsynced, then 4 KiB reads of another rank's file in IOR's LFSR order.",
+          "is": "IO500's ior-easy-write and ior-rnd4K-easy-read at the toy size they were captured at (2026-12-15): four ranks on one host, 16 transfers of 2 MiB a rank (blockSize 32m reached before a one-second stonewall), then 6,191 reads of 4 KiB a rank (the one-second stonewall's largest count, every rank going on to it). IOR's signature is the run's own and changes every run; 4711 is IO500's value when its hash is degenerate.",
+          "attributes": {
+            "api": "sync",
+            "writes": "yes",
+            "inputs": "no",
+            "status": "accepted",
+            "run_length_read": "tiny",
+            "run_length_write": "large",
+            "request_size_read": "tiny",
+            "request_size_write": "medium",
+            "read_share": "mixed",
+            "metadata": "none",
+            "reads_own_writes": "yes",
+            "reread": "none",
+            "skew": "uniform"
+          }
+        }
+      ]
+    },
+    {
       "name": "ior-easy/toy-4-ranks",
       "dir": "benchmarks/io500/ior-easy/cases/toy-4-ranks",
       "lock": "benchmarks/io500/ior-easy/cases/toy-4-ranks/case.lock.json",

@@ -2554,7 +2554,7 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
                                                   ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`"), ("0.40", "a document's `sites`"),
                                                   ("0.41", "a `hook`"), ("0.41", "an `emit`"), ("0.41", "a `clock`"), ("0.41", "a `word`"),
                                                   ("0.41", "a namespace's `content`"), ("0.41", "`hosts` or `host_ranks`"),
-                                                  ("0.42", "an `access`")]
+                                                  ("0.42", "an `access`"), ("0.42", "a `permute`")]
     assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40", "0.41", "0.42"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR

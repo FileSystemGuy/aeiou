@@ -1,0 +1,32 @@
+{
+  "lock_version": 1,
+  "name": "ior-easy/rnd4k-toy-4-ranks",
+  "runs": [
+    {
+      "name": "ior_easy_rnd4k",
+      "abstract": "benchmarks/io500/ior-easy/ior_easy_rnd4k.ast.json",
+      "ast_sha256": "8942767827d81f5402c2e227d70eb75ab3202ee8002ca39543dd98f7b095070e",
+      "params": {
+        "pp": {"default": 1},
+        "reads": {"default": 6191},
+        "signature": {"default": 4711},
+        "tp": {"default": 1},
+        "transfers": {"default": 16},
+        "xfer": {"default": 2097152}
+      },
+      "sources": {
+        "pp": "abstract",
+        "reads": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/params.json",
+        "signature": "abstract",
+        "tp": "abstract",
+        "transfers": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/params.json",
+        "xfer": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/ior-easy/cases/rnd4k-toy-4-ranks/params.json", "sha256": "f8e446e521d01e5970ca205e067c101bd9e667609a0b80fd6d917d88c7fe5c5f"}]
+  }
+}

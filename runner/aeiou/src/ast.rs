@@ -78,6 +78,8 @@ pub struct Ast {
     /// `host_ranks` anywhere.
     #[serde(skip)]
     pub uses_041: Uses041,
+    #[serde(skip)]
+    pub uses_042: Uses042,
     /// Under `sites: "binding"` (contract 0.40), each draw, `pick`, or `fresh` in a body outside
     /// a binding's value, by its document path and kind, filled by `sites::annotate`: rule V45
     /// refuses them.
@@ -651,6 +653,32 @@ pub enum ExprNode {
     /// In a namespace's `content` alone, the index of the 8-byte word being made (contract
     /// 0.41, rule V48).
     Word(NowArg),
+    /// The `at`-th value of a named generator's permutations of `0..n` (contract 0.42, rule
+    /// V49; `permute.rs`): `ior_lfsr`, IOR's `u_lfsr_range` seeded by `seed`.
+    Permute(Permute),
+}
+
+/// A `permute`'s generator and operands (contract 0.42).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permute {
+    pub r#gen: PermuteGen,
+    pub n: Expr,
+    pub seed: Expr,
+    pub at: Expr,
+}
+
+/// The generators a `permute` names (V49).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermuteGen {
+    IorLfsr,
+}
+
+/// What of contract 0.42 a document's actors use that is no statement of its own.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Uses042 {
+    pub permute: bool,
 }
 
 /// What of contract 0.41 a document's actors use that is no statement of its own (`Ast::uses_041`).
@@ -1838,6 +1866,10 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
     }
     if !version_key(&ast.ast).is_some_and(|k| version_key(AST_FLOOR) <= Some(k) && Some(k) <= version_key(AST_VERSION)) {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
+    }
+    if text.contains("\"permute\"") {
+        let doc: serde_json::Value = serde_json::from_str(text)?;
+        ast.uses_042 = Uses042 { permute: crate::clock::has_key(&doc["actors"], "permute") };
     }
     crate::sites::annotate(&ast);
     ast.splice_groups();

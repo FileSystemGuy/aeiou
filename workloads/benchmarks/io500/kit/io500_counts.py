@@ -4,8 +4,8 @@ run (`IO500_REGISTER.md` F5 and G6): the counts are the clock's, so a case is si
     io500_counts.py RESULTS_DIR -o OUT_DIR
 
 writes `ior_easy.params.json`, `ior_hard.params.json`, `mdtest_easy.params.json`, and
-`mdtest_hard.params.json`, `md_workbench.params.json`, and a find's (`find_easy`, `find_hard`,
-`find`) into OUT_DIR, each phase's whose result file is there, and prints the
+`mdtest_hard.params.json`, `md_workbench.params.json`, a find's (`find_easy`, `find_hard`,
+`find`), and `ior_easy_rnd4k.params.json` into OUT_DIR, each phase's whose result file is there, and prints the
 `--replicas` the run had. Every rank goes on to the largest count any reached (stonewalling's
 wear-out), so a count is the largest:
 
@@ -21,7 +21,9 @@ wear-out), so a count is the largest:
   stonewalled, `-t=0.0`), `-G` the signature its timestamp words carry, the same in all three
   phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first;
 - a find (pfind's CSV, `find-easy.csv`, `find-hard.csv`, `find.csv`): the counts of the writes
-  whose tree it walks, mdtest-easy's, mdtest-hard's, or all four's.
+  whose tree it walks, mdtest-easy's, mdtest-hard's, or all four's;
+- ior-rnd4K-easy-read (`ior_easy_rnd4k`, G11): ior-easy's counts, whose files it reads, and as
+  `reads` its own `stonewalling pairs accessed` max, every rank's after the wear-out.
 
 IO500's status files (`*.stonewall`) are not read: its cleanup removes them.
 """
@@ -112,6 +114,14 @@ def counts(res):
             if lacking:
                 raise Refused(f"{res / csv}: find ran, but not {', '.join(lacking)}, whose tree it walks")
             got[ast] = {name: got[k][src] for k in needs for name, src in FIND_NAMES[k]}
+    t = _text(res, "ior-rnd4K-easy-read.txt")
+    if t is not None:
+        if "ior_easy" not in got:
+            raise Refused(f"{res / 'ior-rnd4K-easy-read.txt'}: it ran, but not ior-easy, whose files it reads")
+        name = "ior-rnd4K-easy-read.txt"
+        ranks["ior-rnd4K-easy-read"] = int(_one(t, r"^tasks\s*:\s*(\d+)", name, "'tasks'").group(1))
+        reads = int(_one(t, r"stonewalling pairs accessed min: \d+ max: (\d+)", name, "'stonewalling pairs accessed'").group(1))
+        got["ior_easy_rnd4k"] = {**got["ior_easy"], "reads": reads}
     if len(set(ranks.values())) > 1:
         a, b = sorted(set(ranks.values()))[:2]
         raise Refused(f"{res}: the phases ran on {a} and {b} ranks ({', '.join(f'{k} {v}' for k, v in ranks.items())})")

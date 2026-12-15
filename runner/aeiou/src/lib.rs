@@ -42,6 +42,7 @@ pub mod objectlog;
 pub mod options;
 pub mod order;
 pub mod pattern;
+pub mod permute;
 pub mod plan;
 pub mod project;
 pub mod payload;

@@ -225,3 +225,25 @@ def test_an_access_is_written_with_its_mode_and_a_mode_access_refuses_is_refused
     assert body[1] == {"access": {"file": {"ref": "f"}, "mode": ["F_OK"], "expect": ["ENOENT"]}}
     assert body[2] == {"access": {"file": {"ref": "f"}, "mode": ["R_OK", "W_OK"]}}
     assert ast["ast"] == "0.42"
+
+
+def test_a_permute_is_written_and_a_generator_or_literal_v49_refuses_is_refused():
+    """`permute` (contract 0.42, rule V49): written with its generator and operands; an unknown
+    generator, a literal `n` below 1, or a literal `at` below 0 refused; the document carries 0.42."""
+    from aeiou import permute
+    k = _kit()
+    with k.w.actor("x") as a:
+        f = a.let("f", k.ns.object(k=0))
+        a.open(f, "WRONLY|CREAT")
+        with a.loop("i", 3) as i:
+            a.write(f, 4096, offset=4096 * permute("ior_lfsr", n=8, seed=gpu_id + 1, at=i))
+        a.close(f)
+    for kw, why in [(dict(gen="lcg", n=8, seed=1, at=0), "generator 'lcg'"), (dict(gen="ior_lfsr", n=0, seed=1, at=0), "n 0, not at least 1"),
+                    (dict(gen="ior_lfsr", n=8, seed=1, at=-1), "at -1, not at least 0")]:
+        gen = kw.pop("gen")
+        with pytest.raises(BuildError, match=why):
+            permute(gen, **kw)
+    ast = k.w.build()
+    w = ast["actors"]["x"]["body"][2]["loop"]["body"][0]["write"]
+    assert w["offset"]["mul"][1] == {"permute": {"gen": "ior_lfsr", "n": 8, "seed": {"add": [{"actor": "id"}, 1]}, "at": {"index": "i"}}}
+    assert ast["ast"] == "0.42"

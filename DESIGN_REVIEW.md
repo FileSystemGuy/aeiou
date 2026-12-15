@@ -18015,3 +18015,35 @@ before each later test (stat, read, delete), and of `test-dir.0-0` before its `r
 `faccessat2` of a start ending in `/`, every rank (find-easy, find-hard; `find`'s start has
 none). md-workbench issues none, and its Fidelity said otherwise: corrected. Every IO500 verdict
 is unchanged (`accepted`). Moved: the six IO500 scripts' abstracts and their seven locks.
+
+**Contract 0.42, P2 built: `permute` (2026-12-15).** `{"permute": {"gen": "ior_lfsr", "n", "seed",
+"at"}}`, an integer expression, rule V49 (`gen` one of the generators, the operands integers, a
+literal `n` below 1 or `at` below 0 refused by both checkers and the builder, an expression's at
+the run). Not a draw, as proposed: no `--seed` and no site in it, so `sites` moves nothing and two
+runs at any seeds read the same offsets, as IOR's do. `ior_lfsr` is IOR's `u_lfsr_range` ported
+line for line (`permute.rs`), and the definition stays IOR's code: a harness linked with IOR
+e4e4578's `utilities-rand.c`, unchanged, printed eighteen `(n, seed)` cases, n from 1 to
+3,000,000 (one bit, every bit, powers of two, one past), past n where small enough to hold the
+next permutation, kept whole up to 600 values and otherwise as head, samples, and two sums
+(`tests/permute/`, its recipe beside it); the runner equals every number, asked in order and
+again backwards. The generator is sequential, so the VM's cost of value `at` is one step when it
+follows the last asked of its `(n, seed)` on that thread (a loop's order), a replay otherwise: a
+thread-local table of states, at most 4096 pairs, cleared past that. A checker could not prove
+`permute` below n, but proves it non-negative, as `mod`. `SINCE` gains `a permute`, detected as
+0.41's `clock` was, by the key in the actors' JSON.
+
+The abstract: `ior_easy.py` now emits two, `ior_easy` unchanged (its plan; only its script's
+hash in the provenance moved) and `ior_easy_rnd4k`, ior-easy-write then ior-rnd4K-easy-read in
+place of ior-easy-read, as IO500 runs it (`-z -z -z -t 4096 -b 4096 -s -1 -C -Q 2`, wear-out):
+the rank two hosts on (`(id + 2 × host_ranks) mod replicas`, IOR's pretend rank), a `stat` of
+its file (IOR's size, the LFSR's range), then `reads` × (`lseek`, `read 4096`) at 4096 ×
+`permute(ior_lfsr, n = transfers × xfer / 4096, seed = pretend + 1, at = k)`, and the read's
+`stat` after close as every IOR phase has. A capture of real IO500 with ior-easy-write and
+ior-rnd4K-easy-read alone (four ranks, one host, one-second stonewall: 16 transfers, then 6,191
+reads a rank, the max) judged `accepted`, 30 rows, every distance 0, the read-after-write reuse
+distances among them; its counts equal the abstract's but the data directory's own `rmdir`, the
+mechanism's stated limit; and every rank's 6,191 offsets in the trace's `lseek`s are IOR's
+LFSR's at n 8192 and seed rank + 1, checked one by one. `kit/io500_counts.py` writes
+`ior_easy_rnd4k.params.json` when the read's result file is there, ior-easy's counts with the
+read's `stonewalling pairs accessed` max as `reads`, refused without ior-easy's write. Moved:
+`ior_easy`'s hash and lock (provenance only); new, the abstract, its case, lock, and shape.
