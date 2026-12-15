@@ -302,7 +302,12 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   system and aeiou never verifies; F16's byte-identity would not hold for them. Proposed: the
   content may read the written object's integer name fields (`field: NAME`), in 0.42 beside G10
   and G11, made once a file rather than once an instance; or a stated limit. **Decided
-  2026-12-14**: the fields, in 0.42. Not built yet.
+  2026-12-14**: the fields, in 0.42. ~~Not built yet.~~ **Built 2026-12-15** (contract 0.42,
+  V48 grown): `{"field": NAME}` in a content, an integer field of the written object;
+  `md_workbench` writes each object with the timestamp words of the rank its name holds,
+  md-workbench's `writeRank` (`md-workbench.c` 702, `generate_memory_pattern`'s
+  `rank << 32 | seed + i`), so F16's identity holds for its files too. Its verdict is unchanged
+  (the bytes are in no metric).
 - **G14, runner: pfind's distribution** (F18; D2 decided a fixed partition). Proposed: the
   directories in the walk's order of the plan, directory `k` read by instance `k mod ranks`; the
   `lstat`s of a directory's matching names spread over every instance, the `j`-th by

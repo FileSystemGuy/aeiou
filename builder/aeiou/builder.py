@@ -533,7 +533,9 @@ class Workload:
         word i (8 bytes, little-endian) `word` at `word()` = i, from the write's start, and past
         its last whole word each byte the low byte of its index, in place of the positional
         payload: IOR's buffer, `content=gpu_id * 2**32 + 7 + word()`. `word` reads `word()`,
-        the instance, parameters, and literals; never with `input`, `state`, or an object store."""
+        the instance, parameters, and literals, and since contract 0.42 `field("r")`, the written
+        object's integer field `r` (a content made for each write: md-workbench's words of the rank
+        a file's name holds); never with `input`, `state`, or an object store."""
         for bad, why in ((input, "an `input` namespace, which this abstract never writes"),
                          (state, "a `state` namespace, whose files `aeiou datagen` writes, not an instance"),
                          (protocol == "s3", "an object store, whose objects are sent whole at `close`")):

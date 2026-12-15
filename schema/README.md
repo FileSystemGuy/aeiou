@@ -1,7 +1,7 @@
 # The AST contract
 
 Version `0.42`, 2026-12-15 (~~`0.41`, 2026-12-14~~; ~~`0.40`, 2026-12-04~~; ~~`0.39`, the same day~~; ~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, and 0.42's `access` and `permute`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, and 0.42's `access`, `permute`, and a content's `field`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -309,7 +309,10 @@ last whole word each byte is the low byte of its index in the write. So every wr
 instance of one length carries the same bytes, made once (IOR's `timestamp` buffer, `word` =
 `id × 2^32 + 7 + word` for IOR's signature 7, so `ior -R` can check what aeiou wrote). An
 exception to §5's rule that a namespace's content is a function of the namespace seed, the path,
-and the offset: a declared content is its declaration's. The content is part of neither
+and the offset: a declared content is its declaration's. Since contract 0.42 (G13) its `word`
+may read `{"field": NAME}`, the written object's integer field `NAME`, so each object carries
+words of its own name (md-workbench's, of the rank the name holds); such a content is the
+object's, made for a write, and one that reads none stays the instance's. The content is part of neither
 fingerprint, as the payload never is. `size` is an
 expression or `as_written` (§4, rule V4). **A `state` (contract 0.38, brief item 59;
 `DESIGN_REVIEW.md` §3.100, "Stage 5's points")** is made before the run by `aeiou datagen` and
@@ -730,7 +733,10 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   `input` namespace, which the abstract never writes, a `state` one, whose files `aeiou datagen`
   writes, or one in an object store, whose objects are sent whole at `close`. Its `word` reads
   `word`, the instance (`actor`), parameters, and literals, by `add`, `sub`, `mul`, `div`, `mod`,
-  `ceil_div`, `min`, `max`, and `neg`; `word` anywhere else is refused.
+  `ceil_div`, `min`, `max`, and `neg`; `word` anywhere else is refused. Since contract 0.42
+  (2026-12-15, G13) also `field NAME`, the written object's value of an integer field of the
+  namespace's (a string field, or a name the namespace lacks, refused), and `field` anywhere
+  else is refused.
 - **V47 A hook** (added 2026-12-14, contract 0.41, P1′). A `hook` names one of this contract's
   hooks, `drop_caches` and `sync`, and stands outside a timeline, whose ops a run issues at their
   planned times. `aeiou run` refuses a `host` or `run` hook in a `parallel` or `loader`, as it
@@ -1226,7 +1232,9 @@ side of the wall between plan and run, why it is not library, and its refusals.
   floor stays 0.36 and `SINCE` gains a row in both checkers. ~~Reasoning in~~ Then `permute`
   (V49, the same day, G11), the `at`-th value of a named generator's permutations, IOR's LFSR,
   `ior_lfsr`, the first, so IO500's ior-rnd4K-easy-read reads IOR's offsets in IOR's order; a
-  second `SINCE` row. Reasoning in `DESIGN_REVIEW.md`
+  second `SINCE` row; and a content's `field` (V48 grown, G13), the written object's integer
+  name field, so md-workbench's objects carry the words of the rank their names hold; a third.
+  Reasoning in `DESIGN_REVIEW.md`
   §3.100, "Contract 0.42 proposed".
 - **0.41** (2026-12-14, brief item 88, stage A1): a `hook` (V47), `emit` and the run's
   `clock` (V46), a namespace's `content` and `word` (V48), and the reserved names `hosts` and

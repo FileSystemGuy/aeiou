@@ -5,7 +5,7 @@
     {
       "name": "md_workbench",
       "abstract": "benchmarks/io500/md-workbench/md_workbench.ast.json",
-      "ast_sha256": "7d4c494c138ac11adf6f9a0903e5cee441c9c1fab6ed1e50bb74b883421f322e",
+      "ast_sha256": "8397173d6bb7d637cda3aeb71f938906c9b89f81504872c9d2a18842d0a5d6c7",
       "params": {
         "obj_bytes": {"default": 3901},
         "per_round": {"default": 100},

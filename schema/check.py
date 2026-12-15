@@ -62,6 +62,8 @@ SINCE: list = [
     ("0.41", "`hosts` or `host_ranks`", lambda ast: _reads_param(ast, ("hosts", "host_ranks"))),
     ("0.42", "an `access`", lambda ast: _any_node(ast, lambda k, a: k == "access")),
     ("0.42", "a `permute`", lambda ast: _has_key(ast.get("actors", {}), "permute")),
+    ("0.42", "a content's `field`", lambda ast: any(reads_field(n.get("content", {}).get("word"))
+                                                    for n in ast.get("namespaces", {}).values())),
 ]
 
 
@@ -553,9 +555,10 @@ def clock_degree(v, timed) -> int:
     return 0
 
 
-def content_word(e, params) -> bool:
-    """V48: whether a content's `word` reads `word`, the instance, parameters, and literals
-    alone, combined by the arithmetic of `CONTENT_OPS`."""
+def content_word(e, params, fields=None) -> bool:
+    """V48: whether a content's `word` reads `word`, the instance, the namespace's integer
+    `fields` (contract 0.42's `field`), parameters, and literals alone, combined by the arithmetic
+    of `CONTENT_OPS`."""
     if isinstance(e, bool) or e is None:
         return False
     if isinstance(e, int):
@@ -565,15 +568,27 @@ def content_word(e, params) -> bool:
     k, a = next(iter(e.items()))
     if k == "word":
         return True
+    if k == "field":
+        return isinstance(a, str) and (fields or {}).get(a) == "int"
     if k == "actor":
         return a in ("id", "count")
     if k == "param":
         return a in params or a in RESERVED
     if k == "neg":
-        return content_word(a, params)
+        return content_word(a, params, fields)
     if k in CONTENT_OPS:
-        return isinstance(a, list) and all(content_word(x, params) for x in a)
+        return isinstance(a, list) and all(content_word(x, params, fields) for x in a)
     return False
+
+
+def reads_field(e) -> bool:
+    """Whether a content's word reads a `field` (contract 0.42), following arithmetic alone."""
+    if isinstance(e, list):
+        return any(reads_field(x) for x in e)
+    if not isinstance(e, dict) or len(e) != 1:
+        return False
+    k, a = next(iter(e.items()))
+    return k == "field" or ((k == "neg" or k in CONTENT_OPS) and reads_field(a))
 
 
 def fed_names(nodes):
@@ -1165,9 +1180,9 @@ class Check:
                     self.err(["namespaces", nname], "`content` on a `state` namespace, whose files `aeiou datagen` writes, not an instance (V48)")
                 if proto == "s3":
                     self.err(["namespaces", nname], "`content` on an object store, whose objects are sent whole at `close` (V48)")
-                if not content_word(n["content"]["word"], self.params):
+                if not content_word(n["content"]["word"], self.params, n.get("fields", {})):
                     self.err(["namespaces", nname, "content", "word"],
-                             "a content's word reads `word`, the instance (`actor`), parameters, and literals, by "
+                             "a content's word reads `word`, the instance (`actor`), the namespace's integer fields (`field`), parameters, and literals, by "
                              + ", ".join(f"`{o}`" for o in CONTENT_OPS[:-1]) + f", and `{CONTENT_OPS[-1]}` (V48)")
         for aname, a in self.ast["actors"].items():
             scope = Scope(self)
@@ -1396,7 +1411,7 @@ class Check:
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
             return kinds.pop() if len(kinds) == 1 else None
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
-                 "seq_len", "chunk_key", "permute", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
+                 "seq_len", "chunk_key", "permute", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word", "field"):
             return "int"
         if k in ("fresh", "shared", "prefix", "cat"):
             return "seq"
@@ -1641,7 +1656,7 @@ class Check:
         if not isinstance(e, dict):
             return False
         k, a = next(iter(e.items()))
-        if k in ("index", "at", "published", "entry", "prev", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word"):
+        if k in ("index", "at", "published", "entry", "prev", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word", "field"):
             return True
         if k == "fresh":                     # new blocks at every position, as a draw
             return bool(scope.indices) or self.varies(a, scope)
@@ -2388,6 +2403,8 @@ class Check:
             pass                        # where its value may go is V46's, judged over the document
         elif k == "word":
             self.err(p, "word: outside a namespace's `content` (V48)")
+        elif k == "field":
+            self.err(p, f"field `{a}`: outside a namespace's `content` (V48)")
         elif k == "demand_now":
             if self.timeline is None:
                 self.err(p, "demand_now: outside a timeline, where nothing is planned (V41)")

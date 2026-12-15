@@ -541,8 +541,9 @@ struct Target {
     entries: Option<i64>,
     /// An inventory read under `--subset`: reads are issued no further than `size`.
     capped: bool,
-    /// A namespace that declares its content (contract 0.41): its index.
-    content: Option<usize>,
+    /// A namespace that declares its content (contract 0.41): its index, and the object's
+    /// integer fields when the content reads them (contract 0.42).
+    content: Option<(usize, Option<Arc<[i64]>>)>,
 }
 
 /// What a sub-actor starts from: the parent's position (frames, with the fork's frame last),
@@ -1152,7 +1153,7 @@ pub struct Vm<'m, 'a> {
     word: i64,
     /// Each content namespace's words as this instance has made them, by namespace index
     /// (contract 0.41, V48): grown to the longest write, made once.
-    contents: HashMap<usize, Arc<[u8]>>,
+    contents: HashMap<usize, (Option<Arc<[i64]>>, Arc<[u8]>)>,
     /// This lane's demand clock (contract 0.37): `clock` with every op and wait taking none and
     /// a `compute`'s `recompute` none.
     dclock: i64,
@@ -2159,6 +2160,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             // the run's clock (contract 0.41, V46): what `aeiou run` set, 0 in a dry run
             ExprNode::Clock(_) => Value::Int(crate::clock::now()),
             ExprNode::Word(_) => Value::Int(self.word),
+            ExprNode::Field(name) => match self.fields.as_ref().and_then(|f| f.get(name.as_str())) {
+                Some(v) => v.clone(),
+                None => return other(format!("field `{name}`: outside the content of a write to an object that has it (V48)")),
+            },
             ExprNode::DemandNow(_) => {
                 self.positional_only("demand_now")?;
                 if self.tl.is_none() {
@@ -2966,6 +2971,18 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Some(Value::Str(s)) => Some(FieldValue::Str(s)),
                     _ => None,
                 })?;
+                // a content that reads the fields (contract 0.42): the integer ones' values
+                let ints = if meta.content_fields {
+                    let mut v = Vec::new();
+                    for (name, t) in meta.fields {
+                        if *t == FieldType::Int {
+                            v.push(vals.get(name.as_str()).map_or(Ok(0), |x| x.as_int())?);
+                        }
+                    }
+                    Some(Arc::from(v))
+                } else {
+                    None
+                };
                 let size = match meta.size {
                     None => None,
                     Some(e) => {
@@ -2975,7 +2992,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         Some(r?.as_int()?)
                     }
                 };
-                HVal::Object { ns, path: Arc::from(path), size }
+                HVal::Object { ns, path: Arc::from(path), size, ints }
             }
             Handle::Unit(uh) => {
                 let inner = self.handle(&uh.of)?;
@@ -3208,7 +3225,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let Some((path, size, capped)) = ds[*d].inventory() else { return other(format!("dataset `{}` has no inventory", ds[*d].name())) };
                 Target { path, size: Some(size), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped, content: None }
             }
-            HVal::Object { ns, path, size } => Target { path: path.clone(), size: *size, as_written: size.is_none(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| *ns) },
+            HVal::Object { ns, path, size, ints } => Target { path: path.clone(), size: *size, as_written: size.is_none(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| (*ns, ints.clone())) },
         })
     }
 
@@ -4078,14 +4095,33 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// Namespace `ns`'s content as this instance makes it (contract 0.41, V48), at least `len`
     /// bytes rounded up to a word: word i, little-endian, is the content's `word` at `word` = i.
     /// Made once, and again only for a longer write, twice as long.
-    fn content(&mut self, ns: usize, len: i64) -> ER<Arc<[u8]>> {
+    /// A content that reads the written object's fields (contract 0.42) is made with `ints`, the
+    /// object's integer fields, bound, and kept only for the next write of the same values.
+    fn content(&mut self, ns: usize, len: i64, ints: Option<&Arc<[i64]>>) -> ER<Arc<[u8]>> {
         let need = (len.max(0) as usize).div_ceil(8) * 8;
-        if let Some(c) = self.contents.get(&ns).filter(|c| c.len() >= need) {
+        let same = |kept: &Option<Arc<[i64]>>| kept.as_deref() == ints.map(|x| &**x);
+        if let Some((_, c)) = self.contents.get(&ns).filter(|(k, c)| same(k) && c.len() >= need) {
             return Ok(c.clone());
         }
-        let have = self.contents.get(&ns).map_or(0, |c| c.len());
+        let have = self.contents.get(&ns).filter(|(k, _)| same(k)).map_or(0, |(_, c)| c.len());
         let make = need.max(have * 2);
-        let word = self.model.namespaces[ns].content.expect("a content namespace's");
+        let model = self.model;
+        let meta = &model.namespaces[ns];
+        let word = meta.content.expect("a content namespace's");
+        let saved = match ints {
+            Some(v) => {
+                let names = meta.fields.iter().filter(|(_, t)| **t == FieldType::Int).map(|(n, _)| n.as_str());
+                self.fields.replace(names.zip(v.iter()).map(|(n, x)| (n, Value::Int(*x))).collect())
+            }
+            None => self.fields.take(),
+        };
+        let r = self.make_content(ns, word, make, ints);
+        self.fields = saved;
+        r
+    }
+
+    fn make_content(&mut self, ns: usize, word: &'a Expr, make: usize, ints: Option<&Arc<[i64]>>) -> ER<Arc<[u8]>> {
+        let key = ints.cloned();
         let mut buf = Vec::with_capacity(make);
         // `base + k · word` (IOR's words) made by a loop, every word as the interpreter makes it;
         // anything else, or a word past i64, by the interpreter a word at a time (A4)
@@ -4101,7 +4137,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     buf.extend_from_slice(&(base + k * i).to_le_bytes());
                 }
                 let c: Arc<[u8]> = buf.into();
-                self.contents.insert(ns, c.clone());
+                self.contents.insert(ns, (key, c.clone()));
                 return Ok(c);
             }
         }
@@ -4111,7 +4147,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         }
         self.word = outer;
         let c: Arc<[u8]> = buf.into();
-        self.contents.insert(ns, c.clone());
+        self.contents.insert(ns, (key, c.clone()));
         Ok(c)
     }
 
@@ -4178,7 +4214,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     fn emit(&mut self, kind: OpKind, t: Target, path2: Option<Arc<str>>, offset: i64, len: i64, bytes: i64, aux: u64, expect: &'a Expect, positioned: bool) -> ER<Option<Next<'a>>> {
         let capped = t.capped && kind == OpKind::Read;
         let content = match t.content {
-            Some(ns) if kind == OpKind::Write => Some(self.content(ns, len)?),
+            Some((ns, ints)) if kind == OpKind::Write => Some(self.content(ns, len, ints.as_ref())?),
             _ => None,
         };
         self.set_pending(Pending { kind, path: Some(t.path), path2, offset, len, bytes, aux, expect: expect.as_deref().unwrap_or(&[]), positioned, seed: t.seed, capped, content });
@@ -4332,7 +4368,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     return self.emit(OpKind::Write, t, None, off, len, len, 0, expect, positioned.is_some());
                 }
                 let content = match t.content {
-                    Some(ns) => Some(self.content(ns, len)?),
+                    Some((ns, ints)) => Some(self.content(ns, len, ints.as_ref())?),
                     None => None,
                 };
                 self.stack.push(Cont::Io(IoSeq { kind: OpKind::Write, path: t.path, seed: t.seed, off, len, size: None, positioned: positioned.is_some(), expect: expect.as_deref().unwrap_or(&[]), as_written: st.as_written, capped: false, left: Left::Count(n), content }));

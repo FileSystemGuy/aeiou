@@ -885,6 +885,10 @@
               "additionalProperties": false,
               "maxProperties": 0,
               "description": "Contract 0.41 (rule V48): in a namespace's `content` alone, the index of the 8-byte word being made."
+            },
+            "field": {
+              "type": "string",
+              "description": "Contract 0.42 (rule V48, IO500_REGISTER.md G13): in a namespace's `content` alone, the value of the named integer field of the object being written, so each object may carry words of its own name (md-workbench's rank); a content that reads one is made for each write."
             }
           }
         }

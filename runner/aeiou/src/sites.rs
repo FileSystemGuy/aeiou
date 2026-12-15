@@ -193,7 +193,7 @@ fn expr(e: &Expr, p: &mut Path) {
     };
     match node {
         ExprNode::Param(_) | ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
-        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) | ExprNode::Clock(_) | ExprNode::Word(_) => {}
+        | ExprNode::Now(_) | ExprNode::Cached(_) | ExprNode::Victim(_) | ExprNode::Member(_) | ExprNode::Clock(_) | ExprNode::Word(_) | ExprNode::Field(_) => {}
         ExprNode::DemandNow(_) => p.demand_now = true,
         ExprNode::Used(c) | ExprNode::Entries(c) => {
             if let Some(i) = c.index() {

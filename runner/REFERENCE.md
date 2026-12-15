@@ -1128,6 +1128,12 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   byte's index, in place of the positional payload. A copy per write, as the payload's fill is a
   pass per write: a write straight from the words, with no copy, is item 88's A4. A run of an
   abstract whose every written namespace declares its content refuses `--write-compress`.
+- **A content that reads the object's fields** (contract 0.42, 2026-12-15, `IO500_REGISTER.md`
+  G13): a namespace whose content's word reads `field` has each of its object handles carry its
+  integer fields' values (`HVal::Object`'s `ints`, none for any other namespace); the VM makes the
+  words with them bound, and keeps them only for the next write of the same values, so a content
+  is made a write where the values change (md-workbench's objects, each of the rank its name
+  holds), its time in `result.fill` and outside the op's clock as every buffer's.
 
 ## 5. `aeiou datagen`, the payload, and the manifest
 

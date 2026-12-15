@@ -449,8 +449,10 @@ pub enum HVal {
     Dir { ds: usize, d: i64 },
     /// The inventory of dataset `ds` (contract 0.9).
     Inventory { ds: usize },
-    /// A namespace object with its formatted path and computed size (`None` = as_written).
-    Object { ns: usize, path: Arc<str>, size: Option<i64> },
+    /// A namespace object with its formatted path and computed size (`None` = as_written), and,
+    /// when its namespace's content reads them (contract 0.42), its integer fields' values in
+    /// the namespace's field order.
+    Object { ns: usize, path: Arc<str>, size: Option<i64>, ints: Option<Arc<[i64]>> },
 }
 
 impl<'a> Value<'a> {
@@ -1362,6 +1364,9 @@ pub struct NsMeta<'a> {
     pub input: bool,
     /// Its declared content's word (contract 0.41, V48).
     pub content: Option<&'a Expr>,
+    /// Whether that word reads the written object's fields (contract 0.42): its objects then
+    /// carry their integer fields' values, and a content is made for each write.
+    pub content_fields: bool,
 }
 
 /// Everything the VM reads: the AST, the parameters in effect, and the resolved datasets.
@@ -1611,7 +1616,8 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
             NsSize::Expr(e) => Some(e),
         };
         ns_index.insert(name.as_str(), namespaces.len());
-        namespaces.push(NsMeta { name, pattern, fields: &n.fields, size, seed: n.seed, input: n.input.unwrap_or(false), content: n.content.as_ref().map(|c| &c.word) });
+        namespaces.push(NsMeta { name, pattern, fields: &n.fields, size, seed: n.seed, input: n.input.unwrap_or(false), content: n.content.as_ref().map(|c| &c.word),
+            content_fields: n.content.as_ref().is_some_and(|c| reads_field(&c.word)) });
     }
     drop(vm);
 

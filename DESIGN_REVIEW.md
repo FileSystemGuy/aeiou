@@ -18047,3 +18047,22 @@ LFSR's at n 8192 and seed rank + 1, checked one by one. `kit/io500_counts.py` wr
 `ior_easy_rnd4k.params.json` when the read's result file is there, ior-easy's counts with the
 read's `stonewalling pairs accessed` max as `reads`, refused without ior-easy's write. Moved:
 `ior_easy`'s hash and lock (provenance only); new, the abstract, its case, lock, and shape.
+
+**Contract 0.42, P3 built: a content's `field` (2026-12-15).** `{"field": NAME}`, an integer
+expression legal in a namespace's `content` alone: V48 grows to accept an integer field of the
+namespace's pattern (a string field, or a name it lacks, refused in both checkers; `field`
+anywhere else refused, as `word` is). The runner: a namespace whose content's word reads a field
+(found by following its arithmetic, `ast::reads_field`) has each of its object handles carry the
+values of its integer fields (`HVal::Object`'s `ints`, `None` for every other namespace, so no
+other handle grew), the target hands them to `Vm::content`, which binds them as a namespace's
+`size` binds its fields and makes the words, keeping a buffer only for the next write of the same
+values: a content is made a write where they change, as proposed, and made once an instance where
+none is read, as before. Not hashed, as no content is. `SINCE` gains `a content's field`, judged
+on the parsed namespaces (a key search would take a pattern field named `field` for it). The
+builder's `field(name)`. Tests: a run of three instances each writing two files of other ranks'
+names, under buffered and direct I/O, with a tail and without, through the affine path and the
+general one, every file's bytes its name's; five shared refusals. `md_workbench` now writes each
+object with the timestamp words of the rank its name holds, md-workbench's `writeRank`
+(`md-workbench.c` 702, IOR's `generate_memory_pattern`, `rank << 32 | seed + i`, the tail each
+byte's index, F16's formula): its abstract moved by that one expression and its version (0.42);
+its plan, fingerprint, and verdict did not (no metric reads bytes).

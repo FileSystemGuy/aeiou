@@ -77,9 +77,10 @@ buffered `sync`.
   `RESULTS/mdworkbench.status`, outside the data directory.
 - Not done: the bench's verification of what it reads (`-X`). The runner never interprets data
   (G5).
-- Until contract 0.42 (G13) every object carries the timestamp words of the rank that writes it;
+- ~~Until contract 0.42 (G13) every object carries the timestamp words of the rank that writes it;
   md-workbench writes a bench's object with those of the rank its name carries. Bytes differ,
-  never their count or place.
+  never their count or place.~~ Since contract 0.42 (2026-12-15, G13) every object carries the
+  timestamp words of the rank its name holds, md-workbench's `writeRank`, by a content's `field`.
 - IO500's drop of caches before a phase is not here (the capture ran with `drop-caches = FALSE`);
   the `suite` step adds IO500's loop.
 - The neighbour rule at any rank count beyond 4, and on several hosts, is read from

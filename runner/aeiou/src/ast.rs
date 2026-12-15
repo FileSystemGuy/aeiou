@@ -653,6 +653,9 @@ pub enum ExprNode {
     /// In a namespace's `content` alone, the index of the 8-byte word being made (contract
     /// 0.41, rule V48).
     Word(NowArg),
+    /// In a namespace's `content` alone, the written object's value of one of its integer
+    /// fields (contract 0.42, rule V48).
+    Field(String),
     /// The `at`-th value of a named generator's permutations of `0..n` (contract 0.42, rule
     /// V49; `permute.rs`): `ior_lfsr`, IOR's `u_lfsr_range` seeded by `seed`.
     Permute(Permute),
@@ -679,6 +682,21 @@ pub enum PermuteGen {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Uses042 {
     pub permute: bool,
+}
+
+/// Whether a content's word reads a `field` (contract 0.42): V48 allows only arithmetic over
+/// `word`, `actor`, parameters, literals, and fields, so the walk follows arithmetic alone.
+pub fn reads_field(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(_) => false,
+        Expr::Node(n) => match n.as_ref() {
+            ExprNode::Field(_) => true,
+            ExprNode::Neg(x) => reads_field(x),
+            ExprNode::Add(x) | ExprNode::Sub(x) | ExprNode::Mul(x) | ExprNode::Div(x) | ExprNode::Mod(x) | ExprNode::CeilDiv(x) | ExprNode::Min(x)
+            | ExprNode::Max(x) => x.iter().any(reads_field),
+            _ => false,
+        },
+    }
 }
 
 /// What of contract 0.41 a document's actors use that is no statement of its own (`Ast::uses_041`).

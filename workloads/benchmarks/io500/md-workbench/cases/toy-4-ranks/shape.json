@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "md_workbench",
-      "ast_sha256": "d19c0bcaeb5c57947a2adca4760ad05a9210d1aadbbbdf096f2834e50c436ba7",
+      "ast_sha256": "1f7bd65131ee53501dba641448b79b95e848cf35eb46ba505336534b1ac307aa",
       "params": "case.lock.json",
-      "params_sha256": "9514e09b50894adc10a5d239643884c07f7fb3fde71a4456f13c9579c10e8763",
+      "params_sha256": "22833593781b6ed9f9dcc6e989073ef760e50149604daa068caf09c634512cc6",
       "replicas": 4,
       "seeds": [
         1,

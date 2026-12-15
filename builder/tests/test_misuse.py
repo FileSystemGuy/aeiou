@@ -247,3 +247,36 @@ def test_a_permute_is_written_and_a_generator_or_literal_v49_refuses_is_refused(
     w = ast["actors"]["x"]["body"][2]["loop"]["body"][0]["write"]
     assert w["offset"]["mul"][1] == {"permute": {"gen": "ior_lfsr", "n": 8, "seed": {"add": [{"actor": "id"}, 1]}, "at": {"index": "i"}}}
     assert ast["ast"] == "0.42"
+
+
+def test_a_content_reads_the_written_objects_integer_fields():
+    """A content's `field(name)` (contract 0.42, V48): the written object's integer field, written
+    as `{"field": name}`; a string field, one the namespace lacks, or a field outside a content is
+    refused when the document is checked; the document carries 0.42."""
+    from aeiou import field
+    w = Workload("fw")
+    ns = w.namespace("o", pattern="o/{r}.{s}", fields={"r": int, "s": str}, size="as_written", seed=4,
+                     content=field("r") * 2**32 + word())
+    with w.actor("x") as a:
+        f = a.let("f", ns.object(r=gpu_id, s="a"))
+        a.open(f, "WRONLY|CREAT")
+        a.write(f, 4096)
+        a.close(f)
+    ast = w.build()
+    assert ast["namespaces"]["o"]["content"]["word"] == {"add": [{"mul": [{"field": "r"}, 2**32]}, {"word": {}}]}
+    assert ast["ast"] == "0.42"
+    with pytest.raises(BuildError, match="field: a field name, not 3"):
+        field(3)
+    for bad in ("s", "nope"):
+        w = Workload(f"fw_{bad}")
+        ns = w.namespace("o", pattern="o/{r}.{s}", fields={"r": int, "s": str}, size="as_written", seed=4, content=field(bad))
+        with w.actor("x") as a:
+            a.write(a.let("f", ns.object(r=0, s="a")), 8)
+        with pytest.raises(BuildError, match="integer fields"):
+            w.build()
+    w = Workload("fw_out")
+    ns = w.namespace("o", pattern="o/{r}", fields={"r": int}, size="as_written", seed=4)
+    with w.actor("x") as a:
+        a.write(a.let("f", ns.object(r=0)), 8, offset=field("r"))
+    with pytest.raises(BuildError, match="outside a namespace's `content`"):
+        w.build()

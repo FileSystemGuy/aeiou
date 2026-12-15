@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "md_workbench",
   "doc": "IO500's md-workbench: 3,901-byte objects in ten sets a rank, precreated, then two rounds of stat, read, remove, and create across the neighbouring ranks' sets, then removed, as IO500 runs md-workbench in its extended mode.",
   "params": {
@@ -75,7 +75,7 @@
                 {
                   "mul": [
                     {
-                      "actor": "id"
+                      "field": "rank"
                     },
                     4294967296
                   ]
@@ -1339,12 +1339,12 @@
   "provenance": {
     "generator": {
       "script": "md_workbench.py",
-      "sha256": "d544cfcd8358b85a75b039003a4fd1389019e5518d4c71a741c5894020d71b93",
+      "sha256": "03089e2607c0ca6626002124217e86ffe796013714e0c1952cd357f06257dc62",
       "builder_version": "0.8.0",
-      "git": "8a3c56532c2e-dirty"
+      "git": "5a7e67e469ba-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "7d4c494c138ac11adf6f9a0903e5cee441c9c1fab6ed1e50bb74b883421f322e"
+    "ast_sha256": "8397173d6bb7d637cda3aeb71f938906c9b89f81504872c9d2a18842d0a5d6c7"
   }
 }

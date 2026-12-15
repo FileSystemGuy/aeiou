@@ -231,6 +231,15 @@ def word() -> Expr:
     return Plain({"word": {}})
 
 
+def field(name: str) -> Expr:
+    """In a namespace's `content` alone (contract 0.42, rule V48): the value of the written
+    object's integer field `name`, so each object carries words of its own name."""
+    from .nodes import Plain
+    if not isinstance(name, str):
+        raise BuildError(f"field: a field name, not {name!r}")
+    return Plain({"field": name})
+
+
 def victim() -> Expr:
     """The key of the entry an `on_evict` body runs for (contract 0.19, rule V35), as
     `chunk_key` gives it."""

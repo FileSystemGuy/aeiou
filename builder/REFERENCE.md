@@ -138,7 +138,9 @@ per)` (a sequence is not a number: `+` on one is refused by V27, use `cat`);
 since contract 0.42 (2026-12-15, V49): `permute(gen, *, n, seed, at)`, the `at`-th value of the
 generator's permutations of `0..n`, `"ior_lfsr"` IOR's LFSR (an unknown generator, a literal `n`
 below 1, or a literal `at` below 0 refused at the build; `ior_easy.py`'s `ior_easy_rnd4k` reads
-IOR's random offsets with it);
+IOR's random offsets with it); and `field(name)`, in a namespace's `content=` alone, the written
+object's integer field (V48; `md_workbench.py`'s objects carry the words of the rank their names
+hold, `field("rank") * 2**32 + signature + word()`);
 ~~`c.timeline(name, caches={"lm": [tier("disk", lru(), capacity=..., unit="bytes"), ...]})`, a
 `tier(name, evict="none"|"lru", capacity=None, unit="entries"|"bytes")`~~ ~~`tier(name,
 order=None, capacity=None, unit="entries"|"bytes", full="skip"|"wait"|"fail")` (contract 0.18)~~

@@ -78,6 +78,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.41", what: "`hosts` or `host_ranks`", used: |ast| ast.uses_041.hosts },
     Since { version: "0.42", what: "an `access`", used: |ast| ast.any_node(&|n| matches!(n, Node::Access { .. })) },
     Since { version: "0.42", what: "a `permute`", used: |ast| ast.uses_042.permute },
+    Since { version: "0.42", what: "a content's `field`", used: |ast| ast.namespaces.values().any(|n| n.content.as_ref().is_some_and(|c| reads_field(&c.word))) },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -429,7 +430,7 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
         }
         ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_) | ExprNode::Count(_) | ExprNode::Dirs(_)
         | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_)
-        | ExprNode::Clock(_) | ExprNode::Word(_) => {}
+        | ExprNode::Clock(_) | ExprNode::Word(_) | ExprNode::Field(_) => {}
         ExprNode::Published(arg) => arg.group().into_iter().for_each(|g| expr_refs(g, out)),
         ExprNode::Entry { group, index, .. } => {
             group.iter().for_each(|g| expr_refs(g, out));
@@ -803,13 +804,14 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::DemandNow(_) => Some("demand_now"),
         ExprNode::Clock(_) => Some("clock"),
         ExprNode::Word(_) => Some("word"),
+        ExprNode::Field(_) => Some("field"),
     }
 }
 
 /// V48: whether a content's `word` reads `word`, the instance, parameters, and literals alone,
 /// combined by `add`, `sub`, `mul`, `div`, `mod`, `ceil_div`, `min`, `max`, and `neg`. As
 /// `schema/check.py`'s `content_word`.
-fn content_word(e: &Expr, ast: &Ast) -> bool {
+fn content_word(e: &Expr, ast: &Ast, fields: &BTreeMap<String, FieldType>) -> bool {
     let n = match e {
         Expr::Lit(Literal::Int(_)) => return true,
         Expr::Lit(_) => return false,
@@ -817,11 +819,13 @@ fn content_word(e: &Expr, ast: &Ast) -> bool {
     };
     match n.as_ref() {
         ExprNode::Word(_) => true,
+        // contract 0.42: an integer field of the written object
+        ExprNode::Field(name) => fields.get(name) == Some(&FieldType::Int),
         ExprNode::Actor(_) => true,
         ExprNode::Param(name) => ast.params.contains_key(name) || RESERVED.contains(&name.as_str()),
-        ExprNode::Neg(x) => content_word(x, ast),
+        ExprNode::Neg(x) => content_word(x, ast, fields),
         ExprNode::Add(x) | ExprNode::Sub(x) | ExprNode::Mul(x) | ExprNode::Div(x) | ExprNode::Mod(x) | ExprNode::CeilDiv(x) | ExprNode::Min(x) | ExprNode::Max(x) => {
-            x.iter().all(|x| content_word(x, ast))
+            x.iter().all(|x| content_word(x, ast, fields))
         }
         _ => false,
     }
@@ -1315,8 +1319,8 @@ impl<'a> Checker<'a> {
                 if proto == Protocol::S3 {
                     self.err(&path, "`content` on an object store, whose objects are sent whole at `close` (V48)".to_string());
                 }
-                if !content_word(&c.word, ast) {
-                    self.err(&p(&path, &["content", "word"]), "a content's word reads `word`, the instance (`actor`), parameters, and literals, by `add`, `sub`, `mul`, `div`, `mod`, `ceil_div`, `min`, `max`, and `neg` (V48)".to_string());
+                if !content_word(&c.word, ast, &n.fields) {
+                    self.err(&p(&path, &["content", "word"]), "a content's word reads `word`, the instance (`actor`), the namespace's integer fields (`field`), parameters, and literals, by `add`, `sub`, `mul`, `div`, `mod`, `ceil_div`, `min`, `max`, and `neg` (V48)".to_string());
                 }
             }
         }
@@ -1453,7 +1457,7 @@ impl<'a> Checker<'a> {
         match &**n {
             ExprNode::Index(_) | ExprNode::At { .. } | ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } | ExprNode::Now(_) | ExprNode::DemandNow(_)
             | ExprNode::Cached(_) | ExprNode::Used(_) | ExprNode::Entries(_) | ExprNode::Victim(_) | ExprNode::Member(_)
-            | ExprNode::Clock(_) | ExprNode::Word(_) => true,
+            | ExprNode::Clock(_) | ExprNode::Word(_) | ExprNode::Field(_) => true,
             ExprNode::Ref(name) => scope.is_varying(name),
             ExprNode::Draw(_) => !scope.indices.is_empty(),
             ExprNode::Len(a) => scope.taken.contains(a.as_str()),
@@ -3113,6 +3117,7 @@ impl<'a> Checker<'a> {
             // where a clock's value may go is V46's, judged over the document (`v46_clock`)
             ExprNode::Clock(_) => {}
             ExprNode::Word(_) => self.err(path, "word: outside a namespace's `content` (V48)"),
+            ExprNode::Field(name) => self.err(path, format!("field `{name}`: outside a namespace's `content` (V48)")),
             ExprNode::DemandNow(_) => {
                 if st.timeline.is_none() {
                     self.err(path, "demand_now: outside a timeline, where nothing is planned (V41)");

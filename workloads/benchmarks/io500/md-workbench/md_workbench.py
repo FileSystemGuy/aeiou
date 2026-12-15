@@ -14,12 +14,13 @@ its configuration gives them.
 
 Not here: rank 0's `statfs` (G10; md-workbench asks no `access` of the data directory); md-workbench's position file
 `RESULTS/mdworkbench.status`, IO500's result files (outside the data directory); the round's read
-verified (`-X`, G5). Until contract 0.42 (G13) every object carries the timestamp words of the rank
-that writes it, where md-workbench writes a round's object with those of the rank its name carries.
+verified (`-X`, G5). Every object carries the timestamp words of the rank its name holds, as
+md-workbench makes its buffer with `writeRank` (`md-workbench.c` 702), a round's objects those of
+another rank than the writer's: contract 0.42's `field` (G13; until it, the writer's words).
 """
-from aeiou import Workload
+from aeiou import Workload, field, word
 from io500 import (cleanup, ior_easy_files, mdworkbench_bench, mdworkbench_create, mdworkbench_delete,
-                   mdworkbench_namespaces, setup, timestamp_words, top_dirs)
+                   mdworkbench_namespaces, setup, top_dirs)
 
 w = Workload("md_workbench", doc="IO500's md-workbench: 3,901-byte objects in ten sets a rank, precreated, then two "
                                   "rounds of stat, read, remove, and create across the neighbouring ranks' sets, then "
@@ -36,7 +37,8 @@ w.param("signature", 4711, unit="count",
 
 SEED = 0x105007
 top = top_dirs(w, SEED)
-sets, objs = mdworkbench_namespaces(w, SEED, P.obj_bytes, timestamp_words(P.signature))
+# the timestamp words of the rank the object's name holds (G13, F20)
+sets, objs = mdworkbench_namespaces(w, SEED, P.obj_bytes, field("rank") * 2**32 + P.signature + word())
 easy = ior_easy_files(w, SEED)               # ior-easy's files, which IO500's cleanup removes whatever ran
 
 with w.actor("rank", count=P.replicas) as r:     # an IO500 rank an instance (D5)

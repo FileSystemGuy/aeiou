@@ -161,3 +161,55 @@ fn permute_places_reads_at_ior_s_offsets() {
     let o = aeiou().args(["dry-run", write(&t, &doc(0, "0.42")).to_str().unwrap(), "--replicas", "1"]).output().unwrap();
     assert!(!o.status.success() && out(&o).contains("V49"), "{}", out(&o));
 }
+
+/// md-workbench's files in miniature (G13): each instance writes the files of two other ranks'
+/// names, `f.{r}.{i}`, and each file carries the words of the rank its name holds, not the
+/// writer's: a content reading `field r` is made for the write. Under buffered and direct I/O,
+/// with a tail past the last whole word; the same content's affine and general paths.
+#[test]
+fn a_content_reads_the_written_object_s_fields() {
+    let object = json!({"object": {"namespace": "w", "fields": {
+        "r": {"mod": [{"add": [{"add": [{"actor": "id"}, {"index": "d"}]}, 1]}, 3]}, "i": {"add": [{"mul": [{"actor": "id"}, 2]}, {"index": "i"}]}}}});
+    let inner = json!([
+        {"let": {"name": "f", "value": object}},
+        {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}},
+        {"write": {"file": {"ref": "f"}, "len": {"param": "xfer"}}},
+        {"write": {"file": {"ref": "f"}, "len": {"param": "xfer"}}},
+        {"close": {"file": {"ref": "f"}}}]);
+    let body = json!([{"loop": {"index": "d", "to": 2, "body": [{"loop": {"index": "i", "to": 2, "body": inner}}]}}]);
+    let doc = |word: Value, xfer: i64, ver: &str| json!({"ast": ver, "name": "fields_toy",
+        "params": {"xfer": {"default": xfer}},
+        "namespaces": {"w": {"pattern": "f.{r}.{i}", "fields": {"r": "int", "i": "int"}, "size": "as_written", "seed": 3,
+                             "content": {"word": word}}},
+        "actors": {"gpu": {"count": {"param": "replicas"}, "body": body.clone()}}});
+    let affine = json!({"add": [{"add": [{"mul": [{"field": "r"}, 4294967296_i64]}, 7]}, {"word": {}}]});
+    let general = json!({"add": [{"add": [{"mod": [{"word": {}}, 5]}, {"mul": [{"field": "r"}, 1000]}]}, {"field": "i"}]});
+    let cases: [(&str, Value, fn(u64, u64, u64) -> u64); 2] =
+        [("affine", affine, |r, _f, w| (r << 32) + 7 + w), ("general", general, |r, f, w| w % 5 + 1000 * r + f)];
+    for (name, word, f) in cases {
+        for (cache, xfer) in [("per-open", 4096), ("per-open", 1001), ("direct", 4096)] {
+            let t = crate::common::tmpdir("contract42", &format!("fields-{name}-{cache}-{xfer}"));
+            let root = t.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            let ast = write(&t, &doc(word.clone(), xfer, "0.42"));
+            let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "3", "--no-drop-caches", "--posix", "sync", "--cache", cache]).arg("--root").arg(&root).output().unwrap();
+            assert!(o.status.success(), "{name} {cache} {xfer}: {}", out(&o));
+            for id in 0..3u64 {
+                for d in 0..2u64 {
+                    for i in 0..2u64 {
+                        let (r, fi) = ((id + d + 1) % 3, id * 2 + i);
+                        let mut one: Vec<u8> = (0..xfer as u64 / 8).flat_map(|w| f(r, fi, w).to_le_bytes()).collect();
+                        one.extend((xfer / 8 * 8..xfer).map(|b| b as u8));
+                        let got = std::fs::read(root.join(format!("f.{r}.{fi}"))).unwrap();
+                        assert_eq!(got, one.repeat(2), "{name} {cache} {xfer}: f.{r}.{fi}");
+                    }
+                }
+            }
+        }
+    }
+    let t = crate::common::tmpdir("contract42", "fields-refused");
+    let o = aeiou().args(["check", write(&t, &doc(json!({"field": "r"}), 8, "0.41")).to_str().unwrap()]).output().unwrap();
+    assert!(!o.status.success() && out(&o).contains("`field`") && out(&o).contains("0.42"), "{}", out(&o));
+    let o = aeiou().args(["check", write(&t, &doc(json!({"field": "nope"}), 8, "0.42")).to_str().unwrap()]).output().unwrap();
+    assert!(!o.status.success() && out(&o).contains("V48"), "{}", out(&o));
+}
