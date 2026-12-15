@@ -62,9 +62,8 @@ pub const STATE_COMPLETE: &str = "complete";
 pub const STATE_GROWING: &str = "growing";
 pub const STATE_SHRINKING: &str = "shrinking";
 pub const NAMESPACE_MANIFEST_NAME: &str = ".aeiou-namespace.json";
-pub const NAMESPACE_MANIFEST_VERSION: u64 = 1;
-/// Above this many objects a namespace manifest records the count only.
-pub const NAMESPACE_OBJECT_LIMIT: usize = 100_000;
+/// 2 since 2026-12-14 (A4's fix 3): no list of the objects and no count of them.
+pub const NAMESPACE_MANIFEST_VERSION: u64 = 2;
 
 /// The payload settings recorded in a manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -555,12 +554,7 @@ pub struct NamespaceManifest {
     /// Unix seconds, fractional.
     pub started: f64,
     pub finished: f64,
-    pub objects_created: u64,
     pub bytes_written: u64,
-    /// Every object created at this root with the GPU id that created it, when there are at
-    /// most `NAMESPACE_OBJECT_LIMIT`; otherwise absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub objects: Option<Vec<(String, i64)>>,
 }
 
 impl NamespaceManifest {

@@ -328,11 +328,12 @@ smaller declared count.
 
 **`.aeiou-namespace.json`**, at every namespace root a run wrote: the resolved definition
 of each namespace there, the abstract's name and hash, the seed, the parameters with the run's `replicas` and `gpus`,
-each rank's host and GPU range, start and finish times, and the objects created with the
-GPU id that created each. A run declaring the namespace `input` requires it, refuses on a
-differing definition (and, for `same_run`, on a differing seed, instance count, or common
-parameter), reports the write-to-read gap (`--max-gap`), and counts the input objects it
-opens on the host that wrote them (`--require-cold`; `--rank-rotate` avoids them).
+each rank's host and GPU range, start and finish times, and the bytes written (no list of
+the objects since 2026-12-14: their names are the plan's). A run declaring the namespace
+`input` requires it, refuses on a differing definition (and, for `same_run`, on a differing
+seed, instance count, or common parameter), reports the write-to-read gap (`--max-gap`), and
+warns when this host wrote part of the GPU range it is about to run (`--require-cold` refuses;
+`--rank-rotate` avoids it).
 
 A run refuses a non-empty output namespace root unless `--clean-namespaces` is given, and
 a namespace root may not lie inside a dataset root.

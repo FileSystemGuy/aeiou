@@ -907,13 +907,16 @@ namespace at the root (`pattern`, `fields`, `seed` with parameters substituted; 
 each abstract's own model, `as_written` for a writer and an expression for a reader, and is
 not compared), the abstract's name and hash, seed, the parameters with the run's scale (`replicas` and
 `gpus`, contract 0.32), each rank's host
-and GPU id range, start and finish times, the count of objects created, and the list of
-objects with the GPU id that created each (omitted above 100 000 objects). A run that
+and GPU id range, start and finish times, ~~the count of objects created, and the list of
+objects with the GPU id that created each (omitted above 100 000 objects)~~ and the bytes
+written; since manifest version 2 (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths") no count or list of
+the objects, whose names are the plan's. A run that
 declares a namespace `input` (V14) requires the manifest at its root, refuses on a differing
 definition (and, for a `same_run` namespace, on a seed, an instance count, or a common
-parameter that differs from the writer's, V15), reports the write-to-read gap (`--max-gap` makes a long one an error), and counts
+parameter that differs from the writer's, V15), reports the write-to-read gap (`--max-gap` makes a long one an error), and ~~counts
 the input objects it opens on the host that wrote them (`--require-cold` makes any such read
-an error; `--rank-rotate` is how a read run on the same hosts avoids them). This is the
+an error;~~ warns when this host wrote part of the GPU range it is about to run, by the
+manifest's rank records (`--require-cold` makes it an error before the gate; `--rank-rotate` is how a read run on the same hosts avoids them). This is the
 checkpoint write-then-restore handoff of `PROJECT_BRIEF.md` §8.
 
 ## 8. Parameter files (added 2026-09-30)

@@ -81,13 +81,13 @@ fn the_estimate_matches_the_counted_peak() {
     assert!(l.fds_needed > need.open_files && l.nofile_soft == l.nofile_hard, "{l:?}");
     assert_eq!(l.lines().len(), 2);
 
-    let r = run::run(model, o, Default::default()).unwrap();
+    let r = run::run(model, o).unwrap();
     assert!(r.counters.open_files_peak >= 1 && r.counters.open_files_peak <= need.open_files, "peak {} of {}", r.counters.open_files_peak, need.open_files);
     // the same under an event loop, where the threads are the loops
     let mut o = opts(&root, BackendKind::Uring);
     o.threads = 2;
     assert_eq!(run::loop_count(model, &o).unwrap(), 2);
-    let r = run::run(model, o, Default::default()).unwrap();
+    let r = run::run(model, o).unwrap();
     assert!(r.counters.open_files_peak >= 1 && r.counters.open_files_peak <= need.open_files, "io_uring peak {}", r.counters.open_files_peak);
 }
 

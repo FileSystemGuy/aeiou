@@ -297,8 +297,10 @@ fn a_namespace_is_written_as_objects_and_read_back_by_another_run() {
     let plain = plain.to_str().unwrap();
     ok(&call(None, with("datagen", plain, &["--root", posix.to_str().unwrap()])));
     ok(&call(None, with("run", plain, &["--root", posix.to_str().unwrap()])));
-    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(posix.join("kv/.aeiou-namespace.json")).unwrap()).unwrap();
-    let names: Vec<&str> = manifest["objects"].as_array().unwrap().iter().map(|o| o[0].as_str().unwrap()).collect();
+    // the namespace's files the run made, its pattern's `kv/{key}.data` beside the datasets'
+    // directories under kv/ (the manifest lists none since A4's fix 3)
+    let owned: Vec<String> = std::fs::read_dir(posix.join("kv")).unwrap().map(|e| format!("kv/{}", e.unwrap().file_name().to_string_lossy())).filter(|n| n.ends_with(".data")).collect();
+    let names: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
     assert!(!names.is_empty() && names.iter().all(|n| n.ends_with(".data")), "{names:?}");
     let listed = String::from_utf8_lossy(&curl(&m, "/bench?list-type=2&prefix=kvs/", &[]).stdout).to_string();
     for n in &names {
@@ -553,7 +555,7 @@ fn object_keys_are_the_names_as_written() {
         assert!(l.contains(&format!("<Key>sp/{f}</Key>")), "{f} not in the bucket: {l}");
     }
     let manifest = String::from_utf8_lossy(&curl(&m, "/bench/sp/.aeiou-namespace.json", &[]).stdout).to_string();
-    assert!(manifest.contains("o/ck~pt [0]#%.bin"), "{manifest}");
+    assert!(manifest.contains("\"manifest_version\": 2") && !manifest.contains("\"objects\""), "the manifest lists no objects (A4's fix 3): {manifest}");
     // a foreign key and a stale one: a run is refused, naming one as it is listed; with
     // --clean-namespaces it deletes both, and its own one object is what is left
     assert!(curl(&m, "/bench/sp/foreign~key", &["-X", "PUT", "--data-binary", "x"]).status.success());
@@ -853,7 +855,7 @@ fn an_object_unlinked_while_open_for_writing_is_never_made() {
         let listed = String::from_utf8_lossy(&curl(&m, &format!("/bench?list-type=2&prefix={prefix}/"), &[]).stdout).to_string();
         assert_eq!(listed.matches("<Key>").count(), 1, "{s3}: only the manifest: {listed}");
         let manifest: serde_json::Value = serde_json::from_slice(&curl(&m, &format!("/bench/{prefix}/.aeiou-namespace.json"), &[]).stdout).unwrap();
-        assert_eq!(manifest["objects"], serde_json::json!([]), "{s3}: {manifest}");
+        assert_eq!(manifest["manifest_version"], 2, "{s3}: {manifest}");
         for k in [0, 1] {
             assert_eq!(open_uploads(&m, &format!("{prefix}/f{k}")), 0, "{s3}: f{k}'s upload was left on the store");
         }
@@ -893,9 +895,9 @@ fn a_rename_and_the_handles_open_for_writing_on_its_paths() {
         let o = aeiou(Some(&m), &["run", onto.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
         ok(&o);
         assert_eq!((size(&format!("{prefix}/f0")), size(&format!("{prefix}/f1"))), (None, Some(8192)), "{s3}: t is the renamed s");
-        let manifest: serde_json::Value = serde_json::from_slice(&curl(&m, &format!("/bench/{prefix}/.aeiou-namespace.json"), &[]).stdout).unwrap();
-        let names: Vec<&str> = manifest["objects"].as_array().unwrap().iter().map(|o| o[0].as_str().unwrap()).collect();
-        assert_eq!(names, ["o/f1"], "{s3}: {manifest}");
+        let listed = String::from_utf8_lossy(&curl(&m, &format!("/bench?list-type=2&prefix={prefix}/"), &[]).stdout).to_string();
+        let keys: Vec<&str> = listed.split("<Key>").skip(1).map(|k| k.split("</Key>").next().unwrap()).collect();
+        assert_eq!(keys, [format!("{prefix}/.aeiou-namespace.json"), format!("{prefix}/f1")], "{s3}: {listed}");
         let prefix = format!("rf{s3}");
         let o = aeiou(Some(&m), &["run", from.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--s3", s3]);
         refused(&o, "rename o/f0 to o/f1: the handle open on o/f0 has an upload its close never sent; an object is made by its close, so it is renamed after it (V18)");

@@ -4,7 +4,6 @@
 //! through the namespace manifest the coordinator's merged report produced. Every "host" is a
 //! thread or a process on this machine; the wire is the same.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -336,7 +335,7 @@ fn two_hosts_reproduce_the_dry_run_fingerprint() {
             let aborted = Arc::new(AtomicBool::new(false));
             let t = Arc::new(Tcp::connect(&addr, rank, 2, &format!("host{rank}"), &serde_json::json!({"cfg": "cfg"}), &serde_json::json!({}), &p, aborted.clone()).unwrap());
             t.ready().unwrap();
-            let r = run::run_with(model, o, HashMap::new(), t.clone(), aborted).unwrap();
+            let r = run::run_with(model, o, t.clone(), aborted).unwrap();
             t.report(&r).unwrap();
             (t, r)
         }));
@@ -462,12 +461,13 @@ fn checkpoint_write_and_restore_on_two_ranks_end_to_end() {
     assert_eq!(m.ranks.len(), 2);
     assert_eq!(m.ranks[0].gpus, [0, 1]);
     assert_eq!(m.ranks[1].gpus, [1, 2]);
-    let objects = m.objects.as_ref().unwrap();
-    assert_eq!(objects.len(), 2 * (1 + 2 + 1), "{objects:?}");
-    assert!(objects.iter().any(|(p, g)| p == "ckpt/step_000002/__1_0.distcp" && *g == 1));
+    // version 2 (A4's fix 3): no list of the objects, no count of them; the names are the plan's
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("ckpt/.aeiou-namespace.json")).unwrap()).unwrap();
+    assert_eq!(raw["manifest_version"], 2);
+    assert!(raw.get("objects").is_none() && raw.get("objects_created").is_none(), "{raw}");
 
     // the restore on two ranks, rotated: each process reads the other's shard (same host
-    // here, so the warm-open warning is expected and --require-cold would refuse)
+    // here, so --require-cold would refuse)
     let rparams = ["restore_step=2", "items=4", "item_bytes=[1048576, 2097152, 1048576, 1048576]", "item_off=[0, 1050153, 3148882, 4199035]", "read_order=[0, 1, 2, 3]", "shard_readers=1", "meta_bytes=65536"];
     // the shard's `buf` and the `.metadata`'s `meta_buf` are the st_blksize of the objects the
     // writer's manifests list, probed by each rank before the gate: the dry run is told it
@@ -479,7 +479,7 @@ fn checkpoint_write_and_restore_on_two_ranks_end_to_end() {
     }
     assert!(outs[0].1.contains("gpu ids [1, 2)"), "{}", outs[0].1);
     assert!(outs[1].1.contains("gpu ids [0, 1)"), "{}", outs[1].1);
-    assert!(outs[0].1.contains("input objects opened 4"), "{}", outs[0].1);
+    assert!(!outs[0].1.contains("input objects opened"), "{}", outs[0].1);
 
     // a differing configuration on one rank is refused on every rank before any I/O
     let outs = run_ranks_mixed(&root);

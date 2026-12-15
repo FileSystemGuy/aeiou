@@ -2323,7 +2323,7 @@ fn run_connected(
     doc: &mut aeiou::report::Doc,
     mut known: std::collections::BTreeMap<String, aeiou::case::Num>,
 ) -> Result<()> {
-    let (ns_checks, input_objects) = run::check_input_namespaces(loaded, cfg, &opts, &opts)?;
+    let ns_checks = run::check_input_namespaces(loaded, cfg, &opts, &opts)?;
     let inputs: Vec<serde_json::Value> = ns_checks
         .iter()
         .map(|c| {
@@ -2334,7 +2334,6 @@ fn run_connected(
                 "writer_sha256": c.writer_sha256,
                 "writer_hosts": c.writer_hosts,
                 "gap_s": c.gap,
-                "objects": c.objects,
                 "same_host": c.same_host,
             })
         })
@@ -2343,14 +2342,13 @@ fn run_connected(
     for c in &ns_checks {
         writeln!(
             out,
-            "input namespace(s) {} at {}/: written by `{}` ({}…) on {}, finished {:.1} s ago{}{}",
+            "input namespace(s) {} at {}/: written by `{}` ({}…) on {}, finished {:.1} s ago{}",
             c.names.join(", "),
             c.root,
             c.writer_abstract,
             &c.writer_sha256[..16],
             c.writer_hosts.join(","),
             c.gap,
-            c.objects.map(|n| format!(", {n} objects recorded")).unwrap_or_default(),
             if c.same_host { "; WARNING: this host wrote part of the range it will run" } else { "" }
         )?;
     }
@@ -2472,7 +2470,7 @@ fn run_connected(
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
-    let mut report = run::run_with(model, opts.clone(), input_objects, coord, aborted)?;
+    let mut report = run::run_with(model, opts.clone(), coord, aborted)?;
     report.cold = vec![cold];
     let finished = started + since.elapsed().as_secs_f64();
     doc.started = Some(started);

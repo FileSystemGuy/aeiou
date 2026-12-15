@@ -223,7 +223,10 @@ work item of its own.
   within a host (`assemble`) and across hosts (`Report::merge_all`), both through `run::net`;
   an `rmdir` is recorded under `sync` and `io_uring` (the object engine's records neither a
   `mkdir` nor an `rmdir`, a prefix being no object); test
-  `what_a_run_leaves_is_netted_in_the_order_it_happened`.*
+  `what_a_run_leaves_is_netted_in_the_order_it_happened`.* *Moot since 2026-12-14 (brief item 88,
+  A4's fix 3, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths"): a run records no
+  created or removed path, and the manifest (version 2) lists no objects; `run::stamp`,
+  `run::net`, and the test are gone with them.*
 - **S-21** (A) An open's explicit mode 0 becomes 0644 (`run.rs:1550`, `uring.rs:606`); absent and
   0 hash the same (`vm.rs:1711`). *Status: fixed 2026-11-02: an explicit 0 carries a mark of
   its own in the mode field (`vm::open_aux`, `open_mode`), so it creates mode 0 on every path

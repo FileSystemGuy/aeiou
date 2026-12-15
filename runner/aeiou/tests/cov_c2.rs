@@ -103,7 +103,7 @@ fn every_backend_issues_every_posix_op_alike() {
     for backend in EVERY {
         let root = crate::common::tmpdir("cov-c2", "allops");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
-        let r = run::run(model, opts(&root, backend), Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        let r = run::run(model, opts(&root, backend)).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         assert_eq!((r.stats.fingerprint, r.stats.ops), (dry.total.fingerprint, dry.total.total.ops), "{backend:?}");
         assert_eq!(r.stats.bytes_read, 2 * (8192 + 4096 + 65536), "{backend:?}: every read returned its count");
         assert_eq!(r.stats.bytes_written, 2 * 65536, "{backend:?}");
@@ -140,7 +140,7 @@ fn an_op_on_an_open_that_failed_is_ebadf_on_every_backend() {
     for backend in EVERY {
         let root = crate::common::tmpdir("cov-c2", "badfd");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
-        let r = run::run(model, opts(&root, backend), Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        let r = run::run(model, opts(&root, backend)).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         assert_eq!((r.stats.fingerprint, r.stats.expected_errors), (dry.total.fingerprint, 9), "{backend:?}");
     }
 }
@@ -170,7 +170,7 @@ fn a_request_the_kernel_refuses_is_its_errno_on_every_backend() {
     for backend in EVERY {
         let root = crate::common::tmpdir("cov-c2", "wrongmode");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
-        let r = run::run(model, opts(&root, backend), Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        let r = run::run(model, opts(&root, backend)).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         assert_eq!((r.stats.fingerprint, r.stats.expected_errors, r.stats.bytes_read, r.stats.bytes_written), (dry.total.fingerprint, 2, 0, 4096), "{backend:?}");
     }
 }
@@ -203,7 +203,7 @@ fn a_loop_with_more_requests_than_its_rings_hold_submits_them_all() {
     for backend in [BackendKind::Uring, BackendKind::LibAio] {
         let root = crate::common::tmpdir("cov-c2", "wide");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
-        let r = run::run(model, RunOpts { threads: 1, aio_depth: 1, ..opts(&root, backend) }, Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        let r = run::run(model, RunOpts { threads: 1, aio_depth: 1, ..opts(&root, backend) }).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         assert_eq!((r.stats.fingerprint, r.stats.ops), (dry.total.fingerprint, 25000), "{backend:?}");
         assert_eq!((r.stats.bytes_read, r.stats.bytes_written), (5000 * 4096, 5000 * 4096), "{backend:?}");
         assert_eq!(std::fs::read_dir(root.join("o")).unwrap().count(), 0, "{backend:?}");
@@ -239,7 +239,7 @@ fn an_fadvise_of_4_gib_or_more_advises_its_whole_range_on_every_backend() {
     for backend in EVERY {
         let root = crate::common::tmpdir("cov-c2", "fadv4g");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
-        run::run(model, opts(&root, backend), Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        run::run(model, opts(&root, backend)).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         resident.push((backend, aeiou::cold::file_residency(&root.join("o/0")).unwrap()));
     }
     if resident[0].1 .1 != 0 {
@@ -279,7 +279,7 @@ fn a_traces_gaps_are_waited_out_on_the_event_loops_as_on_the_threads() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("f"), vec![1u8; 4096]).unwrap();
     for backend in [BackendKind::Sync, BackendKind::Uring, BackendKind::LibAio] {
-        let r = run::run(model, RunOpts { time_scale: 1.0, ..opts(&root, backend) }, Default::default()).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
+        let r = run::run(model, RunOpts { time_scale: 1.0, ..opts(&root, backend) }).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
         // each lane's gaps add up to 60 and 70 ms (lane 1's first line is 10 ms in)
         assert_eq!((r.stats.ops, r.stats.compute_ns), (6, 130_000_000), "{backend:?}");
         assert!(r.elapsed >= std::time::Duration::from_millis(70), "{backend:?}: the run took {:?}, under the trace's 70 ms", r.elapsed);

@@ -236,9 +236,9 @@ fn an_output_namespace_reports_st_blksize_by_a_probe_file_it_removes() {
 }
 
 /// An input namespace is read-only (V14), so it is never probed: its `st_blksize` is that of
-/// the first object its manifest lists, or of the manifest when it lists none.
+/// its manifest, which lists no objects (A4's fix 3).
 #[test]
-fn an_input_namespace_reports_the_st_blksize_of_its_first_object() {
+fn an_input_namespace_reports_the_st_blksize_of_its_manifest() {
     let dir = tmpdir("in-st-blksize");
     let (w, r) = (dir.join("w.ast.json"), dir.join("r.ast.json"));
     std::fs::write(&w, ns_doc(json!({"b": {"default": 4096}}), false, json!({}))).unwrap();
@@ -248,20 +248,12 @@ fn an_input_namespace_reports_the_st_blksize_of_its_first_object() {
     let (code, _, err) = aeiou(&["run", w.to_str().unwrap(), "--replicas", "1", "--root", rt]);
     assert_eq!(code, 0, "{err}");
     use std::os::unix::fs::MetadataExt;
-    let st = std::fs::metadata(root.join("out/o0")).unwrap().blksize();
-    let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--replicas", "1", "--root", rt]);
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of its first object)"));
-    let names: Vec<String> = std::fs::read_dir(root.join("out")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert!(!names.iter().any(|n| n.starts_with(".aeiou-blksize")), "an input root is never written: {names:?}");
-    // a manifest that lists no objects (a namespace past the listing's limit)
-    let mpath = root.join("out/.aeiou-namespace.json");
-    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&mpath).unwrap()).unwrap();
-    m.as_object_mut().unwrap().remove("objects");
-    std::fs::write(&mpath, m.to_string()).unwrap();
+    let st = std::fs::metadata(root.join("out/.aeiou-namespace.json")).unwrap().blksize();
     let (code, out, err) = aeiou(&["run", r.to_str().unwrap(), "--replicas", "1", "--root", rt]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(line(&out, "storage-reported"), format!("storage-reported: b={st} (st_blksize of `o`, stat of its manifest)"));
+    let names: Vec<String> = std::fs::read_dir(root.join("out")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(!names.iter().any(|n| n.starts_with(".aeiou-blksize")), "an input root is never written: {names:?}");
 }
 
 // ---------------------------------------------------------------- the lock

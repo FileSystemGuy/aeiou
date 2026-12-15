@@ -255,7 +255,6 @@ fn fadvise_runs_and_is_fingerprinted() {
             drop_caches: false,
             timeline: Default::default(),
         },
-        std::collections::HashMap::new(),
     )
     .unwrap();
     assert_eq!(r.stats.fingerprint, dry.total.fingerprint);
@@ -489,7 +488,6 @@ fn container_datagen_reads_back_to_the_dry_run_fingerprint() {
                 drop_caches: false,
                 timeline: Default::default(),
             },
-            std::collections::HashMap::new(),
         )
         .unwrap_or_else(|e| panic!("{tag}: {e:#}"));
         assert_eq!(r.stats.fingerprint, dry.total.fingerprint, "{tag}");

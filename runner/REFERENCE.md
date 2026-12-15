@@ -919,8 +919,8 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   "fallback": N}` takes, under `aeiou run`, the `st_blksize` of `stat` on dataset `D`'s first
   file (what the application's `fstat` of a file it opens sees; a directory's is no guide,
   since Linux's NFS client reports its READDIR size there). Where `D` is a namespace: an
-  input one's (read-only, V14) is that of the first object its manifest lists, or of the
-  manifest where it lists none; an output one's, empty at the start, is that of a probe file,
+  input one's (read-only, V14) is that of ~~the first object its manifest lists, or of the
+  manifest where it lists none~~ its manifest, which lists no objects since 2026-12-14; an output one's, empty at the start, is that of a probe file,
   `.aeiou-blksize-HOST-PID`, created under its root (the root made if missing) and removed at
   once, so a file the run creates there gets what the probe got. Each host probes apart in
   the shared root, and rank 0's check that an output root is empty passes over another
@@ -946,11 +946,14 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   root (`schema/README.md` §6), refuses a differing definition (for a namespace declared
   `same_run`, V15, also a `--seed`, a `--replicas`, or a parameter common to both abstracts that
   differs from the writer's, each difference named), never empties the root,
-  prints who wrote it and how long ago (`--max-gap` makes a longer gap an error), and counts
+  prints who wrote it and how long ago (`--max-gap` makes a longer gap an error), and ~~counts
   the opens of recorded input objects that hit the host that wrote them; one or more is a
-  warning, or an error under `--require-cold`. At the end of a successful run the manifest
-  is written for every root this run created objects in (open with `CREAT`, `mkdir`, the
-  destination of a `rename`; unlinked paths and rename sources dropped).
+  warning, or an error under `--require-cold`~~ warns when this host wrote part of the GPU
+  range it is about to run, by the manifest's rank records, an error under `--require-cold`
+  (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths"). At the end of a successful run the manifest
+  is written for every ~~root this run created objects in (open with `CREAT`, `mkdir`, the
+  destination of a `rename`; unlinked paths and rename sources dropped)~~ output namespace
+  root, with no list of the objects (manifest version 2).
 - **Measurement.** Per-op latency histograms by kind (four buckets per octave; mean, p50,
   p99, max), per-phase ops, bytes, and I/O time, barrier count and wait, and per `take` the
   stall (time blocked) and the compute issued before the next take, kept per instance in
@@ -2444,7 +2447,7 @@ by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
 io_ns, fill {bytes, ns}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
-input_opens, warm_opens, objects_created, departure_releases {scope: n}, warnings [text],
+departure_releases {scope: n}, warnings [text],
 counters {…§4…}, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
 take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_ns, stall_p99_ns, stall_max_ns, busy,
@@ -2549,8 +2552,11 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   four per octave; a bucket ends where the next bound of that scale begins (`LatHist` in
   `run.rs`). The quantiles are bucket lower bounds, as in the text report, so a tool that wants
   other quantiles or merges runs uses the buckets.
-- **Nothing per file.** Created objects are a count; the namespace manifest has the list
-  when the namespace records one. Each create (an `O_CREAT` open, a `mkdir`, a rename's
+- **Nothing per file.** ~~Created objects are a count; the namespace manifest has the list
+  when the namespace records one.~~ *Since 2026-12-14 (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths") a run
+  records no created or removed path at all: `input_opens`, `warm_opens`, and
+  `objects_created` left the report, the manifest's list and count left it (version 2), and
+  what follows here is history.* Each create (an `O_CREAT` open, a `mkdir`, a rename's
   target) and each removal (an `unlink`, an `rmdir`, a rename's source) carries when it
   returned, wall-clock nanoseconds made strictly increasing on each host (`run::stamp`), and a
   path is listed when its latest create is later than its latest removal on any host

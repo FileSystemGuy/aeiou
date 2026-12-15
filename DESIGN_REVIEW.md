@@ -707,11 +707,13 @@ namespace it reads. Decisions and reasoning:
   runs which ids and nothing else: same ops, same names, same fingerprint. With the same host
   list as the write run and `k ≠ 0`, every host reads shards another host wrote. The manifest
   records each rank's host and range, and the reading run checks its own range against them
-  (`--require-cold` turns the overlap into a refusal). The exact count comes from the
+  (`--require-cold` turns the overlap into a refusal). ~~The exact count comes from the
   per-object writer record: every object created is listed with its creating GPU id (capped
   at 100 000 objects, beyond which only the count is kept; a checkpoint namespace is G files
   per step, the KV cache is the case the cap is for), so the reader knows at each `open`
-  whether the file was written on this host and reports the warm reads. With `--ranks 1`
+  whether the file was written on this host and reports the warm reads.~~ *Removed
+  2026-12-14 (§3.100, "Stage A4, the created paths"): a structure per file at IO500's scale;
+  the rank records' overlap is what remains.* With `--ranks 1`
   today every restore read is warm and the report says so; the TCP coordinator is what makes
   `--ranks` above 1 runnable.
 - **Fan-in is a parameter, not an assumption.** `dp` in the restore abstract meant "ranks
@@ -17847,3 +17849,22 @@ the semantics change. Recommendation (a); (b) only as a stopgap if (a) waits. Qu
 record? The VM's `written` map (the as-written byte sums of the objects an actor created, for a
 namespace whose size is `as_written`) is a structure per open object of the same kind, freed at
 the actor's end; it is not part of this proposal.
+*Decided and built the same day (the user: "Yes, option a. We don't need warm_opens unless it's
+part of the required outputs we emit at the end of the run").* `warm_opens` is no `result.`
+name a case can constrain and no WG rule asks for it (checked: `case.rs`'s names,
+`WGRulesToDo.md`), so it goes, and with it the one reader of the manifest's list; option (a)
+then needs no walk of the writer's plan, since nothing reads the names: the lists are removed.
+Gone: `ActorState::create`, `remove`, their lists and `Shared`'s, `Report::created` and
+`removed`, `run::net` and `run::stamp` (`FS_API_SWEEP.md` S-20 moot), the reader's map of
+input objects (`check_input_namespaces` returns the checks alone, `run::run` and `run_with`
+take no map), `Stats::input_opens` and `warm_opens` with their text line and warning, the
+report's `objects_created`, and the manifest's `objects_created` and `objects` (version 2; a
+version-1 manifest is refused as any other version is, so a write run before this needs
+repeating). What stays: the overlap of the manifest's rank records with the GPU range a host is
+about to run, a warning, refused before the gate under `--require-cold`; an input namespace's
+`st_blksize` is its manifest's. Tests changed first and failing (the report's fields absent,
+the manifest at version 2 with no list, the `st_blksize` of the manifest); tests that read the
+list now read the storage. `what_a_run_leaves_is_netted_in_the_order_it_happened` is deleted
+with what it tested. No op, fingerprint, or byte moved.
+Measured after: mdtest-easy's peak RSS at 16 ranks is 11.4 MiB at 320,000 files and 11.6 MiB at
+640,000 (112 and 212 MiB before), flat in the file count.

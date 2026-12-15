@@ -795,23 +795,7 @@ impl Engine for LoopIo {
             }
             OpKind::Write => Ok(res as i64),
             OpKind::Fstat | OpKind::Stat => Ok(t.statx.stx_size as i64),
-            OpKind::Unlink => {
-                t.a.remove(op.path);
-                Ok(0)
-            }
-            OpKind::Mkdir => {
-                t.a.create(op.path);
-                Ok(0)
-            }
-            OpKind::Rename => {
-                t.a.remove(op.path);
-                t.a.create(op.path2.unwrap_or(""));
-                Ok(0)
-            }
-            OpKind::Rmdir => {
-                t.a.remove(op.path);
-                Ok(0)
-            }
+            OpKind::Unlink | OpKind::Mkdir | OpKind::Rename | OpKind::Rmdir => Ok(0),
             _ => Ok(0),
         }
     }

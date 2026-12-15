@@ -75,7 +75,7 @@ fn opts(root: &PathBuf, backend: BackendKind) -> RunOpts {
 }
 
 fn go(model: &'static Model<'static>, o: RunOpts) -> run::Report {
-    run::run(model, o, std::collections::HashMap::new()).unwrap()
+    run::run(model, o).unwrap()
 }
 
 fn dry_fingerprint(model: &Model<'_>) -> (u64, u64, u64) {
@@ -271,22 +271,19 @@ fn kv_shared_store_filled_by_one_engine_and_read_by_a_cold_one() {
     let renames = wr.stats.counts[&aeiou::vm::OpKind::Rename];
     assert!(renames > 0 && wr.stats.counts[&aeiou::vm::OpKind::Write] == 2 * renames, "a header and a chunk per stored file");
     run::write_namespace_manifests(wl, wcfg, &root, &wo, &wr, t0, run::unix_now()).unwrap();
-    let m = aeiou::payload::NamespaceManifest::read(&root.join("kv")).unwrap();
-    let objects = m.objects.as_ref().unwrap();
-    assert!(objects.iter().all(|(p, _)| p.ends_with(".data")), "the temporary names are gone: {objects:?}");
+    aeiou::payload::NamespaceManifest::read(&root.join("kv")).unwrap();
 
     let (rl, rcfg, rmodel) = leaked_model("lmcache_shared_fs_reader", config(2, 5, &crate::common::lmcache(&params)));
     let ro = opts(&root, BackendKind::Sync);
-    let (checks, input_objects) = run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap();
+    let checks = run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap();
     assert_eq!(checks[0].names, vec!["kv".to_string()]);
     run::prepare_namespaces(&rl.ast, &root, false).unwrap();
     let (fp, ops, bytes) = dry_fingerprint(rmodel);
-    let r = run::run(rmodel, ro, input_objects).unwrap();
+    let r = run::run(rmodel, ro).unwrap();
     assert_eq!((r.stats.fingerprint, r.stats.ops, r.stats.bytes_read), (fp, ops, bytes));
     assert_eq!(r.stats.counts.get(&aeiou::vm::OpKind::Write), None);
     assert_eq!(r.stats.counts.get(&aeiou::vm::OpKind::Rename), None);
     assert!(r.stats.counts[&aeiou::vm::OpKind::Open] > wr.stats.counts[&aeiou::vm::OpKind::Open] - renames, "the reader loads the chunks the writer computed");
-    assert!(r.stats.input_opens > 0 && r.stats.input_opens == r.stats.warm_opens, "every chunk was written on this host");
     // another seed draws other conversation ids, which the store does not have. The namespace is declared
     // `same_run` (V15, contract 0.4), so the manifest check refuses before the gate, naming what differs
     let refusal = |seed: u64, gpus: i64, p: &[(&str, &str)]| {
@@ -303,8 +300,8 @@ fn kv_shared_store_filled_by_one_engine_and_read_by_a_cold_one() {
     assert!(e.contains("parameter `retain`: 7 here, 6 in the writer") && !e.contains("--seed"), "{e}");
     // without the check the same mismatch fails late, at the first chunk the store does not have
     let (_, _, late) = leaked_model("lmcache_shared_fs_reader", config(2, 6, &crate::common::lmcache(&params)));
-    let (_, inputs) = run::check_input_namespaces(rl, rcfg, &root, &opts(&root, BackendKind::Sync)).unwrap();
-    assert!(run::run(late, opts(&root, BackendKind::Sync), inputs).is_err());
+    run::check_input_namespaces(rl, rcfg, &root, &opts(&root, BackendKind::Sync)).unwrap();
+    assert!(run::run(late, opts(&root, BackendKind::Sync)).is_err());
 }
 
 #[test]
@@ -371,11 +368,11 @@ fn write_then_restore_through_the_namespace_manifest() {
     assert_eq!(m.abstract_name, "dcp_save");
     assert_eq!(m.ranks.len(), 1);
     assert_eq!(m.ranks[0].gpus, [0, 2]);
-    let objects = m.objects.as_ref().unwrap();
-    // two step dirs, two shards each, .metadata (renamed into place) each
-    assert_eq!(objects.len(), 2 * (1 + 2 + 1), "{objects:?}");
-    assert!(objects.iter().any(|(p, g)| p == "ckpt/step_000002/.metadata" && *g == 0));
-    assert!(objects.iter().any(|(p, g)| p == "ckpt/step_000002/__1_0.distcp" && *g == 1));
+    // two step dirs, two shards each, .metadata (renamed into place) each: on the storage,
+    // since the manifest lists no objects (A4's fix 3)
+    for p in ["ckpt/step_000002/.metadata", "ckpt/step_000002/__1_0.distcp", "ckpt/step_000002/__0_0.distcp"] {
+        assert!(root.join(p).exists(), "{p}");
+    }
 
     // the restore: same layout parameters, restore_step 2
     let rparams = [
@@ -387,25 +384,22 @@ fn write_then_restore_through_the_namespace_manifest() {
     let (rl, rcfg, rmodel) = leaked_model("dcp_load", config(2, 5, &crate::common::dcp_load(&rparams)));
     let mut ro = opts(&root, BackendKind::Sync);
     ro.max_gap = Some(30.0);
-    let (checks, input_objects) = run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap();
+    let checks = run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap();
     assert_eq!(checks.len(), 1);
     assert_eq!(checks[0].names, vec!["ckpt".to_string(), "ckpt_meta".to_string()]);
     assert!(checks[0].gap >= 0.0 && checks[0].gap < 30.0);
     assert!(checks[0].same_host, "one host wrote and reads");
-    assert_eq!(input_objects.len(), objects.len());
     // the input root is neither refused nor cleaned
     run::prepare_namespaces(&rl.ast, &root, false).unwrap();
     assert!(root.join("ckpt/step_000002/__1_0.distcp").exists());
     let (fp, ops, bytes) = dry_fingerprint(rmodel);
-    let r = run::run(rmodel, ro.clone(), input_objects).unwrap();
+    let r = run::run(rmodel, ro.clone()).unwrap();
     assert_eq!(r.stats.fingerprint, fp);
     assert_eq!(r.stats.ops, ops);
     assert_eq!(r.stats.bytes_read, bytes);
-    assert_eq!(r.stats.input_opens, 4, "two ranks open .metadata and a shard");
     // a rank's restore, from its open of .metadata to its shard's close, is a span: one a rank
     assert_eq!(r.stats.spans.keys().collect::<Vec<_>>(), ["load"]);
     assert_eq!(r.stats.spans["load"].len(), 2);
-    assert_eq!(r.stats.warm_opens, 4, "all written on this host");
     // --require-cold refuses on one host; a different layout parameter is refused by the definition check
     ro.require_cold = true;
     assert!(run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap_err().to_string().contains("require-cold"));
@@ -927,7 +921,7 @@ fn an_op_whose_buffer_cannot_be_allocated_ends_the_run_with_its_error() {
         let o = opts(&root, backend);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(run::run(model, o, std::collections::HashMap::new()).map(|_| ()).map_err(|e| format!("{e:#}")));
+            let _ = tx.send(run::run(model, o).map(|_| ()).map_err(|e| format!("{e:#}")));
         });
         let r = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| panic!("{backend:?}: the run did not end within 20 s"));
         let e = r.expect_err("the run fails");
@@ -975,7 +969,7 @@ fn a_failed_run_reports_its_cause_not_the_abort_it_raised() {
         for backend in [BackendKind::Sync, BackendKind::Uring] {
             let mut o = opts(&data, backend);
             o.time_scale = 1.0;
-            let e = format!("{:#}", run::run(model, o, std::collections::HashMap::new()).map(|_| ()).expect_err("the run fails"));
+            let e = format!("{:#}", run::run(model, o).map(|_| ()).expect_err("the run fails"));
             if !e.contains("buffer allocation of 70368744177664 bytes failed") || e.contains("run aborted") {
                 wrong.push(format!("{what}, {backend:?}: {e}"));
             }
@@ -1298,7 +1292,7 @@ fn a_failed_io_uring_loop_drains_its_ring_before_it_ends() {
     o.time_scale = 1.0;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(run::run(model, o, std::collections::HashMap::new()).map(|_| ()).map_err(|e| format!("{e:#}")));
+        let _ = tx.send(run::run(model, o).map(|_| ()).map_err(|e| format!("{e:#}")));
     });
     let r = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the run ends within 20 s");
     let e = r.expect_err("the run fails");
@@ -1424,7 +1418,7 @@ fn model_of(doc: &str) -> &'static Model<'static> {
 fn run_within(model: &'static Model<'static>, o: RunOpts) -> Result<run::Report, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(run::run(model, o, std::collections::HashMap::new()).map_err(|e| format!("{e:#}")));
+        let _ = tx.send(run::run(model, o).map_err(|e| format!("{e:#}")));
     });
     rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap_or_else(|_| Err("hung".into()))
 }

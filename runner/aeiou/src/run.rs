@@ -16,7 +16,7 @@
 //! per `take` the stall (time blocked) and the compute issued until the next take, kept per
 //! actor instance in take order so steady state can be selected after the run.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -428,45 +428,6 @@ pub fn unix_now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// When a create or a removal happened (`FS_API_SWEEP.md` S-20): wall-clock nanoseconds, made
-/// strictly increasing on this host, so two of one host are never equal and a host's order is
-/// the order its calls returned; across hosts the clocks are compared as they are.
-pub(crate) fn stamp() -> u64 {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
-    let mut last = LAST.load(Ordering::Relaxed);
-    loop {
-        let next = now.max(last + 1);
-        match LAST.compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return next,
-            Err(seen) => last = seen,
-        }
-    }
-}
-
-/// What a run leaves existing, in the order it happened: a path is there when its latest create
-/// is later than its latest removal; each (path, GPU id) that made it once more is kept with its
-/// latest stamp, and each removal with its path's latest, so a merge can net them again.
-fn net(created: Vec<(String, i64, u64)>, removed: Vec<(String, u64)>) -> (Vec<(String, i64, u64)>, Vec<(String, u64)>) {
-    let mut gone: HashMap<String, u64> = HashMap::new();
-    for (p, t) in removed {
-        let e = gone.entry(p).or_insert(t);
-        *e = (*e).max(t);
-    }
-    let mut made: HashMap<(String, i64), u64> = HashMap::new();
-    for (p, g, t) in created {
-        if gone.get(&p).is_none_or(|&r| t > r) {
-            let e = made.entry((p, g)).or_insert(t);
-            *e = (*e).max(t);
-        }
-    }
-    let mut created: Vec<(String, i64, u64)> = made.into_iter().map(|((p, g), t)| (p, g, t)).collect();
-    created.sort();
-    let mut removed: Vec<(String, u64)> = gone.into_iter().collect();
-    removed.sort();
-    (created, removed)
-}
-
 // ---------------------------------------------------------------- statistics
 
 /// Log-linear latency histogram: four buckets per octave of nanoseconds.
@@ -654,9 +615,6 @@ pub struct Stats {
     #[serde(skip)]
     pub hook_seq: u64,
     pub threads: u64,
-    /// Opens of objects of input namespaces, and of those the ones written on this host.
-    pub input_opens: u64,
-    pub warm_opens: u64,
     #[serde(default)]
     pub steps: StepTimes,
     /// A timeline's spans' (planned start, D) by name, and its body lanes' final L, ns (brief
@@ -864,8 +822,6 @@ impl Stats {
             e.ns += c.ns;
         }
         self.threads += o.threads;
-        self.input_opens += o.input_opens;
-        self.warm_opens += o.warm_opens;
         self.steps.merge(&o.steps);
         for (k, v) in &o.spans {
             self.spans.entry(k.clone()).or_default().extend_from_slice(v);
@@ -1274,15 +1230,9 @@ pub(crate) struct Shared {
     /// Barrier scopes each template participates in.
     pub(crate) scopes: HashMap<String, Vec<String>>,
     pub(crate) host: String,
-    /// Objects of input namespaces: path → the host that wrote it (when recorded).
-    pub(crate) input_objects: HashMap<String, Option<String>>,
     /// The files open under `mmap`, by path, so a `truncate` or `ftruncate` by any actor or
     /// lane shortens every mapping of the path (`Mapped`; `None` under every other API).
     pub(crate) mapped: Option<Mutex<Mapped>>,
-    /// Objects this run created (path, creating GPU id), for the namespace manifests, and
-    /// paths it removed (unlink, the source of a rename).
-    pub(crate) created: Mutex<Vec<(String, i64, u64)>>,
-    pub(crate) removed: Mutex<Vec<(String, u64)>>,
     /// What the `mmap` backends count (zero under the others).
     pub(crate) mmap_stats: Arc<MmapStats>,
     /// `--series FILE`: a timeline's seconds, a JSON line each, from every actor of this host.
@@ -1563,8 +1513,6 @@ pub(crate) struct ActorState {
     pub(crate) filler: Filler,
     pub(crate) st: Stats,
     pub(crate) takes: Vec<TakeRec>,
-    pub(crate) created: Vec<(String, i64, u64)>,
-    pub(crate) removed: Vec<(String, u64)>,
     /// The actor instance's main line (not a sub-actor).
     pub(crate) main: bool,
     /// The forks from the main line to this sub-actor: per fork, its instance (`Instance::fork`
@@ -1594,8 +1542,6 @@ impl ActorState {
             filler: Filler::new(sh.opts.write_compress),
             st: Stats { threads, ..Default::default() },
             takes: Vec::new(),
-            created: Vec::new(),
-            removed: Vec::new(),
             main,
             fork: Vec::new(),
             template,
@@ -1639,36 +1585,18 @@ impl ActorState {
         Ok(())
     }
 
-    /// A path this actor made (an `O_CREAT` open, a `mkdir`, a rename's target), and when.
-    pub(crate) fn create(&mut self, path: &str) {
-        self.created.push((path.to_string(), self.actor, stamp()));
-    }
-
-    /// A path this actor removed (an `unlink`, an `rmdir`, a rename's source), and when.
-    pub(crate) fn remove(&mut self, path: &str) {
-        self.removed.push((path.to_string(), stamp()));
-    }
-
     pub(crate) fn fd(&self, path: &str) -> std::io::Result<Arc<OpenFile>> {
         self.fds.get(path).ok_or_else(|| std::io::Error::from_raw_os_error(libc::EBADF))
     }
 
-    /// After a successful open: own the handle, note a creation, count an input open.
-    pub(crate) fn opened(&mut self, sh: &Shared, path: &str, aux: u64, file: OpenFile) {
+    /// After a successful open: own the handle. No record of the path is kept (A4's fix 3: the
+    /// names a run makes are its plan's).
+    pub(crate) fn opened(&mut self, sh: &Shared, path: &str, _aux: u64, file: OpenFile) {
         let file = Arc::new(file);
         if let Some(m) = &sh.mapped {
             m.lock().unwrap_or_else(|e| e.into_inner()).add(path, &file);
         }
         self.fds.own.insert(Arc::from(path), file);
-        if aux & (1 << (crate::ast::OpenFlag::CREAT as u8)) != 0 {
-            self.create(path);
-        }
-        if let Some(writer) = sh.input_objects.get(path) {
-            self.st.input_opens += 1;
-            if writer.as_deref() == Some(sh.host.as_str()) {
-                self.st.warm_opens += 1;
-            }
-        }
     }
 
     /// `close`: give up this actor's reference (the descriptor closes with the last one, and
@@ -1881,16 +1809,9 @@ impl ActorState {
         }
     }
 
-    /// What every actor hands to the run when it ends: created and removed paths; for a main
-    /// line also its barrier departures, its take record, and its statistics (a sub-actor's
-    /// statistics go to its parent).
+    /// What every actor hands to the run when it ends: for a main line its barrier departures,
+    /// its take record, and its statistics (a sub-actor's statistics go to its parent).
     pub(crate) fn finish_shared(&mut self, sh: &Shared) {
-        if !self.created.is_empty() {
-            sh.created.lock().unwrap().append(&mut self.created);
-        }
-        if !self.removed.is_empty() {
-            sh.removed.lock().unwrap().append(&mut self.removed);
-        }
         if self.main {
             // the last step has its compute and no next step to be delayed
             if let Some(s) = self.step.take() {
@@ -2008,7 +1929,6 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
         }
         OpKind::Unlink => {
             full(op.path, &mut |c| be.unlink(c).map(|_| 0))?;
-            a.remove(op.path);
             Ok(0)
         }
         OpKind::Truncate => {
@@ -2029,12 +1949,10 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
         }
         OpKind::Mkdir => {
             full(op.path, &mut |c| be.mkdir(c, op.aux as u32).map(|_| 0))?;
-            a.create(op.path);
             Ok(0)
         }
         OpKind::Rmdir => {
             full(op.path, &mut |c| be.rmdir(c).map(|_| 0))?;
-            a.remove(op.path);
             Ok(0)
         }
         OpKind::Rename => {
@@ -2045,8 +1963,6 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
                     be.rename(from, to).map(|_| 0)
                 })
             })?;
-            a.remove(op.path);
-            a.create(op.path2.unwrap_or(""));
             Ok(0)
         }
         OpKind::Readdir => {
@@ -2774,11 +2690,9 @@ pub fn st_blksize(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Si
             }
             let dir = root.at(&rel);
             if ns.input.unwrap_or(false) {
-                let m = NamespaceManifest::read(&dir).with_context(|| format!("namespace `{name}`, whose st_blksize a parameter reads"))?;
-                let (path, how) = match m.objects.as_ref().and_then(|o| o.first()) {
-                    Some((first, _)) => (root.at(first), "stat of its first object"),
-                    None => (dir.join(payload::NAMESPACE_MANIFEST_NAME), "stat of its manifest"),
-                };
+                // its manifest, on the same root as its objects (it lists none since A4's fix 3)
+                NamespaceManifest::read(&dir).with_context(|| format!("namespace `{name}`, whose st_blksize a parameter reads"))?;
+                let (path, how) = (dir.join(payload::NAMESPACE_MANIFEST_NAME), "stat of its manifest");
                 let md = std::fs::metadata(&path).with_context(|| format!("namespace `{name}`: {}, whose st_blksize a parameter reads", path.display()))?;
                 out.insert(name.to_string(), (md.blksize() as i64, how));
             } else {
@@ -2935,15 +2849,13 @@ pub struct NamespaceCheck {
     pub writer_hosts: Vec<String>,
     /// Seconds from the writer's finish to this check.
     pub gap: f64,
-    pub objects: Option<usize>,
     /// This host wrote part of the GPU range it is about to run.
     pub same_host: bool,
 }
 
 /// Every namespace declared `input` must have a manifest at its root whose resolved
 /// definitions match this abstract's; reports the write-to-read gap and the host overlap.
-/// Returns the checks and the writer map of every input object.
-pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized), opts: &RunOpts) -> Result<(Vec<NamespaceCheck>, HashMap<String, Option<String>>)> {
+pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized), opts: &RunOpts) -> Result<Vec<NamespaceCheck>> {
     let ast = &loaded.ast;
     let mut by_root: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (name, n) in &ast.namespaces {
@@ -2954,7 +2866,6 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
     let host = hostname();
     let (lo, hi) = gpu_range(cfg.replicas, opts.ranks, opts.rank, opts.rank_rotate);
     let mut checks = Vec::new();
-    let mut objects: HashMap<String, Option<String>> = HashMap::new();
     for (rel, names) in by_root {
         let dir = root.at(&rel);
         let m = match root.object(&rel) {
@@ -3011,11 +2922,6 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
         let mut hosts: Vec<String> = m.ranks.iter().map(|r| r.host.clone()).collect();
         hosts.sort();
         hosts.dedup();
-        if let Some(list) = &m.objects {
-            for (path, gpu) in list {
-                objects.insert(path.clone(), m.host_of_gpu(*gpu).map(|h| h.to_string()));
-            }
-        }
         checks.push(NamespaceCheck {
             root: rel,
             names,
@@ -3023,16 +2929,16 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
             writer_sha256: m.ast_sha256.clone(),
             writer_hosts: hosts,
             gap,
-            objects: m.objects.as_ref().map(|o| o.len()),
             same_host,
         });
     }
-    Ok((checks, objects))
+    Ok(checks)
 }
 
 /// After a run: `.aeiou-namespace.json` at every output namespace root (one not declared
-/// `input`), written last and atomically, with the objects created there and the rank
-/// records of `report` (every host's, when it is the coordinator's merged report).
+/// `input`), written last and atomically, with the run's identity and the rank records of
+/// `report` (every host's, when it is the coordinator's merged report); no list of the objects,
+/// whose names are the plan's (A4's fix 3, manifest version 2).
 pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized), _opts: &RunOpts, report: &Report, started: f64, finished: f64) -> Result<Vec<PathBuf>> {
     let ast = &loaded.ast;
     let mut by_root: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -3044,16 +2950,6 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
     }
     let mut written = Vec::new();
     for (rel, names) in by_root {
-        let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
-        let mut seen = HashSet::new();
-        let mut objects: Vec<(String, i64)> = Vec::new();
-        for (path, gpu, _) in &report.created {
-            if path.starts_with(&prefix) && seen.insert(path.clone()) {
-                objects.push((path.clone(), *gpu));
-            }
-        }
-        objects.sort();
-        let count = objects.len() as u64;
         let mut namespaces = BTreeMap::new();
         for name in &names {
             namespaces.insert(name.clone(), payload::resolved_namespace(&loaded.doc, name, cfg)?);
@@ -3069,9 +2965,7 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
             ranks: report.ranks.clone(),
             started,
             finished,
-            objects_created: count,
             bytes_written: report.stats.bytes_written,
-            objects: if objects.len() <= payload::NAMESPACE_OBJECT_LIMIT { Some(objects) } else { None },
         };
         written.push(match root.object(&rel) {
             Some((store, rest)) => PathBuf::from(m.write_object(&store, &rest)?),
@@ -3253,11 +3147,6 @@ pub struct Report {
     /// Filled by the caller that ran `cold::start` before the gate; empty otherwise.
     #[serde(default)]
     pub cold: Vec<crate::cold::ColdStart>,
-    /// Objects created (path, creating GPU id, when) net of this host's removals in the order
-    /// they happened, and the paths removed (path, when), so a merge can net what one host
-    /// created and another removed (`net`, `stamp`).
-    pub created: Vec<(String, i64, u64)>,
-    pub removed: Vec<(String, u64)>,
     /// The host, or the hosts joined with `,` once merged.
     pub host: String,
     /// `--time-scale` (the same on every host: it is in the coordinator's identity), which
@@ -3336,7 +3225,7 @@ impl Report {
     pub fn merge_all(reports: Vec<Report>) -> Report {
         let mut it = reports.into_iter();
         let Some(mut m) = it.next() else {
-            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], created: vec![], removed: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new() };
+            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new() };
         };
         let mut hosts = vec![m.host.clone()];
         let mut departures: BTreeMap<String, u64> = m.departure_releases.drain(..).collect();
@@ -3371,11 +3260,8 @@ impl Report {
                 _ => {}
             }
             m.cold.extend(r.cold);
-            m.created.extend(r.created);
-            m.removed.extend(r.removed);
             hosts.push(r.host);
         }
-        (m.created, m.removed) = net(std::mem::take(&mut m.created), std::mem::take(&mut m.removed));
         m.ranks.sort_by_key(|r| r.rank);
         m.actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
         m.departure_releases = departures.into_iter().collect();
@@ -3403,18 +3289,18 @@ pub fn participants(model: &Model<'_>, opts: &RunOpts) -> Result<Vec<(String, us
 /// Execute the abstract on one host with the in-process coordinator. `model` must outlive
 /// the threads, hence `'static` (the caller leaks the loaded abstract and model for the life
 /// of the process; a run is the process).
-pub fn run(model: &'static Model<'static>, opts: RunOpts, input_objects: HashMap<String, Option<String>>) -> Result<Report> {
+pub fn run(model: &'static Model<'static>, opts: RunOpts) -> Result<Report> {
     if opts.uring.any() && !opts.backend.uring() {
         bail!("io_uring knobs ({}) under --posix {}, which has no ring", opts.uring.describe(), opts.backend.api.name());
     }
     let p = participants(model, &opts)?;
-    run_with(model, opts, input_objects, Arc::new(Local::new(&p)), Arc::new(AtomicBool::new(false)))
+    run_with(model, opts, Arc::new(Local::new(&p)), Arc::new(AtomicBool::new(false)))
 }
 
 /// Execute the abstract with the given coordinator (`coord::Tcp` for several hosts) and
 /// abort flag (which the coordinator sets when another host fails). On failure here the
 /// coordinator is told to stop the other hosts.
-pub fn run_with(model: &'static Model<'static>, opts: RunOpts, input_objects: HashMap<String, Option<String>>, coord: Arc<dyn Coordinator>, aborted: Arc<AtomicBool>) -> Result<Report> {
+pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Coordinator>, aborted: Arc<AtomicBool>) -> Result<Report> {
     tight_timers();
     let opts_series = opts.timeline.series_file.clone();
     let counts: Vec<(&'static str, i64)> = actor_counts(model)?;
@@ -3432,9 +3318,6 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, input_objects: Ha
         actors: Mutex::new(Vec::new()),
         scopes,
         host: hostname(),
-        input_objects,
-        created: Mutex::new(Vec::new()),
-        removed: Mutex::new(Vec::new()),
         mmap_stats: Arc::new(MmapStats::default()),
         series: match &opts_series {
             Some(p) => Some(Mutex::new(std::io::BufWriter::new(std::fs::File::create(p).with_context(|| format!("--series {}", p.display()))?))),
@@ -3545,7 +3428,6 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
     }
     let mut actors = std::mem::take(&mut *sh.actors.lock().unwrap());
     actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
-    let (created, removed) = net(std::mem::take(&mut *sh.created.lock().unwrap()), std::mem::take(&mut *sh.removed.lock().unwrap()));
     Ok(Report {
         elapsed,
         threads_peak: stats.threads,
@@ -3571,8 +3453,6 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
             }
         }),
         cold: Vec::new(),
-        created,
-        removed,
         host: sh.host.clone(),
         time_scale: sh.opts.time_scale,
         object: sh.opts.endpoints.any_object().then(|| ObjectReport { retries: crate::object::retries() }),
@@ -3830,12 +3710,6 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         if s.fill_ns > 0 { format!(" ({:.2} GB/s a thread)", s.fill_bytes as f64 / s.fill_ns as f64) } else { String::new() }
     )?;
     write_counters(out, &r.counters)?;
-    if s.input_opens > 0 {
-        writeln!(out, "input objects opened {}  of which written on the opening host ({}) {}", s.input_opens, r.host, s.warm_opens)?;
-        if s.warm_opens > 0 {
-            writeln!(out, "WARNING: {} read(s) of input objects hit the host that wrote them (page cache, not storage); run the reader on other hosts or with --rank-rotate", s.warm_opens)?;
-        }
-    }
     if let Some(o) = &r.object {
         let n = o.total();
         writeln!(out, "object retries {n}{}", if n > 0 { format!("  ({})", o.causes()) } else { String::new() })?;

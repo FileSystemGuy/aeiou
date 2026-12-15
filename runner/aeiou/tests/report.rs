@@ -99,7 +99,10 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
     assert_eq!(r["by_kind"].as_object().unwrap().values().map(|v| v.as_u64().unwrap()).sum::<u64>(), ops);
     assert_eq!(r["bytes_written"], 0);
     assert_eq!(r["templates"]["gpu"], 2);
-    assert_eq!(r["objects_created"], 0);
+    // fix 3 of A4: a run keeps no record per created path, and counts no opens by writer host
+    for f in ["objects_created", "warm_opens", "input_opens"] {
+        assert!(r.get(f).is_none(), "{f}: {r}");
+    }
     // a histogram's buckets hold every op of its kind, in increasing bounds, and the
     // quantiles are bucket bounds in order
     for (kind, n) in r["by_kind"].as_object().unwrap() {
@@ -185,7 +188,10 @@ fn two_ranks_merged_on_rank_0_and_own_on_rank_1() {
     assert_eq!(u(&run["ops"]), u(&h0["ops"]) + u(&h1["ops"]));
     assert_eq!(u(&run["bytes_written"]), u(&h0["bytes_written"]) + u(&h1["bytes_written"]));
     assert_eq!(u(&run["latency"]["write"]["count"]), u(&h0["latency"]["write"]["count"]) + u(&h1["latency"]["write"]["count"]));
-    assert_eq!(run["objects_created"], 2 * (1 + 2 + 1));
+    // fix 3 of A4: a run keeps no record per created path, and counts no opens by writer host
+    for f in ["objects_created", "warm_opens", "input_opens"] {
+        assert!(run.get(f).is_none(), "{f}: {run}");
+    }
     assert_eq!(run["instances"].as_array().unwrap().len(), 2);
     assert_eq!(run["cold"].as_array().unwrap().len(), 2);
     let sum = u64::from_str_radix(h0["fingerprint"].as_str().unwrap(), 16).unwrap().wrapping_add(u64::from_str_radix(h1["fingerprint"].as_str().unwrap(), 16).unwrap());

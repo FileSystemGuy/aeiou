@@ -180,13 +180,12 @@ fn runs_with_the_dry_runs_fingerprint_under_every_backend() {
         for p in ["out/final", "out/new"] {
             let _ = std::fs::remove_file(root.join(p));
         }
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap();
+        let rep = run::run(model, opts(&root, be, false)).unwrap();
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         assert_eq!(rep.stats.ops, 21);
         assert_eq!(rep.stats.bytes_written, 1000);
         assert_eq!(rep.stats.expected_errors, 1);
         assert_eq!(std::fs::metadata(root.join("out/final")).unwrap().len(), 1000);
-        assert!(rep.created.iter().any(|(p, _, _)| p == "out/final"), "{:?}", rep.created);
         if be.event_loop() {
             // the lanes are tasks on the loop, not threads
             assert_eq!(rep.stats.threads, 1, "{}", be.describe());
@@ -214,7 +213,7 @@ fn a_read_over_4_gib_moves_what_sync_moves_under_every_backend() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("big"), vec![b'z'; 8192]).unwrap();
     for be in [BackendKind::Sync, BackendKind::Uring, BackendKind::UringDirect, BackendKind::LibAio] {
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         assert_eq!(rep.stats.bytes_read, 8192, "{}", be.describe());
     }
@@ -243,7 +242,7 @@ fn path_order_makes_a_reader_wait_for_the_writer_whatever_the_lanes_timing() {
     for be in [BackendKind::Sync, BackendKind::Uring, BackendKind::LibAio] {
         for _ in 0..5 {
             let _ = std::fs::remove_file(root.join("f"));
-            let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap();
+            let rep = run::run(model, opts(&root, be, false)).unwrap();
             assert_eq!(rep.stats.ops, 7, "{}", be.describe());
             assert_eq!(rep.stats.bytes_read, 8192, "{}", be.describe());
         }
@@ -467,7 +466,7 @@ fn the_root_check_places_a_read_where_the_walk_does_after_a_short_write_or_a_fai
     for be in [BackendKind::Sync, BackendKind::Uring, BackendKind::LibAio] {
         // the run writes the call's length, so each run starts from the input's size
         std::fs::write(root.join("f"), vec![b'f'; 160]).unwrap();
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         assert_eq!(rep.stats.bytes_read, 150, "{}", be.describe());
     }
@@ -517,7 +516,7 @@ fn every_op_of_a_trace_runs_to_the_dry_runs_fingerprint() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("in"), b"x").unwrap();
     for be in [BackendKind::Sync, BackendKind::Uring, BackendKind::LibAio, BackendKind::PosixAio] {
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         assert_eq!((rep.stats.ops, rep.stats.expected_errors, rep.stats.bytes_written), (22, 3, 100), "{}", be.describe());
         assert!(!root.join("dir").exists(), "{}", be.describe());
@@ -549,7 +548,7 @@ fn a_truncate_by_path_runs_as_traced_under_every_backend() {
         std::fs::create_dir_all(&root).unwrap();
         let _ = std::fs::remove_file(root.join("f"));
         std::fs::write(root.join("in"), vec![7u8; 5000]).unwrap();
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         assert_eq!(rep.stats.bytes_read, 100, "{}", be.describe());
         assert_eq!(std::fs::metadata(root.join("f")).unwrap().len(), 100, "{}", be.describe());
@@ -594,7 +593,7 @@ fn a_truncate_by_path_shortens_every_mapping_the_trace_holds() {
     std::fs::create_dir_all(&root).unwrap();
     for be in [BackendKind::Mmap, BackendKind::Sync] {
         let _ = std::fs::remove_file(root.join("f"));
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.bytes_read, 2 * 16384 + 2 * 100, "{}", be.describe());
         assert!(rep.stats.unreproduced_errors.is_empty(), "{}: {:?}", be.describe(), rep.stats.unreproduced_errors);
     }
@@ -648,7 +647,7 @@ fn a_fallocate_runs_with_its_mode_under_every_backend() {
     for be in [BackendKind::Sync, BackendKind::PosixAio, BackendKind::Mmap, BackendKind::Uring, BackendKind::LibAio] {
         std::fs::create_dir_all(&root).unwrap();
         let _ = std::fs::remove_file(root.join("f"));
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
         let m = std::fs::metadata(root.join("f")).unwrap();
         assert_eq!(m.len(), 65536, "{}: KEEP_SIZE", be.describe());
@@ -703,7 +702,7 @@ fn a_traced_error_that_does_not_recur_is_warned_of() {
     std::fs::create_dir_all(&root).unwrap();
     for be in [BackendKind::Sync, BackendKind::Uring] {
         let _ = std::fs::remove_dir(root.join("d"));
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap();
+        let rep = run::run(model, opts(&root, be, false)).unwrap();
         assert_eq!(rep.stats.expected_errors, 1, "{}", be.describe());
         assert_eq!(rep.stats.unreproduced_errors, [("mkdir EEXIST".to_string(), 1u64)].into_iter().collect(), "{}", be.describe());
     }
@@ -733,47 +732,8 @@ fn an_explicit_mode_0_is_mode_0() {
     std::fs::create_dir_all(&root).unwrap();
     for be in [BackendKind::Sync, BackendKind::Uring] {
         let _ = std::fs::remove_file(root.join("f"));
-        run::run(model, opts(&root, be, false), Default::default()).unwrap();
+        run::run(model, opts(&root, be, false)).unwrap();
         assert_eq!(std::fs::metadata(root.join("f")).unwrap().permissions().mode() & 0o7777, 0, "{}", be.describe());
-    }
-}
-
-/// What a run leaves existing is netted in order (`FS_API_SWEEP.md` S-20): a path removed and
-/// made again is there, one made and removed is not, a directory's `rmdir` removes it; within
-/// a host and across hosts' reports alike. The paths a namespace manifest lists come from this.
-#[test]
-fn what_a_run_leaves_is_netted_in_the_order_it_happened() {
-    let lines = r#"
-{"aeiou_trace":1,"lanes":1,"creates":["f","d","g"]}
-{"lane":0,"op":"open","fd":0,"path":"f","flags":["WRONLY","CREAT","EXCL"],"mode":420}
-{"lane":0,"op":"close","fd":0}
-{"lane":0,"op":"unlink","path":"f"}
-{"lane":0,"op":"open","fd":1,"path":"f","flags":["WRONLY","CREAT","EXCL"],"mode":420}
-{"lane":0,"op":"close","fd":1}
-{"lane":0,"op":"mkdir","path":"d","mode":493}
-{"lane":0,"op":"rmdir","path":"d"}
-{"lane":0,"op":"open","fd":2,"path":"g","flags":["WRONLY","CREAT","EXCL"],"mode":420}
-{"lane":0,"op":"close","fd":2}
-{"lane":0,"op":"unlink","path":"g"}
-"#;
-    let d = tmpdir("netted");
-    let p = abstract_with(&d, lines, Some(1));
-    let (_, model) = leaked(&p, 1);
-    let root = d.join("root");
-    std::fs::create_dir_all(&root).unwrap();
-    for be in [BackendKind::Sync, BackendKind::Uring] {
-        let _ = std::fs::remove_file(root.join("f"));
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap();
-        let left: Vec<&str> = rep.created.iter().map(|(p, _, _)| p.as_str()).collect();
-        assert_eq!(left, ["f"], "{}", be.describe());
-        // across hosts: a removal on one host after a create on another takes the path away,
-        // one before it does not
-        let t = rep.created[0].2;
-        let host = |created: Vec<(String, i64, u64)>, removed: Vec<(String, u64)>| run::Report { created, removed, ..rep.clone() };
-        let later = run::Report::merge_all(vec![host(vec![("x".into(), 0, t)], vec![]), host(vec![], vec![("x".into(), t + 1)])]);
-        assert!(later.created.is_empty(), "{:?}", later.created);
-        let earlier = run::Report::merge_all(vec![host(vec![("x".into(), 0, t)], vec![]), host(vec![], vec![("x".into(), t - 1)])]);
-        assert_eq!(earlier.created.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["x"]);
     }
 }
 
@@ -802,7 +762,7 @@ fn a_read_that_returned_nothing_asks_nothing_of_the_files_size() {
     std::fs::write(root.join("f"), vec![b'f'; 100]).unwrap();
     aeiou::trace::check_root(tf, &root, true).unwrap();
     let dry = dryrun::run(model, 1, None).unwrap();
-    let rep = run::run(model, opts(&root, BackendKind::Sync, false), Default::default()).unwrap();
+    let rep = run::run(model, opts(&root, BackendKind::Sync, false)).unwrap();
     assert_eq!((rep.stats.fingerprint, rep.stats.bytes_read), (dry.total.fingerprint, 100));
     // one byte short of the read that returned bytes is still refused
     std::fs::write(root.join("f"), vec![b'f'; 99]).unwrap();
@@ -833,7 +793,7 @@ fn every_errno_a_trace_names_matches_the_one_the_run_gets() {
     std::fs::write(root.join("f"), b"x").unwrap();
     std::os::unix::fs::symlink("f", root.join("link")).unwrap();
     for be in [BackendKind::Sync, BackendKind::Uring] {
-        let rep = run::run(model, opts(&root, be, false), Default::default()).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
         assert_eq!(rep.stats.expected_errors, 2, "{}", be.describe());
     }
     use aeiou::backend::{errno_is, errno_name};

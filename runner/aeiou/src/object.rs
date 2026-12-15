@@ -389,12 +389,7 @@ pub(crate) fn settle(a: &mut crate::run::ActorState, op: &crate::vm::Op, answer:
     match answer {
         Answer::Done(r) => (r, None),
         Answer::Read(r, buf) => (r, buf),
-        Answer::Removed(r) => {
-            if r.is_ok() {
-                a.remove(op.path);
-            }
-            (r.map(|_| 0), None)
-        }
+        Answer::Removed(r) => (r.map(|_| 0), None),
         Answer::Renamed(r) => {
             if r.is_ok() {
                 // a handle open for writing on the target goes on unnamed, as at an unlink: its
@@ -403,8 +398,6 @@ pub(crate) fn settle(a: &mut crate::run::ActorState, op: &crate::vm::Op, answer:
                 if let Some(h) = a.fds.get(to).as_deref().and_then(|f| f.as_object()).filter(|h| h.upload.is_some()) {
                     h.unlinked.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                a.remove(op.path);
-                a.create(op.path2.unwrap_or(""));
             }
             (r.map(|_| 0), None)
         }

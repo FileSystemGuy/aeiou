@@ -177,8 +177,6 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
     m.insert("expected_errors".into(), json!(s.expected_errors));
     m.insert("unreproduced_errors".into(), json!(s.unreproduced_errors));
     m.insert("threads".into(), json!(s.threads));
-    m.insert("input_opens".into(), json!(s.input_opens));
-    m.insert("warm_opens".into(), json!(s.warm_opens));
     if let Some(t) = timeline(s) {
         m.insert("timeline".into(), t);
     }
@@ -335,7 +333,6 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     m.insert("libaio".into(), serde_json::to_value(&r.aio)?);
     m.insert("mmap".into(), serde_json::to_value(&r.mmap)?);
     m.insert("cold".into(), serde_json::to_value(&r.cold)?);
-    m.insert("objects_created".into(), json!(r.created.len()));
     m.insert("object".into(), r.object.as_ref().map_or(Value::Null, |o| json!({"retries": o.total(), "retries_by_cause": o.retries})));
     let departures: Map<String, Value> = r.departure_releases.iter().map(|(scope, n)| (scope.clone(), json!(n))).collect();
     m.insert("departure_releases".into(), Value::Object(departures));
@@ -360,9 +357,6 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
         .collect();
     m.insert("instances".into(), Value::Array(instances));
     let mut warnings = Vec::new();
-    if r.stats.warm_opens > 0 {
-        warnings.push(format!("{} read(s) of input objects hit the host that wrote them (page cache, not storage)", r.stats.warm_opens));
-    }
     if let Some(o) = r.object.as_ref().filter(|o| o.total() > 0) {
         warnings.push(crate::run::object_warning(o));
     }

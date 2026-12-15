@@ -111,7 +111,7 @@ fn io_uring_knobs_keep_the_fingerprint() {
         let mut o = opts(&root, BackendKind::Uring);
         o.threads = loops as usize;
         o.uring = k.clone();
-        let r = match run::run(model, o, std::collections::HashMap::new()) {
+        let r = match run::run(model, o) {
             Ok(r) => r,
             Err(e) if format!("{e:#}").contains("io_uring_setup") => {
                 panic!("`{name}`: this kernel refused the ring's setup flags (SQPOLL needs Linux 5.13 unprivileged, DEFER_TASKRUN 6.1): {e:#}")
@@ -150,14 +150,14 @@ fn io_uring_knobs_keep_the_fingerprint() {
     // exclusions are said before a ring is built
     let mut o = opts(&root, BackendKind::Sync);
     o.uring.coop_taskrun = true;
-    let e = run::run(model, o, std::collections::HashMap::new()).unwrap_err().to_string();
+    let e = run::run(model, o).unwrap_err().to_string();
     assert!(e.contains("no ring"), "{e}");
     let mut o = opts(&root, BackendKind::Uring);
     o.uring = UringOpts { sqpoll_idle_ms: Some(100), defer_taskrun: true, ..Default::default() };
-    let e = format!("{:#}", run::run(model, o, std::collections::HashMap::new()).unwrap_err());
+    let e = format!("{:#}", run::run(model, o).unwrap_err());
     assert!(e.contains("exclude each other"), "{e}");
     let mut o = opts(&root, BackendKind::Uring);
     o.uring = UringOpts { sqpoll_shared: true, ..Default::default() };
-    let e = format!("{:#}", run::run(model, o, std::collections::HashMap::new()).unwrap_err());
+    let e = format!("{:#}", run::run(model, o).unwrap_err());
     assert!(e.contains("needs sqpoll"), "{e}");
 }
