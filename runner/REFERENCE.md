@@ -2443,7 +2443,7 @@ ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_byte
 by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
-io_ns, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
+io_ns, fill {bytes, ns}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
 input_opens, warm_opens, objects_created, departure_releases {scope: n}, warnings [text],
 counters {…§4…}, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
@@ -2465,6 +2465,15 @@ timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99
 instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_records [[stall_ns, compute_ns], …]}]
 ```
 
+- **The bytes made for writes (2026-12-14, brief item 88's stage A4; `DESIGN_REVIEW.md` §3.100,
+  "Stage A4, the generator").** `fill` is what aeiou spent making writes' buffers, the bytes
+  (the positional payload generated, a declared content copied) and the CPU time, summed over
+  the instances: work the application does not do, whose data is already in memory. It is made
+  before each write's clock starts on every backend, so no op's latency, `io_ns`, or phase time
+  holds it; it stays in the instance's thread time, and so in the host's CPU and a phase's wall
+  time. A content's whole words written as they are make nothing. The object engine's part
+  buffers are filled as they are sent, and not counted. The text report's line: `write buffers
+  made: SIZE in TIME (GB/s a thread)`.
 - **What a load point's run reports (2026-12-04, stage 6 of brief item 83 (i); `DESIGN_REVIEW.md`
   §3.100, P7 (g) and (h), "Stage 6's points").** `identity` gathers in one object what a driver
   compares to know its k runs are one point: the case's workload id (null without a lock), the

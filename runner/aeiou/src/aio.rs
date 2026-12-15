@@ -316,9 +316,10 @@ impl Engine for AioIo {
                     Ok(c) => c,
                     Err(e) => return Ok(Issued::Done(Err(e), 0)),
                 };
-                t.started = Instant::now();
                 let ptr = chunk.ptr;
+                // the bytes made before the op's clock starts (A4)
                 fill(&mut t.a, op, unsafe { std::slice::from_raw_parts_mut(ptr, op.len as usize) });
+                t.started = Instant::now();
                 t.buf = Some(chunk);
                 (IOCB_CMD_PWRITE, ptr as u64, op.len as u64, op.offset)
             }

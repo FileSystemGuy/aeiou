@@ -17747,3 +17747,43 @@ results are the scratchpad's (`a4/ceiling.py`), to go into the package of A6.
 
 Open in A4: the profile and its fixes, each phase's CPU in aeiou's report, rank 0's
 coordinator threads' CPU and each barrier's release latency.
+
+**Stage A4, the generator (2026-12-14; the user's question whether buffer filling belongs in the
+abstract, the recommendation not to, and "Yes, take 1 to 3 as an A4 item").** *Kept out of the
+abstract:* filling a buffer is the client's CPU, no call storage sees; a real application's data
+is already in memory, so the generator's work is aeiou's overhead, not the workload; and named
+buffers chosen in loops would make the bytes a function of which buffer a write chose, not of
+(dataset seed, file, offset), the dedupe ratio a side effect of how an abstract is written and
+`aeiou-verify` without a formula. `content` already declares the one buffer IO500 fills once;
+it grows (a word formula keyed by a field) only when a traced application needs it.
+*1, measured* (a bench in the crate's tests, run and removed; one P-core of this host): SFC64 at
+9.4 GB/s, `fill_range` 10.2 GB/s at compression 1 (0.105 s/GiB), 13 at 2, 20 at 4, 26 to 29 at 8;
+`memcpy` of 2 MiB in cache 50 GB/s. In a run of ior-easy's geometry with the payload (content
+removed), 16 ranks × 256 × 2 MiB on tmpfs, 8 GiB was made in 2.2 to 3.1 s of CPU, 2.8 to 3.9
+GB/s a thread (hyperthreads and E-cores), about a fifth of the client's 15 s.
+*2, reduced, every byte as before.* SFC64 is one serial chain a stream, about 4 cycles an output,
+but every 1 MiB block is a stream of its own: two whole blocks in a row are made in lockstep
+(`payload.rs` `fill_pair`, in `Filler::fill_range`, so the run, datagen, the formats, and the
+object engine all take it), 0.105 → 0.077 s/GiB on one core (1.36 times); four streams gain no
+more, compressed blocks gain nothing (their pieces' layout costs as much) and keep the old path,
+and on hyperthreads sharing a core's ALUs the gain mostly goes. Held by
+`a_range_over_several_blocks_is_each_block_made_alone` (green before the change and after) and
+the pinned SHA-256s of whole blocks. A cache of blocks repeated by dedupe was weighed and not
+built: at the default dedupe of 1 nothing repeats.
+*Found while measuring: a write's latency held its bytes' making.* On every backend the op's
+clock started before its buffer was filled (`run.rs` `issue_timed`, `aio.rs`, `uring.rs`), so a
+write's latency, `io_ns`, and phase marks held the generator's time, a cost the application
+never pays. Now the bytes are made before the clock (`run.rs` `write_bytes`); the time stays
+in the thread's CPU and the phase's wall time.
+*3, reported apart:* `fill {bytes, ns}` in the JSON report, and `write buffers made: SIZE in TIME
+(GB/s a thread)` in the text (`runner/REFERENCE.md` §12); held by
+`the_bytes_made_for_writes_are_reported_apart` (`tests/callouts.rs`), written first. The object
+engine's part buffers are filled as they are sent and not counted (a stated limit).
+*Found while checking it: this host's wall clock steps back.* Two full checks failed on tests
+that compare wall-clock times (`gate::two_hosts_judge_their_answers_by_every_hosts_changes`, a
+stat at −1.426 s judged before any create; `run::write_then_restore_through_the_namespace_manifest`,
+a negative gap), each passing five times of five alone; a monitor of wall less monotonic time
+during the third check (green) saw the WSL2 host step its wall clock back by 1.3 to 2.0 s every
+30 to 45 s. The run's clock (`clock.rs`, `SystemTime`) and the gate after the run read that clock,
+so a run on such a host can judge an answer illegal by a step; a question for the user (a run's
+clock from a monotonic one, set once against the wall), not changed here.

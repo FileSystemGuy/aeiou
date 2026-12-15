@@ -669,10 +669,11 @@ impl Engine for LoopIo {
                     Ok(c) => c,
                     Err(e) => return Ok(Issued::Done(Err(e), 0)),
                 };
-                t.started = Instant::now();
                 let len = rw_len(op.len);
                 let buf = unsafe { std::slice::from_raw_parts_mut(chunk.ptr, len as usize) };
+                // the bytes made before the op's clock starts (A4)
                 fill(&mut t.a, op, buf);
+                t.started = Instant::now();
                 let e = opcode::Write::new(f, chunk.ptr, len as u32).offset(op.offset as u64).build();
                 t.buf = Some(chunk);
                 e

@@ -627,6 +627,12 @@ pub struct Stats {
     pub answer_files: Vec<std::path::PathBuf>,
     pub lat: BTreeMap<OpKind, LatHist>,
     pub io_ns: u64,
+    /// The bytes of writes' buffers aeiou made (the payload generated, a content copied) and the
+    /// time it took, outside every op's time (A4).
+    #[serde(default)]
+    pub fill_ns: u64,
+    #[serde(default)]
+    pub fill_bytes: u64,
     pub expected_errors: u64,
     /// The calls a `trace` node's file shows failing that succeeded in this run, by op and
     /// errno (`mkdir EEXIST`): the system under test differs from the traced one.
@@ -825,6 +831,8 @@ impl Stats {
             self.lat.entry(*k).or_default().merge(h);
         }
         self.io_ns += o.io_ns;
+        self.fill_ns += o.fill_ns;
+        self.fill_bytes += o.fill_bytes;
         self.expected_errors += o.expected_errors;
         for (k, v) in &o.unreproduced_errors {
             *self.unreproduced_errors.entry(k.clone()).or_insert(0) += v;
@@ -1906,7 +1914,9 @@ impl ActorState {
 /// Issue the op through a blocking backend; `Ok(n)` is the count it returned (bytes, entries,
 /// or 0). The `sync` sink's whole backend, and what the `io_uring` loop runs inline for the
 /// ops the ring has no opcode for (`lseek`, `ioctl`, `readdir`) or the kernel lacks.
-pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState, rbuf: &mut Ring, wbuf: &mut Ring, op: &Op) -> std::io::Result<i64> {
+///
+/// A write's bytes are `wb`, made before the op's clock starts (`write_bytes`).
+pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState, rbuf: &mut Ring, wb: &[u8], op: &Op) -> std::io::Result<i64> {
     // a path in an object store is the object engine's, whatever the run's API
     if let Some((store, rest)) = sh.opts.endpoints.object(op.path) {
         return crate::object::issue(&store, rest, sh, a, rbuf, op);
@@ -1944,19 +1954,8 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
         }
         OpKind::Write => {
             let fd = a.fd(op.path)?;
-            let len = op.len as usize;
-            let buf: &[u8] = match &op.content {
-                // a declared content's words written as they are, as IOR writes its one buffer
-                // (A4): a write of whole words under a buffered cache needs no copy of them
-                Some(c) if len % 8 == 0 && len <= c.len() && !sh.opts.backend.direct() => &c[..len],
-                _ => {
-                    let buf = wbuf.slice(len)?;
-                    fill(a, op, buf);
-                    buf
-                }
-            };
             let off = if op.positioned || be.positional() { Some(op.offset) } else { None };
-            let n = be.write(&fd, buf, off)? as i64;
+            let n = be.write(&fd, wb, off)? as i64;
             if off.is_none() && op.bytes != op.len && n == op.len {
                 // a trace's short or failed write: keep the file position where the
                 // application's call left it, as a positional backend does
@@ -2104,13 +2103,45 @@ pub(crate) fn issue_timed(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState,
     if let Err(e) = reserve(sh, rbuf, wbuf, op) {
         return (Err(e), 0);
     }
+    // a write's bytes are made before its clock starts: the time is the call's, the making
+    // aeiou's, counted apart (A4)
+    let wb: &[u8] = if op.kind == OpKind::Write && sh.opts.endpoints.object(op.path).is_none() {
+        match write_bytes(sh, a, wbuf, op) {
+            Ok(b) => b,
+            Err(e) => return (Err(e), 0),
+        }
+    } else {
+        &[]
+    };
     let t = Instant::now();
-    let r = issue_blocking(be, sh, a, rbuf, wbuf, op);
+    let r = issue_blocking(be, sh, a, rbuf, wb, op);
     (r, t.elapsed().as_nanos() as u64)
 }
 
-/// A write's content: the positional payload of the object at the op's offset (§5).
+/// A write's bytes: a declared content's words as they are when the write is whole words under a
+/// buffered cache, as IOR writes its one buffer (A4: no copy); else a slice of the ring `fill`ed.
+fn write_bytes<'b>(sh: &Shared, a: &mut ActorState, wbuf: &'b mut Ring, op: &'b Op) -> std::io::Result<&'b [u8]> {
+    let len = op.len as usize;
+    match &op.content {
+        Some(c) if len % 8 == 0 && len <= c.len() && !sh.opts.backend.direct() => Ok(&c[..len]),
+        _ => {
+            let buf = wbuf.slice(len)?;
+            fill(a, op, buf);
+            Ok(buf)
+        }
+    }
+}
+
+/// A write's content: the positional payload of the object at the op's offset (§5). Timed and
+/// counted (`Stats::fill_ns`, `fill_bytes`): the bytes aeiou makes, which the application has.
 pub(crate) fn fill(a: &mut ActorState, op: &Op, buf: &mut [u8]) {
+    let t = Instant::now();
+    make(a, op, buf);
+    a.st.fill_ns += t.elapsed().as_nanos() as u64;
+    a.st.fill_bytes += buf.len() as u64;
+}
+
+fn make(a: &mut ActorState, op: &Op, buf: &mut [u8]) {
     // contract 0.41: a declared content's words, every write of an instance the same bytes at
     // its start, and past its last whole word each byte the low byte of its index (IOR's)
     if let Some(c) = op.content {
@@ -3764,6 +3795,15 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         s.takes,
         s.puts,
         s.expected_errors
+    )?;
+    // the bytes aeiou made for writes' buffers (the payload generated, a content copied): CPU the
+    // application spends on none of them, outside every op's time (A4)
+    writeln!(
+        out,
+        "write buffers made: {} in {}{}",
+        human_bytes(s.fill_bytes),
+        human_ns(s.fill_ns as i128),
+        if s.fill_ns > 0 { format!(" ({:.2} GB/s a thread)", s.fill_bytes as f64 / s.fill_ns as f64) } else { String::new() }
     )?;
     write_counters(out, &r.counters)?;
     if s.input_opens > 0 {

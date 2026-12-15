@@ -228,3 +228,31 @@ fn a_content_s_bytes_are_its_words_on_every_path() {
         }
     }
 }
+
+/// A4: the bytes aeiou makes for writes' buffers, and the time it takes, are reported apart from
+/// the ops' times: none for a content's whole words written as they are, every byte for a
+/// content's copy with a tail and for a namespace's generated payload.
+#[test]
+fn the_bytes_made_for_writes_are_reported_apart() {
+    for (what, xfer, content) in [("words", 4096, true), ("tail", 1001, true), ("payload", 4096, false)] {
+        let t = crate::common::tmpdir("callouts", &format!("fill-{what}"));
+        let root = t.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut d = doc(&[]);
+        d["params"]["xfer"]["default"] = json!(xfer);
+        if !content {
+            d["namespaces"]["w"].as_object_mut().unwrap().remove("content");
+        }
+        let ast = write(&t, &d);
+        let res = crate::common::results("callouts", &format!("fill-{what}"));
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "2", "--no-drop-caches"]).arg("--root").arg(&root).arg("--results").arg(res.prefix()).output().unwrap();
+        assert!(o.status.success(), "{what}: {}", out(&o));
+        let r = res.json();
+        let fill = &r["result"]["fill"];
+        let made = if what == "words" { 0 } else { 2 * 3 * xfer };
+        assert_eq!(fill["bytes"], json!(made), "{what}: {}", r["result"]);
+        assert_eq!(fill["ns"].as_u64().unwrap() > 0, made > 0, "{what}: {fill}");
+        let text = String::from_utf8_lossy(&o.stdout);
+        assert!(text.contains("write buffers made: "), "{what}: {text}");
+    }
+}

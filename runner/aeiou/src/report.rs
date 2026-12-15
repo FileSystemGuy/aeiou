@@ -168,6 +168,8 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
         }),
     );
     m.insert("io_ns".into(), json!(s.io_ns));
+    // the bytes aeiou made for writes' buffers, outside the ops' times (A4)
+    m.insert("fill".into(), json!({"bytes": s.fill_bytes, "ns": s.fill_ns}));
     m.insert("barriers".into(), json!(s.barriers));
     m.insert("barrier_wait_ns".into(), json!(s.barrier_wait_ns));
     m.insert("takes".into(), json!(s.takes));

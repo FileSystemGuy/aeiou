@@ -228,6 +228,22 @@ impl Sfc64 {
     }
 }
 
+/// Two streams' next bytes, `a`'s into `oa` and `b`'s into `ob`, each as `fill` makes it: their
+/// common whole words made in lockstep, two independent chains a step (A4: 1.36 times one
+/// stream's rate in `fill_range` on one core), the rest of each alone.
+pub fn fill_pair(a: &mut Sfc64, b: &mut Sfc64, oa: &mut [u8], ob: &mut [u8]) {
+    let words = oa.len().min(ob.len()) / 8;
+    let (ha, ta) = oa.split_at_mut(words * 8);
+    let (hb, tb) = ob.split_at_mut(words * 8);
+    for (wa, wb) in ha.chunks_exact_mut(8).zip(hb.chunks_exact_mut(8)) {
+        let (x, y) = (a.next_u64(), b.next_u64());
+        wa.copy_from_slice(&x.to_le_bytes());
+        wb.copy_from_slice(&y.to_le_bytes());
+    }
+    a.fill(ta);
+    b.fill(tb);
+}
+
 /// The stream bytes in each 4 KiB piece under compression ratio `compress`.
 pub fn random_per_piece(compress: u64) -> usize {
     PIECE.div_ceil(compress.max(1) as usize)
@@ -319,6 +335,8 @@ impl Filler {
         Filler { compress: compress.max(1), cache_seed: None, cache: Vec::new(), scratch: Vec::new(), cursor: None, skip: [0; 512] }
     }
 
+
+
     /// The first `out.len()` bytes (≤ 1 MiB) of the block seeded `seed`.
     pub fn fill_block(&mut self, seed: u64, out: &mut [u8]) {
         Self::generate(self.compress, seed, out, &mut self.scratch)
@@ -359,7 +377,14 @@ impl Filler {
             let seed = seed_of(block);
             // a container's next sample, a little past the last: the framing between skipped
             let next = matches!(&self.cursor, Some(c) if c.seed == seed && c.at <= in_block && in_block - c.at <= SKIP);
-            if in_block == 0 && n as u64 == BLOCK {
+            if in_block == 0 && n as u64 == BLOCK && buf.len() - done >= 2 * n && self.compress == 1 {
+                // two whole blocks of stream bytes in a row: their streams made in lockstep (A4;
+                // under compression the pieces' layout costs as much, and lockstep gains nothing)
+                let (a, b) = buf[done..done + 2 * n].split_at_mut(n);
+                fill_pair(&mut Sfc64::new(seed), &mut Sfc64::new(seed_of(block + 1)), a, b);
+                done += 2 * n;
+                continue;
+            } else if in_block == 0 && n as u64 == BLOCK {
                 self.fill_block(seed, &mut buf[done..done + n]);
             } else if next || in_block == 0 {
                 let r = random_per_piece(self.compress);
@@ -793,6 +818,27 @@ mod tests {
             f.fill_range(seed_of, at as u64, &mut got);
             assert_eq!(got, &whole[at..at + len], "at {at}");
             at += len + gap;
+        }
+    }
+
+    /// A range over several whole blocks (a large write, a file datagen makes) is each block's
+    /// bytes as `fill_block` makes it alone, at every compression and wherever the range begins:
+    /// blocks made two at a time in lockstep (A4) change no byte.
+    #[test]
+    fn a_range_over_several_blocks_is_each_block_made_alone() {
+        let b = BLOCK as usize;
+        for c in [1u64, 2, 3, 4, 7, 1000, MAX_COMPRESS] {
+            let seed_of = |k: u64| 7 * k + 3;
+            let mut whole = vec![0u8; 6 * b];
+            let mut one = Filler::new(c);
+            for k in 0..6 {
+                one.fill_block(seed_of(k as u64), &mut whole[k * b..(k + 1) * b]);
+            }
+            for (at, len) in [(0, 6 * b), (0, 5 * b), (0, 2 * b + 9), (b - 100, 3 * b), (17, 6 * b - 17), (2 * b, 3 * b), (b, b)] {
+                let mut got = vec![0u8; len];
+                Filler::new(c).fill_range(seed_of, at as u64, &mut got);
+                assert!(got == whole[at..at + len], "compress {c}: {len} bytes at {at}");
+            }
         }
     }
 
