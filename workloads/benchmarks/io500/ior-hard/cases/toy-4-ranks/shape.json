@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "ior_hard",
-      "ast_sha256": "e6503f9d85b9276a860a5757faae6846365ffb74bf7c3ad6173c3b0f8637bc82",
+      "ast_sha256": "1d24881c8b0741072134eb1ab30d47d80d93ae318b590e09d3427646e841da65",
       "params": "case.lock.json",
       "params_sha256": "a6c3abc7372b887b257f8d30b4932e8e15b50d13052f41ed0023e32830362a54",
       "replicas": 4,

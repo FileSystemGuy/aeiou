@@ -28,9 +28,9 @@ builder/
 
 ```
 ./dev.sh setup && cd builder     # the venv (and the runner) at the checkout's pins (DESIGN_REVIEW.md §3.82, §3.83)
-.venv/bin/aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*')   # each AST beside its script
+.venv/bin/aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*')   # each AST beside its script
 .venv/bin/pytest
-.venv/bin/aeiou-build --check $(find ../workloads -name '*.py' -not -path '*/kit/*')     # drift check (CI)
+.venv/bin/aeiou-build --check $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*')     # drift check (CI)
 .venv/bin/aeiou-params check ../workloads/model-loading/safetensors-load/safetensors_load.ast.json ../workloads/model-loading/safetensors-load/params/synthetic.params.json
 .venv/bin/aeiou-catalog check --workloads ../workloads --runner ../runner/target/release/aeiou   # the catalog (CI)
 ```
@@ -452,12 +452,22 @@ dict. The Rust validator must reject everything they reject.
   is the exact identity.
 - **`--hermetic`.** The script runs in a child `python -s -B` with a scrubbed environment
   (`PATH`, `PYTHONHASHSEED`, and `LANG` and `LC_ALL` set to `C.UTF-8`, only) and PEP 578 audit hooks that deny sockets,
-  subprocesses, every write, and reads outside the interpreter, its packages, the schema, and
-  the script's directory. Clocks (every `time.*` clock, `clock_gettime` included, `os.times`,
+  subprocesses, every write, and reads outside the interpreter, its packages, the schema,
+  the script's directory, and its class's shared module. Clocks (every `time.*` clock, `clock_gettime` included, `os.times`,
   `resource.getrusage`, `datetime.now`), entropy (`os.urandom`, `uuid`),
   and the unseeded `random` / `numpy.random` entry points are replaced with functions that
   raise `HermeticViolation`. The child returns the AST on stdout; the parent validates it again
   and writes the file.
+- **A class's shared module (2026-12-14, brief item 88's A5, `IO500_REGISTER.md` G16).** A
+  script at `CLASS/MECHANISM/SCRIPT.py` may import from `CLASS/lib/`, when there is one: the
+  directory is on its import path, readable under `--hermetic`, and every module in it held to
+  V38's naming check as the script is (an error names the module). Nothing else outside the
+  script's directory is readable, a sibling mechanism's included. The build lines above and
+  `./dev.sh` pass no script under `lib/` (nor `kit/`). The provenance block names the script
+  and its hash alone, not the shared modules': `--check`, which CI runs on every push, is what
+  holds each AST to the code it was built from. `workloads/benchmarks/io500/lib/io500.py`
+  holds IO500's phases, which `ior-easy`, `ior-hard`, `mdtest-easy`, `mdtest-hard`, and the
+  suite build from, every name a piece binds prefixed by a `tag` so the suite holds each once.
 - **`--twice`.** Two children with different `PYTHONHASHSEED` values; the hashes must agree.
   This catches set-iteration order, `id()`-based ordering, and the pid (which `--hermetic`
   leaves readable) without anticipating them

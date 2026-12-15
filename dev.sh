@@ -163,7 +163,7 @@ job_abstracts() {
     "$PY/python" "$ROOT/schema/check.py"
     # what this job does not build or install is deselected, never skipped: runner-integration runs it all
     (cd "$ROOT/builder" && AEIOU_WITHOUT=runner,formats,object,strace,header,minio AEIOU_REQUIRE=py-formats .venv/bin/pytest -q -n auto)
-    (cd "$ROOT/builder" && .venv/bin/aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*' | LC_ALL=C sort))
+    (cd "$ROOT/builder" && .venv/bin/aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*' | LC_ALL=C sort))
     # the parameter files fit their abstracts
     (cd "$ROOT/builder" && for f in $(find ../workloads -name '*params.json' | LC_ALL=C sort); do
         a=$(.venv/bin/python -c 'import json, sys; print(json.load(open(sys.argv[1]))["abstract"])' "$f")

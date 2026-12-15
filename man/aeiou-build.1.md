@@ -132,13 +132,13 @@ Build every committed abstract hermetically, twice, each beside its script:
 
 ```
 cd builder
-aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*')
+aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*')
 ```
 
 The drift check CI runs:
 
 ```
-aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*')
+aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*')
 ```
 
 A minimal script:

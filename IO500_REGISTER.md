@@ -11,7 +11,7 @@ in numbering: a fact found wrong is struck and corrected, never renumbered.
 Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
 `github.com/IO500/io500` at `81c4196` (2026-11-12); IOR and mdtest, `github.com/hpc/ior` at
 `e4e4578` (2026-10-23, IO500's `IOR_HASH`); pfind, `github.com/VI4IO/pfind` at `2742734`
-(IO500's `PFIND_HASH`, not yet read). IO500's rules: `io500.org/rules/submission`, read
+(IO500's `PFIND_HASH`, ~~not yet read~~ read 2026-12-14 for A5, with IOR's `md-workbench.c`). IO500's rules: `io500.org/rules/submission`, read
 2026-12-14. Paths below are `io500/src/…` and `ior/src/…`.
 
 ## Facts
@@ -131,6 +131,51 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   0.41's `content` (`actor.id << 32 | 777 + word`, 3,901 bytes, 2 replicas) are byte-identical
   to mdtest's (`cmp`).
 
+- **F17, pfind's calls (A5, 2026-12-14; `pfind.c` at `2742734`, the toy capture's find phase).**
+  Every rank resolves the start directory (`realpath`: `readlink`, `getcwd`) and opens it
+  (`opendir`, never closed: glibc's `openat(O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY)` and
+  `fstat`); rank 0 `lstat`s the timestamp file when `-newer` is given (`pfind.c` 162–170). A
+  directory is read by `opendir`, `getdents64` of 32 KiB until empty, and `closedir`
+  (`find_do_readdir`, 563–700). Of each entry, `.` and `..` skipped: a directory is queued
+  without a name test; any other is tested against `-name`, `*01*` turned into the unanchored
+  regex `.*01.*` (`pfind-options.c` 75–93), so a name matches when it contains `01`; a matching
+  one is `lstat`ed by path (`newfstatat`) only when a test needs its inode (`-newer` against
+  the timestamp's `st_ctime`, `-size 3901c`), else counted found with no call (`needs_stat`,
+  209–211, 650–668). `find-easy` (`mdtest-easy/`, `-name` alone) therefore issues no `stat`;
+  `find` (the whole data directory) and `find-hard` (`mdtest-hard/`) `stat` every matching name.
+  The rate is every non-directory entry seen, matched or not (`total_files`), over the slowest
+  rank's time from before `realpath` to the end of the walk (`pfind.c` 487, `phase_find.c`),
+  in kIOPS. IO500 always passes `-C` (count, no output) and `-q 10000`.
+- **F18, pfind's distribution (A5).** Rank 0 starts with the root and every other rank steals:
+  an idle rank asks a random rank (`rand() % size`) for half its queue (`pfind.c` 380–455);
+  the queue holds directories and the matching names waiting for their `lstat`, so one large
+  directory is read by one rank (no `-H`) while its `lstat`s are spread by stealing; the end is
+  a token passed round the ranks (277–318). Which rank reads which directory and `stat`s which
+  name follows timing. In the toy capture (two ranks, 1,000 items) each rank read about half
+  the directories and `stat`ed the names it read itself: nothing was stolen at that size.
+- **F19, the timestamp phase (A5).** Rank 0 alone `fopen(w)`s and closes
+  `RESULTS/timestampfile` (`phase_timestamp.c`): `openat(O_WRONLY|O_CREAT|O_TRUNC)`, `close`,
+  in the result directory, not the data directory. `find` alone has rank 0 `fopen(r)` it before
+  pfind starts (`phase_find.c` 19–26).
+- **F20, md-workbench (A5; `ior/src/md-workbench.c` at `e4e4578`, `phase_mdworkbench*.c`).**
+  IO500 runs it three times, `-1` (precreate), `-2 -R=2 -X` (two benchmark rounds, the read
+  verified), `-3` (cleanup), each `-D=10 -O=1 -t=0.0`, `-S` unset (3,901 bytes), and `-P` and `-I`
+  equal, set from mdtest-easy-write's rate when the config does not give them
+  (`precreatePerSet = rate × min(stonewall, 60) × 1000 / ranks / 10`; `phase_mdworkbench.c`),
+  with no stonewall. The tree: `DATA/mdworkbench/R_D/file-I`. Precreate: rank 0 `mkdir`s the
+  prefix, a barrier, then each rank `mkdir`s its ten sets and creates `P` files a set, item-major
+  (for each `f`, each `d`): create `WRONLY|CREAT`, one write of the size, close. A round: a
+  barrier, then `I` items of ten sets each: `stat`, open `RDONLY`, read, close, and `unlink` of
+  the item `f + start` of rank `r − (d+1)`'s set `d`, then a create and write of item
+  `P + f + start` for rank `r + (d+1)` in the same set, a FIFO window of `P` files a set; `start`
+  moves by `I` a round, kept between runs in `RESULTS/mdworkbench.status`. Cleanup: no barrier,
+  each rank unlinks its own remaining items (from `2I`), `rmdir`s its sets, rank 0 the prefix.
+  Content: IOR's `timestamp` pattern of the file's named rank (`writeRank`), not the writer's;
+  the round's read verified (`-X`). Its rate is the round's ops over the slowest rank's time.
+- **F21, IO500's loop around a phase (A5; `main.c` 420–478).** For each phase not a dummy, with
+  `drop-caches` set, every rank runs the drop command; then a barrier; then rank 0 times
+  `phase->run()`. A phase's printed time is rank 0's.
+
 How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
 1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
 (`ACLOCAL_PATH=/usr/share/aclocal`, else `PKG_CHECK_MODULES` goes unexpanded and autoconf blames
@@ -219,3 +264,36 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
 - **G9, contest: mdtest's second** (F14). An aeiou phase holds no sleep; a comparison of phase
   times with IO500's printed ones takes the second off IO500's, or compares rates, which hold
   none. The standalone arm (G5) runs mdtest with the same sleep.
+
+- **G12, contract: find's name test** (F17). The contract has no strings: an expression cannot
+  ask whether a name contains `01`. The names are the namespaces' patterns over integer fields
+  (`ior_file_easy.{rank:08}`, `file.mdtest.{owner}.{i}`, `file-{i}`), so the test is arithmetic
+  on the fields: a field of `w` digits (zero-padded, or `n` unpadded with its digit count)
+  contains `01` at digit `k` when `(n div 10^k) mod 100 = 1`, the `0` a real digit; the
+  literal parts of a pattern hold no `01` across a field's edge in IO500's names. Proposed: a
+  builder helper writing that arithmetic (no contract change), the literal-edge case refused.
+  **Decided 2026-12-14** (the user, A5's four questions, each as recommended). Not built yet.
+- **G13, contract: a content of the file's own rank** (F20). md-workbench writes each file with
+  the `timestamp` words of the rank its name carries, `(r + d + 1) mod ranks` in a round, not the
+  writer's; contract 0.41's content reads only `word`, the instance, and parameters (V48), so the
+  round's files would carry the writer's words. Rule 12 makes the bytes irrelevant to a valid
+  system and aeiou never verifies; F16's byte-identity would not hold for them. Proposed: the
+  content may read the written object's integer name fields (`field: NAME`), in 0.42 beside G10
+  and G11, made once a file rather than once an instance; or a stated limit. **Decided
+  2026-12-14**: the fields, in 0.42. Not built yet.
+- **G14, runner: pfind's distribution** (F18; D2 decided a fixed partition). Proposed: the
+  directories in the walk's order of the plan, directory `k` read by instance `k mod ranks`; the
+  `lstat`s of a directory's matching names spread over every instance, the `j`-th by
+  `(k + j) mod ranks`, as stealing spreads them at scale (F18's toy, where the reader `stat`ed
+  its own, is the small case); no wait between a directory's read and its names' `lstat`s, so a
+  rank may `stat` a name before its directory is read, a stated difference in order. **Decided
+  2026-12-14**: spread over every instance. Not built yet.
+- **G15, contest: md-workbench's counts** (F20). `-P` and `-I` come from mdtest-easy-write's rate,
+  against "never learn from the run": parameters (D1), the counts helper reading them from
+  IO500's `mdworkbench-create` result (its `Args:` line).
+- **G16, builder: the suite's shared phases** (D7). `aeiou-build --hermetic` denies reads outside
+  the script's directory, so `suite` cannot import its components' builders; D7's fallback
+  repeats them, held equal phase by phase by a test. ~~Open: the repeat, or the harness admitting
+  a class's shared module (`workloads/benchmarks/io500/lib/`).~~ **Decided 2026-12-14**: the
+  harness admits a class's shared module, `workloads/benchmarks/io500/lib/`, which every IO500
+  script imports. Not built yet.

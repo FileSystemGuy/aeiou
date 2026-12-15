@@ -20,7 +20,8 @@ def ast_path(name):
     return next(WORKLOADS.rglob(f"{name}.ast.json"))
 
 
-ABSTRACTS = sorted(p for p in WORKLOADS.rglob("*.py") if "kit" not in p.relative_to(WORKLOADS).parts)
+# a kit's scripts and a class's shared modules (`lib/`, A5) are not abstracts
+ABSTRACTS = sorted(p for p in WORKLOADS.rglob("*.py") if not {"kit", "lib"} & set(p.relative_to(WORKLOADS).parts))
 sys.path.insert(0, str(BUILDER))
 
 from aeiou import *  # noqa: E402
@@ -563,6 +564,61 @@ def test_hermetic_denies(tmp_path, poison, needle):
     # run it from tmp_path so the write poison's relative path lands there, not in the repo
     r = _run_cli(["-o", tmp_path, script], cwd=tmp_path)
     assert r.returncode == 0, r.stderr
+
+
+def _class_tree(tmp_path, lib_body):
+    """A class with a shared module and two mechanisms: `CLASS/lib/shared.py`, `CLASS/m/m.py`
+    importing it, and `CLASS/other/secret.py`, which no script may read."""
+    cls = tmp_path / "cls"
+    (cls / "lib").mkdir(parents=True)
+    (cls / "m").mkdir()
+    (cls / "other").mkdir()
+    (cls / "lib" / "shared.py").write_text(lib_body)
+    (cls / "other" / "secret.py").write_text("X = 1\n")
+    return cls
+
+
+_SHARED = ("from aeiou import const\n\n\n"
+           "def stats(actor, data, n):\n"
+           "    with actor.loop('i', n):\n"
+           "        actor.stat(actor.let('f', data.pick()))\n")
+_USER = ("from aeiou import Workload, const\n"
+         "from shared import stats\n"
+         "w = Workload('m')\nP = w.params(n=3)\n"
+         "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=10, size=const(1), seed=1)\n"
+         "with w.actor('a') as a:\n"
+         "    stats(a, ds, P.n)\n")
+
+
+def test_a_class_s_shared_module_is_imported_by_its_scripts(tmp_path):
+    # A5 (G16, decided 2026-12-14): a class's `lib/`, beside its mechanisms, is on the script's
+    # import path and readable under --hermetic; nothing else outside the script's directory is
+    cls = _class_tree(tmp_path, _SHARED)
+    script = cls / "m" / "m.py"
+    script.write_text(_USER)
+    r = _run_cli(["--hermetic", "--twice", "-o", tmp_path, script])
+    assert r.returncode == 0, r.stderr
+    out = emit.load(tmp_path / "m.ast.json")
+    inline = tmp_path / "inline"
+    inline.mkdir()
+    (inline / "m.py").write_text(_SHARED.replace("from aeiou import const\n\n\n", "") + _USER.replace("from shared import stats\n", ""))
+    r = _run_cli(["-o", inline, inline / "m.py"])
+    assert r.returncode == 0, r.stderr
+    assert emit.sha256(out) == emit.sha256(emit.load(inline / "m.ast.json")), "the same abstract as the code written inline"
+    # a sibling mechanism stays out of reach
+    script.write_text(_USER + "open(%r).read()\n" % str(cls / "other" / "secret.py"))
+    r = _run_cli(["--hermetic", "-o", tmp_path, script])
+    assert r.returncode == 1 and "denied" in r.stderr, r.stderr
+
+
+def test_a_shared_module_is_held_to_the_script_s_naming_rules(tmp_path):
+    # V38's check (brief item 86) reads the shared module as it reads the script
+    cls = _class_tree(tmp_path, _SHARED + "\n\ndef bad(x):\n    def inner():\n        x = 1\n        return x\n    return inner\n")
+    script = cls / "m" / "m.py"
+    script.write_text(_USER)
+    r = _run_cli(["-o", tmp_path, script])
+    assert r.returncode == 1, r.stderr
+    assert "shared.py" in r.stderr and "line 11" in r.stderr, r.stderr
 
 
 def test_build_twice_detects_hash_order_dependence(tmp_path):

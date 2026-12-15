@@ -17891,3 +17891,24 @@ and over a network the release is one more message after the last `Arrive`; whet
 at ten nodes waits for stage B's cluster, the comparison of rank 0's throughput with the
 others' with it. Held by `a_phase_s_cpu_is_its_instances_thread_time` and the two-host hook
 test's new assertions, both written first and failing.
+
+**Stage A5 proposed: `md-workbench`, `find`, and `suite` (2026-12-14; the user's "push, then
+start A5"; brief item 88; proposed, nothing built).** pfind at `2742734` and IOR's
+`md-workbench.c` read, with IO500's find, timestamp, and mdworkbench phases and its main loop:
+`IO500_REGISTER.md` F17 to F21, gaps G12 to G16. Each of the three needs no contract change but
+md-workbench's content (G13). *The order proposed:* (1) `md-workbench`, its toy case and a
+capture of IO500's extended mode at toy size (D6), the counts helper reading `-P` and `-I`
+(G15); (2) `find`, its own tree written first in a phase of its own, cases for the whole tree,
+easy, and hard, the name test the builder's arithmetic (G12), the partition G14's; (3) contract
+0.42, G10's `access`, G11's `permute`, and G13's content fields if chosen, the six abstracts
+regenerated; (4) `suite`, IO500's phases in `phase-definitions.h`'s order, a barrier (and the
+`drop_caches` hook when a case asks) before each (F21), the timestamp file in a namespace of its
+own (F19), cases `standard-toy` and `extended-toy`, and the use cases `standard` and
+`extended`, the latter's rnd4K reads waiting on (3). *For the user:* G12's arithmetic or a
+string expression; G13's content fields in 0.42 or a stated limit; G14's spread of the
+`lstat`s or the reader `stat`ing its own; G16's repeat or a shared module the harness admits.
+*Decided 2026-12-14* (the user chose the recommendation in all four): G12 the builder's
+arithmetic; G13 a content reading the written object's integer name fields, in 0.42; G14 the
+`lstat`s spread over every instance; G16 a class's shared module the harness admits. The order
+then: (0) the harness admitting `workloads/benchmarks/io500/lib/` and the four A3 scripts moved
+onto it, every AST byte-identical; then (1) to (4) as proposed.

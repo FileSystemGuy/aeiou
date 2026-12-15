@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "mdtest_easy",
-      "ast_sha256": "540c572cb7540f042866be934eeacc3a18523f51cdddefa2acbd2706378f16ce",
+      "ast_sha256": "5080310fd67a1eab245acaff5e0545c9ff270d79418910fd013b177c1cad8e74",
       "params": "case.lock.json",
       "params_sha256": "94263aa31180156a8c0cbdecb4b20e12f154970020e71da1179969505b6f40dc",
       "replicas": 4,

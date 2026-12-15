@@ -28,10 +28,16 @@ from .nodes import BuildError
 def _run_script(script: pathlib.Path) -> list:
     from .builder import Workload
     from . import scope
-    # V38's rule for the script's own names (brief item 86), read before it runs
-    bad = scope.shadowed(script.read_text(encoding="utf-8"), str(script))
+    # V38's rule for the script's own names (brief item 86), read before it runs, and for its
+    # class's shared modules (A5, G16), which it may import
+    lib = class_lib(script)
+    sources = [script, *(sorted(lib.glob("*.py")) if lib else [])]
+    bad = [e if src == script else f"{src.name}: {e}"
+           for src in sources for e in scope.shadowed(src.read_text(encoding="utf-8"), str(src))]
     if bad:
         raise BuildError("its names:\n  " + "\n  ".join(bad))
+    if lib and str(lib) not in sys.path:
+        sys.path.insert(0, str(lib))
     before = len(Workload._registry)
     runpy.run_path(str(script), run_name="__abstract__")
     made = Workload._registry[before:]
@@ -46,6 +52,14 @@ def _run_script(script: pathlib.Path) -> list:
     return made
 
 
+def class_lib(script) -> pathlib.Path | None:
+    """A class's shared module (brief item 88's A5, G16, decided 2026-12-14): `lib/` beside the
+    mechanisms of a class, `CLASS/lib/` for a script at `CLASS/MECHANISM/SCRIPT.py`, on the
+    script's import path and readable under --hermetic; None when there is none."""
+    lib = pathlib.Path(script).resolve().parent.parent / "lib"
+    return lib if lib.is_dir() else None
+
+
 def _child_main(argv=None):
     """Entry point of the isolated child: build, validate, print JSON."""
     ap = argparse.ArgumentParser()
@@ -58,7 +72,9 @@ def _child_main(argv=None):
         os.environ["AEIOU_SCHEMA_DIR"] = a.schema_dir
     if a.hermetic:
         from . import hermetic
-        hermetic.install(script, extra_read_roots=[a.schema_dir] if a.schema_dir else ())
+        roots = [a.schema_dir] if a.schema_dir else []
+        lib = class_lib(script)
+        hermetic.install(script, extra_read_roots=roots + ([lib] if lib else []))
     out = {}
     try:
         made = _run_script(script)
