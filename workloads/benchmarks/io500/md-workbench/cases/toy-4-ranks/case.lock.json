@@ -1,0 +1,32 @@
+{
+  "lock_version": 1,
+  "name": "md-workbench/toy-4-ranks",
+  "runs": [
+    {
+      "name": "md_workbench",
+      "abstract": "benchmarks/io500/md-workbench/md_workbench.ast.json",
+      "ast_sha256": "7d4c494c138ac11adf6f9a0903e5cee441c9c1fab6ed1e50bb74b883421f322e",
+      "params": {
+        "obj_bytes": {"default": 3901},
+        "per_round": {"default": 100},
+        "pp": {"default": 1},
+        "precreate": {"default": 100},
+        "signature": {"default": 430036689},
+        "tp": {"default": 1}
+      },
+      "sources": {
+        "obj_bytes": "abstract",
+        "per_round": "benchmarks/io500/md-workbench/cases/toy-4-ranks/params.json",
+        "pp": "abstract",
+        "precreate": "benchmarks/io500/md-workbench/cases/toy-4-ranks/params.json",
+        "signature": "benchmarks/io500/md-workbench/cases/toy-4-ranks/params.json",
+        "tp": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/md-workbench/cases/toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/md-workbench/cases/toy-4-ranks/params.json", "sha256": "30771d4459290c06cc6312803bb763e2591b312add50b3bbbada36b32d5a494e"}]
+  }
+}

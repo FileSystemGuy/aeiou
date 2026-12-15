@@ -233,3 +233,101 @@ def mdtest_hard_delete(r, top, item, *, items, stride, ranks, tag=""):
         with r.when(gpu_id == 0):
             r.rmdir(top.object(name="mdtest-hard/test-dir.0-0/mdtest_tree.0"))
             r.rmdir(top.object(name="mdtest-hard/test-dir.0-0"))
+
+
+# ---- md-workbench -----------------------------------------------------------------------------
+
+MDW_SETS = 10          # IO500's -D=10
+MDW_ROUNDS = 2         # IO500's -R=2 in mdworkbench-bench
+MDW_DIRMODE = 0o775    # md-workbench.c's DIRMODE
+
+
+def mdworkbench_namespaces(w, seed, size, words):
+    """md-workbench's sets, `mdworkbench/RANK_SET`, and its objects, `mdworkbench/RANK_SET/file-I`,
+    `size` bytes of `words` (F20)."""
+    sets = w.namespace("mdworkbench_set", pattern="{base}/{rank}_{d}", fields={"base": str, "rank": int, "d": int},
+                       size=0, seed=seed)
+    objs = w.namespace("mdworkbench_obj", pattern="{base}/{rank}_{d}/file-{i}",
+                       fields={"base": str, "rank": int, "d": int, "i": int}, size=size, seed=seed, content=words)
+    return sets, objs
+
+
+def _mdw_timed(a, label):
+    """md-workbench's timer for a phase (F20): from the phase's start on each rank to its last op;
+    its time the slowest rank's, its end a reduction rank 0 waits for (`end_phase`)."""
+    return a.let(f"{label}_t0", clock())
+
+
+def _mdw_done(a, label, t0, items):
+    t1 = a.let(f"{label}_t1", clock())
+    a.barrier("global")                       # end_phase's reductions: rank 0 has every rank's
+    a.emit(f"{label}_start", t0, "min")
+    a.emit(f"{label}_end", t1, "max")
+    a.emit(f"{label}_ns", t1 - t0, "max")
+    a.emit(f"{label}_items", items, "sum")
+
+
+def mdworkbench_create(r, top, sets, objs, *, precreate, size, tag=""):
+    """mdworkbench-create (`-1`, F20): rank 0 makes the prefix, a barrier, then each rank makes
+    its ten sets and creates `precreate` objects a set, item-major: create, one write of the
+    size (`lseek`, `write`), close."""
+    with r.phase("mdworkbench-create"):
+        with r.when(gpu_id == 0):
+            r.mkdir(top.object(name="mdworkbench"), mode=MDW_DIRMODE)
+        r.barrier("global")
+        t0 = _mdw_timed(r, f"{tag}mwcreate")
+        with r.loop(f"{tag}mwc_d", MDW_SETS) as d:
+            r.mkdir(sets.object(base="mdworkbench", rank=gpu_id, d=d), mode=MDW_DIRMODE)
+        with r.loop(f"{tag}mwc_f", precreate) as f:
+            with r.loop(f"{tag}mwc_fd", MDW_SETS) as d:
+                h = r.let(f"{tag}mwc_h", objs.object(base="mdworkbench", rank=gpu_id, d=d, i=f))
+                r.open(h, "RDWR|CREAT", mode=0o664)
+                r.lseek(h, 0, "SET")
+                r.write(h, size)
+                r.close(h)
+        _mdw_done(r, f"{tag}mwcreate", t0, precreate * MDW_SETS)
+
+
+def mdworkbench_bench(r, objs, *, precreate, per_round, size, ranks, tag=""):
+    """mdworkbench-bench (`-2 -R=2 -X`, F20): two rounds, each a barrier then `per_round` items of
+    the ten sets: of rank r − (d+1)'s set d, item `f + start` stated, opened, read whole, closed,
+    and removed; then item `precreate + f + start` of rank r + (d+1)'s set d created and written.
+    `start` moves by `per_round` a round."""
+    with r.phase("mdworkbench-bench"):
+        for g in range(MDW_ROUNDS):
+            r.barrier("global")
+            t0 = _mdw_timed(r, f"{tag}mwbench{g}")
+            with r.loop(f"{tag}mwb{g}_f", per_round) as f:
+                with r.loop(f"{tag}mwb{g}_d", MDW_SETS) as d:
+                    prev = f + g * per_round
+                    reader = (gpu_id + MDW_SETS * ranks - (d + 1)) % ranks
+                    old = r.let(f"{tag}mwb{g}_old", objs.object(base="mdworkbench", rank=reader, d=d, i=prev))
+                    r.stat(old)
+                    r.open(old, "RDONLY")
+                    r.lseek(old, 0, "SET")
+                    r.read(old, size)
+                    r.close(old)
+                    r.unlink(old)
+                    new = r.let(f"{tag}mwb{g}_new", objs.object(base="mdworkbench", rank=(gpu_id + d + 1) % ranks, d=d,
+                                                                 i=precreate + prev))
+                    r.open(new, "RDWR|CREAT", mode=0o664)
+                    r.lseek(new, 0, "SET")
+                    r.write(new, size)
+                    r.close(new)
+            _mdw_done(r, f"{tag}mwbench{g}", t0, per_round * MDW_SETS)
+
+
+def mdworkbench_delete(r, top, sets, objs, *, precreate, per_round, tag=""):
+    """mdworkbench-delete (`-3`, F20): no barrier of its own; each rank removes its objects still
+    there, from item 2 × `per_round`, set by set, and each set; then, once rank 0 has every
+    rank's reduction, rank 0 removes the prefix."""
+    with r.phase("mdworkbench-delete"):
+        t0 = _mdw_timed(r, f"{tag}mwdelete")
+        start = MDW_ROUNDS * per_round
+        with r.loop(f"{tag}mwd_d", MDW_SETS) as d:
+            with r.loop(f"{tag}mwd_f", precreate) as f:
+                r.unlink(objs.object(base="mdworkbench", rank=gpu_id, d=d, i=f + start))
+            r.rmdir(sets.object(base="mdworkbench", rank=gpu_id, d=d))
+        _mdw_done(r, f"{tag}mwdelete", t0, precreate * MDW_SETS)
+        with r.when(gpu_id == 0):
+            r.rmdir(top.object(name="mdworkbench"))

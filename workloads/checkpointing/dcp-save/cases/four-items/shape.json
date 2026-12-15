@@ -76,7 +76,7 @@
           "class": null
         },
         "skew": {
-          "value": 0.0139726,
+          "value": 0.01,
           "spread": 0.0,
           "class": "uniform"
         }

@@ -17912,3 +17912,23 @@ arithmetic; G13 a content reading the written object's integer name fields, in 0
 `lstat`s spread over every instance; G16 a class's shared module the harness admits. The order
 then: (0) the harness admitting `workloads/benchmarks/io500/lib/` and the four A3 scripts moved
 onto it, every AST byte-identical; then (1) to (4) as proposed.
+
+**Stage A5, steps 0 and 1 built (2026-12-14).** Step 0: `aeiou-build` puts a class's `lib/` on
+the import path and under the hermetic read roots, the module held to V38 as the script is; the
+four A3 scripts import `workloads/benchmarks/io500/lib/io500.py`, every AST byte-identical
+(f9edf22). Step 1: `md_workbench` (`workloads/benchmarks/io500/md-workbench/`), its three phases
+in the lib, a toy case of 4 ranks, `precreate = per_round = 100`, judged `accepted` on all 31
+rows against a capture of IO500's extended mode, every md-workbench call matched by count; the
+counts helper reads `-P`, `-I`, and `-G` from a phase's `Args:` line and the ranks from its
+`Nodemap:` (G15). *Found on the way:* `dry-run --metrics` walks each instance with metrics of its
+own and merges them, and a file's key was a counter of each walk's own, so the merge took
+different instances' files for one: md-workbench's objects counted 4,300 where the trace has
+12,000 and both popularity rows of the top 10 % fell outside. The user chose (2026-12-14) a key
+from the path, with how many times its name was unlinked, the same in every instance, over a key
+per instance (a file one rank writes and another reads would be two) or leaving the rows
+unjudged; a walk's own keys (data a truncate ended) carry the instance's ordinal. Every capture's
+verdict unchanged; of the 32 shapes remeasured (`aeiou-catalog write --all-shapes`) only the
+skew of dcp-save's and dcp-load's six cases moved, each still `uniform`: dcp-save's two to
+exactly 1 % (from 1.4 and 1.5 %, two ranks' shard files taken for one), dcp-load's by less
+than 0.1 point; a name one instance makes again after another
+unlinked it is one file in the merge, a stated limit. `runner/REFERENCE.md` §10.

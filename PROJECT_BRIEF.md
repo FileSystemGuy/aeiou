@@ -2480,7 +2480,13 @@ numbers; the order is this note's.
     capture judged `accepted`, READMEs, and catalog entries, and the counts helper
     `workloads/benchmarks/io500/kit/io500_counts.py` (`DESIGN_REVIEW.md` §3.100, "Stage A3,
     built"); open for the user, `IO500_REGISTER.md` G10 (`access` and `statfs`) and G11 (rnd4K's
-    permutation). Next: A4.
+    permutation). ~~Next: A4.~~ A4 the same day (the profile and its fixes, the generator, each
+    phase's CPU, the coordinator's, and barrier release latency; its ten-node comparison is stage
+    B's). A5 begun the same day: G12 to G16 decided; step 0, the class's shared module
+    `workloads/benchmarks/io500/lib/`; step 1, `md-workbench` with its toy case judged
+    `accepted` and the counts helper reading `-P`, `-I`, and `-G`, with `dry-run --metrics`
+    keying a file by its path across instances (`DESIGN_REVIEW.md` §3.100, "Stage A5, steps 0
+    and 1 built"). Next: A5's `find`.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

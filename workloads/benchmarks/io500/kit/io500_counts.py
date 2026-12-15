@@ -1,10 +1,10 @@
-"""The parameters of IO500's four IOR and mdtest phases from the result directory of a real IO500
+"""The parameters of IO500's IOR, mdtest, and md-workbench phases from the result directory of a real IO500
 run (`IO500_REGISTER.md` F5 and G6): the counts are the clock's, so a case is sized from a run.
 
     io500_counts.py RESULTS_DIR -o OUT_DIR
 
 writes `ior_easy.params.json`, `ior_hard.params.json`, `mdtest_easy.params.json`, and
-`mdtest_hard.params.json` into OUT_DIR, each phase's whose result file is there, and prints the
+`mdtest_hard.params.json`, and `md_workbench.params.json` into OUT_DIR, each phase's whose result file is there, and prints the
 `--replicas` the run had. Every rank goes on to the largest count any reached (stonewalling's
 wear-out), so a count is the largest:
 
@@ -14,7 +14,11 @@ wear-out), so a count is the largest:
   ran (`mdtest.c` 1478): a later phase's first, the count the stat, read, and delete phases take
   from the status file, else the write's, the largest after the wear-out (1228); the ranks from
   the text file's `N tasks, M files` (2668), printed at mdtest's start with the configured count,
-  so never its M.
+  so never its M;
+- md-workbench (G15): its `Args:` line (`md-workbench.c`), `-P` and `-I` the counts IO500 passed
+  (from mdtest-easy-write's rate unless its configuration sets them; md-workbench is never
+  stonewalled, `-t=0.0`), `-G` the signature its timestamp words carry, the same in all three
+  phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first.
 
 IO500's status files (`*.stonewall`) are not read: its cleanup removes them.
 """
@@ -69,15 +73,29 @@ def mdtest(res, phase):
     return None
 
 
+def mdworkbench(res):
+    """(ranks, {precreate, per_round, signature}) of md-workbench, or None when it did not run."""
+    for stage in ("delete", "bench", "create"):
+        name = f"mdworkbench-{stage}.txt"
+        t = _text(res, name)
+        if t is not None:
+            args = _one(t, r"^Args: (.*)$", name, "'Args:'").group(1)
+            flag = lambda f: int(_one(args, rf'"-{f}=(\d+)"', name, f"-{f} in its 'Args:'").group(1))
+            ranks = len(_one(t, r"^Nodemap: (\S+)", name, "'Nodemap:'").group(1))
+            return ranks, {"precreate": flag("P"), "per_round": flag("I"), "signature": flag("G")}
+    return None
+
+
 def counts(res):
     """{abstract: values} and the ranks, over the phases that ran."""
     got, ranks = {}, {}
-    for phase, read in (("ior-easy", ior), ("ior-hard", ior), ("mdtest-easy", mdtest), ("mdtest-hard", mdtest)):
+    for phase, read in (("ior-easy", ior), ("ior-hard", ior), ("mdtest-easy", mdtest), ("mdtest-hard", mdtest),
+                        ("md-workbench", lambda res, _: mdworkbench(res))):
         r = read(res, phase)
         if r is not None:
             ranks[phase], got[phase.replace("-", "_")] = r
     if not got:
-        raise Refused(f"{res}: no ior-easy, ior-hard, mdtest-easy, or mdtest-hard result file")
+        raise Refused(f"{res}: no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result file")
     if len(set(ranks.values())) > 1:
         a, b = sorted(set(ranks.values()))[:2]
         raise Refused(f"{res}: the phases ran on {a} and {b} ranks ({', '.join(f'{k} {v}' for k, v in ranks.items())})")

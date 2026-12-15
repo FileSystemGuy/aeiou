@@ -2271,6 +2271,33 @@ def test_io500_counts_takes_mdtests_count_from_a_later_phase_before_the_write(tm
     assert values_of(json.loads((out / "mdtest_hard.params.json").read_text())) == {"items": 500}
 
 
+# md-workbench's first lines (md-workbench.c's "Args:" and "Nodemap:", a character a rank): IO500
+# passes the counts it set, never stonewalled (-t=0.0), and one signature to its three phases
+MDW = ('Args: ./md-workbench "--dataPacketType=timestamp" "--process-reports" "-a" "POSIX" "-o=./datafiles/mdworkbench" '
+       '"-t=0.000000" "-O=1" "--run-info-file=./results/mdworkbench.status" "-D=10" "-G=430036689" "-P=%d" "-I=%d" "%s"\n'
+       'Nodemap: 1111\nMD-Workbench total objects: 16000 workingset size: 14.881 MiB\n')
+
+
+def test_io500_counts_writes_md_workbenchs_counts_and_signature(tmp_path):
+    """G15: `-P` and `-I` are IO500's (from mdtest-easy-write's rate unless its configuration gives
+    them), `-G` the signature its timestamp words carry; a later phase's are read first."""
+    res = _results(tmp_path / "results", {"mdworkbench-create.txt": MDW % (100, 100, "-1"),
+                                          "mdworkbench-bench.txt": MDW % (120, 90, "-2")})
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0, r.stderr
+    p = json.loads((out / "md_workbench.params.json").read_text())
+    assert p["abstract"] == "md_workbench"
+    assert values_of(p) == {"precreate": 120, "per_round": 90, "signature": 430036689}
+    assert "--replicas 4" in r.stdout
+    res = _results(tmp_path / "bad", {"mdworkbench-create.txt": "Nodemap: 11\n"})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "mdworkbench-create.txt: no 'Args:' line" in r.stderr
+    res = _results(tmp_path / "two", {"mdworkbench-create.txt": MDW % (1, 1, "-1"), "mdtest-easy-write.txt": "8 tasks, 8 files\n",
+                                      "mdtest-easy-write.csv": _csv(1)})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "4 and 8 ranks" in r.stderr
+
+
 def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_path):
     res = _results(tmp_path / "a", {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE.replace("tasks               : 4", "tasks               : 8")})
     r, _ = _counts(tmp_path, res)
@@ -2283,6 +2310,6 @@ def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_
     assert r.returncode == 1 and "mdtest-easy-write.csv: no 'all,ITEMS' line" in r.stderr
     res = _results(tmp_path / "c", {"result.txt": ""})
     r, _ = _counts(tmp_path, res)
-    assert r.returncode == 1 and "no ior-easy, ior-hard, mdtest-easy, or mdtest-hard result" in r.stderr
+    assert r.returncode == 1 and "no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result" in r.stderr
     r, _ = _counts(tmp_path, tmp_path / "none")
     assert r.returncode == 2 and "no such directory" in r.stderr

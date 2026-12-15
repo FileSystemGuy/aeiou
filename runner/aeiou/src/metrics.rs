@@ -205,6 +205,12 @@ pub struct Metrics {
     /// (`O_TRUNC`, a truncate to 0) holds new data, a new object.
     data_keys: HashMap<u64, u64>,
     next_key: u64,
+    /// What sets this walk's own keys (`fresh`) apart from another's: a dry run walks each
+    /// instance with metrics of its own and merges them (`dryrun.rs`); 0 for a trace's.
+    pub salt: u64,
+    /// How many times each name was unlinked while it named a file, so a name made again is
+    /// another file (`file`).
+    unlinks: HashMap<Box<str>, u64>,
 }
 
 impl std::fmt::Debug for Instance {
@@ -554,17 +560,25 @@ impl Metrics {
         Metrics { opts_block: o.block.map(|b| b.max(1)), ..Default::default() }
     }
 
+    /// A key no file has and no other walk makes: the salt above bit 40, below bit 63.
     fn fresh(&mut self) -> u64 {
         self.next_key += 1;
-        self.next_key
+        (self.salt << 40) + self.next_key
     }
 
-    /// The file `path` names, a new one if it names none: what an open holds.
+    /// The file `path` names, a new one if it names none: what an open holds. Its key is the
+    /// path's hash and how many times the name was unlinked while naming a file, with bit 63
+    /// set (`fresh`'s keys never have it): so the instances of a dry run, each walked with
+    /// metrics of its own and merged, agree on a file they share and never on two files
+    /// (brief item 88's A5; before, a counter of each walk's own, so the merge took different
+    /// instances' files for one). A name made again by another instance after an unlink is
+    /// one file in the merge: a stated limit.
     pub fn file(&mut self, path: &str) -> u64 {
         if let Some(f) = self.names.get(path) {
             return *f;
         }
-        let f = self.fresh();
+        let made = self.unlinks.get(path).copied().unwrap_or(0);
+        let f = (xxh3_64(path.as_bytes()) ^ made.wrapping_mul(0x9e37_79b9_7f4a_7c15)) | 1 << 63;
         self.names.insert(path.into(), f);
         f
     }
@@ -616,7 +630,9 @@ impl Metrics {
 
     /// An `unlink`: the name names no file; an open of it keeps it.
     pub fn unlinked(&mut self, path: &str) {
-        self.names.remove(path);
+        if self.names.remove(path).is_some() {
+            *self.unlinks.entry(path.into()).or_insert(0) += 1;
+        }
     }
 
     /// A `fallocate` of `[off, off + len)` with `mode` (`linux/falloc.h` bits): a hole punched
@@ -753,7 +769,7 @@ impl Metrics {
     }
 
     fn check_size(&self) -> Result<()> {
-        if self.blocks.len() > MAX_ENTRIES || self.objects.len() > MAX_ENTRIES || self.bytes.pieces.len() > MAX_ENTRIES || self.names.len() > MAX_ENTRIES || self.data_keys.len() > MAX_ENTRIES {
+        if self.blocks.len() > MAX_ENTRIES || self.objects.len() > MAX_ENTRIES || self.bytes.pieces.len() > MAX_ENTRIES || self.names.len() > MAX_ENTRIES || self.data_keys.len() > MAX_ENTRIES || self.unlinks.len() > MAX_ENTRIES {
             bail!("--metrics: more than {MAX_ENTRIES} distinct byte ranges, blocks, objects, or names over all instances");
         }
         Ok(())
@@ -1661,6 +1677,34 @@ fn out_of(m: &Metrics, ops: u64, counts: BTreeMap<String, u64>, bytes_read: u64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dry run walks each instance with metrics of its own and merges them (brief item 88's
+    /// A5): a file two instances touch is one file, two files are never one, and a name
+    /// unlinked and made again names another file.
+    #[test]
+    fn merged_instances_agree_on_a_shared_file_and_never_on_two() {
+        let (mut a, mut b) = (Metrics::new(Opts { block: None }), Metrics::new(Opts { block: None }));
+        a.salt = 1;
+        b.salt = 2;
+        let (ax, by) = (a.file("d/x"), b.file("d/y"));
+        a.data(W, ax, 0, 10, 10, 1).unwrap();
+        b.data(W, by, 0, 10, 10, 1).unwrap();
+        let bx = b.file("d/x");
+        b.data(R, bx, 0, 10, 10, 2).unwrap();
+        assert_eq!(ax, bx, "one path, one file, whichever instance reaches it");
+        assert_ne!(ax, by);
+        a.merge(&b);
+        let p = a.popularity_objects();
+        assert_eq!((p.distinct, p.accesses), (2, 3), "{p:?}");
+        let x = a.file("z");
+        a.unlinked("z");
+        assert_ne!(a.file("z"), x, "made again after its unlink: another file");
+        // the keys a walk makes for data that is gone are its own
+        let (mut c, mut d) = (Metrics::new(Opts { block: None }), Metrics::new(Opts { block: None }));
+        c.salt = 1;
+        d.salt = 2;
+        assert_ne!(c.fresh(), d.fresh());
+    }
 
     #[test]
     fn buckets_keep_three_bits() {

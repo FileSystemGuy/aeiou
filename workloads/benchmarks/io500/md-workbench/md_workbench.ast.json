@@ -1,0 +1,1350 @@
+{
+  "ast": "0.41",
+  "name": "md_workbench",
+  "doc": "IO500's md-workbench: 3,901-byte objects in ten sets a rank, precreated, then two rounds of stat, read, remove, and create across the neighbouring ranks' sets, then removed, as IO500 runs md-workbench in its extended mode.",
+  "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "precreate": {
+      "unit": "count",
+      "doc": "objects a set precreated (-P): IO500's precreatePerSet, from mdtest-easy-write's rate unless set (G15)",
+      "kind": "int"
+    },
+    "per_round": {
+      "unit": "count",
+      "doc": "items a set a round (-I): IO500's filesPerProc, equal to precreate unless set (G15)",
+      "kind": "int"
+    },
+    "obj_bytes": {
+      "default": 3901,
+      "unit": "bytes",
+      "doc": "md-workbench's -S: every object's size, its default under IO500"
+    },
+    "signature": {
+      "default": 4711,
+      "unit": "count",
+      "doc": "md-workbench's timestamp signature (-G): IO500 hashes the phase's name with the run's start time, so it changes every run; its words are rank << 32 | signature + i"
+    }
+  },
+  "namespaces": {
+    "io500_dirs": {
+      "pattern": "{name}",
+      "fields": {
+        "name": "str"
+      },
+      "size": 0,
+      "seed": 1069063
+    },
+    "mdworkbench_set": {
+      "pattern": "{base}/{rank}_{d}",
+      "fields": {
+        "base": "str",
+        "rank": "int",
+        "d": "int"
+      },
+      "size": 0,
+      "seed": 1069063
+    },
+    "mdworkbench_obj": {
+      "pattern": "{base}/{rank}_{d}/file-{i}",
+      "fields": {
+        "base": "str",
+        "rank": "int",
+        "d": "int",
+        "i": "int"
+      },
+      "size": {
+        "param": "obj_bytes"
+      },
+      "seed": 1069063,
+      "content": {
+        "word": {
+          "add": [
+            {
+              "add": [
+                {
+                  "mul": [
+                    {
+                      "actor": "id"
+                    },
+                    4294967296
+                  ]
+                },
+                {
+                  "param": "signature"
+                }
+              ]
+            },
+            {
+              "word": {}
+            }
+          ]
+        }
+      }
+    },
+    "ior_easy_file": {
+      "pattern": "{dir}/ior_file_easy.{rank:08}",
+      "fields": {
+        "dir": "str",
+        "rank": "int"
+      },
+      "size": 0,
+      "seed": 1069063
+    }
+  },
+  "actors": {
+    "rank": {
+      "count": {
+        "param": "replicas"
+      },
+      "body": [
+        {
+          "phase": {
+            "name": "setup",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "barrier": {
+            "scope": "global"
+          }
+        },
+        {
+          "phase": {
+            "name": "mdworkbench-create",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdworkbench"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "mwcreate_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "mwc_d",
+                  "to": 10,
+                  "body": [
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "mdworkbench_set",
+                            "fields": {
+                              "base": "mdworkbench",
+                              "rank": {
+                                "actor": "id"
+                              },
+                              "d": {
+                                "index": "mwc_d"
+                              }
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "loop": {
+                  "index": "mwc_f",
+                  "to": {
+                    "param": "precreate"
+                  },
+                  "body": [
+                    {
+                      "loop": {
+                        "index": "mwc_fd",
+                        "to": 10,
+                        "body": [
+                          {
+                            "let": {
+                              "name": "mwc_h",
+                              "value": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "actor": "id"
+                                    },
+                                    "d": {
+                                      "index": "mwc_fd"
+                                    },
+                                    "i": {
+                                      "index": "mwc_f"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "open": {
+                              "file": {
+                                "ref": "mwc_h"
+                              },
+                              "flags": [
+                                "RDWR",
+                                "CREAT"
+                              ],
+                              "mode": 436
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "mwc_h"
+                              },
+                              "offset": 0,
+                              "whence": "SET"
+                            }
+                          },
+                          {
+                            "write": {
+                              "file": {
+                                "ref": "mwc_h"
+                              },
+                              "len": {
+                                "param": "obj_bytes"
+                              }
+                            }
+                          },
+                          {
+                            "close": {
+                              "file": {
+                                "ref": "mwc_h"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "let": {
+                  "name": "mwcreate_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwcreate_start",
+                  "value": {
+                    "ref": "mwcreate_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwcreate_end",
+                  "value": {
+                    "ref": "mwcreate_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwcreate_ns",
+                  "value": {
+                    "sub": [
+                      {
+                        "ref": "mwcreate_t1"
+                      },
+                      {
+                        "ref": "mwcreate_t0"
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwcreate_items",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "precreate"
+                      },
+                      10
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdworkbench-bench",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "mwbench0_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "mwb0_f",
+                  "to": {
+                    "param": "per_round"
+                  },
+                  "body": [
+                    {
+                      "loop": {
+                        "index": "mwb0_d",
+                        "to": 10,
+                        "body": [
+                          {
+                            "let": {
+                              "name": "mwb0_old",
+                              "value": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "mod": [
+                                        {
+                                          "sub": [
+                                            {
+                                              "add": [
+                                                {
+                                                  "actor": "id"
+                                                },
+                                                {
+                                                  "mul": [
+                                                    10,
+                                                    {
+                                                      "param": "replicas"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "add": [
+                                                {
+                                                  "index": "mwb0_d"
+                                                },
+                                                1
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "param": "replicas"
+                                        }
+                                      ]
+                                    },
+                                    "d": {
+                                      "index": "mwb0_d"
+                                    },
+                                    "i": {
+                                      "add": [
+                                        {
+                                          "index": "mwb0_f"
+                                        },
+                                        {
+                                          "mul": [
+                                            0,
+                                            {
+                                              "param": "per_round"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "stat": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              }
+                            }
+                          },
+                          {
+                            "open": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              },
+                              "flags": [
+                                "RDONLY"
+                              ]
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              },
+                              "offset": 0,
+                              "whence": "SET"
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              },
+                              "len": {
+                                "param": "obj_bytes"
+                              }
+                            }
+                          },
+                          {
+                            "close": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              }
+                            }
+                          },
+                          {
+                            "unlink": {
+                              "file": {
+                                "ref": "mwb0_old"
+                              }
+                            }
+                          },
+                          {
+                            "let": {
+                              "name": "mwb0_new",
+                              "value": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "mod": [
+                                        {
+                                          "add": [
+                                            {
+                                              "add": [
+                                                {
+                                                  "actor": "id"
+                                                },
+                                                {
+                                                  "index": "mwb0_d"
+                                                }
+                                              ]
+                                            },
+                                            1
+                                          ]
+                                        },
+                                        {
+                                          "param": "replicas"
+                                        }
+                                      ]
+                                    },
+                                    "d": {
+                                      "index": "mwb0_d"
+                                    },
+                                    "i": {
+                                      "add": [
+                                        {
+                                          "param": "precreate"
+                                        },
+                                        {
+                                          "add": [
+                                            {
+                                              "index": "mwb0_f"
+                                            },
+                                            {
+                                              "mul": [
+                                                0,
+                                                {
+                                                  "param": "per_round"
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "open": {
+                              "file": {
+                                "ref": "mwb0_new"
+                              },
+                              "flags": [
+                                "RDWR",
+                                "CREAT"
+                              ],
+                              "mode": 436
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "mwb0_new"
+                              },
+                              "offset": 0,
+                              "whence": "SET"
+                            }
+                          },
+                          {
+                            "write": {
+                              "file": {
+                                "ref": "mwb0_new"
+                              },
+                              "len": {
+                                "param": "obj_bytes"
+                              }
+                            }
+                          },
+                          {
+                            "close": {
+                              "file": {
+                                "ref": "mwb0_new"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "let": {
+                  "name": "mwbench0_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench0_start",
+                  "value": {
+                    "ref": "mwbench0_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench0_end",
+                  "value": {
+                    "ref": "mwbench0_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench0_ns",
+                  "value": {
+                    "sub": [
+                      {
+                        "ref": "mwbench0_t1"
+                      },
+                      {
+                        "ref": "mwbench0_t0"
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench0_items",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "per_round"
+                      },
+                      10
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "mwbench1_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "mwb1_f",
+                  "to": {
+                    "param": "per_round"
+                  },
+                  "body": [
+                    {
+                      "loop": {
+                        "index": "mwb1_d",
+                        "to": 10,
+                        "body": [
+                          {
+                            "let": {
+                              "name": "mwb1_old",
+                              "value": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "mod": [
+                                        {
+                                          "sub": [
+                                            {
+                                              "add": [
+                                                {
+                                                  "actor": "id"
+                                                },
+                                                {
+                                                  "mul": [
+                                                    10,
+                                                    {
+                                                      "param": "replicas"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "add": [
+                                                {
+                                                  "index": "mwb1_d"
+                                                },
+                                                1
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "param": "replicas"
+                                        }
+                                      ]
+                                    },
+                                    "d": {
+                                      "index": "mwb1_d"
+                                    },
+                                    "i": {
+                                      "add": [
+                                        {
+                                          "index": "mwb1_f"
+                                        },
+                                        {
+                                          "mul": [
+                                            1,
+                                            {
+                                              "param": "per_round"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "stat": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              }
+                            }
+                          },
+                          {
+                            "open": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              },
+                              "flags": [
+                                "RDONLY"
+                              ]
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              },
+                              "offset": 0,
+                              "whence": "SET"
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              },
+                              "len": {
+                                "param": "obj_bytes"
+                              }
+                            }
+                          },
+                          {
+                            "close": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              }
+                            }
+                          },
+                          {
+                            "unlink": {
+                              "file": {
+                                "ref": "mwb1_old"
+                              }
+                            }
+                          },
+                          {
+                            "let": {
+                              "name": "mwb1_new",
+                              "value": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "mod": [
+                                        {
+                                          "add": [
+                                            {
+                                              "add": [
+                                                {
+                                                  "actor": "id"
+                                                },
+                                                {
+                                                  "index": "mwb1_d"
+                                                }
+                                              ]
+                                            },
+                                            1
+                                          ]
+                                        },
+                                        {
+                                          "param": "replicas"
+                                        }
+                                      ]
+                                    },
+                                    "d": {
+                                      "index": "mwb1_d"
+                                    },
+                                    "i": {
+                                      "add": [
+                                        {
+                                          "param": "precreate"
+                                        },
+                                        {
+                                          "add": [
+                                            {
+                                              "index": "mwb1_f"
+                                            },
+                                            {
+                                              "mul": [
+                                                1,
+                                                {
+                                                  "param": "per_round"
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "open": {
+                              "file": {
+                                "ref": "mwb1_new"
+                              },
+                              "flags": [
+                                "RDWR",
+                                "CREAT"
+                              ],
+                              "mode": 436
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "mwb1_new"
+                              },
+                              "offset": 0,
+                              "whence": "SET"
+                            }
+                          },
+                          {
+                            "write": {
+                              "file": {
+                                "ref": "mwb1_new"
+                              },
+                              "len": {
+                                "param": "obj_bytes"
+                              }
+                            }
+                          },
+                          {
+                            "close": {
+                              "file": {
+                                "ref": "mwb1_new"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "let": {
+                  "name": "mwbench1_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench1_start",
+                  "value": {
+                    "ref": "mwbench1_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench1_end",
+                  "value": {
+                    "ref": "mwbench1_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench1_ns",
+                  "value": {
+                    "sub": [
+                      {
+                        "ref": "mwbench1_t1"
+                      },
+                      {
+                        "ref": "mwbench1_t0"
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwbench1_items",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "per_round"
+                      },
+                      10
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdworkbench-delete",
+            "body": [
+              {
+                "let": {
+                  "name": "mwdelete_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "mwd_d",
+                  "to": 10,
+                  "body": [
+                    {
+                      "loop": {
+                        "index": "mwd_f",
+                        "to": {
+                          "param": "precreate"
+                        },
+                        "body": [
+                          {
+                            "unlink": {
+                              "file": {
+                                "object": {
+                                  "namespace": "mdworkbench_obj",
+                                  "fields": {
+                                    "base": "mdworkbench",
+                                    "rank": {
+                                      "actor": "id"
+                                    },
+                                    "d": {
+                                      "index": "mwd_d"
+                                    },
+                                    "i": {
+                                      "add": [
+                                        {
+                                          "index": "mwd_f"
+                                        },
+                                        {
+                                          "mul": [
+                                            2,
+                                            {
+                                              "param": "per_round"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "mdworkbench_set",
+                            "fields": {
+                              "base": "mdworkbench",
+                              "rank": {
+                                "actor": "id"
+                              },
+                              "d": {
+                                "index": "mwd_d"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "let": {
+                  "name": "mwdelete_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwdelete_start",
+                  "value": {
+                    "ref": "mwdelete_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwdelete_end",
+                  "value": {
+                    "ref": "mwdelete_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwdelete_ns",
+                  "value": {
+                    "sub": [
+                      {
+                        "ref": "mwdelete_t1"
+                      },
+                      {
+                        "ref": "mwdelete_t0"
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "mwdelete_items",
+                  "value": {
+                    "mul": [
+                      {
+                        "param": "precreate"
+                      },
+                      10
+                    ]
+                  },
+                  "reduce": "sum"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdworkbench"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "cleanup",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "unlink": {
+                  "file": {
+                    "object": {
+                      "namespace": "ior_easy_file",
+                      "fields": {
+                        "dir": "ior-easy",
+                        "rank": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard/file"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "generator": {
+      "script": "md_workbench.py",
+      "sha256": "cd52595fe142bc924c4044ac90f4a177068bf003e42427cb3d5a9bbc7f1415fb",
+      "builder_version": "0.8.0",
+      "git": "f9edf227043d-dirty"
+    },
+    "python": "3.12.13",
+    "built_twice_identical": true,
+    "ast_sha256": "7d4c494c138ac11adf6f9a0903e5cee441c9c1fab6ed1e50bb74b883421f322e"
+  }
+}

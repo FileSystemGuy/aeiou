@@ -307,7 +307,11 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
                     }
                     let (t, actor, count) = jobs[j];
                     let (name, _) = counts[t];
-                    let sink = DryRun::new(filter.clone()).with_metrics(metrics);
+                    let mut sink = DryRun::new(filter.clone()).with_metrics(metrics);
+                    if let Some(m) = sink.metrics.as_mut() {
+                        // this instance's own keys apart from every other's in the merge
+                        m.salt = j as u64 + 1;
+                    }
                     let walked = match (metrics, order) {
                         (Some(_), _) => crate::metrics::walk(model, name, actor, count, sink),
                         (None, Some(dir)) => crate::vm::run_actor_ordered(model, name, actor, count, sink, dir),

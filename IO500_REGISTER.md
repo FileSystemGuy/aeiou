@@ -290,10 +290,13 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   2026-12-14**: spread over every instance. Not built yet.
 - **G15, contest: md-workbench's counts** (F20). `-P` and `-I` come from mdtest-easy-write's rate,
   against "never learn from the run": parameters (D1), the counts helper reading them from
-  IO500's `mdworkbench-create` result (its `Args:` line).
+  IO500's `mdworkbench-create` result (its `Args:` line). **Built 2026-12-14**:
+  `kit/io500_counts.py` reads `-P`, `-I`, and the signature `-G` from the latest md-workbench
+  phase's `Args:` line, the ranks from its `Nodemap:`; `md_workbench` takes them as `precreate`,
+  `per_round`, and `signature`.
 - **G16, builder: the suite's shared phases** (D7). `aeiou-build --hermetic` denies reads outside
   the script's directory, so `suite` cannot import its components' builders; D7's fallback
   repeats them, held equal phase by phase by a test. ~~Open: the repeat, or the harness admitting
   a class's shared module (`workloads/benchmarks/io500/lib/`).~~ **Decided 2026-12-14**: the
   harness admits a class's shared module, `workloads/benchmarks/io500/lib/`, which every IO500
-  script imports. Not built yet.
+  script imports. ~~Not built yet.~~ **Built 2026-12-14** (f9edf22).

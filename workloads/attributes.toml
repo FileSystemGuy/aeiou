@@ -70,7 +70,7 @@ dedup-index = { category = "dataprep", meaning = "An index built, then random lo
 repack = { category = "dataprep", meaning = "Many small files into large shards or back, metadata-heavy on one side: tar and WebDataset packing, frame extraction." }
 tokenize-pack = { category = "dataprep", meaning = "Text in, large binary token files and their index out (Megatron-style .bin and .idx).", search = ["tokenization"] }
 ingest = { category = "dataprep", meaning = "Many writers landing raw data, often as object PUTs: web crawls, sensor dumps.", search = ["crawl", "landing"] }
-io500 = { category = "benchmarks", meaning = "The IO500 suite: IOR easy and hard, mdtest easy and hard, find." }
+io500 = { category = "benchmarks", meaning = "The IO500 suite: IOR easy and hard, mdtest easy and hard, find, and md-workbench (its extended mode)." }
 specstorage = { category = "benchmarks", meaning = "SPECstorage Solution: its workloads' defined operation mixes (SWBUILD, VDA, EDA, AI_IMAGE, GENOMICS, …)." }
 
 [attribute.phase]
@@ -119,6 +119,7 @@ diskann = { meaning = "DiskANN (Microsoft), through diskannpy." }
 vllm-lmcache = { meaning = "vLLM with LMCache's storage backends.", search = ["vllm", "lmcache"] }
 ior = { meaning = "IOR (github.com/hpc/ior), the parallel I/O benchmark, under its POSIX backend, as IO500 runs it.", search = ["io500"] }
 mdtest = { meaning = "mdtest (in IOR's repository), the metadata benchmark, under IOR's POSIX backend, as IO500 runs it.", search = ["io500"] }
+md-workbench = { meaning = "md-workbench (in IOR's repository), the metadata workbench of small objects in sets, under IOR's POSIX backend, as IO500 runs it in its extended mode.", search = ["io500", "metadata"] }
 
 [attribute.format]
 meaning = "How the data is laid out in files."
@@ -140,6 +141,7 @@ file-per-rank = { meaning = "One file per process, written and read in transfers
 shared-strided = { meaning = "One file shared by every process, the processes' transfers interleaved by rank.", search = ["shared file", "n-1"] }
 empty-files = { meaning = "Empty files, one per item, in a directory per process.", search = ["metadata"] }
 small-files-shared-dir = { meaning = "Small files of one size, one per item, in one directory every process shares.", search = ["metadata", "small files"] }
+small-files-sets = { meaning = "Small files of one size in sets, a directory each, ten a process, kept as a window: the oldest read and removed while new ones are made.", search = ["metadata", "small files"] }
 
 # ---- curated: the case ----
 

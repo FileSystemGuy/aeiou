@@ -91,7 +91,8 @@
         "diskann",
         "vllm-lmcache",
         "ior",
-        "mdtest"
+        "mdtest",
+        "md-workbench"
       ]
     },
     {
@@ -113,7 +114,8 @@
         "file-per-rank",
         "shared-strided",
         "empty-files",
-        "small-files-shared-dir"
+        "small-files-shared-dir",
+        "small-files-sets"
       ]
     },
     {
@@ -407,6 +409,50 @@
             "request_size_write": "small",
             "read_share": "mixed",
             "metadata": "none",
+            "reads_own_writes": "yes",
+            "reread": "none",
+            "skew": "uniform"
+          }
+        }
+      ]
+    },
+    {
+      "name": "md-workbench/toy-4-ranks",
+      "dir": "benchmarks/io500/md-workbench/cases/toy-4-ranks",
+      "lock": "benchmarks/io500/md-workbench/cases/toy-4-ranks/case.lock.json",
+      "description": "benchmarks/io500/md-workbench/cases/toy-4-ranks/DESCRIPTION.md",
+      "replicas": [
+        4
+      ],
+      "attributes": {
+        "category": "benchmarks",
+        "class": "io500",
+        "application": "md-workbench",
+        "format": "small-files-sets",
+        "phase": [
+          "benchmarking"
+        ],
+        "domain": [
+          "hpc"
+        ],
+        "kind": "example"
+      },
+      "runs": [
+        {
+          "ast": "md_workbench",
+          "does": "IO500's md-workbench: 3,901-byte objects in ten sets a rank, precreated, then two rounds of stat, read, remove, and create across the neighbouring ranks' sets, then removed, as IO500 runs md-workbench in its extended mode.",
+          "is": "IO500's md-workbench at the toy size it was captured at (2026-12-14): four ranks on one host, 100 objects a set precreated and 100 items a set a round (precreatePerSet = filesPerProc = 100), and the signature that run had (kit/io500_counts.py).",
+          "attributes": {
+            "api": "sync",
+            "writes": "yes",
+            "inputs": "no",
+            "status": "accepted",
+            "run_length_read": "tiny",
+            "run_length_write": "tiny",
+            "request_size_read": "tiny",
+            "request_size_write": "tiny",
+            "read_share": "mixed",
+            "metadata": "high",
             "reads_own_writes": "yes",
             "reread": "none",
             "skew": "uniform"
