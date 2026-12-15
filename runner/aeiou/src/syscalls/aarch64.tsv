@@ -48,7 +48,7 @@
 45	truncate	pu
 46	ftruncate	du
 47	fallocate	dfuu
-48	faccessat	Dpi
+48	faccessat	DpK
 49	chdir	p
 50	fchdir	d
 51	chroot	p
@@ -167,7 +167,7 @@
 435	clone3	Cu
 437	openat2	DpHu
 438	pidfd_getfd	dix
-439	faccessat2	Dpia
+439	faccessat2	DpKa
 440	process_madvise	dxuix
 441	epoll_pwait2	dxixxu
 442	mount_setattr	Dpaxu

@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "find",
   "doc": "IO500's find: pfind over the whole data directory after the four write phases, every name holding 01 stated, then mdtest's deletes.",
   "params": {
@@ -344,6 +344,19 @@
           }
         },
         {
+          "access": {
+            "file": {
+              "ref": "mine"
+            },
+            "mode": [
+              "F_OK"
+            ],
+            "expect": [
+              "ENOENT"
+            ]
+          }
+        },
+        {
           "phase": {
             "name": "ior-easy-write",
             "body": [
@@ -507,6 +520,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -517,6 +548,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -708,6 +757,19 @@
                     "ENOENT"
                   ]
                 }
+              },
+              {
+                "access": {
+                  "file": {
+                    "ref": "hf"
+                  },
+                  "mode": [
+                    "F_OK"
+                  ],
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
               }
             ]
           }
@@ -890,6 +952,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -900,6 +980,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -6656,6 +6754,35 @@
             "name": "mdtest-easy-delete",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -6809,6 +6936,21 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    },
+                    {
                       "rmdir": {
                         "dir": {
                           "object": {
@@ -6830,6 +6972,35 @@
           "phase": {
             "name": "mdtest-hard-delete",
             "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
               {
                 "barrier": {
                   "scope": "global"
@@ -6954,6 +7125,21 @@
                       }
                     },
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    },
+                    {
                       "rmdir": {
                         "dir": {
                           "object": {
@@ -7070,12 +7256,12 @@
   "provenance": {
     "generator": {
       "script": "find.py",
-      "sha256": "41a17575566cf590b36d52609b0a65f6498aa1e7672f3c9a0571e5963145a4c6",
+      "sha256": "fe1e57a83b0f5ba924e847a9e4bdc7d0833d4206840408937167b8f6ae5cc2ef",
       "builder_version": "0.8.0",
-      "git": "7cd9348e0309-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "fcfe87aaa6e8f2657e0c6f65ddf64f0db3694b4e445ed47f341faf008376ce7a"
+    "ast_sha256": "fcf7c8f3f2a56ed29ad656b492e75e382ecde86486dab094284d29f9a94825bb"
   }
 }

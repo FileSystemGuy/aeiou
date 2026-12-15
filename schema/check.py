@@ -60,6 +60,7 @@ SINCE: list = [
     ("0.41", "a `word`", lambda ast: _has_key(ast.get("actors", {}), "word")),
     ("0.41", "a namespace's `content`", lambda ast: any("content" in n for n in ast.get("namespaces", {}).values())),
     ("0.41", "`hosts` or `host_ranks`", lambda ast: _reads_param(ast, ("hosts", "host_ranks"))),
+    ("0.42", "an `access`", lambda ast: _any_node(ast, lambda k, a: k == "access")),
 ]
 
 
@@ -2173,6 +2174,16 @@ class Check:
                     self.err(p + ["file"], f"{kind} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)")
         if kind == "read" and rep == "until_eof":
             self.check_until_eof(a["file"], p, scope)
+        # V50: a mode access(2) takes, F_OK alone or some of the permissions, each once
+        if kind == "access":
+            mode = a["mode"]
+            if not mode:
+                self.err(p + ["mode"], "an empty mode: F_OK, or some of R_OK, W_OK, X_OK (V50)")
+            elif "F_OK" in mode and len(mode) > 1:
+                self.err(p + ["mode"], "F_OK with a permission: F_OK stands alone (V50)")
+            for i, m in enumerate(mode):
+                if m in mode[:i]:
+                    self.err(p + ["mode"], f"duplicate mode {m} (V50)")
         # V29: a mode `fallocate(2)` takes, never one the kernel would refuse at the run
         if kind == "fallocate" and a.get("mode"):
             why = falloc_refused(a["mode"])

@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "ior_hard",
   "doc": "IO500's ior-hard: one shared file, 47,008-byte transfers interleaved by rank, written, fsynced, and read back by another rank, as IO500 runs IOR.",
   "params": {
@@ -223,6 +223,19 @@
                   "file": {
                     "ref": "f"
                   },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "access": {
+                  "file": {
+                    "ref": "f"
+                  },
+                  "mode": [
+                    "F_OK"
+                  ],
                   "expect": [
                     "ENOENT"
                   ]
@@ -676,12 +689,12 @@
   "provenance": {
     "generator": {
       "script": "ior_hard.py",
-      "sha256": "b17f944fdf1f91da6181e08925399f1c5448a1804816b81e23711a6c4306bb1a",
+      "sha256": "d53ee7490cc48bb762654001ac0d02fe7c5d23881e8caa84c27d24c677cdbe23",
       "builder_version": "0.8.0",
-      "git": "274fc2adbff3-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "7d368c2bd245c401da609612923a1735d9c652cbbea4d952290e993bbd16130c"
+    "ast_sha256": "b5e7571fcc76973dc10da62fdb7c3a8b520c3ad407b30d8e4aba4e960227cd85"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "mdtest_hard",
   "doc": "IO500's mdtest-hard: 3,901-byte files in one shared directory, created and written, synced, stated, read, and removed by the neighbouring ranks, as IO500 runs mdtest.",
   "params": {
@@ -219,6 +219,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -229,6 +247,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -394,6 +430,35 @@
             "name": "mdtest-hard-stat",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -500,6 +565,35 @@
           "phase": {
             "name": "mdtest-hard-read",
             "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
               {
                 "barrier": {
                   "scope": "global"
@@ -645,6 +739,35 @@
             "name": "mdtest-hard-delete",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -765,6 +888,21 @@
                             }
                           }
                         }
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
                       }
                     },
                     {
@@ -906,12 +1044,12 @@
   "provenance": {
     "generator": {
       "script": "mdtest_hard.py",
-      "sha256": "1ff55f2c35d5260896f02070a824371159f9d57c54a9b85776e7286caccd1f09",
+      "sha256": "3685d533e93d83a0b0d0b617c1b952f480b4c9521fe7b2f12bd1f7301e0305ee",
       "builder_version": "0.8.0",
-      "git": "274fc2adbff3-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "965058d384e4a1851dc3d34d92b5799d94f60fd5e02947b17e916299ed4934b4"
+    "ast_sha256": "3a9e753ebec3ba2146d72f715c77fbf4396234832ec6e3dfbdc78403fc23f800"
   }
 }

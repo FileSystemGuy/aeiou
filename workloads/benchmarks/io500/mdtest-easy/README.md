@@ -63,8 +63,10 @@ A5's `suite`).
 buffered `sync`.
 
 **Limits.**
-- Not issued: rank 0's `access(F_OK)` before each `mkdir` and once a later phase, and its
-  `statfs` once a phase (G10).
+- Not issued: ~~rank 0's `access(F_OK)` before each `mkdir` and once a later phase, and~~ its
+  `statfs` once a phase (G10). Since contract 0.42 rank 0's `access(F_OK)` is issued as the
+  capture shows: of each base directory before its `mkdir` (`ENOENT`), of `mdtest-easy` before
+  the stat and the delete, and of `test-dir.0-0` before its `rmdir`, 5 in all.
 - mdtest's `-Y` forks `sh` and `sync(1)` on every rank (F9). Here it is the `sync` hook,
   `sync(2)` in the instance, unless `aeiou run --hook sync=COMMAND` binds a command (contract
   0.41).

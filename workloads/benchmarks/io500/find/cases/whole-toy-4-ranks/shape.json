@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "find",
-      "ast_sha256": "011c1b1b410402e29aacaff57d27b849d42b50070875af5c651b042aae99528b",
+      "ast_sha256": "dcea4f8267bb24e8d282b2b31e77bb2dde47d371a269cebe39ae056105dce8a2",
       "params": "case.lock.json",
-      "params_sha256": "b3b828224d99df125b67a5fe0fe3ac0682519fc049f985a9c16f4b4a34dc4427",
+      "params_sha256": "dd5105827901fdf98ff4c9b137b00e2734e743393a7f9d4254748c5bed4a643d",
       "replicas": 4,
       "seeds": [
         1,
@@ -16,10 +16,11 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "fingerprint": "dd2d95274c1a9dbc",
+      "fingerprint": "3ae6150f7315dd02",
       "demand": null,
-      "ops": 40322,
+      "ops": 40335,
       "counts": {
+        "access": 13,
         "close": 8019,
         "fstat": 15,
         "fsync": 8,
@@ -62,7 +63,7 @@
           "class": "write-only"
         },
         "metadata": {
-          "value": 2.99926,
+          "value": 3.00087,
           "spread": 0.0,
           "class": "high"
         },

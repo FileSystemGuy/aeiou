@@ -111,6 +111,7 @@ A body is an array of statements: sixteen control forms and eighteen operations.
 | `array {name, count, index, value}` | `count` values computed once, each with `index` bound as a loop index, read with `elem` and `len` (V32). |
 | `open {file, flags, mode, expect}` | Flags from the schema's enum (`RDONLY`, `WRONLY`, `RDWR`, `CREAT`, `TRUNC`, `APPEND`, `CLOEXEC`, `DIRECTORY`, ...). |
 | `close`, `fstat`, `stat`, `fsync`, `fdatasync`, `unlink` `{file, expect}` | |
+| `access {file, mode, expect}` | Contract 0.42 (V50): `access(2)` of the path, `mode` `[F_OK]` or some of `R_OK`, `W_OK`, `X_OK`; changes nothing; a `HEAD` on an object store. |
 | `read {file, len, offset, repeat, expect}` | With `offset`: positioned, the file position unchanged. Without: sequential from the current position. `repeat: until_eof` issues reads of `len` until the known size is exhausted, then the terminating short or zero-length read. |
 | `write {file, len, offset, repeat, expect}` | As `read`, without `until_eof`. The bytes are positional content keyed by the namespace seed, the path, and the offset. |
 | `lseek {file, offset, whence}` | `SET`, `CUR`, `END`. |

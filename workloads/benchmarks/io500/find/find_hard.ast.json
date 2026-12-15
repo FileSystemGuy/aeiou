@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "find_hard",
   "doc": "IO500's find-hard: pfind over mdtest-hard's one directory, every name holding 01 stated, after mdtest-hard-write and before its delete.",
   "params": {
@@ -219,6 +219,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -229,6 +247,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -404,6 +440,21 @@
                   "value": {
                     "clock": {}
                   }
+                }
+              },
+              {
+                "access": {
+                  "file": {
+                    "object": {
+                      "namespace": "io500_dirs",
+                      "fields": {
+                        "name": "mdtest-hard"
+                      }
+                    }
+                  },
+                  "mode": [
+                    "F_OK"
+                  ]
                 }
               },
               {
@@ -2494,6 +2545,35 @@
             "name": "mdtest-hard-delete",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -2614,6 +2694,21 @@
                             }
                           }
                         }
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
                       }
                     },
                     {
@@ -2755,12 +2850,12 @@
   "provenance": {
     "generator": {
       "script": "find.py",
-      "sha256": "41a17575566cf590b36d52609b0a65f6498aa1e7672f3c9a0571e5963145a4c6",
+      "sha256": "fe1e57a83b0f5ba924e847a9e4bdc7d0833d4206840408937167b8f6ae5cc2ef",
       "builder_version": "0.8.0",
-      "git": "7cd9348e0309-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "67fb5b2db9fe8a7236826268ae1e205a2f83da82ebfa31845a056ca2c0c303b5"
+    "ast_sha256": "f789094463970739023ff31370d77b2168a3081e039f7d187a0ba099ba301379"
   }
 }

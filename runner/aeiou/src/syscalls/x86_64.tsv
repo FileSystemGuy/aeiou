@@ -20,7 +20,7 @@
 18	pwrite64	dxuu
 19	readv	dvu
 20	writev	dvu
-21	access	pi
+21	access	pK
 22	pipe	x
 23	select	ixxxx
 25	mremap	xuuxx
@@ -140,7 +140,7 @@
 266	symlinkat	pDp
 267	readlinkat	Dpxu
 268	fchmodat	Dpm
-269	faccessat	Dpi
+269	faccessat	DpK
 270	pselect6	ixxxxx
 271	ppoll	xuxxu
 275	splice	dxdxux
@@ -201,7 +201,7 @@
 435	clone3	Cu
 437	openat2	DpHu
 438	pidfd_getfd	dix
-439	faccessat2	Dpia
+439	faccessat2	DpKa
 440	process_madvise	dxuix
 441	epoll_pwait2	dxixxu
 442	mount_setattr	Dpaxu

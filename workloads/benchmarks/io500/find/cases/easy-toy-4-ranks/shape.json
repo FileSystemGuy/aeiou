@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "find_easy",
-      "ast_sha256": "9b70c6b94f6bd33131f8b325b48f4982c29668b1e5be6b3aa284f57df4b9e3e4",
+      "ast_sha256": "246d8433e7bf1b6c605858ffffa60ff6be29ff01de9ecdecff21a53a494ed216",
       "params": "case.lock.json",
-      "params_sha256": "e8d6b0a18218770f01e965f1c36ab42f43d0bb50539df2e9c5153d66f2149d69",
+      "params_sha256": "f796466d130ce66d8e8b6c077acd2d28b4d0afa1e2d09511ed195bd4661adce1",
       "replicas": 4,
       "seeds": [
         1,
@@ -16,10 +16,11 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "fingerprint": "e1fef781a700f7e8",
+      "fingerprint": "43105229454b84b2",
       "demand": null,
-      "ops": 12055,
+      "ops": 12063,
       "counts": {
+        "access": 8,
         "close": 4005,
         "fstat": 9,
         "mkdir": 8,

@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "mdtest_easy",
   "doc": "IO500's mdtest-easy: empty files in a tree per rank, created and synced, stated, and removed by the neighbouring ranks, as IO500 runs mdtest.",
   "params": {
@@ -193,6 +193,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -203,6 +221,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -379,6 +415,35 @@
             "name": "mdtest-easy-stat",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -507,6 +572,35 @@
           "phase": {
             "name": "mdtest-easy-delete",
             "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
               {
                 "barrier": {
                   "scope": "global"
@@ -661,6 +755,21 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    },
+                    {
                       "rmdir": {
                         "dir": {
                           "object": {
@@ -799,12 +908,12 @@
   "provenance": {
     "generator": {
       "script": "mdtest_easy.py",
-      "sha256": "9cb79e0f430b098f43de2316a59ee98e313d6cd27593d42ef02a658d1a5010e6",
+      "sha256": "1cfe77115ca8951c248bc5e5101d91d65536f55a8290279a53d0ba96288ab74b",
       "builder_version": "0.8.0",
-      "git": "274fc2adbff3-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "3d83d3b2b621156a3d116f1ed8e556bdfaedb61c6e7514c9052127043576e4ed"
+    "ast_sha256": "b06f01830694fcbd95f01deac16e6931206b302b045e51038abe39fe1bd93723"
   }
 }

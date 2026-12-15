@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "find_easy",
   "doc": "IO500's find-easy: pfind over mdtest-easy's trees, names holding 01 counted with no call, after mdtest-easy-write and before its delete.",
   "params": {
@@ -193,6 +193,24 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
                       "mkdir": {
                         "dir": {
                           "object": {
@@ -203,6 +221,24 @@
                           }
                         },
                         "mode": 509
+                      }
+                    },
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ],
+                        "expect": [
+                          "ENOENT"
+                        ]
                       }
                     },
                     {
@@ -389,6 +425,21 @@
                   "value": {
                     "clock": {}
                   }
+                }
+              },
+              {
+                "access": {
+                  "file": {
+                    "object": {
+                      "namespace": "io500_dirs",
+                      "fields": {
+                        "name": "mdtest-easy"
+                      }
+                    }
+                  },
+                  "mode": [
+                    "F_OK"
+                  ]
                 }
               },
               {
@@ -695,6 +746,35 @@
             "name": "mdtest-easy-delete",
             "body": [
               {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
                 "barrier": {
                   "scope": "global"
                 }
@@ -848,6 +928,21 @@
                   },
                   "then": [
                     {
+                      "access": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": [
+                          "F_OK"
+                        ]
+                      }
+                    },
+                    {
                       "rmdir": {
                         "dir": {
                           "object": {
@@ -986,12 +1081,12 @@
   "provenance": {
     "generator": {
       "script": "find.py",
-      "sha256": "41a17575566cf590b36d52609b0a65f6498aa1e7672f3c9a0571e5963145a4c6",
+      "sha256": "fe1e57a83b0f5ba924e847a9e4bdc7d0833d4206840408937167b8f6ae5cc2ef",
       "builder_version": "0.8.0",
-      "git": "7cd9348e0309-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "5eaa125a3688d6ba40e375927234f7fcb622f045d7e2d7665871492e6691bdc0"
+    "ast_sha256": "0c32c29ef3c35fce692a8bf42f828e906df79f32e00e1401763c1ec98aaf704e"
   }
 }

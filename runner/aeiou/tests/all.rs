@@ -21,6 +21,7 @@ mod options;
 mod report;
 mod run;
 mod callouts;
+mod contract42;
 mod trace;
 mod strace_corpus;
 mod digest_corpus;

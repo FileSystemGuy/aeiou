@@ -727,7 +727,7 @@ impl Engine for LoopIo {
                 e
             }
             // no opcode takes a path: issued inline, as the application would call it
-            OpKind::Truncate => return Ok(self.inline_op(sh, t, op)),
+            OpKind::Truncate | OpKind::Access => return Ok(self.inline_op(sh, t, op)),
             OpKind::Ftruncate => {
                 if !self.supported(opcode::Ftruncate::CODE) {
                     return Ok(self.inline_op(sh, t, op));

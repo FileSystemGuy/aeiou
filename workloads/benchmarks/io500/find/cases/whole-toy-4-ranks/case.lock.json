@@ -5,7 +5,7 @@
     {
       "name": "find",
       "abstract": "benchmarks/io500/find/find.ast.json",
-      "ast_sha256": "fcfe87aaa6e8f2657e0c6f65ddf64f0db3694b4e445ed47f341faf008376ce7a",
+      "ast_sha256": "fcf7c8f3f2a56ed29ad656b492e75e382ecde86486dab094284d29f9a94825bb",
       "params": {
         "easy_items": {"default": 1000},
         "hard_items": {"default": 1000},

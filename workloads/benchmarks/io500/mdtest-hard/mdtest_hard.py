@@ -11,8 +11,9 @@ rank r + 1's items, reads rank r + 2's (`open(O_RDONLY)`, `lseek`, `read` 3,901,
 rank r + 3's (F7); rank 0 removes the tree; then IO500's cleanup. Each phase is mdtest's timer: a
 barrier, the items, (the sync,) a barrier. The count of items is a parameter (D1).
 
-Not here: rank 0's `access(F_OK)` before each `mkdir` and once a later phase, and its `statfs`
-once a phase (G10); mdtest's `sync` is `system("sync")`, a shell and `sync(1)` forked by every
+Rank 0's `access(F_OK)` of each base directory before its `mkdir`, of `mdtest-hard` before each
+later phase, and of `test-dir.0-0` before its `rmdir` (contract 0.42, G10). Not here: rank 0's
+`statfs` once a phase (G10); mdtest's `sync` is `system("sync")`, a shell and `sync(1)` forked by every
 rank (F9), here the `sync` hook, `sync(2)` in the instance (contract 0.41); mdtest's verification
 of every word read (`-X`, F4; the third arm, G5); mdtest's second of sleep before every test
 (F14, G9); and the removal of the data directory itself at IO500's end.
@@ -41,8 +42,8 @@ easy = ior_easy_files(w, SEED)               # ior-easy's files, which IO500's c
 with w.actor("rank", count=P.replicas) as r:     # an IO500 rank an instance (D5)
     setup(r, top)
     mdtest_hard_write(r, top, item, items=P.items, size=P.item_bytes)
-    mdtest_hard_stat(r, item, items=P.items, stride=P.stride, ranks=P.replicas)
-    mdtest_hard_read(r, item, items=P.items, size=P.item_bytes, stride=P.stride, ranks=P.replicas)
+    mdtest_hard_stat(r, top, item, items=P.items, stride=P.stride, ranks=P.replicas)
+    mdtest_hard_read(r, top, item, items=P.items, size=P.item_bytes, stride=P.stride, ranks=P.replicas)
     mdtest_hard_delete(r, top, item, items=P.items, stride=P.stride, ranks=P.replicas)
     cleanup(r, top, easy=easy, ran_mdtest_hard=True)
 

@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.41";
+pub const AST_VERSION: &str = "0.42";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -1303,6 +1303,47 @@ pub struct AnswerMatch {
     pub errno: Vec<String>,
 }
 
+/// An `access`'s mode (contract 0.42): `F_OK` asks whether the path exists, the others for a
+/// permission; `F_OK` stands alone (V50).
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub enum AccessMode {
+    #[serde(rename = "F_OK")]
+    Exists,
+    #[serde(rename = "R_OK")]
+    Read,
+    #[serde(rename = "W_OK")]
+    Write,
+    #[serde(rename = "X_OK")]
+    Exec,
+}
+
+impl AccessMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            AccessMode::Exists => "F_OK",
+            AccessMode::Read => "R_OK",
+            AccessMode::Write => "W_OK",
+            AccessMode::Exec => "X_OK",
+        }
+    }
+
+    /// The names of `bits`, as a document spells them: `F_OK` for none.
+    pub fn names(bits: i32) -> Vec<&'static str> {
+        let v: Vec<&str> = [(libc::R_OK, "R_OK"), (libc::W_OK, "W_OK"), (libc::X_OK, "X_OK")].iter().filter(|(b, _)| bits & b != 0).map(|(_, n)| *n).collect();
+        if v.is_empty() { vec!["F_OK"] } else { v }
+    }
+
+    /// The bits `access(2)` takes.
+    pub fn bits(modes: &[AccessMode]) -> i32 {
+        modes.iter().fold(0, |b, m| b | match m {
+            AccessMode::Exists => libc::F_OK,
+            AccessMode::Read => libc::R_OK,
+            AccessMode::Write => libc::W_OK,
+            AccessMode::Exec => libc::X_OK,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileOp {
@@ -1520,6 +1561,9 @@ pub enum Node {
     Fadvise { file: Handle, advice: Advice, #[serde(default)] offset: Option<Expr>, #[serde(default)] len: Option<Expr>, #[serde(default)] expect: Expect },
     Fstat(FileOp),
     Stat(FileOp),
+    /// `access(2)` of the handle's path (contract 0.42, G10): `mode` `F_OK` alone, or some of
+    /// `R_OK`, `W_OK`, `X_OK`.
+    Access { file: Handle, mode: Vec<AccessMode>, #[serde(default)] expect: Expect },
     Fsync(FileOp),
     Fdatasync(FileOp),
     Unlink(FileOp),
@@ -1576,6 +1620,7 @@ impl Node {
             Node::Fadvise { .. } => "fadvise",
             Node::Fstat(_) => "fstat",
             Node::Stat(_) => "stat",
+            Node::Access { .. } => "access",
             Node::Fsync(_) => "fsync",
             Node::Fdatasync(_) => "fdatasync",
             Node::Unlink(_) => "unlink",
@@ -1608,7 +1653,7 @@ impl Node {
         match self {
             Node::Open { expect, .. } | Node::Read { expect, .. } | Node::Write { expect, .. } | Node::Ioctl { expect, .. } | Node::Fadvise { expect, .. }
             | Node::Truncate { expect, .. } | Node::Ftruncate { expect, .. } | Node::Fallocate { expect, .. } | Node::Mkdir { expect, .. }
-            | Node::Rmdir { expect, .. } | Node::Rename { expect, .. } | Node::Readdir { expect, .. } => expect.as_deref(),
+            | Node::Rmdir { expect, .. } | Node::Rename { expect, .. } | Node::Readdir { expect, .. } | Node::Access { expect, .. } => expect.as_deref(),
             Node::Close(f) | Node::Fstat(f) | Node::Stat(f) | Node::Fsync(f) | Node::Fdatasync(f) | Node::Unlink(f) => f.expect.as_deref(),
             _ => None,
         }

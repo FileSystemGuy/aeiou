@@ -72,8 +72,10 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 buffered `sync`.
 
 **Limits.**
-- Not issued: pfind's `realpath` (`readlink`, `faccessat2`); rank 0's `access` and `statfs` in
-  mdtest's phases (G10); the timestamp file and pfind's `lstat` of it, in the result directory
+- Not issued: pfind's `realpath` (`readlink`~~, `faccessat2`~~); rank 0's ~~`access` and~~
+  `statfs` in mdtest's phases (G10). Since contract 0.42 every rank's `faccessat2(F_OK)` of a start
+  ending in `/` (find-easy's, find-hard's) is issued as an `access`, and IOR's and mdtest's
+  `access` in the phases around the find; the timestamp file and pfind's `lstat` of it, in the result directory
   (F19).
 - pfind opens the start a second time to read it, a second handle on one path. The abstract
   holds one handle a path, so rank 0 reads through the one it has: one `open`, `fstat`, and

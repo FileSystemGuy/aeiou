@@ -496,6 +496,7 @@ fn node(n: &Node, p: &mut Path) {
         Node::Close(f) | Node::Fstat(f) | Node::Stat(f) | Node::Fsync(f) | Node::Fdatasync(f) | Node::Unlink(f) => {
             p.with(&[k, "file"], |p| handle(&f.file, p))
         }
+        Node::Access { file, .. } => p.with(&[k, "file"], |p| handle(file, p)),
         Node::Read { file, len, offset, repeat, .. } => {
             p.with(&[k, "file"], |p| handle(file, p));
             p.with(&[k, "len"], |p| expr(len, p));

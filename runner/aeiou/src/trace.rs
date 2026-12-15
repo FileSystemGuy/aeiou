@@ -100,6 +100,8 @@ pub enum LineOp {
     Truncate { path: String, len: i64, #[serde(default)] ret: Ret },
     Fallocate { fd: usize, #[serde(default)] offset: i64, len: i64, #[serde(default)] mode: Vec<FallocFlag>, #[serde(default)] ret: Ret },
     Stat { path: String, #[serde(default)] ret: Ret },
+    /// `access(2)` (contract 0.42).
+    Access { path: String, mode: Vec<crate::ast::AccessMode>, #[serde(default)] ret: Ret },
     Unlink { path: String, #[serde(default)] ret: Ret },
     Mkdir { path: String, #[serde(default)] mode: Option<u32>, #[serde(default)] ret: Ret },
     Rmdir { path: String, #[serde(default)] ret: Ret },
@@ -367,7 +369,7 @@ impl TraceFile {
                     continue;
                 }
                 match op {
-                    LineOp::Stat { path, ret } | LineOp::Unlink { path, ret } | LineOp::Truncate { path, ret, .. } | LineOp::Rmdir { path, ret } => {
+                    LineOp::Stat { path, ret } | LineOp::Access { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Truncate { path, ret, .. } | LineOp::Rmdir { path, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
                             input(path, &created, &mut inputs, &mut seen_input);
                         }
@@ -433,7 +435,7 @@ impl TraceFile {
                     LineOp::Write { fd, .. } | LineOp::Ftruncate { fd, .. } | LineOp::Fallocate { fd, .. } => one(&self.opens[*fd].path, true, &mut intern),
                     LineOp::Close { fd, .. } | LineOp::Fsync { fd, .. } | LineOp::Fdatasync { fd, .. } => one(&self.opens[*fd].path, writable[*fd], &mut intern),
                     LineOp::Read { fd, .. } | LineOp::Lseek { fd, .. } | LineOp::Fstat { fd, .. } | LineOp::Readdir { fd, .. } | LineOp::Ioctl { fd, .. } | LineOp::Fadvise { fd, .. } => one(&self.opens[*fd].path, false, &mut intern),
-                    LineOp::Stat { path, .. } => one(path, false, &mut intern),
+                    LineOp::Stat { path, .. } | LineOp::Access { path, .. } => one(path, false, &mut intern),
                     LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } | LineOp::Mkdir { path, .. } | LineOp::Rmdir { path, .. } => one(path, true, &mut intern),
                     LineOp::Rename { path, to, .. } => [Some((intern(path), true)), Some((intern(to), true))],
                     LineOp::Submit { .. } => [None, None],
@@ -506,6 +508,7 @@ impl TraceFile {
             LineOp::Ftruncate { fd, len, ret } => Op { kind: OpKind::Ftruncate, path: path(fd), path2: None, offset: 0, len: *len, bytes: 0, aux: 0, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
             LineOp::Fallocate { fd, offset, len, mode, ret } => Op { kind: OpKind::Fallocate, path: path(fd), path2: None, offset: *offset, len: *len, bytes: 0, aux: FallocFlag::mode(mode), expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
             LineOp::Stat { path: p, ret } => Op { kind: OpKind::Stat, path: p, path2: None, offset: 0, len: 0, bytes: 0, aux: 0, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
+            LineOp::Access { path: p, mode, ret } => Op { kind: OpKind::Access, path: p, path2: None, offset: 0, len: 0, bytes: 0, aux: crate::ast::AccessMode::bits(mode) as u64, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
             LineOp::Truncate { path: p, len, ret } => Op { kind: OpKind::Truncate, path: p, path2: None, offset: 0, len: *len, bytes: 0, aux: 0, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
             LineOp::Unlink { path: p, ret } => Op { kind: OpKind::Unlink, path: p, path2: None, offset: 0, len: 0, bytes: 0, aux: 0, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
             LineOp::Mkdir { path: p, mode, ret } => Op { kind: OpKind::Mkdir, path: p, path2: None, offset: 0, len: 0, bytes: 0, aux: mode.unwrap_or(0o777) as u64, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
@@ -682,7 +685,7 @@ fn check_path(name: &str, line: usize, p: &str, root_ok: bool) -> Result<()> {
 fn check_paths(name: &str, line: usize, op: &LineOp) -> Result<()> {
     match op {
         LineOp::Open { path, flags, .. } => check_path(name, line, path, !flags.contains(&OpenFlag::CREAT) && !flags.contains(&OpenFlag::TRUNC)),
-        LineOp::Stat { path, .. } => check_path(name, line, path, true),
+        LineOp::Stat { path, .. } | LineOp::Access { path, .. } => check_path(name, line, path, true),
         LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } | LineOp::Mkdir { path, .. } | LineOp::Rmdir { path, .. } => check_path(name, line, path, false),
         LineOp::Rename { path, to, .. } => {
             check_path(name, line, path, false)?;

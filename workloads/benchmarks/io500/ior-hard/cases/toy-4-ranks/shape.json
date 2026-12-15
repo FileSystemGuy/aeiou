@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "ior_hard",
-      "ast_sha256": "1d24881c8b0741072134eb1ab30d47d80d93ae318b590e09d3427646e841da65",
+      "ast_sha256": "4ee1933d8575add644dbfa5a02eff00812fcfb2c3d3c93e3def3a3ffffca5e6b",
       "params": "case.lock.json",
-      "params_sha256": "a6c3abc7372b887b257f8d30b4932e8e15b50d13052f41ed0023e32830362a54",
+      "params_sha256": "128232adcf2ccc774a3a2f55fe85e00edd7053ba5280799121bfda5cef5381ac",
       "replicas": 4,
       "seeds": [
         1,
@@ -16,10 +16,11 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "fingerprint": "463ca62e44386e17",
+      "fingerprint": "d138c62e2b0ee825",
       "demand": null,
-      "ops": 16044,
+      "ops": 16045,
       "counts": {
+        "access": 1,
         "close": 8,
         "fsync": 4,
         "lseek": 8000,
@@ -61,7 +62,7 @@
           "class": "mixed"
         },
         "metadata": {
-          "value": 0.005,
+          "value": 0.005125,
           "spread": 0.0,
           "class": "none"
         },

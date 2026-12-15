@@ -937,6 +937,37 @@ fn export_keeps_truncates_and_fallocate_modes() {
     assert!(notes.get("not_exported:truncate").is_none(), "{notes}");
 }
 
+/// An `access`, `faccessat`, or `faccessat2` is exported as an `access` with its mode by name
+/// (contract 0.42, `IO500_REGISTER.md` G10): IOR's `access(F_OK)` before its create, pfind's
+/// `faccessat2` of a start ending in `/`, the root itself among them, as a `stat` of it is.
+#[test]
+fn export_keeps_accesses_with_their_modes() {
+    let d = tmp("access");
+    let trace = d.join("t.strace");
+    std::fs::write(
+        &trace,
+        [
+            r#"100 1700000000.000000 access("/d/f", F_OK) = -1 ENOENT (No such file or directory) <0.000010>"#,
+            r#"100 1700000000.000100 openat(AT_FDCWD</d>, "/d/f", O_WRONLY|O_CREAT, 0644) = 3</d/f> <0.000010>"#,
+            r#"100 1700000000.000200 close(3</d/f>) = 0 <0.000010>"#,
+            r#"100 1700000000.000300 faccessat(AT_FDCWD</d>, "f", R_OK|W_OK) = 0 <0.000010>"#,
+            r#"100 1700000000.000400 faccessat2(AT_FDCWD</d>, "/d/", F_OK, AT_EACCESS) = 0 <0.000010>"#,
+            "",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let out = d.join("t.jsonl");
+    let o = tool(&["export", s(&trace), "--root", "/d", "-o", s(&out)]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let ops: Vec<&str> = lines[1..].iter().map(|l| l["op"].as_str().unwrap()).collect();
+    assert_eq!(ops, ["access", "open", "close", "access", "access"], "{}", lines[0]);
+    assert_eq!((&lines[1]["path"], &lines[1]["mode"], &lines[1]["ret"]), (&serde_json::json!("f"), &serde_json::json!(["F_OK"]), &serde_json::json!("ENOENT")));
+    assert_eq!(lines[4]["mode"], serde_json::json!(["R_OK", "W_OK"]));
+    assert_eq!(lines[5]["path"], serde_json::json!("."));
+}
+
 /// Calls on a descriptor of a file unlinked while open are exported (`FS_API_SWEEP.md` S-5):
 /// strace 6.8 prints its path as `3</d/f>(deleted)`, `(deleted)` after the brackets.
 #[test]
@@ -1123,9 +1154,7 @@ fn export_notes_by_name_every_call_on_the_root_it_does_not_count() {
     assert_eq!(
         notes,
         [
-            ("not_counted:access", 1),
             ("not_counted:copy_file_range", 1),
-            ("not_counted:faccessat2", 1),
             ("not_counted:fcntl:F_SETFL O_RDWR|O_DIRECT", 1),
             ("not_counted:fcntl:F_SETLKW", 1),
             ("not_counted:flock", 1),
@@ -1137,6 +1166,9 @@ fn export_notes_by_name_every_call_on_the_root_it_does_not_count() {
         ],
         "{header}"
     );
+    // an `access` and a `faccessat2` on the root are the `access` op since contract 0.42, not noted
+    let ops: Vec<String> = std::fs::read_to_string(&out).unwrap().lines().skip(1).map(|l| serde_json::from_str::<Value>(l).unwrap()["op"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ops.iter().filter(|o| *o == "access").count(), 2, "{ops:?}");
     // the metrics carry the same notes
     let o = tool(&["metrics", s(&trace), "--root", "/d"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);

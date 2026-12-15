@@ -60,6 +60,7 @@ A5's `suite`).
 **Comparability.** Operation-level, by the fingerprint and the lock's workload id (D1). A run is
 buffered `sync`.
 
-**Limits.** As `mdtest_easy`'s: no `access` or `statfs` (G10), `sync(2)` in place of the forked
+**Limits.** As `mdtest_easy`'s: ~~no `access` or~~ no `statfs` (G10; rank 0's `access` issued
+since contract 0.42 as mdtest-easy's, and before the read too, 6 in all), `sync(2)` in place of the forked
 `sync(1)` (F9), no one-second sleep (F14, G9), and the count a parameter (D1). Also not done:
 mdtest's verification of every word read (`-X`, F4; G5).

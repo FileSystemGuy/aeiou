@@ -53,7 +53,11 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
   process is an instance (`--instance-root`), the abstract at seeds 1 to 4.
   `builder/tests/test_trace.py` (`test_capture_pair_against_the_tolerances`) holds the verdict.
 - `aeiou run` of this abstract was itself captured. Each rank's calls were IO500's in order, but
-  for the `access` below (A3, by hand; not a test).
+  ~~for the `access` below~~ for IOR's `access`, issued since contract 0.42 (A3, by hand; not a
+  test).
+- Since contract 0.42 (2026-12-15, G10) each rank's `access(F_OK)` of its file after the `stat`
+  that finds none, before its create, as the capture shows: the capture's metrics, made again by
+  the `aeiou-trace` that counts `access`, hold 4 of them, and the verdict is unchanged.
 - The bytes follow F13's formula. The same `content` gave files byte-identical to mdtest's (F16).
 
 **Reproducibility.**
@@ -69,7 +73,8 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 
 **Limits.**
 - Not issued:
-  - IOR's `access(F_OK)` before its create, and rank 0's `statfs` once a phase (G10, open).
+  - ~~IOR's `access(F_OK)` before its create, and~~ rank 0's `statfs` once a phase (G10: `statfs` a
+    stated limit; `access` issued since contract 0.42).
   - ior-rnd4K-easy-read's LFSR-permuted 4 KiB reads (G11, open).
   - The data directory's own removal; the run's root is kept.
 - Not done: IOR's verification of every word read (`-R`, F4). The runner never interprets data,

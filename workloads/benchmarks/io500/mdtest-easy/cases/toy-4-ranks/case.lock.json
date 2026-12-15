@@ -5,7 +5,7 @@
     {
       "name": "mdtest_easy",
       "abstract": "benchmarks/io500/mdtest-easy/mdtest_easy.ast.json",
-      "ast_sha256": "3d83d3b2b621156a3d116f1ed8e556bdfaedb61c6e7514c9052127043576e4ed",
+      "ast_sha256": "b06f01830694fcbd95f01deac16e6931206b302b045e51038abe39fe1bd93723",
       "params": {
         "items": {"default": 1000},
         "pp": {"default": 1},

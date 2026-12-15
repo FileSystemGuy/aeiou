@@ -72,7 +72,8 @@ set a round. No use case yet (stage A5's `suite`).
 buffered `sync`.
 
 **Limits.**
-- Not issued: rank 0's `access` and `statfs` (G10); md-workbench's position file,
+- Not issued: rank 0's ~~`access` and~~ `statfs` (G10; md-workbench asks no `access` of the data
+  directory, the capture shows none); md-workbench's position file,
   `RESULTS/mdworkbench.status`, outside the data directory.
 - Not done: the bench's verification of what it reads (`-X`). The runner never interprets data
   (G5).

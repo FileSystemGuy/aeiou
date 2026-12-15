@@ -5,8 +5,7 @@
   "contexts": 14,
   "instances": 4,
   "notes": {
-    "calls_outside_instances": 6141,
-    "not_counted:access": 1,
+    "calls_outside_instances": 6218,
     "not_counted:statfs": 2
   },
   "order": "completion",
@@ -18,6 +17,7 @@
     "bytes_read": 188032000,
     "bytes_written": 188032000,
     "counts": {
+      "access": 1,
       "close": 8,
       "fsync": 4,
       "lseek": 8000,
@@ -31,7 +31,7 @@
     },
     "depth": {},
     "fan_out": {},
-    "ops": 16045,
+    "ops": 16046,
     "popularity_bytes": {
       "accesses": 376064000,
       "counts": [

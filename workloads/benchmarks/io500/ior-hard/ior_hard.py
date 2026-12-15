@@ -13,7 +13,8 @@ directories. The count of segments is a parameter (D1): IO500 takes it from its 
 writing the largest count any reached. The data is IOR's `timestamp` buffer (contract 0.41's
 `content`, F13, F16).
 
-Not here: rank 0's `access(F_OK)` before its create and its `statfs` once a phase (G10), IOR's
+Rank 0's `access(F_OK)` of the file before its create (contract 0.42, G10). Not here: rank 0's
+`statfs` once a phase (G10), IOR's
 verification of every word read (`-R`, F4; the third arm, G5), and the removal of the data
 directory itself at IO500's end (the run's root is kept: its manifest is written there).
 """
@@ -47,6 +48,7 @@ with w.actor("rank", count=P.replicas) as r:     # an IO500 rank an instance (D5
     setup(r, top)
     with r.when(gpu_id == 0):
         r.stat(f, expect=["ENOENT"])              # IOR's check for an old file to remove, rank 0's alone (ior.c 1252)
+        r.access(f, expect=["ENOENT"])            # and its access(F_OK) after it (G10)
     ior_phase(r, "ior-hard-write", f, "RDWR|CREAT", "write", count=P.segments, xfer=P.xfer, at=blocks(gpu_id),
               index="s")
     ior_phase(r, "ior-hard-read", f, "RDONLY", "read", count=P.segments, xfer=P.xfer,

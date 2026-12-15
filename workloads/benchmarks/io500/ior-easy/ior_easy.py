@@ -12,7 +12,8 @@ parameter (D1): IO500 takes it from its clock, every rank writing the largest co
 IO500's rules, which a use case's constraint holds after the run. The data is IOR's `timestamp`
 buffer, the same bytes at every transfer of a rank (contract 0.41's `content`, F13, F16).
 
-Not here: IOR's `access(F_OK)` before its create and rank 0's `statfs` once a phase (G10), the
+Each rank's `access(F_OK)` of its file before the create, IOR's check for an old file to remove
+(contract 0.42, G10). Not here: rank 0's `statfs` once a phase (G10), the
 random reads of ior-rnd4K-easy-read (G11), IOR's verification of every word read (`-R`, F4: the
 runner never interprets data; the third arm, G5), and the removal of the data directory itself at
 IO500's end (the run's root is kept: its manifest is written there).
@@ -38,6 +39,7 @@ with w.actor("rank", count=P.replicas) as r:     # an IO500 rank an instance (D5
     mine = r.let("mine", easy.object(dir="ior-easy", rank=gpu_id))
     setup(r, top)
     r.stat(mine, expect=["ENOENT"])               # IOR's check for an old file to remove (ior.c 1252)
+    r.access(mine, expect=["ENOENT"])             # and its access(F_OK) after it (G10)
     ior_phase(r, "ior-easy-write", mine, "RDWR|CREAT", "write", count=P.transfers, xfer=P.xfer,
               at=lambda j: j * P.xfer, index="j")
     theirs = r.let("theirs", easy.object(dir="ior-easy", rank=(gpu_id + P.host_ranks) % P.replicas))   # -C -Q 1 (F6)

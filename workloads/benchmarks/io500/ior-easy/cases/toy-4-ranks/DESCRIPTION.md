@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-IO500's ior-easy: a file per rank, 2 MiB transfers written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-easy`: application `ior`, format `file-per-rank`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_easy_file`, each as written. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; on an object of `ior_easy_file`, stat; in phase `ior-easy-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 16 times: lseek, write 2 MiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-easy-read`, a barrier with every GPU; open; a barrier with every GPU; 16 times: lseek, read 2 MiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (303 ops: 128 lseek, 64 read, 64 write, 16 stat, 8 close, 8 open, 5 unlink, 4 fsync, 4 rmdir, 2 mkdir; 128 MiB read, 128 MiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: medium (2 MiB); write requests: medium (2 MiB); share of bytes read: mixed (50%); metadata ops per data op: low (0.336); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+IO500's ior-easy: a file per rank, 2 MiB transfers written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-easy`: application `ior`, format `file-per-rank`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_easy_file`, each as written. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; on an object of `ior_easy_file`, stat, access; in phase `ior-easy-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 16 times: lseek, write 2 MiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-easy-read`, a barrier with every GPU; open; a barrier with every GPU; 16 times: lseek, read 2 MiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (307 ops: 128 lseek, 64 read, 64 write, 16 stat, 8 close, 8 open, 5 unlink, 4 access, 4 fsync, 4 rmdir, 2 mkdir; 128 MiB read, 128 MiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: medium (2 MiB); write requests: medium (2 MiB); share of bytes read: mixed (50%); metadata ops per data op: low (0.367); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -42,6 +42,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `mkdir` the object of `io500_dirs` named by name = `ior-hard`.
 - Waits at a barrier with every actor on every host.
 - `stat` `mine` (may fail with ENOENT).
+- `access` `mine` `F_OK` (may fail with ENOENT).
 - Phase `ior-easy-write`:
   - Waits at a barrier with every actor on every host.
   - `write_t_open` = `clock`.
@@ -91,7 +92,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 From `aeiou dry-run --metrics-json` at 4 replicas, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 303: 128 `lseek`, 64 `read`, 64 `write`, 16 `stat`, 8 `close`, 8 `open`, 5 `unlink`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`; 128 MiB read, 128 MiB written.
+Ops in all (seed 1): 307: 128 `lseek`, 64 `read`, 64 `write`, 16 `stat`, 8 `close`, 8 `open`, 5 `unlink`, 4 `access`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`; 128 MiB read, 128 MiB written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -100,7 +101,7 @@ Ops in all (seed 1): 303: 128 `lseek`, 64 `read`, 64 `write`, 16 `stat`, 8 `clos
 | `request_size_read` (read requests) | medium | 2 MiB |
 | `request_size_write` (write requests) | medium | 2 MiB |
 | `read_share` (share of bytes read) | mixed | 50% |
-| `metadata` (metadata ops per data op) | low | 0.336 |
+| `metadata` (metadata ops per data op) | low | 0.367 |
 | `reads_own_writes` (reads its own writes) | yes | yes |
 | `reread` (share of bytes read that are re-reads) | none | 0% |
 | `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 1% |

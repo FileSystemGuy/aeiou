@@ -319,6 +319,15 @@ pub trait Backend: Send {
     /// Returns `st_size`.
     fn fstat(&mut self, file: &OpenFile) -> io::Result<i64>;
     fn stat(&mut self, path: &CStr) -> io::Result<i64>;
+    /// `access(2)` of `path` with `mode`'s bits (contract 0.42): the same call under every
+    /// backend, no ring or AIO call taking a path's permissions.
+    fn access(&mut self, path: &CStr, mode: i32) -> io::Result<()> {
+        // SAFETY: a NUL-terminated path and a mode, nothing kept
+        match unsafe { libc::access(path.as_ptr(), mode) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
     fn fsync(&mut self, file: &OpenFile) -> io::Result<()>;
     fn fdatasync(&mut self, file: &OpenFile) -> io::Result<()>;
     fn unlink(&mut self, path: &CStr) -> io::Result<()>;

@@ -1530,6 +1530,7 @@ impl<W: Write> Text<W> {
                 'x' => ptr(v),
                 'o' => open_flags(v),
                 'm' => mode(v),
+                'K' => access_mode(v),
                 'w' => whence(v),
                 'C' => self.clone_args(blobs, v),
                 'F' => fcntl_cmd(v),
@@ -1955,6 +1956,11 @@ fn open_flags(v: u64) -> String {
         out.push(format!("{left:#x}"));
     }
     out.join("|")
+}
+
+/// An `access(2)` mode as strace prints it: `F_OK`, `R_OK|W_OK` (contract 0.42).
+fn access_mode(v: u64) -> String {
+    if v == 0 { "F_OK".into() } else { bits(v, &[(4, "R_OK"), (2, "W_OK"), (1, "X_OK")]) }
 }
 
 /// A mode as strace prints it: `0644`, `000`.
@@ -2829,6 +2835,9 @@ mod tests {
         assert_eq!(prot(0), "PROT_NONE");
         assert_eq!(prot(7), "PROT_READ|PROT_WRITE|PROT_EXEC");
         assert_eq!(mode(0), "000");
+        assert_eq!(access_mode(0), "F_OK");
+        assert_eq!(access_mode(6), "R_OK|W_OK");
+        assert_eq!(access_mode(1), "X_OK");
         assert_eq!(whence(2), "SEEK_END");
         assert_eq!(whence(9), "9");
         assert_eq!(fcntl_cmd(0), "F_DUPFD");

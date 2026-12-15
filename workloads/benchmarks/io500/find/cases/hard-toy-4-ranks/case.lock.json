@@ -5,7 +5,7 @@
     {
       "name": "find_hard",
       "abstract": "benchmarks/io500/find/find_hard.ast.json",
-      "ast_sha256": "67fb5b2db9fe8a7236826268ae1e205a2f83da82ebfa31845a056ca2c0c303b5",
+      "ast_sha256": "f789094463970739023ff31370d77b2168a3081e039f7d187a0ba099ba301379",
       "params": {
         "hard_items": {"default": 1000},
         "item_bytes": {"default": 3901},

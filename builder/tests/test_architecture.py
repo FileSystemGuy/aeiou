@@ -87,6 +87,7 @@ INSTANCES = {
     "fadvise": {"file": F, "advice": "WILLNEED"},
     "fstat": {"file": F},
     "stat": {"file": F},
+    "access": {"file": F, "mode": ["F_OK"]},
     "fsync": {"file": O},
     "fdatasync": {"file": O},
     "unlink": {"file": O},

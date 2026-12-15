@@ -65,7 +65,7 @@ work item of its own.
   fixed list with no note, even on a path under the root, where `man/aeiou-trace.1.md` and
   `runner/REFERENCE.md` §13 promise "dropped and counted by name". Among them: `sendfile`,
   `copy_file_range`, `splice` (data: `shutil.copyfile`, `cp`), `readahead`, `syncfs`,
-  `sync_file_range`, `access`/`faccessat*`, `readlink*`, `statfs`/`fstatfs`, every xattr call,
+  `sync_file_range`, `access`/`faccessat*` (the `access` op since contract 0.42, 2026-12-15), `readlink*`, `statfs`/`fstatfs`, every xattr call,
   `chmod`/`chown`/`utime*`, `link*`/`symlink*`/`mknod*`, `flock`, `close_range`, `io_destroy`,
   `io_cancel`, `name_to_handle_at`, `open_by_handle_at`. *Status: fixed 2026-11-02: a call
   outside the list that names a path under the root, by a descriptor (inside a struct too) or
@@ -388,7 +388,7 @@ work item of its own.
   `FIDEDUPERANGE`, S3 CopyObject/UploadPartCopy); `link`/`linkat` (with `O_TMPFILE`'s
   publish), `symlink`, `readlink`; setattr (`chmod`, `chown`, `utimensat`) and xattrs (get,
   set, list, remove); locks (`flock`, `fcntl` record and OFD locks); `syncfs` and
-  `sync_file_range`; `msync`; `readahead` and `madvise`; `access`; `statfs`; `lstat` and the
+  `sync_file_range`; `msync`; `readahead` and `madvise`; ~~`access`~~ (an op since contract 0.42, 2026-12-15, brief item 88's G10); `statfs`; `lstat` and the
   `statx` sync flags; `SEEK_DATA`/`SEEK_HOLE`; `renameat2` flags; `RWF_*` flags; `O_PATH`,
   `O_TMPFILE`; `F_SETFL`; IOCB FSYNC/FDSYNC/PREADV/PWRITEV in `submit` groups; batch deletes.
   *Status: open.*

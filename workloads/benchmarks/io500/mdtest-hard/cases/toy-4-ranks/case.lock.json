@@ -5,7 +5,7 @@
     {
       "name": "mdtest_hard",
       "abstract": "benchmarks/io500/mdtest-hard/mdtest_hard.ast.json",
-      "ast_sha256": "965058d384e4a1851dc3d34d92b5799d94f60fd5e02947b17e916299ed4934b4",
+      "ast_sha256": "3a9e753ebec3ba2146d72f715c77fbf4396234832ec6e3dfbdc78403fc23f800",
       "params": {
         "item_bytes": {"default": 3901},
         "items": {"default": 1000},

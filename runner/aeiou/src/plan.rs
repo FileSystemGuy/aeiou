@@ -192,7 +192,7 @@ impl Planner {
                 w
             }
             OpKind::Write | OpKind::Ftruncate | OpKind::Fallocate | OpKind::Unlink | OpKind::Truncate | OpKind::Mkdir | OpKind::Rmdir | OpKind::Rename => true,
-            OpKind::Read | OpKind::Lseek | OpKind::Fstat | OpKind::Readdir | OpKind::Ioctl | OpKind::Fadvise | OpKind::Stat => false,
+            OpKind::Read | OpKind::Lseek | OpKind::Fstat | OpKind::Readdir | OpKind::Ioctl | OpKind::Fadvise | OpKind::Stat | OpKind::Access => false,
         }
     }
 

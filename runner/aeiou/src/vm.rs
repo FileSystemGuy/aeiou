@@ -63,6 +63,8 @@ pub enum OpKind {
     Fadvise,
     /// `truncate(2)`, by path (last: a kind's number is hashed, so the earlier ones keep theirs).
     Truncate,
+    /// `access(2)`, by path (contract 0.42, G10; last, as `Truncate` was).
+    Access,
 }
 
 impl OpKind {
@@ -87,13 +89,14 @@ impl OpKind {
             OpKind::Readdir => "readdir",
             OpKind::Fadvise => "fadvise",
             OpKind::Truncate => "truncate",
+            OpKind::Access => "access",
         }
     }
 
-    pub const ALL: [OpKind; 19] = [
+    pub const ALL: [OpKind; 20] = [
         OpKind::Open, OpKind::Close, OpKind::Read, OpKind::Write, OpKind::Lseek, OpKind::Ioctl, OpKind::Fstat,
         OpKind::Stat, OpKind::Fsync, OpKind::Fdatasync, OpKind::Unlink, OpKind::Truncate, OpKind::Ftruncate, OpKind::Fallocate,
-        OpKind::Mkdir, OpKind::Rmdir, OpKind::Rename, OpKind::Readdir, OpKind::Fadvise,
+        OpKind::Mkdir, OpKind::Rmdir, OpKind::Rename, OpKind::Readdir, OpKind::Fadvise, OpKind::Access,
     ];
 }
 
@@ -4382,6 +4385,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Node::Stat(f) => {
                 let t = self.target(&f.file)?;
                 self.emit(OpKind::Stat, t, None, 0, 0, 0, 0, &f.expect, false)
+            }
+            Node::Access { file, mode, expect } => {
+                let t = self.target(file)?;
+                self.emit(OpKind::Access, t, None, 0, 0, 0, crate::ast::AccessMode::bits(mode) as u64, expect, false)
             }
             Node::Unlink(f) => {
                 let t = self.target(&f.file)?;

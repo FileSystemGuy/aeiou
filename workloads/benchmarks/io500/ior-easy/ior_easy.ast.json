@@ -1,5 +1,5 @@
 {
-  "ast": "0.41",
+  "ast": "0.42",
   "name": "ior_easy",
   "doc": "IO500's ior-easy: a file per rank, 2 MiB transfers written, fsynced, and read back by another rank, as IO500 runs IOR.",
   "params": {
@@ -207,6 +207,19 @@
             "file": {
               "ref": "mine"
             },
+            "expect": [
+              "ENOENT"
+            ]
+          }
+        },
+        {
+          "access": {
+            "file": {
+              "ref": "mine"
+            },
+            "mode": [
+              "F_OK"
+            ],
             "expect": [
               "ENOENT"
             ]
@@ -642,12 +655,12 @@
   "provenance": {
     "generator": {
       "script": "ior_easy.py",
-      "sha256": "f6cf4e250ec8fb3c6a14dd3c2ca544bef1e44105b7a50664d4afa043b78987c0",
+      "sha256": "cb4ae83cefc474b9617c8de4fad94dbf3abaeeb1b14662e3ad179aeebb3b5bc3",
       "builder_version": "0.8.0",
-      "git": "274fc2adbff3-dirty"
+      "git": "8a3c56532c2e-dirty"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
-    "ast_sha256": "85186155cbc9aabaa80e93757418d2e418c633850e605d6867d9270079309ef2"
+    "ast_sha256": "4a06d099badcbdeb7a5678648df27691201c5a821f3b1a4bc90b4cd0cfe4f7d1"
   }
 }

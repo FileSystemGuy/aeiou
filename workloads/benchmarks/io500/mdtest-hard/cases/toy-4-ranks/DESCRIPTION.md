@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-IO500's mdtest-hard: 3,901-byte files in one shared directory, created and written, synced, stated, read, and removed by the neighbouring ranks, as IO500 runs mdtest. In the catalog it is `benchmarks/io500/mdtest-hard`: application `mdtest`, format `small-files-shared-dir`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_hard_item`, each 3.8 KiB. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-hard-write`, when `actor id = 0`, mkdir 3 times; a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open for writing, lseek, write 3.8 KiB, close; a sync; a barrier with every GPU; in phase `mdtest-hard-stat`, a barrier with every GPU; 1,000 times: stat; a barrier with every GPU; in phase `mdtest-hard-read`, a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open, lseek, read 3.8 KiB, close; a barrier with every GPU; in phase `mdtest-hard-delete`, a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (40,020 ops: 8,000 close, 8,000 lseek, 8,000 open, 4,005 unlink, 4,004 stat, 4,000 read, 4,000 write, 6 rmdir, 5 mkdir; 14.9 MiB read, 14.9 MiB written): read runs: tiny (3.5 KiB); write runs: tiny (3.5 KiB); read requests: tiny (3.5 KiB); write requests: tiny (3.5 KiB); share of bytes read: mixed (50%); metadata ops per data op: high (3); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+IO500's mdtest-hard: 3,901-byte files in one shared directory, created and written, synced, stated, read, and removed by the neighbouring ranks, as IO500 runs mdtest. In the catalog it is `benchmarks/io500/mdtest-hard`: application `mdtest`, format `small-files-shared-dir`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_hard_item`, each 3.8 KiB. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-hard-write`, when `actor id = 0`, access, mkdir, access, mkdir twice; a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open for writing, lseek, write 3.8 KiB, close; a sync; a barrier with every GPU; in phase `mdtest-hard-stat`, when `actor id = 0`, access; a barrier with every GPU; 1,000 times: stat; a barrier with every GPU; in phase `mdtest-hard-read`, when `actor id = 0`, access; a barrier with every GPU; 1,000 times: on an object of `mdtest_hard_item`, open, lseek, read 3.8 KiB, close; a barrier with every GPU; in phase `mdtest-hard-delete`, when `actor id = 0`, access; a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; when `actor id = 0`, rmdir, access, rmdir; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (40,026 ops: 8,000 close, 8,000 lseek, 8,000 open, 4,005 unlink, 4,004 stat, 4,000 read, 4,000 write, 6 access, 6 rmdir, 5 mkdir; 14.9 MiB read, 14.9 MiB written): read runs: tiny (3.5 KiB); write runs: tiny (3.5 KiB); read requests: tiny (3.5 KiB); write requests: tiny (3.5 KiB); share of bytes read: mixed (50%); metadata ops per data op: high (3); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -45,7 +45,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Waits at a barrier with every actor on every host.
 - Phase `mdtest-hard-write`:
   - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard` `F_OK` (may fail with ENOENT).
     - `mkdir` the object of `io500_dirs` named by name = `mdtest-hard`.
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0` `F_OK` (may fail with ENOENT).
     - `mkdir` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0`.
     - `mkdir` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0/mdtest_tree.0`.
   - Waits at a barrier with every actor on every host.
@@ -63,6 +65,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - Reports `write_t1` as `result.emit.write_end`, reduced by `max` over every instance and host.
   - Reports `items` as `result.emit.write_items`, reduced by `sum` over every instance and host.
 - Phase `mdtest-hard-stat`:
+  - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard` `F_OK`.
   - Waits at a barrier with every actor on every host.
   - `stat_t0` = `clock`.
   - 1,000 times (`items`), `si` = 0 to 999:
@@ -73,6 +77,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - Reports `stat_t1` as `result.emit.stat_end`, reduced by `max` over every instance and host.
   - Reports `items` as `result.emit.stat_items`, reduced by `sum` over every instance and host.
 - Phase `mdtest-hard-read`:
+  - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard` `F_OK`.
   - Waits at a barrier with every actor on every host.
   - `read_t0` = `clock`.
   - 1,000 times (`items`), `ri` = 0 to 999:
@@ -87,6 +93,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - Reports `read_t1` as `result.emit.read_end`, reduced by `max` over every instance and host.
   - Reports `items` as `result.emit.read_items`, reduced by `sum` over every instance and host.
 - Phase `mdtest-hard-delete`:
+  - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard` `F_OK`.
   - Waits at a barrier with every actor on every host.
   - `delete_t0` = `clock`.
   - 1,000 times (`items`), `di` = 0 to 999:
@@ -98,6 +106,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - Reports `items` as `result.emit.delete_items`, reduced by `sum` over every instance and host.
   - If `actor id = 0`:
     - `rmdir` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0/mdtest_tree.0`.
+    - `access` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0` `F_OK`.
     - `rmdir` the object of `io500_dirs` named by name = `mdtest-hard/test-dir.0-0`.
 - Phase `cleanup`:
   - Waits at a barrier with every actor on every host.
@@ -114,7 +123,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 From `aeiou dry-run --metrics-json` at 4 replicas, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 40,020: 8,000 `close`, 8,000 `lseek`, 8,000 `open`, 4,005 `unlink`, 4,004 `stat`, 4,000 `read`, 4,000 `write`, 6 `rmdir`, 5 `mkdir`; 14.9 MiB read, 14.9 MiB written.
+Ops in all (seed 1): 40,026: 8,000 `close`, 8,000 `lseek`, 8,000 `open`, 4,005 `unlink`, 4,004 `stat`, 4,000 `read`, 4,000 `write`, 6 `access`, 6 `rmdir`, 5 `mkdir`; 14.9 MiB read, 14.9 MiB written.
 
 | Attribute | Class | Value |
 |---|---|---|

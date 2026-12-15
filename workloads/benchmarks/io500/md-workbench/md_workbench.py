@@ -12,7 +12,7 @@ created; then each rank removes what is left of its sets, and rank 0 the prefix;
 cleanup. The counts are parameters (D1, G15): IO500 sets both from mdtest-easy-write's rate unless
 its configuration gives them.
 
-Not here: rank 0's `access` and `statfs` (G10); md-workbench's position file
+Not here: rank 0's `statfs` (G10; md-workbench asks no `access` of the data directory); md-workbench's position file
 `RESULTS/mdworkbench.status`, IO500's result files (outside the data directory); the round's read
 verified (`-X`, G5). Until contract 0.42 (G13) every object carries the timestamp words of the rank
 that writes it, where md-workbench writes a round's object with those of the rank its name carries.

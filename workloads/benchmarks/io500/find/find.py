@@ -12,9 +12,11 @@ then its find, then the deletes that clear it, as IO500 runs them in its order:
 
 pfind's distribution is work stealing (F18), timing's; here the fixed partition G14 decided
 (2026-12-14): directory k of the plan's order read by rank k mod ranks, a directory's matching
-names spread over every rank. Not here: pfind's `realpath` of the start (`readlink`,
-`faccessat2`), its second open of the start to read it, the timestamp file (the result
-directory), rank 0's `access` and `statfs` (G10).
+names spread over every rank. pfind's `faccessat2(F_OK)` of a start ending in `/` (find-easy's and
+find-hard's), every rank's, and IOR's and mdtest's `access` in the phases before and after (contract
+0.42, G10). Not here: pfind's `readlink` of each component of the start (its `realpath`), its
+second open of the start to read it, the timestamp file (the result directory), rank 0's `statfs`
+(G10).
 """
 from aeiou import MiB, Workload, gpu_id
 from io500 import (cleanup, find_phase, ior_easy_files, ior_hard_file, ior_phase, mdtest_easy_delete,
@@ -78,7 +80,7 @@ def find_easy():
         mdtest_easy_write(r, top, tree, item, items=P.easy_items, stride=P.stride, ranks=P.replicas)
         start = top.object(name="mdtest-easy")
         find_phase(r, "find-easy", start, lambda wk: (wk.dir(start), easy_tree(wk, top, tree, item, P)),
-                   ranks=P.replicas, stat_matches=False)
+                   ranks=P.replicas, stat_matches=False, slash=True)
         mdtest_easy_delete(r, top, tree, item, items=P.easy_items, stride=P.stride, ranks=P.replicas)
         cleanup(r, top, easy=easy, ran_mdtest_easy=True)
 
@@ -95,7 +97,7 @@ def find_hard():
         mdtest_hard_write(r, top, hitem, items=P.hard_items, size=P.item_bytes)
         start = top.object(name="mdtest-hard")
         find_phase(r, "find-hard", start, lambda wk: (wk.dir(start), hard_tree(wk, top, hitem, P)),
-                   ranks=P.replicas, stat_matches=True)
+                   ranks=P.replicas, stat_matches=True, slash=True)
         mdtest_hard_delete(r, top, hitem, items=P.hard_items, stride=P.stride, ranks=P.replicas)
         cleanup(r, top, easy=easy, ran_mdtest_hard=True)
 
@@ -126,11 +128,13 @@ def find_whole():
         hf = r.let("hf", hardf.object(dir="ior-hard"))
         setup(r, top)
         r.stat(mine, expect=["ENOENT"])               # IOR's check for an old file to remove (ior.c 1252)
+        r.access(mine, expect=["ENOENT"])             # and its access(F_OK) after it (G10)
         ior_phase(r, "ior-easy-write", mine, "RDWR|CREAT", "write", count=P.transfers, xfer=P.xfer,
                   at=lambda j: j * P.xfer, index="j", tag="e")
         mdtest_easy_write(r, top, tree, item, items=P.easy_items, stride=P.stride, ranks=P.replicas, tag="me")
         with r.when(gpu_id == 0):
             r.stat(hf, expect=["ENOENT"])
+            r.access(hf, expect=["ENOENT"])
         ior_phase(r, "ior-hard-write", hf, "RDWR|CREAT", "write", count=P.segments, xfer=P.hard_xfer,
                   at=lambda s: (s * P.replicas + gpu_id) * P.hard_xfer, index="s", tag="h")
         mdtest_hard_write(r, top, hitem, items=P.hard_items, size=P.item_bytes, tag="mh")

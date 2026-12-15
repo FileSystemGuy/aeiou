@@ -119,8 +119,8 @@ the loop, for `x @ i` chains), `loop(index, to, start=, step=)` yielding the ind
 `parallel(index, width, join=)` and `loader(name, workers=, prefetch=, batches=, ordered=)` yielding a
 sub-cursor with `.index`, `channel`/`put`/`take`, `barrier(scope)`, `compute(ns)`, `when(test)`
 / `otherwise()`, `every(n)`, `choose(name)` with `.arm(weight)` (library since 2026-11-22: a draw of the arm's index bound to `name`, an `empirical` over the weights, and a `cond` an arm; the contract's `choose` node is no longer emitted), `phase(name)`, `trace(file, sha256)`, and the
-~~eighteen~~ nineteen ops (contract 0.14): `open(f, "RDONLY|CLOEXEC", mode=, expect=)`, `close fstat stat fsync fdatasync
-unlink`, `read(f, len, offset=, repeat=, expect=)`, `write`, `lseek(f, off, "SET|CUR|END")`,
+~~eighteen~~ ~~nineteen~~ twenty ops (contract 0.14; `access` since 0.42): `open(f, "RDONLY|CLOEXEC", mode=, expect=)`, `close fstat stat fsync fdatasync
+unlink`, `access(f, "F_OK" | ("R_OK", "W_OK"), expect=)` (contract 0.42, 2026-12-15, V50), `read(f, len, offset=, repeat=, expect=)`, `write`, `lseek(f, off, "SET|CUR|END")`,
 `ioctl(f, "TCGETS")`, `fadvise(f, "WILLNEED", offset=, len=)`, `truncate(f, len)` (by path,
 2026-11-02), `ftruncate`, `fallocate(f, len, offset=, mode=("KEEP_SIZE", "PUNCH_HOLE"))` (the
 mode 2026-11-02, refused by V29 as the kernel refuses it), `mkdir`, `rmdir`, `rename`, `readdir`.
@@ -767,7 +767,8 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   part below the root). Library loading, `/proc`, pipes, and sockets are not the workload.
 - **Calls to ops.** `open`/`openat`/`creat` → `open`; `read`, `pread64`, `readv`, `preadv`
   → `read` and the same for `write`; `fstat`, and `statx`/`newfstatat` on a descriptor →
-  `fstat`, on a path → `stat`; `getdents64` → `readdir`, once per listing (the calls that
+  `fstat`, on a path → `stat`; `access`, `faccessat`, `faccessat2` → `access` with its mode
+  (contract 0.42); `getdents64` → `readdir`, once per listing (the calls that
   continue a listing and the empty one that ends it are the same op, as the abstract's
   `readdir` is one listing); `unlinkat` with `AT_REMOVEDIR` → `rmdir`; `lseek`, `ioctl`,
   `fsync`, `fdatasync`, `truncate` (its own kind since 2026-11-02, counted as `ftruncate`

@@ -13,8 +13,9 @@ then IO500's cleanup. Each phase is mdtest's timer: a barrier, the items, (the s
 The count of items is a parameter (D1): IO500 takes it from its clock, every rank creating the
 largest count any reached.
 
-Not here: rank 0's `access(F_OK)` before each `mkdir` and once a later phase, and its `statfs`
-once a phase (G10); mdtest's `sync` is `system("sync")`, a shell and `sync(1)` forked by every
+Rank 0's `access(F_OK)` of each base directory before its `mkdir`, of `mdtest-easy` before each
+later phase, and of `test-dir.0-0` before its `rmdir` (contract 0.42, G10). Not here: rank 0's
+`statfs` once a phase (G10); mdtest's `sync` is `system("sync")`, a shell and `sync(1)` forked by every
 rank (F9), here the `sync` hook, `sync(2)` in the instance (contract 0.41); mdtest's second of
 sleep before every test (F14, G9); and the removal of the data directory itself at IO500's end.
 """

@@ -789,6 +789,34 @@ fn a_failed_run_leaves_no_upload_on_the_store() {
     }
 }
 
+/// An `access` of an object is a HEAD, as a `stat` is (contract 0.42, decided 2026-12-15):
+/// `ENOENT` before the object is made, found after, under either engine.
+#[test]
+fn an_access_of_an_object_is_a_head() {
+    let m = minio("an_access_of_an_object_is_a_head");
+    let dir = tmpdir("access");
+    let ast = dir.join("acc.ast.json");
+    std::fs::write(
+        &ast,
+        r#"{"ast": "0.42", "name": "acc",
+            "namespaces": {"o": {"pattern": "f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
+            "actors": {"w": {"body": [
+              {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}},
+              {"access": {"file": {"ref": "f"}, "mode": ["F_OK"], "expect": ["ENOENT"]}},
+              {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT", "TRUNC"]}},
+              {"write": {"file": {"ref": "f"}, "len": 100}},
+              {"close": {"file": {"ref": "f"}}},
+              {"access": {"file": {"ref": "f"}, "mode": ["R_OK"]}}]}}}"#,
+    )
+    .unwrap();
+    for s3 in ["blocking", "async"] {
+        let o = aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--replicas", "2", "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/acc-{s3}"), "--s3", s3]);
+        let out = ok(&o);
+        assert!(out.contains("access=4"), "{s3}: {out}");
+        assert!(out.contains("expected-errors 2"), "{s3}: {out}");
+    }
+}
+
 /// A run that fails while the store has yet to answer the request that begins an upload
 /// (`CreateMultipartUpload`) leaves no upload on the store either: the store makes the upload
 /// whether or not its answer is taken, so the request runs on a task of its own, which the run

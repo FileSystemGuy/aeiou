@@ -29,7 +29,7 @@ from .params import default_value
 from .pattern import Pattern
 
 # The kinds the schema defines (`schema/abstract-ast.schema.json`); a test holds these to it.
-OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "stat", "fsync", "fdatasync",
+OPS = ("open", "close", "read", "write", "lseek", "ioctl", "fadvise", "fstat", "stat", "access", "fsync", "fdatasync",
        "unlink", "truncate", "ftruncate", "fallocate", "mkdir", "rmdir", "rename", "readdir")
 STATEMENTS = ("let", "loop", "parallel", "channel", "put", "take", "loader", "barrier", "compute", "cond",
               "phase", "group", "trace", "timeline", "publish", "demand", "count", "array", "acquire", "release", "holds",
@@ -917,6 +917,8 @@ class Describer:
             return f"`rename` {self.handle(a['from'])} to {self.handle(a['to'])}{expect}"
         if k == "readdir":
             return f"`readdir` {f} to the end{expect}"
+        if k == "access":
+            return f"`access` {f} `{'|'.join(a['mode'])}`{expect}"
         return f"`{k}` {f}{expect}"
 
     # ---- the paragraph: the same walk, the parameters' values in place and dead branches out

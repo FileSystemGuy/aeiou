@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-IO500's find-easy: pfind over mdtest-easy's trees, names holding 01 counted with no call, after mdtest-easy-write and before its delete. In the catalog it is `benchmarks/io500/find`: application `pfind`, format `directory-tree`, phase benchmarking, domain hpc. An example case (`easy-toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_easy_tree`, each 0 bytes. It writes the objects of `mdtest_easy_item`, each 0 bytes. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-easy-write`, when `actor id = 0`, mkdir twice; a barrier with every GPU; mkdir; a barrier with every GPU; 1,000 times: on an object of `mdtest_easy_item`, open for writing, close; a sync; a barrier with every GPU; in phase `find-easy`, a barrier with every GPU; open, fstat; when `actor id = (0 mod replicas)`, readdir to the end; when `actor id = (1 mod replicas)`, open, fstat, readdir to the end, close; for each `ftree` below 4: on an object of `mdtest_easy_tree`, open, fstat, readdir to the end, close; a barrier with every GPU; in phase `mdtest-easy-delete`, a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; rmdir; a barrier with every GPU; when `actor id = 0`, rmdir; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (12,055 ops: 4,009 open, 4,005 close, 4,005 unlink, 9 fstat, 9 rmdir, 8 mkdir, 6 readdir, 4 stat; nothing read, nothing written): reads its own writes: no.
+IO500's find-easy: pfind over mdtest-easy's trees, names holding 01 counted with no call, after mdtest-easy-write and before its delete. In the catalog it is `benchmarks/io500/find`: application `pfind`, format `directory-tree`, phase benchmarking, domain hpc. An example case (`easy-toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `mdtest_easy_tree`, each 0 bytes. It writes the objects of `mdtest_easy_item`, each 0 bytes. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; in phase `mdtest-easy-write`, when `actor id = 0`, access, mkdir, access, mkdir; a barrier with every GPU; mkdir; a barrier with every GPU; 1,000 times: on an object of `mdtest_easy_item`, open for writing, close; a sync; a barrier with every GPU; in phase `find-easy`, a barrier with every GPU; access, open, fstat; when `actor id = (0 mod replicas)`, readdir to the end; when `actor id = (1 mod replicas)`, open, fstat, readdir to the end, close; for each `ftree` below 4: on an object of `mdtest_easy_tree`, open, fstat, readdir to the end, close; a barrier with every GPU; in phase `mdtest-easy-delete`, when `actor id = 0`, access; a barrier with every GPU; 1,000 times: unlink; a barrier with every GPU; rmdir; a barrier with every GPU; when `actor id = 0`, access, rmdir; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (12,063 ops: 4,009 open, 4,005 close, 4,005 unlink, 9 fstat, 9 rmdir, 8 access, 8 mkdir, 6 readdir, 4 stat; nothing read, nothing written): reads its own writes: no.
 
 ## The account
 
@@ -45,7 +45,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Waits at a barrier with every actor on every host.
 - Phase `mdtest-easy-write`:
   - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-easy` `F_OK` (may fail with ENOENT).
     - `mkdir` the object of `io500_dirs` named by name = `mdtest-easy`.
+    - `access` the object of `io500_dirs` named by name = `mdtest-easy/test-dir.0-0` `F_OK` (may fail with ENOENT).
     - `mkdir` the object of `io500_dirs` named by name = `mdtest-easy/test-dir.0-0`.
   - Waits at a barrier with every actor on every host.
   - `mkdir` the object of `mdtest_easy_tree` named by base = `mdtest-easy`, t = `actor id`.
@@ -64,6 +66,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Phase `find-easy`:
   - Waits at a barrier with every actor on every host.
   - `find_t0` = `clock`.
+  - `access` the object of `io500_dirs` named by name = `mdtest-easy` `F_OK`.
   - `open` the object of `io500_dirs` named by name = `mdtest-easy` (RDONLY|DIRECTORY|CLOEXEC).
   - `fstat` the object of `io500_dirs` named by name = `mdtest-easy`.
   - If `actor id = (0 mod replicas)`:
@@ -86,6 +89,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - Reports `find_t1 − find_t0` as `result.emit.find_ns`, reduced by `max` over every instance and host.
   - Reports `0 + replicas × easy_items` as `result.emit.find_entries`, reduced by `max` over every instance and host.
 - Phase `mdtest-easy-delete`:
+  - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-easy` `F_OK`.
   - Waits at a barrier with every actor on every host.
   - `delete_t0` = `clock`.
   - 1,000 times (`easy_items`), `di` = 0 to 999:
@@ -98,6 +103,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - `rmdir` the object of `mdtest_easy_tree` named by base = `mdtest-easy`, t = `actor id`.
   - Waits at a barrier with every actor on every host.
   - If `actor id = 0`:
+    - `access` the object of `io500_dirs` named by name = `mdtest-easy/test-dir.0-0` `F_OK`.
     - `rmdir` the object of `io500_dirs` named by name = `mdtest-easy/test-dir.0-0`.
 - Phase `cleanup`:
   - Waits at a barrier with every actor on every host.
@@ -114,7 +120,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 From `aeiou dry-run --metrics-json` at 4 replicas, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 12,055: 4,009 `open`, 4,005 `close`, 4,005 `unlink`, 9 `fstat`, 9 `rmdir`, 8 `mkdir`, 6 `readdir`, 4 `stat`; nothing read, nothing written.
+Ops in all (seed 1): 12,063: 4,009 `open`, 4,005 `close`, 4,005 `unlink`, 9 `fstat`, 9 `rmdir`, 8 `access`, 8 `mkdir`, 6 `readdir`, 4 `stat`; nothing read, nothing written.
 
 | Attribute | Class | Value |
 |---|---|---|

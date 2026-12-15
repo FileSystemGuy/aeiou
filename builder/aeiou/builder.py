@@ -1765,6 +1765,18 @@ class Cursor:
     def close(self, file, *, expect=None): self._fileop("close", file, expect)
     def fstat(self, file, *, expect=None): self._fileop("fstat", file, expect)
     def stat(self, file, *, expect=None): self._fileop("stat", file, expect)
+
+    def access(self, file, mode="F_OK", *, expect=None):
+        """`access(2)` of a path, open or not (contract 0.42, rule V50): `mode` `"F_OK"`, whether
+        it exists, or one or a list of `"R_OK"`, `"W_OK"`, `"X_OK"`. Changes nothing."""
+        modes = [mode] if isinstance(mode, str) else list(mode)
+        if not modes or any(m not in ("F_OK", "R_OK", "W_OK", "X_OK") for m in modes):
+            raise BuildError(f"access mode {mode!r}: F_OK, or some of R_OK, W_OK, X_OK (V50)")
+        if "F_OK" in modes and len(modes) > 1:
+            raise BuildError("access mode: F_OK stands alone (V50)")
+        if len(set(modes)) != len(modes):
+            raise BuildError(f"access mode {mode!r}: a mode twice (V50)")
+        self._op("access", {"file": _handle(file).ast(), "mode": modes, "expect": _expect(expect)})
     def fsync(self, file, *, expect=None): self._fileop("fsync", file, expect)
     def fdatasync(self, file, *, expect=None): self._fileop("fdatasync", file, expect)
     def unlink(self, file, *, expect=None):

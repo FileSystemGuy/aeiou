@@ -1972,6 +1972,7 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             be.fstat(&fd)
         }
         OpKind::Stat => full(op.path, &mut |c| be.stat(c)),
+        OpKind::Access => full(op.path, &mut |c| be.access(c, op.aux as i32).map(|_| 0)),
         OpKind::Fsync => {
             let fd = a.fd(op.path)?;
             be.fsync(&fd).map(|_| 0)

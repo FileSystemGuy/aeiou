@@ -104,7 +104,7 @@ pub struct Event {
     pub whence: Option<String>,
     pub advice: Option<&'static str>,
     pub request: Option<String>,
-    /// A `fallocate`'s mode flags, written as its `mode` (none: mode 0).
+    /// A `fallocate`'s mode flags, or an `access`'s, written as its `mode` (none: mode 0).
     pub falloc: Option<Vec<&'static str>>,
     /// An open the trace does not show (`Exporter::synthesize`).
     pub synthesized: bool,
@@ -611,7 +611,7 @@ impl Exporter {
     pub fn path_op(&mut self, when: When, kind: &'static str, call: &str, path: &str, a: &[String], pi: usize, to: Option<&str>, err: Option<&str>) -> Result<()> {
         let rel = self.rel(path)?;
         let to_rel = to.map(|t| self.rel(t)).transpose()?;
-        if kind != "stat" && (rel == "." || to_rel.as_deref() == Some(".")) {
+        if !matches!(kind, "stat" | "access") && (rel == "." || to_rel.as_deref() == Some(".")) {
             // `mkdir` of the root (an `os.makedirs(..., exist_ok=True)`), its `rmdir`: the runner
             // refuses a trace that changes --root itself, whatever the call returned
             self.note("calls_not_exported", 1);
@@ -633,6 +633,23 @@ impl Exporter {
             // and reclaiming their space, never left out (DESIGN_REVIEW.md §3.92)
             match a.get(pi + 1).and_then(|x| int0(x)) {
                 Some(n) => e.len = Some(n),
+                None => {
+                    self.note("calls_not_exported", 1);
+                    self.note(&format!("not_exported:{call}:unparsed"), 1);
+                    return Ok(());
+                }
+            }
+        } else if kind == "access" {
+            // the mode strace spells, `F_OK` or the permissions joined by `|`
+            let names: Option<Vec<&'static str>> = a.get(pi + 1).map(|m| m.trim().split('|').map(|f| match f.trim() {
+                "F_OK" => Some("F_OK"),
+                "R_OK" => Some("R_OK"),
+                "W_OK" => Some("W_OK"),
+                "X_OK" => Some("X_OK"),
+                _ => None,
+            }).collect::<Option<Vec<_>>>()).flatten();
+            match names {
+                Some(n) => e.falloc = Some(n),
                 None => {
                     self.note("calls_not_exported", 1);
                     self.note(&format!("not_exported:{call}:unparsed"), 1);
@@ -920,6 +937,7 @@ impl FileMetrics {
                 }
             }
             LineOp::Stat { .. } => self.m.op("stat"),
+            LineOp::Access { .. } => self.m.op("access"),
             LineOp::Unlink { path, ret: r } => {
                 self.m.op("unlink");
                 if matches!(r, Ret::Int(_)) {

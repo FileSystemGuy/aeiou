@@ -127,6 +127,10 @@ impl Emitter {
                 }
             }
             OpKind::Stat | OpKind::Unlink | OpKind::Rmdir => put("path", json!(w.path)),
+            OpKind::Access => {
+                put("path", json!(w.path));
+                put("mode", json!(crate::ast::AccessMode::names(w.aux as i32)));
+            }
             OpKind::Truncate => {
                 put("path", json!(w.path));
                 put("len", json!(w.len));

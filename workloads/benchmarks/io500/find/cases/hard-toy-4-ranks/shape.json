@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "find_hard",
-      "ast_sha256": "dbf4f5332e8f39f327fd020421d9161e99d461b39cf95c5d23728f59ba27715b",
+      "ast_sha256": "b52b0e49d755ac7931a0a0f8927c9d83571682a0c928092b867bd4bcae85838d",
       "params": "case.lock.json",
-      "params_sha256": "eaebefe51cc947e722bdd16505ced35a308c860fb6e064720dc7afa92931f305",
+      "params_sha256": "3ceae6063a28d8378a83f7e019d6e4021a02889973b79ec53f03ba89aa8c83f4",
       "replicas": 4,
       "seeds": [
         1,
@@ -16,10 +16,11 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "fingerprint": "583a2a9e5bdc5bc6",
+      "fingerprint": "09fd77da227b64f7",
       "demand": null,
-      "ops": 20073,
+      "ops": 20081,
       "counts": {
+        "access": 8,
         "close": 4002,
         "fstat": 6,
         "lseek": 4000,
@@ -61,7 +62,7 @@
           "class": "write-only"
         },
         "metadata": {
-          "value": 3.01825,
+          "value": 3.02025,
           "spread": 0.0,
           "class": "high"
         },

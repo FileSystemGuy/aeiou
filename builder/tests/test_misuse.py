@@ -206,3 +206,22 @@ def test_a_fallocate_mode_the_kernel_refuses_or_a_truncate_of_a_dataset_is_refus
                 a.fallocate(f, 4, mode=mode)
         with pytest.raises(BuildError, match="truncate on dataset d: datasets are read-only"):
             a.truncate(k.ds.pick(), 0)
+
+
+def test_an_access_is_written_with_its_mode_and_a_mode_access_refuses_is_refused():
+    """`access` (contract 0.42, rule V50): `F_OK` by default, the permissions one or a list; F_OK
+    with a permission, a mode twice, or a mode `access(2)` lacks refused; the document carries 0.42."""
+    k = _kit()
+    with k.w.actor("x") as a:
+        f = a.let("f", k.ns.object(k=0))
+        a.access(f, expect="ENOENT")
+        a.access(f, ("R_OK", "W_OK"))
+        for mode, why in [(("F_OK", "R_OK"), "F_OK stands alone"), (("R_OK", "R_OK"), "a mode twice"),
+                          ("RW_OK", "F_OK, or some of R_OK, W_OK, X_OK"), ((), "F_OK, or some of R_OK, W_OK, X_OK")]:
+            with pytest.raises(BuildError, match=why):
+                a.access(f, mode)
+    ast = k.w.build()
+    body = ast["actors"]["x"]["body"]
+    assert body[1] == {"access": {"file": {"ref": "f"}, "mode": ["F_OK"], "expect": ["ENOENT"]}}
+    assert body[2] == {"access": {"file": {"ref": "f"}, "mode": ["R_OK", "W_OK"]}}
+    assert ast["ast"] == "0.42"

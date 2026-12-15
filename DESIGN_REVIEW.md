@@ -17950,3 +17950,68 @@ pfind's `realpath` (`readlink`, `faccessat2`) is not issued, as G10's calls are 
 md-workbench's phases ignore their own `run` key (`IO500_REGISTER.md` F22), so the first find
 captures ran md-workbench; retaken with `[mdworkbench] run = FALSE`. F20's create flags
 corrected to the capture's `RDWR|CREAT`.
+
+**Contract 0.42 proposed: `access`, `permute`, and a content's name fields (2026-12-15; the
+user's "then continue with contract 0.42"; brief item 88, A5 step 3; proposed, nothing built).**
+G10, G11, and G13 were decided in kind on 2026-12-14; this is their form. All three are
+additions, so no abstract that does not use one moves; the six IO500 abstracts that will use
+them move (their version stamp, hash, lock, and workload id; their fingerprint where an op is
+added), and their shapes are shown to the user before a push.
+
+- *P1, the `access` op (G10).* `{"op": "access", "file": HANDLE, "mode": ["F_OK"] | some of
+  ["R_OK", "W_OK", "X_OK"], "expect": [...]}`: `access(2)` of the handle's path, the open's
+  sibling as `stat` is. Under `sync` and `sync-direct`, `access` (or `faccessat` where the
+  architecture has no `access`); under the event-loop backends issued inline on the actor's
+  thread, as `readdir` is (no ring opcode); under the object engine as `stat` is, a HEAD,
+  `ENOENT` for a missing object. In a trace, `access`, `faccessat`, and `faccessat2` are the op
+  (`strace.rs`, the eBPF source, `export.rs`), so the metrics count it. Builder
+  `c.access(h, "F_OK", expect=...)`. Issued: IOR's `access(F_OK)` of its file before the create
+  (every ior-easy rank; ior-hard's rank 0), mdtest's rank 0 before each base directory's `mkdir`
+  (expecting `ENOENT`) and after it, and pfind's `realpath` of a start ending in `/`
+  (`faccessat2`, every rank). `statfs` stays a stated limit, as decided; `readlink` (pfind's
+  `realpath`) too.
+- *P2, `permute` (G11).* An expression `{"permute": {"gen": "ior_lfsr", "n": E, "seed": E, "at":
+  E}}`: the `at`-th value of IOR's `u_lfsr_range` over `n` blocks seeded by `seed`
+  (`utilities-rand.c` at e4e4578: one maximal LFSR a set bit of `n`, chosen by splitmix64
+  weighted by what each has left, a new permutation from the generator's state after every `n`),
+  a pure function of its three operands, defined by that source and held to it by goldens taken
+  from IOR's own code. The generator is sequential, so the runner keeps, per evaluation site and
+  instance, the state after the last `at` it gave: the next `at` costs one step, any other a
+  replay from 0. Not a draw: aeiou's seed is not in it, so no site and nothing moves under
+  `sites`. Rule V49: `gen` one this contract defines (`ior_lfsr` alone), `n` ≥ 1, `at` ≥ 0.
+  Builder `permute("ior_lfsr", n=, seed=, at=)`. With it `ior_easy` gains IO500's
+  `ior-rnd4K-easy-read` (`-z -z -z -t 4096 -b 4096 -s -1 -C -Q 2`, the read of rank (r + 2 ×
+  host_ranks) mod ranks's file at IOR's offsets, seeded by that pretend rank + 1), its count a
+  parameter from IO500's output (D1, the counts helper), checked against a capture.
+- *P3, a content's name fields (G13).* In a namespace's `content`, `word` may also read `{"field":
+  NAME}`, an integer field of the namespace's pattern: the written object's value. A content that
+  reads a field is made once a write (a content that reads none stays once an instance), its
+  time in `result.fill` and outside the op's clock as every buffer's (A4). V48 grows: a field
+  that is no integer field of the namespace is refused. Builder `field("rank")` in `content=`.
+  `md_workbench` then writes each object with the words of the rank its name carries, as
+  md-workbench does, and F16's byte identity can be checked on its files.
+*Decided 2026-12-15* (the user chose the recommendation in all three): `access` on an object
+store a HEAD, as `stat`; pfind's `faccessat2` of a start ending in `/` issued by every rank;
+`ior-rnd4K-easy-read` in a second abstract, `ior_easy_rnd4k`, emitted by `ior_easy.py`, with a
+toy case and a capture of its own. Built in that order: P1, P2, P3.
+
+**Contract 0.42, P1 built: the `access` op (2026-12-15).** `{"access": {"file", "mode", "expect"}}`,
+`OpKind::Access` appended last (the kinds' numbers are hashed, so none moved), its mode's bits in
+the op's `aux` and so in the fingerprint. Rule V50 (V49 stays `permute`'s, as proposed): `mode`
+`F_OK` alone or some of `R_OK`, `W_OK`, `X_OK`, each once, in both checkers and the builder's
+`access(f, mode="F_OK", expect=)`. Under `sync` and `sync-direct` `access(2)`; under `io_uring`,
+`libaio`, and `posix-aio` inline on the loop, as `truncate` (no ring or AIO call takes it); under
+the object engine a `HEAD`, as decided, any mode found when the object is there. The trace side:
+`strace.rs` and the eBPF source (a new argument kind `K`, the mode as strace prints it) read
+`access`, `faccessat`, and `faccessat2` as the op, `export.rs` writes it with its mode by name
+(an `access` of the root itself kept, as a `stat` of it is), the trace node runs it. Before this
+the metrics noted these calls `not_counted:access`; now they count, so the eight IO500 captures'
+metrics were made again from their straces with only `access` moving (`not_counted:access` and
+`:faccessat2` gone, `total.counts.access` and `total.ops` up by as many; the outside-instances
+note grows by the launcher's own `access` calls). Issued, read from the captures call by call:
+IOR's `access(F_OK)` of its file after the `stat` that finds none (every ior-easy rank, ior-hard's
+rank 0); mdtest's rank 0, of each base directory before its `mkdir` (`ENOENT`), of the base
+before each later test (stat, read, delete), and of `test-dir.0-0` before its `rmdir`; pfind's
+`faccessat2` of a start ending in `/`, every rank (find-easy, find-hard; `find`'s start has
+none). md-workbench issues none, and its Fidelity said otherwise: corrected. Every IO500 verdict
+is unchanged (`accepted`). Moved: the six IO500 scripts' abstracts and their seven locks.

@@ -767,6 +767,8 @@ fn path_op_of(name: &str) -> Option<(&'static str, Option<usize>, usize)> {
     Some(match name {
         "stat" | "lstat" => ("stat", None, 0),
         "newfstatat" | "statx" => ("stat", Some(0), 1),
+        "access" => ("access", None, 0),
+        "faccessat" | "faccessat2" => ("access", Some(0), 1),
         "unlink" => ("unlink", None, 0),
         "unlinkat" => ("unlink", Some(0), 1),
         "truncate" => ("truncate", None, 0),

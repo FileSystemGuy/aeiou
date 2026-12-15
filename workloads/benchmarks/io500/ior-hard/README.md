@@ -60,7 +60,8 @@ A5's `suite`).
 buffered `sync`, IOR POSIX's calls.
 
 **Limits.**
-- As `ior_easy`'s: no `access` and `statfs` (G10), no verification of the reads (`-R`, G5), and
+- As `ior_easy`'s: ~~no `access` and~~ no `statfs` (G10; rank 0's `access(F_OK)` of the file
+  after its `stat`, before the create, issued since contract 0.42), no verification of the reads (`-R`, G5), and
   the count a parameter (D1).
 - The interleaving across hosts and the read-back shift (`host_ranks`) are read from IOR's
   source (F6). They were traced on one host only.

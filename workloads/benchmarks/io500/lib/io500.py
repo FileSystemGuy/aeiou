@@ -153,7 +153,7 @@ def mdtest_easy(r, top, tree, item, *, items, stride, ranks, tag=""):
     then syncs (-Y); stats rank r + N's items in the tree of r + 2N; removes rank r + 3N's in the
     tree of r + 4N, then its own tree, and rank 0 the base. Each timed as mdtest times it."""
     mdtest_easy_write(r, top, tree, item, items=items, stride=stride, ranks=ranks, tag=tag)
-    mdtest_easy_stat(r, item, items=items, stride=stride, ranks=ranks, tag=tag)
+    mdtest_easy_stat(r, top, item, items=items, stride=stride, ranks=ranks, tag=tag)
     mdtest_easy_delete(r, top, tree, item, items=items, stride=stride, ranks=ranks, tag=tag)
 
 
@@ -161,9 +161,10 @@ def mdtest_easy_write(r, top, tree, item, *, items, stride, ranks, tag=""):
     """mdtest-easy-write: the base directories, the rank's tree, its items in the tree of r + N."""
     nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-write"):
-        with r.when(gpu_id == 0):                 # mdtest's base directories, rank 0's
-            r.mkdir(top.object(name="mdtest-easy"), mode=0o775)
-            r.mkdir(top.object(name="mdtest-easy/test-dir.0-0"), mode=0o775)
+        with r.when(gpu_id == 0):                 # mdtest's base directories, rank 0's, each asked for first (G10)
+            for d in ("mdtest-easy", "mdtest-easy/test-dir.0-0"):
+                r.access(top.object(name=d), expect=["ENOENT"])
+                r.mkdir(top.object(name=d), mode=0o775)
         r.barrier("global")
         r.mkdir(tree.object(base="mdtest-easy", t=gpu_id), mode=0o775)
         w0 = timed(r, f"{tag}write")
@@ -175,10 +176,17 @@ def mdtest_easy_write(r, top, tree, item, *, items, stride, ranks, tag=""):
         done(r, f"{tag}write", w0, items)
 
 
-def mdtest_easy_stat(r, item, *, items, stride, ranks, tag=""):
+def base_asked(r, top, base):
+    """Rank 0's `access(F_OK)` of mdtest's base directory before a test (G10)."""
+    with r.when(gpu_id == 0):
+        r.access(top.object(name=base))
+
+
+def mdtest_easy_stat(r, top, item, *, items, stride, ranks, tag=""):
     """mdtest-easy-stat: rank r + N's items in the tree of r + 2N."""
     nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-stat"):
+        base_asked(r, top, "mdtest-easy")
         s0 = timed(r, f"{tag}stat")
         with r.loop(f"{tag}si", items) as si:
             r.stat(item.object(base="mdtest-easy", t=nb(2), owner=nb(1), i=si))
@@ -190,6 +198,7 @@ def mdtest_easy_delete(r, top, tree, item, *, items, stride, ranks, tag=""):
     and rank 0 the base."""
     nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-delete"):
+        base_asked(r, top, "mdtest-easy")
         d0 = timed(r, f"{tag}delete")
         with r.loop(f"{tag}di", items) as di:
             r.unlink(item.object(base="mdtest-easy", t=nb(4), owner=nb(3), i=di))
@@ -197,6 +206,7 @@ def mdtest_easy_delete(r, top, tree, item, *, items, stride, ranks, tag=""):
         r.rmdir(tree.object(base="mdtest-easy", t=gpu_id))
         r.barrier("global")
         with r.when(gpu_id == 0):
+            r.access(top.object(name="mdtest-easy/test-dir.0-0"))
             r.rmdir(top.object(name="mdtest-easy/test-dir.0-0"))
 
 
@@ -205,8 +215,9 @@ def mdtest_hard_write(r, top, item, *, items, size, tag=""):
     rank creates its items there and writes each whole (`lseek`, `write`), then syncs (-Y)."""
     with r.phase("mdtest-hard-write"):
         with r.when(gpu_id == 0):                 # mdtest's directories, rank 0's: one tree for every rank
-            r.mkdir(top.object(name="mdtest-hard"), mode=0o775)
-            r.mkdir(top.object(name="mdtest-hard/test-dir.0-0"), mode=0o775)
+            for d in ("mdtest-hard", "mdtest-hard/test-dir.0-0"):
+                r.access(top.object(name=d), expect=["ENOENT"])     # each base asked for first (G10)
+                r.mkdir(top.object(name=d), mode=0o775)
             r.mkdir(top.object(name="mdtest-hard/test-dir.0-0/mdtest_tree.0"), mode=0o775)
         w0 = timed(r, f"{tag}write")
         with r.loop(f"{tag}ci", items) as ci:
@@ -219,18 +230,20 @@ def mdtest_hard_write(r, top, item, *, items, size, tag=""):
         done(r, f"{tag}write", w0, items)
 
 
-def mdtest_hard_stat(r, item, *, items, stride, ranks, tag=""):
+def mdtest_hard_stat(r, top, item, *, items, stride, ranks, tag=""):
     """mdtest-hard's stat: rank r + N's items."""
     with r.phase("mdtest-hard-stat"):
+        base_asked(r, top, "mdtest-hard")
         s0 = timed(r, f"{tag}stat")
         with r.loop(f"{tag}si", items) as si:
             r.stat(item.object(base="mdtest-hard", owner=neighbour(1, stride, ranks), i=si))
         done(r, f"{tag}stat", s0, items)
 
 
-def mdtest_hard_read(r, item, *, items, size, stride, ranks, tag=""):
+def mdtest_hard_read(r, top, item, *, items, size, stride, ranks, tag=""):
     """mdtest-hard's read: rank r + 2N's items, each opened, read whole, and closed."""
     with r.phase("mdtest-hard-read"):
+        base_asked(r, top, "mdtest-hard")
         r0 = timed(r, f"{tag}read")
         with r.loop(f"{tag}ri", items) as ri:
             g = r.let(f"{tag}g", item.object(base="mdtest-hard", owner=neighbour(2, stride, ranks), i=ri))
@@ -244,12 +257,14 @@ def mdtest_hard_read(r, item, *, items, size, stride, ranks, tag=""):
 def mdtest_hard_delete(r, top, item, *, items, stride, ranks, tag=""):
     """mdtest-hard's delete: rank r + 3N's items, then rank 0 the tree."""
     with r.phase("mdtest-hard-delete"):
+        base_asked(r, top, "mdtest-hard")
         d0 = timed(r, f"{tag}delete")
         with r.loop(f"{tag}di", items) as di:
             r.unlink(item.object(base="mdtest-hard", owner=neighbour(3, stride, ranks), i=di))
         done(r, f"{tag}delete", d0, items)
         with r.when(gpu_id == 0):
             r.rmdir(top.object(name="mdtest-hard/test-dir.0-0/mdtest_tree.0"))
+            r.access(top.object(name="mdtest-hard/test-dir.0-0"))
             r.rmdir(top.object(name="mdtest-hard/test-dir.0-0"))
 
 
@@ -429,15 +444,17 @@ class Walk:
         self.k += count
 
 
-def find_phase(r, label, start, walk, *, ranks, stat_matches, tag=""):
+def find_phase(r, label, start, walk, *, ranks, stat_matches, slash=False, tag=""):
     """One of IO500's finds (F17): a barrier (IO500's loop, F21), then pfind's timer from before
-    its `realpath` of the start (`readlink` of each component, and `faccessat2` of a start ending
-    in `/`, not issued) to the end of the walk; every instance opens the start (opendir, never
+    its `realpath` of the start (`readlink` of each component, not issued, and, every instance,
+    `faccessat2(F_OK)` of a start ending in `/`, `slash`, G10) to the end of the walk; every instance opens the start (opendir, never
     closed); `walk(Walk)` walks the tree; then the reduction rank 0 waits for. Emits `_start`
     (min), `_end` (max), `_ns` (max), and `_entries`, the names pfind's rate counts."""
     with r.phase(label):
         r.barrier("global")
         t0 = r.let(f"{tag}find_t0", clock())
+        if slash:
+            r.access(start)
         r.open(start, "RDONLY|DIRECTORY|CLOEXEC")
         r.fstat(start)
         w = Walk(r, ranks, stat_matches, tag, start)

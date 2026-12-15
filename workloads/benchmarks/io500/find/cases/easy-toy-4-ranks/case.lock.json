@@ -5,7 +5,7 @@
     {
       "name": "find_easy",
       "abstract": "benchmarks/io500/find/find_easy.ast.json",
-      "ast_sha256": "5eaa125a3688d6ba40e375927234f7fcb622f045d7e2d7665871492e6691bdc0",
+      "ast_sha256": "0c32c29ef3c35fce692a8bf42f828e906df79f32e00e1401763c1ec98aaf704e",
       "params": {
         "easy_items": {"default": 1000},
         "pp": {"default": 1},

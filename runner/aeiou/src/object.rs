@@ -344,6 +344,11 @@ pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Share
             let f = store.stat(&rest);
             Step::Send(Box::pin(async move { Answer::Done(f.await) }))
         }
+        // contract 0.42: a HEAD, as `stat` (decided 2026-12-15); ENOENT for a missing object
+        OpKind::Access => {
+            let f = store.stat(&rest);
+            Step::Send(Box::pin(async move { Answer::Done(f.await.map(|_| 0)) }))
+        }
         OpKind::Readdir => {
             fd!();
             let f = store.list_dir(&rest);

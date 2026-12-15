@@ -5,7 +5,7 @@
     {
       "name": "ior_easy",
       "abstract": "benchmarks/io500/ior-easy/ior_easy.ast.json",
-      "ast_sha256": "85186155cbc9aabaa80e93757418d2e418c633850e605d6867d9270079309ef2",
+      "ast_sha256": "4a06d099badcbdeb7a5678648df27691201c5a821f3b1a4bc90b4cd0cfe4f7d1",
       "params": {
         "pp": {"default": 1},
         "signature": {"default": 4711},

@@ -5,9 +5,7 @@
   "contexts": 22,
   "instances": 0,
   "notes": {
-    "calls_outside_instances": 6171,
-    "not_counted:access": 4,
-    "not_counted:faccessat2": 4,
+    "calls_outside_instances": 6248,
     "not_counted:readlink": 8,
     "not_counted:statfs": 2,
     "not_counted:sync": 4
@@ -21,6 +19,7 @@
     "bytes_read": 0,
     "bytes_written": 0,
     "counts": {
+      "access": 8,
       "close": 4006,
       "fstat": 10,
       "mkdir": 8,
@@ -32,7 +31,7 @@
     },
     "depth": {},
     "fan_out": {},
-    "ops": 12059,
+    "ops": 12067,
     "popularity_bytes": {
       "accesses": 0,
       "counts": [],

@@ -1789,7 +1789,7 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   kernel 5.11+), drains the CQ, and dispatches by `user_data`. Opcodes used: `openat`,
   `read`, `write`, `fsync`/`fdatasync`, `statx` (stat, fstat), `unlinkat` (unlink, rmdir),
   `mkdirat`, `renameat`, `fallocate` (with its mode), `fadvise`, `ftruncate` (6.9+). What has no opcode
-  (`lseek`, `ioctl`, `readdir`/`getdents64`, `truncate` by path), or what the ring's probe says the kernel lacks,
+  (`lseek`, `ioctl`, `readdir`/`getdents64`, `truncate` by path, `access`), or what the ring's probe says the kernel lacks,
   runs inline on the loop thread through the blocking backend, as an `io_uring` application
   has to do; `close` drops the actor's reference as under `sync`. So does an `fadvise` of
   4 GiB or more: the SQE carries its length in 32 bits (the 64-bit form is Linux 6.7 and the
@@ -1959,8 +1959,8 @@ the event loop of §8. The choices and what they leave open are `DESIGN_REVIEW.m
   the AIO context the other, so tasks, channels, timers, and barriers are one
   implementation. The interface carries `pread`, `pwrite`, `fsync`, `fdatasync`, and a
   poll (`IOCB_CMD_POLL` on the eventfd, Linux 4.18: how a barrier release wakes the
-  loop). **Every other op is issued inline and blocks the loop**: `open`, `close`, `stat`
-  have no AIO form, which is what an AIO application lives with. Requests queue while the
+  loop). **Every other op is issued inline and blocks the loop**: `open`, `close`, `stat`,
+  `access` have no AIO form, which is what an AIO application lives with. Requests queue while the
   loop advances its tasks and go to the kernel in one `io_submit` per turn. Reads and writes
   go at their effective offset, as under `io_uring`. `--aio-depth N` is `io_setup`'s
   `nr_events` per loop (default 256; the host's total is bounded by `fs.aio-max-nr`); a
@@ -3245,6 +3245,7 @@ sample), and `aeiou datagen`.
 | `write` at the effective offset | the bytes, made from the payload (`run::fill`'s positional content), appended to the part being filled; a part of `--object-part-mib` that fills goes out before the write returns, the first starting a multipart upload (`CreateMultipartUpload`, `UploadPart`). An offset other than the bytes written so far is `ESPIPE` (V18); a trace that writes an object so, without its line expecting the error (a multipart upload's parts as they came, out of an object log), is refused before the gate, naming the open and the first such write (`trace::check_root`, `OpenInfo::unordered`; 2026-11-02, `FS_API_SWEEP.md` S-29) |
 | `close` of a handle opened for writing | one `PUT` of what was written when no part went out (an empty object for no writes), else the last part and `CompleteMultipartUpload`, so the close is a timed op that can carry most of an object's transfer; a sub-actor closing a handle it inherited sends nothing, as it closes no descriptor. An upload dropped unfinished (a failed run) is aborted. V18 refuses an open for writing with no close after it in its body; should an actor still end with an upload unsent, or open its path again, the run fails (`ActorState::unclosed`, 2026-10-15) rather than count an object it never made. A handle whose path was unlinked, or renamed over, while it was open makes no object at its close, as POSIX leaves no file: nothing is sent, or the multipart upload is aborted (2026-10-15; its close once put back the object the `unlink` deleted, which the namespace manifest, dropping unlinked paths, left out) |
 | `read` at the effective offset | one `GET` of `bytes=off-(off+len-1)` streamed into the actor's buffer ring (one copy, from the HTTP client's buffers); a range over the end is a short read, a start at or past it the server's 416, a read of 0 bytes |
+| `access` (contract 0.42) | `HEAD`, as `stat`: `ENOENT` for a missing object, any mode found when it is there (a store has no permissions to ask) |
 | `stat`, `fstat` | `HEAD`; a 404 is followed by a `LIST` below the key, size 0 when it finds one (a directory), `ENOENT` otherwise. `fstat` of a handle being written is its written size, sent nothing; `stat` of an object not yet closed is `ENOENT`, as the store has none |
 | `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted |
 | `lseek`, `fadvise`, `fsync`, `fdatasync` | none (an upload is durable at its `close`; a seek away from the end shows at the next write) |

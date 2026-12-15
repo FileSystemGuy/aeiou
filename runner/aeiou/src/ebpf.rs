@@ -49,7 +49,7 @@ static TABLE: &str = include_str!("syscalls/aarch64.tsv");
 /// fallocate's mode, `r` `RWF_` flags, `v` an iovec array (its count the next argument), `A`
 /// fadvise's advice, `I` an ioctl's request, `P` mmap's protection, `M` its flags, `b`
 /// io_submit's iocbs, `e` io_getevents' events, `H` openat2's `open_how`; `_` a raw argument
-/// strace does not print.
+/// strace does not print; `K` an `access` mode.
 #[derive(Debug, Clone, Copy)]
 pub struct Call {
     pub nr: u32,
@@ -1062,7 +1062,7 @@ mod tests {
         assert_eq!(exit_special(spec(&by("io_getevents"))), IO_EVENTS);
         assert_eq!(spec(&by("sync")), TRACED);
         // every argument count is the table's
-        assert!(c.iter().flatten().all(|x| x.kinds.chars().all(|k| "dDnpsiuxomwcCFaUfrvAIPMbeH_".contains(k))));
+        assert!(c.iter().flatten().all(|x| x.kinds.chars().all(|k| "dDnpsiuxomKwcCFaUfrvAIPMbeH_".contains(k))));
     }
 
     #[test]

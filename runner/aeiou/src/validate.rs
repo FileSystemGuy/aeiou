@@ -76,6 +76,7 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.41", what: "a `word`", used: |ast| ast.uses_041.word },
     Since { version: "0.41", what: "a namespace's `content`", used: |ast| ast.namespaces.values().any(|n| n.content.is_some()) },
     Since { version: "0.41", what: "`hosts` or `host_ranks`", used: |ast| ast.uses_041.hosts },
+    Since { version: "0.42", what: "an `access`", used: |ast| ast.any_node(&|n| matches!(n, Node::Access { .. })) },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -2379,6 +2380,22 @@ impl<'a> Checker<'a> {
             Node::Close(f) | Node::Fstat(f) | Node::Stat(f) | Node::Fsync(f) | Node::Fdatasync(f) | Node::Unlink(f) => {
                 handles.push(("file", &f.file));
                 expect = Some(&f.expect);
+            }
+            Node::Access { file, mode, expect: ex } => {
+                handles.push(("file", file));
+                expect = Some(ex);
+                // V50: a mode access(2) takes, F_OK alone or some of the permissions, each once
+                use crate::ast::AccessMode;
+                if mode.is_empty() {
+                    self.err(&p(pp, &["mode"]), "an empty mode: F_OK, or some of R_OK, W_OK, X_OK (V50)");
+                } else if mode.contains(&AccessMode::Exists) && mode.len() > 1 {
+                    self.err(&p(pp, &["mode"]), "F_OK with a permission: F_OK stands alone (V50)");
+                }
+                for (i, m) in mode.iter().enumerate() {
+                    if mode[..i].contains(m) {
+                        self.err(&p(pp, &["mode"]), format!("duplicate mode {} (V50)", m.name()));
+                    }
+                }
             }
             Node::Read { file, len, offset, repeat, expect: ex } => {
                 handles.push(("file", file));

@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "mdtest_easy",
-      "ast_sha256": "5080310fd67a1eab245acaff5e0545c9ff270d79418910fd013b177c1cad8e74",
+      "ast_sha256": "0da647c32db434b14eec2c8ed50c2f178ecc57407e74f2923962fb3cc803da39",
       "params": "case.lock.json",
-      "params_sha256": "94263aa31180156a8c0cbdecb4b20e12f154970020e71da1179969505b6f40dc",
+      "params_sha256": "eccee323d37ab13299d7a372f987f973ba5999a4d6c8b8f50827dc9ebccda3d3",
       "replicas": 4,
       "seeds": [
         1,
@@ -16,10 +16,11 @@
       "length": null,
       "stable": true,
       "moving": [],
-      "fingerprint": "b412b39834f2d677",
+      "fingerprint": "bd2c133aca290050",
       "demand": null,
-      "ops": 16026,
+      "ops": 16031,
       "counts": {
+        "access": 5,
         "close": 4000,
         "mkdir": 8,
         "open": 4000,

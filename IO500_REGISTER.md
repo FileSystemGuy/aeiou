@@ -255,7 +255,12 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   `statfs` the same or a stated limit (rank 0, once a phase, outside IOR's timer). Until decided
   the abstracts leave both out, said in their Fidelity. **Decided 2026-12-14** (the user, "I agree
   with both recommendations"): an `access` op in the next contract (0.42), issued by the four
-  abstracts where IOR and mdtest call it; `statfs` a stated limit. Not built yet.
+  abstracts where IOR and mdtest call it; `statfs` a stated limit. ~~Not built yet.~~ **Built
+  2026-12-15** (contract 0.42, V50): `access` issued by `ior_easy`, `ior_hard`, `mdtest_easy`,
+  `mdtest_hard`, and the three finds (pfind's `faccessat2` of a start ending in `/` too, every
+  rank), after IOR's `stat` where IOR makes both; `aeiou-trace` counts `access`, `faccessat`, and
+  `faccessat2` as the op, and the eight IO500 captures' metrics were made again with it, every
+  verdict unchanged. The sweep found md-workbench asks none.
 - **G11, contract: ior-rnd4K's permutation** (F2). `ior-rnd4K-easy-read` (`-z -z -z`, IOR's
   random offsets) reads ior-easy's file in 4 KiB transfers at offsets permuted by IOR's LFSR,
   seeded by its pretend rank + 1; the contract has a positional draw but no expression for a

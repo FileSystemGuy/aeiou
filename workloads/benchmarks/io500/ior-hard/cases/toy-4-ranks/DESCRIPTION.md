@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-IO500's ior-hard: one shared file, 47,008-byte transfers interleaved by rank, written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-hard`: application `ior`, format `shared-strided`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_hard_file`, each as written. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; when `actor id = 0`, stat; in phase `ior-hard-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 1,000 times: lseek, write 45.9 KiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-hard-read`, a barrier with every GPU; open; a barrier with every GPU; 1,000 times: lseek, read 45.9 KiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (16,044 ops: 8,000 lseek, 4,000 read, 4,000 write, 13 stat, 8 close, 8 open, 5 unlink, 4 fsync, 4 rmdir, 2 mkdir; 179.3 MiB read, 179.3 MiB written): read runs: small (40 KiB); write runs: small (40 KiB); read requests: small (40 KiB); write requests: small (40 KiB); share of bytes read: mixed (50%); metadata ops per data op: none (0.005); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+IO500's ior-hard: one shared file, 47,008-byte transfers interleaved by rank, written, fsynced, and read back by another rank, as IO500 runs IOR. In the catalog it is `benchmarks/io500/ior-hard`: application `ior`, format `shared-strided`, phase benchmarking, domain hpc. An example case (`toy-4-ranks`), its parameters holding at 4 replicas. Traced: a capture is within the tolerances. It writes the objects of `io500_dirs`, each 0 bytes. It writes the objects of `ior_hard_file`, each as written. It writes the objects of `ior_easy_file`, each 0 bytes. Each of the 4 `rank` actors (one per replica): in phase `setup`, when `actor id = 0`, stat twice, mkdir, stat twice, mkdir; a barrier with every GPU; when `actor id = 0`, stat, access; in phase `ior-hard-write`, a barrier with every GPU; open for writing; a barrier with every GPU; 1,000 times: lseek, write 45.9 KiB; fsync; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `ior-hard-read`, a barrier with every GPU; open; a barrier with every GPU; 1,000 times: lseek, read 45.9 KiB; a barrier with every GPU; close; a barrier with every GPU; stat; in phase `cleanup`, a barrier with every GPU; unlink; a barrier with every GPU; when `actor id = 0`, rmdir twice, unlink, rmdir twice. Measured by dry run at 4 replicas (16,045 ops: 8,000 lseek, 4,000 read, 4,000 write, 13 stat, 8 close, 8 open, 5 unlink, 4 fsync, 4 rmdir, 2 mkdir, 1 access; 179.3 MiB read, 179.3 MiB written): read runs: small (40 KiB); write runs: small (40 KiB); read requests: small (40 KiB); write requests: small (40 KiB); share of bytes read: mixed (50%); metadata ops per data op: none (0.00513); reads its own writes: yes; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -45,6 +45,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Waits at a barrier with every actor on every host.
 - If `actor id = 0`:
   - `stat` `f` (may fail with ENOENT).
+  - `access` `f` `F_OK` (may fail with ENOENT).
 - Phase `ior-hard-write`:
   - Waits at a barrier with every actor on every host.
   - `write_t_open` = `clock`.
@@ -93,7 +94,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 From `aeiou dry-run --metrics-json` at 4 replicas, the median of seeds 1, 2, 3.
 
-Ops in all (seed 1): 16,044: 8,000 `lseek`, 4,000 `read`, 4,000 `write`, 13 `stat`, 8 `close`, 8 `open`, 5 `unlink`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`; 179.3 MiB read, 179.3 MiB written.
+Ops in all (seed 1): 16,045: 8,000 `lseek`, 4,000 `read`, 4,000 `write`, 13 `stat`, 8 `close`, 8 `open`, 5 `unlink`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`, 1 `access`; 179.3 MiB read, 179.3 MiB written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -102,7 +103,7 @@ Ops in all (seed 1): 16,044: 8,000 `lseek`, 4,000 `read`, 4,000 `write`, 13 `sta
 | `request_size_read` (read requests) | small | 40 KiB |
 | `request_size_write` (write requests) | small | 40 KiB |
 | `read_share` (share of bytes read) | mixed | 50% |
-| `metadata` (metadata ops per data op) | none | 0.005 |
+| `metadata` (metadata ops per data op) | none | 0.00513 |
 | `reads_own_writes` (reads its own writes) | yes | yes |
 | `reread` (share of bytes read that are re-reads) | none | 0% |
 | `skew` (share of accessed bytes on the most accessed 1% of bytes) | uniform | 1% |
