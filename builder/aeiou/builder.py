@@ -240,6 +240,93 @@ class Namespace:
         return ObjectHandle(self.name, {k: fields[k] for k in self.fields})
 
 
+    def name_contains(self, text: str, **fields):
+        """Whether the name of the object `fields` name, the last component of its path as
+        `readdir` returns it, holds `text`: find's `-name "*TEXT*"` (brief item 88's A5,
+        `IO500_REGISTER.md` G12, decided 2026-12-14). True or False when the build can tell, else
+        an expression over the name's integer fields, their decimal digits read by arithmetic
+        (the contract has no strings): a field of `w` digits zero-padded, or unpadded with as
+        many as its value has, holds a run of digits at digit `k` when `(n div 10^k) mod 10^L`
+        is its value, a leading `0` counted only within the printed form. Refused where that
+        cannot decide: an empty text, digits mixed with other characters beside an integer
+        field, a string field given as an expression, a hexadecimal field, a field's divisor a
+        parameter, and a digit (or another field) beside an integer field, where the text could
+        run across the edge."""
+        if set(fields) != set(self.fields):
+            raise BuildError(f"namespace {self.name} has fields {sorted(self.fields)}, got {sorted(fields)}")
+        if not text:
+            raise BuildError(f"name_contains on {self.name}: an empty text")
+        from .pattern import Pattern
+        segs = Pattern(self.spec["pattern"]).segments
+        # the name: the segments after the pattern's last `/`
+        cut = max((i for i, s in enumerate(segs) if s[0] == "lit" and "/" in s[1]), default=None)
+        if cut is not None:
+            segs = [("lit", segs[cut][1].rsplit("/", 1)[1])] + list(segs[cut + 1:])
+        items: list = []                     # ("lit", text) | ("int", expr, width)
+        for seg in segs:
+            if seg[0] == "lit":
+                items.append(("lit", seg[1]))
+                continue
+            _, name, op, n, zero, width, hexa, _spec = seg
+            v = fields[name]
+            if self.fields[name] == "str":
+                if not isinstance(v, str):
+                    raise BuildError(f"name_contains on {self.name}: `{name}` is a string field given as an "
+                                     f"expression; its text is not known when built")
+                items.append(("lit", v))
+                continue
+            if hexa:
+                raise BuildError(f"name_contains on {self.name}: `{name}` is written hexadecimal")
+            if op is not None:
+                if not isinstance(n, int):
+                    raise BuildError(f"name_contains on {self.name}: `{name}`'s divisor is a parameter")
+                v = v // n if op == "div" else v % n
+            if isinstance(v, int) and not isinstance(v, bool):
+                s = str(v)
+                items.append(("lit", s.zfill(width) if zero else s.rjust(width)))
+            else:
+                items.append(("int", lift(v, "name field"), width if zero else 0))
+        merged: list = []
+        for it in items:
+            if it[0] == "lit" and merged and merged[-1][0] == "lit":
+                merged[-1] = ("lit", merged[-1][1] + it[1])
+            elif it[0] != "lit" or it[1]:
+                merged.append(it)
+        if any(it[0] == "lit" and text in it[1] for it in merged):
+            return True
+        ints = [j for j, it in enumerate(merged) if it[0] == "int"]
+        if not ints or not any(c.isdigit() for c in text):
+            return False                     # an integer field writes digits alone
+        if not text.isdigit():
+            raise BuildError(f"name_contains on {self.name}: `{text}` mixes digits and other characters beside "
+                             f"an integer field")
+        for j in ints:
+            for nb, end in ((j - 1, -1), (j + 1, 0)):
+                if 0 <= nb < len(merged) and (merged[nb][0] == "int" or merged[nb][1][end].isdigit()):
+                    raise BuildError(f"name_contains on {self.name}: a digit beside an integer field in "
+                                     f"`{self.spec['pattern']}`: `{text}` could run across the edge")
+        out = None
+        for j in ints:
+            t = _digits_contain(merged[j][1], text, merged[j][2])
+            out = t if out is None else out | t
+        return out
+
+
+def _digits_contain(n, text: str, width: int):
+    """Whether the decimal form of `n` (zero-padded to `width`) holds the digits `text`, as an
+    expression: an `or` over each digit position a run of `len(text)` could start at, up to the
+    19 digits of a 64-bit value."""
+    size, value = len(text), int(text)
+    out = None
+    for k in range(0, 19 - size + 1):
+        window = (n if k == 0 else n // 10**k) % 10**size
+        t = window == value
+        if text[0] == "0" and k + size > width:
+            t = t & (n >= 10**(k + size - 1))   # its leading 0 a digit of the printed form
+        out = t if out is None else out | t
+    return out
+
+
 class Workload:
     """One abstract. Declarations first, then actors; `build()` validates and returns the AST."""
 

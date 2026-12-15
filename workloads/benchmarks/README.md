@@ -8,7 +8,7 @@ Also searched for as: synthetic, io500, spec, mdtest, ior.
 
 ## Classes
 
-- [`io500`](io500/): The IO500 suite: IOR easy and hard, mdtest easy and hard, find, and md-workbench (its extended mode). (5 mechanisms)
+- [`io500`](io500/): The IO500 suite: IOR easy and hard, mdtest easy and hard, find, and md-workbench (its extended mode). (6 mechanisms)
 - [`specstorage`](specstorage/): SPECstorage Solution: its workloads' defined operation mixes (SWBUILD, VDA, EDA, AI_IMAGE, GENOMICS, …). (no mechanisms)
 
 The catalog of every case: [`CATALOG.md`](../CATALOG.md).

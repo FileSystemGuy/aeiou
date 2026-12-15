@@ -1,0 +1,2766 @@
+{
+  "ast": "0.41",
+  "name": "find_hard",
+  "doc": "IO500's find-hard: pfind over mdtest-hard's one directory, every name holding 01 stated, after mdtest-hard-write and before its delete.",
+  "params": {
+    "tp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, tensor-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "pp": {
+      "default": 1,
+      "unit": "count",
+      "doc": "GPUs a replica, pipeline-parallel (contract 0.32): a case's fragments set it, never a flag; a run's GPUs are replicas × tp × pp",
+      "cli": false
+    },
+    "hard_items": {
+      "unit": "count",
+      "doc": "mdtest-hard's items a rank: IO500's count after stonewalling (D1)",
+      "kind": "int"
+    },
+    "item_bytes": {
+      "default": 3901,
+      "unit": "bytes",
+      "doc": "mdtest-hard's -w and -e, fixed by IO500"
+    },
+    "stride": {
+      "default": 1,
+      "unit": "count",
+      "doc": "mdtest's -N: the neighbour, in ranks, whose items a later phase takes"
+    },
+    "signature": {
+      "default": 4711,
+      "unit": "count",
+      "doc": "the timestamp signature (-G) of the phases that write bytes, one for all here: IO500 hashes each phase's name with the run's start time; its words are rank << 32 | signature + i"
+    }
+  },
+  "namespaces": {
+    "io500_dirs": {
+      "pattern": "{name}",
+      "fields": {
+        "name": "str"
+      },
+      "size": 0,
+      "seed": 1069057
+    },
+    "mdtest_hard_item": {
+      "pattern": "{base}/test-dir.0-0/mdtest_tree.0/file.mdtest.{owner}.{i}",
+      "fields": {
+        "base": "str",
+        "owner": "int",
+        "i": "int"
+      },
+      "size": {
+        "param": "item_bytes"
+      },
+      "seed": 1069057,
+      "content": {
+        "word": {
+          "add": [
+            {
+              "add": [
+                {
+                  "mul": [
+                    {
+                      "actor": "id"
+                    },
+                    4294967296
+                  ]
+                },
+                {
+                  "param": "signature"
+                }
+              ]
+            },
+            {
+              "word": {}
+            }
+          ]
+        }
+      }
+    },
+    "ior_easy_file": {
+      "pattern": "{dir}/ior_file_easy.{rank:08}",
+      "fields": {
+        "dir": "str",
+        "rank": "int"
+      },
+      "size": 0,
+      "seed": 1069057
+    }
+  },
+  "actors": {
+    "rank": {
+      "count": {
+        "param": "replicas"
+      },
+      "body": [
+        {
+          "phase": {
+            "name": "setup",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "stat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        },
+                        "mode": 448
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "barrier": {
+            "scope": "global"
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-write",
+            "body": [
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    },
+                    {
+                      "mkdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        },
+                        "mode": 509
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "ci",
+                  "to": {
+                    "param": "hard_items"
+                  },
+                  "body": [
+                    {
+                      "let": {
+                        "name": "f",
+                        "value": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "actor": "id"
+                              },
+                              "i": {
+                                "index": "ci"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "open": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "flags": [
+                          "RDWR",
+                          "CREAT"
+                        ],
+                        "mode": 436
+                      }
+                    },
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "offset": 0,
+                        "whence": "SET"
+                      }
+                    },
+                    {
+                      "write": {
+                        "file": {
+                          "ref": "f"
+                        },
+                        "len": {
+                          "param": "item_bytes"
+                        }
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "ref": "f"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "hook": {
+                  "name": "sync",
+                  "scope": "instance"
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "write_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_start",
+                  "value": {
+                    "ref": "write_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_end",
+                  "value": {
+                    "ref": "write_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "write_items",
+                  "value": {
+                    "param": "hard_items"
+                  },
+                  "reduce": "sum"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "find-hard",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "find_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "open": {
+                  "file": {
+                    "object": {
+                      "namespace": "io500_dirs",
+                      "fields": {
+                        "name": "mdtest-hard"
+                      }
+                    }
+                  },
+                  "flags": [
+                    "RDONLY",
+                    "DIRECTORY",
+                    "CLOEXEC"
+                  ]
+                }
+              },
+              {
+                "fstat": {
+                  "file": {
+                    "object": {
+                      "namespace": "io500_dirs",
+                      "fields": {
+                        "name": "mdtest-hard"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      {
+                        "mod": [
+                          0,
+                          {
+                            "param": "replicas"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "readdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        },
+                        "repeat": "until_end"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      {
+                        "mod": [
+                          1,
+                          {
+                            "param": "replicas"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "open": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "flags": [
+                          "RDONLY",
+                          "DIRECTORY",
+                          "CLOEXEC"
+                        ]
+                      }
+                    },
+                    {
+                      "fstat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "readdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        },
+                        "repeat": "until_end"
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      {
+                        "mod": [
+                          2,
+                          {
+                            "param": "replicas"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "open": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        },
+                        "flags": [
+                          "RDONLY",
+                          "DIRECTORY",
+                          "CLOEXEC"
+                        ]
+                      }
+                    },
+                    {
+                      "fstat": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "readdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        },
+                        "repeat": "until_end"
+                      }
+                    },
+                    {
+                      "close": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "loop": {
+                  "index": "fh",
+                  "from": {
+                    "mod": [
+                      {
+                        "sub": [
+                          {
+                            "add": [
+                              {
+                                "actor": "id"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "replicas"
+                                  },
+                                  64
+                                ]
+                              }
+                            ]
+                          },
+                          2
+                        ]
+                      },
+                      {
+                        "param": "replicas"
+                      }
+                    ]
+                  },
+                  "to": {
+                    "mul": [
+                      {
+                        "param": "replicas"
+                      },
+                      {
+                        "param": "hard_items"
+                      }
+                    ]
+                  },
+                  "step": {
+                    "param": "replicas"
+                  },
+                  "body": [
+                    {
+                      "cond": {
+                        "if": {
+                          "or": [
+                            {
+                              "or": [
+                                {
+                                  "or": [
+                                    {
+                                      "or": [
+                                        {
+                                          "or": [
+                                            {
+                                              "or": [
+                                                {
+                                                  "or": [
+                                                    {
+                                                      "or": [
+                                                        {
+                                                          "or": [
+                                                            {
+                                                              "or": [
+                                                                {
+                                                                  "or": [
+                                                                    {
+                                                                      "or": [
+                                                                        {
+                                                                          "or": [
+                                                                            {
+                                                                              "or": [
+                                                                                {
+                                                                                  "or": [
+                                                                                    {
+                                                                                      "or": [
+                                                                                        {
+                                                                                          "or": [
+                                                                                            {
+                                                                                              "or": [
+                                                                                                {
+                                                                                                  "and": [
+                                                                                                    {
+                                                                                                      "eq": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "div": [
+                                                                                                                {
+                                                                                                                  "index": "fh"
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  "param": "hard_items"
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "ge": [
+                                                                                                        {
+                                                                                                          "div": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        10
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "and": [
+                                                                                                    {
+                                                                                                      "eq": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "div": [
+                                                                                                                {
+                                                                                                                  "div": [
+                                                                                                                    {
+                                                                                                                      "index": "fh"
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      "param": "hard_items"
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                },
+                                                                                                                10
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "ge": [
+                                                                                                        {
+                                                                                                          "div": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        100
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "and": [
+                                                                                                {
+                                                                                                  "eq": [
+                                                                                                    {
+                                                                                                      "mod": [
+                                                                                                        {
+                                                                                                          "div": [
+                                                                                                            {
+                                                                                                              "div": [
+                                                                                                                {
+                                                                                                                  "index": "fh"
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  "param": "hard_items"
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        100
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    1
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "ge": [
+                                                                                                    {
+                                                                                                      "div": [
+                                                                                                        {
+                                                                                                          "index": "fh"
+                                                                                                        },
+                                                                                                        {
+                                                                                                          "param": "hard_items"
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    1000
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "and": [
+                                                                                            {
+                                                                                              "eq": [
+                                                                                                {
+                                                                                                  "mod": [
+                                                                                                    {
+                                                                                                      "div": [
+                                                                                                        {
+                                                                                                          "div": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1000
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    100
+                                                                                                  ]
+                                                                                                },
+                                                                                                1
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "ge": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "index": "fh"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "hard_items"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                10000
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "and": [
+                                                                                        {
+                                                                                          "eq": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "div": [
+                                                                                                        {
+                                                                                                          "index": "fh"
+                                                                                                        },
+                                                                                                        {
+                                                                                                          "param": "hard_items"
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    10000
+                                                                                                  ]
+                                                                                                },
+                                                                                                100
+                                                                                              ]
+                                                                                            },
+                                                                                            1
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "ge": [
+                                                                                            {
+                                                                                              "div": [
+                                                                                                {
+                                                                                                  "index": "fh"
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "hard_items"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            100000
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "and": [
+                                                                                    {
+                                                                                      "eq": [
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "div": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "index": "fh"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "hard_items"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                100000
+                                                                                              ]
+                                                                                            },
+                                                                                            100
+                                                                                          ]
+                                                                                        },
+                                                                                        1
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "ge": [
+                                                                                        {
+                                                                                          "div": [
+                                                                                            {
+                                                                                              "index": "fh"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "hard_items"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        1000000
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "and": [
+                                                                                {
+                                                                                  "eq": [
+                                                                                    {
+                                                                                      "mod": [
+                                                                                        {
+                                                                                          "div": [
+                                                                                            {
+                                                                                              "div": [
+                                                                                                {
+                                                                                                  "index": "fh"
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "hard_items"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            1000000
+                                                                                          ]
+                                                                                        },
+                                                                                        100
+                                                                                      ]
+                                                                                    },
+                                                                                    1
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "ge": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "fh"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "hard_items"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    10000000
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "and": [
+                                                                            {
+                                                                              "eq": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "div": [
+                                                                                            {
+                                                                                              "index": "fh"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "hard_items"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        10000000
+                                                                                      ]
+                                                                                    },
+                                                                                    100
+                                                                                  ]
+                                                                                },
+                                                                                1
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "ge": [
+                                                                                {
+                                                                                  "div": [
+                                                                                    {
+                                                                                      "index": "fh"
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "hard_items"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                100000000
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "and": [
+                                                                        {
+                                                                          "eq": [
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "div": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "index": "fh"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "hard_items"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    100000000
+                                                                                  ]
+                                                                                },
+                                                                                100
+                                                                              ]
+                                                                            },
+                                                                            1
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "ge": [
+                                                                            {
+                                                                              "div": [
+                                                                                {
+                                                                                  "index": "fh"
+                                                                                },
+                                                                                {
+                                                                                  "param": "hard_items"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            1000000000
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "and": [
+                                                                    {
+                                                                      "eq": [
+                                                                        {
+                                                                          "mod": [
+                                                                            {
+                                                                              "div": [
+                                                                                {
+                                                                                  "div": [
+                                                                                    {
+                                                                                      "index": "fh"
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "hard_items"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                1000000000
+                                                                              ]
+                                                                            },
+                                                                            100
+                                                                          ]
+                                                                        },
+                                                                        1
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "ge": [
+                                                                        {
+                                                                          "div": [
+                                                                            {
+                                                                              "index": "fh"
+                                                                            },
+                                                                            {
+                                                                              "param": "hard_items"
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        10000000000
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "and": [
+                                                                {
+                                                                  "eq": [
+                                                                    {
+                                                                      "mod": [
+                                                                        {
+                                                                          "div": [
+                                                                            {
+                                                                              "div": [
+                                                                                {
+                                                                                  "index": "fh"
+                                                                                },
+                                                                                {
+                                                                                  "param": "hard_items"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            10000000000
+                                                                          ]
+                                                                        },
+                                                                        100
+                                                                      ]
+                                                                    },
+                                                                    1
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "ge": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "index": "fh"
+                                                                        },
+                                                                        {
+                                                                          "param": "hard_items"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    100000000000
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "and": [
+                                                            {
+                                                              "eq": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "div": [
+                                                                            {
+                                                                              "index": "fh"
+                                                                            },
+                                                                            {
+                                                                              "param": "hard_items"
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        100000000000
+                                                                      ]
+                                                                    },
+                                                                    100
+                                                                  ]
+                                                                },
+                                                                1
+                                                              ]
+                                                            },
+                                                            {
+                                                              "ge": [
+                                                                {
+                                                                  "div": [
+                                                                    {
+                                                                      "index": "fh"
+                                                                    },
+                                                                    {
+                                                                      "param": "hard_items"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                1000000000000
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "and": [
+                                                        {
+                                                          "eq": [
+                                                            {
+                                                              "mod": [
+                                                                {
+                                                                  "div": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "index": "fh"
+                                                                        },
+                                                                        {
+                                                                          "param": "hard_items"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    1000000000000
+                                                                  ]
+                                                                },
+                                                                100
+                                                              ]
+                                                            },
+                                                            1
+                                                          ]
+                                                        },
+                                                        {
+                                                          "ge": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "index": "fh"
+                                                                },
+                                                                {
+                                                                  "param": "hard_items"
+                                                                }
+                                                              ]
+                                                            },
+                                                            10000000000000
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "and": [
+                                                    {
+                                                      "eq": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "div": [
+                                                                    {
+                                                                      "index": "fh"
+                                                                    },
+                                                                    {
+                                                                      "param": "hard_items"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                10000000000000
+                                                              ]
+                                                            },
+                                                            100
+                                                          ]
+                                                        },
+                                                        1
+                                                      ]
+                                                    },
+                                                    {
+                                                      "ge": [
+                                                        {
+                                                          "div": [
+                                                            {
+                                                              "index": "fh"
+                                                            },
+                                                            {
+                                                              "param": "hard_items"
+                                                            }
+                                                          ]
+                                                        },
+                                                        100000000000000
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "and": [
+                                                {
+                                                  "eq": [
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "div": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "index": "fh"
+                                                                },
+                                                                {
+                                                                  "param": "hard_items"
+                                                                }
+                                                              ]
+                                                            },
+                                                            100000000000000
+                                                          ]
+                                                        },
+                                                        100
+                                                      ]
+                                                    },
+                                                    1
+                                                  ]
+                                                },
+                                                {
+                                                  "ge": [
+                                                    {
+                                                      "div": [
+                                                        {
+                                                          "index": "fh"
+                                                        },
+                                                        {
+                                                          "param": "hard_items"
+                                                        }
+                                                      ]
+                                                    },
+                                                    1000000000000000
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "and": [
+                                            {
+                                              "eq": [
+                                                {
+                                                  "mod": [
+                                                    {
+                                                      "div": [
+                                                        {
+                                                          "div": [
+                                                            {
+                                                              "index": "fh"
+                                                            },
+                                                            {
+                                                              "param": "hard_items"
+                                                            }
+                                                          ]
+                                                        },
+                                                        1000000000000000
+                                                      ]
+                                                    },
+                                                    100
+                                                  ]
+                                                },
+                                                1
+                                              ]
+                                            },
+                                            {
+                                              "ge": [
+                                                {
+                                                  "div": [
+                                                    {
+                                                      "index": "fh"
+                                                    },
+                                                    {
+                                                      "param": "hard_items"
+                                                    }
+                                                  ]
+                                                },
+                                                10000000000000000
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "and": [
+                                        {
+                                          "eq": [
+                                            {
+                                              "mod": [
+                                                {
+                                                  "div": [
+                                                    {
+                                                      "div": [
+                                                        {
+                                                          "index": "fh"
+                                                        },
+                                                        {
+                                                          "param": "hard_items"
+                                                        }
+                                                      ]
+                                                    },
+                                                    10000000000000000
+                                                  ]
+                                                },
+                                                100
+                                              ]
+                                            },
+                                            1
+                                          ]
+                                        },
+                                        {
+                                          "ge": [
+                                            {
+                                              "div": [
+                                                {
+                                                  "index": "fh"
+                                                },
+                                                {
+                                                  "param": "hard_items"
+                                                }
+                                              ]
+                                            },
+                                            100000000000000000
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "and": [
+                                    {
+                                      "eq": [
+                                        {
+                                          "mod": [
+                                            {
+                                              "div": [
+                                                {
+                                                  "div": [
+                                                    {
+                                                      "index": "fh"
+                                                    },
+                                                    {
+                                                      "param": "hard_items"
+                                                    }
+                                                  ]
+                                                },
+                                                100000000000000000
+                                              ]
+                                            },
+                                            100
+                                          ]
+                                        },
+                                        1
+                                      ]
+                                    },
+                                    {
+                                      "ge": [
+                                        {
+                                          "div": [
+                                            {
+                                              "index": "fh"
+                                            },
+                                            {
+                                              "param": "hard_items"
+                                            }
+                                          ]
+                                        },
+                                        1000000000000000000
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "or": [
+                                {
+                                  "or": [
+                                    {
+                                      "or": [
+                                        {
+                                          "or": [
+                                            {
+                                              "or": [
+                                                {
+                                                  "or": [
+                                                    {
+                                                      "or": [
+                                                        {
+                                                          "or": [
+                                                            {
+                                                              "or": [
+                                                                {
+                                                                  "or": [
+                                                                    {
+                                                                      "or": [
+                                                                        {
+                                                                          "or": [
+                                                                            {
+                                                                              "or": [
+                                                                                {
+                                                                                  "or": [
+                                                                                    {
+                                                                                      "or": [
+                                                                                        {
+                                                                                          "or": [
+                                                                                            {
+                                                                                              "or": [
+                                                                                                {
+                                                                                                  "and": [
+                                                                                                    {
+                                                                                                      "eq": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "mod": [
+                                                                                                                {
+                                                                                                                  "index": "fh"
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  "param": "hard_items"
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "ge": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        10
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "and": [
+                                                                                                    {
+                                                                                                      "eq": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "div": [
+                                                                                                                {
+                                                                                                                  "mod": [
+                                                                                                                    {
+                                                                                                                      "index": "fh"
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      "param": "hard_items"
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                },
+                                                                                                                10
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "ge": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        100
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "and": [
+                                                                                                {
+                                                                                                  "eq": [
+                                                                                                    {
+                                                                                                      "mod": [
+                                                                                                        {
+                                                                                                          "div": [
+                                                                                                            {
+                                                                                                              "mod": [
+                                                                                                                {
+                                                                                                                  "index": "fh"
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  "param": "hard_items"
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            100
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        100
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    1
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "ge": [
+                                                                                                    {
+                                                                                                      "mod": [
+                                                                                                        {
+                                                                                                          "index": "fh"
+                                                                                                        },
+                                                                                                        {
+                                                                                                          "param": "hard_items"
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    1000
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "and": [
+                                                                                            {
+                                                                                              "eq": [
+                                                                                                {
+                                                                                                  "mod": [
+                                                                                                    {
+                                                                                                      "div": [
+                                                                                                        {
+                                                                                                          "mod": [
+                                                                                                            {
+                                                                                                              "index": "fh"
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "param": "hard_items"
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        1000
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    100
+                                                                                                  ]
+                                                                                                },
+                                                                                                1
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "ge": [
+                                                                                                {
+                                                                                                  "mod": [
+                                                                                                    {
+                                                                                                      "index": "fh"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "hard_items"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                10000
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "and": [
+                                                                                        {
+                                                                                          "eq": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "div": [
+                                                                                                    {
+                                                                                                      "mod": [
+                                                                                                        {
+                                                                                                          "index": "fh"
+                                                                                                        },
+                                                                                                        {
+                                                                                                          "param": "hard_items"
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    10000
+                                                                                                  ]
+                                                                                                },
+                                                                                                100
+                                                                                              ]
+                                                                                            },
+                                                                                            1
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "ge": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "index": "fh"
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "hard_items"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            100000
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "and": [
+                                                                                    {
+                                                                                      "eq": [
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "div": [
+                                                                                                {
+                                                                                                  "mod": [
+                                                                                                    {
+                                                                                                      "index": "fh"
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "param": "hard_items"
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                100000
+                                                                                              ]
+                                                                                            },
+                                                                                            100
+                                                                                          ]
+                                                                                        },
+                                                                                        1
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "ge": [
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "index": "fh"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "hard_items"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        1000000
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "and": [
+                                                                                {
+                                                                                  "eq": [
+                                                                                    {
+                                                                                      "mod": [
+                                                                                        {
+                                                                                          "div": [
+                                                                                            {
+                                                                                              "mod": [
+                                                                                                {
+                                                                                                  "index": "fh"
+                                                                                                },
+                                                                                                {
+                                                                                                  "param": "hard_items"
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            1000000
+                                                                                          ]
+                                                                                        },
+                                                                                        100
+                                                                                      ]
+                                                                                    },
+                                                                                    1
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "ge": [
+                                                                                    {
+                                                                                      "mod": [
+                                                                                        {
+                                                                                          "index": "fh"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "hard_items"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    10000000
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "and": [
+                                                                            {
+                                                                              "eq": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "div": [
+                                                                                        {
+                                                                                          "mod": [
+                                                                                            {
+                                                                                              "index": "fh"
+                                                                                            },
+                                                                                            {
+                                                                                              "param": "hard_items"
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        10000000
+                                                                                      ]
+                                                                                    },
+                                                                                    100
+                                                                                  ]
+                                                                                },
+                                                                                1
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "ge": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "index": "fh"
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "hard_items"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                100000000
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "and": [
+                                                                        {
+                                                                          "eq": [
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "div": [
+                                                                                    {
+                                                                                      "mod": [
+                                                                                        {
+                                                                                          "index": "fh"
+                                                                                        },
+                                                                                        {
+                                                                                          "param": "hard_items"
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    100000000
+                                                                                  ]
+                                                                                },
+                                                                                100
+                                                                              ]
+                                                                            },
+                                                                            1
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "ge": [
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "index": "fh"
+                                                                                },
+                                                                                {
+                                                                                  "param": "hard_items"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            1000000000
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "and": [
+                                                                    {
+                                                                      "eq": [
+                                                                        {
+                                                                          "mod": [
+                                                                            {
+                                                                              "div": [
+                                                                                {
+                                                                                  "mod": [
+                                                                                    {
+                                                                                      "index": "fh"
+                                                                                    },
+                                                                                    {
+                                                                                      "param": "hard_items"
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                1000000000
+                                                                              ]
+                                                                            },
+                                                                            100
+                                                                          ]
+                                                                        },
+                                                                        1
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "ge": [
+                                                                        {
+                                                                          "mod": [
+                                                                            {
+                                                                              "index": "fh"
+                                                                            },
+                                                                            {
+                                                                              "param": "hard_items"
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        10000000000
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "and": [
+                                                                {
+                                                                  "eq": [
+                                                                    {
+                                                                      "mod": [
+                                                                        {
+                                                                          "div": [
+                                                                            {
+                                                                              "mod": [
+                                                                                {
+                                                                                  "index": "fh"
+                                                                                },
+                                                                                {
+                                                                                  "param": "hard_items"
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            10000000000
+                                                                          ]
+                                                                        },
+                                                                        100
+                                                                      ]
+                                                                    },
+                                                                    1
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "ge": [
+                                                                    {
+                                                                      "mod": [
+                                                                        {
+                                                                          "index": "fh"
+                                                                        },
+                                                                        {
+                                                                          "param": "hard_items"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    100000000000
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "and": [
+                                                            {
+                                                              "eq": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "div": [
+                                                                        {
+                                                                          "mod": [
+                                                                            {
+                                                                              "index": "fh"
+                                                                            },
+                                                                            {
+                                                                              "param": "hard_items"
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        100000000000
+                                                                      ]
+                                                                    },
+                                                                    100
+                                                                  ]
+                                                                },
+                                                                1
+                                                              ]
+                                                            },
+                                                            {
+                                                              "ge": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "index": "fh"
+                                                                    },
+                                                                    {
+                                                                      "param": "hard_items"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                1000000000000
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "and": [
+                                                        {
+                                                          "eq": [
+                                                            {
+                                                              "mod": [
+                                                                {
+                                                                  "div": [
+                                                                    {
+                                                                      "mod": [
+                                                                        {
+                                                                          "index": "fh"
+                                                                        },
+                                                                        {
+                                                                          "param": "hard_items"
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    1000000000000
+                                                                  ]
+                                                                },
+                                                                100
+                                                              ]
+                                                            },
+                                                            1
+                                                          ]
+                                                        },
+                                                        {
+                                                          "ge": [
+                                                            {
+                                                              "mod": [
+                                                                {
+                                                                  "index": "fh"
+                                                                },
+                                                                {
+                                                                  "param": "hard_items"
+                                                                }
+                                                              ]
+                                                            },
+                                                            10000000000000
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "and": [
+                                                    {
+                                                      "eq": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "div": [
+                                                                {
+                                                                  "mod": [
+                                                                    {
+                                                                      "index": "fh"
+                                                                    },
+                                                                    {
+                                                                      "param": "hard_items"
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                10000000000000
+                                                              ]
+                                                            },
+                                                            100
+                                                          ]
+                                                        },
+                                                        1
+                                                      ]
+                                                    },
+                                                    {
+                                                      "ge": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "index": "fh"
+                                                            },
+                                                            {
+                                                              "param": "hard_items"
+                                                            }
+                                                          ]
+                                                        },
+                                                        100000000000000
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "and": [
+                                                {
+                                                  "eq": [
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "div": [
+                                                            {
+                                                              "mod": [
+                                                                {
+                                                                  "index": "fh"
+                                                                },
+                                                                {
+                                                                  "param": "hard_items"
+                                                                }
+                                                              ]
+                                                            },
+                                                            100000000000000
+                                                          ]
+                                                        },
+                                                        100
+                                                      ]
+                                                    },
+                                                    1
+                                                  ]
+                                                },
+                                                {
+                                                  "ge": [
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "index": "fh"
+                                                        },
+                                                        {
+                                                          "param": "hard_items"
+                                                        }
+                                                      ]
+                                                    },
+                                                    1000000000000000
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "and": [
+                                            {
+                                              "eq": [
+                                                {
+                                                  "mod": [
+                                                    {
+                                                      "div": [
+                                                        {
+                                                          "mod": [
+                                                            {
+                                                              "index": "fh"
+                                                            },
+                                                            {
+                                                              "param": "hard_items"
+                                                            }
+                                                          ]
+                                                        },
+                                                        1000000000000000
+                                                      ]
+                                                    },
+                                                    100
+                                                  ]
+                                                },
+                                                1
+                                              ]
+                                            },
+                                            {
+                                              "ge": [
+                                                {
+                                                  "mod": [
+                                                    {
+                                                      "index": "fh"
+                                                    },
+                                                    {
+                                                      "param": "hard_items"
+                                                    }
+                                                  ]
+                                                },
+                                                10000000000000000
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "and": [
+                                        {
+                                          "eq": [
+                                            {
+                                              "mod": [
+                                                {
+                                                  "div": [
+                                                    {
+                                                      "mod": [
+                                                        {
+                                                          "index": "fh"
+                                                        },
+                                                        {
+                                                          "param": "hard_items"
+                                                        }
+                                                      ]
+                                                    },
+                                                    10000000000000000
+                                                  ]
+                                                },
+                                                100
+                                              ]
+                                            },
+                                            1
+                                          ]
+                                        },
+                                        {
+                                          "ge": [
+                                            {
+                                              "mod": [
+                                                {
+                                                  "index": "fh"
+                                                },
+                                                {
+                                                  "param": "hard_items"
+                                                }
+                                              ]
+                                            },
+                                            100000000000000000
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "and": [
+                                    {
+                                      "eq": [
+                                        {
+                                          "mod": [
+                                            {
+                                              "div": [
+                                                {
+                                                  "mod": [
+                                                    {
+                                                      "index": "fh"
+                                                    },
+                                                    {
+                                                      "param": "hard_items"
+                                                    }
+                                                  ]
+                                                },
+                                                100000000000000000
+                                              ]
+                                            },
+                                            100
+                                          ]
+                                        },
+                                        1
+                                      ]
+                                    },
+                                    {
+                                      "ge": [
+                                        {
+                                          "mod": [
+                                            {
+                                              "index": "fh"
+                                            },
+                                            {
+                                              "param": "hard_items"
+                                            }
+                                          ]
+                                        },
+                                        1000000000000000000
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "then": [
+                          {
+                            "stat": {
+                              "file": {
+                                "object": {
+                                  "namespace": "mdtest_hard_item",
+                                  "fields": {
+                                    "base": "mdtest-hard",
+                                    "owner": {
+                                      "div": [
+                                        {
+                                          "index": "fh"
+                                        },
+                                        {
+                                          "param": "hard_items"
+                                        }
+                                      ]
+                                    },
+                                    "i": {
+                                      "mod": [
+                                        {
+                                          "index": "fh"
+                                        },
+                                        {
+                                          "param": "hard_items"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "let": {
+                  "name": "find_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "emit": {
+                  "name": "find_start",
+                  "value": {
+                    "ref": "find_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "find_end",
+                  "value": {
+                    "ref": "find_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "find_ns",
+                  "value": {
+                    "sub": [
+                      {
+                        "ref": "find_t1"
+                      },
+                      {
+                        "ref": "find_t0"
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "find_entries",
+                  "value": {
+                    "add": [
+                      0,
+                      {
+                        "mul": [
+                          {
+                            "param": "replicas"
+                          },
+                          {
+                            "param": "hard_items"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "reduce": "max"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "mdtest-hard-delete",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t0",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "loop": {
+                  "index": "di",
+                  "to": {
+                    "param": "hard_items"
+                  },
+                  "body": [
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "mdtest_hard_item",
+                            "fields": {
+                              "base": "mdtest-hard",
+                              "owner": {
+                                "mod": [
+                                  {
+                                    "add": [
+                                      {
+                                        "actor": "id"
+                                      },
+                                      {
+                                        "mul": [
+                                          3,
+                                          {
+                                            "param": "stride"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "replicas"
+                                  }
+                                ]
+                              },
+                              "i": {
+                                "index": "di"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "let": {
+                  "name": "delete_t1",
+                  "value": {
+                    "clock": {}
+                  }
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_start",
+                  "value": {
+                    "ref": "delete_t0"
+                  },
+                  "reduce": "min"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_end",
+                  "value": {
+                    "ref": "delete_t1"
+                  },
+                  "reduce": "max"
+                }
+              },
+              {
+                "emit": {
+                  "name": "delete_items",
+                  "value": {
+                    "param": "hard_items"
+                  },
+                  "reduce": "sum"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0/mdtest_tree.0"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard/test-dir.0-0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": {
+            "name": "cleanup",
+            "body": [
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "unlink": {
+                  "file": {
+                    "object": {
+                      "namespace": "ior_easy_file",
+                      "fields": {
+                        "dir": "ior-easy",
+                        "rank": {
+                          "actor": "id"
+                        }
+                      }
+                    }
+                  },
+                  "expect": [
+                    "ENOENT"
+                  ]
+                }
+              },
+              {
+                "barrier": {
+                  "scope": "global"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "eq": [
+                      {
+                        "actor": "id"
+                      },
+                      0
+                    ]
+                  },
+                  "then": [
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-easy"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-easy"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "unlink": {
+                        "file": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard/file"
+                            }
+                          }
+                        },
+                        "expect": [
+                          "ENOENT"
+                        ]
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "ior-hard"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "rmdir": {
+                        "dir": {
+                          "object": {
+                            "namespace": "io500_dirs",
+                            "fields": {
+                              "name": "mdtest-hard"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "generator": {
+      "script": "find.py",
+      "sha256": "41a17575566cf590b36d52609b0a65f6498aa1e7672f3c9a0571e5963145a4c6",
+      "builder_version": "0.8.0",
+      "git": "7cd9348e0309-dirty"
+    },
+    "python": "3.12.13",
+    "built_twice_identical": true,
+    "ast_sha256": "67fb5b2db9fe8a7236826268ae1e205a2f83da82ebfa31845a056ca2c0c303b5"
+  }
+}

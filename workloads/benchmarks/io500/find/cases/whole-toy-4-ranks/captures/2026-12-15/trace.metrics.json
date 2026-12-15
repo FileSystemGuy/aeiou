@@ -1,0 +1,189 @@
+{
+  "aeiou_metrics": 2,
+  "block": null,
+  "chain_gap_us": null,
+  "contexts": 30,
+  "instances": 4,
+  "notes": {
+    "calls_outside_instances": 6162,
+    "not_counted:access": 13,
+    "not_counted:readlink": 4,
+    "not_counted:statfs": 6,
+    "not_counted:sync": 8
+  },
+  "order": "completion",
+  "roots": [
+    "/tmp/claude-1000/s/641416580427/scratchpad/a5/datafiles"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 0,
+    "bytes_written": 337853728,
+    "counts": {
+      "close": 8020,
+      "fstat": 16,
+      "fsync": 8,
+      "lseek": 8064,
+      "mkdir": 11,
+      "open": 8024,
+      "readdir": 12,
+      "rmdir": 12,
+      "stat": 90,
+      "unlink": 8005,
+      "write": 8064
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 40326,
+    "popularity_bytes": {
+      "accesses": 337853728,
+      "counts": [
+        [
+          1,
+          337853728
+        ]
+      ],
+      "distinct": 337853728,
+      "max": 1,
+      "top_0_1_pct": 0.001,
+      "top_10_pct": 0.10000000000000002,
+      "top_1_pct": 0.01
+    },
+    "popularity_objects": {
+      "accesses": 8064,
+      "counts": [
+        [
+          4000,
+          1
+        ],
+        [
+          16,
+          4
+        ],
+        [
+          1,
+          4000
+        ]
+      ],
+      "distinct": 4005,
+      "max": 4000,
+      "top_0_1_pct": 0.5019940476190476,
+      "top_10_pct": 0.5530133928571429,
+      "top_1_pct": 0.5083147321428572
+    },
+    "request_size": {
+      "read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ],
+          [
+            40960,
+            4000
+          ],
+          [
+            2097152,
+            64
+          ]
+        ],
+        "max": 2097152,
+        "mean": 41896.543650793654,
+        "n": 8064
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 0,
+        "write": 337853728
+      },
+      "partial": 0,
+      "read_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "read_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "whole": 0,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [],
+          "max": 0,
+          "mean": 0.0,
+          "n": 0
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [],
+          "max": 0,
+          "mean": 0.0,
+          "n": 0
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ],
+            [
+              40960,
+              4000
+            ],
+            [
+              33554432,
+              4
+            ]
+          ],
+          "max": 33554432,
+          "mean": 42210.61069465267,
+          "n": 8004
+        },
+        "multi_op_bytes": 134217728,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              8000
+            ],
+            [
+              16,
+              4
+            ]
+          ],
+          "max": 16,
+          "mean": 1.0074962518740629,
+          "n": 8004
+        }
+      }
+    }
+  },
+  "trace": "cap-find-whole/trace.txt"
+}

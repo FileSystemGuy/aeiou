@@ -1,0 +1,28 @@
+{
+  "lock_version": 1,
+  "name": "find/easy-toy-4-ranks",
+  "runs": [
+    {
+      "name": "find_easy",
+      "abstract": "benchmarks/io500/find/find_easy.ast.json",
+      "ast_sha256": "5eaa125a3688d6ba40e375927234f7fcb622f045d7e2d7665871492e6691bdc0",
+      "params": {
+        "easy_items": {"default": 1000},
+        "pp": {"default": 1},
+        "stride": {"default": 1},
+        "tp": {"default": 1}
+      },
+      "sources": {
+        "easy_items": "benchmarks/io500/find/cases/easy-toy-4-ranks/params.json",
+        "pp": "abstract",
+        "stride": "abstract",
+        "tp": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/find/cases/easy-toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/find/cases/easy-toy-4-ranks/params.json", "sha256": "70da1475941018dd221be46efaad3e823b0439a34a78fe29e1df41e5e480fc07"}]
+  }
+}

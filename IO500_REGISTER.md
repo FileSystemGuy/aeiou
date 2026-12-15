@@ -164,7 +164,7 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   (`precreatePerSet = rate × min(stonewall, 60) × 1000 / ranks / 10`; `phase_mdworkbench.c`),
   with no stonewall. The tree: `DATA/mdworkbench/R_D/file-I`. Precreate: rank 0 `mkdir`s the
   prefix, a barrier, then each rank `mkdir`s its ten sets and creates `P` files a set, item-major
-  (for each `f`, each `d`): create `WRONLY|CREAT`, one write of the size, close. A round: a
+  (for each `f`, each `d`): create ~~`WRONLY|CREAT`~~ `RDWR|CREAT`, 0664 (the 2026-12-14 capture; corrected 2026-12-15), `lseek` to 0, one write of the size, close. A round: a
   barrier, then `I` items of ten sets each: `stat`, open `RDONLY`, read, close, and `unlink` of
   the item `f + start` of rank `r − (d+1)`'s set `d`, then a create and write of item
   `P + f + start` for rank `r + (d+1)` in the same set, a FIFO window of `P` files a set; `start`
@@ -175,6 +175,11 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
 - **F21, IO500's loop around a phase (A5; `main.c` 420–478).** For each phase not a dummy, with
   `drop-caches` set, every rank runs the drop command; then a barrier; then rank 0 times
   `phase->run()`. A phase's printed time is rank 0's.
+- **F22, md-workbench's `run` keys (A5, 2026-12-15; `phase_mdworkbench_create.c`, `_bench.c`,
+  `_delete.c`).** Each phase reads a `run` key of its own section and then tests
+  `mdworkbench_o.run`, the `[mdworkbench]` section's: `[mdworkbench-create] run = FALSE` is read
+  and ignored, and only `[mdworkbench] run = FALSE` keeps the three from running. Found when the
+  find captures ran md-workbench they had turned off.
 
 How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
 1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
@@ -272,7 +277,13 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   contains `01` at digit `k` when `(n div 10^k) mod 100 = 1`, the `0` a real digit; the
   literal parts of a pattern hold no `01` across a field's edge in IO500's names. Proposed: a
   builder helper writing that arithmetic (no contract change), the literal-edge case refused.
-  **Decided 2026-12-14** (the user, A5's four questions, each as recommended). Not built yet.
+  **Decided 2026-12-14** (the user, A5's four questions, each as recommended). ~~Not built
+  yet.~~ **Built 2026-12-15**: `Namespace.name_contains(text, **fields)` in the builder, True or
+  False when the build can tell, else an `or` over each digit position of each integer field;
+  refused where arithmetic cannot decide (a digit or another field beside an integer field, a
+  string field given as an expression, a hexadecimal field, a parameter divisor, text mixing
+  digits and other characters); held against Python's own test of the formatted name
+  (`builder/tests/test_name_contains.py`).
 - **G13, contract: a content of the file's own rank** (F20). md-workbench writes each file with
   the `timestamp` words of the rank its name carries, `(r + d + 1) mod ranks` in a round, not the
   writer's; contract 0.41's content reads only `word`, the instance, and parameters (V48), so the
@@ -287,7 +298,9 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   `(k + j) mod ranks`, as stealing spreads them at scale (F18's toy, where the reader `stat`ed
   its own, is the small case); no wait between a directory's read and its names' `lstat`s, so a
   rank may `stat` a name before its directory is read, a stated difference in order. **Decided
-  2026-12-14**: spread over every instance. Not built yet.
+  2026-12-14**: spread over every instance (`i` the entry's index among all the directory's
+  names, the deviation accepted). ~~Not built yet.~~ **Built 2026-12-15**: `lib/io500.py`'s
+  `Walk` and `find_phase`, `workloads/benchmarks/io500/find/`.
 - **G15, contest: md-workbench's counts** (F20). `-P` and `-I` come from mdtest-easy-write's rate,
   against "never learn from the run": parameters (D1), the counts helper reading them from
   IO500's `mdworkbench-create` result (its `Args:` line). **Built 2026-12-14**:

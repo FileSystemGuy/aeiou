@@ -1,0 +1,42 @@
+{
+  "lock_version": 1,
+  "name": "find/whole-toy-4-ranks",
+  "runs": [
+    {
+      "name": "find",
+      "abstract": "benchmarks/io500/find/find.ast.json",
+      "ast_sha256": "fcfe87aaa6e8f2657e0c6f65ddf64f0db3694b4e445ed47f341faf008376ce7a",
+      "params": {
+        "easy_items": {"default": 1000},
+        "hard_items": {"default": 1000},
+        "hard_xfer": {"default": 47008},
+        "item_bytes": {"default": 3901},
+        "pp": {"default": 1},
+        "segments": {"default": 1000},
+        "signature": {"default": 4711},
+        "stride": {"default": 1},
+        "tp": {"default": 1},
+        "transfers": {"default": 16},
+        "xfer": {"default": 2097152}
+      },
+      "sources": {
+        "easy_items": "benchmarks/io500/find/cases/whole-toy-4-ranks/params.json",
+        "hard_items": "benchmarks/io500/find/cases/whole-toy-4-ranks/params.json",
+        "hard_xfer": "abstract",
+        "item_bytes": "abstract",
+        "pp": "abstract",
+        "segments": "benchmarks/io500/find/cases/whole-toy-4-ranks/params.json",
+        "signature": "abstract",
+        "stride": "abstract",
+        "tp": "abstract",
+        "transfers": "benchmarks/io500/find/cases/whole-toy-4-ranks/params.json",
+        "xfer": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/find/cases/whole-toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/find/cases/whole-toy-4-ranks/params.json", "sha256": "b37a9411fd1c1e362422fa1b92b18f0c290e0e0a31f07e17fb52f6de34132665"}]
+  }
+}

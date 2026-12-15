@@ -4,7 +4,8 @@ run (`IO500_REGISTER.md` F5 and G6): the counts are the clock's, so a case is si
     io500_counts.py RESULTS_DIR -o OUT_DIR
 
 writes `ior_easy.params.json`, `ior_hard.params.json`, `mdtest_easy.params.json`, and
-`mdtest_hard.params.json`, and `md_workbench.params.json` into OUT_DIR, each phase's whose result file is there, and prints the
+`mdtest_hard.params.json`, `md_workbench.params.json`, and a find's (`find_easy`, `find_hard`,
+`find`) into OUT_DIR, each phase's whose result file is there, and prints the
 `--replicas` the run had. Every rank goes on to the largest count any reached (stonewalling's
 wear-out), so a count is the largest:
 
@@ -18,7 +19,9 @@ wear-out), so a count is the largest:
 - md-workbench (G15): its `Args:` line (`md-workbench.c`), `-P` and `-I` the counts IO500 passed
   (from mdtest-easy-write's rate unless its configuration sets them; md-workbench is never
   stonewalled, `-t=0.0`), `-G` the signature its timestamp words carry, the same in all three
-  phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first.
+  phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first;
+- a find (pfind's CSV, `find-easy.csv`, `find-hard.csv`, `find.csv`): the counts of the writes
+  whose tree it walks, mdtest-easy's, mdtest-hard's, or all four's.
 
 IO500's status files (`*.stonewall`) are not read: its cleanup removes them.
 """
@@ -86,6 +89,13 @@ def mdworkbench(res):
     return None
 
 
+# a find's parameters: the writes whose tree it walks, by the abstract they come from (find.py)
+FINDS = (("find-easy.csv", "find_easy", ("mdtest_easy",)), ("find-hard.csv", "find_hard", ("mdtest_hard",)),
+         ("find.csv", "find", ("ior_easy", "ior_hard", "mdtest_easy", "mdtest_hard")))
+FIND_NAMES = {"ior_easy": (("transfers", "transfers"), ("xfer", "xfer")), "ior_hard": (("segments", "segments"),),
+              "mdtest_easy": (("easy_items", "items"),), "mdtest_hard": (("hard_items", "items"),)}
+
+
 def counts(res):
     """{abstract: values} and the ranks, over the phases that ran."""
     got, ranks = {}, {}
@@ -96,6 +106,12 @@ def counts(res):
             ranks[phase], got[phase.replace("-", "_")] = r
     if not got:
         raise Refused(f"{res}: no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result file")
+    for csv, ast, needs in FINDS:
+        if (res / csv).is_file():
+            lacking = [k.replace("_", "-") for k in needs if k not in got]
+            if lacking:
+                raise Refused(f"{res / csv}: find ran, but not {', '.join(lacking)}, whose tree it walks")
+            got[ast] = {name: got[k][src] for k in needs for name, src in FIND_NAMES[k]}
     if len(set(ranks.values())) > 1:
         a, b = sorted(set(ranks.values()))[:2]
         raise Refused(f"{res}: the phases ran on {a} and {b} ranks ({', '.join(f'{k} {v}' for k, v in ranks.items())})")

@@ -1,0 +1,3 @@
+{"params_version": 2, "abstract": "find_hard",
+ "doc": "IO500's find-hard at the toy size it was captured at (2026-12-15): four ranks on one host, mdtest-hard's 1,000 items a rank (n = 1000 reached before a one-second stonewall).",
+ "params": {"hard_items": {"default": 1000}}}

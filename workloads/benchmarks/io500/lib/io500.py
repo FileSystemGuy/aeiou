@@ -152,6 +152,13 @@ def mdtest_easy(r, top, tree, item, *, items, stride, ranks, tag=""):
     directories; rank r makes its tree and creates its items, empty, in the tree of rank r + N,
     then syncs (-Y); stats rank r + N's items in the tree of r + 2N; removes rank r + 3N's in the
     tree of r + 4N, then its own tree, and rank 0 the base. Each timed as mdtest times it."""
+    mdtest_easy_write(r, top, tree, item, items=items, stride=stride, ranks=ranks, tag=tag)
+    mdtest_easy_stat(r, item, items=items, stride=stride, ranks=ranks, tag=tag)
+    mdtest_easy_delete(r, top, tree, item, items=items, stride=stride, ranks=ranks, tag=tag)
+
+
+def mdtest_easy_write(r, top, tree, item, *, items, stride, ranks, tag=""):
+    """mdtest-easy-write: the base directories, the rank's tree, its items in the tree of r + N."""
     nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-write"):
         with r.when(gpu_id == 0):                 # mdtest's base directories, rank 0's
@@ -166,11 +173,22 @@ def mdtest_easy(r, top, tree, item, *, items, stride, ranks, tag=""):
             r.close(f)
         r.hook("sync")                            # -Y: every rank's sync (F9)
         done(r, f"{tag}write", w0, items)
+
+
+def mdtest_easy_stat(r, item, *, items, stride, ranks, tag=""):
+    """mdtest-easy-stat: rank r + N's items in the tree of r + 2N."""
+    nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-stat"):
         s0 = timed(r, f"{tag}stat")
         with r.loop(f"{tag}si", items) as si:
             r.stat(item.object(base="mdtest-easy", t=nb(2), owner=nb(1), i=si))
         done(r, f"{tag}stat", s0, items)
+
+
+def mdtest_easy_delete(r, top, tree, item, *, items, stride, ranks, tag=""):
+    """mdtest-easy-delete: rank r + 3N's items in the tree of r + 4N, then the rank's own tree,
+    and rank 0 the base."""
+    nb = lambda k: neighbour(k, stride, ranks)  # noqa: E731
     with r.phase("mdtest-easy-delete"):
         d0 = timed(r, f"{tag}delete")
         with r.loop(f"{tag}di", items) as di:
@@ -331,3 +349,102 @@ def mdworkbench_delete(r, top, sets, objs, *, precreate, per_round, tag=""):
         _mdw_done(r, f"{tag}mwdelete", t0, precreate * MDW_SETS)
         with r.when(gpu_id == 0):
             r.rmdir(top.object(name="mdworkbench"))
+
+
+# ---- pfind ------------------------------------------------------------------------------------
+
+FIND_TEXT = "01"       # IO500's -name "*01*" (F17): a name matches when it holds "01"
+
+
+def _spread(a, name, count, k, ranks):
+    """The entries `i` of the walk's `k`-th directory (`count` of them, in the plan's order) this
+    instance takes under G14's partition, `(k + i) mod ranks`: a loop from its first, stepping by
+    `ranks`. `k` stays below 64 × ranks in every walk here."""
+    return a.loop(name, count, start=(gpu_id + ranks * 64 - k) % ranks, step=ranks)
+
+
+class Walk:
+    """One find's walk (F17, F18; G14, decided 2026-12-14): its directories numbered in the plan's
+    order, directory k read by instance k mod ranks, and the names of a directory that match
+    spread over every instance, entry i by (k + i) mod ranks, stated when the find needs their
+    inode (`stat_matches`: IO500's `find` and `find-hard`, whose `-newer` and `-size` need it;
+    not `find-easy`, `-name` alone). A read is glibc's opendir (`openat` of `O_RDONLY|
+    O_DIRECTORY|O_CLOEXEC`, its `O_NONBLOCK` dropped as the contract drops it, then `fstat`),
+    `getdents64` until empty, and closedir; the start, directory 0, is read through the handle
+    every instance opened it with (pfind opens it again to read it, a second handle on one path
+    the abstract does not hold apart). `entries` counts every name that is not a directory,
+    matched or not: pfind's rate."""
+
+    def __init__(self, a, ranks, stat_matches, tag, start):
+        self.a, self.ranks, self.stat_matches, self.tag, self.start = a, ranks, stat_matches, tag, start
+        self.k, self.entries = 0, 0
+
+    def _read(self, h):
+        a = self.a
+        if h is self.start:
+            a.readdir(h)
+            return
+        a.open(h, "RDONLY|DIRECTORY|CLOEXEC")
+        a.fstat(h)
+        a.readdir(h)
+        a.close(h)
+
+    def _names(self, name, count, entry_of, k):
+        """`count` names of directory `k`, entry i `entry_of(i)` an object of a namespace given
+        as `(namespace, fields)`, each stated where it matches and the find needs it."""
+        if not self.stat_matches:
+            return
+        with _spread(self.a, f"{self.tag}{name}", count, k, self.ranks) as i:
+            ns, fields = entry_of(i)
+            m = ns.name_contains(FIND_TEXT, **fields)
+            if m is True:
+                self.a.stat(ns.object(**fields))
+            elif m is not False:
+                with self.a.when(m):
+                    self.a.stat(ns.object(**fields))
+
+    def dir(self, h, names=None):
+        """A directory, read by instance k mod ranks; `names` `(name, count, entry_of)`, its
+        entries that are not directories."""
+        k = self.k
+        with self.a.when(gpu_id == k % self.ranks):     # the start, k = 0, through instance 0's handle
+            self._read(h)
+        if names is not None:
+            self.entries = self.entries + names[1]
+            self._names(*names, k)
+        self.k += 1
+
+    def dirs(self, name, count, dir_of, names=None):
+        """`count` directories, `dir_of(t)` the t-th, read by instance (k + t) mod ranks; `names`
+        `(name, count, entry_of(t, i))`, the entries of each."""
+        k0 = self.k
+        with _spread(self.a, f"{self.tag}{name}", count, k0, self.ranks) as t:
+            self._read(self.a.let(f"{self.tag}{name}_h", dir_of(t)))
+        if names is not None:
+            nname, ncount, entry_of = names
+            self.entries = self.entries + count * ncount
+            if self.stat_matches:
+                with self.a.loop(f"{self.tag}{name}_n", count) as t:
+                    self._names(nname, ncount, lambda i: entry_of(t, i), k0 + t)
+        self.k += count
+
+
+def find_phase(r, label, start, walk, *, ranks, stat_matches, tag=""):
+    """One of IO500's finds (F17): a barrier (IO500's loop, F21), then pfind's timer from before
+    its `realpath` of the start (`readlink` of each component, and `faccessat2` of a start ending
+    in `/`, not issued) to the end of the walk; every instance opens the start (opendir, never
+    closed); `walk(Walk)` walks the tree; then the reduction rank 0 waits for. Emits `_start`
+    (min), `_end` (max), `_ns` (max), and `_entries`, the names pfind's rate counts."""
+    with r.phase(label):
+        r.barrier("global")
+        t0 = r.let(f"{tag}find_t0", clock())
+        r.open(start, "RDONLY|DIRECTORY|CLOEXEC")
+        r.fstat(start)
+        w = Walk(r, ranks, stat_matches, tag, start)
+        walk(w)
+        t1 = r.let(f"{tag}find_t1", clock())
+        r.barrier("global")
+        r.emit(f"{tag}find_start", t0, "min")
+        r.emit(f"{tag}find_end", t1, "max")
+        r.emit(f"{tag}find_ns", t1 - t0, "max")
+        r.emit(f"{tag}find_entries", w.entries, "max")

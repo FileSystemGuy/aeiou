@@ -1,0 +1,32 @@
+{
+  "lock_version": 1,
+  "name": "find/hard-toy-4-ranks",
+  "runs": [
+    {
+      "name": "find_hard",
+      "abstract": "benchmarks/io500/find/find_hard.ast.json",
+      "ast_sha256": "67fb5b2db9fe8a7236826268ae1e205a2f83da82ebfa31845a056ca2c0c303b5",
+      "params": {
+        "hard_items": {"default": 1000},
+        "item_bytes": {"default": 3901},
+        "pp": {"default": 1},
+        "signature": {"default": 4711},
+        "stride": {"default": 1},
+        "tp": {"default": 1}
+      },
+      "sources": {
+        "hard_items": "benchmarks/io500/find/cases/hard-toy-4-ranks/params.json",
+        "item_bytes": "abstract",
+        "pp": "abstract",
+        "signature": "abstract",
+        "stride": "abstract",
+        "tp": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/find/cases/hard-toy-4-ranks/case.toml",
+    "fragments": [{"path": "benchmarks/io500/find/cases/hard-toy-4-ranks/params.json", "sha256": "effc7703d133d4582cb1ddbb9484de38d43bb6124747c3a6f2d7a164b5e1cd71"}]
+  }
+}

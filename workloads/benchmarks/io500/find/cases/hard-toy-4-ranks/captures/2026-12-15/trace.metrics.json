@@ -1,0 +1,161 @@
+{
+  "aeiou_metrics": 2,
+  "block": null,
+  "chain_gap_us": null,
+  "contexts": 22,
+  "instances": 4,
+  "notes": {
+    "calls_outside_instances": 6168,
+    "not_counted:access": 4,
+    "not_counted:faccessat2": 4,
+    "not_counted:readlink": 8,
+    "not_counted:statfs": 2,
+    "not_counted:sync": 4
+  },
+  "order": "completion",
+  "roots": [
+    "/tmp/claude-1000/s/641416580427/scratchpad/a5/datafiles"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 0,
+    "bytes_written": 15604000,
+    "counts": {
+      "close": 4003,
+      "fstat": 7,
+      "lseek": 4000,
+      "mkdir": 5,
+      "open": 4007,
+      "readdir": 3,
+      "rmdir": 7,
+      "stat": 40,
+      "unlink": 4005,
+      "write": 4000
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 20077,
+    "popularity_bytes": {
+      "accesses": 15604000,
+      "counts": [
+        [
+          1,
+          15604000
+        ]
+      ],
+      "distinct": 15604000,
+      "max": 1,
+      "top_0_1_pct": 0.001,
+      "top_10_pct": 0.1,
+      "top_1_pct": 0.01
+    },
+    "popularity_objects": {
+      "accesses": 4000,
+      "counts": [
+        [
+          1,
+          4000
+        ]
+      ],
+      "distinct": 4000,
+      "max": 1,
+      "top_0_1_pct": 0.001,
+      "top_10_pct": 0.1,
+      "top_1_pct": 0.01
+    },
+    "request_size": {
+      "read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ]
+        ],
+        "max": 3901,
+        "mean": 3901.0,
+        "n": 4000
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 0,
+        "write": 15604000
+      },
+      "partial": 0,
+      "read_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "read_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "whole": 0,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [],
+          "max": 0,
+          "mean": 0.0,
+          "n": 0
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [],
+          "max": 0,
+          "mean": 0.0,
+          "n": 0
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ]
+          ],
+          "max": 3901,
+          "mean": 3901.0,
+          "n": 4000
+        },
+        "multi_op_bytes": 0,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              4000
+            ]
+          ],
+          "max": 1,
+          "mean": 1.0,
+          "n": 4000
+        }
+      }
+    }
+  },
+  "trace": "cap-find-hard/trace.txt"
+}

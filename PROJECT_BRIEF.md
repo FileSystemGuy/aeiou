@@ -2486,7 +2486,9 @@ numbers; the order is this note's.
     `workloads/benchmarks/io500/lib/`; step 1, `md-workbench` with its toy case judged
     `accepted` and the counts helper reading `-P`, `-I`, and `-G`, with `dry-run --metrics`
     keying a file by its path across instances (`DESIGN_REVIEW.md` §3.100, "Stage A5, steps 0
-    and 1 built"). Next: A5's `find`.
+    and 1 built"); step 2, `find` (`find_easy`, `find_hard`, `find`), the name test in the
+    builder (G12) and G14's partition, three toy cases judged `accepted` (2026-12-15; "Stage A5,
+    step 2 built"). Next: A5's contract 0.42 (G10, G11, G13), then `suite`.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

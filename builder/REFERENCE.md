@@ -106,7 +106,11 @@ parallel arrays).
 
 **Handles**: `ds.file(id)`, `ds.dir(id)`, `ds.inventory()` (the dataset's inventory, contract 0.9), `ds.consume()`, `ds.pick(dist=None)`, `ds.count`,
 `ds.dirs`; an `array` dataset's single file is `ds.file()`; `h.size`, `h.offset`, `h.unit`,
-`h.chunks`, `h.chunk(k)`, `h.container`; `ns.object(**fields)`. Bind a handle with
+`h.chunks`, `h.chunk(k)`, `h.container`; `ns.object(**fields)`; `ns.name_contains(text, **fields)`,
+whether the name (the path's last component) of the object `fields` name holds `text`: True or
+False when the build can tell, else an expression over its integer fields' decimal digits (find's
+`-name "*TEXT*"`, brief item 88's A5, `IO500_REGISTER.md` G12), refused where arithmetic cannot
+decide. Bind a handle with
 `cursor.let(name, h)` before using it in ops when the same sample must flow through several
 ops (a `let` is the way to use one positional draw twice).
 

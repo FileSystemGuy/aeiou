@@ -2298,6 +2298,32 @@ def test_io500_counts_writes_md_workbenchs_counts_and_signature(tmp_path):
     assert r.returncode == 1 and "4 and 8 ranks" in r.stderr
 
 
+def test_io500_counts_gives_each_find_that_ran_the_counts_of_the_writes_before_it(tmp_path):
+    """A find walks the tree the writes left: find-easy mdtest-easy's, find-hard mdtest-hard's,
+    find all four phases'. Its parameters are those counts, written when its result file is there
+    (pfind's CSV); a find whose tree's write did not run is refused."""
+    find_csv = "runtime: 0.02 rate: 369021.9\nrank, errors, unknown, found, total\n0, 0, 0, 7, 3971\n"
+    writes = {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE,
+              "mdtest-easy-write.txt": "4 tasks, 4000 files\n", "mdtest-easy-write.csv": _csv(950),
+              "mdtest-hard-write.txt": "4 tasks, 4000 files\n", "mdtest-hard-write.csv": _csv(900)}
+    res = _results(tmp_path / "all", {**writes, "find-easy.csv": find_csv, "find.csv": find_csv, "find-hard.csv": find_csv})
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0, r.stderr
+    p = {f.name: json.loads(f.read_text()) for f in out.iterdir()}
+    assert values_of(p["find_easy.params.json"]) == {"easy_items": 950}
+    assert values_of(p["find_hard.params.json"]) == {"hard_items": 900}
+    assert values_of(p["find.params.json"]) == {"transfers": 16, "xfer": 2 << 20, "segments": 1000,
+                                                "easy_items": 950, "hard_items": 900}
+    assert p["find.params.json"]["abstract"] == "find"
+    res = _results(tmp_path / "no-find", writes)
+    r, out = _counts(tmp_path, res)
+    assert r.returncode == 0 and "find" not in r.stdout
+    res = _results(tmp_path / "half", {"mdtest-easy-write.txt": "4 tasks, 4000 files\n", "mdtest-easy-write.csv": _csv(1),
+                                       "find.csv": find_csv})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "find.csv: find ran, but not ior-easy, ior-hard, mdtest-hard" in r.stderr
+
+
 def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_path):
     res = _results(tmp_path / "a", {"ior-easy-write.txt": IOR_EASY_WRITE, "ior-hard-write.txt": IOR_HARD_WRITE.replace("tasks               : 4", "tasks               : 8")})
     r, _ = _counts(tmp_path, res)

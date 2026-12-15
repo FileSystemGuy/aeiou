@@ -17932,3 +17932,21 @@ skew of dcp-save's and dcp-load's six cases moved, each still `uniform`: dcp-sav
 exactly 1 % (from 1.4 and 1.5 %, two ranks' shard files taken for one), dcp-load's by less
 than 0.1 point; a name one instance makes again after another
 unlinked it is one file in the merge, a stated limit. `runner/REFERENCE.md` §10.
+
+**Stage A5, step 2 built: `find` (2026-12-15).** `Namespace.name_contains` in the builder (G12):
+whether a name holds a text, True or False when the build can tell, else an `or` over each digit
+position of each integer field, refused where arithmetic cannot decide; held against Python's
+own test of the formatted name. The walk in the class's module (`Walk`, `find_phase`), G14's
+partition: directory k of the plan's order read by rank k mod ranks, entry i of its names stated
+by rank (k + i) mod ranks where it matches and the find needs the inode. `find.py` emits
+`find_easy`, `find_hard`, and `find`, each with the writes that make its tree and the deletes
+that clear it (mdtest-easy's three phases now three functions, its AST byte-identical); three
+example cases at four ranks, each judged `accepted` against a capture of IO500's extended mode
+with only its phases, the find phases' `stat`s (0, 36, 73) and directory reads the trace's; the
+counts helper writes a find's parameters from the writes before it. *Two differences stated:*
+pfind opens its start a second time to read it, and the abstract holds one handle a path, so
+rank 0 reads through the one every rank opened (one `open`, `fstat`, and `close` fewer a find);
+pfind's `realpath` (`readlink`, `faccessat2`) is not issued, as G10's calls are not. *Found:*
+md-workbench's phases ignore their own `run` key (`IO500_REGISTER.md` F22), so the first find
+captures ran md-workbench; retaken with `[mdworkbench] run = FALSE`. F20's create flags
+corrected to the capture's `RDWR|CREAT`.
