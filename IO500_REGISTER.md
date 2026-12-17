@@ -478,8 +478,15 @@ second pair's counts, every rank's equal (the stonewall's wear-out) and set by t
 | mdtest-hard items a rank | 25,803 | 52,946 |
 | ior-hard segments a rank | 12,712 | 20,000 (its cap) |
 
-ior-easy could not be stonewalled here: this host writes it into the page cache at about 6.7
-GiB/s, so a stonewall of 1 s needs a cap over 7 GiB, more than the disk had free. The find's
+~~ior-easy could not be stonewalled here: this host writes it into the page cache at about 6.7
+GiB/s, so a stonewall of 1 s needs a cap over 7 GiB, more than the disk had free.~~ With space
+made (the same day), a third pair with ior-easy's `blockSize` 4g stonewalled it too: 809
+transfers of 2 MiB a rank at 1 s and 586 at 2 s, *fewer at the longer stonewall* (the page
+cache's writeback throttling the second run), every rank's equal (a lane's 1,618 against 1,172
+MiB); and the read beside it: ior-rnd4K-easy-read, stonewalled at 1 s after 342,805 reads of 4
+KiB a rank (1,339 of the file's 1,618 MiB), read all 1,172 MiB at 2 s, so its site's `size` is
+`drawn` in one and `constant` in the other, `compare`'s only difference of structure there. A
+count set by the run, then, is neither the workload's nor even monotonic in the stonewall. The find's
 share a rank (directories read, stats) differs between runs of one configuration: 3, 10 | 3, 28
 | 3, 22 | 3, 13 under strace and 3, 12 | 1, 27 | 1, 24 | 7, 10 under eBPF; 10, 145 | 2, 730 |
 0, 1,244 | 0, 1,786 and 10, 38 | 2, 1,022 | 0, 1,669 | 0, 1,176 for the first pair (the same
