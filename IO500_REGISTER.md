@@ -419,5 +419,47 @@ directory, no truncation. The gaps the run found:
   trace, so its captures are not one workload's. Stage A captured around `mpirun` instead and
   named the ranks' pids by hand (`--instance-root`). Open: the design.
 
-Still to run: a second capture of a different stonewall and load (D1, D2), an eBPF capture of
-the same run as the strace one's cross-check, and the application records (addition 6).
+~~Still to run: a second capture of a different stonewall and load (D1, D2), an eBPF capture of
+the same run as the strace one's cross-check, and the application records (addition 6).~~
+
+**The second round (2026-12-17), on the host's clock fixed.** The same run captured twice, by
+strace and by eBPF (`--accept fault-around`: IO500's POSIX backends map no file), neither
+capture recording a step, the rate −39 ppm. The key corrected where it was wrong (O2 and O3
+above; each item says so in its `corrected`, `builder/tests/test_kits.py`
+`test_the_committed_keys_offset_items_are_in_the_digests_words`, red first): last night's digest
+and both of today's then score 16 met, 0 missed, 9 judged. Judged from the documents: L1 met
+(four lanes, one a rank; `mpirun` and its daemons nothing on the data directory) and **L2 met
+in both** (every lane's data phases in IO500's thirteen in order, the find's few stats between
+mdtest-hard-write and ior-easy-read), so G18's fix holds; R1 missed (G19), K2 missed (G20),
+K3 missed (G21), R2 and R3 not shown (G22), all as before; D1 and D2 wait for the capture of
+another stonewall. The eBPF digest has the strace one's templates, sites, and phases, and
+`aeiou-trace compare` of the two finds three differences, each explained:
+
+- the data directory's `peak lanes`, 3 under strace and 1 under eBPF: how many ranks walked it
+  at once in the find, a matter of timing (D2's kind);
+- ior-easy's read `size`, `drawn` under strace and `constant` under eBPF: **D1 seen across two
+  captures.** Under eBPF every rank's rnd4K read its 8,192 blocks (32,768 reads of 4 KiB, as K2
+  says); under strace, ten times slower, the 1 s stonewall stopped them at 24,504 (2026-12-16)
+  and 25,660 (today), unequal over the ranks, so the site's bytes an open differ. A count set by
+  the clock, which one trace cannot tell from the workload's, and the digest says nothing;
+- mdtest-easy items' `order`, `permuted` under strace and `other` under eBPF: G24.
+
+Two gaps found:
+
+- **G24, analysis: a set's order judged on its lanes merged.** `order_of` (`digest.rs`) takes a
+  pass's touches in the trace's order over every lane, so four ranks each creating its own items
+  in sequence read as one interleaving, whose verdict follows the ranks' timing: `permuted`
+  under strace (wrong, and what it would make an author write is a shuffle), `other` under
+  eBPF. A lane's own order is what the application chose; the merge is the run's. Open: the
+  design (order a lane, and the lanes' share of the set apart).
+- **G25, analysis: an eBPF capture's digest says it is strace's.** The eBPF source writes its
+  trace in strace's text, and the digest takes its source from the trace's header, `strace`
+  when none (`digest.rs`, the metrics' header), not from the `capture.json` beside it; both
+  documents say `source: strace`. The digest is meant to be published in place of the trace,
+  so its provenance must be the capture's. Open: small, to fix with the next digest change.
+
+*Also seen:* `aeiou-trace compare … | head` exits 101, the standard output closed under it
+making `println!` panic; a tool of the suite should end quietly on a closed pipe. Minor, open.
+
+Still to run: the capture of another stonewall and load (D1, D2), and the application records
+(addition 6).

@@ -2830,3 +2830,21 @@ def test_the_digest_scorer_reports_every_item_and_the_committed_key_is_scorable(
     got = json.loads((tmp_path / "score.json").read_text())
     assert [r["id"] for r in got["items"]] == ["T1", "S3", "O1", "L1"] and got["tally"] == {"met": 2, "missed": 1, "judged": 1}
     assert s.main([str(tmp_path / "d.json")]) == 0                     # the kit's key by default
+
+
+def test_the_committed_keys_offset_items_are_in_the_digests_words():
+    """O2 and O3 as the digest says what IO500 does (stage B, 2026-12-17): a pass from offset 0 to
+    the end is `whole`, not `sequential` (`digest.rs` `class`), and mdtest-hard's offsets are its
+    items', not its directories' (opened with no offset)."""
+    s = _scorer()
+    key = {it["id"]: it for it in json.loads((IO500 / "kit" / "digest_key.json").read_text())["items"]}
+    doc = {"templates": [
+        _template("ior-easy/ior_file_easy.{a:08}", offsets={"whole": 8, "positioned": 4}),
+        _template("mdtest-hard", offsets={"none": 1}),
+        _template("mdtest-hard/test-dir.{a}-{b}", offsets={"none": 1}),
+        _template("mdtest-hard/test-dir.{a}-{b}/mdtest_tree.{c}/file.mdtest.{d}.{e}", offsets={"whole": 8000}),
+    ], "sites": [], "metrics": {"total": {"counts": {}}}}
+    assert s.score_item(key["O2"], doc) == ("met", [])
+    assert s.score_item(key["O3"], doc) == ("met", [])
+    doc["templates"][0]["offsets"] = {"sequential": 8, "positioned": 4}   # a pass not from 0 is not IO500's
+    assert s.score_item(key["O2"], doc)[0] == "missed"
