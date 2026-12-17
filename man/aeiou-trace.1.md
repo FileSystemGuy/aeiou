@@ -276,7 +276,8 @@ quarter of its length (a distributed checkpoint), `one_writer` when one lane wri
 all (plain DDP's rank 0, whose writer count at scale is asked), `staggered` or `mixed`
 otherwise, and their interval; every field of its name, `varies`, `constant` once a second
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
-so a path written again is evidence against one), the share of opens with an `fsync`;
+so a byte of a path written again, by any later open, truncated or unlinked between or not, is
+evidence against one; several opens writing apart, `writers`, are not), the share of opens with an `fsync`;
 *retention*, from its unlinks: `kept` (nothing deleted), `keeps` N (saves deleted only once
 a later one was stable; N the most held after a deletion), or `unsafe` (a save deleted
 before the next was stable); *label*, `checkpoint` or `output`, which a rewrite or a read

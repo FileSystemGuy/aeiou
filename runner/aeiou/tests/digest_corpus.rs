@@ -66,6 +66,10 @@ fn first_difference(g: &Value, w: &Value) -> String {
 /// the merged order beside it, and how the lanes share it. A verdict that moved is the golden's.
 fn without_lanes_of_sets(doc: &mut Value) {
     for s in doc["sites"].as_array_mut().unwrap() {
+        // and a bulk write's writers of one path (G19, 2026-12-17); its verdict is the golden's
+        if let Some(r) = s.get_mut("rewrite").and_then(Value::as_object_mut) {
+            r.remove("writers");
+        }
         if s["kind"] == "set" {
             assert!(s["shares"].is_object() && s["order"]["merged"].is_object(), "a set's shares and merged order");
             s.as_object_mut().unwrap().remove("shares");

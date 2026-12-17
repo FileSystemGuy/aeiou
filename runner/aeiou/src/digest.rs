@@ -79,6 +79,35 @@ type HashSet<K> = std::collections::HashSet<K, BuildHasherDefault<Fx>>;
 const P_REFUTE: f64 = 0.05; // a candidate whose chance of producing the evidence is below this is refuted
 const MAX_PERIOD: usize = 4; // the longest cycle of ops collapsed in a motif
 const WITHIN_MIN_READS: u64 = 8;
+/// The most separate ranges a path's written bytes are kept as (G19); past it, the path's
+/// rewrites are judged by its opens, as before, and the digest says so.
+const MAX_WRITTEN_RANGES: usize = 1 << 16;
+
+/// The byte ranges a path has had written, joined where they touch: `start -> end`.
+#[derive(Default)]
+struct Written(BTreeMap<i64, i64>);
+
+impl Written {
+    /// `[start, end)` written: whether a byte of it had been written before.
+    fn add(&mut self, start: i64, end: i64) -> bool {
+        let (mut lo, mut hi, mut again) = (start, end, false);
+        // the range at or before `start`, and every one beginning by `end` (touching joins)
+        let first = self.0.range(..=start).next_back().map(|(&s, _)| s);
+        let starts: Vec<i64> = first.into_iter().chain(self.0.range(start.saturating_add(1)..=end).map(|(&s, _)| s)).collect();
+        for st in starts {
+            let en = self.0[&st];
+            if en < start {
+                continue;
+            }
+            again |= st < end && en > start;
+            lo = lo.min(st);
+            hi = hi.max(en);
+            self.0.remove(&st);
+        }
+        self.0.insert(lo, hi);
+        again
+    }
+}
 const SIMULTANEOUS: f64 = 0.25; // a save's lanes start together when their first opens fall within this share of its length
 pub const UNKNOWN: &str = "unknown";
 
@@ -310,6 +339,8 @@ struct Touch {
     ndata: u64,
     positioned: bool,
     closed: bool,
+    /// It wrote a byte of its path an earlier write had written.
+    rewrote: bool,
     /// The offsets it moved through, kept while it could be a `within` site.
     within: Option<Box<Data>>,
 }
@@ -331,6 +362,11 @@ struct Template {
     readers: u32,
     kept: Vec<usize>,
     space: Space,
+    /// Every path's written bytes over the trace (G19, 2026-12-17): kept across a truncate and
+    /// an unlink, so a name written again from the start is written again; moved by a rename.
+    written: HashMap<u32, Written>,
+    /// Paths whose written bytes broke into more than `MAX_WRITTEN_RANGES` ranges.
+    untracked: HashSet<u32>,
 }
 
 /// What a template's calls did to the space its files hold (`DESIGN_REVIEW.md` §3.92): a
@@ -620,6 +656,9 @@ struct Open {
     synced: bool,
     pos: i64,
     data: Data,
+    /// Opened `O_APPEND`: a write with no offset goes after the file's end, never over a byte.
+    append: bool,
+    rewrote: bool,
 }
 
 impl Open {
@@ -747,6 +786,8 @@ impl Digester {
                     readers: 0,
                     kept: Vec::new(),
                     space: Space::default(),
+                    written: HashMap::default(),
+                    untracked: HashSet::default(),
                 });
                 self.templates.insert(key, id);
                 id
@@ -772,6 +813,12 @@ impl Digester {
     /// or sized there before is replaced, a removal (`FS_API_SWEEP.md` S-26).
     fn renamed(&mut self, t: i64, (tpl, p): (usize, u32), (t2, p2): (usize, u32)) {
         let (size, written) = (self.by_id[tpl].space.size.remove(&p), self.by_id[tpl].space.written.remove(&p));
+        // the written bytes go with the name, and replace what the target's held
+        let bytes = self.by_id[tpl].written.remove(&p);
+        self.by_id[t2].written.remove(&p2);
+        if let Some(b) = bytes {
+            self.by_id[t2].written.insert(p2, b);
+        }
         let sp = &mut self.by_id[t2].space;
         let replaced = sp.size.remove(&p2).is_some() | sp.written.remove(&p2);
         if let Some(n) = size {
@@ -860,6 +907,20 @@ impl Digester {
         if kind == 1 && n > 0 {
             tp.space.written.insert(path);
             tp.space.wrote(path, off + n);
+            let appended = e.offset.is_none() && self.opens.get(&oid).is_some_and(|u| u.append);
+            let tp = &mut self.by_id[tpl];
+            if !appended && !tp.untracked.contains(&path) {
+                let w = tp.written.entry(path).or_default();
+                let again = w.add(off, off + n);
+                if w.0.len() > MAX_WRITTEN_RANGES {
+                    tp.written.remove(&path);
+                    tp.untracked.insert(path);
+                    self.note("rewrites_judged_by_opens");
+                }
+                if again {
+                    self.opens.get_mut(&oid).unwrap().rewrote = true;
+                }
+            }
         }
     }
 
@@ -890,7 +951,8 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 tp.prune();
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default() };
+                let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1022,6 +1084,7 @@ impl Digester {
         th.ndata = u.data.n;
         th.positioned = cls == "positioned";
         th.closed = true;
+        th.rewrote = u.rewrote;
         if keep {
             th.within = Some(Box::new(std::mem::take(&mut u.data)));
             tp.kept.push(u.touch);
@@ -1849,7 +1912,11 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     for p in part.paths(tp) {
         *per_path.entry(p).or_insert(0) += 1;
     }
-    let rewritten = per_path.values().filter(|&&c| c > 1).count();
+    // a byte written again (G19), or, where a path's bytes were too scattered to keep, a path
+    // written by more than one open
+    let again: HashSet<u32> = touches.iter().filter(|t| t.rewrote).map(|t| t.path).collect();
+    let rewritten = per_path.iter().filter(|(p, &c)| again.contains(p) || (c > 1 && tp.untracked.contains(p))).count();
+    let writers = per_path.values().copied().max().unwrap_or(0);
     let fields: Vec<Value> = fields_of(tp, part)
         .into_iter()
         .map(|mut o| {
@@ -1887,6 +1954,11 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     let retention = retention_of(tp, &saves);
     let synced = touches.iter().filter(|t| t.synced).count();
     let mut rewrite = json!({"verdict": if rewritten > 0 { "overwrite" } else { "new_names" }, "rewritten_paths": rewritten});
+    if writers > 1 {
+        // several opens wrote one path: of one save (disjoint stripes) or of several (a name
+        // written again), which `rewritten_paths` tells apart
+        rewrite["writers"] = json!(writers);
+    }
     let (mut against, mut supports): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if rewritten > 0 {
         rewrite["note"] = json!("a checkpoint is never overwritten: a rewritten path is evidence against one");
@@ -2921,6 +2993,107 @@ mod tests {
         let s = first_set(&reads);
         assert_eq!(s["order"]["verdict"], "permuted", "{}", s["order"]);
         assert_eq!(s["shares"]["verdict"], "same");
+    }
+
+    /// The bulk write sites of an strace of `(pid, line)`, a millisecond apart: each line a call
+    /// with its fd 3 bound to the path in the open before it.
+    fn bulk_sites(calls: &[(u32, String)]) -> Vec<Value> {
+        let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
+        for (pid, c) in calls {
+            text += &format!("{pid} {t:.6} {c} <0.000010>\n");
+            t += 0.001;
+        }
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
+        doc["sites"].as_array().unwrap().iter().filter(|s| s["kind"] == "bulk_write").cloned().collect()
+    }
+
+    fn open_w(path: &str, fd: u32, flags: &str) -> String {
+        format!("openat(AT_FDCWD</d>, \"/d/{path}\", O_WRONLY|O_CREAT{flags}, 0644) = {fd}</d/{path}>")
+    }
+
+    /// G19 (stage B, 2026-12-17): a rewrite is a byte written again, not a path. IO500's ior-hard:
+    /// four ranks write disjoint stripes of one file, each once, and read as `overwrite`. A
+    /// name written again from the start is one, truncated or unlinked between or not; an
+    /// append is never one.
+    #[test]
+    fn a_rewrite_is_a_byte_written_again() {
+        // four writers of one file, interleaved, disjoint stripes
+        let mut calls = vec![];
+        for r in 0..4u32 {
+            calls.push((100 + r, open_w("h/file", 3 + r, "")));
+        }
+        for seg in 0..4i64 {
+            for r in 0..4u32 {
+                calls.push((100 + r, format!("pwrite64({}</d/h/file>, \"x\"..., 1000, {}) = 1000", 3 + r, (seg * 4 + r as i64) * 1000)));
+            }
+        }
+        for r in 0..4u32 {
+            calls.push((100 + r, format!("close({}</d/h/file>) = 0", 3 + r)));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!(s["rewrite"], serde_json::json!({"verdict": "new_names", "rewritten_paths": 0, "writers": 4}), "{s}");
+
+        // latest.pt saved twice over itself, truncated between: the name written again
+        let mut calls = vec![];
+        for _ in 0..2 {
+            calls.push((100, open_w("c/latest.pt", 3, "|O_TRUNC")));
+            calls.push((100, "write(3</d/c/latest.pt>, \"x\"..., 4096) = 4096".to_string()));
+            calls.push((100, "close(3</d/c/latest.pt>) = 0".to_string()));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!((s["rewrite"]["verdict"].as_str(), s["rewrite"]["rewritten_paths"].as_i64()), (Some("overwrite"), Some(1)), "{s}");
+
+        // unlinked and made again under its name
+        let mut calls = vec![];
+        for _ in 0..2 {
+            calls.push((100, open_w("c/latest.pt", 3, "")));
+            calls.push((100, "write(3</d/c/latest.pt>, \"x\"..., 4096) = 4096".to_string()));
+            calls.push((100, "close(3</d/c/latest.pt>) = 0".to_string()));
+            calls.push((100, "unlink(\"/d/c/latest.pt\") = 0".to_string()));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!(s["rewrite"]["verdict"], "overwrite", "{s}");
+
+        // two opens appending to a log the trace did not make: each write after the last
+        let mut calls = vec![];
+        for _ in 0..2 {
+            calls.push((100, "openat(AT_FDCWD</d>, \"/d/l/log\", O_WRONLY|O_APPEND) = 3</d/l/log>".to_string()));
+            calls.push((100, "write(3</d/l/log>, \"x\"..., 100) = 100".to_string()));
+            calls.push((100, "close(3</d/l/log>) = 0".to_string()));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!(s["rewrite"]["verdict"], "new_names", "{s}");
+    }
+
+    #[test]
+    fn written_ranges_join_and_say_a_byte_written_again() {
+        let mut w = Written::default();
+        assert!(!w.add(10, 20));
+        assert!(!w.add(30, 40));
+        assert!(!w.add(20, 30), "touching ranges join, no byte again");
+        assert_eq!(w.0.iter().map(|(&a, &b)| (a, b)).collect::<Vec<_>>(), [(10, 40)]);
+        assert!(w.add(39, 41), "one byte again");
+        assert!(!w.add(0, 10));
+        assert!(w.add(5, 6));
+        assert_eq!(w.0.iter().map(|(&a, &b)| (a, b)).collect::<Vec<_>>(), [(0, 41)]);
+    }
+
+    /// Past `MAX_WRITTEN_RANGES` a path's rewrites are judged by its opens, and said.
+    #[test]
+    fn a_path_too_scattered_to_keep_is_judged_by_its_opens() {
+        let mut calls = vec![];
+        for o in 0..2 {
+            calls.push((100, open_w("s/f", 3, "")));
+            for i in 0..(MAX_WRITTEN_RANGES as i64 / 2 + 1) {
+                calls.push((100, format!("pwrite64(3</d/s/f>, \"x\"..., 1, {}) = 1", (2 * i + o) * 2)));
+            }
+            calls.push((100, "close(3</d/s/f>) = 0".to_string()));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!((s["rewrite"]["verdict"].as_str(), s["rewrite"]["writers"].as_i64()), (Some("overwrite"), Some(2)), "{}", s["rewrite"]);
     }
 
     #[test]

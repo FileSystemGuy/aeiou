@@ -18233,7 +18233,9 @@ lanes' shares of the set said (disjoint, the same, overlapping); G27, `compare` 
 "split by the run", reported, never failed; G26, `compare` reports each template's counts and
 each lane's units a phase, and a count that differs where the structure holds is "set by the
 run: a parameter, not a fact to fit"; (3) G19, a rewrite is a byte written again (a path's
-written extents, coalesced, reset by unlink, `O_TRUNC`, or rename; memory per path and
+written extents, coalesced, ~~reset by unlink, `O_TRUNC`, or rename~~ *kept across an unlink and
+an `O_TRUNC` and moved by a rename, decided while building (the user, 2026-12-17): the reset
+would read a `latest.pt` saved over itself as new names, the reuse the verdict exists to see*; memory per path and
 fragment, never per call), several disjoint writers `new_names` with their number; G20, the
 opens of a template that read at many positions (8 or more) are a `within` site of their own,
 however many; G21, a template that moves no data is a `metadata` site, its items' life (create,

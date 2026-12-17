@@ -1091,7 +1091,8 @@ burst than the burst has lasted, judged `simultaneous` when each save's lanes op
 first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer`, `staggered`, or
 `mixed`, with their lanes, spread, length, and interval; every field over the part's paths
 (`fields_of`), `varies`, `constant` over two saves or more, else undecided; `rewrite`,
-whose paths written again are evidence against a checkpoint; `sync`; `retention_of` from
+whose paths written again are evidence against a checkpoint (*since 2026-12-17, register G19:*
+a byte written again, over a truncate or an unlink, never several opens' disjoint ranges); `sync`; `retention_of` from
 the template's successful unlinks and the renames over a file of it the trace wrote or sized
 (2026-11-02, `FS_API_SWEEP.md` S-26), `kept`, `keeps` N, or `unsafe`; `label`, `output` with
 the refuting evidence (a rewrite, a read after the first write) or undecided with what

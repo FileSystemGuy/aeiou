@@ -396,7 +396,15 @@ directory, no truncation. The gaps the run found:
 - **G19, analysis: several writers of one file read as a rewrite.** ior-hard's four ranks
   write disjoint stripes of one file, each once; the digest's site 8/write says "1 rewritten",
   `rewrite: overwrite (1 path(s) written again)` (R1 missed). A path written by several lanes
-  is not written again unless a byte range is. Open: the design.
+  is not written again unless a byte range is. ~~Open: the design.~~ **Fixed 2026-12-17:** a
+  rewrite is an open that writes a byte of its path an earlier write wrote: every path's
+  written ranges are kept, joined where they touch (memory a path and a range, never a call;
+  past 65,536 ranges a path is judged by its opens, as before, and the notes say
+  `rewrites_judged_by_opens`), across a truncate and an unlink, so a name written again from
+  the start is one (a `latest.pt` saved over itself), and moved by a rename; an `O_APPEND`
+  write never is. Several opens of one path are said as `writers` (`digest::tests::
+  a_rewrite_is_a_byte_written_again`, red first, and two more). ior-hard reads `new_names`,
+  4 writers, under strace, eBPF, and the stonewall: R1's evidence. No golden moved.
 - **G20, analysis: reads at positions within a file hidden by its other opens.**
   ior-rnd4K-easy-read's opens (one a rank, about 5,000 to 6,000 positioned 4 KiB reads, each
   block once, IOR's LFSR) fall into the same `set` site as ior-easy-read's sequential opens of
