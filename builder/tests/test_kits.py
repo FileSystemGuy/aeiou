@@ -2745,3 +2745,88 @@ def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsy
     assert "the arms are io500, io500-unverified, aeiou" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         c.main(["--io500", "x", "--config", "x", "--aeiou", "x", "--ranks-per-host", "0", "-o", "x"])
+
+
+# --- the blind digest test's scorer (workloads/benchmarks/io500/kit/score_digest.py, stage B) -------
+
+def _scorer():
+    spec = importlib.util.spec_from_file_location("score_digest", IO500 / "kit" / "score_digest.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _hist(*values):
+    """A size histogram as the digest writes it: quarter-octave buckets by lower bound, the max exact."""
+    lower = _scorer().lower
+    return {"buckets": [[lower(v), 1] for v in values], "n": len(values), "max": max(values) if values else 0}
+
+
+def _template(path, *, fields=(), paths=1, write=(), read=(), offsets=None, bw=0, br=0, truncs=0):
+    return {"template": path, "fields": [dict(name=chr(97 + i), **f) for i, f in enumerate(fields)], "paths": paths,
+            "write_size": _hist(*write) if write else {"buckets": [], "n": 0, "max": 0},
+            "read_size": _hist(*read) if read else {"buckets": [], "n": 0, "max": 0},
+            "offsets": offsets or {}, "bytes_written": bw, "bytes_read": br,
+            "space": {"truncating_opens": truncs, "ftruncate": 0, "truncate": 0, "fallocate": {}}}
+
+
+def test_the_digest_scorer_checks_each_item_against_the_document():
+    """Each check kind of the answer key, met and missed, over a document of the digest's shape;
+    a judged item is left to a person, and an unknown check kind is refused."""
+    s = _scorer()
+    doc = {"templates": [
+        _template("ior-easy/ior_file_easy.{a:08}", fields=[{"values": 4, "min": 0, "max": 3}], paths=4, write=[2097152],
+                  read=[4096, 2097152], offsets={"sequential": 8, "positioned": 4}, bw=1, br=1),
+        _template("ior-hard/file", write=[47008], read=[47008, 4096], offsets={"positioned": 7, "whole": 1}),
+        _template("mdtest-easy/test-dir.{a}-{b}/mdtest_tree.{c}.{d}/file.mdtest.{e}.{f}", paths=4000),
+        _template("results/timestampfile", truncs=1)],
+        "sites": [{"template": 0, "kind": "bulk_write"}],
+        "metrics": {"total": {"counts": {"open": 1, "readdir": 3}}}}
+    item = lambda check: {"id": "X", "truth": "t", "source": "s", "check": check}
+    got = lambda check: s.score_item(item(check), doc)
+    assert got({"template": "ior-easy/ior_file_easy\\.\\{\\w:08\\}", "fields": [{"values": 4, "min": 0, "max": 3}], "paths": 4}) == ("met", [])
+    assert got({"template": "ior-easy/ior_file_easy", "fields": [{"values": 5}]})[0] == "missed"
+    assert got({"template": "ior-easy/ior_file_easy", "paths": 3})[1] == ["paths: 4, not 3"]
+    assert got({"template": "nowhere/"}) == ("missed", ["no template matches `nowhere/`"])
+    assert got({"template": "ior-easy/ior_file_easy", "write_sizes": [2097152], "read_sizes": [4096, 2097152]})[0] == "met"
+    assert got({"template": "ior-hard/file", "read_sizes": [47008]})[1] == ["read sizes in buckets [4096, 40960], max 47008: not [47008]"]
+    assert got({"template": "ior-hard/file", "write_sizes": [47000]})[1] == ["write sizes in buckets [40960], max 47008: not [47000]"]
+    assert [s.lower(v) for v in (0, 3, 4, 5, 8, 47008, 2097152, 3901)] == [0, 3, 4, 5, 8, 40960, 2097152, 3584]
+    assert got({"template": "ior-hard/file", "offsets_only": ["positioned"]})[1] == ["offsets {'positioned': 7, 'whole': 1}: not only ['positioned']"]
+    assert got({"template": "ior-easy/ior_file_easy", "offsets_include": ["sequential", "positioned"]})[0] == "met"
+    assert got({"template": "ior-easy/ior_file_easy", "offsets_include": ["whole"]})[0] == "missed"
+    assert got({"template": "mdtest-easy/.*file\\.mdtest", "bytes_written": 0, "bytes_read": 0})[0] == "met"
+    assert got({"template": "ior-easy/", "bytes_written": 0})[1] == ["bytes_written 1, not 0"]
+    assert got({"ops_include": ["readdir"]})[0] == "met" and got({"ops_include": ["rmdir"]})[0] == "missed"
+    assert got({"template": "ior-easy/", "site_kind": "bulk_write"})[0] == "met"
+    assert got({"template": "ior-hard/", "site_kind": "bulk_write"})[1] == ["the sites of `ior-hard/` are [], not bulk_write"]
+    assert got({"no_template": "^results/"})[1] == ["templates match `^results/`: results/timestampfile"]
+    assert got({"no_template": "^nothing/"})[0] == "met"
+    assert got({"no_truncation": True})[1] == ["truncation in results/timestampfile"]
+    assert got("judged") == ("judged", [])
+    with pytest.raises(ValueError, match="unknown check `oops`"):
+        got({"oops": 1})
+
+
+def test_the_digest_scorer_reports_every_item_and_the_committed_key_is_scorable(tmp_path, capsys):
+    """The command scores a document against a key and prints a line an item and the tally; the
+    key committed in the kit uses only the checks the scorer knows."""
+    s = _scorer()
+    key = json.loads((IO500 / "kit" / "digest_key.json").read_text())
+    known = {"template", "fields", "paths", "write_sizes", "read_sizes", "offsets_only", "offsets_include", "bytes_written",
+             "bytes_read", "ops_include", "site_kind", "no_template", "no_truncation"}
+    for it in key["items"]:
+        assert it["check"] == "judged" or set(it["check"]) <= known, it["id"]
+    doc = {"templates": [_template("ior-hard/file", write=[47008], read=[47008], offsets={"positioned": 8})], "sites": [],
+           "metrics": {"total": {"counts": {}}}}
+    (tmp_path / "d.json").write_text(json.dumps(doc))
+    small = {"aeiou_digest_key": 1, "items": [it for it in key["items"] if it["id"] in ("S3", "O1", "T1", "L1")]}
+    (tmp_path / "k.json").write_text(json.dumps(small))
+    rc = s.main([str(tmp_path / "d.json"), "--key", str(tmp_path / "k.json"), "-o", str(tmp_path / "score.json")])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "T1  missed" in out and "S3  met" in out and "L1  judged" in out
+    assert "2 met, 1 missed, 1 judged of 4" in out
+    got = json.loads((tmp_path / "score.json").read_text())
+    assert [r["id"] for r in got["items"]] == ["T1", "S3", "O1", "L1"] and got["tally"] == {"met": 2, "missed": 1, "judged": 1}
+    assert s.main([str(tmp_path / "d.json")]) == 0                     # the kit's key by default
