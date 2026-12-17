@@ -1,0 +1,89 @@
+{
+  "shape_version": 4,
+  "tool": "aeiou-catalog",
+  "runs": [
+    {
+      "ast": "suite",
+      "ast_sha256": "722051fb32a02f2117bd319cd8948ff7ca9305f0e8200a76dc7d353ed155e090",
+      "params": "case.lock.json",
+      "params_sha256": "b2d89e927894c829738963e1c5a7a04f1b2d76323dbb85f76397d626cd31be4e",
+      "replicas": 4,
+      "seeds": [
+        1,
+        2,
+        3
+      ],
+      "length": null,
+      "stable": true,
+      "moving": [],
+      "fingerprint": "02b94f460aac36dd",
+      "demand": null,
+      "ops": 121311,
+      "counts": {
+        "access": 16,
+        "close": 12033,
+        "fstat": 15,
+        "fsync": 8,
+        "lseek": 40528,
+        "mkdir": 11,
+        "open": 12037,
+        "read": 32464,
+        "readdir": 12,
+        "rmdir": 11,
+        "stat": 8107,
+        "unlink": 8005,
+        "write": 8064
+      },
+      "bytes_read": 437796128,
+      "bytes_written": 337853728,
+      "datasets": [],
+      "attributes": {
+        "run_length_read": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "run_length_write": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "request_size_read": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "request_size_write": {
+          "value": 40960,
+          "spread": 0,
+          "class": "small"
+        },
+        "read_share": {
+          "value": 0.564425,
+          "spread": 0.0,
+          "class": "mixed"
+        },
+        "metadata": {
+          "value": 0.993067,
+          "spread": 0.0,
+          "class": "medium"
+        },
+        "reads_own_writes": {
+          "value": 1.0,
+          "spread": 0.0,
+          "class": "yes"
+        },
+        "reread": {
+          "value": 0.228285,
+          "spread": 0.0,
+          "class": "some"
+        },
+        "skew": {
+          "value": 0.0130673,
+          "spread": 0.0,
+          "class": "uniform"
+        }
+      }
+    }
+  ]
+}

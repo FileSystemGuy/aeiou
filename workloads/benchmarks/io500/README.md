@@ -12,3 +12,4 @@ The IO500 suite: IOR easy and hard, mdtest easy and hard, find, and md-workbench
 - [`md-workbench`](md-workbench/) ([fidelity](md-workbench/README.md#fidelity)): md-workbench, small-files-sets; cases: [toy-4-ranks](md-workbench/cases/toy-4-ranks/README.md#fidelity)
 - [`mdtest-easy`](mdtest-easy/) ([fidelity](mdtest-easy/README.md#fidelity)): mdtest, empty-files; cases: [toy-4-ranks](mdtest-easy/cases/toy-4-ranks/README.md#fidelity)
 - [`mdtest-hard`](mdtest-hard/) ([fidelity](mdtest-hard/README.md#fidelity)): mdtest, small-files-shared-dir; cases: [toy-4-ranks](mdtest-hard/cases/toy-4-ranks/README.md#fidelity)
+- [`suite`](suite/) ([fidelity](suite/README.md#fidelity)): io500, io500-data-directory; cases: [extended-toy](suite/cases/extended-toy/README.md#fidelity), [standard-toy](suite/cases/standard-toy/README.md#fidelity)

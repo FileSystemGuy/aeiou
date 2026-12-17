@@ -1,0 +1,46 @@
+{
+  "lock_version": 1,
+  "name": "suite/standard-toy",
+  "runs": [
+    {
+      "name": "suite",
+      "abstract": "benchmarks/io500/suite/suite.ast.json",
+      "ast_sha256": "9e96d6d423dc931d3939a7de0c3f1980c21d87792e2594992cadf2a105f65596",
+      "params": {
+        "drop_caches": {"default": 0},
+        "easy_items": {"default": 1000},
+        "hard_items": {"default": 1000},
+        "hard_xfer": {"default": 47008},
+        "item_bytes": {"default": 3901},
+        "pp": {"default": 1},
+        "reads": {"default": 6100},
+        "segments": {"default": 1000},
+        "signature": {"default": 4711},
+        "stride": {"default": 1},
+        "tp": {"default": 1},
+        "transfers": {"default": 16},
+        "xfer": {"default": 2097152}
+      },
+      "sources": {
+        "drop_caches": "abstract",
+        "easy_items": "benchmarks/io500/suite/cases/standard-toy/params.json",
+        "hard_items": "benchmarks/io500/suite/cases/standard-toy/params.json",
+        "hard_xfer": "abstract",
+        "item_bytes": "abstract",
+        "pp": "abstract",
+        "reads": "benchmarks/io500/suite/cases/standard-toy/params.json",
+        "segments": "benchmarks/io500/suite/cases/standard-toy/params.json",
+        "signature": "abstract",
+        "stride": "abstract",
+        "tp": "abstract",
+        "transfers": "benchmarks/io500/suite/cases/standard-toy/params.json",
+        "xfer": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/suite/cases/standard-toy/case.toml",
+    "fragments": [{"path": "benchmarks/io500/suite/cases/standard-toy/params.json", "sha256": "7f794a228c729f76b7bcbb4867a52ed21eedbede07b51baba564a042c0a9e88d"}]
+  }
+}

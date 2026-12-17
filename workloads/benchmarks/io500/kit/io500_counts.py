@@ -5,7 +5,7 @@ run (`IO500_REGISTER.md` F5 and G6): the counts are the clock's, so a case is si
 
 writes `ior_easy.params.json`, `ior_hard.params.json`, `mdtest_easy.params.json`, and
 `mdtest_hard.params.json`, `md_workbench.params.json`, a find's (`find_easy`, `find_hard`,
-`find`), and `ior_easy_rnd4k.params.json` into OUT_DIR, each phase's whose result file is there, and prints the
+`find`), `ior_easy_rnd4k.params.json`, and the suite's (`suite`, `suite_extended`) into OUT_DIR, each phase's whose result file is there, and prints the
 `--replicas` the run had. Every rank goes on to the largest count any reached (stonewalling's
 wear-out), so a count is the largest:
 
@@ -23,7 +23,11 @@ wear-out), so a count is the largest:
 - a find (pfind's CSV, `find-easy.csv`, `find-hard.csv`, `find.csv`): the counts of the writes
   whose tree it walks, mdtest-easy's, mdtest-hard's, or all four's;
 - ior-rnd4K-easy-read (`ior_easy_rnd4k`, G11): ior-easy's counts, whose files it reads, and as
-  `reads` its own `stonewalling pairs accessed` max, every rank's after the wear-out.
+  `reads` its own `stonewalling pairs accessed` max, every rank's after the wear-out;
+- the whole run (`../suite`): `suite` when every phase of IO500's standard mode ran, its four
+  writes' counts and the random reads', and `suite_extended` when the extended mode's did too,
+  with md-workbench's counts. The signature is left at the suite's default: IO500 gives each
+  phase its own, the suite one for all.
 
 IO500's status files (`*.stonewall`) are not read: its cleanup removes them.
 """
@@ -122,6 +126,11 @@ def counts(res):
         ranks["ior-rnd4K-easy-read"] = int(_one(t, r"^tasks\s*:\s*(\d+)", name, "'tasks'").group(1))
         reads = int(_one(t, r"stonewalling pairs accessed min: \d+ max: (\d+)", name, "'stonewalling pairs accessed'").group(1))
         got["ior_easy_rnd4k"] = {**got["ior_easy"], "reads": reads}
+    if all(k in got for k in ("ior_easy", "ior_hard", "mdtest_easy", "mdtest_hard", "find", "ior_easy_rnd4k")):
+        got["suite"] = {**got["find"], "reads": got["ior_easy_rnd4k"]["reads"]}
+        if all(k in got for k in ("md_workbench", "find_easy", "find_hard")):
+            mdw = got["md_workbench"]
+            got["suite_extended"] = {**got["suite"], "precreate": mdw["precreate"], "per_round": mdw["per_round"]}
     if len(set(ranks.values())) > 1:
         a, b = sorted(set(ranks.values()))[:2]
         raise Refused(f"{res}: the phases ran on {a} and {b} ranks ({', '.join(f'{k} {v}' for k, v in ranks.items())})")

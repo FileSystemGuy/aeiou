@@ -328,6 +328,27 @@ def test_the_describer_has_words_for_every_kind_of_the_schema():
     assert set(describe.MEASURE_WORDS) == set(catalog.MEASURES)
 
 
+def test_a_run_of_ops_is_said_to_be_on_the_handle_it_names():
+    """Ops are "on" a bound handle only when they name it: IO500's suite binds four handles and then
+    checks the first, which the prose said was on the last (2026-12-16)."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    obj = lambda ns: {"object": {"namespace": ns, "fields": {}}}   # noqa: E731
+    lets = [{"let": {"name": "a", "value": obj("first")}}, {"let": {"name": "b", "value": obj("second")}}]
+    on_a = [{"stat": {"file": {"ref": "a"}}}, {"access": {"file": {"ref": "a"}, "mode": ["F_OK"]}}]
+    assert d.gist(lets + on_a).startswith("on an object of `first`, ")
+    assert d.gist(lets + [{"stat": {"file": {"ref": "b"}}}]).startswith("on an object of `second`, ")
+    # the run's first op says what it is on, as before
+    assert d.gist(lets + [{"stat": {"file": {"ref": "a"}}}, {"stat": {"file": {"ref": "b"}}}]).startswith("on an object of `first`, ")
+    assert "on an object of" not in d.gist(lets + [{"stat": {"file": obj("x")}}] + on_a)
+    # a directory's handle is its `dir`, a rename's its `from`, a read at a sample's offset the sample
+    assert d.gist(lets + [{"readdir": {"dir": {"ref": "b"}, "repeat": "until_end"}}]).startswith("on an object of `second`, ")
+    assert d.gist(lets + [{"rename": {"from": {"ref": "b"}, "to": obj("y")}}]).startswith("on an object of `second`, ")
+    at_b = {"read": {"file": {"ref": "a"}, "len": 4096, "offset": {"offset": {"ref": "b"}}}}
+    assert d.gist(lets + [at_b]).startswith("on an object of `second`, ")
+    past_b = {"read": {"file": {"ref": "a"}, "len": 8, "offset": {"add": [{"offset": {"ref": "b"}}, 8]}}}
+    assert d.gist(lets + [past_b]).startswith("on an object of `second`, ")
+
+
 def every_kind() -> dict:
     """An AST (not a valid workload) holding every statement, expression, handle, and distribution kind."""
     p, i, r = (lambda n: {"param": n}), (lambda n: {"index": n}), (lambda n: {"ref": n})

@@ -1,0 +1,7 @@
+# The case (workloads/attributes.toml, DESIGN_REVIEW.md §3.66): its curated attributes and what it runs.
+kind = "example"
+replicas = [4]          # IO500's ranks; the shape is measured at the first
+
+[[run]]
+ast = "suite_extended"
+params = "params.json"

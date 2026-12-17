@@ -121,6 +121,7 @@ ior = { meaning = "IOR (github.com/hpc/ior), the parallel I/O benchmark, under i
 mdtest = { meaning = "mdtest (in IOR's repository), the metadata benchmark, under IOR's POSIX backend, as IO500 runs it.", search = ["io500"] }
 md-workbench = { meaning = "md-workbench (in IOR's repository), the metadata workbench of small objects in sets, under IOR's POSIX backend, as IO500 runs it in its extended mode.", search = ["io500", "metadata"] }
 pfind = { meaning = "pfind (github.com/VI4IO/pfind), the parallel find, as IO500 runs it on the tree its other phases leave.", search = ["io500", "find", "metadata"] }
+io500 = { meaning = "IO500 (github.com/IO500/io500), its driver running IOR, mdtest, md-workbench, and pfind one phase after another, in its order.", search = ["ior", "mdtest", "pfind", "md-workbench"] }
 
 [attribute.format]
 meaning = "How the data is laid out in files."
@@ -144,6 +145,7 @@ empty-files = { meaning = "Empty files, one per item, in a directory per process
 small-files-shared-dir = { meaning = "Small files of one size, one per item, in one directory every process shares.", search = ["metadata", "small files"] }
 small-files-sets = { meaning = "Small files of one size in sets, a directory each, ten a process, kept as a window: the oldest read and removed while new ones are made.", search = ["metadata", "small files"] }
 directory-tree = { meaning = "A tree of directories and files other phases wrote, walked by listing every directory and stating names that match.", search = ["metadata", "find", "readdir"] }
+io500-data-directory = { meaning = "IO500's data directory as its phases leave it, one after another: a file per rank and one shared file in large transfers, empty and small files by the thousand, sets of small files, a tree walked.", search = ["file per process", "shared file", "metadata", "small files"] }
 
 # ---- curated: the case ----
 

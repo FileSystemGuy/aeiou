@@ -93,7 +93,8 @@
         "ior",
         "mdtest",
         "md-workbench",
-        "pfind"
+        "pfind",
+        "io500"
       ]
     },
     {
@@ -117,7 +118,8 @@
         "empty-files",
         "small-files-shared-dir",
         "small-files-sets",
-        "directory-tree"
+        "directory-tree",
+        "io500-data-directory"
       ]
     },
     {
@@ -699,6 +701,94 @@
             "metadata": "high",
             "reads_own_writes": "no",
             "reread": "none",
+            "skew": "uniform"
+          }
+        }
+      ]
+    },
+    {
+      "name": "suite/extended-toy",
+      "dir": "benchmarks/io500/suite/cases/extended-toy",
+      "lock": "benchmarks/io500/suite/cases/extended-toy/case.lock.json",
+      "description": "benchmarks/io500/suite/cases/extended-toy/DESCRIPTION.md",
+      "replicas": [
+        4
+      ],
+      "attributes": {
+        "category": "benchmarks",
+        "class": "io500",
+        "application": "io500",
+        "format": "io500-data-directory",
+        "phase": [
+          "benchmarking"
+        ],
+        "domain": [
+          "hpc"
+        ],
+        "kind": "example"
+      },
+      "runs": [
+        {
+          "ast": "suite_extended",
+          "does": "IO500's whole run in its extended mode: every phase in IO500's order, md-workbench, find-easy, and find-hard among them, as IO500 runs IOR, mdtest, md-workbench, and pfind.",
+          "is": "IO500's extended mode at the toy size it was captured at (2026-12-16): four ranks on one host, ior-easy's 16 transfers of 2 MiB and ior-hard's 1,000 segments a rank, mdtest-easy's and mdtest-hard's 1,000 items a rank, 6,072 random 4 KiB reads a rank (each count reached before a one-second stonewall), and md-workbench's 100 objects a set precreated and 100 a round, set in the configuration.",
+          "attributes": {
+            "api": "sync",
+            "writes": "yes",
+            "inputs": "no",
+            "status": "accepted",
+            "run_length_read": "small",
+            "run_length_write": "small",
+            "request_size_read": "small",
+            "request_size_write": "small",
+            "read_share": "mixed",
+            "metadata": "medium",
+            "reads_own_writes": "yes",
+            "reread": "some",
+            "skew": "uniform"
+          }
+        }
+      ]
+    },
+    {
+      "name": "suite/standard-toy",
+      "dir": "benchmarks/io500/suite/cases/standard-toy",
+      "lock": "benchmarks/io500/suite/cases/standard-toy/case.lock.json",
+      "description": "benchmarks/io500/suite/cases/standard-toy/DESCRIPTION.md",
+      "replicas": [
+        4
+      ],
+      "attributes": {
+        "category": "benchmarks",
+        "class": "io500",
+        "application": "io500",
+        "format": "io500-data-directory",
+        "phase": [
+          "benchmarking"
+        ],
+        "domain": [
+          "hpc"
+        ],
+        "kind": "example"
+      },
+      "runs": [
+        {
+          "ast": "suite",
+          "does": "IO500's whole run in its standard mode: ior-easy, mdtest-easy, ior-hard, mdtest-hard, find, and the random 4 KiB reads, every phase in IO500's order, as IO500 runs IOR, mdtest, and pfind.",
+          "is": "IO500's standard mode at the toy size it was captured at (2026-12-16): four ranks on one host, ior-easy's 16 transfers of 2 MiB and ior-hard's 1,000 segments a rank, mdtest-easy's and mdtest-hard's 1,000 items a rank, and 6,100 random 4 KiB reads a rank (each count reached before a one-second stonewall).",
+          "attributes": {
+            "api": "sync",
+            "writes": "yes",
+            "inputs": "no",
+            "status": "accepted",
+            "run_length_read": "small",
+            "run_length_write": "small",
+            "request_size_read": "small",
+            "request_size_write": "small",
+            "read_share": "mixed",
+            "metadata": "medium",
+            "reads_own_writes": "yes",
+            "reread": "some",
             "skew": "uniform"
           }
         }

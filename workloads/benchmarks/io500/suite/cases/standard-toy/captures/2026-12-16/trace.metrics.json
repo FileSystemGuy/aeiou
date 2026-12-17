@@ -1,0 +1,267 @@
+{
+  "aeiou_metrics": 2,
+  "block": null,
+  "chain_gap_us": null,
+  "contexts": 30,
+  "instances": 4,
+  "notes": {
+    "calls_outside_instances": 6195,
+    "not_counted:readlink": 4,
+    "not_counted:statfs": 12,
+    "not_counted:sync": 8
+  },
+  "order": "completion",
+  "roots": [
+    "/tmp/claude-1000/s/690251795918/scratchpad/a5s/datafiles"
+  ],
+  "source": "strace",
+  "total": {
+    "bytes_read": 437796128,
+    "bytes_written": 337853728,
+    "counts": {
+      "access": 16,
+      "close": 12032,
+      "fstat": 16,
+      "fsync": 8,
+      "lseek": 40528,
+      "mkdir": 11,
+      "open": 12036,
+      "read": 32464,
+      "readdir": 12,
+      "rmdir": 12,
+      "stat": 8106,
+      "unlink": 8005,
+      "write": 8064
+    },
+    "depth": {},
+    "fan_out": {},
+    "ops": 121310,
+    "popularity_bytes": {
+      "accesses": 775649856,
+      "counts": [
+        [
+          3,
+          99942400
+        ],
+        [
+          2,
+          237911328
+        ]
+      ],
+      "distinct": 337853728,
+      "max": 3,
+      "top_0_1_pct": 0.0013067251623392296,
+      "top_10_pct": 0.13067251623392295,
+      "top_1_pct": 0.013067251623392295
+    },
+    "popularity_objects": {
+      "accesses": 40528,
+      "counts": [
+        [
+          8000,
+          1
+        ],
+        [
+          6132,
+          4
+        ],
+        [
+          2,
+          4000
+        ]
+      ],
+      "distinct": 4005,
+      "max": 8000,
+      "top_0_1_pct": 0.6520593170153968,
+      "top_10_pct": 0.8221229767074615,
+      "top_1_pct": 0.8043352743782076
+    },
+    "request_size": {
+      "read": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ],
+          [
+            4096,
+            24400
+          ],
+          [
+            40960,
+            4000
+          ],
+          [
+            2097152,
+            64
+          ]
+        ],
+        "max": 2097152,
+        "mean": 13485.587974371612,
+        "n": 32464
+      },
+      "write": {
+        "buckets": [
+          [
+            3584,
+            4000
+          ],
+          [
+            40960,
+            4000
+          ],
+          [
+            2097152,
+            64
+          ]
+        ],
+        "max": 2097152,
+        "mean": 41896.543650793654,
+        "n": 8064
+      }
+    },
+    "reuse_extents": {
+      "first_touch": {
+        "read": 15604000,
+        "write": 337853728
+      },
+      "partial": 99942400,
+      "read_after_read": {
+        "buckets": [
+          [
+            50331648,
+            5169152
+          ],
+          [
+            58720256,
+            16396288
+          ],
+          [
+            67108864,
+            78229504
+          ],
+          [
+            83886080,
+            147456
+          ]
+        ],
+        "max": 84033352,
+        "mean": 73154988.04983607,
+        "n": 99942400
+      },
+      "read_after_write": {
+        "buckets": [
+          [
+            83886080,
+            322249728
+          ]
+        ],
+        "max": 84463432,
+        "mean": 84463432.0,
+        "n": 322249728
+      },
+      "whole": 322249728,
+      "write_after_read": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      },
+      "write_after_write": {
+        "buckets": [],
+        "max": 0,
+        "mean": 0.0,
+        "n": 0
+      }
+    },
+    "run_length": {
+      "read": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ],
+            [
+              4096,
+              24396
+            ],
+            [
+              8192,
+              2
+            ],
+            [
+              40960,
+              4000
+            ],
+            [
+              33554432,
+              4
+            ]
+          ],
+          "max": 33554432,
+          "mean": 13511.392136287883,
+          "n": 32402
+        },
+        "multi_op_bytes": 134234112,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              32396
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              16,
+              4
+            ]
+          ],
+          "max": 16,
+          "mean": 1.0019134621319672,
+          "n": 32402
+        }
+      },
+      "write": {
+        "bytes": {
+          "buckets": [
+            [
+              3584,
+              4000
+            ],
+            [
+              40960,
+              4000
+            ],
+            [
+              33554432,
+              4
+            ]
+          ],
+          "max": 33554432,
+          "mean": 42210.61069465267,
+          "n": 8004
+        },
+        "multi_op_bytes": 134217728,
+        "ops": {
+          "buckets": [
+            [
+              1,
+              8000
+            ],
+            [
+              16,
+              4
+            ]
+          ],
+          "max": 16,
+          "mean": 1.0074962518740629,
+          "n": 8004
+        }
+      }
+    }
+  },
+  "trace": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-std/trace.txt"
+}

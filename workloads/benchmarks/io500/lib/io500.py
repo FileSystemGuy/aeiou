@@ -39,6 +39,13 @@ def ior_hard_file(w, seed, words):
                        content=words)
 
 
+def results_dir(w, seed):
+    """IO500's result directory, `results/` (its `resultdir`), apart from the data directory: only
+    the timestamp file is written here (F19), the one result file a later phase reads. Its root,
+    `results`, may be placed by `aeiou run --endpoint io500_results=DIR`."""
+    return w.namespace("io500_results", pattern="results/{name}", fields={"name": str}, size=0, seed=seed)
+
+
 def timestamp_words(signature):
     """IOR's and mdtest's `timestamp` buffer (F3, F13): word i of rank r is r << 32 | signature + i."""
     return gpu_id * 2**32 + signature + word()
@@ -55,6 +62,27 @@ def setup(r, top):
             r.stat(top.object(name=d), expect=["ENOENT"])
             r.mkdir(top.object(name=d), mode=0o700)
     r.barrier("global")
+
+
+def io500_loop(r, drop=None):
+    """IO500's loop before a phase (F21, `main.c` 420-445): with `drop-caches` set, every rank
+    runs the drop command (the `drop_caches` hook, each instance's, IO500's `drop-caches-cmd`
+    bound by `aeiou run --hook drop_caches=COMMAND`), skipped before a dummy phase (`drop` None);
+    then a barrier."""
+    if drop is not None:
+        with r.when(drop == 1):
+            r.hook("drop_caches")
+    r.barrier("global")
+
+
+def timestamp(r, res):
+    """IO500's timestamp phase (F19): rank 0 alone creates the empty `timestampfile` in the
+    result directory, `fopen(w)` (`O_WRONLY|O_CREAT|O_TRUNC`), and closes it. A dummy phase: no
+    cache drop before it."""
+    with r.phase("timestamp"), r.when(gpu_id == 0):
+        h = r.let("tsfile", res.object(name="timestampfile"))
+        r.open(h, "WRONLY|CREAT|TRUNC", mode=0o664)
+        r.close(h)
 
 
 def cleanup(r, top, *, easy_mine=None, easy=None, hard=None, ran_mdtest_easy=False, ran_mdtest_hard=False):
@@ -444,14 +472,22 @@ class Walk:
         self.k += count
 
 
-def find_phase(r, label, start, walk, *, ranks, stat_matches, slash=False, tag=""):
+def find_phase(r, label, start, walk, *, ranks, stat_matches, slash=False, newer=None, opened=False, tag=""):
     """One of IO500's finds (F17): a barrier (IO500's loop, F21), then pfind's timer from before
     its `realpath` of the start (`readlink` of each component, not issued, and, every instance,
     `faccessat2(F_OK)` of a start ending in `/`, `slash`, G10) to the end of the walk; every instance opens the start (opendir, never
     closed); `walk(Walk)` walks the tree; then the reduction rank 0 waits for. Emits `_start`
-    (min), `_end` (max), `_ns` (max), and `_entries`, the names pfind's rate counts."""
+    (min), `_end` (max), `_ns` (max), and `_entries`, the names pfind's rate counts. `newer`, the
+    timestamp file of `-newer` (F19), which rank 0 `lstat`s before the timer (`pfind.c` 176-183)
+    and, in `find` (`opened`), first opens and closes (`phase_find.c` 16-24, `fopen(r)`)."""
     with r.phase(label):
         r.barrier("global")
+        if newer is not None:
+            with r.when(gpu_id == 0):
+                if opened:
+                    r.open(newer, "RDONLY")
+                    r.close(newer)
+                r.stat(newer)
         t0 = r.let(f"{tag}find_t0", clock())
         if slash:
             r.access(start)
@@ -465,3 +501,20 @@ def find_phase(r, label, start, walk, *, ranks, stat_matches, slash=False, tag="
         r.emit(f"{tag}find_end", t1, "max")
         r.emit(f"{tag}find_ns", t1 - t0, "max")
         r.emit(f"{tag}find_entries", w.entries, "max")
+
+
+def easy_tree(walk, dirs, trees, items, p):
+    """mdtest-easy's tree: the base's test directory, a tree a rank holding rank t − N's items."""
+    walk.dir(dirs.object(name="mdtest-easy/test-dir.0-0"))
+    walk.dirs("ftree", p.replicas, lambda t: trees.object(base="mdtest-easy", t=t),
+              names=("fe", p.easy_items, lambda t, i: (items, {"base": "mdtest-easy", "t": t,
+                                                               "owner": (t + p.replicas * p.stride - p.stride) % p.replicas,
+                                                               "i": i})))
+
+
+def hard_tree(walk, dirs, items, p):
+    """mdtest-hard's tree: the base's test directory and its one tree, every rank's items."""
+    walk.dir(dirs.object(name="mdtest-hard/test-dir.0-0"))
+    walk.dir(dirs.object(name="mdtest-hard/test-dir.0-0/mdtest_tree.0"),
+             names=("fh", p.replicas * p.hard_items,
+                    lambda i: (items, {"base": "mdtest-hard", "owner": i // p.hard_items, "i": i % p.hard_items})))

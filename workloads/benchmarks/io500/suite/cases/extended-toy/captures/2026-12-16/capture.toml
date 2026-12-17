@@ -1,0 +1,12 @@
+# The capture (DESIGN_REVIEW.md §3.66): what `aeiou-trace compare --judge` gives on each of its traces against
+# the case's abstract at the capture's parameters, at the case's first GPU count, the abstract at three
+# other seeds as its own spread (builder/tests/test_trace.py walks these files).
+raw_trace = "not retained"   # the metrics and the capture record (trace.capture.json, with the trace's SHA-256) are kept, never the trace
+# IO500 81c4196 --mode=extended with IOR and mdtest e4e4578 and pfind 2742734, every phase of its extended mode, under Open MPI 4.1.6,
+# mpirun -np 4 on one host (ext4), resultdir ./results apart from datadir ./datafiles, drop-caches = FALSE,
+# traced by aeiou-trace capture --source strace --root datafiles; metrics with each rank's process an instance (--instance-root)
+
+[[pair]]
+trace = "trace"   # trace.metrics.json
+ast = "suite_extended"
+verdict = "accepted"

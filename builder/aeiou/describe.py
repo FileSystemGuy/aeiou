@@ -131,6 +131,30 @@ def _plural(n: int, word: str) -> str:
 
 # ---------------------------------------------------------------- the describer
 
+def _named(a: dict) -> str | None:
+    """The binding an op is on: the one whose place its offset is reckoned from (`offset(n)`, a
+    read of sample `n` in its file, alone or in arithmetic), else the one its handle names (`file`, a directory's `dir`, a rename's
+    `from`), else None."""
+    def place(e):                                   # the first `offset(ref)` in an offset's expression
+        if isinstance(e, list):
+            return next((n for n in map(place, e) if n), None)
+        if not isinstance(e, dict):
+            return None
+        if len(e) == 1 and _only(e)[0] == "offset":
+            h = _only(e)[1]
+            if isinstance(h, dict) and len(h) == 1 and _only(h)[0] == "ref":
+                return _only(h)[1]
+        return next((n for n in map(place, e.values()) if n), None)
+    at = place(a.get("offset"))
+    if at:
+        return at
+    for key in ("file", "dir", "from"):
+        if key in a:
+            h = a[key]
+            return _only(h)[1] if isinstance(h, dict) and len(h) == 1 and _only(h)[0] == "ref" else None
+    return None
+
+
 class Describer:
     """One AST at one parameter set. `shape` is a run of the case's `shape.json` (op counts,
     each dataset's projection, the measured attributes) when the catalog has one."""
@@ -929,12 +953,18 @@ class Describer:
     # ---- the paragraph: the same walk, the parameters' values in place and dead branches out
 
     def gist(self, body: list) -> str:
-        parts, ops, subject = [], [], None
+        # `bound`: each handle this body binds, by name, in a few words; `subject`, the last one, which
+        # a binding that follows it with no op between may name (`pending`). A run of ops is said to
+        # be "on" the handle its first op is on, when this body bound it: a binding not yet used, with
+        # others after it, is not the subject of the ops that follow them (2026-12-16: IOR's check of
+        # an earlier binding was said to be on the last one bound).
+        parts, ops, subject, bound = [], [], None, {}
 
         def flush():
             nonlocal subject
             if ops:
-                parts.append((f"on {subject}, " if subject else "") + _runs([self.op_gist(k, a) for k, a in ops]))
+                on = bound.get(_named(ops[0][1]))
+                parts.append((f"on {on}, " if on else "") + _runs([self.op_gist(k, a) for k, a in ops]))
                 ops.clear()
                 subject = None
 
@@ -947,7 +977,7 @@ class Describer:
                 v = a["value"]
                 if isinstance(v, dict) and len(v) == 1 and _only(v)[0] in HANDLES and _only(v)[0] != "ref":
                     flush()
-                    subject = self.handle_gist(v, subject)
+                    subject = bound[a["name"]] = self.handle_gist(v, subject)
                 self.let(a)                             # the binding's unit, for what follows
                 continue
             flush()

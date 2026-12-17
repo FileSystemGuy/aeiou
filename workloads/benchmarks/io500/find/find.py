@@ -19,9 +19,9 @@ second open of the start to read it, the timestamp file (the result directory), 
 (G10).
 """
 from aeiou import MiB, Workload, gpu_id
-from io500 import (cleanup, find_phase, ior_easy_files, ior_hard_file, ior_phase, mdtest_easy_delete,
-                   mdtest_easy_namespaces, mdtest_easy_write, mdtest_hard_delete, mdtest_hard_items, mdtest_hard_write,
-                   setup, timestamp_words, top_dirs)
+from io500 import (cleanup, easy_tree, find_phase, hard_tree, ior_easy_files, ior_hard_file, ior_phase,
+                   mdtest_easy_delete, mdtest_easy_namespaces, mdtest_easy_write, mdtest_hard_delete, mdtest_hard_items,
+                   mdtest_hard_write, setup, timestamp_words, top_dirs)
 
 SEED = 0x105001
 
@@ -49,23 +49,6 @@ def params(w, *, ior=False, easy=False, hard=False):
                 doc="the timestamp signature (-G) of the phases that write bytes, one for all here: IO500 hashes "
                     "each phase's name with the run's start time; its words are rank << 32 | signature + i")
     return P
-
-
-def easy_tree(walk, dirs, trees, items, p):
-    """mdtest-easy's tree: the base's test directory, a tree a rank holding rank t − N's items."""
-    walk.dir(dirs.object(name="mdtest-easy/test-dir.0-0"))
-    walk.dirs("ftree", p.replicas, lambda t: trees.object(base="mdtest-easy", t=t),
-              names=("fe", p.easy_items, lambda t, i: (items, {"base": "mdtest-easy", "t": t,
-                                                               "owner": (t + p.replicas * p.stride - p.stride) % p.replicas,
-                                                               "i": i})))
-
-
-def hard_tree(walk, dirs, items, p):
-    """mdtest-hard's tree: the base's test directory and its one tree, every rank's items."""
-    walk.dir(dirs.object(name="mdtest-hard/test-dir.0-0"))
-    walk.dir(dirs.object(name="mdtest-hard/test-dir.0-0/mdtest_tree.0"),
-             names=("fh", p.replicas * p.hard_items,
-                    lambda i: (items, {"base": "mdtest-hard", "owner": i // p.hard_items, "i": i % p.hard_items})))
 
 
 def find_easy():

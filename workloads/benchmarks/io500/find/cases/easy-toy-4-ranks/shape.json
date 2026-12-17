@@ -4,7 +4,7 @@
   "runs": [
     {
       "ast": "find_easy",
-      "ast_sha256": "246d8433e7bf1b6c605858ffffa60ff6be29ff01de9ecdecff21a53a494ed216",
+      "ast_sha256": "ffc7911a891a40129782708568c9df519312a24e159a9a2f06c19c17382cd4b7",
       "params": "case.lock.json",
       "params_sha256": "f796466d130ce66d8e8b6c077acd2d28b4d0afa1e2d09511ed195bd4661adce1",
       "replicas": 4,

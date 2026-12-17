@@ -1,0 +1,52 @@
+{
+  "lock_version": 1,
+  "name": "suite/extended-toy",
+  "runs": [
+    {
+      "name": "suite_extended",
+      "abstract": "benchmarks/io500/suite/suite_extended.ast.json",
+      "ast_sha256": "6c5e8b483e06ea4a601afcb243bb373d03a524ce99e951e82ca42dd87656efa5",
+      "params": {
+        "drop_caches": {"default": 0},
+        "easy_items": {"default": 1000},
+        "hard_items": {"default": 1000},
+        "hard_xfer": {"default": 47008},
+        "item_bytes": {"default": 3901},
+        "obj_bytes": {"default": 3901},
+        "per_round": {"default": 100},
+        "pp": {"default": 1},
+        "precreate": {"default": 100},
+        "reads": {"default": 6072},
+        "segments": {"default": 1000},
+        "signature": {"default": 4711},
+        "stride": {"default": 1},
+        "tp": {"default": 1},
+        "transfers": {"default": 16},
+        "xfer": {"default": 2097152}
+      },
+      "sources": {
+        "drop_caches": "abstract",
+        "easy_items": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "hard_items": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "hard_xfer": "abstract",
+        "item_bytes": "abstract",
+        "obj_bytes": "abstract",
+        "per_round": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "pp": "abstract",
+        "precreate": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "reads": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "segments": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "signature": "abstract",
+        "stride": "abstract",
+        "tp": "abstract",
+        "transfers": "benchmarks/io500/suite/cases/extended-toy/params.json",
+        "xfer": "abstract"
+      }
+    }
+  ],
+  "provenance": {
+    "tool": "aeiou-params lock",
+    "case": "benchmarks/io500/suite/cases/extended-toy/case.toml",
+    "fragments": [{"path": "benchmarks/io500/suite/cases/extended-toy/params.json", "sha256": "1c2f78ed1ac7449ed824cf45b967649329545e51bdd4ee87737c6542b1e90cf7"}]
+  }
+}

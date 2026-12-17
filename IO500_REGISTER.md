@@ -180,6 +180,18 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   `mdworkbench_o.run`, the `[mdworkbench]` section's: `[mdworkbench-create] run = FALSE` is read
   and ignored, and only `[mdworkbench] run = FALSE` keeps the three from running. Found when the
   find captures ran md-workbench they had turned off.
+- **F23, the modes' phases (A5 step 4, 2026-12-16; `main.c` 22, `phase-definitions.h`, each
+  phase's `type`).** A phase is skipped in the standard mode only when its type carries
+  `IO500_PHASE_FLAG_OPTIONAL` (`RUN_PHASE`): md-workbench's three, find-easy, and find-hard.
+  ior-rnd4K-easy-read's type is `IO500_PHASE_READ` alone, so it runs in both modes, last; it is
+  unscored (`IO500_NO_SCORE`), not optional. The standard toy capture ran it (its
+  `ior-rnd4K-easy-read.txt` written; `result.txt`'s phases). The order: ior-easy-write,
+  mdtest-easy-write, mdworkbench-create, timestamp, find-easy, ior-hard-write,
+  mdtest-hard-write, find, find-hard, mdworkbench-bench, ior-easy-read, mdtest-easy-stat,
+  ior-hard-read, mdtest-hard-stat, mdworkbench-delete, mdtest-easy-delete, mdtest-hard-read,
+  mdtest-hard-delete, ior-rnd4K-easy-read. In the extended mode `find` runs while
+  mdworkbench-create's sets exist, so it walks them too. Four phases check the stonewall
+  (`verify_stonewall`): the four writes, ior-easy, mdtest-easy, ior-hard, and mdtest-hard.
 
 How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
 1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
@@ -329,3 +341,10 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   a class's shared module (`workloads/benchmarks/io500/lib/`).~~ **Decided 2026-12-14**: the
   harness admits a class's shared module, `workloads/benchmarks/io500/lib/`, which every IO500
   script imports. ~~Not built yet.~~ **Built 2026-12-14** (f9edf22).
+- **G17, contest: the suite's use cases** (D1, F5, F23). Stage A5 planned use cases `standard`
+  and `extended` beside the toy example cases: IO500's geometry locked (ior-hard's 47,008 bytes,
+  mdtest's 3,901, `-N 1`), the counts the submitter's, and IO500's stonewall check after the run
+  (each write phase's `result.phase.NAME.wall_s` at least 300 s). The counts are the clock's, so
+  every system has its own: the counts must be required values. No committed case yet has a
+  required value, and the catalog measures every case's shape from its values. Open for the
+  user (2026-12-16).

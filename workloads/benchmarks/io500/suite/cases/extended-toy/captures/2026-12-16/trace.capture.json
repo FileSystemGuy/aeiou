@@ -1,0 +1,229 @@
+{
+  "aeiou_capture": 1,
+  "aio": null,
+  "anchors": [],
+  "barrier": {
+    "arrived": 1797479246.9560683,
+    "released": 1797479246.9560688
+  },
+  "cache": "not dropped",
+  "cache_drop": null,
+  "capture_id": null,
+  "captures_on_host": 1,
+  "changes_at_end": [
+    "--root datafiles: not there at the end (datafiles: No such file or directory (os error 2))"
+  ],
+  "checks": [
+    {
+      "detail": "strace 6.8 (--source strace)",
+      "name": "source",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "datafiles on ext4 /dev/sdd at /",
+      "name": "root",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "synchronized, estimated error 128934 µs, at most 180882 µs",
+      "name": "clock",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-ext on ext4",
+      "name": "output-local",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-ext is under no --root",
+      "name": "output-outside-roots",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "22.20 GiB free",
+      "name": "space",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "no other capture on this host",
+      "name": "alone",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not asked: the page cache is as the host left it",
+      "name": "cold",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not asked: no library preloaded (--requests none)",
+      "name": "requests",
+      "node": null,
+      "ok": true,
+      "waived": false
+    },
+    {
+      "detail": "not needed: strace traces no faults",
+      "name": "fault-around",
+      "node": null,
+      "ok": true,
+      "waived": false
+    }
+  ],
+  "clock": {
+    "end": {
+      "esterror_us": 126586,
+      "maxerror_us": 193368,
+      "state": 0,
+      "synchronized": true
+    },
+    "start": "synchronized, estimated error 128934 µs, at most 180882 µs"
+  },
+  "command": {
+    "argv": [
+      "mpirun",
+      "-np",
+      "4",
+      "/tmp/claude-1000/s/690251795918/scratchpad/io500/io500",
+      "toy.ini",
+      "--mode=extended"
+    ],
+    "argv_kept": "recorded",
+    "as_root": false,
+    "cwd": "/tmp/claude-1000/s/690251795918/scratchpad/a5s",
+    "gid": 106,
+    "redacted": [],
+    "uid": 1000
+  },
+  "complete": true,
+  "conversion": null,
+  "coordinator": null,
+  "end": {
+    "realtime": 1797479262.7043517,
+    "realtime_minus_monotonic": 1797457551.5314593
+  },
+  "endpoints": [],
+  "environment": {},
+  "exit": {
+    "status": 0
+  },
+  "faults": null,
+  "host": {
+    "cgroup_memory_max": null,
+    "cpus": 20,
+    "cpus_online": 20,
+    "distribution": "Ubuntu 24.04.1 LTS",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "memory": 33449414656,
+    "name": "DESKTOP-JS4EFLH"
+  },
+  "inherited_descriptors": [
+    {
+      "fd": 0,
+      "target": "/dev/null"
+    },
+    {
+      "fd": 1,
+      "target": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-ext.log"
+    },
+    {
+      "fd": 2,
+      "target": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-ext.log"
+    }
+  ],
+  "interrupted": null,
+  "losses": {
+    "events": 0,
+    "note": "strace loses no call: it stops the traced thread instead, and the application is slower"
+  },
+  "mountstats": "not taken: a traced run's wire counts are not the application's (strace -yy adds a GETATTR to each READ); take them from an untraced run",
+  "not_seen": [
+    "loads and stores to mapped memory (mmap): the page faults they cause are not system calls",
+    "io_uring operations: io_uring_enter is traced, the submission queue's entries are not",
+    "when a libaio request completed: io_getevents shows when its result was collected, and a result read from the context's ring in user space, with no call, is not seen at all",
+    "which thread issued a POSIX AIO request (aio_read, lio_listio), when, and when its result was collected: glibc's helper threads make its calls, traced as their own",
+    "object-store requests: the sockets' calls are traced, the HTTP heads are not (the capture's library, --requests shim, or the store's own log)",
+    "which reads the page cache served"
+  ],
+  "paths_not_copied": 0,
+  "posix_aio": null,
+  "processes_traced_at_end": null,
+  "rank": null,
+  "ranks": null,
+  "reader": null,
+  "requests": {
+    "source": "none",
+    "why": "not asked (--requests none, the default without an --endpoint)"
+  },
+  "roots": [
+    {
+      "fs_type": "ext4",
+      "mount_point": "/",
+      "options": "rw,relatime",
+      "path": "datafiles",
+      "resolved": "/tmp/claude-1000/s/690251795918/scratchpad/a5s/datafiles",
+      "source": "/dev/sdd",
+      "super_options": "rw,discard,errors=remount-ro,data=ordered"
+    }
+  ],
+  "source": {
+    "line": [
+      "strace",
+      "-f",
+      "--seccomp-bpf",
+      "-ttt",
+      "-T",
+      "-yy",
+      "-v",
+      "-e",
+      "verbose=!execve,execveat",
+      "-s",
+      "0",
+      "-e",
+      "trace=%file,%desc,%process,%network,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy",
+      "-o",
+      "/tmp/claude-1000/s/690251795918/scratchpad/a5s/cap-ext/trace.txt",
+      "--",
+      "mpirun",
+      "-np",
+      "4",
+      "/tmp/claude-1000/s/690251795918/scratchpad/io500/io500",
+      "toy.ini",
+      "--mode=extended"
+    ],
+    "name": "strace",
+    "privilege": null,
+    "version": "6.8",
+    "why": "--source strace"
+  },
+  "start": {
+    "realtime": 1797479246.9560702,
+    "realtime_minus_monotonic": 1797457551.5314593
+  },
+  "tool": {
+    "name": "aeiou-trace",
+    "version": "0.8.0"
+  },
+  "trace": {
+    "bytes": 65154647,
+    "file": "trace.txt",
+    "sha256": "7463159e60e29e3cdd9e03fd5d186d4d7a9cf0646c4ef719c6f2cf79d07301fe"
+  },
+  "uring": null,
+  "waivers": []
+}

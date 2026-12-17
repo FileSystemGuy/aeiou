@@ -15609,7 +15609,7 @@ directory, `-newer`, `-size 3901c`, `-name *01*`), find-hard (extended), mdworkb
 (extended; two rounds of delete, create, stat, read of a neighbour's files), ior-easy-read (each
 rank reads another's file, `-C -Q 1`), mdtest-easy-stat (`-N 1`), ior-hard-read,
 mdtest-hard-stat, mdworkbench-delete (extended), mdtest-easy-delete, mdtest-hard-read,
-mdtest-hard-delete, ior-rnd4K-easy-read (extended, unscored; random 4 KiB reads of ior-easy's
+mdtest-hard-delete, ior-rnd4K-easy-read (~~extended,~~ unscored, and in both modes, `IO500_REGISTER.md` F23, 2026-12-16; random 4 KiB reads of ior-easy's
 files for 300 s). The score: the geometric mean of the bandwidth phases (GiB/s) and of the
 metadata phases (kIOPS), and the square root of their product; a write phase is valid only if it
 ran 300 s, reached by stonewalling (each rank writes until the deadline, then all write up to the
@@ -18066,3 +18066,46 @@ object with the timestamp words of the rank its name holds, md-workbench's `writ
 (`md-workbench.c` 702, IOR's `generate_memory_pattern`, `rank << 32 | seed + i`, the tail each
 byte's index, F16's formula): its abstract moved by that one expression and its version (0.42);
 its plan, fingerprint, and verdict did not (no metric reads bytes).
+
+**Stage A5, step 4 built: `suite`, IO500's whole run (2026-12-16; the user's "yes" to starting
+step 4; brief item 88).** `workloads/benchmarks/io500/suite/suite.py` emits `suite` (IO500's
+standard mode) and `suite_extended` (`--mode=extended`), every phase in `phase-definitions.h`'s
+order, each built by the class's module as its mechanism builds it (D7), with tags that keep the
+names apart (V38). IO500's own steps from the module: `io500_loop`, its loop before a phase
+(F21), the `drop_caches` hook of every instance under `when(drop_caches == 1)` (a parameter,
+default 0 as IO500's `drop-caches = FALSE`) and a barrier, no drop before the timestamp phase, a
+dummy; `timestamp`, rank 0's `O_WRONLY|O_CREAT|O_TRUNC` and `close` of `timestampfile` in
+`results_dir`, a namespace of its own rooted at `results` (F19, as planned), so a run places it
+apart from the data directory with `--endpoint io500_results=DIR`; `find_phase`'s new `newer`,
+rank 0's `fopen(r)` of the file in `find` (`opened`) and pfind's `lstat` of it before its timer
+in `find` and `find-hard` (`pfind.c` 176–183); and `easy_tree` and `hard_tree`, moved from
+`find.py`. Every keyword defaults off, so the six earlier abstracts are canonically unchanged
+(`aeiou-build --check`); `find.py`'s provenance moves (its script's hash). In the extended mode
+`find` walks md-workbench's sets, which exist then, last in the plan's order, so the other
+directories keep their numbers and G14's partition of them. *Held:* `test_io500_suites_phases_
+are_their_mechanisms` (`builder/tests/test_kits.py`) walks every phase on every instance of both
+abstracts at two hosts' ranks against the `aeiou dry-run --gpu` stream of the mechanism owning
+it, in order; the suite's own calls (the timestamp file's, `find`'s walk of `mdworkbench/`) and
+the IOR checks outside the phases are checked apart. A size off by one in one phase fails it.
+*Found:* ior-rnd4K-easy-read is unscored but not optional, so it runs in the standard mode too
+(`IO500_REGISTER.md` F23); the plan's phase list called it extended, struck and corrected above.
+*Judged:* real IO500 rebuilt in the scratchpad (the reboot had taken it), captured in both modes
+at toy size, four ranks: `accepted` both, 36 rows and 1 not judged, 37 rows, every distance
+0.000. The calls that differ, by hand: the timestamp file's (outside the capture's root, the
+data directory), pfind's second open of each start, and the data directory's `rmdir`, each a
+stated limit. `kit/io500_counts.py` writes `suite.params.json` when every standard phase ran and
+`suite_extended.params.json` when the extended ones did too; the signature stays the suite's
+one, where IO500 gives each phase its own (stated). Example cases `standard-toy` and
+`extended-toy`, attributes `application = "io500"` and `format = "io500-data-directory"` added;
+no other shape moved (`aeiou-catalog write`: 2 of 38 measured). *Not built:* the use cases
+`standard` and `extended` (G17): their counts must be the submitter's, required values, which no
+case has had and whose shape the catalog cannot measure; for the user.
+*Also found: the describer's subject* (`builder/aeiou/describe.py`, `Describer.gist`). A run of
+ops was said to be "on" the handle of the last `let` before it, whatever the ops named: the
+suite's `DESCRIPTION.md` put IOR's check of `mine` on the timestamp file, and `find`'s committed
+`whole-toy-4-ranks` put it on `ior_hard_file`. Now a run is on the handle its first op is on
+(its handle by name, under `file`, `dir`, or a rename's `from`, or the sample whose `offset` its
+offset is reckoned from) when its body bound that handle. 19 generated descriptions moved,
+prose only: those two corrected, a doubled "a unit of a unit of it" now "a unit of it", and 39
+runs that name an earlier binding again given its subject. No shape moved. Held by
+`test_a_run_of_ops_is_said_to_be_on_the_handle_it_names`.

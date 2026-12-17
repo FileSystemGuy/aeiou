@@ -2493,8 +2493,12 @@ numbers; the order is this note's.
     built"); its P2 `permute` (G11), IOR's LFSR, and `ior_easy_rnd4k` with its case judged
     `accepted` (the same day; "Contract 0.42, P2 built"); its P3, a content's `field` (G13),
     md-workbench's objects the words of the rank their names hold (the same day; "Contract 0.42,
-    P3 built"). Next: ~~0.42's P2 `permute` (G11) and P3 a content's name fields (G13), then~~
-    `suite` (step 4).
+    P3 built"). ~~Next: 0.42's P2 `permute` (G11) and P3 a content's name fields (G13), then
+    `suite` (step 4).~~ Step 4, `suite` (2026-12-16; "Stage A5, step 4 built"): IO500's whole
+    run as `suite` and `suite_extended`, each phase its mechanism's (D7, held by a test), IO500's
+    loop with its `drop_caches` hook, the timestamp file in a namespace of its own, two toy cases
+    judged `accepted`; found, ior-rnd4K-easy-read runs in the standard mode too
+    (`IO500_REGISTER.md` F23). Open for the user: the suite's use cases (G17). Next: A6.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

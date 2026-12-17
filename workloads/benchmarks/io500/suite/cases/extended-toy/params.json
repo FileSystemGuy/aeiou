@@ -1,0 +1,3 @@
+{"params_version": 2, "abstract": "suite_extended",
+ "doc": "IO500's extended mode at the toy size it was captured at (2026-12-16): four ranks on one host, ior-easy's 16 transfers of 2 MiB and ior-hard's 1,000 segments a rank, mdtest-easy's and mdtest-hard's 1,000 items a rank, 6,072 random 4 KiB reads a rank (each count reached before a one-second stonewall), and md-workbench's 100 objects a set precreated and 100 a round, set in the configuration.",
+ "params": {"transfers": {"default": 16}, "segments": {"default": 1000}, "easy_items": {"default": 1000}, "hard_items": {"default": 1000}, "reads": {"default": 6072}, "precreate": {"default": 100}, "per_round": {"default": 100}}}

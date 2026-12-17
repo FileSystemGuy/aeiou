@@ -2367,3 +2367,97 @@ def test_io500_counts_refuses_ranks_that_disagree_and_a_write_with_no_count(tmp_
     assert r.returncode == 1 and "no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result" in r.stderr
     r, _ = _counts(tmp_path, tmp_path / "none")
     assert r.returncode == 2 and "no such directory" in r.stderr
+
+
+# --- IO500's suite: each phase its mechanism's (D7) ------------------------------------------------
+
+IO500 = ROOT / "workloads" / "benchmarks" / "io500"
+RUNNER_BIN = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
+# toy counts, two hosts' ranks (`--ranks 2`) so that IOR's -C -Q shifts and mdtest's -N move a rank
+SUITE_VALUES = {"transfers": 3, "segments": 5, "easy_items": 12, "hard_items": 11, "precreate": 4, "per_round": 3,
+                "reads": 7}
+# the phase, the mechanism's abstract that owns it, and the names of its parameters from the suite's
+SUITE_OWNERS = {
+    "setup": ("ior-hard/ior_hard", {"segments": "segments"}),
+    "ior-easy-write": ("ior-easy/ior_easy", {"transfers": "transfers"}),
+    "ior-easy-read": ("ior-easy/ior_easy", {"transfers": "transfers"}),
+    "ior-hard-write": ("ior-hard/ior_hard", {"segments": "segments"}),
+    "ior-hard-read": ("ior-hard/ior_hard", {"segments": "segments"}),
+    "mdtest-easy-write": ("mdtest-easy/mdtest_easy", {"items": "easy_items"}),
+    "mdtest-easy-stat": ("mdtest-easy/mdtest_easy", {"items": "easy_items"}),
+    "mdtest-easy-delete": ("mdtest-easy/mdtest_easy", {"items": "easy_items"}),
+    "mdtest-hard-write": ("mdtest-hard/mdtest_hard", {"items": "hard_items"}),
+    "mdtest-hard-stat": ("mdtest-hard/mdtest_hard", {"items": "hard_items"}),
+    "mdtest-hard-read": ("mdtest-hard/mdtest_hard", {"items": "hard_items"}),
+    "mdtest-hard-delete": ("mdtest-hard/mdtest_hard", {"items": "hard_items"}),
+    "find": ("find/find", {k: k for k in ("transfers", "segments", "easy_items", "hard_items")}),
+    "cleanup": ("find/find", {k: k for k in ("transfers", "segments", "easy_items", "hard_items")}),
+    "ior-rnd4K-easy-read": ("ior-easy/ior_easy_rnd4k", {"transfers": "transfers", "reads": "reads"}),
+}
+SUITE_EXTENDED_OWNERS = {
+    "mdworkbench-create": ("md-workbench/md_workbench", {"precreate": "precreate", "per_round": "per_round"}),
+    "mdworkbench-bench": ("md-workbench/md_workbench", {"precreate": "precreate", "per_round": "per_round"}),
+    "mdworkbench-delete": ("md-workbench/md_workbench", {"precreate": "precreate", "per_round": "per_round"}),
+    "find-easy": ("find/find_easy", {"easy_items": "easy_items"}),
+    "find-hard": ("find/find_hard", {"hard_items": "hard_items"}),
+}
+STREAM_LINE = re.compile(r"^rank#(\d+) \[[^\]]*\] (?:([\w-]+): )?(.+)$")
+
+
+def _streams(ast, values, replicas=4):
+    """{(instance, phase or None): [op, ...]} of `aeiou dry-run --gpu` over every instance, the loop
+    indices left out."""
+    got = collections.defaultdict(list)
+    args = [a for k, v in values.items() for a in ("--param", f"{k}={v}")]
+    for g in range(replicas):
+        r = subprocess.run([str(RUNNER_BIN), "dry-run", "--replicas", str(replicas), "--ranks", "2", str(ast), *args,
+                            "--gpu", str(g)], capture_output=True, text=True, check=True)
+        for line in r.stdout.splitlines():
+            m = STREAM_LINE.match(line)
+            if m:
+                got[(int(m.group(1)), m.group(2))].append(m.group(3))
+    return got
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+@pytest.mark.parametrize("extended", [False, True])
+def test_io500_suites_phases_are_their_mechanisms(extended):
+    """D7: each phase of `suite` (and `suite_extended`) issues, on every instance and in order, the
+    ops its mechanism's abstract issues in it at the same counts. The suite's own: the timestamp
+    file (F19), created by rank 0 in its phase and opened and stated before `find` and stated
+    before `find-hard`; in the extended mode, `find`'s walk of md-workbench's sets."""
+    name = "suite_extended" if extended else "suite"
+    owners = {**SUITE_OWNERS, **(SUITE_EXTENDED_OWNERS if extended else {})}
+    values = {k: v for k, v in SUITE_VALUES.items()
+              if extended or k not in ("precreate", "per_round")}
+    suite = _streams(IO500 / "suite" / f"{name}.ast.json", values)
+    assert {p for _, p in suite} == set(owners) | {"timestamp", None}
+    ts = "results/timestampfile"
+    for g in range(4):
+        assert suite.get((g, "timestamp"), []) == ([f"open {ts} flags=0x1b40000001a", f"close {ts}"] if g == 0 else [])
+    mechanisms = {}
+    for (g, phase) in itertools.product(range(4), owners):
+        ops = suite.get((g, phase), [])
+        if phase in ("find", "find-hard"):
+            mine = [o for o in ops if ts in o]
+            want = ([f"open {ts} flags=0x1", f"close {ts}"] if phase == "find" else []) + [f"stat {ts}"]
+            assert mine == (want if g == 0 else []), (g, phase, mine)
+            ops = [o for o in ops if ts not in o]
+        if phase == "find" and extended:
+            walked = [o for o in ops if o.split()[1].startswith("mdworkbench")]
+            assert walked, "the extended find walks md-workbench's sets"
+            ops = [o for o in ops if not o.split()[1].startswith("mdworkbench")]
+        owner, names = owners[phase]
+        if owner not in mechanisms:
+            mechanisms[owner] = _streams(IO500 / f"{owner}.ast.json", {k: values[v] for k, v in names.items()})
+        assert ops == mechanisms[owner].get((g, phase), []), (g, phase)
+        assert ops or phase in ("setup", "cleanup", "timestamp") or g, (g, phase)
+    # outside every phase: IOR's checks for an old file, ior-easy's every rank's, ior-hard's rank 0's, and
+    # the rnd4K read's stat of the file it reads
+    rest = collections.Counter(o for (g, p), ops in suite.items() if p is None for o in ops)
+    want = collections.Counter()
+    for owner, names in (("ior-easy/ior_easy_rnd4k", {"transfers": "transfers", "reads": "reads"}),
+                         ("ior-hard/ior_hard", {"segments": "segments"})):
+        theirs = _streams(IO500 / f"{owner}.ast.json", {k: values[v] for k, v in names.items()})
+        want.update(o for (g, p), ops in theirs.items() if p is None for o in ops)
+    assert rest == want
