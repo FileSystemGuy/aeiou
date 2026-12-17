@@ -461,5 +461,51 @@ Two gaps found:
 *Also seen:* `aeiou-trace compare … | head` exits 101, the standard output closed under it
 making `println!` panic; a tool of the suite should end quietly on a closed pipe. Minor, open.
 
-Still to run: the capture of another stonewall and load (D1, D2), and the application records
-(addition 6).
+~~Still to run: the capture of another stonewall and load (D1, D2), and the application records
+(addition 6).~~
+
+**The third round (2026-12-17): two stonewalls, for D1 and D2.** `kit/toy.ini` stonewalls
+nothing under eBPF (every write ends before its 1 s at toy.ini's sizes, so its counts are the
+file's), so the same run with larger caps, captured by eBPF a stonewall of 1 s and of 2 s, one
+after the other: first ior-easy's `blockSize` 1g, ior-hard's `segmentCount` 20000, both mdtests'
+`n` 20000 (ior-easy and both mdtests reached their caps before the stonewall, only ior-hard was
+stopped by it: 2,148 MiB against 3,461 MiB); then ior-easy back to 32m and both `n` 200000. The
+second pair's counts, every rank's equal (the stonewall's wear-out) and set by the clock:
+
+| | 1 s | 2 s |
+|---|---|---|
+| mdtest-easy items a rank | 74,851 | 121,480 |
+| mdtest-hard items a rank | 25,803 | 52,946 |
+| ior-hard segments a rank | 12,712 | 20,000 (its cap) |
+
+ior-easy could not be stonewalled here: this host writes it into the page cache at about 6.7
+GiB/s, so a stonewall of 1 s needs a cap over 7 GiB, more than the disk had free. The find's
+share a rank (directories read, stats) differs between runs of one configuration: 3, 10 | 3, 28
+| 3, 22 | 3, 13 under strace and 3, 12 | 1, 27 | 1, 24 | 7, 10 under eBPF; 10, 145 | 2, 730 |
+0, 1,244 | 0, 1,786 and 10, 38 | 2, 1,022 | 0, 1,669 | 0, 1,176 for the first pair (the same
+items). Scored, each digest 14 met, 2 missed, 9 judged: T3 and T4 miss on the item counts only
+(the key's are toy.ini's 1,000 a rank), every other item as in the second round. Judged:
+
+- **D1 missed.** The digest of one trace cannot tell a count set by the clock from the
+  workload's (the key says so), and asks the owner for each as a fact ("How many files of this
+  kind…"); `compare` of the two, the place it could, finds the structure the same but for
+  `peak lanes`, its structure holding no count and its metrics all ratios, so the counts'
+  doubling shows only in the reuse distance's quantiles (2.5 GiB against 4 GiB). G26.
+- **D2 missed.** The find's shares are in the lanes, which `compare` shows and does not judge;
+  what it does judge, `peak lanes`, is as much the run's timing (1 against 2 here, 3 against 1
+  in the second round), and it counts as a difference of structure, so two captures of one
+  workload exit 1 ("the structure differs"). G27.
+
+Two gaps found:
+
+- **G26, analysis: a count set by the run is not told from the workload's.** Two captures of
+  one workload under different stonewalls (or loads) differ in their templates' paths, opens,
+  and bytes, and nothing reports it as such: the digest cannot alone, and `compare` does not
+  hold counts. Open: the design (`compare` reporting each template's counts and calling a count
+  that differs while the structure holds set by the run, never a fact to fit).
+- **G27, analysis: what differs by timing judged as structure, and lanes' shares not judged.**
+  `peak lanes` and a set's merged order (G24) follow the run's timing, yet decide `compare`'s
+  verdict; the lanes' shares of a template (the find's directories, by pfind's work stealing),
+  which do, are not judged. Open: the design.
+
+Still to run: the application records (addition 6).
