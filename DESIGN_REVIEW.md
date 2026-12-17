@@ -18099,7 +18099,9 @@ one, where IO500 gives each phase its own (stated). Example cases `standard-toy`
 `extended-toy`, attributes `application = "io500"` and `format = "io500-data-directory"` added;
 no other shape moved (`aeiou-catalog write`: 2 of 38 measured). *Not built:* the use cases
 `standard` and `extended` (G17): their counts must be the submitter's, required values, which no
-case has had and whose shape the catalog cannot measure; for the user.
+case has had and whose shape the catalog cannot measure; ~~for the user~~ *decided* the same day
+(the user chose the recommendation): deferred to stage B, written from its ten-node run's counts
+as defaults with the four stonewall checks as constraints.
 *Also found: the describer's subject* (`builder/aeiou/describe.py`, `Describer.gist`). A run of
 ops was said to be "on" the handle of the last `let` before it, whatever the ops named: the
 suite's `DESCRIPTION.md` put IOR's check of `mine` on the timestamp file, and `find`'s committed

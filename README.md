@@ -681,7 +681,7 @@ Not built, in rough order of interest:
   `find` (A5, 2026-12-14 and 15), contract 0.42 (`access`, `permute`, a content's `field`,
   2026-12-15), and `suite`, IO500's whole run in both modes (2026-12-16), each judged
   `accepted` against a capture of real IO500. Not yet: A6 and stage B (the ten-node contest),
-  and use cases of the suite (`IO500_REGISTER.md` G17).
+  with it the suite's use cases (`IO500_REGISTER.md` G17).
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a

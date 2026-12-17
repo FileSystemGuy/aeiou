@@ -2498,7 +2498,8 @@ numbers; the order is this note's.
     run as `suite` and `suite_extended`, each phase its mechanism's (D7, held by a test), IO500's
     loop with its `drop_caches` hook, the timestamp file in a namespace of its own, two toy cases
     judged `accepted`; found, ior-rnd4K-easy-read runs in the standard mode too
-    (`IO500_REGISTER.md` F23). Open for the user: the suite's use cases (G17). Next: A6.
+    (`IO500_REGISTER.md` F23); its use cases deferred to stage B (G17, decided the same day).
+    Next: A6.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

@@ -346,5 +346,8 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   mdtest's 3,901, `-N 1`), the counts the submitter's, and IO500's stonewall check after the run
   (each write phase's `result.phase.NAME.wall_s` at least 300 s). The counts are the clock's, so
   every system has its own: the counts must be required values. No committed case yet has a
-  required value, and the catalog measures every case's shape from its values. Open for the
-  user (2026-12-16).
+  required value, and the catalog measures every case's shape from its values. ~~Open for the
+  user (2026-12-16).~~ **Decided 2026-12-16** (the user chose the recommendation): deferred to
+  stage B, whose ten-node run of real IO500 gives counts; the use cases are written then, those
+  counts their defaults and the four stonewall checks their constraints. Until then the example
+  cases stand.
