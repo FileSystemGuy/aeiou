@@ -2499,7 +2499,12 @@ numbers; the order is this note's.
     loop with its `drop_caches` hook, the timestamp file in a namespace of its own, two toy cases
     judged `accepted`; found, ior-rnd4K-easy-read runs in the standard mode too
     (`IO500_REGISTER.md` F23); its use cases deferred to stage B (G17, decided the same day).
-    Next: A6.
+    ~~Next: A6.~~ A6 (2026-12-16; "Stage A6 built"): the contest package
+    `workloads/benchmarks/io500/kit/contest.py`, three arms (IO500, IO500 rebuilt without its
+    four verifying flags at the first round's counts, aeiou's `suite` at the same counts) in
+    rotated rounds, each phase scored IO500's way with its spread, the client's CPU, shipped in
+    the tarball, and its `QUICKSTART.md` section. Stage A done. Next: stage B, the ten-node
+    contest, for the user to schedule.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

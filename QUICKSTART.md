@@ -220,6 +220,46 @@ The manual pages, in `share/man/` and as Markdown in `man/`: **aeiou**(1), the r
 format), and **aeiou-header**(1), which `aeiou datagen` runs; **aeiou-config**(5), the
 configuration file; **aeiou-abstract**(7), the abstract language.
 
+## IO500 against aeiou
+
+`workloads/benchmarks/io500/kit/contest.py` runs IO500 and aeiou's `suite` (IO500's whole
+run as an abstract) on the same clients and storage, in turn and repeated, and reports each
+phase with its spread. It needs only Python's standard library, a built IO500 (its
+`prepare.sh` run), and the `mpirun` IO500 was built with. It runs on the first client, with
+the IO500 configuration you would submit:
+
+```
+python3 workloads/benchmarks/io500/kit/contest.py --io500 ~/io500 --config io500.ini \
+    --aeiou "$PWD/bin/aeiou" --hosts client1,client2 --ranks-per-host 16 --rounds 3 -o ~/contest
+```
+
+Each round runs three arms, one after another, in an order rotated from round to round:
+
+- `io500`: IO500 as your configuration says. Its first round's counts size the other two arms,
+  so all three do the same work.
+- `io500-unverified`: IO500 rebuilt in the output directory without its four verifying flags,
+  run at those counts. This is IOR and mdtest doing what aeiou does, which never verifies.
+- `aeiou`: `aeiou run` of the suite at those counts, one process a host, its ranks threads.
+
+The data directory is your configuration's `datadir` and must start empty. Every arm leaves
+it empty. Put the output directory on other storage: aeiou refuses results kept on the
+storage under test.
+
+Before anything runs, the script checks:
+
+- ssh reaches every host without a prompt;
+- both binaries are on every host;
+- on several hosts, the data and output directories are the same on every one.
+
+It reports every problem at once and asks nothing. The output directory gets `contest.md` and
+`contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and
+range for each arm, along with each arm's client CPU on every host. The formula row is IO500's
+formula over that arm's phases: an IO500 score only for the `io500` arm.
+
+Compare the finds apart from the other phases. pfind balances its walk between ranks as it
+goes, while aeiou splits the walk evenly before it starts. Use `--mode extended` for the
+extended mode, and `--arms io500,aeiou` to leave an arm out.
+
 ## Reporting a problem
 
 Send the command line, everything the tool printed (the options block at the top

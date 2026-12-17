@@ -125,7 +125,8 @@ jobs:
               "$p" -o "$d/share/man/man$sec/$page"
           done
           cp man/*.md "$d/man/"
-          git ls-files workloads | grep -E '(\.ast\.json|params\.json|case\.lock\.json|README\.md|DESCRIPTION\.md|CATALOG\.md|catalog\.json|\.toml|shape\.json)$' | tar -cf - -T - | tar -xf - -C "$d"
+          # and IO500's contest package (kit/contest.py, kit/io500_counts.py: Python's standard library alone)
+          git ls-files workloads | grep -E '(\.ast\.json|params\.json|case\.lock\.json|README\.md|DESCRIPTION\.md|CATALOG\.md|catalog\.json|\.toml|shape\.json)$|^workloads/benchmarks/io500/kit/[a-z0-9_]+\.py$' | tar -cf - -T - | tar -xf - -C "$d"
           cp wheel/*.whl wheel/requirements.txt wheel/python-version "$d/wheel/"
           cp QUICKSTART.md CAPTURE.md LICENSE "$d/"
           tar czf "$d.tar.gz" "$d"
@@ -157,6 +158,9 @@ jobs:
           uv pip install -q --python .venv/bin/python --require-hashes -r wheel/requirements.txt
           uv pip install -q --python .venv/bin/python --no-deps wheel/*.whl
           .venv/bin/aeiou-build --help | head -2
+          # IO500's contest package, Python's standard library alone, beside the suite it runs
+          .venv/bin/python -I workloads/benchmarks/io500/kit/contest.py --help | head -2
+          test -f workloads/benchmarks/io500/suite/suite.ast.json
 
       - uses: actions/upload-artifact@v7
         with:

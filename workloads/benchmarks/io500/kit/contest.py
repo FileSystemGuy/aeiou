@@ -1,0 +1,471 @@
+"""IO500 against aeiou on the same clients and storage: a contest of load generation (brief item 88,
+stage A6; `DESIGN_REVIEW.md` §3.100, "Stage A6").
+
+    contest.py --io500 IO500_DIR --config IO500.ini --aeiou AEIOU --ranks-per-host N -o OUT
+               [--hosts HOST,HOST...] [--rounds 3] [--mode standard|extended]
+
+Three arms, each round in a rotated order, every phase reported with its spread over the rounds:
+
+- `io500`: IO500 as the configuration says, stonewalled; its counts (the first round's) size the
+  other two arms, so all three do the same work;
+- `io500-unverified`: IO500 rebuilt in OUT with its four verifying flags removed (IOR's `-R` on
+  ior-easy-read and ior-hard-read, mdtest's and md-workbench's `-X`), run at the first round's
+  counts (each set in the configuration and the stonewall past reach) with ior-rnd4K-easy-read
+  off: IOR and mdtest doing what aeiou does, which never verifies (recommendation 4);
+- `aeiou`: `aeiou run` of `suite` or `suite_extended` at the same counts, ranks as threads, one
+  process a host (`--ranks`, `--rank`, `--coordinator` over ssh), under the API it declares (`sync`).
+
+Each phase is scored as IO500 scores it (GiB/s for IOR's, kIOPS for the rest), and each arm's
+phases by IO500's formula (the geometric mean of each group, the square root of their product):
+"the IO500 formula over aeiou's phases", never an IO500 score (D8). The client's CPU, user and
+system, is the difference of `/proc/stat` on every host around each arm, the same measure for
+every arm; aeiou's report adds each phase's. Writes OUT/contest.json and OUT/contest.md.
+
+Every invocation checks first, and asks nothing: ssh to each host in batch mode, the binaries on
+each, the data directory empty and the same directory on every host, OUT apart from it and, on
+several hosts, shared. Python's standard library only.
+"""
+import argparse
+import configparser
+import datetime
+import hashlib
+import json
+import math
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import io500_counts  # noqa: E402
+
+ARMS = ("io500", "io500-unverified", "aeiou")
+GIB = 1 << 30
+MDW_SETS = 10
+# IO500's verifying flags (phase_ior_easy_read.c 35, phase_ior_hard_read.c 37, phase_mdtest_hard_read.c 28,
+# phase_mdworkbench_bench.c 28): each line removed exactly once
+VERIFY = {"src/phase_ior_easy_read.c": 'u_argv_push(argv, "-R");', "src/phase_ior_hard_read.c": 'u_argv_push(argv, "-R");',
+          "src/phase_mdtest_hard_read.c": 'u_argv_push(argv, "-X");',
+          "src/phase_mdworkbench_bench.c": 'u_argv_push(argv, "-X");'}
+UNREACHED = 1000000          # the unverified arm's stonewall, in seconds: never reached, so the counts set run whole
+# IO500's phases by mode, its order (phase-definitions.h); the group each is scored in (main.c calc_score)
+PHASES = [("ior-easy-write", "bw", False), ("mdtest-easy-write", "md", False), ("mdworkbench-create", None, True),
+          ("find-easy", "md", True), ("ior-hard-write", "bw", False), ("mdtest-hard-write", "md", False),
+          ("find", "md", False), ("find-hard", "md", True), ("mdworkbench-bench", "md", True),
+          ("ior-easy-read", "bw", False), ("mdtest-easy-stat", "md", False), ("ior-hard-read", "bw", False),
+          ("mdtest-hard-stat", "md", False), ("mdworkbench-delete", None, True), ("mdtest-easy-delete", "md", False),
+          ("mdtest-hard-read", "md", False), ("mdtest-hard-delete", "md", False), ("ior-rnd4K-easy-read", None, False)]
+# aeiou's emits a phase (suite.py's tags): IOR's bytes over its time, mdtest's items over its timer, pfind's
+# entries over its time, md-workbench's operations over the slowest rank's time
+IOR = {"ior-easy-write": "ewrite", "ior-easy-read": "eread", "ior-hard-write": "hwrite", "ior-hard-read": "hread",
+       "ior-rnd4K-easy-read": "rnd4k_read"}
+MDTEST = {"mdtest-easy-write": "mewrite", "mdtest-easy-stat": "mestat", "mdtest-easy-delete": "medelete",
+          "mdtest-hard-write": "mhwrite", "mdtest-hard-stat": "mhstat", "mdtest-hard-read": "mhread",
+          "mdtest-hard-delete": "mhdelete"}
+FIND = {"find": "fwfind", "find-easy": "fefind", "find-hard": "fhfind"}
+
+
+class Refused(Exception):
+    pass
+
+
+# ---- IO500's side -----------------------------------------------------------------------------
+
+def read_ini(path):
+    c = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"), strict=False)
+    c.optionxform = str
+    c.read_string(pathlib.Path(path).read_text())
+    return c
+
+
+def ini_text(c):
+    return "".join(f"[{s}]\n" + "".join(f"{k} = {v}\n" for k, v in c[s].items()) for s in c.sections())
+
+
+def datadir_of(c):
+    """The configuration's data directory, made absolute against the directory IO500 runs in."""
+    d = c.get("global", "datadir", fallback="./datafiles")
+    return d
+
+
+def truthy(v):
+    return str(v).strip().upper() in ("TRUE", "1", "YES")
+
+
+def io500_config(base, resultdir, *, counts=None):
+    """The configuration an IO500 arm runs: the engineer's, its result directory OUT's and neither
+    directory suffixed by a time; with `counts` (the unverified arm) each count set, the stonewall
+    past reach, and ior-rnd4K-easy-read off (it would read every block of ior-easy's files)."""
+    c = configparser.ConfigParser(interpolation=None, strict=False)
+    c.optionxform = str
+    c.read_dict({s: dict(base[s]) for s in base.sections()})
+    for s in ("global", "debug", "ior-easy", "ior-hard", "mdtest-easy", "mdtest-hard", "mdworkbench", "ior-rnd4K-easy-read"):
+        if not c.has_section(s):
+            c.add_section(s)
+    c["global"]["resultdir"] = str(resultdir)
+    c["global"]["timestamp-resultdir"] = "FALSE"
+    c["global"]["timestamp-datadir"] = "FALSE"
+    if counts is not None:
+        c["debug"]["stonewall-time"] = str(UNREACHED)
+        c["ior-easy"]["blockSize"] = str(counts["transfers"] * counts["xfer"])
+        c["ior-easy"]["transferSize"] = str(counts["xfer"])
+        c["ior-hard"]["segmentCount"] = str(counts["segments"])
+        c["mdtest-easy"]["n"] = str(counts["easy_items"])
+        c["mdtest-hard"]["n"] = str(counts["hard_items"])
+        if "precreate" in counts:
+            c["mdworkbench"]["precreatePerSet"] = str(counts["precreate"])
+            c["mdworkbench"]["filesPerProc"] = str(counts["per_round"])
+        c["ior-rnd4K-easy-read"]["run"] = "FALSE"
+    return c
+
+
+def parse_summary(text):
+    """IO500's `result_summary.txt`: {phase: (score, unit, seconds)} and the two formulas."""
+    phases, scores = {}, {}
+    for m in re.finditer(r"^\[(?:RESULT|\s*)\]\s+(\S+)\s+([\d.]+) (GiB/s|kIOPS) : time ([-\d.]+) seconds", text, re.M):
+        if m.group(1) != "timestamp" and (float(m.group(2)), float(m.group(4))) != (0.0, 0.0):    # a phase not run: 0 and 0
+            phases[m.group(1)] = (float(m.group(2)), m.group(3), float(m.group(4)))
+    for m in re.finditer(r"^\[(SCOREX?)\s*\] Bandwidth ([\d.]+) GiB/s : IOPS ([\d.]+) kiops : TOTAL ([\d.]+)", text, re.M):
+        scores["extended" if m.group(1) == "SCOREX" else "standard"] = {
+            "bw": float(m.group(2)), "md": float(m.group(3)), "total": float(m.group(4))}
+    return phases, scores
+
+
+def patch_io500(src, dst, make="make"):
+    """IO500 copied to `dst` with each verifying flag's line removed (VERIFY) and rebuilt. Kept
+    between invocations when the patched sources hash the same."""
+    h = hashlib.sha256()
+    for rel, line in sorted(VERIFY.items()):
+        text = (src / rel).read_text()
+        if text.count(line) != 1:
+            raise Refused(f"{src / rel}: `{line}` found {text.count(line)} times, not once: an IO500 other than 81c4196's")
+        h.update(text.replace(line, "").encode())
+    stamp = dst / ".aeiou-contest-patch"
+    if stamp.is_file() and stamp.read_text() == h.hexdigest() and (dst / "io500").is_file():
+        return dst / "io500"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst, symlinks=True)
+    for rel, line in VERIFY.items():
+        p = dst / rel
+        p.write_text(p.read_text().replace(line, ""))
+    r = subprocess.run([make], cwd=dst, capture_output=True, text=True)
+    if r.returncode != 0 or not (dst / "io500").is_file():
+        raise Refused(f"building the unverified IO500 in {dst} failed ({make}):\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+    stamp.write_text(h.hexdigest())
+    return dst / "io500"
+
+
+# ---- aeiou's side -----------------------------------------------------------------------------
+
+def emits(report):
+    """{name: value} of a report's `result.emit.NAME`, nanoseconds and counts as the run wrote them."""
+    return {k[len("emit."):]: v for k, v in (report.get("result", {}).get("results") or {}).items()
+            if k.startswith("emit.") and not k.endswith(".raw")}
+
+
+def aeiou_scores(e, ranks, extended):
+    """{phase: (score, unit, seconds)} from a suite's emits, each as IO500 scores the phase."""
+    out = {}
+
+    def span(tag, a="start", b="end"):
+        return (e[f"{tag}_{b}"] - e[f"{tag}_{a}"]) / 1e9
+
+    for phase, tag in IOR.items():
+        if f"{tag}_bytes" in e:
+            t = span(tag)
+            out[phase] = (e[f"{tag}_bytes"] / t / GIB if t > 0 else 0.0, "GiB/s", t)
+    for phase, tag in MDTEST.items():
+        if f"{tag}_items" in e:
+            t = span(tag)
+            out[phase] = (e[f"{tag}_items"] / t / 1000 if t > 0 else 0.0, "kIOPS", t)
+    for phase, tag in FIND.items():
+        if f"{tag}_entries" in e:
+            t = e[f"{tag}_ns"] / 1e9
+            out[phase] = (e[f"{tag}_entries"] / t / 1000 if t > 0 else 0.0, "kIOPS", t)
+    if extended:
+        # md-workbench.c 262-300: create (sets + objects), the second round's objects × 4 (stat, read,
+        # delete, create), and delete (objects + sets), each over the slowest rank's time
+        for phase, tag, ops in (("mdworkbench-create", "wmwcreate", lambda n: n + MDW_SETS * ranks),
+                                ("mdworkbench-bench", "wmwbench1", lambda n: 4 * n),
+                                ("mdworkbench-delete", "wmwdelete", lambda n: n + MDW_SETS * ranks)):
+            if f"{tag}_items" in e:
+                t = e[f"{tag}_ns"] / 1e9
+                out[phase] = (ops(e[f"{tag}_items"]) / t / 1000 if t > 0 else 0.0, "kIOPS", t)
+    return out
+
+
+def formula(scores, extended):
+    """IO500's formula (main.c calc_score) over these phases: each group's geometric mean of its
+    positive scores, the optional phases only in the extended mode, and the square root of the
+    groups' product."""
+    groups = {}
+    for phase, group, optional in PHASES:
+        if group and (extended or not optional) and phase in scores and scores[phase][0] > 0:
+            groups.setdefault(group, []).append(scores[phase][0])
+    g = {k: math.prod(v) ** (1 / len(v)) if v else 0.0 for k, v in ((k, groups.get(k, [])) for k in ("bw", "md"))}
+    return {"bw": g["bw"], "md": g["md"], "total": math.sqrt(g["bw"] * g["md"])}
+
+
+def suite_params(counts, extended, drop):
+    """The suite's parameter file at the contest's counts."""
+    keys = ["transfers", "xfer", "segments", "easy_items", "hard_items", "reads"] + (["precreate", "per_round"] if extended else [])
+    values = {k: counts[k] for k in keys}
+    values["drop_caches"] = 1 if drop else 0
+    return {"params_version": 2, "abstract": "suite_extended" if extended else "suite",
+            "doc": "the contest's counts, IO500's first round's (contest.py)",
+            "params": {k: {"default": v} for k, v in values.items()}}
+
+
+# ---- the hosts --------------------------------------------------------------------------------
+
+def is_local(host):
+    return host in ("localhost", "127.0.0.1", socket.gethostname(), socket.getfqdn())
+
+
+def on(host, argv):
+    """`argv` to run on `host`: itself here, else under ssh in batch mode (no prompt, ever)."""
+    if is_local(host):
+        return list(argv)
+    return ["ssh", "-o", "BatchMode=yes", host, " ".join(shlex.quote(a) for a in argv)]
+
+
+def cpu_seconds(host):
+    """The host's CPU time so far, user and system, every CPU (`/proc/stat`'s first line)."""
+    r = subprocess.run(on(host, ["cat", "/proc/stat"]), capture_output=True, text=True, check=True)
+    f = r.stdout.splitlines()[0].split()
+    user, nice, system, irq, softirq = (int(f[i]) for i in (1, 2, 3, 6, 7))
+    tick = os.sysconf("SC_CLK_TCK")
+    return {"user": (user + nice) / tick, "system": (system + irq + softirq) / tick}
+
+
+def mpirun(args, hosts, per_host, argv):
+    hostlist = ",".join(f"{h}:{per_host}" for h in hosts)
+    return [args.mpirun, "-np", str(len(hosts) * per_host), "--host", hostlist, *shlex.split(args.mpi_args), *argv]
+
+
+def aeiou_commands(args, hosts, ast, params, root, results, hooks):
+    """Each host's `aeiou run`, rank 0 on the first host, which runs the coordinator."""
+    base = [args.aeiou, "run", str(ast), "--params-file", str(params), "--replicas", str(len(hosts) * args.ranks_per_host),
+            "--root", str(root), "--results", str(results), "--no-drop-caches", *hooks]
+    if len(hosts) == 1:
+        return [on(hosts[0], base)]
+    coord = f"{hosts[0]}:{args.coordinator_port}"
+    return [on(h, base + ["--ranks", str(len(hosts)), "--rank", str(i), "--coordinator", coord]) for i, h in enumerate(hosts)]
+
+
+# ---- the checks before anything runs ----------------------------------------------------------
+
+def preflight(args, hosts, datadir, out):
+    problems = []
+    for h in hosts:
+        if not is_local(h):
+            r = subprocess.run(on(h, ["true"]), capture_output=True, text=True)
+            if r.returncode != 0:
+                problems.append(f"{h}: ssh in batch mode failed: {r.stderr.strip()}")
+                continue
+        for what, path in (("aeiou", args.aeiou), ("io500", str(args.io500 / "io500"))):
+            if subprocess.run(on(h, ["test", "-x", path]), capture_output=True).returncode != 0:
+                problems.append(f"{h}: {what} {path}: not there or not executable")
+    if datadir.exists() and any(datadir.iterdir()):
+        problems.append(f"{datadir}: the data directory is not empty")
+    for d in (out, out.resolve()):
+        if datadir.resolve() == d or datadir.resolve() in d.parents:
+            problems.append(f"{out}: inside the data directory {datadir}")
+            break
+    if not problems and len(hosts) > 1:
+        for path in (datadir, out):
+            path.mkdir(parents=True, exist_ok=True)
+            mark = path / f".aeiou-contest-{os.getpid()}"
+            mark.write_text("")
+            try:
+                for h in hosts[1:]:
+                    if subprocess.run(on(h, ["test", "-e", str(mark)]), capture_output=True).returncode != 0:
+                        problems.append(f"{h}: {path} is not the same directory as on {hosts[0]} (every host must see it)")
+            finally:
+                mark.unlink()
+    if problems:
+        raise Refused("\n".join(problems))
+
+
+# ---- the rounds -------------------------------------------------------------------------------
+
+def leftovers(datadir):
+    """What an aeiou arm leaves in the data directory it ran in: each namespace's manifest and the
+    timestamp file's directory. Anything else stops the contest."""
+    for p in (datadir / ".aeiou-namespace.json", datadir / "results" / ".aeiou-namespace.json",
+              datadir / "results" / "timestampfile"):
+        if p.exists():
+            p.unlink()
+    if (datadir / "results").is_dir():
+        (datadir / "results").rmdir()
+    if datadir.exists() and any(datadir.iterdir()):
+        raise Refused(f"{datadir}: not empty after an arm: {sorted(p.name for p in datadir.iterdir())[:10]}")
+
+
+def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
+    rdir.mkdir(parents=True, exist_ok=True)
+    mode = ["--mode=extended"] if extended else []
+    before = {h: cpu_seconds(h) for h in hosts}
+    t0 = time.monotonic()
+    if arm in ("io500", "io500-unverified"):
+        c = io500_config(cfg, rdir / "results", counts=counts if arm == "io500-unverified" else None)
+        (rdir / "config.ini").write_text(ini_text(c))
+        argv = mpirun(args, hosts, args.ranks_per_host, [str(binaries[arm]), str(rdir / "config.ini"), *mode])
+        with open(rdir / "stdout.txt", "w") as log:
+            r = subprocess.run(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            raise Refused(f"{arm}: {' '.join(argv)} exited {r.returncode} (its output: {rdir / 'stdout.txt'})")
+        phases, formulas = parse_summary((rdir / "results" / "result_summary.txt").read_text())
+        result = {"phases": phases, "formula": formulas}
+    else:
+        drop = truthy(cfg.get("global", "drop-caches", fallback="FALSE"))
+        params = rdir / f"{'suite_extended' if extended else 'suite'}.params.json"
+        params.write_text(json.dumps(suite_params(counts, extended, drop), indent=1) + "\n")
+        hooks = ["--hook", f"drop_caches={cfg.get('global', 'drop-caches-cmd')}"] if drop else []
+        datadir.mkdir(parents=True, exist_ok=True)
+        cmds = aeiou_commands(args, hosts, args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json", params,
+                              datadir, rdir / "run", hooks)
+        procs = []
+        for i, argv in enumerate(cmds):
+            log = open(rdir / f"rank-{i}.log", "w")
+            procs.append((subprocess.Popen(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT), log))
+        codes = [p.wait() for p, _ in procs]
+        for _, log in procs:
+            log.close()
+        if any(codes):
+            raise Refused(f"aeiou: exited {codes} (its output: {rdir}/rank-*.log)")
+        report = json.loads(next(rdir.glob("run-*/report.json")).read_text())
+        scores = aeiou_scores(emits(report), len(hosts) * args.ranks_per_host, extended)
+        result = {"phases": scores, "formula": {m: formula(scores, m == "extended") for m in
+                                                (("standard", "extended") if extended else ("standard",))},
+                  "phase_cpu_s": {k: (v.get("cpu_user_ns", 0) + v.get("cpu_sys_ns", 0)) / 1e9
+                                  for k, v in (report["result"].get("phases") or {}).items()},
+                  "fingerprint": report["verdict"]["fingerprint"]}
+        leftovers(datadir)
+    result["wall_s"] = time.monotonic() - t0
+    after = {h: cpu_seconds(h) for h in hosts}
+    result["cpu_s"] = {h: {k: after[h][k] - before[h][k] for k in ("user", "system")} for h in hosts}
+    if datadir.exists() and any(datadir.iterdir()):
+        raise Refused(f"{datadir}: not empty after {arm}")
+    return result
+
+
+def spread(values):
+    return {"min": min(values), "median": statistics.median(values), "max": max(values), "n": len(values)}
+
+
+def summarize(rounds, extended):
+    """Each phase, formula, and the client's CPU, by arm, over the rounds."""
+    out = {}
+    for arm in ARMS:
+        got = [r[arm] for r in rounds if arm in r]
+        if not got:
+            continue
+        phases = {}
+        for phase, _, _ in PHASES:
+            vals = [g["phases"][phase] for g in got if phase in g["phases"]]
+            if vals:
+                phases[phase] = {"unit": vals[0][1], "score": spread([v[0] for v in vals]), "seconds": spread([v[2] for v in vals])}
+        mode = "extended" if extended else "standard"
+        tot = [g["formula"][mode]["total"] for g in got if mode in g["formula"]]
+        cpu = [sum(c["user"] + c["system"] for c in g["cpu_s"].values()) for g in got]
+        out[arm] = {"phases": phases, "formula": spread(tot) if tot else None, "cpu_s": spread(cpu),
+                    "wall_s": spread([g["wall_s"] for g in got])}
+    return out
+
+
+def markdown(summary, meta):
+    lines = [f"# IO500 against aeiou, {meta['mode']} mode, {meta['ranks']} ranks on {len(meta['hosts'])} host(s)", "",
+             f"{meta['rounds']} round(s), each arm's median and [min, max]. The counts every arm but `io500` ran: "
+             + ", ".join(f"{k} {v}" for k, v in meta["counts"].items()) + ". "
+             "A formula row is IO500's formula over that arm's phases: an IO500 score only for the `io500` arm. "
+             "The finds' rates differ by design (pfind steals work, aeiou's walk is a fixed partition, D2): compare them apart. "
+             "ior-rnd4K-easy-read is off in `io500-unverified` (it would read every block); aeiou's reads are `io500`'s count. "
+             "An IO500 arm's wall time holds its start and mdtest's second of sleep a phase.", "",
+             "| phase | unit | " + " | ".join(a for a in ARMS if a in summary) + " |",
+             "|---|---|" + "---|" * len([a for a in ARMS if a in summary])]
+
+    def cell(s):
+        return f"{s['median']:.4g} [{s['min']:.4g}, {s['max']:.4g}]" if s else "–"
+
+    for phase, _, _ in PHASES:
+        row = [summary[a]["phases"].get(phase) for a in ARMS if a in summary]
+        if any(row):
+            unit = next(r["unit"] for r in row if r)
+            lines.append(f"| {phase} | {unit} | " + " | ".join(cell(r["score"]) if r else "–" for r in row) + " |")
+    lines.append("| formula | | " + " | ".join(cell(summary[a]["formula"]) for a in ARMS if a in summary) + " |")
+    lines.append("| client CPU, every host | s | " + " | ".join(cell(summary[a]["cpu_s"]) for a in ARMS if a in summary) + " |")
+    lines.append("| wall time of the arm | s | " + " | ".join(cell(summary[a]["wall_s"]) for a in ARMS if a in summary) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="contest.py", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--io500", type=pathlib.Path, required=True, help="IO500's directory, built (its prepare.sh run): io500 and src/")
+    ap.add_argument("--config", type=pathlib.Path, required=True, help="the IO500 configuration (.ini) every IO500 arm starts from")
+    ap.add_argument("--aeiou", required=True, help="the aeiou binary, the same path on every host")
+    ap.add_argument("--suite", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "suite",
+                    help="the directory of suite.ast.json and suite_extended.ast.json [default: beside this kit]")
+    ap.add_argument("--ranks-per-host", type=int, required=True, help="IO500's ranks a host, and aeiou's")
+    ap.add_argument("--hosts", default=socket.gethostname(), help="the client hosts, comma-separated, the first running rank 0 [default: this host]")
+    ap.add_argument("--rounds", type=int, default=3, help="rounds of every arm, each in a rotated order [default: 3]")
+    ap.add_argument("--mode", choices=("standard", "extended"), default="standard", help="IO500's mode [default: standard]")
+    ap.add_argument("--arms", default=",".join(ARMS), help=f"the arms to run, comma-separated [default: {','.join(ARMS)}]")
+    ap.add_argument("--mpirun", default="mpirun", help="the MPI launcher [default: mpirun]")
+    ap.add_argument("--mpi-args", default="", help="more arguments for the launcher, one string")
+    ap.add_argument("--coordinator-port", type=int, default=7744, help="aeiou's coordinator port on the first host [default: 7744]")
+    ap.add_argument("--make", default="make", help="the make that rebuilds the unverified IO500 [default: make]")
+    ap.add_argument("-o", "--out", type=pathlib.Path, required=True, help="the contest's directory, apart from the data directory")
+    a = ap.parse_args(argv)
+    arms = [x for x in a.arms.split(",") if x]
+    bad = [x for x in arms if x not in ARMS]
+    if bad or "io500" not in arms:
+        ap.error(f"--arms: {', '.join(bad) or 'io500 missing'}: the arms are {', '.join(ARMS)}, io500 among them (it sizes the others)")
+    if a.ranks_per_host < 1 or a.rounds < 1:
+        ap.error("--ranks-per-host and --rounds are at least 1")
+    a.io500 = a.io500.resolve()
+    a.workdir = a.io500                           # IO500 runs where its build is, as its own guide does
+    hosts = [h for h in a.hosts.split(",") if h]
+    extended = a.mode == "extended"
+    try:
+        cfg = read_ini(a.config)
+        datadir = pathlib.Path(datadir_of(cfg))
+        datadir = datadir if datadir.is_absolute() else (a.workdir / datadir)
+        a.out.mkdir(parents=True, exist_ok=True)
+        a.out = a.out.resolve()
+        preflight(a, hosts, datadir.resolve(), a.out)
+        binaries = {"io500": a.io500 / "io500"}
+        if "io500-unverified" in arms:
+            binaries["io500-unverified"] = patch_io500(a.io500, a.out / "io500-unverified", a.make)
+        rounds, counts = [], None
+        for k in range(a.rounds):
+            order = arms[k % len(arms):] + arms[:k % len(arms)] if k else arms
+            got = {}
+            for arm in order:
+                print(f"round {k + 1}: {arm}", flush=True)
+                got[arm] = run_arm(a, arm, hosts, a.out / f"round-{k + 1}" / arm, cfg, extended, counts, datadir, binaries)
+                if counts is None and arm == "io500":
+                    c, _ = io500_counts.counts(a.out / f"round-{k + 1}" / arm / "results")
+                    counts = c["suite_extended" if extended else "suite"]
+            rounds.append(got)
+        summary = summarize(rounds, extended)
+        meta = {"mode": a.mode, "hosts": hosts, "ranks": len(hosts) * a.ranks_per_host, "rounds": a.rounds, "counts": counts,
+                "finished": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        (a.out / "contest.json").write_text(json.dumps({"meta": meta, "rounds": rounds, "summary": summary}, indent=1) + "\n")
+        (a.out / "contest.md").write_text(markdown(summary, meta))
+        print((a.out / "contest.md").read_text())
+        return 0
+    except (Refused, io500_counts.Refused) as e:
+        print(f"contest.py: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

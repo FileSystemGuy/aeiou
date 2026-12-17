@@ -13,6 +13,7 @@ import os
 import pathlib
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -2461,3 +2462,286 @@ def test_io500_suites_phases_are_their_mechanisms(extended):
         theirs = _streams(IO500 / f"{owner}.ast.json", {k: values[v] for k, v in names.items()})
         want.update(o for (g, p), ops in theirs.items() if p is None for o in ops)
     assert rest == want
+
+
+# --- IO500's contest package (workloads/benchmarks/io500/kit/contest.py, stage A6) -----------------
+
+CONTEST = IO500 / "kit" / "contest.py"
+
+
+def _contest():
+    spec = importlib.util.spec_from_file_location("contest", CONTEST)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+# a real IO500 81c4196 run's summary (the toy capture of 2026-12-16, extended mode)
+SUMMARY = """IO500 version io500-sc26_v4-1-g81c419667a62 (extended)
+[RESULT]       ior-easy-write        1.169897 GiB/s : time 0.113 seconds [INVALID]
+[RESULT]    mdtest-easy-write       12.421660 kIOPS : time 1.364 seconds [INVALID]
+[      ]   mdworkbench-create        8.116784 kIOPS : time 0.502 seconds
+[      ]            timestamp        0.000000 kIOPS : time 0.000 seconds
+[RESULT]            find-easy      184.063548 kIOPS : time 0.039 seconds
+[RESULT]       ior-hard-write        0.387323 GiB/s : time 0.455 seconds [INVALID]
+[RESULT]    mdtest-hard-write        6.331840 kIOPS : time 1.669 seconds [INVALID]
+[RESULT]                 find      308.875982 kIOPS : time 0.052 seconds
+[RESULT]            find-hard      418.965039 kIOPS : time 0.022 seconds
+[RESULT]    mdworkbench-bench       13.351512 kIOPS : time 2.412 seconds
+[RESULT]        ior-easy-read       13.244278 GiB/s : time 0.012 seconds
+[RESULT]     mdtest-easy-stat       27.628505 kIOPS : time 1.155 seconds
+[RESULT]        ior-hard-read        0.723801 GiB/s : time 0.244 seconds
+[RESULT]     mdtest-hard-stat       27.327438 kIOPS : time 1.163 seconds
+[      ]   mdworkbench-delete       35.815564 kIOPS : time 0.118 seconds
+[RESULT]   mdtest-easy-delete       33.980342 kIOPS : time 1.154 seconds
+[RESULT]     mdtest-hard-read        8.676149 kIOPS : time 1.469 seconds
+[RESULT]   mdtest-hard-delete       38.116696 kIOPS : time 1.139 seconds
+[      ]  ior-rnd4K-easy-read        0.000000 GiB/s : time 0.000 seconds
+[SCORE ] Bandwidth 1.443667 GiB/s : IOPS 25.957627 kiops : TOTAL 6.121615 [INVALID]
+[SCOREX] Bandwidth 1.443667 GiB/s : IOPS 37.597872 kiops : TOTAL 7.367416 [INVALID]
+"""
+
+
+def test_contest_scores_io500s_phases_with_io500s_formula():
+    """The formula over IO500's own phase scores gives IO500's own SCORE and SCOREX lines
+    (main.c calc_score): the same groups, the optional phases only in the extended mode."""
+    c = _contest()
+    phases, printed = c.parse_summary(SUMMARY)
+    assert "timestamp" not in phases and "ior-rnd4K-easy-read" not in phases     # a phase not run: 0 and 0
+    assert phases["find"] == (308.875982, "kIOPS", 0.052)
+    for mode in ("standard", "extended"):
+        got = c.formula(phases, mode == "extended")
+        for k in ("bw", "md", "total"):
+            assert got[k] == pytest.approx(printed[mode][k], rel=1e-6), (mode, k)
+    assert c.formula({}, False) == {"bw": 0.0, "md": 0.0, "total": 0.0}
+
+
+def test_contest_scores_aeious_phases_as_io500_scores_them():
+    """IOR's bytes over its open-to-close time in GiB/s; mdtest's items, pfind's entries, and
+    md-workbench's operations (create: sets and objects; bench: four an object; delete: objects
+    and sets) over their time, in kIOPS (md-workbench.c 262-300)."""
+    c = _contest()
+    e = {"ewrite_bytes": 4 * 2**30, "ewrite_start": 1e9, "ewrite_end": 3e9,
+         "mewrite_items": 4000, "mewrite_start": 0, "mewrite_end": 2e9,
+         "fwfind_entries": 8000, "fwfind_ns": 4e9,
+         "wmwcreate_items": 4000, "wmwcreate_ns": 1e9, "wmwbench1_items": 1000, "wmwbench1_ns": 2e9,
+         "wmwdelete_items": 4000, "wmwdelete_ns": 1e9, "hread_bytes": 1, "hread_start": 5, "hread_end": 5}
+    s = c.aeiou_scores(e, ranks=4, extended=True)
+    assert s["ior-easy-write"] == (2.0, "GiB/s", 2.0)
+    assert s["mdtest-easy-write"] == (2.0, "kIOPS", 2.0)
+    assert s["find"] == (2.0, "kIOPS", 4.0)
+    assert s["mdworkbench-create"] == (4.04, "kIOPS", 1.0)
+    assert s["mdworkbench-bench"] == (2.0, "kIOPS", 2.0)
+    assert s["mdworkbench-delete"][0] == pytest.approx(4.04)
+    assert s["ior-hard-read"][0] == 0.0                         # no time: no rate, never a division by zero
+    assert "mdworkbench-bench" not in c.aeiou_scores(e, ranks=4, extended=False)
+    report = {"result": {"results": {"emit.a": 1.0, "emit.a.raw": 2.0, "other": 3.0}}}
+    assert c.emits(report) == {"a": 1.0} and c.emits({}) == {}
+
+
+def test_contest_derives_each_io500_arms_configuration(tmp_path):
+    """The engineer's configuration, its result directory OUT's; the unverified arm at the counts,
+    the stonewall past reach, and the random reads off."""
+    c = _contest()
+    ini = tmp_path / "io500.ini"
+    ini.write_text("[global]\ndatadir = /data/io500 # where\ndrop-caches = TRUE\ndrop-caches-cmd = sudo -n drop\n"
+                   "[debug]\nstonewall-time = 300\n[ior-easy]\ntransferSize = 2m\nblockSize = 9920000m\n")
+    base = c.read_ini(ini)
+    assert c.datadir_of(base) == "/data/io500" and c.truthy(base["global"]["drop-caches"]) and not c.truthy("FALSE")
+    plain = c.io500_config(base, tmp_path / "res")
+    assert plain["global"]["resultdir"] == str(tmp_path / "res") and plain["debug"]["stonewall-time"] == "300"
+    assert plain["global"]["timestamp-resultdir"] == "FALSE" and plain["ior-easy"]["blockSize"] == "9920000m"
+    counts = {"transfers": 16, "xfer": 2 << 20, "segments": 1000, "easy_items": 10, "hard_items": 11, "reads": 5,
+              "precreate": 3, "per_round": 2}
+    u = c.io500_config(base, tmp_path / "res", counts=counts)
+    assert u["debug"]["stonewall-time"] == str(c.UNREACHED) and u["ior-easy"]["blockSize"] == str(32 << 20)
+    assert (u["ior-hard"]["segmentCount"], u["mdtest-easy"]["n"], u["mdtest-hard"]["n"]) == ("1000", "10", "11")
+    assert (u["mdworkbench"]["precreatePerSet"], u["mdworkbench"]["filesPerProc"]) == ("3", "2")
+    assert u["ior-rnd4K-easy-read"]["run"] == "FALSE"
+    text = c.ini_text(u)
+    assert "[debug]\nstonewall-time = 1000000\n" in text
+    p = c.suite_params(counts, extended=False, drop=True)
+    assert p["abstract"] == "suite" and values_of(p) == {"transfers": 16, "xfer": 2 << 20, "segments": 1000, "easy_items": 10,
+                                                         "hard_items": 11, "reads": 5, "drop_caches": 1}
+    assert values_of(c.suite_params(counts, extended=True, drop=False))["precreate"] == 3
+
+
+def test_contest_launches_every_host_without_a_prompt(tmp_path):
+    """IO500's arms under the launcher, a rank slot a host; aeiou's a process a host, rank 0 on the
+    first, every other under ssh in batch mode."""
+    c = _contest()
+    a = type("A", (), {"mpirun": "mpirun", "mpi_args": "--bind-to none", "aeiou": "/opt/aeiou/bin/aeiou", "ranks_per_host": 8,
+                       "coordinator_port": 7744})()
+    assert c.mpirun(a, ["n1", "n2"], 8, ["io500", "x.ini"]) == ["mpirun", "-np", "16", "--host", "n1:8,n2:8", "--bind-to", "none",
+                                                                "io500", "x.ini"]
+    one = c.aeiou_commands(a, ["localhost"], "s.ast.json", "p.json", "/data", "/out/run", [])
+    assert one == [["/opt/aeiou/bin/aeiou", "run", "s.ast.json", "--params-file", "p.json", "--replicas", "8", "--root", "/data",
+                    "--results", "/out/run", "--no-drop-caches"]]
+    two = c.aeiou_commands(a, ["localhost", "n2"], "s.ast.json", "p.json", "/data dir", "/out/run", ["--hook", "drop_caches=sudo -n x"])
+    assert two[0][-6:] == ["--ranks", "2", "--rank", "0", "--coordinator", "localhost:7744"]
+    assert two[1][:4] == ["ssh", "-o", "BatchMode=yes", "n2"] and "'/data dir'" in two[1][4] and "'drop_caches=sudo -n x'" in two[1][4]
+    assert two[1][4].endswith("--rank 1 --coordinator localhost:7744")
+    cpu = c.cpu_seconds("localhost")
+    assert cpu["user"] > 0 and cpu["system"] >= 0
+
+
+def test_contest_checks_before_anything_runs(tmp_path, monkeypatch):
+    """Every problem at once: a host ssh cannot reach, a binary missing, a data directory not empty,
+    OUT inside it; on several hosts, a directory each host does not see."""
+    c = _contest()
+    data = tmp_path / "data"
+    (data / "left").mkdir(parents=True)
+    a = type("A", (), {"aeiou": str(tmp_path / "no-aeiou"), "io500": tmp_path})()
+    real = subprocess.run
+
+    def fake(argv, **kw):
+        if argv[0] == "ssh":
+            return subprocess.CompletedProcess(argv, 255, "", "Permission denied (publickey)")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(c.subprocess, "run", fake)
+    with pytest.raises(c.Refused) as e:
+        c.preflight(a, ["localhost", "far"], data, data / "out")
+    msg = str(e.value)
+    assert "far: ssh in batch mode failed: Permission denied" in msg and "no-aeiou: not there" in msg
+    assert "the data directory is not empty" in msg and "inside the data directory" in msg
+    # several hosts, each check passing but the shared directories: one host sees no marker
+    (data / "left").rmdir()
+    for name in ("aeiou", "io500"):
+        (tmp_path / name).write_text("#!/bin/sh\n")
+        (tmp_path / name).chmod(0o755)
+    a.aeiou = str(tmp_path / "aeiou")
+
+    def ssh_ok(argv, **kw):
+        if argv[0] == "ssh":
+            return subprocess.CompletedProcess(argv, 1 if "test -e" in argv[-1] else 0, "", "")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(c.subprocess, "run", ssh_ok)
+    with pytest.raises(c.Refused) as e:
+        c.preflight(a, ["localhost", "far"], data, tmp_path / "out")
+    assert "far: " in str(e.value) and "is not the same directory" in str(e.value)
+    assert not list(data.glob(".aeiou-contest-*"))                # the marker removed
+    c.preflight(a, ["localhost"], data, tmp_path / "out")          # one host: nothing shared to check
+
+
+def values_of(params):
+    return {k: v["default"] for k, v in params["params"].items()}
+
+
+def _fake_io500(root):
+    """An IO500 tree whose verifying lines are there once, and a make that 'builds' it."""
+    for rel, line in _contest().VERIFY.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"static void x(void){{\n  {line}\n}}\n")
+    make = root.parent / "make.sh"
+    make.write_text("#!/bin/sh\ncp \"$FAKE_IO500\" io500 && chmod +x io500\n")
+    make.chmod(0o755)
+    return make
+
+
+def test_contest_builds_io500_without_its_verification_once(tmp_path, monkeypatch):
+    c = _contest()
+    src = tmp_path / "io500"
+    make = _fake_io500(src)
+    (tmp_path / "bin").write_text("#!/bin/sh\n")
+    monkeypatch.setenv("FAKE_IO500", str(tmp_path / "bin"))
+    exe = c.patch_io500(src, tmp_path / "nv", str(make))
+    assert exe == tmp_path / "nv" / "io500" and exe.is_file()
+    for rel, line in c.VERIFY.items():
+        assert line not in (tmp_path / "nv" / rel).read_text() and line in (src / rel).read_text()
+    exe.write_text("kept")
+    assert c.patch_io500(src, tmp_path / "nv", str(make)).read_text() == "kept"     # the same sources: not rebuilt
+    p = src / "src/phase_ior_easy_read.c"
+    p.write_text(p.read_text() + p.read_text())
+    with pytest.raises(c.Refused, match="found 2 times, not once"):
+        c.patch_io500(src, tmp_path / "nv", str(make))
+    p.write_text(p.read_text()[: len(p.read_text()) // 2] + "/* changed */\n")
+    with pytest.raises(c.Refused, match="building the unverified IO500"):
+        c.patch_io500(src, tmp_path / "nv2", "false")
+
+
+# A fake IO500: writes the result files IO500 would (each phase's score, the counts helper's lines), its
+# data directory made and removed. A fake launcher drops its own arguments and runs the rest.
+FAKE_IO500 = r'''#!/usr/bin/env python3
+import configparser, pathlib, sys
+c = configparser.ConfigParser(interpolation=None, strict=False); c.optionxform = str; c.read(sys.argv[1])
+res = pathlib.Path(c["global"]["resultdir"]); res.mkdir(parents=True, exist_ok=True)
+data = pathlib.Path(c["global"]["datadir"]); data.mkdir(parents=True, exist_ok=True)
+(data / "x").write_text(""); (data / "x").unlink()
+w = lambda n, t: (res / n).write_text(t)
+w("ior-easy-write.txt", "tasks               : 2\nxfersize            : 4096 bytes\nstonewalling pairs accessed min: 2 max: 2 --\n")
+w("ior-hard-write.txt", "tasks               : 2\nstonewalling pairs accessed min: 3 max: 3 --\n")
+for p, n in (("mdtest-easy", 2), ("mdtest-hard", 2)):
+    w(f"{p}-write.txt", "2 tasks, 4 files\n"); w(f"{p}-write.csv", f"rank,items\nall,{n},1.0\n")
+w("find.csv", "runtime: 1 rate: 1\n")
+w("ior-rnd4K-easy-read.txt", "tasks               : 2\nstonewalling pairs accessed min: 2 max: 2 --\n")
+lines = ["[RESULT] %s %f %s : time 1.0 seconds" % (p, 1.5, "GiB/s" if p.startswith("ior") else "kIOPS")
+         for p in ("ior-easy-write", "mdtest-easy-write", "ior-hard-write", "mdtest-hard-write", "find", "ior-easy-read",
+                   "mdtest-easy-stat", "ior-hard-read", "mdtest-hard-stat", "mdtest-easy-delete", "mdtest-hard-read",
+                   "mdtest-hard-delete", "ior-rnd4K-easy-read")]
+w("result_summary.txt", "\n".join(lines) + "\n[SCORE ] Bandwidth 1.5 GiB/s : IOPS 1.5 kiops : TOTAL 1.5\n")
+data.rmdir()
+'''
+FAKE_MPIRUN = "#!/bin/sh\nshift 4\nexec \"$@\"\n"
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch):
+    """A whole contest on this host: IO500 (a fake writing its result files), the unverified IO500
+    (the fake rebuilt), and `aeiou run` of `suite` at the fake's counts; two rounds, the
+    second in a rotated order; every phase's spread, the formulas, and the client's CPU."""
+    c = _contest()
+    src = tmp_path / "io500"
+    make = _fake_io500(src)
+    fake = tmp_path / "fake_io500"
+    fake.write_text(FAKE_IO500)
+    fake.chmod(0o755)
+    (src / "io500").write_text(FAKE_IO500)
+    (src / "io500").chmod(0o755)
+    monkeypatch.setenv("FAKE_IO500", str(fake))
+    launcher = tmp_path / "mpirun"
+    launcher.write_text(FAKE_MPIRUN)
+    launcher.chmod(0o755)
+    # the data apart from the results' storage, which aeiou requires: tmpfs where there is one
+    shm = pathlib.Path("/dev/shm")
+    data = (shm if shm.is_dir() and os.access(shm, os.W_OK) else tmp_path) / f"aeiou-contest-{os.getpid()}"
+    ini = tmp_path / "io500.ini"
+    ini.write_text(f"[global]\ndatadir = {data}\n")
+    out = tmp_path / "out"
+    try:
+        rc = c.main(["--io500", str(src), "--config", str(ini), "--aeiou", str(RUNNER_BIN), "--ranks-per-host", "2",
+                     "--rounds", "2", "--mpirun", str(launcher), "--make", str(make), "-o", str(out)])
+        assert rc == 0
+        got = json.loads((out / "contest.json").read_text())
+        assert got["meta"]["counts"] == {"transfers": 2, "xfer": 4096, "segments": 3, "easy_items": 2, "hard_items": 2, "reads": 2}
+        assert [list(r) for r in got["rounds"]] == [["io500", "io500-unverified", "aeiou"], ["io500-unverified", "aeiou", "io500"]]
+        s = got["summary"]
+        assert s["io500"]["phases"]["find"]["score"]["median"] == 1.5 and s["io500"]["formula"]["median"] == pytest.approx(1.5)
+        assert set(s["aeiou"]["phases"]) >= {"ior-easy-write", "mdtest-hard-delete", "find", "ior-rnd4K-easy-read"}
+        assert s["aeiou"]["formula"]["median"] > 0 and s["aeiou"]["cpu_s"]["n"] == 2
+        aeiou = got["rounds"][0]["aeiou"]
+        assert aeiou["fingerprint"] and aeiou["phase_cpu_s"]["ior-easy-write"] >= 0
+        cfg = c.read_ini(out / "round-1" / "io500-unverified" / "config.ini")
+        assert cfg["ior-easy"]["blockSize"] == "8192" and cfg["ior-rnd4K-easy-read"]["run"] == "FALSE"
+        md = (out / "contest.md").read_text()
+        assert "| ior-easy-write | GiB/s | 1.5 [1.5, 1.5] |" in md and "| formula |" in md and "client CPU" in md
+        assert not data.exists() or not any(data.iterdir())
+        # an arm that fails stops the contest with its log named
+        launcher.write_text("#!/bin/sh\nexit 3\n")
+        assert c.main(["--io500", str(src), "--config", str(ini), "--aeiou", str(RUNNER_BIN), "--ranks-per-host", "2",
+                       "--rounds", "1", "--arms", "io500", "--mpirun", str(launcher), "-o", str(tmp_path / "o2")]) == 1
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
+    c = _contest()
+    for arms in ("aeiou,mpi", "aeiou"):
+        with pytest.raises(SystemExit) as e:
+            c.main(["--io500", "x", "--config", "x", "--aeiou", "x", "--ranks-per-host", "1", "-o", "x", "--arms", arms])
+        assert e.value.code == 2
+    assert "the arms are io500, io500-unverified, aeiou" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        c.main(["--io500", "x", "--config", "x", "--aeiou", "x", "--ranks-per-host", "0", "-o", "x"])

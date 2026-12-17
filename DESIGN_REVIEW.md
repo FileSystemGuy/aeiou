@@ -18111,3 +18111,54 @@ offset is reckoned from) when its body bound that handle. 19 generated descripti
 prose only: those two corrected, a doubled "a unit of a unit of it" now "a unit of it", and 39
 runs that name an earlier binding again given its subject. No shape moved. Held by
 `test_a_run_of_ops_is_said_to_be_on_the_handle_it_names`.
+
+*Stage A6 built (2026-12-16, the user's "push and immediately proceed to A6"): the package and
+its section, recommendation 10.* `workloads/benchmarks/io500/kit/contest.py`, one script on
+Python's standard library, run on the first client with the IO500 configuration the engineer
+would submit; `QUICKSTART.md`, "IO500 against aeiou"; shipped in the release tarball beside
+`io500_counts.py` (`release.yml` copies the kit's two scripts and smoke-tests `--help`). *Its
+arms,* each round all three in an order rotated by one each round, the data directory emptied
+between them (each arm leaves it empty, checked): `io500`, the configuration as given, only its
+result directory moved into the contest's and neither directory suffixed by a time; its first
+round's counts (`io500_counts.counts`) size the other two, so every arm does the same work.
+`io500-unverified`, the standalone tools of recommendation 10 *as IO500 runs them*: IO500
+copied into the contest's directory and rebuilt with the four lines that push its verifying
+flags removed (IOR's `-R` in ior-easy-read and ior-hard-read, `-X` in mdtest-hard-read and
+mdworkbench-bench; each must occur once, else the copy is refused as another IO500 than
+81c4196's), run at the counts with the stonewall at 10^6 seconds and ior-rnd4K-easy-read off.
+*Why not the tools' commands replayed:* IO500 calls IOR, mdtest, and pfind as libraries with
+the arguments its result files record, so the rebuilt driver is the tools with the same
+arguments, in IO500's order, its barriers, timers, and scoring, with nothing to keep in step
+by hand. *Found:* IOR refuses `stoneWallingWearOut` without a deadline (`ior.c` 1514), so a
+stonewall of 0 aborts the run; a deadline never reached runs each count whole. rnd4K is off
+because without a stonewall it reads every block of ior-easy's files; its count is `io500`'s,
+which aeiou's arm runs. `aeiou`, `aeiou run` of `suite` or `suite_extended` with a parameter
+file of the counts, one process a host (rank 0 the coordinator, the rest over ssh in batch
+mode with `--ranks`, `--rank`, `--coordinator`), the API it declares, `--no-drop-caches` (IO500
+does not drop at the start) with the suite's `drop_caches` following the configuration's
+`drop-caches` and its hook `drop-caches-cmd`; the timestamp file left under the data directory's
+`results/` and removed after (IO500 keeps it in the result directory; stated). *Scored:* each
+phase IO500's way, an IOR phase's bytes over its open-to-close span in GiB/s, mdtest's items
+over its timer, pfind's entries over its time, md-workbench's operations (create: objects and
+sets; bench: four an object of round 1; delete: objects and sets, `md-workbench.c` 262–300)
+over the slowest rank's time, in kIOPS, all from the report's `result.emit.*`; each arm's
+phases by IO500's formula (`main.c calc_score`), which the test holds to IO500's own `[SCORE]`
+and `[SCOREX]` lines of a real run; min, median, and max over the rounds. The client's CPU,
+user and system, is `/proc/stat`'s first line on every host before and after each arm, the same
+measure for every arm (it holds mpirun's start, which IO500 pays); aeiou's report adds each
+phase's. *Checked before anything runs, every problem at once, no prompt:* ssh in batch mode to
+each host, both binaries on each, the data directory empty and the output directory outside
+it, and on several hosts each of the two the same directory everywhere (a marker file looked
+for over ssh). *Tried:* this host, extended mode, four ranks, two rounds, data on tmpfs, the
+counts IO500's toy capture's: every arm ran, every phase reported. Toy phases last milliseconds
+and say little; two things show anyway. Verification costs ior-easy-read about a quarter of its
+rate (15.1 GiB/s with `-R`, 20.6 without; recommendation 4's reason, measured). And pfind's
+find-easy (one rank walks it, its work stealing idle) takes 16 ms where aeiou's `getdents` of
+the same 4000 entries take 0.2: on tmpfs the finds measure the walker, not the storage, which
+the report says (D2). *Held:* eight tests in `builder/tests/test_kits.py` (`-k contest`),
+among them a whole contest on this host with a fake IO500 and launcher and the real runner;
+`contest.py` at 98% coverage. *Written after the code,* not before (the end-to-end run on this
+host came first to learn the report's shape). *Not built:* the ceiling and least-clients
+measures of recommendation 7, which are stage B's; a processes arm (A4 measured threads and
+processes equal within noise). Stage A is done; stage B, the ten-node contest, is the user's to
+schedule.
