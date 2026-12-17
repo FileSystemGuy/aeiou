@@ -18198,3 +18198,23 @@ it wrote. The tests use it where installed, `sudo -n setcap` elsewhere (CI). The
 that capture as root (POSIX AIO's uprobes need `CAP_SYS_ADMIN`; the host's fault-around) are
 now named `..._as_root`, and `dev.sh`'s new word `ebpf-root` leaves out those alone; CI runs
 all fifteen. Held by `builder/tests/test_grant_ebpf.py` (every refusal, the bytes).
+
+*Stage B begun (2026-12-16, the user's "go ahead with the clock then stage B", then "record
+the gaps and fix the clock warning first").* The answer key of the blind digest test committed
+before the digest ran (4123bf9); its first run and the six gaps it found are
+`IO500_REGISTER.md` G18 to G23. *Decided by building G18, the user's go:* (1) a digest's lane is
+in the trace's line order, never re-sorted by stamps, since a lane's calls are sequential and
+strace writes them as they return, so its lines are their order whatever the wall clock did;
+(2) a capture watches its host's clocks and warns, not refuses: a step is a jump of the wall
+clock against the monotonic clock over 20 ms within 200 ms (slewing moves 0.1 ms in that time),
+a rate is wrong past 0.1% against `CLOCK_MONOTONIC_RAW` (NTP's frequency limit is 0.05%), and
+the warning says what each does to the trace (a step moves strace's times but not their order,
+and not the eBPF source's monotonic stamps; a rate scales every duration). Refusing was
+weighed and not taken: the trace is still right in its order and sizes, which is most of what
+a digest reads. *The cause on this host,* the user's question: `adjtimex`'s tick set to 10,599
+µs (6% fast) by something on the host, and timesyncd stepping the clock back each 32 s poll.
+~~who sets the tick is the user's to find~~ Found and fixed with the user the same day (the
+user: "Can we fix the problem in addition to testing the workaround?"): WSL's sync to the
+Windows clock and timesyncd's to NTP fought, Windows being 1.07 s off NTP with `w32time` not
+running; timesyncd disabled and `w32time` started, the clock is nominal (register G18). G19 to
+G21 and G23 are open for design; G22 proposed a stated limit.

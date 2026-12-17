@@ -389,6 +389,80 @@ pub fn clock_state() -> Value {
     })
 }
 
+/// One reading of the three clocks, seconds: the wall clock, the monotonic clock (the system's,
+/// slewed by NTP and scaled by `adjtimex`'s tick), and the raw hardware counter.
+#[derive(Debug, Clone, Copy)]
+pub struct ClockSample {
+    pub wall: f64,
+    pub mono: f64,
+    pub raw: f64,
+}
+
+impl ClockSample {
+    pub fn now() -> ClockSample {
+        let read = |id| {
+            let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+            unsafe { libc::clock_gettime(id, &mut ts) };
+            ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+        };
+        ClockSample { mono: read(libc::CLOCK_MONOTONIC), wall: read(libc::CLOCK_REALTIME), raw: read(libc::CLOCK_MONOTONIC_RAW) }
+    }
+}
+
+/// A step of the wall clock: at `at` (the wall clock after it), by `by` seconds.
+#[derive(Debug, Clone, Copy)]
+pub struct ClockStep {
+    pub at: f64,
+    pub by: f64,
+}
+
+/// How often the capture samples the clocks, and the least jump of the wall clock against the
+/// monotonic one between two samples that is a step: slewing moves it 500 ppm at most, 0.1 ms
+/// a sample.
+pub const CLOCK_SAMPLE: std::time::Duration = std::time::Duration::from_millis(200);
+const STEP_S: f64 = 0.02;
+
+/// The wall clock's steps among `samples`.
+pub fn clock_steps(samples: &[ClockSample]) -> Vec<ClockStep> {
+    samples
+        .windows(2)
+        .filter_map(|w| {
+            let by = (w[1].wall - w[1].mono) - (w[0].wall - w[0].mono);
+            (by.abs() > STEP_S).then_some(ClockStep { at: w[1].wall, by })
+        })
+        .collect()
+}
+
+/// The system clock's rate against the hardware counter between two samples, ppm: NTP's
+/// correction keeps it within 500 ppm; past that, `adjtimex`'s tick is set off nominal and every
+/// duration the system measures is off by it.
+pub fn clock_rate_ppm(a: &ClockSample, b: &ClockSample) -> Option<f64> {
+    let raw = b.raw - a.raw;
+    (raw > 0.0).then(|| ((b.mono - a.mono) / raw - 1.0) * 1e6)
+}
+
+/// What the clock's steps and rate do to a capture by `source`, one warning each.
+pub fn clock_warnings(steps: &[ClockStep], rate_ppm: Option<f64>, source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // the largest, the first of equals
+    if let Some(big) = steps.iter().fold(None::<&ClockStep>, |m, s| if m.is_some_and(|m| m.by.abs() >= s.by.abs()) { m } else { Some(s) }) {
+        let head = format!("the wall clock stepped {} time(s) during the capture (largest {:+.3} s)", steps.len(), big.by);
+        out.push(if source == "ebpf" {
+            format!("{head}: the eBPF source stamps with the monotonic clock, so the trace's times are not moved by it")
+        } else {
+            format!("{head}: strace stamps each call with the wall clock, so the times on either side of a step are off by it (the calls' order in the trace is still right); the eBPF source stamps with the monotonic clock (--source ebpf), or keep the host's clock from stepping")
+        });
+    }
+    if let Some(r) = rate_ppm.filter(|r| r.abs() > 1000.0) {
+        out.push(format!(
+            "the system clock runs {:.2}% {} against the hardware counter (adjtimex's tick is off nominal: NTP alone keeps it within 0.05%): every duration in this trace is off by that much",
+            r.abs() / 1e4,
+            if r > 0.0 { "fast" } else { "slow" }
+        ));
+    }
+    out
+}
+
 /// The wall clock minus the monotonic clock, seconds: what turns a monotonic time into a wall
 /// time, and how far the wall clock was stepped between two readings.
 pub fn realtime_minus_monotonic() -> f64 {
@@ -1276,6 +1350,22 @@ pub fn run(o: Opts) -> Result<i32> {
     let anchor_id = o.capture_id.clone().unwrap_or_else(|| format!("{host}-{}", std::process::id()));
     let mut anchors: Vec<Value> = o.endpoints.iter().map(|(u, _)| crate::requests::anchor(u, &format!("aeiou-anchor-{anchor_id}-start"))).collect();
     let start = json!({"realtime": unix_now(), "realtime_minus_monotonic": realtime_minus_monotonic()});
+    // the clocks watched while the command runs: the wall clock's steps and the system clock's rate
+    let clock_stop = Arc::new(AtomicBool::new(false));
+    let clock_watch = {
+        let stop = clock_stop.clone();
+        std::thread::Builder::new().name("clock-watch".into()).spawn(move || {
+            let first = ClockSample::now();
+            let (mut prev, mut steps) = (first, Vec::new());
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(CLOCK_SAMPLE);
+                let now = ClockSample::now();
+                steps.extend(clock_steps(&[prev, now]));
+                prev = now;
+            }
+            (first, prev, steps)
+        })?
+    };
     let bin = out.join(crate::ebpf::FILE);
     let stop = Arc::new(AtomicBool::new(false));
     let (pid, mut strace_child, reader) = match probes.as_mut() {
@@ -1384,6 +1474,13 @@ pub fn run(o: Opts) -> Result<i32> {
         _ => None,
     };
     let end = json!({"realtime": unix_now(), "realtime_minus_monotonic": realtime_minus_monotonic()});
+    clock_stop.store(true, Ordering::Relaxed);
+    let (clock_first, clock_last, clock_steps_seen) = clock_watch.join().map_err(|_| anyhow!("the clock watch panicked"))?;
+    let clock_rate = clock_rate_ppm(&clock_first, &ClockSample::now()).or(clock_rate_ppm(&clock_first, &clock_last));
+    let clock_said = clock_warnings(&clock_steps_seen, clock_rate, &o.source.name);
+    for w in &clock_said {
+        say(&format!("WARNING: {w}"));
+    }
     let exit = exit_of(status);
     anchors.extend(o.endpoints.iter().map(|(u, _)| crate::requests::anchor(u, &format!("aeiou-anchor-{anchor_id}-end"))));
     let requests = match &library {
@@ -1424,7 +1521,13 @@ pub fn run(o: Opts) -> Result<i32> {
 
     let (bytes, sha) = sha256_file(&trace)?;
     let environment: serde_json::Map<String, Value> = ENVIRONMENT.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), json!(v)))).collect();
-    let mut clock = json!({"start": checks.iter().find(|c| c.name == "clock").map(|c| c.detail.clone()), "end": clock_end});
+    let mut clock = json!({
+        "start": checks.iter().find(|c| c.name == "clock").map(|c| c.detail.clone()),
+        "end": clock_end,
+        "steps": clock_steps_seen.iter().map(|s| json!({"at": s.at, "by": s.by})).collect::<Vec<_>>(),
+        "rate_ppm": clock_rate,
+        "warnings": clock_said,
+    });
     if let Some(off) = &offset {
         clock["offset_to_rank_0"] = off.clone();
     }
@@ -1605,6 +1708,35 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A step is the wall clock jumping against the monotonic clock between two samples by more
+    /// than slewing can move it; a slew, however long, is none. The rate is the system clock's
+    /// against the hardware counter, in ppm (found on a WSL2 host 2026-12-16: tick 10599, +6%).
+    #[test]
+    fn the_clock_watch_finds_steps_and_the_clocks_rate() {
+        let s = |wall: f64, mono: f64| ClockSample { wall, mono, raw: mono };
+        let samples = [s(1000.0, 10.0), s(1000.2, 10.2), s(999.6, 10.4), s(999.8, 10.6), s(1000.0, 10.8), s(1001.0, 11.0)];
+        let steps = clock_steps(&samples);
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!((steps[0].by + 0.8).abs() < 1e-9 && (steps[0].at - 999.6).abs() < 1e-9);
+        assert!((steps[1].by - 0.8).abs() < 1e-9);
+        // slewing at NTP's limit, 500 ppm, for an hour: no step
+        let slow: Vec<ClockSample> = (0..18000).map(|i| s(1000.0 + i as f64 * 0.2 * 1.0005, 10.0 + i as f64 * 0.2)).collect();
+        assert!(clock_steps(&slow).is_empty());
+        assert!(clock_steps(&[]).is_empty() && clock_steps(&samples[..1]).is_empty());
+        let a = ClockSample { wall: 0.0, mono: 100.0, raw: 100.0 };
+        let b = ClockSample { wall: 0.0, mono: 110.6, raw: 110.0 };
+        assert!((clock_rate_ppm(&a, &b).unwrap() - 60_000.0).abs() < 1e-6);
+        assert_eq!(clock_rate_ppm(&a, &a), None);
+        let w = clock_warnings(&steps, Some(60_000.0), "strace");
+        assert!(w[0].contains("stepped 2 time(s)") && w[0].contains("largest -0.800 s") && w[0].contains("--source ebpf"), "{w:?}");
+        assert!(w[1].contains("runs 6.00% fast") && w[1].contains("every duration"), "{w:?}");
+        let e = clock_warnings(&steps, Some(100.0), "ebpf");
+        assert_eq!(e.len(), 1);
+        assert!(e[0].contains("the eBPF source stamps with the monotonic clock"), "{e:?}");
+        assert!(clock_warnings(&[], Some(-400.0), "strace").is_empty());
+        assert!(clock_warnings(&[], Some(-1500.0), "strace")[0].contains("runs 0.15% slow"));
+    }
 
     #[test]
     fn a_root_the_application_removed_is_said_removed_and_an_unchanged_one_says_nothing() {

@@ -150,6 +150,10 @@ fn a_capture_writes_the_trace_and_its_record_and_exits_with_the_command_s_status
     assert!(rec["mountstats"].as_str().unwrap().contains("untraced"));
     assert!(rec["not_seen"].as_array().unwrap().iter().any(|v| v.as_str().unwrap().contains("mapped")), "{}", rec["not_seen"]);
     assert!(rec["host"]["kernel"].is_string() && rec["host"]["cpus"].is_number());
+    // the clocks watched while the command ran: the wall clock's steps, the clock's rate, and
+    // what they did to the trace (on a sound host, none)
+    let c = &rec["clock"];
+    assert!(c["steps"].is_array() && c["rate_ppm"].is_number() && c["warnings"].is_array(), "{c}");
     assert_eq!(rec["waivers"], serde_json::json!(["alone", "clock"]));
     for c in ["source", "root", "output-local", "output-outside-roots", "space"] {
         assert_eq!(check(&rec, c)["ok"], true, "{c}: {}", check(&rec, c));

@@ -2503,8 +2503,11 @@ numbers; the order is this note's.
     `workloads/benchmarks/io500/kit/contest.py`, three arms (IO500, IO500 rebuilt without its
     four verifying flags at the first round's counts, aeiou's `suite` at the same counts) in
     rotated rounds, each phase scored IO500's way with its spread, the client's CPU, shipped in
-    the tarball, and its `QUICKSTART.md` section. Stage A done. Next: stage B, the ten-node
-    contest, for the user to schedule.
+    the tarball, and its `QUICKSTART.md` section. Stage A done. ~~Next: stage B, the ten-node
+    contest, for the user to schedule.~~ Stage B, the analysis (additions 1, 2, 6, 7), begun
+    2026-12-16 on the laptop: the answer key, the blind digest's first run, gaps G18 to G23
+    (`IO500_REGISTER.md`), G18 fixed (a digest's lane in line order; the capture's clock
+    warnings). The ten-node contest waits for the user's hardware.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

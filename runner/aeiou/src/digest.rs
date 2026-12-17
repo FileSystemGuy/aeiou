@@ -1041,8 +1041,9 @@ impl Digester {
     fn lanes_out(&self) -> Vec<Value> {
         let mut out = Vec::new();
         for (lane, units) in &self.lanes {
-            let mut units: Vec<&Unit> = units.iter().map(|u| u.as_ref().expect("every unit folded")).collect();
-            units.sort_by_key(|u| u.first);
+            // in the trace's order (a lane's slots are taken as its calls come), never by the
+            // stamps: a wall clock stepped during the capture would reorder them
+            let units: Vec<&Unit> = units.iter().map(|u| u.as_ref().expect("every unit folded")).collect();
             let mut phases: Vec<Phase> = Vec::new();
             for u in units {
                 let fresh = match phases.last() {
@@ -2724,6 +2725,39 @@ pub fn render(doc: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lane's phases are in the order its calls are in the trace, whatever their stamps say:
+    /// a host's wall clock stepped back during the capture (strace stamps with it) must not
+    /// reorder them (found in IO500's blind test, 2026-12-16: a 0.81 s step put mdtest-hard-stat
+    /// after mdtest-easy-delete).
+    #[test]
+    fn a_lanes_phases_follow_the_trace_not_a_stepped_clock() {
+        let mut text = String::new();
+        let mut t = 1_700_000_000.0_f64;
+        for (dir, op) in [("w", "write"), ("w", "write"), ("r", "read"), ("r", "read")] {
+            if dir == "r" && op == "read" && text.contains("/d/r/") == false {
+                t -= 5.0; // the wall clock steps back between the writes and the reads
+            }
+            for i in 0..3 {
+                let path = format!("/d/{dir}/{i}.bin");
+                let flags = if op == "write" { "O_WRONLY|O_CREAT" } else { "O_RDONLY" };
+                text += &format!("100 {t:.6} openat(AT_FDCWD</d>, \"{path}\", {flags}) = 3<{path}> <0.000010>\n");
+                t += 0.001;
+                text += &format!("100 {t:.6} {op}(3<{path}>, \"x\"..., 100) = 100 <0.000010>\n");
+                t += 0.001;
+                text += &format!("100 {t:.6} close(3<{path}>) = 0 <0.000005>\n");
+                t += 0.001;
+            }
+        }
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
+        let templates: Vec<String> = doc["templates"].as_array().unwrap().iter().map(|t| t["template"].as_str().unwrap().to_string()).collect();
+        let phases: Vec<String> = doc["lanes"][0]["phases"].as_array().unwrap().iter().map(|p| templates[p["template"].as_u64().unwrap() as usize].clone()).collect();
+        assert_eq!(phases.first().map(String::as_str), Some("w/{a}.bin"), "{phases:?}");
+        assert_eq!(phases.last().map(String::as_str), Some("r/{a}.bin"), "{phases:?}");
+    }
 
     #[test]
     fn a_path_splits_into_its_template_and_fields() {

@@ -113,6 +113,15 @@ gigabyte free, and no other capture runs on the host. A check that fails starts 
 says why. If you know why and the capture is still worth taking, waive that check by name
 and it is recorded: `--accept clock`. `--check` runs the checks alone, to plan.
 
+While your command runs the tool watches the host's clocks. If the wall clock is stepped
+(a time daemon setting it, not slewing it), strace's times on either side of the step are off
+by it, though the calls' order in the trace stays right; and if the system clock runs fast or
+slow against the hardware counter by more than NTP can explain (0.1%), every duration in the
+trace is off by as much. Either prints a warning at the end and goes into `capture.json`
+(`clock.steps`, `clock.rate_ppm`). The eBPF source stamps with the monotonic clock, so a step
+does not move its times; a wrong rate affects every source. Fix the host's clock and capture
+again when the warning matters to you.
+
 The tool exits with your command's status. Ctrl-C, or a `SIGTERM` sent to the tool (a
 scheduler's time limit), reaches the command; the record says the capture was interrupted,
 and the trace up to then is kept.

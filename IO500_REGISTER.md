@@ -351,3 +351,73 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   stage B, whose ten-node run of real IO500 gives counts; the use cases are written then, those
   counts their defaults and the four stonewall checks their constraints. Until then the example
   cases stand.
+
+### Stage B, the blind digest test (2026-12-16)
+
+The answer key `workloads/benchmarks/io500/kit/digest_key.json` (25 items) was committed
+(4123bf9) before `aeiou-trace digest` ran on any IO500 capture. The first run: standard mode,
+four ranks, `kit/toy.ini`, one strace capture around `mpirun`, the digest given the trace and
+the data root alone (`--no-questions`, no instance roots, no application record). Scored by
+`kit/score_digest.py`: 14 met, 2 missed, 9 judged. Both misses are the key's: O2 calls a
+sequential pass over a whole file `sequential` where the digest's word is `whole`
+(`digest.rs` `class`), and O3's pattern `mdtest-hard/` matched the directory templates, the
+item template's opens being `whole` 8,000 as the key says. Met: every template with its fields
+and counts, every request size, ior-hard's positioned opens, four lanes (one a rank, `mpirun`
+and its daemons nothing on the data directory, L1), the find's walk, nothing outside the data
+directory, no truncation. The gaps the run found:
+
+- **G18, capture and analysis: the wall clock stepped during the capture.** strace stamps
+  each call with the wall clock, and this host's stepped back 0.81 s mid-run; the digest sorted
+  each lane's units by their stamps (`lanes_out`), so it put mdtest-hard-stat after
+  mdtest-easy-delete (L2 missed), though the trace's lines were in order. The capture had
+  recorded the drift (`realtime_minus_monotonic` 1.82 s apart at start and end) and said
+  nothing. The cause on this host (2026-12-16): `adjtimex`'s tick at 10,599 µs where 10,000 is
+  nominal, the system clock 6% fast against the hardware counter, and systemd-timesyncd
+  stepping it back every 32 s poll (offset −1.86 s each time). ~~the tick is being set by
+  something on the host, not yet identified~~ Confirmed the same day: two time-keepers with two
+  references. WSL keeps the guest on the Windows clock by raising the tick while the guest is
+  behind, timesyncd stepped it to NTP, and Windows was 1.07 s off NTP because its time service
+  (`w32time`) was not running. With timesyncd stopped the tick fell to 10,000 within two minutes
+  and the steps ended; the user then disabled timesyncd and started and resynchronized
+  `w32time`, after which the guest is within 1 to 8 ms of three NTP servers, the tick nominal,
+  no step in three minutes watched. A host's problem, not aeiou's; but a cluster's clocks can
+  step too, so: **fixed the same day.** The digest
+  keeps a lane's units in the trace's order (its slots are taken as the calls come), held by
+  `digest::tests::a_lanes_phases_follow_the_trace_not_a_stepped_clock` (red first); every
+  golden digest unchanged. The capture watches the clocks while the command runs (every 200 ms:
+  a step is a jump of the wall clock against the monotonic one over 20 ms between samples,
+  beyond slewing's 0.1 ms), and the system clock's rate against `CLOCK_MONOTONIC_RAW`; a step
+  under strace, or a rate off by over 0.1%, prints a warning saying what it does to the trace,
+  recorded as `clock.steps`, `clock.rate_ppm`, and `clock.warnings` in `capture.json`
+  (`capture::tests::the_clock_watch_finds_steps_and_the_clocks_rate`, red first; a 40 s
+  capture on this host warned of a −1.843 s step and a 6.03% rate). *Also found:* every
+  duration measured on this host by the monotonic clock is 6% long, so the rates of stage A's
+  ceiling test and A6's contest here are 6% low in absolute terms, their comparisons unchanged.
+- **G19, analysis: several writers of one file read as a rewrite.** ior-hard's four ranks
+  write disjoint stripes of one file, each once; the digest's site 8/write says "1 rewritten",
+  `rewrite: overwrite (1 path(s) written again)` (R1 missed). A path written by several lanes
+  is not written again unless a byte range is. Open: the design.
+- **G20, analysis: reads at positions within a file hidden by its other opens.**
+  ior-rnd4K-easy-read's opens (one a rank, about 5,000 to 6,000 positioned 4 KiB reads, each
+  block once, IOR's LFSR) fall into the same `set` site as ior-easy-read's sequential opens of
+  the same files (site 3/read, `size: drawn`); no `within` site describes them, since a
+  `within` site needs the template's one open (K2 missed). Open: the design.
+- **G21, analysis: metadata alone forced into data sites.** mdtest-easy's empty files (create,
+  stat, unlink) and the directories the find walks became `set` sites whose open questions are
+  training's ("does the application revisit a sample within one pass?"), three of the seven
+  questions asked (K3 missed). A template with no data moved needs its own kind or none. Open:
+  the design.
+- **G22, analysis: no relation between ranks.** That a rank's mdtest-easy items are made in
+  the next rank's tree and read and removed by others (F7), or which rank reads which IOR file
+  back (F6), are relations between a lane and a field's value; the digest reports fields and
+  lanes apart (R2, R3 not shown). Proposed a stated limit for now: the abstract author reads it
+  from the source, as A3 did.
+- **G23, analysis: a capture set is not read as one capture.** `CAPTURE.md`'s way for a program
+  with its own launcher, a capture a rank inside `mpirun` sharing a `--capture-id`, works
+  (four captures and `capture-set.json` on one host, 2026-12-16; `--source` must be named and
+  the roots exist before), but `aeiou-trace metrics`, `digest`, and `compare` each read one
+  trace, so its captures are not one workload's. Stage A captured around `mpirun` instead and
+  named the ranks' pids by hand (`--instance-root`). Open: the design.
+
+Still to run: a second capture of a different stonewall and load (D1, D2), an eBPF capture of
+the same run as the strace one's cross-check, and the application records (addition 6).
