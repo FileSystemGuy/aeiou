@@ -1050,7 +1050,7 @@ fn main() {
         }
     };
     let usage_exit = |message: &str| -> ! {
-        eprint!("{}", usage::render(&prog, message, &usage_text()));
+        aeiou::eprint_or_drop!("{}", usage::render(&prog, message, &usage_text()));
         std::process::exit(2)
     };
     if let Some(a) = args.iter().skip(1).find(|a| a.starts_with("--[no-]")) {
@@ -1081,7 +1081,7 @@ fn main() {
                 let bad: Vec<String> = std::env::args_os().skip(1).filter(|a| a.to_str().is_none()).map(|a| format!("{a:?}")).collect();
                 usage_exit(&format!("{}: not UTF-8, where the option takes text (a path may be any bytes)", bad.join(", ")));
             }
-            eprint!("{}", usage::reframe(&e.render().to_string(), &prog, &usage_text()));
+            aeiou::eprint_or_drop!("{}", usage::reframe(&e.render().to_string(), &prog, &usage_text()));
             std::process::exit(2);
         }
     };
@@ -1095,14 +1095,14 @@ fn main() {
             std::process::exit(128 + run::stop_signal().unwrap_or(libc::SIGINT));
         }
         if let Some(run::Interrupted(sig)) = e.downcast_ref::<run::Interrupted>() {
-            eprintln!("{prog}: {e:#}");
+            aeiou::eprintln_or_drop!("{prog}: {e:#}");
             std::process::exit(128 + sig);
         }
         if e.downcast_ref::<run::DidNotPass>().is_some() {
-            eprintln!("{prog}: {e:#}");
+            aeiou::eprintln_or_drop!("{prog}: {e:#}");
             std::process::exit(EXIT_DID_NOT_PASS);
         }
-        eprintln!("{prog}: {e:#}");
+        aeiou::eprintln_or_drop!("{prog}: {e:#}");
         std::process::exit(1);
     }
     // the work is done; only its reader went away (`| head`): quiet, as a tool SIGPIPE stops
@@ -1586,7 +1586,7 @@ fn run_cmd(a: RunCmd, config: Option<&Path>) -> Result<()> {
         match (doc.write(&path, error.as_deref()), &r) {
             (Ok(()), _) => writeln!(stdout(), "report {}", path.display())?,
             (Err(e), Ok(())) => return Err(e),
-            (Err(e), Err(_)) => eprintln!("aeiou run: {e:#}"),
+            (Err(e), Err(_)) => aeiou::eprintln_or_drop!("aeiou run: {e:#}"),
         }
     }
     r
@@ -1626,10 +1626,10 @@ fn stop_watch(rank: i64) {
             let reason = format!("{reason} before the run started");
             if let Some(path) = &report_path(rank) {
                 if let Err(e) = aeiou::report::Doc::default().write(path, Some(&reason)) {
-                    eprintln!("aeiou run: {e:#}");
+                    aeiou::eprintln_or_drop!("aeiou run: {e:#}");
                 }
             }
-            eprintln!("aeiou run: {reason}");
+            aeiou::eprintln_or_drop!("aeiou run: {reason}");
             std::process::exit(128 + sig);
         }
     }
@@ -3062,7 +3062,7 @@ fn warn_incomplete(loaded: &aeiou::Loaded) {
     v.sort_by(|x, y| x.name.cmp(&y.name));
     for t in v {
         if let Some(w) = aeiou::trace::incomplete(t) {
-            eprint!("aeiou: {w}");
+            aeiou::eprint_or_drop!("aeiou: {w}");
         }
     }
 }

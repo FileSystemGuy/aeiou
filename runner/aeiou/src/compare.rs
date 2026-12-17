@@ -318,7 +318,7 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
             *e = e.max(r.distance.unwrap_or(0.0));
         }
     }
-    let no_depth = docs.iter().any(|d| d.get("source").and_then(Value::as_str) == Some("strace") && d.get("chain_gap_us").map_or(true, Value::is_null));
+    let no_depth = docs.iter().any(|d| matches!(d.get("source").and_then(Value::as_str), Some("strace" | "ebpf")) && d.get("chain_gap_us").map_or(true, Value::is_null));
     let (unseen, outside) = (entries(spec, "unseen"), entries(spec, "outside"));
     let mut used: HashSet<(&str, usize)> = HashSet::new();
     let mut listed = |key: &'static str, list: &[(&str, &str)], name: &str| -> Option<String> {
@@ -778,7 +778,7 @@ pub fn describe(doc: &Value) -> String {
     let g = |k: &str| py(doc.get(k).unwrap_or(&Value::Null));
     let roots = doc.get("roots").and_then(Value::as_array).map(|r| r.iter().map(py).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     match doc.get("source").and_then(Value::as_str).unwrap_or("dry-run") {
-        "strace" => format!("strace of {roots} (order: completion; {} instance(s), {} thread(s))", g("instances"), g("contexts")),
+        src @ ("strace" | "ebpf") => format!("{src} {}of {roots} (order: completion; {} instance(s), {} thread(s))", if src == "ebpf" { "capture " } else { "" }, g("instances"), g("contexts")),
         "trace" => format!("trace file {} of {roots} (order: completion; {} instance(s), {} lane(s))", g("trace"), g("instances"), g("contexts")),
         src @ ("minio-audit" | "s3-access") => format!("{src} log of {roots} (order: completion; {} client(s))", g("contexts")),
         src => format!("{src} of {} seed {} gpus {} (order: {})", g("abstract"), g("seed"), g("gpus"), g("order")),

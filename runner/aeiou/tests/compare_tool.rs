@@ -195,6 +195,34 @@ fn templates_pair_by_text_then_by_hand_then_by_shape() {
     assert_eq!((code, err.as_str()), (1, "aeiou-trace compare: --pair pairs the templates of two digests, and B is a metrics document\n"));
 }
 
+/// A reader of standard error that goes away (`2>&1 | head`) is no failure either (stage B,
+/// 2026-12-17: `compare`'s closing line to a closed pipe panicked, status 101): the tool says
+/// what it can, keeps its own status, and with standard output gone too exits a quiet 141.
+#[test]
+fn a_closed_standard_error_keeps_the_tools_own_status() {
+    use std::process::Stdio;
+    let d = crate::common::tmpdir("compare-tool", "stderr-gone");
+    let p = names("s", 28);
+    let a = digest(&d, "a", &reads(100, &shuffled(&p), false), &[]);
+    let b = digest(&d, "b", &reads(100, &p, false), &[]);
+    let run = |stdout_gone: bool| -> Option<i32> {
+        let (err_r, err_w) = std::io::pipe().unwrap();
+        drop(err_r);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou-trace"));
+        c.args(["compare", &a, &b]).stderr(Stdio::from(err_w));
+        if stdout_gone {
+            let (out_r, out_w) = std::io::pipe().unwrap();
+            drop(out_r);
+            c.stdout(Stdio::from(out_w));
+        } else {
+            c.stdout(Stdio::null());
+        }
+        c.status().unwrap().code()
+    };
+    assert_eq!(run(false), Some(1), "the structure differs: its status, not a panic's");
+    assert_eq!(run(true), Some(141));
+}
+
 #[test]
 fn a_digest_against_a_metrics_document_is_judged_on_numbers_alone() {
     let d = crate::common::tmpdir("compare-tool", "numbers");

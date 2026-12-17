@@ -1182,7 +1182,7 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
         Err(e) => {
             // no host (a port probe, a launcher's readiness check): dropped, and the run goes
             // on; only a Hello counts toward the ranks (2026-10-14)
-            eprintln!("coordinator: ignored a connection from {peer} that sent no Hello: {e:#}");
+            crate::eprintln_or_drop!("coordinator: ignored a connection from {peer} that sent no Hello: {e:#}");
             return;
         }
     };

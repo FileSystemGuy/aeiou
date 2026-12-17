@@ -18218,3 +18218,27 @@ user: "Can we fix the problem in addition to testing the workaround?"): WSL's sy
 Windows clock and timesyncd's to NTP fought, Windows being 1.07 s off NTP with `w32time` not
 running; timesyncd disabled and `w32time` started, the clock is nominal (register G18). G19 to
 G21 and G23 are open for design; G22 proposed a stated limit.
+
+*Stage B's analysis gaps, decided (2026-12-17, the user's "approved, start with G25 and the
+pipe fix").* The second and third rounds (strace and eBPF of one run; two stonewalls) added
+G24 to G27 (register). The rule behind four of them: **a fact of one lane is the
+application's choice; what follows how the lanes interleaved, or how fast the run went, is the
+run's, shown and never judged as structure or fitted as a fact.** Decided, in this order:
+(1) G25, a trace in a capture directory takes its source from the record that is its own (file
+and sha256), its waivers in the digest's notes; and every message of the runner and of
+`aeiou-trace` dropped where a closed standard error refuses it (`eprintln_or_drop!`), no longer
+a panic's 101; (2) G24, a set's order judged lane by lane, the merged order shown, and the
+lanes' shares of the set said (disjoint, the same, overlapping); G27, `compare` judges no
+`peak lanes` and no merged order, and calls a different split of one total among the lanes
+"split by the run", reported, never failed; G26, `compare` reports each template's counts and
+each lane's units a phase, and a count that differs where the structure holds is "set by the
+run: a parameter, not a fact to fit"; (3) G19, a rewrite is a byte written again (a path's
+written extents, coalesced, reset by unlink, `O_TRUNC`, or rename; memory per path and
+fragment, never per call), several disjoint writers `new_names` with their number; G20, the
+opens of a template that read at many positions (8 or more) are a `within` site of their own,
+however many; G21, a template that moves no data is a `metadata` site, its items' life (create,
+stat, open, unlink) by phase, items a lane, and an item's lifetime, asking only how many items
+at scale; (4) G23, `metrics`, `digest`, and `compare` read a capture set's directory as one
+capture, lanes named by node and pid, each node's stamps put on rank 0's clock by the offsets
+`capture-set.json` holds, their bounds shown. G22 a stated limit. A golden digest that moves is
+shown to the user before its commit.

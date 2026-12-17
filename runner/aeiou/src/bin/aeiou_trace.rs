@@ -319,6 +319,27 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
     Ok((path.to_string_lossy().into_owned(), cwd))
 }
 
+/// The record of the capture `trace` is the trace of: the `capture.json` beside it, when its
+/// `trace` names this file and this content (`sha` its sha256, made when the record exists);
+/// its source's name and the checks it waived. A record of another trace says nothing of it.
+fn capture_of(trace: &str, sha: Option<&str>) -> Option<(String, Value)> {
+    let path = std::path::Path::new(trace);
+    let rec: Value = serde_json::from_str(&std::fs::read_to_string(path.parent()?.join("capture.json")).ok()?).ok()?;
+    let file = path.file_name()?.to_str()?;
+    if rec["trace"]["file"].as_str() != Some(file) {
+        return None;
+    }
+    let sha = match sha {
+        Some(s) => s.to_string(),
+        None => sha256_of(trace).ok()?,
+    };
+    if rec["trace"]["sha256"].as_str() != Some(sha.as_str()) {
+        return None;
+    }
+    let name = rec["source"]["name"].as_str()?.to_string();
+    Some((name, rec.get("waivers").cloned().unwrap_or(json!([]))))
+}
+
 fn write_out(path: &PathBuf, text: &str) -> Result<()> {
     std::fs::write(path, text).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))
 }
@@ -330,7 +351,7 @@ fn print_out(text: &str) {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
             std::process::exit(EXIT_PIPE);
         }
-        eprintln!("aeiou-trace: standard output: {e}");
+        aeiou::eprintln_or_drop!("aeiou-trace: standard output: {e}");
         std::process::exit(1);
     }
 }
@@ -431,8 +452,13 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         d
     };
     doc["trace"] = json!(trace);
+    if doc.get("source").and_then(Value::as_str) == Some("strace") {
+        if let Some((name, _)) = capture_of(&trace, None) {
+            doc["source"] = json!(name);
+        }
+    }
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
-    eprint!("{}", incomplete("aeiou-trace metrics", held, None, "their calls are counted from position 0, the open's own work not at all"));
+    aeiou::eprint_or_drop!("{}", incomplete("aeiou-trace metrics", held, None, "their calls are counted from position 0, the open's own work not at all"));
     let text = serde_json::to_string_pretty(&doc)? + "\n";
     match &a.out {
         Some(out) => {
@@ -452,7 +478,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         }
         None => print_out(&text),
     }
-    eprint!("{}", secrets("aeiou-trace metrics", &doc["notes"]));
+    aeiou::eprint_or_drop!("{}", secrets("aeiou-trace metrics", &doc["notes"]));
     Ok(())
 }
 
@@ -499,7 +525,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         }
     };
     let h = &s.header;
-    eprint!("{}", incomplete_of("aeiou-trace export", h));
+    aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace export", h));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],
@@ -606,9 +632,13 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         m.check()?;
     }
     let opener = || input.reader();
-    let an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
-    eprint!("{}", incomplete_of("aeiou-trace digest", &an.header));
+    let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+    aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
     let sha = sha256_of(&trace)?;
+    let captured = if an.source == "strace" { capture_of(&trace, Some(&sha)) } else { None };
+    if let Some((name, _)) = &captured {
+        an.captured_by(name);
+    }
     let (mut by, mut at) = (a.answered_by.clone().unwrap_or_else(who), now());
     let o = digest::Opts { epochs, candidates: a.candidates, paths: a.paths };
     let stated = match (&records, &a.application) {
@@ -682,6 +712,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     };
     doc["trace"] = json!(trace);
     doc["trace_sha256"] = json!(sha);
+    if let Some((name, waived)) = captured {
+        doc["notes"]["capture"] = json!({"source": name, "waived": waived});
+    }
     let report = digest::render(&doc);
     if let Some(out) = &a.out {
         write_out(out, &(serde_json::to_string_pretty(&doc)? + "\n"))?;
@@ -691,9 +724,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     } else {
         print_out(&(serde_json::to_string_pretty(&doc)? + "\n"));
     }
-    eprint!("{}", secrets("aeiou-trace digest", &doc["metrics"]["notes"]));
+    aeiou::eprint_or_drop!("{}", secrets("aeiou-trace digest", &doc["metrics"]["notes"]));
     for line in said {
-        eprintln!("{line}");
+        aeiou::eprintln_or_drop!("{line}");
     }
     Ok(())
 }
@@ -844,7 +877,7 @@ fn main() {
         }
     };
     let usage_exit = |message: &str| -> ! {
-        eprint!("{}", usage::render(&prog, message, &usage_text()));
+        aeiou::eprint_or_drop!("{}", usage::render(&prog, message, &usage_text()));
         std::process::exit(2)
     };
     let cli = match Cli::command().try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
@@ -854,7 +887,7 @@ fn main() {
             if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
                 e.exit();
             }
-            eprint!("{}", usage::reframe(&e.render().to_string(), &prog, &usage_text()));
+            aeiou::eprint_or_drop!("{}", usage::reframe(&e.render().to_string(), &prog, &usage_text()));
             std::process::exit(2);
         }
     };
@@ -874,7 +907,7 @@ fn main() {
         if e.downcast_ref::<UsageError>().is_some() {
             usage_exit(&format!("{e:#}"));
         }
-        eprintln!("{prog}: {e:#}");
+        aeiou::eprintln_or_drop!("{prog}: {e:#}");
         std::process::exit(1);
     }
 }

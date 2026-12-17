@@ -2137,6 +2137,13 @@ pub fn strace_only(m: &MetricsOpts) -> Option<&'static str> {
 }
 
 impl Analysis {
+    /// The source a capture's record names for this trace (`aeiou-trace capture`'s `ebpf` writes
+    /// strace's text, which alone says `strace`): the document's and its metrics' (G25).
+    pub fn captured_by(&mut self, source: &str) {
+        self.source = source.to_string();
+        self.metrics["source"] = json!(source);
+    }
+
     /// The `metrics` section: `aeiou-trace metrics` of the same input.
     pub fn metrics(&self) -> &Value {
         &self.metrics

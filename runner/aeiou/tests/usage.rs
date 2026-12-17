@@ -282,7 +282,46 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     let (code, err) = gone(&mut aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "1"], &small[..]].concat()));
     assert_eq!(code, Some(1), "{err}");
     assert!(err.starts_with("aeiou run: "), "{err}");
+    // and with standard error gone as well, still its own status, never a panic's 101 (2026-12-17)
+    let (err_r, err_w) = std::io::pipe().unwrap();
+    drop(err_r);
+    let mut c = aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "1"], &small[..]].concat());
+    assert_eq!(c.stdout(Stdio::null()).stderr(Stdio::from(err_w)).status().unwrap().code(), Some(1));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// No message of the crate's goes through a macro that panics on a closed pipe: `eprintln!`,
+/// `eprint!`, `println!`, `print!` (2026-12-17); standard output through each tool's writer,
+/// standard error through `eprintln_or_drop!` and `eprint_or_drop!` (`lib.rs`).
+#[test]
+fn no_message_goes_through_a_macro_that_panics_on_a_closed_pipe() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = vec![];
+    let mut dirs = vec![src];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                // a module's unit tests may print; the code they test may not
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+                for (n, line) in code.lines().enumerate() {
+                    let l = line.trim_start();
+                    if l.starts_with("//") {
+                        continue;
+                    }
+                    for m in ["eprintln!(", "eprint!(", "println!(", "print!("] {
+                        if line.match_indices(m).any(|(i, _)| i == 0 || !line.as_bytes()[i - 1].is_ascii_alphanumeric() && line.as_bytes()[i - 1] != b'_') {
+                            found.push(format!("{}:{}: {}", p.display(), n + 1, l));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// A run's directory that cannot be made is a usage error before the run, not a failure found

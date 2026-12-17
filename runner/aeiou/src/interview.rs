@@ -51,11 +51,11 @@ pub struct Terminal;
 
 impl Console for Terminal {
     fn say(&mut self, text: &str) {
-        eprintln!("{text}");
+        crate::eprintln_or_drop!("{text}");
     }
 
     fn ask(&mut self, prompt: &str) -> Option<String> {
-        eprint!("{prompt}");
+        crate::eprint_or_drop!("{prompt}");
         let _ = std::io::stderr().flush();
         let mut line = String::new();
         match std::io::stdin().lock().read_line(&mut line) {

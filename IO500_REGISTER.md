@@ -456,10 +456,24 @@ Two gaps found:
   trace in strace's text, and the digest takes its source from the trace's header, `strace`
   when none (`digest.rs`, the metrics' header), not from the `capture.json` beside it; both
   documents say `source: strace`. The digest is meant to be published in place of the trace,
-  so its provenance must be the capture's. Open: small, to fix with the next digest change.
+  so its provenance must be the capture's. ~~Open: small, to fix with the next digest change.~~
+  **Fixed 2026-12-17:** a trace whose `capture.json` beside it names it (file and sha256) takes
+  the record's source, the digest's and its metrics', `metrics`' too, and the digest's notes
+  add `capture` (the source and the checks waived); `compare` describes it as an `ebpf capture`
+  (`trace_tool::a_captures_trace_is_its_sources_and_carries_its_waivers`, red first); this
+  run's eBPF capture digests as `ebpf`, `fault-around` waived.
 
-*Also seen:* `aeiou-trace compare … | head` exits 101, the standard output closed under it
-making `println!` panic; a tool of the suite should end quietly on a closed pipe. Minor, open.
+*Also seen:* `aeiou-trace compare … | head` exits 101, ~~the standard output closed under it
+making `println!` panic~~ standard error closed under its closing line (`2>&1 | head`) making
+`eprintln!` panic; a tool of the suite should end quietly on a closed pipe. ~~Minor, open.~~
+**Fixed 2026-12-17:** every message of the runner and of `aeiou-trace` goes through
+`eprintln_or_drop!` (`lib.rs`), so a tool keeps its own status (`compare_tool::
+a_closed_standard_error_keeps_the_tools_own_status`, `usage::a_reader_that_goes_away_is_a_quiet_141`,
+red first), and `usage::no_message_goes_through_a_macro_that_panics_on_a_closed_pipe` holds
+the crate to it. *Also seen, open:* a capture directory read after its root is gone
+(`--root datafiles`, IO500 removing it) takes the bare name for a bucket and looks for
+`requests.jsonl`; `./datafiles` works. Small: a root not there is a directory's when the
+capture's record says so.
 
 ~~Still to run: the capture of another stonewall and load (D1, D2), and the application records
 (addition 6).~~

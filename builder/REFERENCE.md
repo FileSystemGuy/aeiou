@@ -699,7 +699,8 @@ The trace side of the locality-metrics check (`GRAMMAR_OPTIONS.md` §5.4, `PROJE
 §6 item 14). `aeiou dry-run --metrics-json` gives an abstract's numbers; this gives the same
 numbers, by the definitions of `runner/REFERENCE.md` §10 and in the same document
 (~~`aeiou_metrics: 1`~~ `aeiou_metrics: 2` since 2026-10-22, reuse and popularity over extents
-and, under `--metrics-block`, blocks, `DESIGN_REVIEW.md` §3.79; with `"source": "strace"`), from an `strace` of the application the
+and, under `--metrics-block`, blocks, `DESIGN_REVIEW.md` §3.79; with `"source": "strace"`, or
+`"ebpf"` for an eBPF capture's trace, below), from an `strace` of the application the
 abstract models, and compares two such documents. ~~Standard library only (`aeiou/trace.py`);~~
 *Since 2026-10-29 (`DESIGN_REVIEW.md` §3.89, stage 1):* `aeiou-trace` is a binary of the runner's
 crate (`runner/aeiou/src/bin/aeiou_trace.rs`), and its `metrics` and `export` are Rust: the strace
@@ -728,7 +729,11 @@ guide `CAPTURE.md`). The line by hand stays valid. *Since phase 2, the same day:
 `--endpoint` it also preloads the capture's library, which records the application's HTTP
 request and response heads into `requests.jsonl` (no credential kept), and sends anchor
 `HEAD`s; the readers take the capture directory, its `trace.txt` for a directory's `--root`
-and its `requests.jsonl` for a bucket's.
+and its `requests.jsonl` for a bucket's. *Since 2026-12-17 (`IO500_REGISTER.md` G25):* a
+`trace.txt` whose `capture.json` is beside it and names it (its file and sha256) takes its
+`source` from the record, `metrics`' and `digest`'s, so the eBPF source's trace, in strace's
+text, says `"source": "ebpf"`; the digest's notes add `capture`, the source and the checks the
+capture waived. A record of another trace says nothing of it.
 
 ```
 strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>

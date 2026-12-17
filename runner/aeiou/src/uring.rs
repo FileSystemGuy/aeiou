@@ -842,7 +842,7 @@ impl Drop for Objects {
             s.cancel();
         }
         if !crate::object::quiesce(ABORT_WAIT) {
-            eprintln!("warning: the object engine's uploads were not all aborted within {} s; the store may keep parts of them (an incomplete multipart upload)", ABORT_WAIT.as_secs());
+            crate::eprintln_or_drop!("warning: the object engine's uploads were not all aborted within {} s; the store may keep parts of them (an incomplete multipart upload)", ABORT_WAIT.as_secs());
         }
     }
 }

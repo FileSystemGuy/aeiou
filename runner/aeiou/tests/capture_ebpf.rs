@@ -235,7 +235,12 @@ fn ebpf_gives_the_calls_strace_gives() {
         assert_eq!(b, a, "a lane's ops: strace {a:#?}\nebpf {b:#?}");
     }
     assert_eq!(el, sl);
-    assert_eq!(metrics(&eb, &root), metrics(&st, &root));
+    // the same numbers; each says which source took it (its capture.json's, G25, 2026-12-17)
+    let (mut me, mut ms) = (metrics(&eb, &root), metrics(&st, &root));
+    assert_eq!((me["source"].as_str(), ms["source"].as_str()), (Some("ebpf"), Some("strace")));
+    me["source"] = Value::Null;
+    ms["source"] = Value::Null;
+    assert_eq!(me, ms);
 
     // the trace begins at the command's exec, as strace's does, after the header of its format
     // when io_uring's requests are traced (DESIGN_REVIEW.md §3.98)

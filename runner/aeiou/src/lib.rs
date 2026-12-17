@@ -6,6 +6,26 @@
 //! (`aeiou run`), the payload generator and dataset manifest (`aeiou datagen`), and the
 //! in-process coordinator.
 
+/// `eprintln!` that drops what a closed standard error cannot take (`2>&1 | head`): a tool
+/// cannot say its error stream is gone, so it says nothing of it and keeps its own status,
+/// where `eprintln!` panics (status 101). Every message of the runner and of `aeiou-trace`.
+#[macro_export]
+macro_rules! eprintln_or_drop {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
+/// `eprint!` that drops what a closed standard error cannot take, as `eprintln_or_drop!`.
+#[macro_export]
+macro_rules! eprint_or_drop {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 pub mod applications;
 pub mod ast;
 pub mod aio;

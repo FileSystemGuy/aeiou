@@ -184,7 +184,9 @@ aeiou-trace digest /local/cap-n1/trace.txt --root /mnt/data -o app.digest.json
 
 The digest carries the structure a fit is made from, path templates and counts, never the
 raw paths unless you add `--paths` (**aeiou-trace**(1), digest); on a terminal it asks you
-what the trace cannot decide, and records your answers as yours.
+what the trace cannot decide, and records your answers as yours. Digested in its capture
+directory, the trace says which source took it (`ebpf` or `strace`) and which checks you
+waived, from `capture.json`, so send the digest of the trace as the capture left it.
 
 No file of a capture holds a secret of yours (**aeiou-trace**(1), capture, No secret in a
 capture): `trace.txt` has no `execve` argument list or environment and none of the bytes the

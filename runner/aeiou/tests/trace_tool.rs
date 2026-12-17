@@ -604,6 +604,43 @@ fn digest_prints_the_document_the_report_or_writes_the_file() {
     assert_eq!(doc["sites"][0]["selection"]["verdict"], "consume");
 }
 
+/// A trace in a capture directory takes its source from the capture's record, when the record
+/// is the trace's (its file and sha256): the eBPF source writes strace's text, and its digest
+/// said `strace` (stage B, G25, 2026-12-17). The capture's waivers go with it, in the notes.
+#[test]
+fn a_captures_trace_is_its_sources_and_carries_its_waivers() {
+    let d = tmp("digest-capture");
+    let cap = d.join("cap");
+    std::fs::create_dir(&cap).unwrap();
+    let trace = cap.join("trace.txt");
+    let paths: Vec<String> = (0..12).map(|i| format!("train/s_{i:03}.npz")).collect();
+    std::fs::write(&trace, npz_strace(&paths.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
+    let record = |sha: &str| {
+        let rec = serde_json::json!({"aeiou_capture": 1, "source": {"name": "ebpf", "privilege": "cap_bpf,cap_perfmon"}, "waivers": ["fault-around"],
+                                     "trace": {"file": "trace.txt", "sha256": sha}, "command": {"cwd": "/"}});
+        std::fs::write(cap.join("capture.json"), rec.to_string()).unwrap();
+    };
+    record(&sha256_of(&trace));
+    for given in [s(&cap), s(&trace)] {
+        let o = tool(&["digest", given, "--root", "/d", "--no-questions"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!((doc["source"].as_str(), doc["metrics"]["source"].as_str()), (Some("ebpf"), Some("ebpf")), "{given}");
+        assert_eq!(doc["notes"]["capture"], serde_json::json!({"source": "ebpf", "waived": ["fault-around"]}), "{given}");
+        let o = tool(&["metrics", given, "--root", "/d"]);
+        let m: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(m["source"], "ebpf", "{given}");
+    }
+    let out = d.join("e.json");
+    assert_eq!(tool(&["digest", s(&cap), "--root", "/d", "--no-questions", "-o", s(&out)]).status.code(), Some(0));
+    let (line, _) = text(&tool(&["compare", s(&out), s(&out)]));
+    assert!(line.lines().next().unwrap().contains("; ebpf capture of /d (order: completion;"), "{line}");
+    // a record that is not this trace's (another sha256) says nothing of it
+    record("0000");
+    let doc: Value = serde_json::from_slice(&tool(&["digest", s(&trace), "--root", "/d", "--no-questions"]).stdout).unwrap();
+    assert_eq!((doc["source"].as_str(), doc["notes"].get("capture")), (Some("strace"), None));
+}
+
 #[test]
 fn digest_usage_errors_and_failures() {
     let d = tmp("digest-usage");
