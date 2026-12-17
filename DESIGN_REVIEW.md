@@ -18241,4 +18241,12 @@ stat, open, unlink) by phase, items a lane, and an item's lifetime, asking only 
 at scale; (4) G23, `metrics`, `digest`, and `compare` read a capture set's directory as one
 capture, lanes named by node and pid, each node's stamps put on rank 0's clock by the offsets
 `capture-set.json` holds, their bounds shown. G22 a stated limit. A golden digest that moves is
-shown to the user before its commit.
+shown to the user before its commit. *Built (1), then (2), the same day; two points found while building
+(2), on IO500's own captures:* a set's paths are ranked in their natural order, each field
+`split` reads compared as a number or, a hex key, as text, since mdtest's names are not
+zero-padded and as text `file.mdtest.1.10` sorts before `.9`, so even one lane's scan read as
+none (the order is a lane's only if its ranks are right); and a set's `shares` is not judged
+where one side has one lane, since how many lanes share it is the run's like the lane count,
+which was already shown and not judged (the find's directories: one rank walked them under eBPF,
+several under strace). Left open: a verdict a stonewall moves (a read site's `size`, `drawn`
+where ranks stopped at their own counts), register G26.

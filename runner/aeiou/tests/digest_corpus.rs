@@ -20,7 +20,12 @@
 //! its calls' bytes or an `execve`'s lists, as strace does without the capture's
 //! `-e verbose=!execve,execveat -s 0`, has the notes `buffer_contents_printed` and
 //! `execve_arguments_printed` (2026-11-04, brief item 62, `DESIGN_REVIEW.md` §3.97), each
-//! regenerated and checked by script to differ by those notes alone. One thing the
+//! regenerated and checked by script to differ by those notes alone. And four for G24
+//! (2026-12-17, `IO500_REGISTER.md`), a set's order a lane's over the paths' natural order,
+//! each changed in one site's `order` alone: `digest-079a10b1` (one lane reading `s/0.npz` to
+//! `s/11.npz` in order, `other` as text sorts them, now `sequential`), `digest-2897ac13`
+//! (`idx/7.lst` then `12`, ascending now), `digest-27c0168b` and `digest-4b81fde5` (two lanes,
+//! no pair across them), the last three `undecided` as before. One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back
 //! does not keep; the comparison sorts both reports' op lists so.
@@ -57,6 +62,20 @@ fn first_difference(g: &Value, w: &Value) -> String {
     format!("at line {at}:\n  got  {}\n  want {}", gs.lines().nth(at).unwrap_or(""), ws.lines().nth(at).unwrap_or(""))
 }
 
+/// A set's lanes set aside (G24, 2026-12-17): its order a lane's, with its step, its lanes, and
+/// the merged order beside it, and how the lanes share it. A verdict that moved is the golden's.
+fn without_lanes_of_sets(doc: &mut Value) {
+    for s in doc["sites"].as_array_mut().unwrap() {
+        if s["kind"] == "set" {
+            assert!(s["shares"].is_object() && s["order"]["merged"].is_object(), "a set's shares and merged order");
+            s.as_object_mut().unwrap().remove("shares");
+            for k in ["step", "lanes", "merged"] {
+                s["order"].as_object_mut().unwrap().remove(k);
+            }
+        }
+    }
+}
+
 /// The document without what version 2 adds.
 fn as_version_1(mut doc: Value) -> Value {
     assert_eq!(doc["aeiou_digest"], json!(2));
@@ -67,6 +86,7 @@ fn as_version_1(mut doc: Value) -> Value {
         assert!(s["facts"].is_array(), "a site's facts");
         s.as_object_mut().unwrap().remove("facts");
     }
+    without_lanes_of_sets(&mut doc);
     // a template's `space`, what its calls did to the space its files hold (2026-11-02,
     // `DESIGN_REVIEW.md` §3.92; `trace_tool.rs` holds it)
     for t in doc["templates"].as_array_mut().unwrap() {
@@ -194,7 +214,8 @@ fn every_golden_interview_is_reproduced() {
         let o = digest::Opts { epochs: o["epochs"].as_i64().unwrap(), candidates: o["candidates"].as_i64(), paths: o["paths"].as_bool().unwrap() };
         let mut io = Scripted { lines: strs(&want["lines"]).into(), said: vec![], asked: vec![] };
         let application = Some(want["application"].clone()).filter(|a| !a.is_null());
-        let (doc, answers) = interview::interview(&an, &mut io, &o, want["by"].as_str().unwrap(), want["at"].as_str().unwrap(), held.as_ref().map(|(_, r)| r), application);
+        let (mut doc, answers) = interview::interview(&an, &mut io, &o, want["by"].as_str().unwrap(), want["at"].as_str().unwrap(), held.as_ref().map(|(_, r)| r), application);
+        without_lanes_of_sets(&mut doc);
         let w = &want["want"];
         assert_eq!(io.said, strs(&w["said"]), "{name}: said");
         assert_eq!(io.asked, strs(&w["asked"]), "{name}: asked");

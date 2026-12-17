@@ -1236,33 +1236,102 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, not
     out
 }
 
-fn order_of(epochs: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
-    let (mut pairs, mut asc, mut one) = (0i64, 0i64, 0i64);
-    for e in epochs {
+/// Adjacent pairs of `seqs` by rank: how many, how many ascend, how many step by one, and the
+/// positive steps' counts.
+fn pair_stats<'a>(seqs: impl IntoIterator<Item = &'a Vec<u32>>, ranks: &HashMap<u32, i64>) -> (i64, i64, i64, BTreeMap<i64, i64>) {
+    let (mut pairs, mut asc, mut one, mut steps) = (0i64, 0i64, 0i64, BTreeMap::new());
+    for e in seqs {
         for w in e.windows(2) {
             pairs += 1;
             let delta = ranks[&w[1]] - ranks[&w[0]];
             asc += i64::from(delta > 0);
             one += i64::from(delta == 1);
+            if delta > 0 {
+                *steps.entry(delta).or_insert(0) += 1;
+            }
         }
     }
+    (pairs, asc, one, steps)
+}
+
+/// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
+/// the set, more a lane's share of a scan split among lanes), `permuted` when half ascend and
+/// few step by one, else `other`.
+fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>)) {
     let ratio = |x: i64| if pairs > 0 { json!(x as f64 / pairs as f64) } else { Value::Null };
-    let mut out = json!({"pairs": pairs, "ascending": ratio(asc), "step_of_one": ratio(one)});
+    out["pairs"] = json!(pairs);
+    out["ascending"] = ratio(asc);
+    out["step_of_one"] = ratio(one);
     if pairs < 8 {
         out["verdict"] = json!("undecided");
         out["settles"] = json!("at least 8 consecutive touches within one pass");
-        return out;
+        return;
     }
     let (a, s) = (asc as f64 / pairs as f64, one as f64 / pairs as f64);
-    if s >= 0.9 {
+    // the commonest step, the smallest among equals
+    let (step, n) = steps.iter().fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
+    if n as f64 / pairs as f64 >= 0.9 {
         out["verdict"] = json!("sequential");
+        out["step"] = json!(step);
     } else if (a - 0.5).abs() <= 3.0 * (0.25 / pairs as f64).sqrt() && s < 0.2 {
         out["verdict"] = json!("permuted");
     } else {
         out["verdict"] = json!("other");
         out["note"] = json!("neither a scan (steps of one) nor a permutation (half the pairs ascending): interleaved scans, or a sort the trace does not show");
     }
+}
+
+/// A set's order (G24, 2026-12-17): each lane's, over the lane's own passes (a pass ends where
+/// the lane touches a path again), so lanes that each scan their share read as the scans they
+/// are; the lanes' interleaving, the merged passes' order, is the run's, shown as `merged` and
+/// never the verdict.
+fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
+    let own: Vec<Vec<u32>> = lanes.iter().flat_map(|l| epochs_of(l)).collect();
+    let mut out = json!({});
+    order_verdict(&mut out, pair_stats(&own, ranks));
+    out["lanes"] = json!(lanes.len());
+    let mut m = json!({});
+    order_verdict(&mut m, pair_stats(merged, ranks));
+    for k in ["settles", "note"] {
+        m.as_object_mut().unwrap().remove(k);
+    }
+    out["merged"] = m;
     out
+}
+
+/// How a set's lanes share its paths: `one_lane`, `disjoint` (no path touched by two lanes),
+/// `same` (every lane every path), or `overlapping`; with each lane's touches, which follow
+/// the run where lanes take work as they free (G27).
+fn shares_of(lanes: &[Vec<u32>]) -> Value {
+    let sets: Vec<HashSet<u32>> = lanes.iter().map(|l| l.iter().copied().collect()).collect();
+    let verdict = if sets.len() <= 1 {
+        "one_lane"
+    } else if sets.iter().map(HashSet::len).sum::<usize>() == sets.iter().flatten().collect::<HashSet<_>>().len() {
+        "disjoint"
+    } else if sets.iter().all(|x| *x == sets[0]) {
+        "same"
+    } else {
+        "overlapping"
+    };
+    json!({"lanes": lanes.len(), "verdict": verdict, "touches": lanes.iter().map(Vec::len).collect::<Vec<_>>()})
+}
+
+/// Paths in their natural order (G24): by their fields as `split` reads them, a number as the
+/// number it is (`f.10` after `f.9`, zero-padded or not) and a hex key as its text; paths of
+/// different keys by their text.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let ((ka, fa), (kb, fb)) = (split(a), split(b));
+    if ka != kb {
+        return a.cmp(b);
+    }
+    let num = |t: &str| t.trim_start_matches('0').len();
+    for (&(ha, x), &(_, y)) in fa.iter().zip(&fb) {
+        let c = if ha { x.cmp(y) } else { num(x).cmp(&num(y)).then(x.trim_start_matches('0').cmp(y.trim_start_matches('0'))).then(x.len().cmp(&y.len())) };
+        if c.is_ne() {
+            return c;
+        }
+    }
+    std::cmp::Ordering::Equal
 }
 
 fn size_of(touches: &[&Touch]) -> Value {
@@ -1571,12 +1640,23 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
         "set" => {
             let epochs_seen = epochs_of(&paths);
             let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
-            sorted.sort_by(|a, b| tp.paths[*a as usize].cmp(&tp.paths[*b as usize]));
+            sorted.sort_by(|a, b| natural_cmp(&tp.paths[*a as usize], &tp.paths[*b as usize]));
             let ranks: HashMap<u32, i64> = sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect();
+            // each lane's paths in time order, the lanes in the order they first touched the set
+            let mut lane_of: Vec<i64> = vec![];
+            let mut by_lane: HashMap<i64, Vec<u32>> = HashMap::default();
+            for (t, &p) in touches.iter().zip(&paths) {
+                by_lane.entry(t.lane).or_insert_with(|| {
+                    lane_of.push(t.lane);
+                    vec![]
+                }).push(p);
+            }
+            let lanes: Vec<Vec<u32>> = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).collect();
             let c = facts.get("candidates").copied().or(candidates);
             s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
             s["selection"] = selection_of(&paths, &epochs_seen, c, notes, tp.id);
-            s["order"] = order_of(&epochs_seen, &ranks);
+            s["order"] = order_of(&lanes, &epochs_seen, &ranks);
+            s["shares"] = shares_of(&lanes);
             s["size"] = size_of(&touches);
             s["projection"] = json!({"candidates": c, "passes": facts.get("passes").copied().unwrap_or(epochs)});
             if hex_name && part.phase.is_none() {
@@ -2637,10 +2717,22 @@ pub fn render(doc: &Value) -> String {
         if o["pairs"].as_i64().unwrap_or(0) != 0 {
             line += &format!(" (ascending {:.2} of {} pairs, step of one {:.2})", o["ascending"].as_f64().unwrap_or(0.0), o["pairs"], o["step_of_one"].as_f64().unwrap_or(0.0));
         }
+        if let Some(k) = o.get("step").and_then(Value::as_i64).filter(|&k| k != 1) {
+            line += &format!(", a step of {k}");
+        }
+        // a lane's order over several lanes (G24): the lanes' interleaving beside it, the run's
+        if let Some(n) = o.get("lanes").and_then(Value::as_i64).filter(|&n| n > 1) {
+            line += &format!("; each lane's, over {n} lanes (merged, the run's interleaving: {})", py(&o["merged"]["verdict"]));
+        }
         if let Some(n) = o.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
             line += &format!("; {n}");
         }
         out.push(line + &asserted_text(o));
+        let sh = &s["shares"];
+        if sh["lanes"].as_i64().unwrap_or(0) > 1 {
+            let t: Vec<String> = sh["touches"].as_array().map(|a| a.iter().map(|x| x.to_string()).collect()).unwrap_or_default();
+            out.push(format!("    shares: {} over {} lanes (touches a lane {}, which the run may split)", py(&sh["verdict"]), sh["lanes"], t.join(", ")));
+        }
         out.push(size_line(&s["size"]));
     }
     let pr = &doc["projection"];
@@ -2764,6 +2856,84 @@ mod tests {
         let phases: Vec<String> = doc["lanes"][0]["phases"].as_array().unwrap().iter().map(|p| templates[p["template"].as_u64().unwrap() as usize].clone()).collect();
         assert_eq!(phases.first().map(String::as_str), Some("w/{a}.bin"), "{phases:?}");
         assert_eq!(phases.last().map(String::as_str), Some("r/{a}.bin"), "{phases:?}");
+    }
+
+    /// The first site of an strace in which each `(pid, path)` is an open, a read, and a close,
+    /// a millisecond apart, in the order given.
+    fn first_set(reads: &[(u32, String)]) -> Value {
+        let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
+        for (pid, p) in reads {
+            let path = format!("/d/{p}");
+            text += &format!("{pid} {t:.6} openat(AT_FDCWD</d>, \"{path}\", O_RDONLY) = 3<{path}> <0.000010>\n");
+            text += &format!("{pid} {:.6} read(3<{path}>, \"x\"..., 100) = 100 <0.000010>\n", t + 0.0002);
+            text += &format!("{pid} {:.6} close(3<{path}>) = 0 <0.000005>\n", t + 0.0004);
+            t += 0.001;
+        }
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
+        doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "set").cloned().unwrap_or_else(|| panic!("no set site: {doc}"))
+    }
+
+    /// G24 (stage B, 2026-12-17): a set's order is each lane's own, the lanes' interleaving shown
+    /// and never judged; how the lanes share the set is said. IO500's mdtest-easy: four ranks,
+    /// each making its own items in order in its own tree, read as `permuted` or `other` merged.
+    #[test]
+    fn a_sets_order_is_each_lanes_own_and_its_shares_are_said() {
+        // four lanes, each scanning its own share (names not zero-padded: f.10 after f.9)
+        let mut reads = vec![];
+        for i in 0..12 {
+            for lane in 0..4u32 {
+                reads.push((100 + lane, format!("t{lane}/f.{i}")));
+            }
+        }
+        let s = first_set(&reads);
+        assert_eq!(s["order"]["verdict"], "sequential", "{}", s["order"]);
+        assert_eq!((s["order"]["step"].as_i64(), s["order"]["lanes"].as_i64()), (Some(1), Some(4)), "{}", s["order"]);
+        assert!(s["order"]["merged"]["verdict"].is_string() && s["order"]["merged"]["verdict"] != "sequential", "{}", s["order"]);
+        assert_eq!(s["shares"], serde_json::json!({"lanes": 4, "verdict": "disjoint", "touches": [12, 12, 12, 12]}));
+        let report = render(&serde_json::json!({"sites": [s.clone()], "templates": [], "lanes": [], "notes": {}}));
+        assert!(report.contains("order: sequential (ascending 1.00 of 44 pairs, step of one 1.00); each lane's, over 4 lanes (merged, the run's interleaving: other)"), "{report}");
+        assert!(report.contains("    shares: disjoint over 4 lanes (touches a lane 12, 12, 12, 12, which the run may split)"), "{report}");
+
+        // four workers taking every fourth of one sorted list: each lane a scan of step 4
+        let reads: Vec<(u32, String)> = (0..48).map(|i| (100 + (i % 4) as u32, format!("s/f.{i}"))).collect();
+        let s = first_set(&reads);
+        assert_eq!((s["order"]["verdict"].as_str(), s["order"]["step"].as_i64()), (Some("sequential"), Some(4)), "{}", s["order"]);
+        assert_eq!(s["order"]["merged"]["verdict"], "sequential", "{}", s["order"]);
+        assert_eq!(s["shares"]["verdict"], "disjoint");
+
+        // one lane, names not zero-padded, in their numeric order: a scan, not a shuffle
+        let reads: Vec<(u32, String)> = (0..20).map(|i| (100, format!("s/f.{i}"))).collect();
+        let s = first_set(&reads);
+        assert_eq!((s["order"]["verdict"].as_str(), s["order"]["step"].as_i64()), (Some("sequential"), Some(1)), "{}", s["order"]);
+        assert_eq!(s["shares"], serde_json::json!({"lanes": 1, "verdict": "one_lane", "touches": [20]}));
+
+        // two lanes, each reading every path in its own shuffle: each permuted, the set the same
+        let shuffle = |m: u64| -> Vec<usize> {
+            let mut idx: Vec<usize> = (0..40).collect();
+            idx.sort_by_key(|i| (*i as u64).wrapping_mul(m) & 0xffff_ffff);
+            idx
+        };
+        let (a, b) = (shuffle(2654435761), shuffle(2246822519));
+        let reads: Vec<(u32, String)> = (0..40).flat_map(|k| [(100, format!("s/f.{}", a[k])), (101, format!("s/f.{}", b[k]))]).collect();
+        let s = first_set(&reads);
+        assert_eq!(s["order"]["verdict"], "permuted", "{}", s["order"]);
+        assert_eq!(s["shares"]["verdict"], "same");
+    }
+
+    #[test]
+    fn paths_sort_by_their_fields() {
+        use std::cmp::Ordering::*;
+        assert_eq!(natural_cmp("s/f.9", "s/f.10"), Less);
+        assert_eq!(natural_cmp("s/f.010", "s/f.9"), Greater);
+        assert_eq!(natural_cmp("s/f.10", "s/f.010"), Less);
+        assert_eq!(natural_cmp("t1/f.2", "t0/f.30"), Greater);
+        assert_eq!(natural_cmp("s/f.3", "s/f.3"), Equal);
+        // a hex key is text: no number is read out of it
+        assert_eq!(natural_cmp("kv/3f2a9c0e1b7d4e6f8a9b0c1d2e3f4a5b.pt", "kv/0000111122223333444455556666777a.pt"), Greater);
+        assert_eq!(natural_cmp("a/x", "b/1"), Less);
     }
 
     #[test]

@@ -138,10 +138,10 @@
     ],
     "kind": "set",
     "order": {
-     "ascending": 0.6,
-     "pairs": 5,
+     "ascending": 1.0,
+     "pairs": 4,
      "settles": "at least 8 consecutive touches within one pass",
-     "step_of_one": 0.0,
+     "step_of_one": 1.0,
      "verdict": "undecided"
     },
     "phase": null,

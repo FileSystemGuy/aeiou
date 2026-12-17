@@ -92,7 +92,7 @@ aeiou/src/
   interview.rs the digest's questions on a terminal and the answers file (`aeiou_answers: 1`)
   applications.rs  the application records (`applications/`), built into the crate by `build.rs`
   compare.rs   `aeiou-trace compare`: two digests' structure (templates paired, verdicts, op
-               kinds, motifs, peak lanes) and any two documents' numbers, the tolerances
+               kinds, motifs; peak lanes and counts shown, the run's) and any two documents' numbers, the tolerances
   emit.rs      `aeiou dry-run --emit-trace`: the op stream as a trace file (§13)
   capture.rs   `aeiou-trace capture`: the command under strace, the record, the checks, several
                nodes over the coordinator (`DESIGN_REVIEW.md` §3.96)

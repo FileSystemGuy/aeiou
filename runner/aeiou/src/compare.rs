@@ -420,6 +420,11 @@ impl Structure {
     pub fn differences(&self) -> usize {
         self.pairs.iter().flat_map(|p| &p.aspects).filter(|x| x.verdict == "different").count() + self.unpaired_a.len()
     }
+
+    /// The aspects whose verdict is `verdict`: what the run set or split, shown, never a difference.
+    pub fn the_runs(&self, verdict: &str) -> usize {
+        self.pairs.iter().flat_map(|p| &p.aspects).filter(|x| x.verdict == verdict).count()
+    }
 }
 
 fn text_of(t: &Value) -> &str {
@@ -548,6 +553,8 @@ fn compare_sites(sa: &[&Value], sb: &[&Value], out: &mut Vec<Aspect>) {
                 None => "undecided".into(),
             };
             let (verdict, note) = match (&ea, &eb) {
+                // how many lanes share a set is the run's where one did it all (G27)
+                (Some((x, _)), Some((y, _))) if name == "shares" && x != y && (x == "one_lane" || y == "one_lane") => ("shown", "one lane on one side".to_string()),
                 (Some((x, ax)), Some((y, ay))) => (same(x == y), if *ax || *ay { "assertion".to_string() } else { String::new() }),
                 (None, None) => ("not compared", "both undecided".into()),
                 (None, _) => ("not compared", "A undecided".into()),
@@ -597,11 +604,57 @@ fn compare_pair(da: &Value, ta: &Value, db: &Value, tb: &Value, by: &'static str
     let motifs = |p: &[(i64, i64, i64, String)]| p.iter().map(|x| x.3.clone()).collect::<BTreeSet<String>>();
     let (ma, mb) = (motifs(&pa), motifs(&pb));
     aspects.push(Aspect { name: "motifs".into(), a: join(&ma, " | "), b: join(&mb, " | "), verdict: same(ma == mb), note: String::new() });
+    // how many lanes at once is the run's timing (G27, 2026-12-17): shown, never judged
     let (ka, kb) = (peak_lanes(&pa), peak_lanes(&pb));
-    aspects.push(Aspect { name: "peak lanes".into(), a: ka.to_string(), b: kb.to_string(), verdict: same(ka == kb), note: String::new() });
+    aspects.push(Aspect { name: "peak lanes".into(), a: ka.to_string(), b: kb.to_string(), verdict: "shown", note: if ka == kb { String::new() } else { "the run's timing".into() } });
     let lanes = |p: &[(i64, i64, i64, String)]| p.iter().map(|x| x.0).collect::<BTreeSet<i64>>().len();
     aspects.push(Aspect { name: "lanes".into(), a: lanes(&pa).to_string(), b: lanes(&pb).to_string(), verdict: "shown", note: String::new() });
+    counts_of(da, ta, db, tb, &mut aspects);
     Pair { a: text_of(ta).to_string(), b: text_of(tb).to_string(), by, aspects }
+}
+
+/// A count that differs where the structure holds: the run's (G26, 2026-12-17), as a
+/// stonewall or a load sets it, a parameter of the abstract and never a fact to fit.
+const SET_BY_THE_RUN: &str = "set by the run";
+/// One total split otherwise among the lanes: the run's, as lanes taking work as they free
+/// split it (G27).
+const SPLIT_BY_THE_RUN: &str = "split by the run";
+
+/// Each lane's units on template `id`, the lanes in the document's order.
+fn units_a_lane(doc: &Value, id: i64) -> Vec<i64> {
+    doc["lanes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| l["phases"].as_array().into_iter().flatten().filter(|p| int(&p["template"]) == id).map(|p| int(&p["units"])).sum::<i64>())
+        .filter(|&n| n > 0)
+        .collect()
+}
+
+/// A template's counts, each shown, and where they differ said to be the run's (G26, G27):
+/// its paths, opens, and bytes, and its units a lane.
+fn counts_of(da: &Value, ta: &Value, db: &Value, tb: &Value, out: &mut Vec<Aspect>) {
+    let note = |v: &str| if v == SET_BY_THE_RUN { "a parameter, not a fact to fit".to_string() } else { String::new() };
+    for (name, key) in [("paths", "paths"), ("opens", "opens"), ("bytes written", "bytes_written"), ("bytes read", "bytes_read")] {
+        let (x, y) = (int(&ta[key]), int(&tb[key]));
+        let v = if x == y { "same" } else { SET_BY_THE_RUN };
+        out.push(Aspect { name: name.into(), a: x.to_string(), b: y.to_string(), verdict: v, note: note(v) });
+    }
+    let (ua, ub) = (units_a_lane(da, int(&ta["id"])), units_a_lane(db, int(&tb["id"])));
+    let sorted = |u: &[i64]| {
+        let mut v = u.to_vec();
+        v.sort_unstable();
+        v
+    };
+    let v = if sorted(&ua) == sorted(&ub) {
+        "same"
+    } else if ua.iter().sum::<i64>() == ub.iter().sum::<i64>() {
+        SPLIT_BY_THE_RUN
+    } else {
+        SET_BY_THE_RUN
+    };
+    let show = |u: &[i64]| if u.is_empty() { "none".to_string() } else { u.iter().map(i64::to_string).collect::<Vec<_>>().join(", ") };
+    out.push(Aspect { name: "units a lane".into(), a: show(&ua), b: show(&ub), verdict: v, note: note(v) });
 }
 
 /// The shape a template is paired by when its text differs: its fields' kinds and widths and
@@ -706,10 +759,16 @@ pub fn structure_text(s: &Structure) -> String {
     for t in &s.unpaired_b {
         out.push_str(&format!("template {t}: B only (listed)\n"));
     }
-    match s.differences() {
-        0 => out.push_str("structure: same\n"),
-        n => out.push_str(&format!("structure: {n} difference(s)\n")),
+    let mut line = match s.differences() {
+        0 => "structure: same".to_string(),
+        n => format!("structure: {n} difference(s)"),
+    };
+    let (set, split) = (s.the_runs(SET_BY_THE_RUN), s.the_runs(SPLIT_BY_THE_RUN));
+    if set + split > 0 {
+        line += &format!("; set by the run: {set}, split by the run: {split} (shown, never a difference)");
     }
+    out.push_str(&line);
+    out.push('\n');
     out
 }
 
@@ -722,6 +781,8 @@ fn structure_json(s: &Structure) -> Value {
         "set_aside": s.set_aside,
         "lanes": s.lanes,
         "differences": s.differences(),
+        "set_by_the_run": s.the_runs(SET_BY_THE_RUN),
+        "split_by_the_run": s.the_runs(SPLIT_BY_THE_RUN),
     })
 }
 

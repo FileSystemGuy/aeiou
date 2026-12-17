@@ -450,8 +450,16 @@ Two gaps found:
   pass's touches in the trace's order over every lane, so four ranks each creating its own items
   in sequence read as one interleaving, whose verdict follows the ranks' timing: `permuted`
   under strace (wrong, and what it would make an author write is a shuffle), `other` under
-  eBPF. A lane's own order is what the application chose; the merge is the run's. Open: the
-  design (order a lane, and the lanes' share of the set apart).
+  eBPF. A lane's own order is what the application chose; the merge is the run's. ~~Open: the
+  design (order a lane, and the lanes' share of the set apart).~~ **Fixed 2026-12-17:** a set's
+  order is each lane's over the lane's own passes, sorted naturally (a number in a name as the
+  number: mdtest's `file.mdtest.1.10` after `.9`, which as text it is not, so even one lane read
+  as no scan), with the `step` a lane takes (1, or more where lanes split one scan); the merged
+  order shown beside it; and the set's `shares` among its lanes (`digest::tests::
+  a_sets_order_is_each_lanes_own_and_its_shares_are_said`, `paths_sort_by_their_fields`, red
+  first). mdtest-easy's and mdtest-hard's items: `sequential`, step 1, `disjoint`, in all four
+  captures (strace, eBPF, both stonewalls), the merged order `permuted` or `other` as the run
+  went. Four golden digests moved, one verdict (`digest_corpus.rs` names them).
 - **G25, analysis: an eBPF capture's digest says it is strace's.** The eBPF source writes its
   trace in strace's text, and the digest takes its source from the trace's header, `strace`
   when none (`digest.rs`, the metrics' header), not from the `capture.json` beside it; both
@@ -523,10 +531,23 @@ Two gaps found:
   one workload under different stonewalls (or loads) differ in their templates' paths, opens,
   and bytes, and nothing reports it as such: the digest cannot alone, and `compare` does not
   hold counts. Open: the design (`compare` reporting each template's counts and calling a count
-  that differs while the structure holds set by the run, never a fact to fit).
+  that differs while the structure holds set by the run, never a fact to fit). **Fixed
+  2026-12-17:** `compare` shows each pair's paths, opens, bytes written and read, and units a
+  lane; one that differs is `set by the run` (a parameter, not a fact to fit), and the
+  structure's last line counts them, never as differences (`compare_tool::
+  what_the_run_sets_is_shown_and_never_a_difference`, red first). The two stonewalls now
+  compare `structure: same; set by the run: 10, split by the run: 7`: D1 reported. *Not
+  caught:* a verdict a stonewall moves. ior-easy's read site's `size` is `drawn` under strace
+  (each rank's rnd4K stopped at its own count) and `constant` under eBPF (none stopped), a
+  difference of structure that is the run's; G20's own site for rnd4K will hold it, and a
+  stonewall cut short still makes it `drawn`. Open.
 - **G27, analysis: what differs by timing judged as structure, and lanes' shares not judged.**
   `peak lanes` and a set's merged order (G24) follow the run's timing, yet decide `compare`'s
   verdict; the lanes' shares of a template (the find's directories, by pfind's work stealing),
-  which do, are not judged. Open: the design.
+  which do, are not judged. ~~Open: the design.~~ **Fixed 2026-12-17:** `peak lanes` is shown,
+  noted as the run's timing; a set's merged order is never the verdict (G24); a template's
+  units a lane, one total split otherwise, are `split by the run`, and a set's `shares` is not
+  judged where one side has one lane. The find's shares between runs now read so (D2
+  reported: seven splits between the stonewalls, three between strace and eBPF).
 
 Still to run: the application records (addition 6).

@@ -232,10 +232,10 @@
     ],
     "kind": "set",
     "order": {
-     "ascending": 1.0,
-     "pairs": 1,
+     "ascending": null,
+     "pairs": 0,
      "settles": "at least 8 consecutive touches within one pass",
-     "step_of_one": 1.0,
+     "step_of_one": null,
      "verdict": "undecided"
     },
     "phase": "read",

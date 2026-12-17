@@ -1048,7 +1048,9 @@ decide it: `selection` between `consume` (a permutation pass, each path once per
 `choose` (a draw with replacement), from the passes the path sequence shows (greedy: a pass
 ends at the first path it already holds) and, with no repeat, from the birthday bound at 5 %
 against `--candidates`, the corpus size; `order` within a pass, `sequential`, `permuted`, or
-`other`; `size` per open, `constant`, `per-path`, or `drawn`. `open`: every undecided verdict
+`other` (*since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
+paths' natural order, with its `step`, the merged order shown beside it, and the set's
+`shares` among its lanes); `size` per open, `constant`, `per-path`, or `drawn`. `open`: every undecided verdict
 as a question in the application's terms, its candidates, what settles it, and the
 candidates' divergence at `--epochs` passes (the share of the set a draw never reads, e^-N,
 against zero for a pass), ranked. **Asking (built 2026-10-29, `DESIGN_REVIEW.md` §3.88):**

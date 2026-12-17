@@ -117,7 +117,7 @@ fn a_digest_against_itself_is_the_same_structure_and_numbers() {
 }
 
 #[test]
-fn a_verdict_motif_or_peak_that_differs_is_a_difference() {
+fn a_verdict_or_motif_that_differs_is_a_difference() {
     let d = crate::common::tmpdir("compare-tool", "differs");
     let p = names("s", 28);
     let a = digest(&d, "a", &reads(100, &shuffled(&p), false), &[]);
@@ -144,12 +144,67 @@ fn a_verdict_motif_or_peak_that_differs_is_a_difference() {
     let e = digest(&d, "e", &two, &[]);
     let (_, doc) = json_of(&a, &e, &[]);
     assert_eq!((aspect(&doc, 0, "peak lanes")["a"].as_str(), aspect(&doc, 0, "peak lanes")["b"].as_str()), (Some("1"), Some("2")));
-    assert_eq!(aspect(&doc, 0, "peak lanes")["verdict"], "different");
+    // how many at once is the run's timing (G27, 2026-12-17): shown, never a difference
+    assert_eq!((aspect(&doc, 0, "peak lanes")["verdict"].as_str(), aspect(&doc, 0, "peak lanes")["note"].as_str()), (Some("shown"), Some("the run's timing")));
     assert_eq!((aspect(&doc, 0, "lanes")["b"].as_str(), aspect(&doc, 0, "lanes")["verdict"].as_str()), (Some("2"), Some("shown")));
     // under --judge, the structure decides the verdict even where every row is within
     let (code, out, _) = compare(&a, &b, &["--judge"]);
     assert_eq!(code, 1);
     assert!(out.lines().last().unwrap().starts_with("not accepted: the structure differs (1 difference(s)); "), "{out}");
+}
+
+/// What the run sets is shown, never a difference (G26, G27, stage B, 2026-12-17): two captures
+/// of one workload differ in how its lanes split the work and, under another stonewall or load,
+/// in its counts. A split of one total among the lanes is `split by the run`; a count that
+/// differs where the structure holds is `set by the run`, a parameter, not a fact to fit.
+#[test]
+fn what_the_run_sets_is_shown_and_never_a_difference() {
+    let d = crate::common::tmpdir("compare-tool", "run-sets");
+    let p = names("s", 24);
+    // two lanes, each scanning its own half, interleaved
+    let mut even = vec![];
+    for i in 0..12 {
+        even.push((100, p[i].as_str(), false));
+        even.push((200, p[12 + i].as_str(), false));
+    }
+    let a = digest(&d, "a", &even, &[]);
+    // the same paths split 16 and 8, one lane after the other
+    let mut uneven = reads(100, &p[..16], false);
+    uneven.extend(reads(200, &p[16..], false));
+    let b = digest(&d, "b", &uneven, &[]);
+    let (code, doc) = json_of(&a, &b, &[]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["structure"]["differences"], 0);
+    assert_eq!(aspect(&doc, 0, "order")["verdict"], "same", "each lane's, a scan on both");
+    assert_eq!(aspect(&doc, 0, "shares")["verdict"], "same", "disjoint on both");
+    let u = aspect(&doc, 0, "units a lane");
+    assert_eq!((u["a"].as_str(), u["b"].as_str(), u["verdict"].as_str()), (Some("12, 12"), Some("16, 8"), Some("split by the run")));
+    assert_eq!(aspect(&doc, 0, "paths")["verdict"], "same");
+    assert_eq!(doc["structure"]["split_by_the_run"], 1);
+    // more paths, the structure the same: counts set by the run
+    let q = names("s", 40);
+    let mut more = vec![];
+    for i in 0..20 {
+        more.push((100, q[i].as_str(), false));
+        more.push((200, q[20 + i].as_str(), false));
+    }
+    let c = digest(&d, "c", &more, &[]);
+    let (code, out, _) = compare(&a, &c, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("set by the run (a parameter, not a fact to fit)"), "{out}");
+    let (_, doc) = json_of(&a, &c, &[]);
+    let n = aspect(&doc, 0, "paths");
+    assert_eq!((n["a"].as_str(), n["b"].as_str()), (Some("24"), Some("40")), "{n}");
+    assert_eq!(n["verdict"], "set by the run");
+    assert_eq!(aspect(&doc, 0, "units a lane")["verdict"], "set by the run");
+    assert!(doc["structure"]["set_by_the_run"].as_u64().unwrap() >= 3, "{}", doc["structure"]);
+    assert!(out.contains("structure: same; set by the run: "), "{out}");
+    // one lane on one side: how many lanes share the set is the run's, not judged
+    let e = digest(&d, "e", &reads(100, &p, false), &[]);
+    let (code, doc) = json_of(&a, &e, &[]);
+    assert_eq!(code, 0, "{doc}");
+    let sh = aspect(&doc, 0, "shares");
+    assert_eq!((sh["a"].as_str(), sh["b"].as_str(), sh["verdict"].as_str(), sh["note"].as_str()), (Some("disjoint"), Some("one_lane"), Some("shown"), Some("one lane on one side")));
 }
 
 #[test]

@@ -207,8 +207,14 @@ run takes the trace's sizes); where either side's template has a `space`, the ki
 its calls did to the space its files hold (truncating opens, of a path written before,
 `truncate`, `ftruncate`, to length 0, `fallocate` by mode), never their counts, which grow with
 the scale; the peak of lanes at once on the template (each phase an
-interval of its lane); and the lanes on it and in all, shown and never judged. A difference
-of structure exits 1, and under `--judge` it decides the verdict whatever the rows.
+interval of its lane); and the lanes on it and in all, shown and never judged, the peak
+noted as the run's timing where it differs. A set's `shares` is judged unless one side has
+one lane, which is the run's. Then each pair's counts, shown and never a difference: paths,
+opens, bytes written and read, and its units a lane; a count that differs is `set by the
+run` (a stonewall or a load sets it: a parameter of the abstract, not a fact to fit), and a
+split of one total among the lanes otherwise is `split by the run`; the last line of the
+structure says how many of each. A difference of structure exits 1, and under `--judge` it
+decides the verdict whatever the rows.
 
 **Numbers**, one row per metric
 with both values and a distance in [0, 1]: the difference of two shares (mix, ops by kind,
@@ -288,7 +294,12 @@ refute the draw; no repeat at all decides nothing unless the corpus (`--candidat
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged
-the same way, each `undecided` with what settles it. **Facts**: every site lists the facts a
+the same way, each `undecided` with what settles it. The order is each lane's, over the
+lane's own passes and the paths' natural order (a number in a name as the number, a hex key
+as text), so lanes that each scan their share are `sequential`, with the `step` a lane takes
+through the set (1 a scan; more where lanes split one scan); the lanes' interleaving, the
+run's, is shown as `merged` and never the verdict. `shares` says how the lanes share the set:
+`one_lane`, `disjoint`, `same`, or `overlapping`, with each lane's touches. **Facts**: every site lists the facts a
 person can give about it at scale (below, under asking), each with its question and, where the
 trace bounds it, the least value the trace allows and what it shows. **Metrics**: the document
 `metrics` writes of the same input under the same `--instance-root`, `--chain-gap-us`, and
