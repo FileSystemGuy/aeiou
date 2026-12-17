@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
@@ -61,18 +61,10 @@ pub fn name_of(path: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(path.as_bytes())
 }
 
-/// The wall clock in ns, monotonic on this host: a fixed reading of the wall clock advanced by
-/// the monotonic clock, so a host's own intervals never run backwards.
+/// The wall clock in ns as a run reads it (`clock::wall_ns_at`): the same clock the coordinator
+/// measures the hosts' offsets on, so a host's own intervals never run backwards.
 pub fn wall_ns(at: Instant) -> i64 {
-    static ANCHOR: OnceLock<(Instant, i64)> = OnceLock::new();
-    let (i0, w0) = *ANCHOR.get_or_init(|| {
-        let w = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0);
-        (Instant::now(), w)
-    });
-    match at.checked_duration_since(i0) {
-        Some(d) => w0 + d.as_nanos() as i64,
-        None => w0 - i0.duration_since(at).as_nanos() as i64,
-    }
+    crate::clock::wall_ns_at(at)
 }
 
 /// An answer: whether `name` existed, as op `kind` found it between `issued` and `done`.

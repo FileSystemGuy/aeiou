@@ -7,9 +7,11 @@
 //! the converter's of `ebpf_text.rs`.
 //!
 //! The probes need `CAP_BPF` and `CAP_PERFMON`: each test runs a copy of the binary given them
-//! with `sudo -n setcap` (password-less in CI; locally, `sudo -v` first). Never skipped: without
-//! sudo the test fails and says how; `dev.sh` leaves these tests out only when
-//! `AEIOU_WITHOUT` names `ebpf`.
+//! with `sudo -n setcap` (password-less in CI; locally, `sudo -v` first), or through
+//! `tests/aeiou_grant_ebpf.py` where a developer installed it. The tests named `..._as_root` capture
+//! as root (POSIX AIO's uprobes, the host's fault-around): `sudo -n` as a whole. Never skipped:
+//! without sudo the test fails and says how; `dev.sh` leaves these tests out only when
+//! `AEIOU_WITHOUT` names `ebpf`, and the root ones alone when it names `ebpf-root`.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -26,6 +28,9 @@ fn tmp(tag: &str) -> crate::common::TempDir {
 fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
+
+/// The grant a developer installs from `tests/aeiou_grant_ebpf.py`, allowed password-less by sudoers.
+const GRANT: &str = "/usr/local/sbin/aeiou-grant-ebpf";
 
 /// A copy of the built binary with the file capabilities the probes need, made once per binary
 /// (named by its SHA-256, so a build that links the same bytes again keeps the grant) on the
@@ -47,10 +52,16 @@ fn privileged() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let part = dir.join(format!("aeiou-trace.{}", std::process::id()));
     std::fs::copy(bin(), &part).unwrap();
-    let o = Command::new("sudo").args(["-n", "setcap", "cap_bpf,cap_perfmon+ep"]).arg(&part).output().unwrap();
+    // a developer's machine may allow the grant alone, password-less (tests/aeiou_grant_ebpf.py); CI's
+    // sudo has no password
+    let o = if Path::new(GRANT).exists() {
+        Command::new("sudo").args(["-n", GRANT]).arg(&part).output().unwrap()
+    } else {
+        Command::new("sudo").args(["-n", "setcap", "cap_bpf,cap_perfmon+ep"]).arg(&part).output().unwrap()
+    };
     assert!(
         o.status.success(),
-        "sudo -n setcap cap_bpf,cap_perfmon+ep {}: {} (the eBPF tests need it: run `sudo -v` first, or leave them out with AEIOU_WITHOUT=ebpf)",
+        "granting cap_bpf,cap_perfmon+ep to {}: {} (the eBPF tests need it: install tests/aeiou_grant_ebpf.py as it says, or run `sudo -v` first, or leave them out with AEIOU_WITHOUT=ebpf)",
         part.display(),
         String::from_utf8_lossy(&o.stderr).trim()
     );
@@ -566,7 +577,7 @@ fn libaio_completions_are_traced_and_read_as_the_calls_they_do() {
 /// call and collected by `aio_return`, none ambiguous or left in flight, and the export's data in
 /// as many lanes as the sync run's (each actor's thread its own), none in a glibc helper's.
 #[test]
-fn posix_aio_requests_are_traced_and_read_as_the_calls_they_do() {
+fn posix_aio_requests_are_traced_and_read_as_the_calls_they_do_as_root() {
     let _held = fault_around_lock();
     let t = tmp("paio");
     let root = t.join("data");
@@ -670,7 +681,7 @@ os.close(fa)
 /// of its two reads, the fsync the issuer's `fdatasync`; the metrics are strace's, which counts
 /// the same calls as the helpers' own.
 #[test]
-fn every_posix_aio_function_is_traced() {
+fn every_posix_aio_function_is_traced_as_root() {
     let _held = fault_around_lock();
     let t = tmp("paio-fns");
     let root = t.join("data");
@@ -844,7 +855,7 @@ os.close(fd)
 /// have faulted and why, and `--convert` writes the same line again from the record. As root:
 /// the setting is the host's, put back as the test found it.
 #[test]
-fn a_fault_around_changed_during_the_capture_is_said() {
+fn a_fault_around_changed_during_the_capture_is_said_as_root() {
     let _held = fault_around_lock();
     const AT: &str = "/sys/kernel/debug/fault_around_bytes";
     let sudo = |args: &[&str]| {

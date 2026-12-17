@@ -171,20 +171,32 @@ job_abstracts() {
     done)
 }
 # The eBPF tests (runner/aeiou/tests/capture_ebpf.rs) run a copy of aeiou-trace given its
-# capabilities by `sudo -n setcap`: password-less in CI, after `sudo -v` here. They fail without
-# it, never skip; AEIOU_WITHOUT=ebpf leaves them out, and says so.
-# `ebpf` is dev.sh's own word, taken out of AEIOU_WITHOUT here so pytest, which knows only its
-# capabilities, never sees it.
+# capabilities by `sudo -n setcap`: password-less in CI, after `sudo -v` here, or with no password
+# through runner/aeiou/tests/aeiou_grant_ebpf.py where a developer installed it. Those named
+# `..._as_root` capture as root, `sudo -n` as a whole, which no narrow grant allows. They fail
+# without it, never skip; AEIOU_WITHOUT=ebpf leaves them all out, AEIOU_WITHOUT=ebpf-root the root
+# ones alone, and each says so.
+# `ebpf` and `ebpf-root` are dev.sh's own words, taken out of AEIOU_WITHOUT here so pytest, which
+# knows only its capabilities, never sees them.
 EBPF_WITHOUT=
 case ",${AEIOU_WITHOUT:-}," in
-*,ebpf,*)
-    EBPF_WITHOUT=1
-    AEIOU_WITHOUT=$(echo ",$AEIOU_WITHOUT," | sed 's/,ebpf,/,/g; s/^,//; s/,$//')
-    if [ -n "$AEIOU_WITHOUT" ]; then export AEIOU_WITHOUT; else unset AEIOU_WITHOUT; fi ;;
+*,ebpf,*) EBPF_WITHOUT=all ;;
+*,ebpf-root,*) EBPF_WITHOUT=root ;;
 esac
+if [ -n "$EBPF_WITHOUT" ]; then
+    AEIOU_WITHOUT=$(echo ",$AEIOU_WITHOUT," | sed 's/,ebpf-root,/,/g; s/,ebpf,/,/g; s/^,//; s/,$//')
+    if [ -n "$AEIOU_WITHOUT" ]; then export AEIOU_WITHOUT; else unset AEIOU_WITHOUT; fi
+fi
 without_ebpf() {
-    if [ -n "$EBPF_WITHOUT" ]; then
+    if [ "$EBPF_WITHOUT" = all ]; then
         echo "dev.sh: the eBPF tests left out (AEIOU_WITHOUT=ebpf)" >&2
+        return 0
+    fi
+    return 1
+}
+without_ebpf_root() {
+    if [ "$EBPF_WITHOUT" = root ]; then
+        echo "dev.sh: the eBPF tests that capture as root left out (AEIOU_WITHOUT=ebpf-root)" >&2
         return 0
     fi
     return 1
@@ -196,6 +208,8 @@ job_runner() {
     # the whole suite, the object engine's tests against MinIO and the eBPF source's included
     if without_ebpf; then
         set -- -E 'not test(/^capture_ebpf::/)'
+    elif without_ebpf_root; then
+        set -- -E 'not test(/^capture_ebpf::.*_as_root$/)'
     else
         set --
     fi
@@ -243,6 +257,8 @@ cov() {
     nextest=$(fetch nextest) || exit 1
     if without_ebpf; then
         set -- -E 'not test(/^capture_ebpf::/)'
+    elif without_ebpf_root; then
+        set -- -E 'not test(/^capture_ebpf::.*_as_root$/)'
     else
         set --
     fi
@@ -264,6 +280,7 @@ source =
     $ROOT/builder/aeiou
     $ROOT/builder/tests
     $ROOT/workloads
+    $ROOT/runner/aeiou/tests
 EOF
     (cd "$ROOT/builder" && AEIOU_REQUIRE=runner,formats,object,strace,header,minio,py-formats,py-s3 TEST_MINIO_BIN=$minio \
         AEIOU_RUNNER="$BIN" .venv/bin/pytest -q -n auto -rs -p no:cacheprovider --cov --cov-config="$out/rc" --cov-report=) \

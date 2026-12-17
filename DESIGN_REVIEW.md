@@ -18162,3 +18162,39 @@ host came first to learn the report's shape). *Not built:* the ceiling and least
 measures of recommendation 7, which are stage B's; a processes arm (A4 measured threads and
 processes equal within noise). Stage A is done; stage B, the ten-node contest, is the user's to
 schedule.
+
+**A run's wall clock, monotonic (decided 2026-12-16, the user's "I agree with recommendation 5 to
+use a monotonic clock"; built the same day).** Stage A4 found this host's wall clock stepping
+back 1.3 to 2.0 s every 30 to 45 s (the note "Found while checking it", above), and two tests
+failing by it. The gate already read a wall clock anchored once and advanced by the monotonic
+one (`gate::wall_ns`), but the coordinator measured the hosts' offsets, stamped its barrier
+releases, and gave the start gate on the raw wall clock (`run::unix_now`), and the run's clock
+(`clock.rs`) and a namespace manifest's age read it too: a step between the two put a stat
+before the create it followed, and the run could be judged invalid by a step. Now one clock,
+`clock::wall_ns_at`, the wall clock read once a process and advanced by the monotonic clock, is
+what every one of those reads (`gate::wall_ns` its alias); a run's times never step, each host
+starts on its own wall clock, and the coordinator's offsets put every host on rank 0's as
+before. *Not moved:* a capture's times stay the wall clock itself (`run::unix_now`), matched
+with strace's stamps and an object store's log; its start's offsets between hosts agree with
+it unless it was stepped since, which its recorded `realtime_minus_monotonic` at start and end
+says. Labels (a results directory's name, datagen's and the state's dates) stay the wall clock.
+No fingerprint, plan, or contract moves; the schema's README says what `clock` reads. Held by
+`clock::tests::the_runs_wall_clock_is_the_wall_clock_read_once_then_monotonic` (red first).
+
+*Also the same day, the eBPF tests on the developer's machine (the user: "Let's do the sudoers
+rule, this is my laptop").* The eBPF tests granted their copy of aeiou-trace with
+`sudo -n setcap`, which needs a password here, so local checks left them all out
+(`AEIOU_WITHOUT=ebpf`). `runner/aeiou/tests/aeiou_grant_ebpf.py`, installed root-owned as
+`/usr/local/sbin/aeiou-grant-ebpf` and allowed by one sudoers line, writes `cap_bpf,cap_perfmon+ep`
+to one file and nothing else: a regular file of the user's alone at
+`/tmp/aeiou-capture-ebpf-bin-<16 hex>/aeiou-trace.<pid>` in a directory only the user can
+write, opened without following links, its `security.capability` attribute written through
+that descriptor (version 2, effective, permitted bits 38 and 39: the bytes `setcap` writes,
+checked against `ping`'s; `setcap` itself refuses a `/proc/self/fd` path, found when the first
+version failed every test). Not a rule over `setcap`'s arguments: a sudoers wildcard matches
+spaces and `setcap` takes several pairs, so `.../*` would allow `cap_sys_admin` on any file.
+What it allows: any program running as the user may give those two capabilities to a binary
+it wrote. The tests use it where installed, `sudo -n setcap` elsewhere (CI). The three tests
+that capture as root (POSIX AIO's uprobes need `CAP_SYS_ADMIN`; the host's fault-around) are
+now named `..._as_root`, and `dev.sh`'s new word `ebpf-root` leaves out those alone; CI runs
+all fifteen. Held by `builder/tests/test_grant_ebpf.py` (every refusal, the bytes).

@@ -28,7 +28,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run::{unix_now, Report};
+use crate::clock::wall_s as unix_now;
+use crate::run::Report;
 
 pub trait Coordinator: Send + Sync {
     /// Wait until every participant of `scope` has arrived. Returns the time spent waiting.

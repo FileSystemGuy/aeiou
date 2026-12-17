@@ -15,13 +15,43 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
-/// The run's start on this host's wall clock, Unix nanoseconds: rank 0's start gate, the same
+/// The run's start on this host's wall clock (`wall_ns`), Unix nanoseconds: rank 0's start gate, the same
 /// number on every host (`Tcp::ready`), so a reading on host r less r's clock offset from rank
 /// 0 is on rank 0's clock.
 static ORIGIN: OnceLock<i64> = OnceLock::new();
 
+/// The wall clock as a run reads it, Unix nanoseconds: the wall clock read once in a process and
+/// advanced from then by the monotonic clock (decided 2026-12-16, `DESIGN_REVIEW.md` §3.100,
+/// "A run's wall clock, monotonic"). A run's clock, the gate's times, the coordinator's offsets
+/// between hosts, and a namespace's `finished` all read it, so a step of a host's wall clock
+/// while it runs (a WSL2 host steps its own back 1 to 2 s every 30 to 45 s) never reaches a
+/// run's times or its judgements; each host's start is its own wall clock's, and the offsets
+/// the coordinator measures put every host on rank 0's. A capture reads the wall clock itself
+/// (`run::unix_now`): its times are matched with other tools' logs.
+pub fn wall_ns_at(at: std::time::Instant) -> i64 {
+    static ANCHOR: OnceLock<(std::time::Instant, i64)> = OnceLock::new();
+    let (i0, w0) = *ANCHOR.get_or_init(|| {
+        let w = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0);
+        (std::time::Instant::now(), w)
+    });
+    match at.checked_duration_since(i0) {
+        Some(d) => w0 + d.as_nanos() as i64,
+        None => w0 - i0.duration_since(at).as_nanos() as i64,
+    }
+}
+
+/// `wall_ns_at` now.
+pub fn wall_ns() -> i64 {
+    wall_ns_at(std::time::Instant::now())
+}
+
+/// `wall_ns` in seconds.
+pub fn wall_s() -> f64 {
+    wall_ns() as f64 / 1e9
+}
+
 fn unix_ns() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)
+    wall_ns()
 }
 
 /// Starts the run's clock at `unix_s` (seconds), once; `aeiou run` alone calls it.
@@ -29,7 +59,7 @@ pub fn start(unix_s: f64) {
     let _ = ORIGIN.set((unix_s * 1e9).round() as i64);
 }
 
-/// The run's clock: nanoseconds since the run's start on this host's wall clock, 0 before it
+/// The run's clock: nanoseconds since the run's start on this host's wall clock (`wall_ns`), 0 before it
 /// starts and under `aeiou dry-run`, which has no clock to read.
 pub fn now() -> i64 {
     ORIGIN.get().map_or(0, |o| unix_ns() - o)
@@ -447,6 +477,23 @@ pub fn annotate(ast: &mut Ast, timed: &HashMap<String, i64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The run's wall clock is one reading of the wall clock advanced by the monotonic clock: two
+    /// readings differ by exactly the monotonic time between them, so a step of the host's wall
+    /// clock (WSL2's, 1 to 2 s back every 30 to 45 s) never reaches a run's times; and it starts
+    /// at the wall clock.
+    #[test]
+    fn the_runs_wall_clock_is_the_wall_clock_read_once_then_monotonic() {
+        let a = std::time::Instant::now();
+        let b = a + std::time::Duration::from_millis(1500);
+        assert_eq!(wall_ns_at(b) - wall_ns_at(a), 1_500_000_000);
+        assert_eq!(wall_ns_at(a) - wall_ns_at(b), -1_500_000_000);
+        let sys = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        assert!((wall_s() - sys).abs() < 5.0, "{} against {sys}", wall_s());
+        assert!(wall_ns() <= wall_ns() && (wall_ns() as f64 / 1e9 - wall_s()).abs() < 1.0);
+        // the gate's times and the coordinator's offsets read this clock
+        assert_eq!(crate::gate::wall_ns(a), wall_ns_at(a));
+    }
     use serde_json::json;
 
     #[test]

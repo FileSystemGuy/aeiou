@@ -424,6 +424,8 @@ fn cgroup_memory_max() -> Option<u64> {
     best
 }
 
+/// The wall clock itself, seconds, stepped as the host's is: a capture's (its times are matched
+/// with other tools' logs). A run reads `clock::wall_s`.
 pub fn unix_now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -2963,7 +2965,7 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
                 bail!("{what}; this run differs:\n  {}", lines.join("\n  "));
             }
         }
-        let gap = unix_now() - m.finished;
+        let gap = crate::clock::wall_s() - m.finished;
         if let Some(max) = opts.max_gap {
             if gap > max {
                 bail!("input namespace root {}: written {gap:.1} s ago, more than --max-gap {max}", dir.display());

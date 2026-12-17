@@ -1107,7 +1107,16 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   the report's `hooks` and the text's `hook NAME calls=N time=T`. A binding is in the identity
   the hosts compare (`hooks`, each command and its SHA-256) only where one is given, so no
   other run's identity moves.
-- **The run's clock** (`clock.rs`): `clock` reads this host's wall clock less the run's start,
+- **A run's wall clock** (`clock::wall_ns`, since 2026-12-16): the wall clock read once in a
+  process and advanced from then by the monotonic clock. The run's clock, the gate's times of
+  every answer and change, the coordinator's clock offsets between hosts and its barrier
+  release times, the start gate, and a namespace manifest's `finished` read it, so a step of a
+  host's wall clock during a run (a WSL2 host steps its own back 1 to 2 s every 30 to 45 s)
+  reaches none of them. A capture's times (`run::unix_now`) are the wall clock itself, matched
+  with strace's stamps and an object store's log; its offsets between hosts, measured at its
+  start, agree with that clock unless it was stepped since, which the capture's
+  `realtime_minus_monotonic` at its start and end shows.
+- **The run's clock** (`clock.rs`): `clock` reads this host's wall clock (above) less the run's start,
   the start gate's time, which `Tcp::ready` gives every host from rank 0 (a single host's own
   start). 0 under `aeiou dry-run` and before the gate. A run of several hosts whose abstract
   has an instant emit or a phase measures every rank's clock against rank 0's before the gate
@@ -1684,7 +1693,8 @@ building it is `DESIGN_REVIEW.md` §3.25.
   (`DESIGN_REVIEW.md` §3.96, `capture.rs`): `Hello`'s options block is the node's document
   (its facts, its roots' mounts, its checks), rank 0 waits for every `Hello`
   (`Server::all_facts`), measures each rank's clock with `Clock { seq }`, which the client's
-  reader thread answers at once with `ClockReply { seq, t }`, its wall clock
+  reader thread answers at once with `ClockReply { seq, t }`, its wall clock as a run reads it
+  (`clock::wall_s`)
   (`Server::clocks`: eight rounds a rank, one rank at a time, the round with the shortest
   trip kept, the offset `t - (t1 + t4) / 2` within half the trip), judges, and either sends
   `Stop` with the table or `Start` sharing it; the commands then wait at the barrier

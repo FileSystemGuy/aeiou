@@ -2442,7 +2442,7 @@ fn run_connected(
         }
         _ => None,
     };
-    let mut started = run::unix_now();
+    let mut started = aeiou::clock::wall_s();
     let mut since = std::time::Instant::now();
     if let Some(t) = tcp {
         let (t0, hosts) = t.ready().map_err(|e| anyhow!("start gate: {e:#}"))?;

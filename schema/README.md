@@ -192,7 +192,8 @@ rather than recomputed, so it can carry a value that depends on the timeline. `p
 `@`, which recomputes a definition at another index, may not reach them.
 Since contract 0.41 (V46, brief item 88): `clock`, `{"clock": {}}`, **the run's clock** in
 nanoseconds where the statement stands, from the run's start (rank 0's start gate) on the
-host's wall clock: 0 in a dry run. Outside a timeline alone (a lane's time there is its planned
+host's wall clock (read once and advanced by its monotonic clock, so a step of the wall clock
+never reaches it): 0 in a dry run. Outside a timeline alone (a lane's time there is its planned
 clock, `now`); its value, through `let`s, reaches an `emit`'s `value` and nothing else, added
 and subtracted alone, so no op, count, condition, draw, or binding the plan reads follows the
 run's time. `word`, `{"word": {}}`, in a namespace's `content` alone (V48): the index of the
