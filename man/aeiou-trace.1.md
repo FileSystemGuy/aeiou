@@ -283,8 +283,10 @@ a later one was stable; N the most held after a deletion), or `unsafe` (a save d
 before the next was stable); *label*, `checkpoint` or `output`, which a rewrite or a read
 after the first write decides as `output` and nothing in a trace decides as `checkpoint`,
 with the evidence that supports it listed; and *size*. A *within* site is one open read at
-eight or more offsets in more than one run (an index traversal): the reads, the distinct
-offsets and the share that revisit one, the span read, the sequential runs, *skew* (the top
+eight or more offsets in more than one run (an index traversal), or, where the template has
+other opens, every open of it that only reads so, however many, the rest judged apart (a file
+read whole and then at random positions is a set and a within site; `opens` says how many):
+the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
 tenth of the offsets' share of the reads against a uniform spread's, undecided under fifty
 reads), and two verdicts no trace decides, *memory* (does the file fit at scale) and
 *dependency* (does each offset depend on the last read). For a set, its

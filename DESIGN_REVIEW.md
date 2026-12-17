@@ -18251,4 +18251,11 @@ none (the order is a lane's only if its ranks are right); and a set's `shares` i
 where one side has one lane, since how many lanes share it is the run's like the lane count,
 which was already shown and not judged (the find's directories: one rank walked them under eBPF,
 several under strace). Left open: a verdict a stonewall moves (a read site's `size`, `drawn`
-where ranks stopped at their own counts), register G26.
+where ranks stopped at their own counts), register G26. *G19 built the same day, its reset
+decided otherwise (above); G20 built the same day,* the opens that read at many positions
+split from a set only where a set is made (`reads_apart`), so a template written and read
+keeps its phases and its read after the write (a first cut split them before the write and
+read were told apart, and one golden showed it: a bulk write lost its phase and its `output`);
+an open's offsets summed at its close, which retires the rule that kept them while an open
+could be a template's one open or one reader; and the digest's position after an exported
+`lseek` with no `ret`, which is a 0, fixed.

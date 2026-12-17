@@ -409,7 +409,20 @@ directory, no truncation. The gaps the run found:
   ior-rnd4K-easy-read's opens (one a rank, about 5,000 to 6,000 positioned 4 KiB reads, each
   block once, IOR's LFSR) fall into the same `set` site as ior-easy-read's sequential opens of
   the same files (site 3/read, `size: drawn`); no `within` site describes them, since a
-  `within` site needs the template's one open (K2 missed). Open: the design.
+  `within` site needs the template's one open (K2 missed). ~~Open: the design.~~ **Fixed
+  2026-12-17:** the opens of a set that only read, each at eight positions or more, are a
+  `within` site of their own however many, pooled (`opens`, reads, each open's distinct
+  offsets, skew weighted by its reads), and the set's other opens are judged apart; an open's
+  offsets are summed at its close, so no open's are kept after it (`digest::tests::
+  opens_that_read_at_many_positions_are_a_within_site_of_their_own`, red first). rnd4K: a
+  `within` site, 4 opens, 32,768 reads, 32,768 distinct, reuse 0, uniform, under strace and
+  eBPF (25,660 stonewalled), and ior-easy-read's set `size: constant` in all four captures, so
+  G26's stonewalled `size` is gone (strace against eBPF: `structure: same`); ior-hard's read, four
+  ranks reading stripes of one file, a `within` site too. **Found while building, fixed:** the
+  digest read an exported `lseek` with no `ret` (a 0, left out as every call's 0 is) as no
+  move, so the read after a seek to 0 was placed after the read before: rnd4K showed 32,764
+  distinct offsets of 32,768, one block a rank "read twice", which the trace does not do
+  (`digest::tests::a_seek_to_zero_moves_the_position_to_zero`, red first). No golden moved.
 - **G21, analysis: metadata alone forced into data sites.** mdtest-easy's empty files (create,
   stat, unlink) and the directories the find walks became `set` sites whose open questions are
   training's ("does the application revisit a sample within one pass?"), three of the seven
@@ -548,7 +561,7 @@ Two gaps found:
   caught:* a verdict a stonewall moves. ior-easy's read site's `size` is `drawn` under strace
   (each rank's rnd4K stopped at its own count) and `constant` under eBPF (none stopped), a
   difference of structure that is the run's; G20's own site for rnd4K will hold it, and a
-  stonewall cut short still makes it `drawn`. Open.
+  stonewall cut short still makes it `drawn`. ~~Open.~~ Gone with G20 (2026-12-17).
 - **G27, analysis: what differs by timing judged as structure, and lanes' shares not judged.**
   `peak lanes` and a set's merged order (G24) follow the run's timing, yet decide `compare`'s
   verdict; the lanes' shares of a template (the find's directories, by pfind's work stealing),

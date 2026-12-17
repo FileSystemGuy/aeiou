@@ -341,8 +341,36 @@ struct Touch {
     closed: bool,
     /// It wrote a byte of its path an earlier write had written.
     rewrote: bool,
-    /// The offsets it moved through, kept while it could be a `within` site.
-    within: Option<Box<Data>>,
+    /// How it moved through its file, where it moved at `WITHIN_MIN_READS` positions or more:
+    /// a few numbers, made when it ended (G20, 2026-12-17; before, the offsets themselves, kept
+    /// only while it could be the template's one open or one reader).
+    within: Option<Box<Within>>,
+}
+
+/// One open's moves through its file, summed for a `within` site.
+#[derive(Default)]
+struct Within {
+    n: u64,
+    distinct: u64,
+    /// The moves at the commonest tenth of its offsets.
+    top: u64,
+    /// The top tenth's share under a uniform spread over its offsets.
+    uniform: f64,
+    span: i64,
+    runs: LogHist,
+}
+
+impl Within {
+    fn of(data: &Data) -> Within {
+        let (n, d) = (data.n, data.counts.len() as u64);
+        let mut counts: Vec<u64> = data.counts.values().copied().collect();
+        let top = 1.max((counts.len() as f64 / 10.0).ceil() as usize);
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        // under a uniform spread the counts per offset are Poisson with mean n/d, and the top tenth of
+        // them sit about 1.75 standard deviations up, so the top tenth's share is about 0.1 (1 + 1.75 / sqrt(n/d))
+        let uniform = 0.1 * (1.0 + 1.75 / (n as f64 / d as f64).sqrt());
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), uniform, span: data.span.unwrap_or(0), runs: data.run_hist.clone() }
+    }
 }
 
 struct Template {
@@ -359,8 +387,6 @@ struct Template {
     runs: LogHist,
     touches: Vec<Touch>,
     removes: Vec<(i64, u32)>,
-    readers: u32,
-    kept: Vec<usize>,
     space: Space,
     /// Every path's written bytes over the trace (G19, 2026-12-17): kept across a truncate and
     /// an unlink, so a name written again from the start is written again; moved by a rename.
@@ -504,19 +530,6 @@ impl Template {
             }
         }
         fields
-    }
-
-    /// A kept `within` record is good while this touch can still be the template's one open, or its one reader.
-    fn prune(&mut self) {
-        let (n, readers) = (self.touches.len(), self.readers);
-        let touches = &mut self.touches;
-        self.kept.retain(|&i| {
-            let keep = (n == 1 && i == 0) || (readers == 1 && touches[i].bytes[0] > 0);
-            if !keep {
-                touches[i].within = None;
-            }
-            keep
-        });
     }
 
     fn out(&self, raw: bool, name: &str) -> Value {
@@ -783,8 +796,6 @@ impl Digester {
                     runs: LogHist::default(),
                     touches: Vec::new(),
                     removes: Vec::new(),
-                    readers: 0,
-                    kept: Vec::new(),
                     space: Space::default(),
                     written: HashMap::default(),
                     untracked: HashSet::default(),
@@ -950,7 +961,6 @@ impl Digester {
                 tp.count("open");
                 tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
                 let touch = tp.touches.len() - 1;
-                tp.prune();
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
                 let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
@@ -1000,8 +1010,14 @@ impl Digester {
                     return;
                 };
                 if op == "lseek" {
-                    if let Some(r) = e.ret() {
-                        u.pos = r;
+                    // the position it set; a 0 is exported without its `ret`, as every call's 0 is
+                    match &e.ret {
+                        None => u.pos = 0,
+                        Some(r) => {
+                            if let Some(r) = r.as_i64() {
+                                u.pos = r;
+                            }
+                        }
                     }
                 }
                 if op == "fsync" || op == "fdatasync" {
@@ -1072,10 +1088,6 @@ impl Digester {
                 tp.runs.add(runs, 1);
             }
         }
-        if u.bytes[0] > 0 {
-            tp.readers += 1;
-        }
-        let keep = tp.touches.len() == 1 || (u.bytes[0] > 0 && tp.readers == 1);
         let th = &mut tp.touches[u.touch];
         th.last = u.last;
         th.bytes = u.bytes;
@@ -1085,11 +1097,9 @@ impl Digester {
         th.positioned = cls == "positioned";
         th.closed = true;
         th.rewrote = u.rewrote;
-        if keep {
-            th.within = Some(Box::new(std::mem::take(&mut u.data)));
-            tp.kept.push(u.touch);
+        if th.positioned && th.ndata >= WITHIN_MIN_READS {
+            th.within = Some(Box::new(Within::of(&u.data)));
         }
-        tp.prune();
     }
 
     fn finish(&mut self) {
@@ -1555,6 +1565,9 @@ impl Part {
 }
 
 fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usize>, read_after: bool, restored: usize) -> Vec<Part> {
+    if kind == "set" && touches.len() >= 2 {
+        return reads_apart(tp, Some(phase), touches);
+    }
     if touches.len() >= 2 {
         return vec![Part::new(tp, kind, Some(phase), touches, read_after, restored)];
     }
@@ -1564,9 +1577,29 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
     vec![]
 }
 
+/// A set's opens, those that read at many positions apart (G20): a `within` site of their own,
+/// and the rest a set where two or more are left.
+fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>) -> Vec<Part> {
+    let (within, rest): (Vec<usize>, Vec<usize>) = touches.iter().partition(|&&i| tp.touches[i].within.is_some() && tp.touches[i].bytes[1] == 0 && tp.touches[i].bytes[0] > 0);
+    if within.is_empty() {
+        return vec![Part::new(tp, "set", phase, touches, false, 0)];
+    }
+    let mut out = vec![];
+    if rest.len() >= 2 {
+        out.push(Part::new(tp, "set", phase, rest, false, 0));
+    }
+    out.push(Part::new(tp, "within", phase, within, false, 0));
+    out.sort_by_key(|p| p.touches.iter().map(|&i| tp.touches[i].t).min());
+    out
+}
+
 /// The sites of a template, in time order. `early` ends the trace's first quarter, within which
 /// a restore's reads start (§3.88, 2026-10-31: an application restoring a checkpoint does its
 /// start-up I/O, reads the model, then the parameters and optimizer state, the checkpoint).
+///
+/// The opens that only read, each at `WITHIN_MIN_READS` positions or more, are a `within` site
+/// of their own however many (G20, 2026-12-17: IO500's rnd4K reads a file ior-easy wrote and read
+/// whole, and fell into that read's set), and the rest are judged as before.
 fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
     let mut touches: Vec<usize> = (0..tp.touches.len()).collect();
     touches.sort_by_key(|&i| tp.touches[i].t);
@@ -1598,8 +1631,10 @@ fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
         }
         return vec![Part::new(tp, "keyed", None, touches, false, 0)];
     }
-    let kind = if w.is_empty() { "set" } else { "bulk_write" };
-    vec![Part::new(tp, kind, None, touches, false, 0)]
+    if w.is_empty() {
+        return reads_apart(tp, None, touches);
+    }
+    vec![Part::new(tp, "bulk_write", None, touches, false, 0)]
 }
 
 /// The template's fields over this part's paths only.
@@ -1747,8 +1782,11 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             s["projection"] = json!({});
         }
         _ => {
-            for (k, v) in within_of(touches[0]).as_object().unwrap() {
+            for (k, v) in within_of(&touches).as_object().unwrap() {
                 s[k] = v.clone();
+            }
+            if touches.len() > 1 {
+                s["opens"] = json!(touches.len());
             }
             s["projection"] = json!({"size": fact("size"), "requests": fact("requests")});
         }
@@ -1993,14 +2031,19 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
 }
 
 /// Reuse and skew of the offsets one open read, and the sequential runs.
-fn within_of(t: &Touch) -> Value {
-    let d0 = Data::default();
-    let data = t.within.as_deref().unwrap_or(&d0);
-    let (n, d) = (data.n, data.counts.len() as u64);
-    let share = top_share(data.counts.values().copied().collect(), n as f64);
-    // under a uniform spread the counts per offset are Poisson with mean n/d, and the top tenth of
-    // them sit about 1.75 standard deviations up, so the top tenth's share is about 0.1 (1 + 1.75 / sqrt(n/d))
-    let uniform = 0.1 * (1.0 + 1.75 / (n as f64 / d as f64).sqrt());
+/// Over several opens (G20), their moves summed: the distinct offsets each open's own, the top
+/// tenth each open's, a uniform spread's share weighted by their moves, the longest span.
+fn within_of(touches: &[&Touch]) -> Value {
+    let w0 = Within::default();
+    let ws: Vec<&Within> = touches.iter().map(|t| t.within.as_deref().unwrap_or(&w0)).collect();
+    let (n, d) = (ws.iter().map(|w| w.n).sum::<u64>(), ws.iter().map(|w| w.distinct).sum::<u64>());
+    let share = ws.iter().map(|w| w.top).sum::<u64>() as f64 / n as f64;
+    let uniform = if ws.len() == 1 { ws[0].uniform } else { ws.iter().map(|w| w.uniform * w.n as f64).sum::<f64>() / n as f64 };
+    let span = ws.iter().map(|w| w.span).max().unwrap_or(0);
+    let mut runs = LogHist::default();
+    for w in &ws {
+        runs.merge(&w.runs);
+    }
     let mut skew = json!({"top_10pct_share": share, "uniform_share": uniform});
     let undecided = |skew: &mut Value, settles: String| {
         skew["verdict"] = json!("undecided");
@@ -2020,7 +2063,7 @@ fn within_of(t: &Touch) -> Value {
         undecided(&mut skew, format!("more reads: a top-tenth share settling within 1.2x of a uniform spread's ({uniform:.2}) is uniform, above 1.5x skewed"));
     }
     json!({
-        "reads": n, "distinct_offsets": d, "reuse_share": 1.0 - d as f64 / n as f64, "span": data.span.unwrap_or(0), "runs": hist(&data.run_hist), "skew": skew,
+        "reads": n, "distinct_offsets": d, "reuse_share": 1.0 - d as f64 / n as f64, "span": span, "runs": hist(&runs), "skew": skew,
         "memory": {"verdict": "undecided", "consistent": ["fits", "exceeds"], "refuted": {},
                    "settles": "not from a trace: the file's size at scale against the hosts' memory (the facts `size` and the host's memory)"},
         "dependency": {"verdict": "undecided", "consistent": ["dependent", "independent"], "refuted": {},
@@ -2998,6 +3041,10 @@ mod tests {
     /// The bulk write sites of an strace of `(pid, line)`, a millisecond apart: each line a call
     /// with its fd 3 bound to the path in the open before it.
     fn bulk_sites(calls: &[(u32, String)]) -> Vec<Value> {
+        sites_of_calls(calls).into_iter().filter(|s| s["kind"] == "bulk_write").collect()
+    }
+
+    fn sites_of_calls(calls: &[(u32, String)]) -> Vec<Value> {
         let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
         for (pid, c) in calls {
             text += &format!("{pid} {t:.6} {c} <0.000010>\n");
@@ -3007,7 +3054,7 @@ mod tests {
         let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
         let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
         let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
-        doc["sites"].as_array().unwrap().iter().filter(|s| s["kind"] == "bulk_write").cloned().collect()
+        doc["sites"].as_array().unwrap().clone()
     }
 
     fn open_w(path: &str, fd: u32, flags: &str) -> String {
@@ -3066,6 +3113,55 @@ mod tests {
         }
         let s = &bulk_sites(&calls)[0];
         assert_eq!(s["rewrite"]["verdict"], "new_names", "{s}");
+    }
+
+    /// G20 (stage B, 2026-12-17): the opens of a template that read at many positions are a
+    /// `within` site of their own, however many, and the template's other opens keep theirs.
+    /// IO500's ior-easy: each rank writes its file, reads it whole, then reads 4 KiB blocks of it
+    /// in IOR's LFSR order, each once.
+    #[test]
+    fn opens_that_read_at_many_positions_are_a_within_site_of_their_own() {
+        let mut calls = vec![];
+        let f = |r: u32| format!("e/f.{r}");
+        for r in 0..4u32 {
+            calls.push((100 + r, open_w(&f(r), 3, "")));
+            calls.push((100 + r, format!("write(3</d/{}>, \"x\"..., 65536) = 65536", f(r))));
+            calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r))));
+        }
+        for r in 0..4u32 {
+            calls.push((100 + r, format!("openat(AT_FDCWD</d>, \"/d/{}\", O_RDONLY) = 3</d/{}>", f(r), f(r))));
+            calls.push((100 + r, format!("read(3</d/{}>, \"x\"..., 65536) = 65536", f(r))));
+            calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r))));
+        }
+        for r in 0..4u32 {
+            calls.push((100 + r, format!("openat(AT_FDCWD</d>, \"/d/{}\", O_RDONLY) = 3</d/{}>", f(r), f(r))));
+            for i in 0..16u64 {
+                let block = (i * 7 + r as u64) % 16; // a permutation of the 16 blocks
+                calls.push((100 + r, format!("pread64(3</d/{}>, \"x\"..., 4096, {}) = 4096", f(r), block * 4096)));
+            }
+            calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r))));
+        }
+        let sites = sites_of_calls(&calls);
+        let kinds: Vec<(&str, Option<&str>, i64)> = sites.iter().map(|s| (s["kind"].as_str().unwrap(), s["phase"].as_str(), s["touches"].as_i64().unwrap())).collect();
+        assert_eq!(kinds, [("bulk_write", Some("write"), 4), ("set", Some("read"), 4), ("within", Some("read"), 4)], "{sites:?}");
+        assert_eq!(sites[1]["size"]["verdict"], "constant", "the whole-file reads alone: {}", sites[1]["size"]);
+        let w = &sites[2];
+        assert_eq!((w["reads"].as_i64(), w["distinct_offsets"].as_i64(), w["reuse_share"].as_f64(), w["opens"].as_i64()), (Some(64), Some(64), Some(0.0), Some(4)), "{w}");
+    }
+
+    /// An `lseek` to 0 is exported without its `ret`, a 0 left out as every call's is; the
+    /// position is 0 then, not where the last read left it (found on IO500's rnd4K, 2026-12-17:
+    /// one block a rank read "twice", the read after the seek to block 0 put after the one before).
+    #[test]
+    fn a_seek_to_zero_moves_the_position_to_zero() {
+        let mut calls = vec![(100, "openat(AT_FDCWD</d>, \"/d/f\", O_RDONLY) = 3</d/f>".to_string())];
+        for b in [3u64, 0, 5, 1, 7, 2, 6, 4] {
+            calls.push((100, format!("lseek(3</d/f>, {}, SEEK_SET) = {}", b * 4096, b * 4096)));
+            calls.push((100, "read(3</d/f>, \"x\"..., 4096) = 4096".to_string()));
+        }
+        calls.push((100, "close(3</d/f>) = 0".to_string()));
+        let s = &sites_of_calls(&calls)[0];
+        assert_eq!((s["kind"].as_str(), s["reads"].as_i64(), s["distinct_offsets"].as_i64()), (Some("within"), Some(8), Some(8)), "{s}");
     }
 
     #[test]

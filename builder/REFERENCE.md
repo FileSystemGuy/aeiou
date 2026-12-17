@@ -1097,7 +1097,8 @@ the template's successful unlinks and the renames over a file of it the trace wr
 (2026-11-02, `FS_API_SWEEP.md` S-26), `kept`, `keeps` N, or `unsafe`; `label`, `output` with
 the refuting evidence (a rewrite, a read after the first write) or undecided with what
 `supports` a checkpoint; `size`), or `within` (one open read at eight or more offsets in
-more than one run: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
+more than one run, and *since 2026-12-17, register G20,* every open of a set that only reads
+so, however many, apart from the set's other opens (`reads_apart`), pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
 spread's top-tenth share, 0.1 (1 + 1.75 / sqrt(reads per offset)), and the two verdicts no
 trace decides, `memory` and `dependency`). `facts_of` names each part's facts
 (`candidates` and `passes`; `keys` and `requests`; `values:<field>` per int field not
@@ -1121,9 +1122,11 @@ document `render` wrote with its text (`runner/aeiou/tests/digest/`, 140 cases o
 and 22 reports); `tests/digest_corpus.rs` reproduces each exactly, but for a report's ops of
 equal count, listed by name where the Python listed them as they first appeared. It streams:
 an open's ops become its unit at its close, a site keeps one record per open, paths are kept
-once per template, and the counts per offset of an open are kept only while it could be a
-template's one open or one reader, a `within` site (`tests/trace_tool.rs` holds the peak
-memory of 960,000 reads to that of 3,200 over the same opens). The document is version 2:
+once per template, and the counts per offset of an open are kept only while it is open, ~~or
+while it could be a template's one open or one reader, a `within` site~~ and summed at its
+close into a few numbers, where it read at eight positions or more (*since 2026-12-17,* G20)
+(`tests/trace_tool.rs` holds the peak memory of 960,000 reads to that of 3,200 over the same
+opens). The document is version 2:
 `metrics`, the `aeiou_metrics: 2` document ~~of the same exported calls (`export::FileMetrics`,
 the metrics of an exported file; a line it would refuse, such as an op on an open no line
 made, counted in its `notes` as `lines_not_counted`)~~ that `aeiou-trace metrics` writes of
