@@ -2608,7 +2608,10 @@ numbers; the order is this note's.
     evaluated by the VM every time an op needs it. The runner folds each into a value once the
     parameters are resolved: no contract change, no fingerprint moved, every abstract the faster.
     Judged by the metadata rates of brief item 88's addition 3 (aeiou 6 to 23 % below IOR's and
-    mdtest's own on the same disk), measured before and after.
+    mdtest's own on the same disk), measured before and after. **Profiled 2026-12-18, a design proposed, not decided**
+    (`DESIGN_REVIEW.md` §3.100, "Brief item 94, the profile and a design"): md-workbench holds 11
+    such subexpressions of 4 nodes, so folding alone cannot close its gap; the proposal widens the
+    item to a lowering (folding, bindings by slot, name patterns split once) beside two plain fixes.
 
 ## 7. Environment
 

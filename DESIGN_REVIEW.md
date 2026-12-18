@@ -18393,3 +18393,44 @@ and `pick`'s class chain and its after-a-fresh-prompt choice are `table`s of key
 classes' distributions, the draw's site its binding's as before. Its `i == 0` chains, whose arms
 test other things too, stay. A parameter array's order is checked at each evaluation, linear in
 its length; brief item 94's folding would check it once.
+
+*Brief item 94, the profile and a design: proposed (2026-12-18, the user's "profile
+mdworkbench-bench and write up the item 94 design"; not decided, nothing built).* Item 94 was
+raised to close the metadata phases' gap on the disk (mdworkbench-bench 0.77 of the unverified
+IO500's rate after G33), on the guess that the VM's repeated parameter arithmetic is what costs.
+On NFS at a 300 s stonewall the same phase is 1.00 (addition 3), so the gap is the runner's CPU
+where the storage is fast. *Measured* (8 ranks, 2,000 objects a set and a round, this laptop's
+disk, warm): aeiou's bench is 3.2 M calls in 1.49 s, 3.36 s of user CPU and 8.15 s of system;
+IOR's md-workbench at the same counts runs its two rounds in 1.1 s (0.55 s each), its whole
+process 1.96 s of user CPU (MPI's start included) and 8.01 s of system. The kernel's share is
+the same; aeiou spends 1.05 µs of its own CPU a call where md-workbench spends under 0.6. A
+count of the committed abstracts' parameter-only subexpressions: `md_workbench` 11 of 4 nodes
+each (its rank's whole body is 680 nodes), `suite_extended` 79 (507 nodes, the largest 26), the
+KV generator 251 (3,293 nodes, the largest 22). Folding alone cannot close md-workbench's gap.
+*The profile* (samply 0.13.1 rebuilt in the scratchpad from cargo's cache, 4 kHz, the bench's
+window, 48,536 samples): the calls 74.5 % (`open` 29.7, `unlink` 25.0, `read` 6.1, `write` 5.9,
+`fstatat` 4.4, `close` 2.3, `lseek` 1.0); the runner and libc about 25 %: the VM's walk to an op
+(`Vm::next_at`) 14.9, of which the op's path 6.1 (`target` 2.2, the name pattern's formatting
+0.9), the write's content 4.0 (`affine_in_word` 1.6, about 1.2 of it formatting the expression
+with `Debug` to look for a `word` node, on every write), expressions 2.1, and bindings kept in
+hash maps by name (inserts 0.9, lookups 0.7, values cloned and dropped 0.7); the clock read
+about 3 (the latency histograms); after an op, `record` 3.1 (the fingerprint's hash 1.2, the
+histogram, counts by kind in a `BTreeMap`) and the descriptor tables about 1.5; libc's memmove
+and memset 2.8, malloc and free 2.0.
+*Proposed:* (1) two fixes with no design question: (1a) the content's test for a `word` node
+made structurally and once a content expression, never by formatting it (about 1.5 points);
+(1b) the counts and histograms by kind in arrays indexed by the op's kind. (2) Item 94 widened
+from folding to a lowering once the parameters are resolved, before the walk: (2a) a
+subexpression of parameters and literals alone folded to its value, an error leaving it as
+written so it fails where and when it did, and `table`'s order checked once (V52); (2b) every
+name a body binds (`let`, a loop's index, an `array`) given a slot at lowering, the VM keeping a
+vector an actor in place of a hash map, no name hashed an iteration; (2c) a name pattern's
+literal pieces split once and formatted into the thread's buffer. No contract change; every
+committed case's plan fingerprint and demand held by `aeiou-catalog write --same-plan`.
+(3) Left: the clock reads (A4: they are the latency histograms), the fingerprint's hash, the
+calls. *Expected:* (1) and (2) about 6 to 9 of the 25 points, about 0.65 to 0.75 µs a call,
+mdworkbench-bench about 0.80 to 0.82 of the unverified IO500's rate, not 1: the rest is an
+interpreter walking a tree against md-workbench's compiled loop, a stated limit unless a later
+item compiles bodies. For the KV generator (2a) removes 3,293 nodes from its per-op walk,
+measured as its dry run's time. *Judged by* the same calibration, five runs a side interleaved
+(the bench's user CPU from the report, its wall), then the disk contest again.
