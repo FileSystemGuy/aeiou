@@ -451,7 +451,19 @@ directory, no truncation. The gaps the run found:
   (four captures and `capture-set.json` on one host, 2026-12-16; `--source` must be named and
   the roots exist before), but `aeiou-trace metrics`, `digest`, and `compare` each read one
   trace, so its captures are not one workload's. Stage A captured around `mpirun` instead and
-  named the ranks' pids by hand (`--instance-root`). Open: the design.
+  named the ranks' pids by hand (`--instance-root`). ~~Open: the design.~~ **Fixed 2026-12-17:**
+  a capture set's directory (rank 0's, with `capture-set.json`) is read as one capture by
+  `metrics`, `digest`, and `export` (`capset.rs`): the nodes' traces merged on rank 0's clock
+  by the offsets the set holds, rank 0's own fixed at 0 (its offset from itself is noise), each
+  node's lines in their order, its pids numbered `rank × 10,000,000 + pid`, a clone's result
+  among them, each node's first process an instance, the set and its offsets and bounds in the
+  documents (`trace_tool::a_capture_set_is_read_as_one_capture`, `capset::tests`, red first).
+  The set of 2026-12-16 (four captures inside `mpirun`): four instances, 16 met, 0 missed, 9
+  judged, and `structure: same` against b3, the strace around `mpirun` whose pids were named
+  by hand. **Found while building, fixed:** a process first seen with no clone of its own was
+  given to the one clone still unfinished, which in a set could be another node's
+  (`strace::tests::a_process_is_adopted_only_by_a_clone_of_its_own_node`, red first); and a
+  node's first process was noted `threads_without_clone`. No golden moved.
 
 ~~Still to run: a second capture of a different stonewall and load (D1, D2), an eBPF capture of
 the same run as the strace one's cross-check, and the application records (addition 6).~~

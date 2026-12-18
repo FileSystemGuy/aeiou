@@ -18263,3 +18263,8 @@ site judged as each lane's order of stages, `a > b`, and the overlap of the stag
 lanes, `then` and `with`, shown and never judged: both the overlap over all lanes (the ranks'
 interleaving) and a lane's own (how many of the find's directories it walked) moved between
 runs of IO500, the run's like the lanes' share; a stage's order in a lane is the application's.
+*G23 built the same day* (`capset.rs`): the set read as one strace stream merged by time,
+which every reader already takes, rather than a reader of several; rank 0's offset fixed at 0;
+the offset at the start applied, the end's shown, not interpolated (a drift is said, not
+corrected, since when each offset was measured is not recorded); and the strace reader's
+adoption of a process with no clone kept to its own node.

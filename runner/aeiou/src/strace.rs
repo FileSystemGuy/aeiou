@@ -456,7 +456,7 @@ fn seconds(ts: &str) -> f64 {
 }
 
 /// A line's `[pid N] ` or `N `, its timestamp, and the rest (`_PREFIX` of the Python).
-fn prefix(line: &str) -> (i64, Option<&str>, &str) {
+pub(crate) fn prefix(line: &str) -> (i64, Option<&str>, &str) {
     let s = line.trim_start();
     let b = s.as_bytes();
     let ws = |i: usize| -> usize { b[i..].iter().position(|c| !c.is_ascii_whitespace()).map_or(b.len(), |k| i + k) };
@@ -744,7 +744,7 @@ fn new_file(path: Option<String>, pos: i64, append: bool) -> FileRef {
 const OPENS: [&str; 4] = ["open", "openat", "openat2", "creat"];
 const READS: [&str; 5] = ["read", "pread64", "readv", "preadv", "preadv2"];
 const WRITES: [&str; 5] = ["write", "pwrite64", "writev", "pwritev", "pwritev2"];
-const CLONES: [&str; 4] = ["clone", "clone3", "fork", "vfork"];
+pub(crate) const CLONES: [&str; 4] = ["clone", "clone3", "fork", "vfork"];
 const DUPS: [&str; 4] = ["dup", "dup2", "dup3", "fcntl"];
 
 /// Descriptor calls that are one op of the abstract language each.
@@ -1184,15 +1184,22 @@ impl Tracer {
     }
 
     /// A tid seen before its `clone` returned (or with no `clone` in the trace): the child of
-    /// the one unfinished `clone`, if there is exactly one.
+    /// the one unfinished `clone` of its own node (a capture set's pids are numbered from their
+    /// rank times `capset::PIDS_A_RANK`; one trace's are all one node's), if there is exactly one.
     fn adopt(&mut self, tid: i64) -> Table {
-        let waiting: Vec<(i64, String, String)> =
-            self.pending.iter().filter(|(p, pend)| CLONES.contains(&pend.0.as_str()) && **p != tid).map(|(p, pend)| (*p, pend.0.clone(), pend.1.clone())).collect();
+        let node = |p: i64| p / crate::capset::PIDS_A_RANK;
+        let waiting: Vec<(i64, String, String)> = self
+            .pending
+            .iter()
+            .filter(|(p, pend)| CLONES.contains(&pend.0.as_str()) && **p != tid && node(**p) == node(tid))
+            .map(|(p, pend)| (*p, pend.0.clone(), pend.1.clone()))
+            .collect();
         if waiting.len() == 1 {
             let (p, name, body) = &waiting[0];
             return self.child(*p, tid, shares_files(name, body));
         }
-        if !self.tables.is_empty() {
+        // the first process of a node (a capture set's node's root; one trace's first) needs no clone
+        if self.tables.keys().any(|k| node(*k) == node(tid)) {
             self.note("threads_without_clone", 1);
         }
         let t: Table = Rc::new(RefCell::new(HashMap::new()));
@@ -2727,6 +2734,27 @@ mod tests {
         assert_eq!(t.notes.get(EVENTS_LOST), Some(&77));
         let doc = metrics_document(&t, &Opts::default());
         assert!(doc["notes"]["trace_incomplete"].as_str().unwrap().contains("--buffer"));
+    }
+
+    /// A capture set's stream (`capset.rs`, G23): a node's pids are numbered from its rank times
+    /// `PIDS_A_RANK`, and a process first seen there is never the child of another node's clone
+    /// still unfinished; a set's root, an instance root, is no thread without its clone.
+    #[test]
+    fn a_process_is_adopted_only_by_a_clone_of_its_own_node() {
+        let roots = vec![100, crate::capset::PIDS_A_RANK + 100];
+        let mut t = Tracer::new(&Opts { roots: vec!["/d".into()], instance_roots: roots.clone(), ..Opts::default() }, true, None);
+        t.line("100 1.000000 openat(AT_FDCWD</d>, \"/d/a\", O_RDONLY) = 3</d/a> <0.000010>\n");
+        t.line("100 1.000001 clone(child_stack=NULL, flags=SIGCHLD <unfinished ...>\n");
+        t.line("10000100 1.000002 openat(AT_FDCWD</d>, \"/d/b\", O_RDONLY) = 3</d/b> <0.000010>\n");
+        t.line("100 1.000003 <... clone resumed>) = 101 <0.000020>\n");
+        assert_eq!(t.parent.get(&roots[1]), None, "{:?}", t.parent);
+        assert_eq!(t.notes.get("threads_without_clone"), None);
+        // in one trace, a process with no clone of its own is the pending clone's child, as before
+        let mut t = Tracer::new(&Opts { roots: vec!["/d".into()], ..Opts::default() }, true, None);
+        t.line("100 1.000000 openat(AT_FDCWD</d>, \"/d/a\", O_RDONLY) = 3</d/a> <0.000010>\n");
+        t.line("100 1.000001 clone(child_stack=NULL, flags=SIGCHLD <unfinished ...>\n");
+        t.line("101 1.000002 openat(AT_FDCWD</d>, \"/d/b\", O_RDONLY) = 3</d/b> <0.000010>\n");
+        assert_eq!(t.parent.get(&101), Some(&100));
     }
 
     #[test]

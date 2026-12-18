@@ -31,6 +31,7 @@ pub mod ast;
 pub mod aio;
 pub mod backend;
 pub mod canon;
+pub mod capset;
 pub mod clock;
 pub mod capture;
 pub mod case;

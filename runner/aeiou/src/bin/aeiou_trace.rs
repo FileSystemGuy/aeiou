@@ -16,7 +16,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{json, Value};
 
 use aeiou::usage::{self, Missing, UsageError};
-use aeiou::{applications, capture, compare, digest, export, interview, objectlog, strace};
+use aeiou::{applications, capset, capture, compare, digest, export, interview, objectlog, strace};
 
 const ABOUT: &str = "Locality metrics of a real application from an strace of it, the runner's trace file, the structural digest a fit is made from, the comparison of the application's with its abstract's (the digest of aeiou dry-run --emit-trace, or aeiou dry-run --metrics-json), and the capture of the trace with its record";
 const EXIT_PIPE: i32 = 141;
@@ -256,22 +256,38 @@ fn cause(e: &std::io::Error) -> String {
 struct Input {
     path: PathBuf,
     spooled: bool,
+    /// A capture set's directory, read as one capture (G23).
+    set: Option<capset::Set>,
 }
 
 impl Input {
     fn open(name: &str) -> Result<Input> {
+        if capset::is_set(std::path::Path::new(name)) {
+            return Ok(Input { path: PathBuf::from(name), spooled: false, set: Some(capset::Set::open(std::path::Path::new(name))?) });
+        }
         if name != "-" {
             File::open(name).map_err(|e| anyhow!("{name}: {}", cause(&e)))?;
-            return Ok(Input { path: PathBuf::from(name), spooled: false });
+            return Ok(Input { path: PathBuf::from(name), spooled: false, set: None });
         }
         let path = std::env::temp_dir().join(format!("aeiou-trace-stdin-{}", std::process::id()));
         let mut f = File::create(&path).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))?;
         std::io::copy(&mut std::io::stdin().lock(), &mut f)?;
-        Ok(Input { path, spooled: true })
+        Ok(Input { path, spooled: true, set: None })
     }
 
     fn reader(&self) -> std::io::Result<Box<dyn BufRead>> {
+        if let Some(set) = &self.set {
+            return set.reader();
+        }
         Ok(Box::new(BufReader::with_capacity(1 << 20, File::open(&self.path)?)))
+    }
+
+    /// What identifies the input: a file's sha256, a set's of its nodes' traces and offsets.
+    fn sha256(&self) -> Result<String> {
+        match &self.set {
+            Some(set) => Ok(set.sha256()),
+            None => sha256_of(&self.path.to_string_lossy()),
+        }
     }
 
     fn first_line(&self) -> Result<String> {
@@ -296,6 +312,15 @@ impl Drop for Input {
 fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(String, Option<String>)> {
     let dir = std::path::Path::new(&trace);
     if !dir.is_dir() {
+        return Ok((trace, cwd));
+    }
+    if capset::is_set(dir) {
+        // every node's trace.txt, merged as it is read (G23); its requests are not read as one
+        if roots.iter().any(|r| !(std::path::Path::new(r).is_absolute() || r.starts_with('.') || std::path::Path::new(r).is_dir())) {
+            return Err(usage::err(format!("{trace}: a capture set is read as its nodes' traces, under directory roots; read a node's requests.jsonl from its own directory")));
+        }
+        let rec: Value = std::fs::read_to_string(dir.join("capture.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        let cwd = cwd.or_else(|| rec["command"]["cwd"].as_str().map(str::to_string));
         return Ok((trace, cwd));
     }
     let rec: Value = match std::fs::read_to_string(dir.join("capture.json")) {
@@ -440,7 +465,11 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             roots: a.root.iter().map(|r| strace::abspath(r)).collect(),
             exclude: a.exclude,
             cwd,
-            instance_roots: a.instance_root,
+            // a set's instances are its nodes' first processes unless named
+            instance_roots: match &input.set {
+                Some(set) if a.instance_root.is_empty() => set.roots.clone(),
+                _ => a.instance_root,
+            },
             chain_gap_us: a.chain_gap_us,
             block,
         };
@@ -452,7 +481,10 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         d
     };
     doc["trace"] = json!(trace);
-    if doc.get("source").and_then(Value::as_str) == Some("strace") {
+    if let Some(set) = &input.set {
+        doc["source"] = json!(set.source);
+        doc["capture_set"] = set.json();
+    } else if doc.get("source").and_then(Value::as_str) == Some("strace") {
         if let Some((name, _)) = capture_of(&trace, None) {
             doc["source"] = json!(name);
         }
@@ -604,7 +636,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     if a.metrics_block.is_some_and(|b| b < 1) {
         return Err(usage::err("--metrics-block must be at least 1"));
     }
-    let mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64) };
+    let mut mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64) };
     if trace == "-" {
         return Err(usage::err("the digest reads the trace as a file, never stdin: the comparison after the fit and a re-run with answers read it again"));
     }
@@ -619,6 +651,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         None
     };
     let input = Input::open(&trace)?;
+    if let Some(set) = input.set.as_ref().filter(|_| mo.instance_roots.is_empty()) {
+        mo.instance_roots = set.roots.clone();
+    }
     let first = input.first_line()?;
     let exported = first.starts_with("{\"aeiou_trace\"");
     if exported || objectlog::source_of(&first).is_some() {
@@ -634,8 +669,12 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     let opener = || input.reader();
     let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
-    let sha = sha256_of(&trace)?;
-    let captured = if an.source == "strace" { capture_of(&trace, Some(&sha)) } else { None };
+    let sha = input.sha256()?;
+    let captured = match &input.set {
+        Some(set) => Some((set.source.clone(), json!(set.waived()))),
+        None if an.source == "strace" => capture_of(&trace, Some(&sha)),
+        None => None,
+    };
     if let Some((name, _)) = &captured {
         an.captured_by(name);
     }
@@ -712,6 +751,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     };
     doc["trace"] = json!(trace);
     doc["trace_sha256"] = json!(sha);
+    if let Some(set) = &input.set {
+        doc["capture_set"] = set.json();
+    }
     if let Some((name, waived)) = captured {
         doc["notes"]["capture"] = json!({"source": name, "waived": waived});
     }

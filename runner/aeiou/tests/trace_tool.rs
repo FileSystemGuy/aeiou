@@ -641,6 +641,81 @@ fn a_captures_trace_is_its_sources_and_carries_its_waivers() {
     assert_eq!((doc["source"].as_str(), doc["notes"].get("capture")), (Some("strace"), None));
 }
 
+/// A node's capture directory: `trace` its trace.txt, its record naming it.
+fn node_capture(dir: &Path, trace: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("trace.txt"), trace).unwrap();
+    let rec = serde_json::json!({"aeiou_capture": 1, "source": {"name": "strace"}, "waivers": [],
+                                 "trace": {"file": "trace.txt", "sha256": sha256_of(&dir.join("trace.txt"))}, "command": {"cwd": "/"}});
+    std::fs::write(dir.join("capture.json"), rec.to_string()).unwrap();
+}
+
+/// G23 (stage B, 2026-12-17): a capture set's directory, rank 0's capture with its
+/// `capture-set.json`, is read as one capture: the nodes' lines merged by time on rank 0's clock
+/// (each node's stamps less its offset), its pids, a clone's result among them, numbered
+/// `rank × 10,000,000 + pid` so two nodes' pids never meet, each node's first process an
+/// instance, and the set, its offsets and their bounds said in the document.
+#[test]
+fn a_capture_set_is_read_as_one_capture() {
+    let d = tmp("capture-set");
+    let (n0, n1) = (d.join("cap-n0"), d.join("cap-n1"));
+    let line = |pid: u32, t: f64, p: &str| {
+        format!(
+            "{pid} {t:.6} openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY|O_CLOEXEC) = 3</d/{p}> <0.000010>\n{pid} {:.6} read(3</d/{p}>, \"x\"..., 4096) = 4096 <0.000100>\n{pid} {:.6} close(3</d/{p}>) = 0 <0.000005>\n",
+            t + 0.001,
+            t + 0.002
+        )
+    };
+    let (mut a, mut b) = (String::new(), String::from("100 1700000001.999000 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f) = 101 <0.000020>\n"));
+    // node 0's clone is unfinished when node 1's first process appears: a node's process is
+    // never another node's child
+    a += "100 1699999999.990000 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f <unfinished ...>\n";
+    a += "100 1700000000.200000 <... clone resumed>) = 102 <0.000020>\n";
+    for k in 0..6 {
+        a += &line(100, 1700000000.0 + k as f64 * 0.01, &format!("train/s_{:03}.npz", 2 * k));
+        // node 1's clock runs 2 s ahead of rank 0's: its reads fall between node 0's
+        b += &line(101, 1700000002.005 + k as f64 * 0.01, &format!("train/s_{:03}.npz", 2 * k + 1));
+    }
+    node_capture(&n0, &a);
+    node_capture(&n1, &b);
+    let node = |rank: i64, dir: &Path, off: f64| {
+        serde_json::json!({"rank": rank, "host": format!("n{rank}"), "directory": dir, "source": "strace", "clock_offset_s": off, "clock_bound_s": 0.0002,
+                           "trace_sha256": sha256_of(&dir.join("trace.txt")), "exit": 0, "complete": true})
+    };
+    let set = serde_json::json!({"aeiou_capture_set": 1, "capture_id": "job-1", "ranks": 2, "nodes": [node(0, &n0, 0.0), node(1, &n1, 2.0)],
+                                 "clock_end": {"0": {"offset_s": 0.0, "bound_s": 0.0001}, "1": {"offset_s": 2.0003, "bound_s": 0.0002}}, "status": "complete"});
+    std::fs::write(n0.join("capture-set.json"), set.to_string()).unwrap();
+
+    let o = tool(&["metrics", s(&n0), "--root", "/d"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    let m: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!((m["total"]["ops"].as_u64(), m["instances"].as_u64()), (Some(36), Some(2)), "{m}");
+    assert_eq!(m["notes"].get("threads_without_clone"), None, "a node's first process is its capture's root: {m}");
+    assert_eq!(m["capture_set"]["nodes"].as_array().map(Vec::len), Some(2), "{m}");
+
+    let o = tool(&["digest", s(&n0), "--root", "/d", "--no-questions"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let cs = &doc["capture_set"];
+    assert_eq!((cs["capture_id"].as_str(), cs["status"].as_str()), (Some("job-1"), Some("complete")), "{cs}");
+    let n = &cs["nodes"][1];
+    assert_eq!((n["rank"].as_i64(), n["offset_s"].as_f64(), n["bound_s"].as_f64(), n["offset_end_s"].as_f64(), n["pids_from"].as_i64()), (Some(1), Some(2.0), Some(0.0002), Some(2.0003), Some(10_000_000)), "{n}");
+    let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "set").expect("a set site");
+    // rank 0's clock interleaves them: one pass over the twelve, in order, two lanes apart
+    assert_eq!((site["touches"].as_i64(), site["shares"]["verdict"].as_str(), site["shares"]["lanes"].as_i64()), (Some(12), Some("disjoint"), Some(2)), "{site}");
+    assert_eq!(site["order"]["merged"]["verdict"], "sequential", "{site}");
+    assert_eq!(doc["source"], "strace");
+
+    // a node's trace that is not the one the set recorded is refused, naming it
+    std::fs::write(n1.join("trace.txt"), b.replace("4096) = 4096", "4096) = 4095")).unwrap();
+    let (_, err) = text(&tool(&["digest", s(&n0), "--root", "/d", "--no-questions"]));
+    assert!(err.contains("cap-n1/trace.txt") && err.contains("not the trace the capture set recorded"), "{err}");
+    // and a node whose directory is not here, nor beside the set's, is named
+    std::fs::remove_dir_all(&n1).unwrap();
+    let (_, err) = text(&tool(&["digest", s(&n0), "--root", "/d", "--no-questions"]));
+    assert!(err.contains("rank 1") && err.contains("cap-n1"), "{err}");
+}
+
 #[test]
 fn digest_usage_errors_and_failures() {
     let d = tmp("digest-usage");

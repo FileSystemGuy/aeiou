@@ -142,7 +142,9 @@ or `nconnect` is the classic bad node), every clock within 10 ms of rank 0's. A 
 on any node starts no node, and every node prints which node and which check. Then every
 command starts together, after every node is ready. Rank 0 writes `capture-set.json` beside
 its capture: each node's directory, source, clock offset, exit status, and trace hash. The
-traces stay on each node's disk; collect them from there.
+traces stay on each node's disk; collect them from there, each node's directory beside rank
+0's. Then give rank 0's directory to `aeiou-trace metrics`, `digest`, or `export`: the set is
+read as one capture, every node's calls on rank 0's clock, each node's processes an instance.
 
 When your application has its own launcher (`mpirun`, `srun`), put the capture inside its
 line and give each node `--ranks`, `--rank`, and `--coordinator HOST:PORT` from the

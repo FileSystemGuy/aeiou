@@ -661,6 +661,19 @@ file: its `trace.txt` when every `--root` is a directory (an absolute path, one 
 both kinds at once are a usage error, and a directory without `capture.json` is refused. The
 command's working directory in the record (`command.cwd`) is the default `--cwd`.
 
+A capture set's directory, rank 0's capture with its `capture-set.json` (several nodes, or one
+capture a rank inside a launcher's line), is read as one capture: every node's `trace.txt`,
+where the set recorded it or, collected from the nodes, beside rank 0's directory under its
+own name, each checked to be the trace the set recorded. The nodes' lines merge by time on
+rank 0's clock, each node's stamps less the offset rank 0 measured at the start, each node's
+own lines in their order; a node's pids, a clone's result among them, become `rank ×
+10,000,000 + pid`, so a lane's pid names its node; and each node's first process is an
+instance unless `--instance-root` names others. The documents carry `capture_set`: each node,
+its offset and bound at the start and at the end (a difference is the drift its later calls
+were not corrected for), and where its pids begin; the digest's `trace_sha256` is the set's,
+of each node's trace and offset. A set's requests are not read as one: read a node's
+`requests.jsonl` from its own directory.
+
 ## OPTIONS
 
 ### aeiou-trace metrics
