@@ -426,8 +426,21 @@ directory, no truncation. The gaps the run found:
 - **G21, analysis: metadata alone forced into data sites.** mdtest-easy's empty files (create,
   stat, unlink) and the directories the find walks became `set` sites whose open questions are
   training's ("does the application revisit a sample within one pass?"), three of the seven
-  questions asked (K3 missed). A template with no data moved needs its own kind or none. Open:
-  the design.
+  questions asked (K3 missed). A template with no data moved needs its own kind or none. ~~Open:
+  the design.~~ **Fixed 2026-12-17:** a template that moves no data, opened twice or more or of
+  two items or more, is a `metadata` site: its items, its life judged as each lane's order of
+  stages (`open > stat > unlink`), the stages over all lanes shown as phases (`open then stat
+  then unlink`), the items each lane made shown, the items' lifetimes, one fact (items at
+  scale), and no question (`digest::tests::a_template_that_moves_no_data_is_a_metadata_site`,
+  red first). mdtest-easy's files: 4,000 items, `open > stat > unlink`, 1,000 a rank, all
+  removed, lifetime p50 4.29 s; the tree directories `mkdir > open > fstat > readdir > rmdir;
+  mkdir > rmdir`; the root `open > fstat; stat > open > fstat > readdir`; the open questions 11
+  to 7, the sample set's gone from them. Found while building: the life judged over all lanes,
+  `then` against `with`, differed between runs (the root's ranks interleave by timing), and
+  each lane's with `then` and `with` differed too (a lane that walked one directory of the
+  find against one that walked several), so the judged life is each lane's order and the
+  overlap is shown. Every pair of the captures compares `structure: same` (strace and eBPF,
+  both stonewall pairs, a full run against a stonewalled one). No golden moved.
 - **G22, analysis: no relation between ranks.** That a rank's mdtest-easy items are made in
   the next rank's tree and read and removed by others (F7), or which rank reads which IOR file
   back (F6), are relations between a lane and a field's value; the digest reports fields and

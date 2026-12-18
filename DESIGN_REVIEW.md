@@ -18258,4 +18258,8 @@ keeps its phases and its read after the write (a first cut split them before the
 read were told apart, and one golden showed it: a bulk write lost its phase and its `output`);
 an open's offsets summed at its close, which retires the rule that kept them while an open
 could be a template's one open or one reader; and the digest's position after an exported
-`lseek` with no `ret`, which is a 0, fixed.
+`lseek` with no `ret`, which is a 0, fixed. *G21 built the same day,* the life of a `metadata`
+site judged as each lane's order of stages, `a > b`, and the overlap of the stages over all
+lanes, `then` and `with`, shown and never judged: both the overlap over all lanes (the ranks'
+interleaving) and a lane's own (how many of the find's directories it walked) moved between
+runs of IO500, the run's like the lanes' share; a stage's order in a lane is the application's.

@@ -16,7 +16,7 @@
 //!   `close` (a path call, or an `io_submit`, is a unit of one op); a unit's motif is its op
 //!   sequence with repeats collapsed (`read+`, `(lseek read)+`); a phase is a run of units of one
 //!   motif on one template, with the repeat counts and the think time between units.
-//! - **sites** of five kinds (`set`, `keyed`, `bulk_write`, `restore`, `within`), each with its
+//! - **sites** of six kinds (`set`, `keyed`, `bulk_write`, `restore`, `within`, `metadata`), each with its
 //!   verdicts, the facts a person can give about it at scale, and the bounds the trace sets on them.
 //! - **open**: every undecided verdict as a question in the application's terms, ranked.
 //! - **metrics**: the `aeiou_metrics: 2` numbers over the same calls (`export::FileMetrics`).
@@ -388,6 +388,11 @@ struct Template {
     touches: Vec<Touch>,
     removes: Vec<(i64, u32)>,
     space: Space,
+    /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
+    /// site's life (G21).
+    life: Vec<(i64, String, u64, i64, i64)>,
+    /// Each path's first call: (when, lane), by path id.
+    born: Vec<(i64, i64)>,
     /// Every path's written bytes over the trace (G19, 2026-12-17): kept across a truncate and
     /// an unlink, so a name written again from the start is written again; moved by a rename.
     written: HashMap<u32, Written>,
@@ -503,10 +508,17 @@ impl Space {
 }
 
 impl Template {
-    fn count(&mut self, op: &str) {
+    fn count(&mut self, op: &str, t: i64, lane: i64) {
         match self.ops.iter_mut().find(|(k, _)| k == op) {
             Some((_, n)) => *n += 1,
             None => self.ops.push((op.to_string(), 1)),
+        }
+        match self.life.iter_mut().find(|(l, k, ..)| *l == lane && k == op) {
+            Some((_, _, n, _, last)) => {
+                *n += 1;
+                *last = (*last).max(t);
+            }
+            None => self.life.push((lane, op.to_string(), 1, t, t)),
         }
     }
 
@@ -725,6 +737,8 @@ struct Digester {
     group_ids: HashMap<Vec<u16>, u32>,
     keys: Vec<String>,
     key_ids: HashMap<String, u32>,
+    /// The call being read: (when, lane), a new path's first call.
+    now: (i64, i64),
 }
 
 /// An exported line as the digest reads it: every field optional, as the Python read a dict.
@@ -799,6 +813,8 @@ impl Digester {
                     space: Space::default(),
                     written: HashMap::default(),
                     untracked: HashSet::default(),
+                    life: Vec::new(),
+                    born: Vec::new(),
                 });
                 self.templates.insert(key, id);
                 id
@@ -810,6 +826,7 @@ impl Digester {
             None => {
                 let p = t.paths.len() as u32;
                 t.paths.push(path.to_string());
+                t.born.push(self.now);
                 t.index.insert(path.to_string(), p);
                 for (k, _) in path.match_indices('/') {
                     self.below.entry(path[..k].to_string()).or_default().push((id, p));
@@ -912,7 +929,7 @@ impl Digester {
             self.opens.get_mut(&oid).unwrap().op(id, t, dur); // a submit's members are the submit unit's ops, not the open's
         }
         let tp = &mut self.by_id[tpl];
-        tp.count(op);
+        tp.count(op, t, self.now.1);
         tp.bytes[kind] += n;
         tp.size[kind].add(len.max(0) as u64, 1);
         if kind == 1 && n > 0 {
@@ -937,6 +954,7 @@ impl Digester {
 
     fn event(&mut self, e: &Ev) {
         let (lane, op, t, dur) = (e.lane, e.op.as_str(), e.t, e.dur);
+        self.now = (t, lane);
         self.ops += 1;
         *self.lane_ops.entry(lane).or_insert(0) += 1;
         match op {
@@ -958,7 +976,7 @@ impl Digester {
                 let slot = self.slot(lane);
                 let tp = &mut self.by_id[tpl];
                 tp.opens += 1;
-                tp.count("open");
+                tp.count("open", t, self.now.1);
                 tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
@@ -999,7 +1017,7 @@ impl Digester {
                 };
                 let id = self.op_id("close");
                 u.op(id, t, dur);
-                self.by_id[u.tpl].count("close");
+                self.by_id[u.tpl].count("close", t, self.now.1);
                 self.retire(u, true);
             }
             _ if e.fd.is_some() => {
@@ -1025,7 +1043,7 @@ impl Digester {
                 }
                 u.op(id, t, dur);
                 let (tpl, path) = (u.tpl, u.path);
-                self.by_id[tpl].count(op);
+                self.by_id[tpl].count(op, t, self.now.1);
                 if e.ret.as_ref().map_or(true, |r| !r.is_string()) {
                     self.by_id[tpl].space.changed(op, path, e);
                 }
@@ -1034,7 +1052,7 @@ impl Digester {
                 // a path op: a unit of one op
                 let path = e.path.as_deref().unwrap_or("");
                 let (tpl, p) = self.template(path);
-                self.by_id[tpl].count(op);
+                self.by_id[tpl].count(op, t, self.now.1);
                 let slot = self.slot(lane);
                 let id = self.op_id(op);
                 let (key, groups) = self.fold(&[id]);
@@ -1050,7 +1068,7 @@ impl Digester {
                 if op == "rename" {
                     if let Some(to) = e.to.as_deref() {
                         let (t2, p2) = self.template(to);
-                        self.by_id[t2].count("renamed_to");
+                        self.by_id[t2].count("renamed_to", t, self.now.1);
                         if e.ret.as_ref().map_or(true, |r| !r.is_string()) {
                             self.renamed(t, (tpl, p), (t2, p2));
                             // a directory's files move with it (FS_API_SWEEP.md S-26)
@@ -1461,6 +1479,7 @@ fn fact_ask(name: &str) -> &'static str {
         "size" => "How large is this file at the scale the application runs, in bytes?",
         "keep" => "How many saves of this kind does the application keep (its retention policy)?",
         "writers" => "How many processes write each save at the scale the application runs (plain DDP: rank 0 alone)?",
+        "items" => "How many items of this kind does the application make or touch at the scale it runs?",
         _ => "",
     }
 }
@@ -1508,6 +1527,7 @@ fn questions_of(kind: &str) -> &'static [&'static str] {
         "keyed" => &["origin", "reuse", "size"],
         "bulk_write" => &["label", "size"],
         "restore" => &["size"],
+        "metadata" => &[],
         _ => &["skew", "memory", "dependency"],
     }
 }
@@ -1603,6 +1623,10 @@ fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>) 
 fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
     let mut touches: Vec<usize> = (0..tp.touches.len()).collect();
     touches.sort_by_key(|&i| tp.touches[i].t);
+    // no data moved: its items' life, never a sample set's questions (G21, 2026-12-17)
+    if tp.bytes == [0, 0] && (touches.len() >= 2 || tp.paths.len() >= 2) {
+        return vec![Part::new(tp, "metadata", None, touches, false, 0)];
+    }
     if touches.len() < 2 {
         return if !touches.is_empty() && is_within(tp, &touches) { vec![Part::new(tp, "within", None, touches, false, 0)] } else { vec![] };
     }
@@ -1668,6 +1692,7 @@ fn facts_of(part: &Part) -> Vec<(String, String)> {
             out
         }
         "within" => vec![f("size"), ("requests".into(), WITHIN_REQUESTS.into())],
+        "metadata" => vec![f("items")],
         _ => vec![],
     }
 }
@@ -1675,6 +1700,10 @@ fn facts_of(part: &Part) -> Vec<(String, String)> {
 /// The least value of a fact the trace allows, and what it shows; None when it allows any.
 fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
     match fact {
+        "items" => {
+            let n = tp.paths.len() as i64;
+            Some((n, format!("the trace touched {n} items of this template")))
+        }
         "candidates" | "keys" => {
             let d = part.paths(tp).collect::<HashSet<_>>().len() as i64;
             Some((d, format!("the trace touched {d} distinct {} of this template", if fact == "candidates" { "paths" } else { "keys" })))
@@ -1775,6 +1804,12 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             }
             s["size"] = size_of(&touches);
             s["projection"] = facts_of(part).iter().map(|(n, _)| (n.clone(), fact(n))).collect::<Map<_, _>>().into();
+        }
+        "metadata" => {
+            for (k, v) in metadata_of(tp).as_object().unwrap() {
+                s[k] = v.clone();
+            }
+            s["projection"] = json!({"items": fact("items")});
         }
         "restore" => {
             s["restore"] = json!({"files": distinct, "bytes": touches.iter().map(|t| t.bytes[0]).sum::<i64>()});
@@ -2028,6 +2063,60 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
            "saves": {"verdict": verdict, "count": saves.len(), "lanes": hist(&lanes), "start_spread_ns": hist(&spread),
                      "duration_ns": hist(&length), "interval_ns": hist(&interval)},
            "retention": retention, "label": label})
+}
+
+/// A template that moves no data (G21): its items; their life, judged as each lane's order of
+/// stages (each op kind but `close` in the order the lane began it, `a > b`; the lanes' distinct
+/// orders, sorted, joined by `; `), since which lane does how many items, and so whether one
+/// lane's stages overlap, is the run's; the stages over all lanes shown with `phases`, `then`
+/// where a stage began after every stage before it ended, `with` where it overlaps one; the
+/// items each lane made (shown, the run's split); and how long an item lived, from its first
+/// call to its removal.
+fn metadata_of(tp: &Template) -> Value {
+    let mut lanes: BTreeMap<i64, Vec<(i64, &str)>> = BTreeMap::new();
+    let mut all: BTreeMap<&str, (u64, i64, i64)> = BTreeMap::new();
+    for (lane, k, n, first, last) in tp.life.iter().filter(|(_, k, ..)| k != "close") {
+        lanes.entry(*lane).or_default().push((*first, k.as_str()));
+        let a = all.entry(k.as_str()).or_insert((0, *first, *last));
+        a.0 += n;
+        a.1 = a.1.min(*first);
+        a.2 = a.2.max(*last);
+    }
+    let mut lives: Vec<String> = vec![];
+    for stages in lanes.values_mut() {
+        stages.sort();
+        let life = stages.iter().map(|(_, k)| *k).collect::<Vec<_>>().join(" > ");
+        if !lives.contains(&life) {
+            lives.push(life);
+        }
+    }
+    lives.sort();
+    let verdict = lives.join("; ");
+    let mut stages: Vec<(&str, u64, i64, i64)> = all.iter().map(|(k, &(n, f, l))| (*k, n, f, l)).collect();
+    stages.sort_by_key(|&(k, _, f, _)| (f, k));
+    let (mut phases, mut end) = (String::new(), i64::MIN);
+    for (k, _, first, last) in &stages {
+        if !phases.is_empty() {
+            phases += if *first > end { " then " } else { " with " };
+        }
+        phases += k;
+        end = end.max(*last);
+    }
+    let mut by_lane: BTreeMap<i64, u64> = BTreeMap::new();
+    for &(_, lane) in &tp.born {
+        *by_lane.entry(lane).or_insert(0) += 1;
+    }
+    let mut lived = LogHist::default();
+    for &(t, p) in &tp.removes {
+        lived.add((t - tp.born[p as usize].0).max(0) as u64, 1);
+    }
+    json!({
+        "items": tp.paths.len(),
+        "life": {"verdict": verdict, "settles": "decided", "lives": lives.len(), "phases": phases,
+                 "stages": stages.iter().map(|(k, n, first, last)| json!({"op": k, "count": n, "first_ns": first, "last_ns": last})).collect::<Vec<_>>()},
+        "items_a_lane": by_lane.values().collect::<Vec<_>>(),
+        "lifetime": {"removed": tp.removes.len(), "ns": hist(&lived)},
+    })
 }
 
 /// Reuse and skew of the offsets one open read, and the sequential runs.
@@ -2572,6 +2661,7 @@ pub fn site_line(s: &Value) -> String {
             pct(s["sync"]["fsync_share"].as_f64().unwrap_or(0.0), 0)
         ),
         "restore" => format!("restore: {} files, {} read before the first write", s["restore"]["files"], bytes_text(s["restore"]["bytes"].as_i64().unwrap_or(0))),
+        "metadata" => format!("metadata: {} items, {} removed, no data moved", s["items"], s["lifetime"]["removed"]),
         _ => format!(
             "within one open: {} reads at {} offsets over {}, top tenth {}",
             s["reads"],
@@ -2610,6 +2700,15 @@ fn size_line(z: &Value) -> String {
 fn kind_lines(s: &Value) -> Vec<String> {
     let mut out = Vec::new();
     match s["kind"].as_str().unwrap_or("") {
+        "metadata" => {
+            out.push(format!("    life: {} (each lane's); phases: {} (the run's, shown)", py(&s["life"]["verdict"]), py(&s["life"]["phases"])));
+            let lanes: Vec<String> = s["items_a_lane"].as_array().into_iter().flatten().map(py).collect();
+            out.push(format!("    items a lane: {} (the run's split, shown)", lanes.join(", ")));
+            let lt = &s["lifetime"];
+            if lt["ns"]["n"].as_u64().unwrap_or(0) > 0 {
+                out.push(format!("    lifetime: p50 {} over {} removed", ns_text(p50(&lt["ns"]) as f64), lt["removed"]));
+            }
+        }
         "keyed" => {
             let lag = &s["lag"];
             let mut line = format!("    lag: {}", py(&lag["verdict"]));
@@ -3162,6 +3261,58 @@ mod tests {
         calls.push((100, "close(3</d/f>) = 0".to_string()));
         let s = &sites_of_calls(&calls)[0];
         assert_eq!((s["kind"].as_str(), s["reads"].as_i64(), s["distinct_offsets"].as_i64()), (Some("within"), Some(8), Some(8)), "{s}");
+    }
+
+    /// G21 (stage B, 2026-12-17): a template that moves no data is a `metadata` site: its items'
+    /// life, the items a lane made, how long an item lived, and one fact, how many items at scale;
+    /// no question of a sample set's. IO500's mdtest-easy: each rank creates its files, then
+    /// every rank stats them all, then each removes its own.
+    #[test]
+    fn a_template_that_moves_no_data_is_a_metadata_site() {
+        let f = |r: u32, i: u32| format!("m/file.{r}.{i}");
+        let mut calls = vec![];
+        for r in 0..4u32 {
+            for i in 0..3 {
+                calls.push((100 + r, format!("openat(AT_FDCWD</d>, \"/d/{}\", O_WRONLY|O_CREAT, 0644) = 3</d/{}>", f(r, i), f(r, i))));
+                calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r, i))));
+            }
+        }
+        for r in 0..4u32 {
+            for o in 0..4u32 {
+                for i in 0..3 {
+                    calls.push((100 + r, format!("newfstatat(AT_FDCWD</d>, \"/d/{}\", {{st_mode=S_IFREG|0644, st_size=0}}, 0) = 0", f(o, i))));
+                }
+            }
+        }
+        for r in 0..4u32 {
+            for i in 0..3 {
+                calls.push((100 + r, format!("unlink(\"/d/{}\") = 0", f(r, i))));
+            }
+        }
+        let sites = sites_of_calls(&calls);
+        assert_eq!(sites.len(), 1, "{sites:?}");
+        let s = &sites[0];
+        assert_eq!((s["kind"].as_str(), s["items"].as_i64()), (Some("metadata"), Some(12)), "{s}");
+        assert_eq!((s["life"]["verdict"].as_str(), s["life"]["phases"].as_str()), (Some("open > stat > unlink"), Some("open then stat then unlink")), "{}", s["life"]);
+        assert_eq!(s["life"]["stages"].as_array().unwrap().iter().map(|g| g["count"].as_i64().unwrap()).collect::<Vec<_>>(), [12, 48, 12]);
+        assert_eq!(s["items_a_lane"], serde_json::json!([3, 3, 3, 3]));
+        assert_eq!((s["lifetime"]["removed"].as_i64(), s["lifetime"]["ns"]["n"].as_i64()), (Some(12), Some(12)), "{}", s["lifetime"]);
+        assert_eq!(s["facts"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["items"]);
+
+        // the lanes' interleaving is the run's: one lane stats its files while another still
+        // creates, and each lane's life is the same
+        let mut calls = vec![];
+        for r in 0..2u32 {
+            for i in 0..3 {
+                calls.push((100 + r, format!("openat(AT_FDCWD</d>, \"/d/{}\", O_WRONLY|O_CREAT, 0644) = 3</d/{}>", f(r, i), f(r, i))));
+                calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r, i))));
+            }
+            for i in 0..3 {
+                calls.push((100 + r, format!("newfstatat(AT_FDCWD</d>, \"/d/{}\", {{st_mode=S_IFREG|0644, st_size=0}}, 0) = 0", f(r, i))));
+            }
+        }
+        let s = &sites_of_calls(&calls)[0];
+        assert_eq!((s["life"]["verdict"].as_str(), s["life"]["lives"].as_i64(), s["life"]["phases"].as_str()), (Some("open > stat"), Some(1), Some("open with stat")), "{}", s["life"]);
     }
 
     #[test]

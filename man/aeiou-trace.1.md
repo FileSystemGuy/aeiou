@@ -254,7 +254,14 @@ truncates discarded where the trace shows the size (set by a truncate and moved 
 and allocation after it, carried through a `rename`, of the file or of a directory above it), with the truncates of a size it does not
 show counted apart, never guessed; an open with `TRUNC` reads
 nothing where one without may read the whole file. **Sites**: what the digest judges, a template or, where
-a template is two phases, the opens of one (`0/write`, `0/read`), of five kinds. A
+a template is two phases, the opens of one (`0/write`, `0/read`), of six kinds. A
+*metadata* site is a template that moves no data, opened twice or more or of two items or
+more (empty files made, statted, and removed; directories walked): its items; its *life*,
+each lane's order of stages (each kind of call but `close`, `open > stat > unlink`), the
+lanes' distinct orders joined by `;`, with the stages over all lanes shown as *phases*
+(`then` where one began after every one before it ended, `with` where it overlaps one), the
+run's and never judged; the items each lane made, shown; how long an item lived, from its
+first call to its removal; one fact, how many items at scale; and no question. A
 *set*, a template opened at least twice and read (a sample set), has the three verdicts
 below; read-only names with a hex field are a set, noted that a keyed store written
 elsewhere fits as well. A *keyed* site is a template whose writes and reads interleave

@@ -1096,7 +1096,10 @@ a byte written again, over a truncate or an unlink, never several opens' disjoin
 the template's successful unlinks and the renames over a file of it the trace wrote or sized
 (2026-11-02, `FS_API_SWEEP.md` S-26), `kept`, `keeps` N, or `unsafe`; `label`, `output` with
 the refuting evidence (a rewrite, a read after the first write) or undecided with what
-`supports` a checkpoint; `size`), or `within` (one open read at eight or more offsets in
+`supports` a checkpoint; `size`), or `metadata` (*since 2026-12-17, register G21:* a
+template that moves no data, opened twice or more or of two items or more: `metadata_of`, its
+items, `life` judged as each lane's order of stages with the overlap over all lanes shown as
+`phases`, `items_a_lane` shown, `lifetime`, one fact, `items`), or `within` (one open read at eight or more offsets in
 more than one run, and *since 2026-12-17, register G20,* every open of a set that only reads
 so, however many, apart from the set's other opens (`reads_apart`), pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
 spread's top-tenth share, 0.1 (1 + 1.75 / sqrt(reads per offset)), and the two verdicts no
