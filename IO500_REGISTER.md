@@ -710,4 +710,5 @@ spreads wider than the gap at a few hundred files a rank. The verified IO500's r
 23 to 25 GiB/s in some rounds, its page cache's. Report: `rates/nfs/`. To judge the finds and
 the hard phases on NFS: a stonewall of about 300 s. A contest's `-o` must be apart from its data
 directory (aeiou's check of its results, `runner/REFERENCE.md` §12): on the same file system
-aeiou refuses after the IO500 arms have run; `contest.py` could refuse before them.
+aeiou refuses after the IO500 arms have run; ~~`contest.py` could refuse before them~~
+`contest.py` refuses before them since 2026-12-18 (its preflight makes the same link probe).

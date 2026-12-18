@@ -2619,11 +2619,47 @@ def test_contest_checks_before_anything_runs(tmp_path, monkeypatch):
         return real(argv, **kw)
 
     monkeypatch.setattr(c.subprocess, "run", ssh_ok)
+    out = _apart_from(tmp_path)
+    try:
+        with pytest.raises(c.Refused) as e:
+            c.preflight(a, ["localhost", "far"], data, out)
+        assert "far: " in str(e.value) and "is not the same directory" in str(e.value)
+        assert not list(data.glob(".aeiou-contest-*"))            # the marker removed
+        c.preflight(a, ["localhost"], data, out)                   # one host: nothing shared to check
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def _apart_from(tmp_path):
+    """A directory on another file system than tmp_path's: /dev/shm's tmpfs."""
+    shm = pathlib.Path("/dev/shm")
+    assert os.stat(shm).st_dev != os.stat(tmp_path).st_dev, "the test needs /dev/shm apart from tmp_path"
+    return shm / f"aeiou-contest-out-{os.getpid()}"
+
+
+def test_contest_refuses_its_directory_on_the_data_s_file_system(tmp_path):
+    """OUT on the file system of the data directory is refused before round 1, as aeiou's results
+    check would refuse it at its gate: a hard link from OUT into the data directory's nearest
+    existing ancestor is made; one apart (EXDEV) passes, and no probe is left behind."""
+    c = _contest()
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    (tmp_path / "io500").write_text("#!/bin/sh\n")
+    (tmp_path / "io500").chmod(0o755)
+    a = type("A", (), {"aeiou": str(tool), "io500": tmp_path})()
+    data = tmp_path / "not" / "made" / "data"
     with pytest.raises(c.Refused) as e:
-        c.preflight(a, ["localhost", "far"], data, tmp_path / "out")
-    assert "far: " in str(e.value) and "is not the same directory" in str(e.value)
-    assert not list(data.glob(".aeiou-contest-*"))                # the marker removed
-    c.preflight(a, ["localhost"], data, tmp_path / "out")          # one host: nothing shared to check
+        c.preflight(a, ["localhost"], data, tmp_path / "out")
+    msg = str(e.value)
+    assert "on the data directory's file system" in msg and "a link from it into" in msg, msg
+    assert not list(tmp_path.rglob(".aeiou-contest-probe-*"))
+    out = _apart_from(tmp_path)
+    try:
+        c.preflight(a, ["localhost"], data, out)
+        assert not list(out.glob(".aeiou-contest-probe-*")) and not data.exists()
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def values_of(params):

@@ -28,6 +28,7 @@ several hosts, shared. Python's standard library only.
 import argparse
 import configparser
 import datetime
+import errno
 import hashlib
 import json
 import math
@@ -262,6 +263,31 @@ def aeiou_commands(args, hosts, ast, params, root, results, hooks):
 
 # ---- the checks before anything runs ----------------------------------------------------------
 
+def same_file_system(out, datadir):
+    """Why OUT is on DATADIR's file system, or None when it is apart: the probe aeiou's results
+    check makes (`runner/aeiou/src/results.rs`, `probe_apart`), a hard link from OUT into the data
+    directory, or its nearest existing ancestor when it is not made yet; EXDEV is apart, another
+    error with one device the same, any other error not known and so refused."""
+    out.mkdir(parents=True, exist_ok=True)
+    at = next(p for p in (datadir, *datadir.parents) if p.exists())
+    name = f".aeiou-contest-probe-{os.getpid()}-{os.urandom(4).hex()}"
+    src, dst = out / name, at / name
+    src.write_text("")
+    try:
+        os.link(src, dst)
+    except OSError as e:
+        if e.errno == errno.EXDEV:
+            return None
+        if os.stat(out).st_dev == os.stat(at).st_dev:
+            return f"one device ({os.stat(at).st_dev:#x})"
+        return f"cannot verify, link(): {e}"
+    else:
+        dst.unlink()
+        return f"a link from it into {at} was made"
+    finally:
+        src.unlink()
+
+
 def preflight(args, hosts, datadir, out):
     problems = []
     for h in hosts:
@@ -279,6 +305,11 @@ def preflight(args, hosts, datadir, out):
         if datadir.resolve() == d or datadir.resolve() in d.parents:
             problems.append(f"{out}: inside the data directory {datadir}")
             break
+    else:
+        same = same_file_system(out, datadir)
+        if same:
+            problems.append(f"{out}: on the data directory's file system ({datadir}): {same}; aeiou's results "
+                            "check would refuse its arm at the gate, so put -o on other storage (/dev/shm)")
     if not problems and len(hosts) > 1:
         for path in (datadir, out):
             path.mkdir(parents=True, exist_ok=True)
@@ -430,7 +461,7 @@ def main(argv=None):
     ap.add_argument("--mpi-args", default="", help="more arguments for the launcher, one string")
     ap.add_argument("--coordinator-port", type=int, default=7744, help="aeiou's coordinator port on the first host [default: 7744]")
     ap.add_argument("--make", default="make", help="the make that rebuilds the unverified IO500 [default: make]")
-    ap.add_argument("-o", "--out", type=pathlib.Path, required=True, help="the contest's directory, apart from the data directory")
+    ap.add_argument("-o", "--out", type=pathlib.Path, required=True, help="the contest's directory, on another file system than the data directory")
     a = ap.parse_args(argv)
     arms = [x for x in a.arms.split(",") if x]
     bad = [x for x in arms if x not in ARMS]

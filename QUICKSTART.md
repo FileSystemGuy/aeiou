@@ -251,6 +251,8 @@ Before anything runs, the script checks:
 - ssh reaches every host without a prompt;
 - both binaries are on every host;
 - on several hosts, the data and output directories are the same on every one.
+- the output directory is on another file system than the data directory (the link probe
+  aeiou's own check of its results makes), so the aeiou arm is not refused after the others ran.
 
 It reports every problem at once and asks nothing. The output directory gets `contest.md` and
 `contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and
