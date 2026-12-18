@@ -192,6 +192,20 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   mdtest-hard-delete, ior-rnd4K-easy-read. In the extended mode `find` runs while
   mdworkbench-create's sets exist, so it walks them too. Four phases check the stonewall
   (`verify_stonewall`): the four writes, ior-easy, mdtest-easy, ior-hard, and mdtest-hard.
+- **F24, pfind's stealing at find-hard (stage B, 2026-12-18; the disk contest's `find-hard.csv`,
+  `rates/disk-g33/`, and pfind alone on a copy of the tree under strace).** mdtest-hard's
+  683,776 files are one directory, read by one rank under pfind and under the suite alike (F18,
+  G14); 19,968 names contain `01` and are `lstat`ed, the same calls in both (aeiou's report: 20,002
+  ops). pfind's reader `stat`s none of them: it sends all 19,968 away (`work items send`), and
+  each of the other seven ranks sends about 4,400 steal requests, stealing about one name each, and
+  spends 0.23 to 0.30 s `in job stealing` of a 0.26 to 0.32 s phase. The `lstat`s run beside the
+  read in both (strace: the other ranks `stat` from 11 ms after the reader opens the directory,
+  the walk ending 40 ms after its last `getdents64`). A single-threaded `ls -f` of the directory
+  takes 0.16 s, the suite's whole find-hard (0.161 s): the suite is bound by the read, pfind by a
+  message round trip a stolen name. aeiou's find-hard at 1.66 of the unverified IO500's rate is
+  pfind's own cost, as find-easy's 1.90 is (its stealing and its `regexec` of every name), not
+  storage work the suite leaves out. **A stated limit,** D2's consequence as G30 is: the runner
+  has no traffic between ranks to model it with, and it is not I/O.
 
 How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
 1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
@@ -697,8 +711,10 @@ After G33 (contract 0.43, 2845db6), the same disk and settings, 2026-12-17 night
 462,682 mdtest-easy and 85,472 mdtest-hard items a rank): find 0.82 (was 0.15), find-hard 1.66
 (was 0.41), find-easy 1.90; the formula 31.99 against 32.04 (was 28.6 against 32.1). The data
 phases 0.96 to 1.04; the metadata phases 0.77 (mdworkbench-bench) to 0.96 (mdtest-hard-delete),
-mdtest-easy-write 0.84, the stats 0.85 and 0.86. find-hard above 1 is open: the suite's
-find-hard against pfind's on the same tree, which calls each issues a name, is the next look.
+mdtest-easy-write 0.84, the stats 0.85 and 0.86. ~~find-hard above 1 is open: the suite's
+find-hard against pfind's on the same tree, which calls each issues a name, is the next look.~~
+find-hard above 1 is pfind's work stealing, a message a stolen name (F24, 2026-12-18): the same
+calls, the suite bound by one rank's read of the directory.
 Report: `rates/disk-g33/`.
 
 NFS, the same settings on a loopback NFS 4.2 export (`sync`) of a directory on this disk: a
