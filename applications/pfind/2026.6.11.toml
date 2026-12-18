@@ -1,0 +1,6 @@
+from = "2026.6.11"
+read = "2026-12-17"
+sources = [
+  "https://github.com/VI4IO/pfind at 2742734 (2026-06-11, IO500 io500-sc26_v4's pin): src/pfind.c",
+  "IO500_REGISTER.md F17 and F18 (the find's calls and its work stealing)",
+]

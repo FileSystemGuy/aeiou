@@ -124,7 +124,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
         let (app, version) = if let Some(given) = &application {
             (given["name"].as_str().and_then(|n| apps.apps.get(n)), given["version"].as_str().map(str::to_string))
         } else {
-            let found = apps.identify(templates.iter().flat_map(|(_, ps)| ps.iter().map(String::as_str)));
+            let found = apps.identify(&templates);
             io.say("");
             let mut app = None;
             let listed = if let Some((a0, sig)) = found.first() {
@@ -153,7 +153,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
             }
             let mut version = None;
             if let Some(a) = app {
-                let Some(v) = io.ask(&format!("which version of {}? (Enter for don't know): ", a.display)) else { finish!() };
+                let Some(v) = io.ask(&format!("which version of {}? ({}Enter for don't know): ", a.display, a.version_form.as_ref().map_or(String::new(), |f| format!("{f}; ")))) else { finish!() };
                 version = Some(v.trim().to_string()).filter(|v| !v.is_empty());
             }
             (app, version)
@@ -232,9 +232,10 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
     }
 
     let doc = document(&answers, &state);
-    let open: Vec<(Value, Value)> = doc["open"].as_array().unwrap().iter().map(|it| (it["site"].clone(), it.get("phase").cloned().unwrap_or(Value::Null))).collect();
-    for s in doc["sites"].as_array().unwrap() {
-        if !open.contains(&(s["template"].clone(), s["phase"].clone())) {
+    let sites = doc["sites"].as_array().unwrap();
+    let open: Vec<usize> = doc["open"].as_array().unwrap().iter().map(|it| crate::digest::asking(sites, it)).collect();
+    for (si, s) in sites.iter().enumerate() {
+        if !open.contains(&si) {
             continue;
         }
         let name = py(&doc["templates"][s["template"].as_u64().unwrap() as usize]["template"]);
@@ -265,7 +266,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
     let doc = document(&answers, &state);
     for it in doc["open"].as_array().unwrap() {
         let phase = it.get("phase").cloned().unwrap_or(Value::Null);
-        let s = doc["sites"].as_array().unwrap().iter().find(|x| x["template"] == it["site"] && x["phase"] == phase).unwrap();
+        let s = &doc["sites"][crate::digest::asking(doc["sites"].as_array().unwrap(), it)];
         let name = py(&doc["templates"][it["site"].as_u64().unwrap() as usize]["template"]);
         let cands: Vec<String> = it["candidates"].as_array().unwrap().iter().map(py).collect();
         io.say("");

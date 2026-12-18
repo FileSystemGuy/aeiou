@@ -754,7 +754,7 @@ fn digest_usage_errors_and_failures() {
     // an application the records do not have, and records that are not there
     let o = tool(&["digest", s(&trace), "--root", "/d", "--application", "nope"]);
     assert_eq!(o.status.code(), Some(2));
-    assert!(text(&o).1.starts_with("aeiou-trace digest: --application nope: no such application record; one of diskann, faiss, lmcache, milvus, pytorch-dcp"), "{}", text(&o).1);
+    assert!(text(&o).1.starts_with("aeiou-trace digest: --application nope: no such application record; one of diskann, faiss, io500, ior, lmcache, md-workbench, mdtest, milvus, pfind, pytorch-dcp"), "{}", text(&o).1);
     let o = tool(&["digest", s(&trace), "--root", "/d", "--applications", s(&d.join("absent"))]);
     assert_eq!(o.status.code(), Some(1));
     assert!(text(&o).1.contains("absent: no such directory of application records"), "{}", text(&o).1);
@@ -787,6 +787,11 @@ fn on_terminal(args: &[&str], typed: &[&str]) -> Output {
     }
 }
 
+/// The answer "none of these" to the list of the shipped application records.
+fn none_of_these() -> String {
+    (aeiou::applications::shipped().apps.len() + 1).to_string()
+}
+
 fn read_json(p: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
@@ -797,7 +802,7 @@ fn digest_asks_on_a_terminal_and_writes_the_answers_beside_the_document() {
     let tr = d.join("t.txt");
     corpus_trace("trace-1b35ac0c.in", &tr);
     let out = d.join("t.digest.json");
-    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "-o", s(&out), "--answered-by", "tester"], &["8", "7", "4", "1", "shuffle=True", "3", "", "2", "because"]);
+    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "-o", s(&out), "--answered-by", "tester"], &[&none_of_these(), "7", "4", "1", "shuffle=True", "3", "", "2", "because"]);
     let (stdout, err) = text(&o);
     assert_eq!(o.status.code(), Some(0), "{err}");
     let doc = read_json(&out);
@@ -835,14 +840,14 @@ fn digest_asks_nothing_with_no_questions_and_keeps_answers_where_it_is_told() {
     assert!(err.starts_with("aeiou-trace digest: WARNING: this trace may hold secrets:") && err.lines().count() == 1, "{err}");
     assert_eq!(serde_json::from_slice::<Value>(&o.stdout).unwrap()["asserted"], serde_json::json!([]));
     // a terminal, no -o and no --answers: the answers are in the document only, and it says so
-    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "--text"], &["8", "", "", "1", "", "3", "", "3", ""]);
+    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "--text"], &[&none_of_these(), "", "", "1", "", "3", "", "3", ""]);
     let (out, err) = text(&o);
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(out.contains("asserted") && err.ends_with("answers: in the document only (give -o or --answers FILE to keep them as a file)\n"), "{err}");
     assert!(!std::fs::read_dir(&*d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".answers.json")));
     // a terminal and an --answers path that does not exist yet: asked, then written there
     let new = d.join("new.json");
-    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "--answers", s(&new)], &["8", "", "", "1", "", "3", "", "3", ""]);
+    let o = on_terminal(&["digest", s(&tr), "--root", "/d", "--answers", s(&new)], &[&none_of_these(), "", "", "1", "", "3", "", "3", ""]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
     assert_eq!(read_json(&new)["answers"][0]["answer"], "consume");
     // nothing answered: no file, and the document as without questions

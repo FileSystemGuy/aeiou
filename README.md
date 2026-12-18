@@ -683,8 +683,11 @@ Not built, in rough order of interest:
   `accepted` against a capture of real IO500, and the contest package
   `workloads/benchmarks/io500/kit/contest.py` (A6, 2026-12-16: IO500, IO500 without its
   verification, and aeiou's `suite` in turn on the same clients, each phase with its spread;
-  `QUICKSTART.md`, "IO500 against aeiou"). Not yet: stage B (the ten-node contest), with it the
-  suite's use cases (`IO500_REGISTER.md` G17).
+  `QUICKSTART.md`, "IO500 against aeiou"). Stage B's analysis on the laptop (2026-12-16 and
+  17): the blind digest of real IO500 against an answer key, gaps G18 to G27 fixed but G22 (a
+  stated limit), a capture set read as one capture, and the application records of IO500, IOR,
+  mdtest, pfind, and md-workbench. Not yet: `aeiou run` captured and compared, the rates on the
+  same storage, and the ten-node contest, with it the suite's use cases (`IO500_REGISTER.md` G17).
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a

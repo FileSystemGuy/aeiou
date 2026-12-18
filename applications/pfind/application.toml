@@ -1,0 +1,9 @@
+name = "pfind"
+display = "pfind"
+kind = "program"
+summary = "the parallel find of IO500: MPI ranks walk a directory tree, sharing its directories by work stealing, and test each name, stat-ing only for the tests that need the inode"
+home = "https://github.com/VI4IO/pfind"
+source = "https://github.com/VI4IO/pfind"
+version_form = "pfind has no releases; answer its commit's date as YYYY.M.D, 2026.6.11 for 2742734, IO500 io500-sc26_v4's pin"
+signatures = []
+mechanisms = ["benchmarks/io500/find"]

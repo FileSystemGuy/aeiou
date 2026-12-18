@@ -1258,13 +1258,16 @@ them, through the binary.
 **The application records (`applications/`, ~~`aeiou/applications.py`~~ `runner/aeiou/src/applications.rs` since 2026-10-31, §3.89 stage 3; built 2026-10-29, §3.88):**
 what the digest knows about the applications whose traces it reads, as data a person extends by
 adding a file: one directory per application with `application.toml` (name, display, kind,
-summary, path signatures, catalog mechanisms) and `<version>.toml` per version range read
+summary, path signatures, catalog mechanisms, and, since 2026-12-17, an optional `version_form`,
+how a product whose versions are not dotted numbers is answered, said with the question) and `<version>.toml` per version range read
 (`from`, `until`, `read`, `sources`, the `[[option]]`s that change the storage workload with the
 blind spots a choice causes, unconditional `[[blind_spot]]`s, and `[[assert]]`s in the digest's
 own vocabulary of facts and questions, matched to templates by a path glob, each with `source`
 and `confidence`); `applications/attributes.toml` is the vocabulary and `load` refuses a record
-outside it with every problem listed. `identify` finds the application from the paths (a
-signature matches a path or its part after any `/`), `resolve` the record for a version (the
+outside it with every problem listed. `identify` finds the application from the templates (a
+signature matches a path or its part after any `/`; the application whose signatures match a
+path of the most templates first, ties by name, since 2026-12-17: IO500's run holds mdtest's
+names), `resolve` the record for a version (the
 one whose range holds it, exact; else the nearest lower, not exact; none below the lowest; the
 newest for an unknown version, not exact), `assertions` the record's answers for the templates
 the trace has, each carrying the record as its `by` ("Milvus 3.0 record, read 2026-10-29 (high

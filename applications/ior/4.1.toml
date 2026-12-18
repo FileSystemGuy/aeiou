@@ -1,0 +1,30 @@
+from = "4.1"
+read = "2026-12-17"
+sources = [
+  "https://github.com/hpc/ior at e4e4578 (META 4.1.0+dev, IO500 io500-sc26_v4's pin): src/ior.c, src/parse_options.c, src/aiori-*.c",
+]
+
+[[option]]
+name = "api"
+question = "Which backend does IOR use (-a)?"
+choices = ["POSIX", "MMAP", "MPIIO", "HDF5", "an S3 backend", "another backend"]
+default = "POSIX"
+blind_spots = { "MMAP" = "mmap", "an S3 backend" = "object" }
+source = "IOR src/aiori-*.c (MMAP, S3-libs3, S3-4c, S3-curl, S3_EMC, S3_plus); src/ior.c (POSIX the default)"
+confidence = "high"
+
+[[assert]]
+template = "testFile*"
+question = "selection"
+answer = "consume"
+note = "a rank opens its test file once an access of a repetition (-F a file a rank, else the one shared file)"
+source = "IOR src/ior.c (TestIoSys, one open of the test file a write or read access)"
+confidence = "high"
+
+[[assert]]
+template = "testFile*"
+question = "dependency"
+answer = "independent"
+note = "IOR's offsets are a formula of the rank, the segment, and the transfer, or its seeded shuffle (-z) or LFSR permutation, never read from the data"
+source = "IOR src/ior.c"
+confidence = "high"

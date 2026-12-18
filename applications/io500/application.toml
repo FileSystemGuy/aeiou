@@ -1,0 +1,17 @@
+name = "io500"
+display = "IO500"
+kind = "program"
+summary = "the IO500 benchmark: one MPI program that runs IOR, mdtest, pfind, and md-workbench as phases in a fixed order over one data directory (ior-easy, mdtest-easy, ior-hard, mdtest-hard, find, their reads, stats, and deletes, ior-rnd4K-easy-read, and md-workbench in extended mode)"
+home = "https://io500.org"
+source = "https://github.com/IO500/io500"
+version_form = "IO500 names a release io500-scYY_vN; answer YY.N, 26.4 for io500-sc26_v4"
+signatures = ["ior-easy/ior_file_easy.*", "ior-hard/file", "mdtest-easy/test-dir.*", "mdtest-hard/test-dir.*", "mdworkbench/*_*/file-*"]
+mechanisms = [
+  "benchmarks/io500/suite",
+  "benchmarks/io500/ior-easy",
+  "benchmarks/io500/ior-hard",
+  "benchmarks/io500/mdtest-easy",
+  "benchmarks/io500/mdtest-hard",
+  "benchmarks/io500/find",
+  "benchmarks/io500/md-workbench",
+]

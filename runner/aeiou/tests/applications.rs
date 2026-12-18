@@ -44,6 +44,27 @@ fn names(r: &Records, found: Vec<(&applications::Application, &str)>) -> Vec<Str
     found.into_iter().map(|(a, _)| a.name.clone()).collect()
 }
 
+/// Each path a template of its own, as identification takes them.
+fn each(paths: &[&str]) -> Vec<(String, Vec<String>)> {
+    paths.iter().map(|p| (p.to_string(), vec![p.to_string()])).collect()
+}
+
+/// The templates of IO500's toy run (`IO500_REGISTER.md`), each with two of its paths.
+fn io500_templates() -> Vec<(String, Vec<String>)> {
+    [
+        ("ior-easy/ior_file_easy.{a:08}", ["ior-easy/ior_file_easy.00000000", "ior-easy/ior_file_easy.00000001"]),
+        ("ior-hard/file", ["ior-hard/file", "ior-hard/file"]),
+        ("mdtest-easy/test-dir.{a}-{b}", ["mdtest-easy/test-dir.0-0", "mdtest-easy/test-dir.0-0"]),
+        ("mdtest-easy/test-dir.{a}-{b}/mdtest_tree.{c}.{d}", ["mdtest-easy/test-dir.0-0/mdtest_tree.0.0", "mdtest-easy/test-dir.0-0/mdtest_tree.1.0"]),
+        ("mdtest-easy/test-dir.{a}-{b}/mdtest_tree.{c}.{d}/file.mdtest.{e}.{f}", ["mdtest-easy/test-dir.0-0/mdtest_tree.1.0/file.mdtest.0.0", "mdtest-easy/test-dir.0-0/mdtest_tree.1.0/file.mdtest.0.1"]),
+        ("mdtest-hard/test-dir.{a}-{b}/mdtest_tree.{c}/file.mdtest.{d}.{e}", ["mdtest-hard/test-dir.0-0/mdtest_tree.0/file.mdtest.0.0", "mdtest-hard/test-dir.0-0/mdtest_tree.0/file.mdtest.1.0"]),
+        ("mdworkbench/{a}_{b}/file-{c}", ["mdworkbench/0_0/file-0", "mdworkbench/1_0/file-0"]),
+    ]
+    .into_iter()
+    .map(|(t, ps)| (t.to_string(), ps.iter().map(|p| p.to_string()).collect()))
+    .collect()
+}
+
 #[test]
 fn the_shipped_records_are_the_checkouts() {
     let shipped = applications::shipped();
@@ -59,11 +80,11 @@ fn the_shipped_records_are_the_checkouts() {
 #[test]
 fn every_committed_record_loads() {
     let r = applications::load(&repo()).unwrap();
-    for name in ["milvus", "qdrant", "pytorch-dcp", "lmcache", "safetensors", "diskann", "faiss"] {
+    for name in ["milvus", "qdrant", "pytorch-dcp", "lmcache", "safetensors", "diskann", "faiss", "io500", "ior", "mdtest", "md-workbench", "pfind"] {
         assert!(r.apps.contains_key(name), "{name}");
     }
     for (name, a) in &r.apps {
-        assert!(&a.name == name && ["library", "service", "managed"].contains(&a.kind.as_str()) && !a.records.is_empty(), "{name}");
+        assert!(&a.name == name && ["library", "service", "managed", "program"].contains(&a.kind.as_str()) && !a.records.is_empty(), "{name}");
         for rec in &a.records {
             assert!(!rec.read.is_empty() && !rec.sources.is_empty(), "{name} {}", rec.version);
             for o in &rec.options {
@@ -73,18 +94,125 @@ fn every_committed_record_loads() {
     }
     assert!(r.apps["faiss"].signatures.is_empty());
     assert_eq!(r.apps["pytorch-dcp"].mechanisms, ["checkpointing/dcp-save", "checkpointing/dcp-load"]);
+    // IO500's four tools and its harness (brief item 88, addition 6): pfind makes no path and
+    // md-workbench's are too plain to tell, so they are chosen from the list or stated
+    assert!(r.apps["pfind"].signatures.is_empty() && r.apps["md-workbench"].signatures.is_empty());
+    assert_eq!(r.apps["io500"].version_form.as_deref(), Some("IO500 names a release io500-scYY_vN; answer YY.N, 26.4 for io500-sc26_v4"));
+    assert_eq!(r.apps["pytorch-dcp"].version_form, None);
+    let v = |app: &str, x: &str| {
+        let (rec, exact) = r.apps[app].resolve(Some(x));
+        (rec.map(|r| r.version.clone()), exact)
+    };
+    assert_eq!(v("io500", "26.4"), (Some("26.4".into()), true));
+    assert_eq!(v("ior", "4.1.0+dev"), (Some("4.1".into()), true));
+    assert_eq!(v("pfind", "2026.6.11"), (Some("2026.6.11".into()), true));
 }
 
 #[test]
 fn identification_by_path_signatures() {
     let r = applications::load(&repo()).unwrap();
-    let found = r.identify(["ckpt/step_000001/__0_0.distcp", "ckpt/step_000001/.metadata"]);
+    let found = r.identify(&each(&["ckpt/step_000001/__0_0.distcp", "ckpt/step_000001/.metadata"]));
     assert_eq!(found.iter().map(|(a, s)| (a.name.as_str(), *s)).collect::<Vec<_>>(), [("pytorch-dcp", "__*_*.distcp")]);
-    assert_eq!(names(&r, r.identify([".metadata"])), ["pytorch-dcp"]); // a signature matches at the root too
-    assert_eq!(names(&r, r.identify(["kv/meta-llama-Llama-3.1-8B-Instruct@1@0@3f2a9c0e1b7d4e6f@torch.bfloat16.pt"])), ["lmcache"]);
-    assert_eq!(names(&r, r.identify(["files/insert_log/1/2/3/4/5", "a/b/sift_disk.index"])), ["diskann", "milvus"]);
-    assert!(r.identify(["ivf/merged_index.ivfdata", "train/00000/sample_000000001.npz"]).is_empty());
-    assert_eq!(names(&r, r.identify(["storage/collections/c/0/segments/u/vector_storage/0.dat"])), ["qdrant"]);
+    assert_eq!(names(&r, r.identify(&each(&[".metadata"]))), ["pytorch-dcp"]); // a signature matches at the root too
+    assert_eq!(names(&r, r.identify(&each(&["kv/meta-llama-Llama-3.1-8B-Instruct@1@0@3f2a9c0e1b7d4e6f@torch.bfloat16.pt"]))), ["lmcache"]);
+    assert_eq!(names(&r, r.identify(&each(&["files/insert_log/1/2/3/4/5", "a/b/sift_disk.index"]))), ["diskann", "milvus"]);
+    assert!(r.identify(&each(&["ivf/merged_index.ivfdata", "train/00000/sample_000000001.npz"])).is_empty());
+    assert_eq!(names(&r, r.identify(&each(&["storage/collections/c/0/segments/u/vector_storage/0.dat"]))), ["qdrant"]);
+    // the application that explains the most templates first, ties by name: IO500's run holds
+    // mdtest's names, and IO500 explains all of them
+    assert_eq!(names(&r, r.identify(&io500_templates())), ["io500", "mdtest"]);
+    assert_eq!(names(&r, r.identify(&each(&["files/insert_log/1/2/3/4/5", "a/b/sift_disk.index", "c/d/sift_disk.index"]))), ["diskann", "milvus"]);
+    assert_eq!(names(&r, r.identify(&each(&["files/insert_log/1/2/3/4/5", "files/insert_log/1/2/3/4/6", "a/b/sift_disk.index"]))), ["milvus", "diskann"]);
+    // a template counts once however many of its paths match
+    assert_eq!(names(&r, r.identify(&[("files/insert_log/{a}".into(), vec!["files/insert_log/1".into(), "files/insert_log/2".into()]), ("a/b/sift_disk.index".into(), vec!["a/b/sift_disk.index".into()])])), ["diskann", "milvus"]);
+    // IOR and mdtest run on their own
+    assert_eq!(names(&r, r.identify(&each(&["testFile.00000003"]))), ["ior"]);
+    assert_eq!(names(&r, r.identify(&each(&["out/testFile"]))), ["ior"]);
+    assert_eq!(names(&r, r.identify(&each(&["out/test-dir.0-0/mdtest_tree.0/file.mdtest.0.1"]))), ["mdtest"]);
+}
+
+/// What the IO500 record answers on IO500's templates: what the trace leaves open on the
+/// laptop's captures (`IO500_REGISTER.md`, addition 6), each read in IO500's and IOR's source.
+#[test]
+fn the_io500_record_answers_what_its_trace_leaves_open() {
+    let r = applications::load(&repo()).unwrap();
+    let rec = &r.apps["io500"].records[0];
+    let got: Vec<(String, String, String)> = rec
+        .assertions(&Map::new(), &io500_templates())
+        .iter()
+        .map(|a| (a["template"].as_str().unwrap().to_string(), a["question"].as_str().unwrap().to_string(), a["answer"].as_str().unwrap().to_string()))
+        .collect();
+    let want = [
+        ("ior-easy/ior_file_easy.{a:08}", "selection", "consume"),
+        ("ior-easy/ior_file_easy.{a:08}", "order", "sequential"),
+        ("ior-easy/ior_file_easy.{a:08}", "dependency", "independent"),
+        ("ior-hard/file", "dependency", "independent"),
+        ("mdtest-hard/test-dir.{a}-{b}/mdtest_tree.{c}/file.mdtest.{d}.{e}", "selection", "consume"),
+        ("mdtest-hard/test-dir.{a}-{b}/mdtest_tree.{c}/file.mdtest.{d}.{e}", "order", "sequential"),
+    ];
+    assert_eq!(got, want.map(|(t, q, a)| (t.to_string(), q.to_string(), a.to_string())));
+    // a backend the trace does not show: IO500's api option
+    let mmap: Map<String, Value> = [("api".to_string(), json!("MMAP"))].into_iter().collect();
+    assert_eq!(r.blind_spots(rec, &mmap).iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["mmap"]);
+    let s3: Map<String, Value> = [("api".to_string(), json!("an S3 backend"))].into_iter().collect();
+    assert_eq!(r.blind_spots(rec, &s3).iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["object"]);
+    // mdtest on its own: its order follows -R
+    let md = &r.apps["mdtest"].records[0];
+    let t = each(&["out/test-dir.0-0/mdtest_tree.0/file.mdtest.0.1"]);
+    let order = |choice: &str| {
+        let o: Map<String, Value> = [("random".to_string(), json!(choice))].into_iter().collect();
+        md.assertions(&o, &t).iter().filter(|a| a["question"] == "order").map(|a| a["answer"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(order("in item order"), ["sequential"]);
+    assert_eq!(order("shuffled (-R)"), ["permuted"]);
+}
+
+struct Scripted {
+    lines: std::collections::VecDeque<String>,
+    said: Vec<String>,
+    asked: Vec<String>,
+}
+
+impl aeiou::interview::Console for Scripted {
+    fn say(&mut self, text: &str) {
+        self.said.push(text.to_string());
+    }
+    fn ask(&mut self, prompt: &str) -> Option<String> {
+        self.asked.push(prompt.to_string());
+        self.lines.pop_front()
+    }
+}
+
+/// An IO500 trace is offered as IO500, its version asked in the form the record states, and the
+/// record's answers given.
+#[test]
+fn an_io500_trace_is_identified_and_its_version_asked_in_its_form() {
+    let mut text = String::new();
+    let mut t = 0;
+    for rank in 0..2 {
+        for (path, flags) in [(format!("/d/ior-easy/ior_file_easy.{rank:08}"), "O_WRONLY|O_CREAT"), (format!("/d/mdtest-hard/test-dir.0-0/mdtest_tree.0/file.mdtest.{rank}.0"), "O_WRONLY|O_CREAT")] {
+            let pid = 100 + rank;
+            t += 1;
+            text += &format!("{pid} 1700000000.{t:06} openat(AT_FDCWD</d>, \"{path}\", {flags}, 0664) = 3<{path}> <0.000010>\n");
+            t += 1;
+            text += &format!("{pid} 1700000000.{t:06} pwrite64(3<{path}>, \"x\"..., 4096, 0) = 4096 <0.000010>\n");
+            t += 1;
+            text += &format!("{pid} 1700000000.{t:06} close(3<{path}>) = 0 <0.000005>\n");
+        }
+    }
+    let first = format!("{}\n", text.lines().next().unwrap());
+    let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+    let an = aeiou::digest::analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+    let r = applications::load(&repo()).unwrap();
+    let mut io = Scripted { lines: ["1", "26.4", "1"].map(String::from).into(), said: vec![], asked: vec![] };
+    let o = aeiou::digest::Opts { epochs: 1, candidates: None, paths: false };
+    let (doc, answers) = aeiou::interview::interview(&an, &mut io, &o, "tester", "2026-12-17", Some(&r), None);
+    assert!(io.said.iter().any(|l| l.starts_with("This trace looks like IO500 (a path matched ")), "{:?}", io.said);
+    assert_eq!(io.asked[1], "which version of IO500? (IO500 names a release io500-scYY_vN; answer YY.N, 26.4 for io500-sc26_v4; Enter for don't know): ");
+    assert_eq!(doc["application"]["name"], "io500");
+    assert_eq!(doc["application"]["exact"], true);
+    assert_eq!(doc["application"]["options"]["api"], "POSIX");
+    assert!(answers.iter().all(|a| a["by"].as_str().unwrap().starts_with("IO500 26.4 record")), "{answers:?}");
 }
 
 #[test]
@@ -129,7 +257,8 @@ fn a_range_with_an_end_and_the_nearest_lower_record() {
 #[test]
 fn records_are_refused_with_every_problem_named() {
     let cases: &[(&str, &str, &str, &str)] = &[
-        ("milvus/application.toml", "kind = \"service\"", "kind = \"cloud\"", "kind must be one of library, service, managed"),
+        ("milvus/application.toml", "kind = \"service\"", "kind = \"cloud\"", "kind must be one of library, service, managed, program"),
+        ("milvus/application.toml", "name = \"milvus\"", "name = \"milvus\"\nversion_form = 3", "version_form must be a string"),
         ("milvus/application.toml", "name = \"milvus\"", "name = \"milvos\"", "name must be the directory's, milvus"),
         ("milvus/application.toml", "display = \"Milvus\"\n", "", "display is required"),
         ("milvus/application.toml", "signatures = [", "signatures = \"x\"\nold = [", "signatures must be a list of strings"),
@@ -176,7 +305,7 @@ fn records_are_refused_with_every_problem_named() {
     edit(&t.join("pytorch-dcp/2.14.toml"), "read = \"2026-10-29\"\n", "");
     let e = format!("{:#}", applications::load(&t).err().unwrap());
     // the record refused leaves its application none, which is said too
-    assert_eq!(e.lines().collect::<Vec<_>>(), ["milvus/application.toml: kind must be one of library, service, managed", "pytorch-dcp/2.14.toml: read is required", "pytorch-dcp: no <version>.toml"]);
+    assert_eq!(e.lines().collect::<Vec<_>>(), ["milvus/application.toml: kind must be one of library, service, managed, program", "pytorch-dcp/2.14.toml: read is required", "pytorch-dcp: no <version>.toml"]);
 }
 
 #[test]

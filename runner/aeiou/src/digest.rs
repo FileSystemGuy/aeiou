@@ -1521,7 +1521,7 @@ pub fn candidates_of(q: &str) -> Option<[&'static str; 2]> {
     })
 }
 
-fn questions_of(kind: &str) -> &'static [&'static str] {
+pub(crate) fn questions_of(kind: &str) -> &'static [&'static str] {
     match kind {
         "set" => &["selection", "size", "order"],
         "keyed" => &["origin", "reuse", "size"],
@@ -2163,6 +2163,16 @@ fn within_of(touches: &[&Touch]) -> Value {
 /// The undecided verdicts as questions, ranked by the candidates' divergence at scale: for a
 /// set's selection the share of the set a draw never reads at the site's passes (its
 /// `projection`, a fact the owner gave, else `--epochs`); zero, with what differs said, for the rest.
+/// The index of the site an open item asks of: its template and phase, and of the sites there
+/// (a set and a `within` since G20) the one whose kind has the question.
+pub(crate) fn asking(sites: &[Value], it: &Value) -> usize {
+    let q = it["question"].as_str().unwrap_or("");
+    sites
+        .iter()
+        .position(|s| s["template"] == it["site"] && s["phase"] == *it.get("phase").unwrap_or(&Value::Null) && questions_of(s["kind"].as_str().unwrap_or("")).contains(&q))
+        .unwrap()
+}
+
 fn open_of(sites: &[Value], epochs: i64) -> Vec<Value> {
     let mut items = Vec::new();
     for s in sites {
@@ -2457,7 +2467,7 @@ impl Analysis {
         }
         let mut asserted: Vec<Value> = Vec::new();
         let mut rejected: Vec<(usize, Value)> = Vec::new(); // (the answer's index, so rejections keep the answers' order)
-        let mut facts: HashMap<(usize, Option<&str>), BTreeMap<String, i64>> = HashMap::default();
+        let mut facts: HashMap<(usize, Option<&str>, &str), BTreeMap<String, i64>> = HashMap::default(); // a site: its template, phase, and kind
         let mut questions: Vec<(usize, Vec<&Part>)> = Vec::new();
         let reject = |rejected: &mut Vec<(usize, Value)>, i: usize, why: String| {
             let mut a = answers[i].clone();
@@ -2532,7 +2542,7 @@ impl Analysis {
                     continue;
                 }
                 for p in having {
-                    facts.entry((p.tpl, p.phase)).or_default().insert(name.to_string(), value);
+                    facts.entry((p.tpl, p.phase, p.kind)).or_default().insert(name.to_string(), value);
                     record(&mut asserted, p, a, "fact", json!(value));
                 }
             } else if a.get("question").is_some() {
@@ -2547,16 +2557,17 @@ impl Analysis {
         for (tid, ps) in self.parts.iter().enumerate() {
             for p in ps {
                 let tp = &self.d.by_id[tid];
-                sites.push(site_of(tp, p, facts.get(&(tid, p.phase)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes));
+                sites.push(site_of(tp, p, facts.get(&(tid, p.phase, p.kind)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes));
             }
         }
-        let index_of = |sites: &[Value], tid: usize, phase: Option<&str>| sites.iter().position(|s| s["template"] == json!(tid) && s["phase"].as_str() == phase).unwrap();
+        // a site is its template, phase, and kind: one phase may hold a set and a `within` (G20)
+        let index_of = |sites: &[Value], tid: usize, phase: Option<&str>, kind: &str| sites.iter().position(|s| s["template"] == json!(tid) && s["phase"].as_str() == phase && s["kind"] == kind).unwrap();
 
         for (i, ps) in questions {
             let a = &answers[i];
             let q = a["question"].as_str().unwrap_or("\0");
             let ans = a.get("answer").cloned().unwrap_or(Value::Null);
-            let having: Vec<(&Part, usize)> = ps.iter().map(|p| (*p, index_of(&sites, p.tpl, p.phase))).filter(|(p, _)| questions_of(p.kind).contains(&q)).collect();
+            let having: Vec<(&Part, usize)> = ps.iter().filter(|p| questions_of(p.kind).contains(&q)).map(|p| (*p, index_of(&sites, p.tpl, p.phase, p.kind))).collect();
             if having.is_empty() {
                 reject(&mut rejected, i, format!("no such question for a {} site: {}", ps[0].kind, questions_of(ps[0].kind).join(", ")));
                 continue;
@@ -2593,7 +2604,7 @@ impl Analysis {
 
         let mut open_items = Vec::new();
         for mut it in open_of(&sites, o.epochs) {
-            let si = index_of(&sites, it["site"].as_u64().unwrap() as usize, it.get("phase").and_then(Value::as_str));
+            let si = asking(&sites, &it);
             let answer = sites[si][it["question"].as_str().unwrap()].get("asserted").and_then(|a| a.get("answer")).cloned();
             match answer {
                 None => open_items.push(it),
@@ -3220,6 +3231,43 @@ mod tests {
     /// in IOR's LFSR order, each once.
     #[test]
     fn opens_that_read_at_many_positions_are_a_within_site_of_their_own() {
+        let sites = sites_of_calls(&set_and_within());
+        let kinds: Vec<(&str, Option<&str>, i64)> = sites.iter().map(|s| (s["kind"].as_str().unwrap(), s["phase"].as_str(), s["touches"].as_i64().unwrap())).collect();
+        assert_eq!(kinds, [("bulk_write", Some("write"), 4), ("set", Some("read"), 4), ("within", Some("read"), 4)], "{sites:?}");
+        assert_eq!(sites[1]["size"]["verdict"], "constant", "the whole-file reads alone: {}", sites[1]["size"]);
+        let w = &sites[2];
+        assert_eq!((w["reads"].as_i64(), w["distinct_offsets"].as_i64(), w["reuse_share"].as_f64(), w["opens"].as_i64()), (Some(64), Some(64), Some(0.0), Some(4)), "{w}");
+    }
+
+    /// One phase of one template may hold two sites since G20 (a set and a `within`): an answer
+    /// reaches the site that has its question, and an open item is the site's that asks it
+    /// (found 2026-12-17 by the IO500 record: its `dependency` for ior-easy's rnd4K reads was
+    /// refused as "the trace decided : null", looked for on the set).
+    #[test]
+    fn an_answer_reaches_the_site_of_its_question_when_a_phase_holds_two() {
+        let calls = set_and_within();
+        let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
+        for (pid, c) in &calls {
+            text += &format!("{pid} {t:.6} {c} <0.000010>\n");
+            t += 0.001;
+        }
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        let o = Opts { epochs: 1, candidates: None, paths: false };
+        let before = an.document(&o, &[], None, None, &Value::Null);
+        let asks = |doc: &Value| doc["open"].as_array().unwrap().iter().map(|it| it["question"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(asks(&before).contains(&"dependency".to_string()), "{}", before["open"]);
+        let answers = [json!({"template": "e/f.{a}", "question": "dependency", "answer": "independent", "by": "tester"})];
+        let doc = an.document(&o, &answers, None, None, &Value::Null);
+        assert_eq!(doc["rejected"], json!([]));
+        assert_eq!(doc["sites"][2]["dependency"]["asserted"]["answer"], "independent", "{}", doc["sites"][2]);
+        assert!(doc["sites"][1].get("dependency").is_none());
+        assert!(!asks(&doc).contains(&"dependency".to_string()), "{}", doc["open"]);
+    }
+
+    /// A file each of four ranks writes, reads whole once, then reads at 16 positions.
+    fn set_and_within() -> Vec<(u32, String)> {
         let mut calls = vec![];
         let f = |r: u32| format!("e/f.{r}");
         for r in 0..4u32 {
@@ -3240,12 +3288,7 @@ mod tests {
             }
             calls.push((100 + r, format!("close(3</d/{}>) = 0", f(r))));
         }
-        let sites = sites_of_calls(&calls);
-        let kinds: Vec<(&str, Option<&str>, i64)> = sites.iter().map(|s| (s["kind"].as_str().unwrap(), s["phase"].as_str(), s["touches"].as_i64().unwrap())).collect();
-        assert_eq!(kinds, [("bulk_write", Some("write"), 4), ("set", Some("read"), 4), ("within", Some("read"), 4)], "{sites:?}");
-        assert_eq!(sites[1]["size"]["verdict"], "constant", "the whole-file reads alone: {}", sites[1]["size"]);
-        let w = &sites[2];
-        assert_eq!((w["reads"].as_i64(), w["distinct_offsets"].as_i64(), w["reuse_share"].as_f64(), w["opens"].as_i64()), (Some(64), Some(64), Some(0.0), Some(4)), "{w}");
+        calls
     }
 
     /// An `lseek` to 0 is exported without its `ret`, a 0 left out as every call's is; the

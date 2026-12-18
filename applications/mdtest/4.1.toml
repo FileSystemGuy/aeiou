@@ -1,0 +1,48 @@
+from = "4.1"
+read = "2026-12-17"
+sources = [
+  "https://github.com/hpc/ior at e4e4578 (META 4.1.0+dev, IO500 io500-sc26_v4's pin): src/mdtest.c, src/aiori-*.c",
+]
+
+[[option]]
+name = "api"
+question = "Which backend does mdtest use (-a)?"
+choices = ["POSIX", "an S3 backend", "another backend"]
+default = "POSIX"
+blind_spots = { "an S3 backend" = "object" }
+source = "IOR src/aiori-*.c; src/mdtest.c (POSIX the default)"
+confidence = "high"
+
+[[option]]
+name = "random"
+question = "Does mdtest take the items in a shuffled order (-R)? Its help says for stat only; its read phase follows it too."
+choices = ["in item order", "shuffled (-R)"]
+default = "in item order"
+source = "IOR src/mdtest.c (rand_array, a Fisher-Yates shuffle, read by mdtest_stat and mdtest_read)"
+confidence = "high"
+
+[[assert]]
+template = "file.mdtest.*"
+question = "selection"
+answer = "consume"
+note = "the read phase reads every item once"
+source = "IOR src/mdtest.c (mdtest_read)"
+confidence = "high"
+
+[[assert]]
+template = "file.mdtest.*"
+question = "order"
+answer = "sequential"
+note = "without -R mdtest_read takes the items in their index order"
+source = "IOR src/mdtest.c (mdtest_read)"
+confidence = "high"
+when = { option = "random", choice = "in item order" }
+
+[[assert]]
+template = "file.mdtest.*"
+question = "order"
+answer = "permuted"
+note = "under -R mdtest_read takes the items in rand_array's shuffled order, each once"
+source = "IOR src/mdtest.c (rand_array, mdtest_read)"
+confidence = "high"
+when = { option = "random", choice = "shuffled (-R)" }

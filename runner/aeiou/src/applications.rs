@@ -124,6 +124,9 @@ pub struct Application {
     pub source: String,
     pub signatures: Vec<String>,
     pub mechanisms: Vec<String>,
+    /// How the product names its versions, when not as dotted numbers: said with the question
+    /// that asks for one (`version_form`).
+    pub version_form: Option<String>,
     /// By version, lowest first.
     pub records: Vec<Record>,
 }
@@ -161,20 +164,21 @@ pub struct Records {
 }
 
 impl Records {
-    /// The applications a path signature identifies, by name, each with the first signature that matched.
-    pub fn identify<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<(&Application, &str)> {
-        let mut found: BTreeMap<&str, (&Application, &str)> = BTreeMap::new();
-        for p in paths {
+    /// The applications a path signature identifies, each with the first signature that matched:
+    /// the one whose signatures match a path of the most templates first, ties by name (one
+    /// trace may hold several products' names, IO500's run mdtest's).
+    pub fn identify<'a>(&'a self, templates: &[(String, Vec<String>)]) -> Vec<(&'a Application, &'a str)> {
+        let mut found: BTreeMap<&str, (&Application, &str, usize)> = BTreeMap::new();
+        for (_, paths) in templates {
             for (name, app) in &self.apps {
-                if found.contains_key(name.as_str()) {
-                    continue;
-                }
-                if let Some(sig) = app.matches(p) {
-                    found.insert(name, (app, sig));
+                if let Some(sig) = paths.iter().find_map(|p| app.matches(p)) {
+                    found.entry(name).or_insert((app, sig, 0)).2 += 1;
                 }
             }
         }
-        found.into_values().collect()
+        let mut out: Vec<(&Application, &str, usize)> = found.into_values().collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2)); // stable: ties stay in name order
+        out.into_iter().map(|(a, s, _)| (a, s)).collect()
     }
 
     /// The blind spots that hold for the chosen options: the record's unconditional ones, then
@@ -401,9 +405,17 @@ fn application(dir: &str, a: &toml::Table, kinds: &[String], path: &str, problem
     if !ok {
         return None;
     }
+    let version_form = match a.get("version_form") {
+        None => None,
+        Some(toml::Value::String(f)) => Some(f.clone()),
+        Some(_) => {
+            problems.push(format!("{path}: version_form must be a string"));
+            return None;
+        }
+    };
     let [signatures, mechanisms] = lists;
     let s = |k: &str| a.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
-    Some(Application { name: s("name"), display: s("display"), kind: s("kind"), summary: s("summary"), home: s("home"), source: s("source"), signatures, mechanisms, records: vec![] })
+    Some(Application { name: s("name"), display: s("display"), kind: s("kind"), summary: s("summary"), home: s("home"), source: s("source"), signatures, mechanisms, version_form, records: vec![] })
 }
 
 fn record(display: &str, stem: &str, path: &str, r: &toml::Table, spots: &[String], conf: &[String], problems: &mut Vec<String>) -> Option<Record> {

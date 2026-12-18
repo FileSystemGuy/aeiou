@@ -2507,7 +2507,12 @@ numbers; the order is this note's.
     contest, for the user to schedule.~~ Stage B, the analysis (additions 1, 2, 6, 7), begun
     2026-12-16 on the laptop: the answer key, the blind digest's first run, gaps G18 to G23
     (`IO500_REGISTER.md`), G18 fixed (a digest's lane in line order; the capture's clock
-    warnings). The ten-node contest waits for the user's hardware.
+    warnings). ~~The ten-node contest waits for the user's hardware.~~ 2026-12-17: the second
+    round of captures (strace and eBPF, two stonewalls, a larger load), gaps G24 to G27, and
+    every gap but G22 (a stated limit) fixed; the application records for IO500 and its four
+    tools (addition 6; `DESIGN_REVIEW.md` §3.100, "The application records"). Left of stage B
+    on the laptop: `aeiou run` captured and compared (addition 4), the rates on the same
+    storage (3); the ten-node contest and scale (5) wait for the user's hardware.
 89. **A datagen that ages the system under test naturally (raised by the user 2026-12-04 in
     stage 5's points of item 83 (i), "build (b) and queue (c)"; queued, not started;
     `DESIGN_REVIEW.md` §3.100, "Stage 5's points").** Brief item 59's state is made synthetically:

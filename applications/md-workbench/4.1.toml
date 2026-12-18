@@ -1,0 +1,14 @@
+from = "4.1"
+read = "2026-12-17"
+sources = [
+  "https://github.com/hpc/ior at e4e4578 (META 4.1.0+dev, IO500 io500-sc26_v4's pin): src/md-workbench.c, src/aiori-*.c",
+]
+
+[[option]]
+name = "api"
+question = "Which backend does md-workbench use (-a)?"
+choices = ["POSIX", "an S3 backend", "another backend"]
+default = "POSIX"
+blind_spots = { "an S3 backend" = "object" }
+source = "IOR src/aiori-*.c; src/md-workbench.c (POSIX the default)"
+confidence = "high"

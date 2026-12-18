@@ -1,0 +1,8 @@
+name = "mdtest"
+display = "mdtest"
+kind = "program"
+summary = "the metadata benchmark shipped with IOR: MPI ranks create, stat, read, and remove items (empty or small files and directories) in a tree a rank or one shared tree"
+home = "https://ior.readthedocs.io"
+source = "https://github.com/hpc/ior"
+signatures = ["test-dir.*-*/mdtest_tree.*"]
+mechanisms = ["benchmarks/io500/mdtest-easy", "benchmarks/io500/mdtest-hard"]

@@ -18268,3 +18268,31 @@ which every reader already takes, rather than a reader of several; rank 0's offs
 the offset at the start applied, the end's shown, not interpolated (a drift is said, not
 corrected, since when each offset was measured is not recorded); and the strace reader's
 adoption of a process with no clone kept to its own node.
+*The application records, addition 6 (proposed and approved by the user 2026-12-17, "build the
+five records as recommended"; built the same day).* IO500's `io500` binary links IOR, mdtest,
+pfind, and md-workbench into one process, so one trace holds several products' names, and the
+digest records one application. Decided: (1) five records, the four tools for their runs on
+their own and `io500` for the harness, its signatures IO500's directories; identification
+offers first the application whose signatures match a path of the most templates, ties by name
+(an IO500 trace matches mdtest's signature too, on three templates against IO500's seven); a
+digest of several applications, a change of the document, was not needed. (2) A kind
+`program`, a program the trace runs directly. (3) An optional `version_form` in
+`application.toml`, said with the version question, for a product whose versions are not dotted
+numbers: IO500's `io500-sc26_v4` is answered 26.4, and pfind, which has no releases, by its
+commit's date, 2026.6.11. (4) The records' contents read in the pinned sources at high
+confidence: `api` an option of every tool but pfind (MMAP the `mmap` blind spot, an S3 backend
+`object`); IOR's and IO500's ior-easy reads `consume`, `sequential`, and `independent`, ior-hard's
+`independent`; mdtest's items `consume`, their order by its `-R` (its help says stat only; its
+read phase follows it too, `mdtest_read`); `memory` left open, the submitter's sizing; pfind and
+md-workbench with no signature (pfind makes no path, md-workbench's are too plain) and no
+assertion. *Found while building, fixed:* since G20 one phase of a template may hold two sites,
+a set and a `within`, and three readers still found a site by template and phase: `document`
+looked for an answer's site so, and refused the record's `dependency` for the rnd4K reads as
+"the trace decided : null" (looked for on the set); the interview showed the set for a
+`within` site's question; and `compare` took a phase's first site, so the rnd4K reads were never
+compared. A site is now its template, phase, and kind, an open item the site whose kind asks
+its question (`digest::asking`), and `compare` gives a phase with two sites on either side two
+rows, the second's aspects named `(PHASE, within)`. Every IO500 pair still compares `structure:
+same`, the `within` rows among them; the set's digest with `--application io500@26.4` has 2
+open questions (both `memory`) where it had 7, 5 assertions and one the trace had decided,
+none refused, the score 16 met, 0 missed, 9 judged as before.

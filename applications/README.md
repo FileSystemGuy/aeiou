@@ -12,11 +12,17 @@ One directory per application, named as a user would pick it from a list, lowerc
 hyphenated. Inside:
 
 - `application.toml`: what does not change across versions. `name` (the directory's), `display`,
-  `kind` (`library`, `service`, `managed`, defined in `attributes.toml`), `summary`, `home`,
+  `kind` (`library`, `service`, `managed`, `program`, defined in `attributes.toml`), `summary`, `home`,
   `source` (the repository), `signatures` (globs matched against each path under the trace's
   root and against its part after any `/`, so `__*_*.distcp` matches a shard at any depth; `*`
-  crosses `/`; any match identifies the application), and `mechanisms`
-  (the catalog mechanisms it maps to, as `category/[class/]mechanism`).
+  crosses `/`; any match identifies the application; with several matched, the one whose
+  signatures match a path of the most templates is offered first, ties by name), `mechanisms`
+  (the catalog mechanisms it maps to, as `category/[class/]mechanism`), and an optional
+  `version_form`, said with the version question when the product's versions are not dotted
+  numbers, and how to answer as one (IO500's `io500-sc26_v4` is `26.4`; pfind, which has no
+  releases, is its commit's date). An application with no path of its own to tell it by
+  (pfind makes none, md-workbench's are too plain) has `signatures = []` and is picked from
+  the list or stated with `--application`.
 - `<version>.toml`, one per version range the facts were read for, named by the lowest version
   it covers (`2.5.toml`): `from` (the file's stem), optional `until` (exclusive), `read` (the
   date), `sources` (what was read), then `[[option]]` entries, each a question with `choices`,

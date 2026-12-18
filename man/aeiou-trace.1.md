@@ -200,7 +200,8 @@ show on an strace of `aeiou run`. Templates pair by identical text, then by `--p
 shape (the same fields with the same kinds and widths, and the same kinds of site) where one
 template of each side has it. A template of *A* that nothing pairs is a difference; one of *B*
 is listed. Per pair, each aspect is `same`, `DIFFERENT`, `not compared`, or `shown`: the fields
-(kind and width); per site, by phase, its kind and each verdict, a side's undecided verdict
+(kind and width); per site, by phase, its kind and each verdict (a phase holding a set and a
+`within` site on either side compared as two, the second's aspects named `(PHASE, within)`), a side's undecided verdict
 not compared and its owner's asserted answer compared in its place (labelled `assertion`);
 the set of op kinds; the set of motifs (a motif that depends on file size is structure, so the
 run takes the trace's sizes); where either side's template has a `space`, the kinds of what
@@ -322,8 +323,10 @@ and the candidates' divergence at `--epochs` passes (the share of the set a draw
 replacement never reads, e^-N, against zero for a pass), ranked largest first. **Asking**:
 on a terminal, before it writes, the digest asks the trace's owner what the trace cannot
 decide. First the application: when a path matches a record's signature (`applications/`,
-see FILES) it asks "this looks like X, is that right?", otherwise which application from
-the list, then the version, then the record's options, the few that change the storage
+see FILES) it asks "this looks like X, is that right?", X the application whose signatures
+match a path of the most templates (IO500's run holds mdtest's names, and IO500 explains
+them all), otherwise which application from the list, then the version, in the form the
+record states when the product's are not dotted numbers (IO500's `sc26_v4` is 26.4), then the record's options, the few that change the storage
 workload, each a list with the default marked and "don't know" present; the record's
 assertions then answer what they can, with the record as their provenance, and the blind
 spots the choices cause (mmap, io_uring, an object store) are said and noted. A version no
@@ -997,7 +1000,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - `applications/`
 
   The application records (`applications/README.md`): one directory per application,
-  `application.toml` with its kind, path signatures, and catalog mechanisms, and
+  `application.toml` with its kind (`library`, `service`, `managed`, `program`), path
+  signatures, catalog mechanisms, and how its versions are named when not as dotted
+  numbers, and
   `<version>.toml` per version range read, with the options that change its storage
   workload, the blind spots, and the assertions it makes, each with its source and
   confidence. Built into the binary from the checkout it was built from; `--applications DIR`

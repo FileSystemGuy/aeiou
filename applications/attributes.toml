@@ -15,6 +15,7 @@ applications_version = 1
 library = "a library in the application's own process; the trace is the application's and the library's calls are in it"
 service = "a self-hosted service; the trace is of the service's processes, and the application that queries it is traced separately"
 managed = "a managed (hosted) service; its storage is the vendor's and never under test here, so only what the client does on its own storage is traceable"
+program = "a program the trace runs directly, a benchmark or a tool; its calls are the trace's, its options its command line's or its configuration file's"
 
 # confidence: how a fact in a record was read
 [confidence]

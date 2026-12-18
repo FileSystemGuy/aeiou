@@ -1,0 +1,8 @@
+name = "md-workbench"
+display = "md-workbench"
+kind = "program"
+summary = "the metadata workbench shipped with IOR: MPI ranks precreate small objects in sets, then in rounds each reads, deletes, and creates objects of another rank's set, timing every operation"
+home = "https://ior.readthedocs.io"
+source = "https://github.com/hpc/ior"
+signatures = []
+mechanisms = ["benchmarks/io500/md-workbench"]

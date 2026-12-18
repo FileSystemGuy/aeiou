@@ -1,0 +1,8 @@
+name = "ior"
+display = "IOR"
+kind = "program"
+summary = "the parallel I/O benchmark: MPI ranks write and read one shared file or a file each, in transfers of a set size over blocks and segments, through a chosen backend"
+home = "https://ior.readthedocs.io"
+source = "https://github.com/hpc/ior"
+signatures = ["testFile", "testFile.*"]
+mechanisms = ["benchmarks/io500/ior-easy", "benchmarks/io500/ior-hard"]

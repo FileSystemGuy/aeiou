@@ -528,9 +528,26 @@ fn compare_sites(sa: &[&Value], sb: &[&Value], out: &mut Vec<Aspect>) {
             phases.push(&s["phase"]);
         }
     }
+    // a phase is one site on each side, or, where a side has two (a set and a `within`, G20),
+    // two: its `within` one compared as a row of its own, `(PHASE, within)`
+    let mut slots: Vec<(&Value, Option<bool>)> = Vec::new();
     for phase in phases {
-        let suffix = if phase.is_null() { String::new() } else { format!(" ({})", py(phase)) };
-        let (a, b) = (sa.iter().find(|s| &s["phase"] == phase), sb.iter().find(|s| &s["phase"] == phase));
+        let two = [sa, sb].iter().any(|side| side.iter().filter(|s| &s["phase"] == phase).count() > 1);
+        if two {
+            slots.extend([(phase, Some(false)), (phase, Some(true))]);
+        } else {
+            slots.push((phase, None));
+        }
+    }
+    for (phase, within) in slots {
+        let suffix = match (phase.is_null(), within) {
+            (true, Some(true)) => " (within)".to_string(),
+            (true, _) => String::new(),
+            (false, Some(true)) => format!(" ({}, within)", py(phase)),
+            (false, _) => format!(" ({})", py(phase)),
+        };
+        let at = |s: &&&Value| &s["phase"] == phase && within.is_none_or(|w| (s["kind"] == "within") == w);
+        let (a, b) = (sa.iter().find(at), sb.iter().find(at));
         let kind = |s: Option<&&Value>| s.map_or("none".to_string(), |s| py(&s["kind"]));
         out.push(Aspect { name: format!("site{suffix}"), a: kind(a), b: kind(b), verdict: same(kind(a) == kind(b)), note: String::new() });
         let (Some(a), Some(b)) = (a, b) else { continue };

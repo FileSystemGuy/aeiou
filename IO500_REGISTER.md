@@ -596,4 +596,26 @@ Two gaps found:
   judged where one side has one lane. The find's shares between runs now read so (D2
   reported: seven splits between the stonewalls, three between strace and eBPF).
 
-Still to run: the application records (addition 6).
+~~Still to run: the application records (addition 6).~~
+
+**The application records (addition 6), 2026-12-17** (`DESIGN_REVIEW.md` §3.100, "The
+application records"). Five records in `applications/`: `io500` (26.4, IO500's
+`io500-sc26_v4`), `ior`, `mdtest`, and `md-workbench` (4.1, IOR's `4.1.0+dev` at IO500's
+pin), and `pfind` (2026.6.11, its commit's date; it has no releases). A new kind `program`,
+and `version_form`, said with the version question. An IO500 trace is offered as IO500 (its
+signatures explain more templates than mdtest's, which match too); IOR's and mdtest's own runs
+as themselves; pfind and md-workbench, with no path to tell them by, from the list
+(`applications::identification_by_path_signatures`,
+`the_io500_record_answers_what_its_trace_leaves_open`,
+`an_io500_trace_is_identified_and_its_version_asked_in_its_form`, red first). The capture
+set's digest with `--application io500@26.4`: open questions 7 to 2 (both `memory`, the
+submitter's sizing), 5 assertions, 1 the trace had decided (mdtest-hard's order), none
+refused; score 16 met, 0 missed, 9 judged, unchanged (no key item is about identification).
+**Found while building, fixed:** since G20 a phase may hold a set and a `within` site, and the
+digest found an answer's site by template and phase alone, so the record's `dependency` for
+the rnd4K reads was refused as "the trace decided : null"
+(`digest::tests::an_answer_reaches_the_site_of_its_question_when_a_phase_holds_two`, red
+first); the interview showed the wrong site for such a question; and `compare` took a phase's
+first site, so the rnd4K reads were never compared
+(`compare_tool::a_phase_of_two_sites_is_compared_site_by_site`, red first). Every pair of the
+captures still compares `structure: same`, now with the `within` rows.

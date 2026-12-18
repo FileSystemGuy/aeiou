@@ -414,3 +414,58 @@ fn an_incomplete_trace_is_said_to_be_one() {
     let (_, doc) = json_of(&a, s(&b), &[]);
     assert_eq!(doc["incomplete"]["b"], 12, "{doc}");
 }
+
+/// A file each of four ranks, written, read whole, and, when `within`, read again at 16 positions
+/// (a set and a `within` site in one phase, as IO500's ior-easy and its rnd4K reads).
+fn set_within_digest(dir: &Path, name: &str, within: bool) -> String {
+    let mut out = String::new();
+    let mut t = 0u64;
+    let mut line = |pid: u32, call: String| {
+        t += 1000;
+        out.push_str(&format!("{pid} 1700000000.{t:06} {call} <0.000005>\n"));
+    };
+    let f = |r: u32| format!("/d/e/f.{r}");
+    for r in 0..4u32 {
+        line(100 + r, format!("openat(AT_FDCWD</d>, \"{}\", O_WRONLY|O_CREAT, 0644) = 3<{}>", f(r), f(r)));
+        line(100 + r, format!("write(3<{}>, \"x\"..., 65536) = 65536", f(r)));
+        line(100 + r, format!("close(3<{}>) = 0", f(r)));
+    }
+    for r in 0..4u32 {
+        line(100 + r, format!("openat(AT_FDCWD</d>, \"{}\", O_RDONLY) = 3<{}>", f(r), f(r)));
+        line(100 + r, format!("read(3<{}>, \"x\"..., 65536) = 65536", f(r)));
+        line(100 + r, format!("close(3<{}>) = 0", f(r)));
+    }
+    for r in (0..4u32).filter(|_| within) {
+        line(100 + r, format!("openat(AT_FDCWD</d>, \"{}\", O_RDONLY) = 3<{}>", f(r), f(r)));
+        for i in 0..16u64 {
+            line(100 + r, format!("pread64(3<{}>, \"x\"..., 4096, {}) = 4096", f(r), (i * 7 + r as u64) % 16 * 4096));
+        }
+        line(100 + r, format!("close(3<{}>) = 0", f(r)));
+    }
+    let trace = dir.join(format!("{name}.strace"));
+    std::fs::write(&trace, out).unwrap();
+    let doc = dir.join(format!("{name}.digest.json"));
+    let o = tool(&["digest", s(&trace), "--root", "/d", "--no-questions", "-o", s(&doc)]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    s(&doc).to_string()
+}
+
+/// A phase that holds two sites (a set and a `within`, G20) is compared site by site: the
+/// `within` one is its own row, never left out (found 2026-12-17: compare took the first site
+/// of a phase, so IO500's rnd4K reads were never compared).
+#[test]
+fn a_phase_of_two_sites_is_compared_site_by_site() {
+    let d = crate::common::tmpdir("compare-tool", "two-sites");
+    let (a, b) = (set_within_digest(&d, "a", true), set_within_digest(&d, "b", false));
+    let (code, doc) = json_of(&a, &a, &[]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(aspect(&doc, 0, "site (read)")["a"], "set");
+    let w = aspect(&doc, 0, "site (read, within)");
+    assert_eq!((w["a"].as_str(), w["b"].as_str(), w["verdict"].as_str()), (Some("within"), Some("within"), Some("same")));
+    assert_eq!(aspect(&doc, 0, "skew (read, within)")["verdict"], "same");
+    let (_, doc) = json_of(&a, &b, &[]);
+    let w = aspect(&doc, 0, "site (read, within)");
+    assert_eq!((w["a"].as_str(), w["b"].as_str(), w["verdict"].as_str()), (Some("within"), Some("none"), Some("different")));
+    assert_eq!(aspect(&doc, 0, "site (read)")["verdict"], "same");
+    assert!(doc["structure"]["differences"].as_u64().unwrap() >= 1, "{}", doc["structure"]);
+}

@@ -1,0 +1,64 @@
+from = "26.4"
+read = "2026-12-17"
+sources = [
+  "https://github.com/IO500/io500 at 81c4196 (io500-sc26_v4-1): src/phase_*.c, src/main.c, prepare.sh",
+  "https://github.com/hpc/ior at e4e4578 (4.1.0+dev, IO500's pin): src/ior.c, src/mdtest.c, src/aiori-*.c",
+  "IO500_REGISTER.md F1 to F23, and the toy captures of 2026-12-16 and 2026-12-17 (brief item 88)",
+]
+
+[[option]]
+name = "api"
+question = "Which backend do IO500's phases use (the [global] api, or a phase's API)?"
+choices = ["POSIX", "MMAP", "an S3 backend", "another backend"]
+default = "POSIX"
+blind_spots = { "MMAP" = "mmap", "an S3 backend" = "object" }
+source = "IO500 src/phase_opt.c (api, default POSIX) and each phase's API; IOR's src/aiori-*.c (MMAP, S3-libs3, S3-4c, S3-curl, S3_EMC, S3_plus)"
+confidence = "high"
+
+[[assert]]
+template = "ior-easy/ior_file_easy.*"
+question = "selection"
+answer = "consume"
+note = "a rank opens one file a phase (IOR's -F; the read takes rank r+N's, IOR's -C), so no file is drawn twice in a pass"
+source = "IO500 src/phase_ior_easy_read.c and src/phase_ior_rnd4k_easy_read.c; IOR src/ior.c"
+confidence = "high"
+
+[[assert]]
+template = "ior-easy/ior_file_easy.*"
+question = "order"
+answer = "sequential"
+note = "a rank reads one file a phase: it has no order among its files to shuffle"
+source = "IO500 src/phase_ior_easy_read.c (-F, a file a process)"
+confidence = "high"
+
+[[assert]]
+template = "ior-easy/ior_file_easy.*"
+question = "dependency"
+answer = "independent"
+note = "ior-rnd4K-easy-read's offsets are IOR's LFSR permutation of the file's 4 KiB blocks, computed before each read, never read from the data"
+source = "IOR src/ior.c (u_lfsr_range_init, u_lfsr_range_step)"
+confidence = "high"
+
+[[assert]]
+template = "ior-hard/file"
+question = "dependency"
+answer = "independent"
+note = "ior-hard's offsets are a formula of the rank, the segment, and the transfer (IOR's segmented layout of one shared file), never read from the data"
+source = "IOR src/ior.c"
+confidence = "high"
+
+[[assert]]
+template = "mdtest-hard/test-dir.*/file.mdtest.*"
+question = "selection"
+answer = "consume"
+note = "mdtest-hard-read reads every item of the phase once"
+source = "IOR src/mdtest.c (mdtest_read, one read of each item)"
+confidence = "high"
+
+[[assert]]
+template = "mdtest-hard/test-dir.*/file.mdtest.*"
+question = "order"
+answer = "sequential"
+note = "IO500 runs mdtest without -R, so mdtest_read takes the items in their index order"
+source = "IO500 src/phase_mdtest_hard_read.c; IOR src/mdtest.c (mdtest_read, rand_array only under -R)"
+confidence = "high"
