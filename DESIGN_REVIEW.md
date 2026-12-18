@@ -18434,3 +18434,29 @@ interpreter walking a tree against md-workbench's compiled loop, a stated limit 
 item compiles bodies. For the KV generator (2a) removes 3,293 nodes from its per-op walk,
 measured as its dry run's time. *Judged by* the same calibration, five runs a side interleaved
 (the bench's user CPU from the report, its wall), then the disk contest again.
+
+*Brief item 94, built but (2b) (2026-12-18, the user's "make the two fixes, build the whole
+lowering, commit the note").* (1a) `affine_in_word` asks `mentions_word`, a walk of the
+expression's nodes over `ast::each_child` (every child, in distributions, handles, and arms,
+exhaustive so a node added to the contract fails to compile until its children are named),
+in place of the expression formatted; and an object's field values are a short vector
+(`Fields`) in place of a hash map built and dropped an object op. (1b) `ByKind`, the counts and
+latency histograms by kind in an array indexed by the kind's number, written and read as the
+map it replaced (`values_by_kind_are_the_map_they_replaced`). (2a) `lower.rs`: the fold on the
+document's JSON, parsed again, in `aeiou run` and `aeiou dry-run` (`runner/REFERENCE.md` §3); a
+map of names (the document's, `fields`, a `publish`'s or `demand`'s `values`) never read as a
+node, and an `elem`, `len`, `sum`, or `table` of any name the document binds never folded
+(`a_parameter_only_subexpression_is_folded_and_nothing_else`,
+`a_map_of_names_and_a_computed_array_are_never_folded`); a table of literal bounds makes and
+judges its list once. (2c) was there already: `Pattern::parse` splits a pattern into its
+segments once. Held: `aeiou-catalog write --all-shapes --same-plan`, 38 of 38 shapes measured,
+every plan fingerprint and demand kept, no shape changed. Measured (8 ranks, 2,000 objects a
+set, five runs a side interleaved, medians, the laptop slower than in the morning): the bench's
+user CPU 4.51 s, 4.15 s with (1), 3.92 s with (1) and (2a), wall 2.06, 2.01, 1.97 s; the KV
+case `agentx-tiered`'s dry run 14.0 s to 11.35 s, its fingerprint and demand unchanged.
+*(2b) held for the user:* the profile of the lowered runner puts the bindings by name at about
+1 to 1.5 % of the bench's samples (inserts 0.3, lookups 0.6, index 0.2, values cloned and
+dropped 0.7, which slots keep), where slots would rework the VM's scopes and `x @ i`'s
+re-evaluation of its siblings for perhaps half of that. The rest of the runner's share is the
+walk itself (`Vm::next_at` 12.3 %, the op and its path 6.4 and 5.4), the bookkeeping after an op
+(about 6), and the clock (about 2): an interpreter's walk against md-workbench's compiled loop.

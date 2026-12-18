@@ -708,6 +708,11 @@ pub struct Table {
     pub values: Option<Vec<ExprLike>>,
     #[serde(rename = "else")]
     pub otherwise: Option<ExprLike>,
+    /// Bounds or keys all integer literals (a parameter array's, once brief item 94's fold has
+    /// written its values): the list and its order's verdict (V52), made at the first lookup;
+    /// none when an element is not a literal.
+    #[serde(skip)]
+    pub literal: std::sync::OnceLock<Option<Result<Vec<i64>, String>>>,
 }
 
 /// A table's bounds or keys: a parameter array's name, or a list of literals and parameters.
@@ -756,6 +761,114 @@ pub struct Uses043 {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Uses042 {
     pub permute: bool,
+}
+
+/// Every expression directly under `e`, those in its distributions, handles, and arms
+/// included (brief item 94). Exhaustive by design: a node added to the contract fails to compile
+/// here until its children are named.
+pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
+    let Expr::Node(n) = e else { return };
+    match n.as_ref() {
+        ExprNode::Param(_) | ExprNode::Index(_) | ExprNode::Ref(_) | ExprNode::Actor(_) | ExprNode::Len(_) | ExprNode::Sum(_)
+        | ExprNode::Count(_) | ExprNode::Dirs(_) | ExprNode::Now(_) | ExprNode::DemandNow(_) | ExprNode::Cached(_) | ExprNode::Victim(_)
+        | ExprNode::Member(_) | ExprNode::Clock(_) | ExprNode::Word(_) | ExprNode::Field(_) => {}
+        ExprNode::At { index, .. } | ExprNode::Elem { index, .. } | ExprNode::Run { from: index, .. } | ExprNode::Below { bound: index, .. } => f(index),
+        ExprNode::Draw(d) => each_in_distref(&d.dist, f),
+        ExprNode::Size(h) | ExprNode::Offset(h) | ExprNode::UnitIndex(h) | ExprNode::Units(h) | ExprNode::Chunks(h) => each_in_handle(h, f),
+        ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
+        | ExprNode::Max(a) | ExprNode::Eq(a) | ExprNode::Ne(a) | ExprNode::Lt(a) | ExprNode::Le(a) | ExprNode::Gt(a) | ExprNode::Ge(a)
+        | ExprNode::Prefix(a) | ExprNode::Cat(a) => a.iter().for_each(f),
+        ExprNode::And(a) | ExprNode::Or(a) => a.iter().for_each(f),
+        ExprNode::Neg(x) | ExprNode::Not(x) | ExprNode::SeqLen(x) => f(x),
+        ExprNode::Cond(c) => {
+            f(&c.test);
+            each_in_exprlike(&c.then, f);
+            each_in_exprlike(&c.otherwise, f);
+        }
+        ExprNode::Published(arg) => arg.group().into_iter().for_each(f),
+        ExprNode::Entry { group, index, .. } => {
+            group.iter().for_each(&mut *f);
+            f(index)
+        }
+        ExprNode::Prev { init, .. } => f(init),
+        ExprNode::Fresh(fr) => f(&fr.n),
+        ExprNode::Shared { id, n } => {
+            f(id);
+            f(n)
+        }
+        ExprNode::ChunkKey { seq, chunk, per } => [seq, chunk, per].into_iter().for_each(f),
+        ExprNode::Used(cr) | ExprNode::Entries(cr) => cr.index().into_iter().for_each(f),
+        ExprNode::Permute(p) => [&p.n, &p.seed, &p.at].into_iter().for_each(f),
+        ExprNode::NameMatches(nm) => each_in_handle(&nm.of, f),
+        ExprNode::Table(t) => {
+            t.exprs().into_iter().for_each(&mut *f);
+            t.arms().for_each(|v| each_in_exprlike(v, f));
+        }
+    }
+}
+
+fn each_in_exprlike<'a>(v: &'a ExprLike, f: &mut dyn FnMut(&'a Expr)) {
+    match v {
+        ExprLike::Expr(e) => f(e),
+        ExprLike::Dist(d) => each_in_dist(d, f),
+        ExprLike::Handle(h) => each_in_handle(h, f),
+    }
+}
+
+fn each_in_distref<'a>(d: &'a DistRef, f: &mut dyn FnMut(&'a Expr)) {
+    match d {
+        DistRef::Dist(d) => each_in_dist(d, f),
+        DistRef::Expr(e) => f(e),
+    }
+}
+
+fn each_in_dist<'a>(d: &'a Dist, f: &mut dyn FnMut(&'a Expr)) {
+    match d {
+        Dist::Const(e) => f(e),
+        Dist::Uniform { lo, hi } => {
+            f(lo);
+            f(hi)
+        }
+        Dist::Normal { mean, sd, min, max } => [Some(mean), Some(sd), min.as_ref(), max.as_ref()].into_iter().flatten().for_each(|e| f(e)),
+        Dist::Lognormal { median, min, max, .. } => [Some(median), min.as_ref(), max.as_ref()].into_iter().flatten().for_each(|e| f(e)),
+        Dist::Uniform64 {} | Dist::Empirical { .. } | Dist::Zipf { .. } | Dist::Hotset { .. } => {}
+        Dist::Mixture(arms) => arms.iter().filter_map(|a| a.dist.as_ref()).for_each(|d| each_in_distref(d, f)),
+    }
+}
+
+fn each_in_handle<'a>(h: &'a Handle, f: &mut dyn FnMut(&'a Expr)) {
+    match h {
+        Handle::Ref(_) | Handle::Consume(_) | Handle::Inventory(_) => {}
+        Handle::File(fh) => {
+            fh.id.iter().chain(fh.chunk.iter()).for_each(&mut *f);
+            if let Some(of) = &fh.of {
+                each_in_handle(of, f);
+            }
+        }
+        Handle::Dir { id, .. } => f(id),
+        Handle::Object { fields, .. } => fields.values().for_each(f),
+        Handle::Pick(p) => p.dist.iter().for_each(|d| each_in_distref(d, f)),
+        Handle::Unit(u) => {
+            each_in_handle(&u.of, f);
+            u.index.iter().for_each(f);
+        }
+        Handle::Column(c) => {
+            each_in_handle(&c.of, f);
+            f(&c.index)
+        }
+    }
+}
+
+/// Whether any node of `e`, itself included, is one `p` holds of (brief item 94).
+pub fn any_expr_node(e: &Expr, p: &dyn Fn(&ExprNode) -> bool) -> bool {
+    if let Expr::Node(n) = e {
+        if p(n) {
+            return true;
+        }
+    }
+    let mut found = false;
+    each_child(e, &mut |c| found = found || any_expr_node(c, p));
+    found
 }
 
 /// Whether a content's word reads a `field` (contract 0.42): V48 allows only arithmetic over
@@ -1994,6 +2107,66 @@ impl TlOrder {
 
 #[cfg(test)]
 mod tests {
+
+    /// `each_child` reaches every place an expression may stand under a node: a `word` put in
+    /// each is found, a literal there is not (brief item 94's `affine_in_word` asks this).
+    #[test]
+    fn every_child_of_every_node_is_walked() {
+        let cases = [
+            r#"{"at": {"ref": "x", "index": W}}"#,
+            r#"{"elem": {"array": "a", "index": W}}"#,
+            r#"{"run": {"array": "a", "from": W}}"#,
+            r#"{"below": {"array": "a", "bound": W}}"#,
+            r#"{"draw": W}"#,
+            r#"{"draw": {"const": W}}"#,
+            r#"{"draw": {"uniform": {"lo": 0, "hi": W}}}"#,
+            r#"{"draw": {"normal": {"mean": 1, "sd": 1, "max": W}}}"#,
+            r#"{"draw": {"lognormal": {"median": 1, "sigma": 0.5, "min": W}}}"#,
+            r#"{"draw": {"mixture": [{"weight": 1, "dist": null}, {"weight": 1, "dist": {"const": W}}]}}"#,
+            r#"{"size": {"file": {"dataset": "d", "id": W}}}"#,
+            r#"{"offset": {"file": {"of": {"dir": {"dataset": "d", "id": W}}, "chunk": 0}}}"#,
+            r#"{"unit_index": {"object": {"namespace": "n", "fields": {"k": W}}}}"#,
+            r#"{"units": {"pick": {"dataset": "d", "dist": {"uniform": {"lo": 0, "hi": W}}}}}"#,
+            r#"{"chunks": {"unit": {"of": {"ref": "h"}, "index": W}}}"#,
+            r#"{"size": {"unit": {"of": {"column": {"of": {"consume": "d"}, "index": W}}}}}"#,
+            r#"{"add": [1, W]}"#,
+            r#"{"or": [false, W]}"#,
+            r#"{"neg": W}"#,
+            r#"{"seq_len": W}"#,
+            r#"{"cond": {"if": W, "then": 1, "else": 2}}"#,
+            r#"{"cond": {"if": true, "then": 1, "else": W}}"#,
+            r#"{"cond": {"if": true, "then": {"uniform": {"lo": 0, "hi": W}}, "else": 2}}"#,
+            r#"{"cond": {"if": true, "then": {"file": {"dataset": "d", "id": W}}, "else": 2}}"#,
+            r#"{"published": {"timeline": "t", "group": W}}"#,
+            r#"{"entry": {"timeline": "t", "group": W, "index": 0, "key": "k"}}"#,
+            r#"{"entry": {"timeline": "t", "index": W, "key": "k"}}"#,
+            r#"{"prev": {"ref": "x", "init": W}}"#,
+            r#"{"fresh": W}"#,
+            r#"{"shared": {"id": 0, "n": W}}"#,
+            r#"{"chunk_key": {"seq": 0, "chunk": 0, "per": W}}"#,
+            r#"{"used": {"cache": "c", "index": W}}"#,
+            r#"{"entries": {"cache": "c", "index": W}}"#,
+            r#"{"permute": {"gen": "ior_lfsr", "n": 4, "seed": 1, "at": W}}"#,
+            r#"{"name_matches": {"of": {"file": {"dataset": "d", "id": W}}, "glob": "*"}}"#,
+            r#"{"table": {"at": 0, "from": [0, W], "values": [1, 2]}}"#,
+            r#"{"table": {"at": 0, "keys": [0], "values": [W], "else": 0}}"#,
+            r#"{"table": {"at": 0, "keys": [0], "values": [1], "else": W}}"#,
+        ];
+        let word = |e: &Expr| any_expr_node(e, &|n| matches!(n, ExprNode::Word(_)));
+        for c in cases {
+            let with: Expr = serde_json::from_str(&c.replace('W', r#"{"word": {}}"#)).unwrap_or_else(|e| panic!("{c}: {e}"));
+            assert!(word(&with), "{c}: the word is not reached");
+            let without: Expr = serde_json::from_str(&c.replace('W', "3")).unwrap_or_else(|e| panic!("{c}: {e}"));
+            assert!(!word(&without), "{c}");
+        }
+        // a node with no expression under it has no child
+        for c in [r#"{"param": "p"}"#, r#"{"word": {}}"#, r#"{"published": "t"}"#, r#"{"used": "c"}"#, r#"{"size": {"ref": "h"}}"#, r#"{"draw": {"zipf": {"s": 1.1}}}"#] {
+            let e: Expr = serde_json::from_str(c).unwrap_or_else(|e| panic!("{c}: {e}"));
+            let mut n = 0;
+            each_child(&e, &mut |_| n += 1);
+            assert_eq!(n, 0, "{c}");
+        }
+    }
     use super::*;
     use serde_json::{json, Value};
 

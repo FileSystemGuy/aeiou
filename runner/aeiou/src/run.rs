@@ -432,6 +432,80 @@ pub fn unix_now() -> f64 {
 
 // ---------------------------------------------------------------- statistics
 
+/// A value a kind of op, in an array indexed by the kind's number (brief item 94's fix (1b): a
+/// `BTreeMap` was looked up twice an op), written and read as the map it replaced, its keys in
+/// the kinds' order.
+#[derive(Debug, Clone)]
+pub struct ByKind<T>([Option<T>; ByKind::<()>::SLOTS]);
+
+impl<T> ByKind<T> {
+    const SLOTS: usize = OpKind::Access as usize + 1;
+    /// The kinds by number, as `Ord` orders them.
+    const ORDER: [OpKind; 20] = [
+        OpKind::Open, OpKind::Close, OpKind::Read, OpKind::Write, OpKind::Lseek, OpKind::Ioctl, OpKind::Fstat, OpKind::Stat,
+        OpKind::Fsync, OpKind::Fdatasync, OpKind::Unlink, OpKind::Ftruncate, OpKind::Fallocate, OpKind::Mkdir, OpKind::Rmdir,
+        OpKind::Rename, OpKind::Readdir, OpKind::Fadvise, OpKind::Truncate, OpKind::Access,
+    ];
+
+    pub fn get(&self, k: &OpKind) -> Option<&T> {
+        self.0[*k as usize].as_ref()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'static OpKind, &T)> {
+        Self::ORDER.iter().filter_map(|k| self.0[*k as usize].as_ref().map(|v| (k, v)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
+}
+
+impl<T: Default> ByKind<T> {
+    /// Kind `k`'s value, made the default if it has none.
+    pub fn at(&mut self, k: OpKind) -> &mut T {
+        self.0[k as usize].get_or_insert_with(T::default)
+    }
+}
+
+/// Indexed as the map was: a kind with no value panics.
+impl<T> std::ops::Index<&OpKind> for ByKind<T> {
+    type Output = T;
+    fn index(&self, k: &OpKind) -> &T {
+        self.get(k).unwrap_or_else(|| panic!("no value for {k:?}"))
+    }
+}
+
+impl<T> Default for ByKind<T> {
+    fn default() -> Self {
+        ByKind(std::array::from_fn(|_| None))
+    }
+}
+
+impl<'s, T> IntoIterator for &'s ByKind<T> {
+    type Item = (&'static OpKind, &'s T);
+    type IntoIter = Box<dyn Iterator<Item = Self::Item> + 's>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+impl<T: Serialize> Serialize for ByKind<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_map(self.iter())
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ByKind<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let m = BTreeMap::<OpKind, T>::deserialize(d)?;
+        let mut b = ByKind::default();
+        for (k, v) in m {
+            b.0[k as usize] = Some(v);
+        }
+        Ok(b)
+    }
+}
+
 /// Log-linear latency histogram: four buckets per octave of nanoseconds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LatHist {
@@ -574,7 +648,7 @@ pub struct PhaseStats {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Stats {
     pub ops: u64,
-    pub counts: BTreeMap<OpKind, u64>,
+    pub counts: ByKind<u64>,
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub fingerprint: u64,
@@ -594,7 +668,7 @@ pub struct Stats {
     /// This host's files of answers, one an actor instance; never sent.
     #[serde(skip)]
     pub answer_files: Vec<std::path::PathBuf>,
-    pub lat: BTreeMap<OpKind, LatHist>,
+    pub lat: ByKind<LatHist>,
     pub io_ns: u64,
     /// The bytes of writes' buffers aeiou made (the payload generated, a content copied) and the
     /// time it took, outside every op's time (A4).
@@ -783,7 +857,7 @@ impl Stats {
     pub fn merge(&mut self, o: &Stats) {
         self.ops += o.ops;
         for (k, v) in &o.counts {
-            *self.counts.entry(*k).or_insert(0) += v;
+            *self.counts.at(*k) += v;
         }
         self.bytes_read += o.bytes_read;
         self.bytes_written += o.bytes_written;
@@ -794,7 +868,7 @@ impl Stats {
         self.mutations.extend(o.mutations.iter().cloned());
         self.answer_files.extend(o.answer_files.iter().cloned());
         for (k, h) in &o.lat {
-            self.lat.entry(*k).or_default().merge(h);
+            self.lat.at(*k).merge(h);
         }
         self.io_ns += o.io_ns;
         self.fill_ns += o.fill_ns;
@@ -1698,8 +1772,8 @@ impl ActorState {
     fn record(&mut self, op: &Op, ctx: &OpCtx, ns: u64, transferred: u64) {
         self.pace = None;
         self.st.ops += 1;
-        *self.st.counts.entry(op.kind).or_insert(0) += 1;
-        self.st.lat.entry(op.kind).or_default().add(ns);
+        *self.st.counts.at(op.kind) += 1;
+        self.st.lat.at(op.kind).add(ns);
         self.st.io_ns += ns;
         match op.kind {
             OpKind::Read => self.st.bytes_read += transferred,
@@ -4499,6 +4573,33 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Brief item 94's fix (1b): the counts and histograms by kind, an array, are written and
+    /// read as the map they replaced, every kind in `Ord`'s order (`truncate` and `access`, last
+    /// in number, last), so a host's stats travel and a report reads as before.
+    #[test]
+    fn values_by_kind_are_the_map_they_replaced() {
+        let mut order = ByKind::<u64>::ORDER.to_vec();
+        order.sort();
+        assert_eq!(order, ByKind::<u64>::ORDER, "ORDER is Ord's");
+        let mut all = OpKind::ALL.to_vec();
+        all.sort();
+        assert_eq!(all, order, "every kind once");
+        let mut b = ByKind::<u64>::default();
+        let mut m = BTreeMap::<OpKind, u64>::new();
+        assert!(b.is_empty());
+        for (i, k) in [OpKind::Access, OpKind::Open, OpKind::Truncate, OpKind::Fadvise, OpKind::Open].into_iter().enumerate() {
+            *b.at(k) += i as u64 + 1;
+            *m.entry(k).or_insert(0) += i as u64 + 1;
+        }
+        assert_eq!(serde_json::to_string(&b).unwrap(), serde_json::to_string(&m).unwrap());
+        let back: ByKind<u64> = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), m.into_iter().collect::<Vec<_>>());
+        assert_eq!((b.get(&OpKind::Open), b.get(&OpKind::Read)), (Some(&7), None));
+        assert_eq!(b[&OpKind::Access], 1, "indexed as the map was");
+        assert!(std::panic::catch_unwind(|| b[&OpKind::Read]).is_err(), "and a kind with none panics, as the map's index did");
+        assert!(!b.is_empty());
+    }
 
     /// A timeline's run is invalid when its host's lateness p99 passes 10 ms (the user's choice
     /// of 2026-11-14), never at or below it, nor without timeline ops.

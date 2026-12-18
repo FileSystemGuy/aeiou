@@ -454,6 +454,35 @@ enum Hold<'a> {
     Resource { name: &'a str, member: i64, n: i64 },
 }
 
+/// An object's field values by name, a few, searched in order (brief item 94: a hash map was
+/// built and dropped for every object op).
+#[derive(Clone, Default)]
+struct Fields<'a>(Vec<(&'a str, Value<'a>)>);
+
+impl<'a> Fields<'a> {
+    fn get(&self, name: &str) -> Option<&Value<'a>> {
+        self.0.iter().find(|(n, _)| *n == name).map(|(_, v)| v)
+    }
+
+    /// A field named twice keeps its last value, as a map's insert does.
+    fn insert(&mut self, name: &'a str, v: Value<'a>) {
+        match self.0.iter_mut().find(|(n, _)| *n == name) {
+            Some(e) => e.1 = v,
+            None => self.0.push((name, v)),
+        }
+    }
+}
+
+impl<'a> FromIterator<(&'a str, Value<'a>)> for Fields<'a> {
+    fn from_iter<I: IntoIterator<Item = (&'a str, Value<'a>)>>(it: I) -> Self {
+        let mut f = Fields::default();
+        for (n, v) in it {
+            f.insert(n, v);
+        }
+        f
+    }
+}
+
 #[derive(Clone)]
 struct ScopeLevel<'a> {
     bindings: HashMap<&'a str, Binding<'a>>,
@@ -1124,7 +1153,7 @@ pub struct Vm<'m, 'a> {
     at_cache: AtCache<'a>,
     /// Frames visible to the expression being evaluated (shorter during a shifted evaluation).
     depth: usize,
-    fields: Option<HashMap<&'a str, Value<'a>>>,
+    fields: Option<Fields<'a>>,
     open: HashMap<Arc<str>, FileState>,
     written: HashMap<Arc<str>, i64>,
     phases: Vec<Arc<str>>,
@@ -2086,6 +2115,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
     // ---- public evaluation entry points (used by the model builder) ----
 
+    /// `e`'s value (brief item 94's fold of a constant subexpression).
+    pub fn eval_value(&mut self, e: &'a Expr) -> Result<Value<'a>> {
+        self.expr(e).map_err(|e| self.wrap(e))
+    }
+
     pub fn eval_int(&mut self, e: &'a Expr) -> Result<i64> {
         self.expr(e).map_err(|e| self.wrap(e))?.as_int()
     }
@@ -2682,21 +2716,50 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             return other("table: one of `from` and `keys` (V52)");
         };
         let what = if exact { "keys" } else { "from" };
-        let list: Vec<i64> = match b {
-            crate::ast::Bounds::Array(name) => {
+        let disorder = |list: &[i64]| {
+            list.windows(2)
+                .find(|w| if exact { w[0] >= w[1] } else { w[0] > w[1] })
+                .map(|w| format!("table: `{what}` not in order, {} before {} (V52)", w[0], w[1]))
+        };
+        // a list of integer literals is made and judged once (brief item 94)
+        let literal = match b {
+            crate::ast::Bounds::List(l) => t
+                .literal
+                .get_or_init(|| {
+                    let v: Option<Vec<i64>> = l.iter().map(|e| match e {
+                        Expr::Lit(crate::ast::Literal::Int(n)) => Some(*n),
+                        _ => None,
+                    }).collect();
+                    v.map(|v| match disorder(&v) {
+                        Some(e) => Err(e),
+                        None => Ok(v),
+                    })
+                })
+                .as_ref(),
+            crate::ast::Bounds::Array(_) => None,
+        };
+        let owned: Vec<i64>;
+        let list: &[i64] = match (literal, b) {
+            (Some(Ok(v)), _) => v,
+            (Some(Err(e)), _) => return other(e.clone()),
+            (None, crate::ast::Bounds::Array(name)) => {
                 let a = self.array(name, "table")?;
-                a.iter().map(|v| Value::from_pvalue(v).as_int()).collect::<Result<_>>()?
+                owned = a.iter().map(|v| Value::from_pvalue(v).as_int()).collect::<Result<_>>()?;
+                &owned
             }
-            crate::ast::Bounds::List(l) => {
+            (None, crate::ast::Bounds::List(l)) => {
                 let mut v = Vec::with_capacity(l.len());
                 for e in l {
                     v.push(self.expr(e)?.as_int()?);
                 }
-                v
+                owned = v;
+                &owned
             }
         };
-        if let Some(w) = list.windows(2).find(|w| if exact { w[0] >= w[1] } else { w[0] > w[1] }) {
-            return other(format!("table: `{what}` not in order, {} before {} (V52)", w[0], w[1]));
+        if literal.is_none() {
+            if let Some(e) = disorder(list) {
+                return other(e);
+            }
         }
         let chosen = if exact {
             list.binary_search(&at).ok()
@@ -3008,7 +3071,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Handle::Object { namespace, fields } => {
                 let ns = self.model.namespace(namespace)?;
                 let meta = &self.model.namespaces[ns];
-                let mut vals: HashMap<&'a str, Value<'a>> = HashMap::with_capacity_and_hasher(fields.len(), Default::default());
+                let mut vals = Fields(Vec::with_capacity(fields.len()));
                 for (name, e) in fields {
                     let v = self.expr(e)?;
                     match (meta.fields.get(name), &v) {
@@ -4712,6 +4775,12 @@ pub fn actor_counts<'a>(model: &'a Model<'a>) -> Result<Vec<(&'a str, i64)>> {
 /// evaluated by `eval` once. `None` for anything else (a `word` under another node, a product of
 /// two, a part past i64), which the interpreter then makes a word at a time. A node is free of
 /// `word` when its debug form names none: a false "names one" only costs the fast path.
+/// Whether `e` reads `word` anywhere (brief item 94's fix (1a): by its structure, where it was a
+/// search of the expression formatted, on every write).
+fn mentions_word(e: &Expr) -> bool {
+    crate::ast::any_expr_node(e, &|n| matches!(n, ExprNode::Word(_)))
+}
+
 fn affine_in_word<'a>(e: &'a Expr, eval: &mut dyn FnMut(&'a Expr) -> ER<i64>) -> ER<Option<(i64, i64)>> {
     let node = match e {
         Expr::Lit(_) => return Ok(Some((eval(e)?, 0))),
@@ -4734,7 +4803,7 @@ fn affine_in_word<'a>(e: &'a Expr, eval: &mut dyn FnMut(&'a Expr) -> ER<i64>) ->
             (Some((c, 0)), Some((b0, k))) | (Some((b0, k)), Some((c, 0))) => b0.checked_mul(c).zip(k.checked_mul(c)),
             _ => None,
         },
-        _ if format!("{node:?}").contains("Word(") => None,
+        _ if mentions_word(e) => None,
         _ => Some((eval(e)?, 0)),
     })
 }
@@ -4771,6 +4840,30 @@ mod tests {
         // an overflow is the interpreter's to report: no decomposition
         assert_eq!(ok(affine_in_word(&e(r#"{"add": [9223372036854775807, {"word": {}}]}"#), &mut |x| lit(x))), Some((i64::MAX, 1)));
         assert_eq!(ok(affine_in_word(&e(r#"{"mul": [{"add": [9223372036854775807, 1]}, {"word": {}}]}"#), &mut |x| lit(x))), None);
+    }
+
+    /// Brief item 94's fix (1a): whether an expression reads `word` is found by its structure,
+    /// wherever the node stands (an arm of a `cond` or a `table`, a distribution's argument, a
+    /// handle's field), never by formatting the expression, which the profile of
+    /// mdworkbench-bench found on every write.
+    #[test]
+    fn a_word_is_found_by_the_expression_s_structure() {
+        let e = |j: &str| serde_json::from_str::<Expr>(j).unwrap();
+        for yes in [
+            r#"{"word": {}}"#,
+            r#"{"min": [1, {"word": {}}]}"#,
+            r#"{"cond": {"if": true, "then": 1, "else": {"add": [{"word": {}}, 2]}}}"#,
+            r#"{"table": {"at": 3, "keys": [1, 3], "values": [5, {"word": {}}], "else": 0}}"#,
+            r#"{"table": {"at": {"word": {}}, "from": [0, 10]}}"#,
+            r#"{"draw": {"uniform": {"lo": 0, "hi": {"word": {}}}}}"#,
+            r#"{"size": {"object": {"namespace": "o", "fields": {"i": {"word": {}}}}}}"#,
+            r#"{"and": [true, {"lt": [{"word": {}}, 4]}]}"#,
+        ] {
+            assert!(mentions_word(&e(yes)), "{yes}");
+        }
+        for no in [r#"5"#, r#"{"add": [{"param": "word"}, {"ref": "w"}]}"#, r#"{"field": "word"}"#, r#"{"draw": {"const": 4}}"#] {
+            assert!(!mentions_word(&e(no)), "{no}");
+        }
     }
 
     fn int(v: Option<Value>) -> Option<i64> {

@@ -1956,7 +1956,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     cfg.st_blksize = reported.iter().map(|(k, (n, _))| (k.clone(), *n)).collect();
     let cfg: &'static Config = Box::leak(Box::new(cfg));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg)?));
-    let model = Box::leak(Box::new(build_model(&loaded.ast, cfg, params)?));
+    // its parameter-only subexpressions folded once (brief item 94): the runner's copy
+    let lowered: &'static aeiou::ast::Ast = Box::leak(Box::new(aeiou::lower::lowered(&loaded.doc, &loaded.ast, cfg, params)?));
+    let model = Box::leak(Box::new(build_model(lowered, cfg, params)?));
     model.traces = loaded.traces.clone();
     // a subset reads its corpus's inventory no further than a corpus of its count's would end
     // (DESIGN_REVIEW §3.73 item 5)
@@ -2849,7 +2851,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     cfg.check_sets(&loaded.ast.name, &loaded.sha256)?;
     cfg.st_blksize = st_blksize_given(&loaded.ast, &a.st_blksize)?;
     let params = Params::new(&loaded.ast, &cfg)?;
-    let mut model = build_model(&loaded.ast, &cfg, &params)?;
+    // folded as `aeiou run` folds it (brief item 94), so the dry run walks what the run walks
+    let lowered = aeiou::lower::lowered(&loaded.doc, &loaded.ast, &cfg, &params)?;
+    let mut model = build_model(&lowered, &cfg, &params)?;
     model.traces = loaded.traces.clone();
     // a case's constraints known at resolve without the projection (its startup check over its
     // parameters, brief item 85, E6) refuse it before the walk, which a mis-sized case may not finish

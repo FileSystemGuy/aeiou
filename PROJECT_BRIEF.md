@@ -2611,7 +2611,11 @@ numbers; the order is this note's.
     mdtest's own on the same disk), measured before and after. **Profiled 2026-12-18, a design proposed, not decided**
     (`DESIGN_REVIEW.md` §3.100, "Brief item 94, the profile and a design"): md-workbench holds 11
     such subexpressions of 4 nodes, so folding alone cannot close its gap; the proposal widens the
-    item to a lowering (folding, bindings by slot, name patterns split once) beside two plain fixes.
+    item to a lowering (folding, bindings by slot, name patterns split once) beside two plain fixes. **Built
+    2026-12-18 but bindings by slot**, held for the user on the profile after the rest (about 1 %
+    of the bench's samples): md-workbench's bench 13 % less user CPU, the KV case's dry run 19 %
+    faster, every plan and demand held (`DESIGN_REVIEW.md` §3.100, "Brief item 94, built but
+    (2b)"; `runner/REFERENCE.md` §3).
 
 ## 7. Environment
 

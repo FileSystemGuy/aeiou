@@ -748,6 +748,20 @@ structure exists, and an actor's state is its frames, bindings, open files, and 
 sums of the objects it created. The obvious speed-up, caching a bound handle's resolved path
 instead of re-formatting the pattern on every op, is not done yet.
 
+**The lowering (brief item 94, 2026-12-18; `lower.rs`).** `aeiou run` and `aeiou dry-run` walk a
+copy of the abstract made once its parameters are resolved: every subexpression of parameters
+and literals alone (arithmetic, comparisons, logic, `cond`, `param`, and `elem`, `len`, `sum`,
+and `table` of a parameter array) folded to its value, on the document's JSON, then parsed again.
+A subtree that fails to evaluate is left as written, to fail where it did; nothing of the lane,
+the run, or a draw is folded, so no draw's site moves; a table's bounds named by a parameter
+array become its values when in order (V52), and a table whose bounds are all literals makes and
+judges its list once. The abstract, its hash, its lock, and the workload id are the written
+document's; the walk is the same (every committed case's plan fingerprint and demand held by
+`aeiou-catalog write --all-shapes --same-plan`). Measured: the KV generator's case
+`agentx-tiered` dry-runs in 11.4 s against 14.0 s. With it, a content's test for `word` made by
+the expression's structure, an object's field values in a short vector, and the counts and
+latency histograms by kind in arrays: md-workbench's bench at 8 ranks spends 13 % less user CPU.
+
 ## 4. `aeiou run` (2026-09-30)
 
 What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md` §3.23.
