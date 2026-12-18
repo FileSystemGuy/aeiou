@@ -2272,6 +2272,20 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Err(e) => return other(e.to_string()),
                 }
             }
+            // contract 0.43, V51: the name the handle's path ends in, against the glob
+            ExprNode::NameMatches(nm) => {
+                let glob = match nm.parsed.get_or_init(|| crate::glob::Glob::parse(&nm.glob)) {
+                    Ok(g) => g,
+                    Err(e) => return other(format!("name_matches: `{}`: {e} (V51)", nm.glob)),
+                };
+                let path = match self.handle(&nm.of)? {
+                    HVal::Object { path, .. } => path,
+                    _ => self.target(&nm.of)?.path,
+                };
+                Value::Bool(glob.matches(crate::glob::name_of(&path)))
+            }
+            // contract 0.43, V52: the entry whose band or key holds `at`, its value alone evaluated
+            ExprNode::Table(t) => return self.table(t),
             ExprNode::ChunkKey { seq: s, chunk, per } => {
                 let s = self.seq_of(s, "chunk_key")?;
                 let c = self.expr(chunk)?.as_int()?;
@@ -2658,6 +2672,49 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             _ => return other(format!("{name}: cannot compare {} with {}", x.kind(), y.kind())),
         })
+    }
+
+    /// A `table`'s lookup (contract 0.43, V52). Its bounds or keys are literals and parameters,
+    /// fixed before the run; their order is checked here, where a parameter's value is known.
+    fn table(&mut self, t: &'a crate::ast::Table) -> ER<Value<'a>> {
+        let at = self.expr(&t.at)?.as_int()?;
+        let Some((b, exact)) = t.bounds() else {
+            return other("table: one of `from` and `keys` (V52)");
+        };
+        let what = if exact { "keys" } else { "from" };
+        let list: Vec<i64> = match b {
+            crate::ast::Bounds::Array(name) => {
+                let a = self.array(name, "table")?;
+                a.iter().map(|v| Value::from_pvalue(v).as_int()).collect::<Result<_>>()?
+            }
+            crate::ast::Bounds::List(l) => {
+                let mut v = Vec::with_capacity(l.len());
+                for e in l {
+                    v.push(self.expr(e)?.as_int()?);
+                }
+                v
+            }
+        };
+        if let Some(w) = list.windows(2).find(|w| if exact { w[0] >= w[1] } else { w[0] > w[1] }) {
+            return other(format!("table: `{what}` not in order, {} before {} (V52)", w[0], w[1]));
+        }
+        let chosen = if exact {
+            list.binary_search(&at).ok()
+        } else {
+            let n = list.partition_point(|&x| x <= at);
+            match &t.values {
+                None => return Ok(Value::Int(n as i64)),
+                Some(_) => n.checked_sub(1),
+            }
+        };
+        match (chosen, &t.values) {
+            (Some(i), Some(v)) => self.exprlike(&v[i]),
+            (Some(i), None) => Ok(Value::Int(i as i64)),
+            (None, _) => match &t.otherwise {
+                Some(e) => self.exprlike(e),
+                None => other(format!("table: {at} is in no entry and there is no `else` (V52)")),
+            },
+        }
     }
 
     fn exprlike(&mut self, v: &'a ExprLike) -> ER<Value<'a>> {

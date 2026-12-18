@@ -2549,14 +2549,15 @@ def test_a_document_carries_the_lowest_version_that_holds_what_it_uses(monkeypat
     # its stage 4 (2026-12-04) a store of `present: touch` in a measured group; 0.38 (its stage 5) a state namespace;
     # 0.39 (stage 6's deferred work, 2026-12-04) a keyed measured group and a count; 0.40 (brief item 91, the same day) a document's `sites`;
     # 0.41 (brief item 88, 2026-12-14) a hook, an emit, the run's clock, a content and its word, and `hosts` and `host_ranks`
+    # 0.42 (brief item 88, 2026-12-15) an access, a permute, a content's field; 0.43 (G33, 2026-12-17) a name_matches and a table
     assert [(v, w) for v, w, _ in check.SINCE] == [("0.37", "a `compute`'s `recompute`"), ("0.37", "a `demand_now`"), ("0.37", "a timeline's `window`"),
                                                   ("0.37", "a store of `present: touch` in a measured group"), ("0.38", "a `state` namespace"),
                                                   ("0.39", "a measured group's `key` or `close`"), ("0.39", "a `count`"), ("0.40", "a document's `sites`"),
                                                   ("0.41", "a `hook`"), ("0.41", "an `emit`"), ("0.41", "a `clock`"), ("0.41", "a `word`"),
                                                   ("0.41", "a namespace's `content`"), ("0.41", "`hosts` or `host_ranks`"),
                                                   ("0.42", "an `access`"), ("0.42", "a `permute`"),
-                                                  ("0.42", "a content's `field`")]
-    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40", "0.41", "0.42"]
+                                                  ("0.42", "a content's `field`"), ("0.43", "a `name_matches`"), ("0.43", "a `table`")]
+    assert check.VERSIONS == ["0.36", "0.37", "0.38", "0.39", "0.40", "0.41", "0.42", "0.43"]
     plain = _versioned(False).build()
     assert plain["ast"] == check.FLOOR
     check = _later_contract(monkeypatch)
@@ -2627,7 +2628,7 @@ def test_a_timeline_of_run_order_serializes_and_validates():
     with pytest.raises(BuildError, match=r"timeline 'tl': order 'clock', not 'plan' or 'run'"):
         build(order="clock")
     # below the floor, 0.32 since brief item 85, a document is refused whatever it holds
-    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39', '0.40', '0.41', '0.42'\]"):
+    with pytest.raises(BuildError, match=r"ast: '0.31' is not one of \['0.36', '0.37', '0.38', '0.39', '0.40', '0.41', '0.42', '0.43'\]"):
         validate({**ast, "ast": "0.31"})
     bad = json.loads(json.dumps(ast))
     bad["actors"]["gpu"]["body"][0]["timeline"]["order"] = "clock"

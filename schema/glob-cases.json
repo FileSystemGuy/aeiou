@@ -1,0 +1,17 @@
+{
+  "about": "The globs of `name_matches` (contract 0.43, rule V51), each matched or refused as the runner's `glob.rs`, `schema/check.py`, and the builder's `aeiou/glob.py` all must: a case `[glob, name, matches]`, a refusal `[glob, why]`.",
+  "matches": [
+    ["*01*", "file.mdtest.3.01", true], ["*01*", "01", true], ["*01*", "0_1", false],
+    ["a?c", "abc", true], ["a?c", "ac", false], ["a?c", "abbc", false],
+    ["[ab]x", "bx", true], ["[ab]x", "cx", false], ["[!ab]x", "cx", true], ["[!ab]x", "ax", false],
+    ["[a-c]", "b", true], ["[a-c]", "d", false], ["[]a]", "]", true], ["[a-]", "-", true],
+    ["[*]", "*", true], ["[*]", "x", false], ["*", "", true], ["**a", "ba", true], ["a*", "ba", false],
+    ["*a*b*", "xaybz", true], ["*a*b*", "xbya", false], ["é?", "éé", true],
+    ["ior_file_easy.[0-9]*", "ior_file_easy.00000001", true], ["*[!0-9]", "item.12", false],
+    ["*.[ch]", "glob.c", true], ["*.[ch]", "glob.rs", false], ["[!]x]", "y", true], ["[!]x]", "]", false]
+  ],
+  "refusals": [
+    ["", "an empty glob"], ["a[bc", "an unterminated class at character 2"],
+    ["[]", "an unterminated class at character 1"], ["[!]", "an unterminated class at character 1"]
+  ]
+}

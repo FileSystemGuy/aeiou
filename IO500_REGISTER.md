@@ -632,6 +632,19 @@ Two gaps found:
   executed is not a big deal"): the delta is three calls a find phase on rank 0, IO500's
   `open`, `fstat`, and `close` of the start's second handle, documented here and in the
   suite's `Walk`; handles told apart in the contract are not built for it.
+- **G33, runner: a find's test of a name costs the runner ~5.6 µs** (addition 3). pfind matches
+  `-name` by `regexec` on each name of a directory (`pfind-options.c` 75–99 rewrites the glob to an
+  unanchored regex, `pfind.c` 672); the contract has no string operation, so `name_contains`
+  (G12) built the test from the name's integer fields' decimal digits, an `or` of a term a digit
+  position, 225 to 931 nodes, evaluated by the VM on every name a rank owns. On the local disk
+  (8 ranks, 4.9 M names) aeiou's find ran at 0.15 of the unverified IO500's rate and find-hard at
+  0.41, the runner bound by its own CPU (27 s of it for 1.4 s of I/O): the storage saw stats at a
+  fraction of pfind's rate. **Decided 2026-12-17, ~~building~~ built the same day:** contract 0.43's `name_matches`, a
+  glob tested on the object's name by the runner (V51), and, from the survey of every committed
+  abstract's expressions the same day, its `table` (V52), the ranged and exact lookups the KV
+  generator unrolled into chains (`DESIGN_REVIEW.md` §3.100, "String operations and the
+  contract's complex operations"). The name tests of `find`, `find_hard`, `suite`, and
+  `suite_extended` are one node each, no plan moved; the rates are run again with it.
 
 ~~Still to run: the application records (addition 6).~~
 
@@ -666,3 +679,16 @@ them. Found: G28 to G32. After G28, G29, and the results placed apart (G31): the
 `aeiou run` scores 16 met, 0 missed, 9 judged, as IO500's does, and compares with three
 differences, G30's (mdtest-easy's tree) and G32's (the root's open, `fstat`, and close), both
 stated limits, the same by eBPF and by strace.
+
+**The rates on the same storage (addition 3), begun 2026-12-17.** `kit/contest.py` on this
+laptop's ext4 disk (WSL2), 8 ranks, IO500's stonewall at 10 s, three rounds in rotated orders,
+extended mode; IO500 sized its counts (16 GiB of ior-easy and 7.5 GiB of ior-hard at most,
+272,388 mdtest-easy and 90,780 mdtest-hard items a rank), the other two arms ran them. No
+caches dropped (no root): what the reads show is the clients' own cost, which is the question.
+aeiou's median against the unverified IO500's, the arm doing aeiou's work: the data phases 0.85
+to 1.13, within the rounds' spread; mdtest-hard-read 0.96; the other metadata phases 0.77 to
+0.94 (open: parameter folding, brief item 94, to be measured against them); find 0.15 and
+find-hard 0.41 (G33); find-easy 2.4, pfind's own cost (its work stealing and its `regexec` of
+every name, where the suite issues no test a name for a find that states nothing). The formula
+28.6 against 32.1. Report: `~/MLPerfStorage/stage-b-2026-12-17/rates/`. Still to run: NFS, on a
+loopback export of a directory on this disk, then again after G33.

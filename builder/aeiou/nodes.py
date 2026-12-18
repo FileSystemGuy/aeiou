@@ -478,12 +478,49 @@ class Cond(Expr):
         return {"cond": {"if": ast_of(self.test), "then": ast_of(self.then), "else": ast_of(self.otherwise)}}
 
 
+class Table(Expr):
+    """A `table` (contract 0.43, rule V52): `at` looked up by the band (`from`) or the key
+    (`keys`) that holds it; arms may be expressions, distributions, or handles."""
+    __slots__ = ("at", "bounds", "exact", "values", "otherwise")
+
+    def __init__(self, at, bounds, exact, values, otherwise):
+        self.at, self.bounds, self.exact, self.values, self.otherwise = at, bounds, exact, values, otherwise
+
+    def ast(self):
+        b = self.bounds.name if isinstance(self.bounds, Param) else [ast_of(x) for x in self.bounds]
+        out = {"at": ast_of(self.at), ("keys" if self.exact else "from"): b}
+        if self.values is not None:
+            out["values"] = [ast_of(v) for v in self.values]
+        if self.otherwise is not _NO_ELSE:
+            out["else"] = ast_of(self.otherwise)
+        return {"table": out}
+
+
+class _NoElse:
+    def __repr__(self):
+        return "<no else>"
+
+
+_NO_ELSE = _NoElse()
+
+
+class NameMatches(Expr):
+    """A `name_matches` (contract 0.43, rule V51): whether the name `of` ends in matches a glob."""
+    __slots__ = ("of", "glob")
+
+    def __init__(self, of, glob):
+        self.of, self.glob = of, glob
+
+    def ast(self):
+        return {"name_matches": {"of": ast_of(self.of), "glob": self.glob}}
+
+
 def distref(d) -> Any:
-    """A distribution or an expression that evaluates to one (a param, a cond)."""
-    if isinstance(d, (Dist, Param, Cond)):
+    """A distribution or an expression that evaluates to one (a param, a cond, a table)."""
+    if isinstance(d, (Dist, Param, Cond, Table)):
         return d
-    raise BuildError(f"expected a distribution, a parameter holding one, or when() selecting "
-                     f"one; got {d!r}")
+    raise BuildError(f"expected a distribution, a parameter holding one, or when() or table() "
+                     f"selecting one; got {d!r}")
 
 
 # ----------------------------------------------------------------------------------------------

@@ -63,6 +63,7 @@ pub mod objectlog;
 pub mod options;
 pub mod order;
 pub mod pattern;
+pub mod glob;
 pub mod permute;
 pub mod plan;
 pub mod project;

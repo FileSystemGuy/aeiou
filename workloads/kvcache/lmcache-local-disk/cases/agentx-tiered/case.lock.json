@@ -5,7 +5,7 @@
     {
       "name": "lmcache_local_disk_tiered",
       "abstract": "kvcache/lmcache-local-disk/lmcache_local_disk_tiered.ast.json",
-      "ast_sha256": "2bf2b146048e49c73b39fe983731a332646abbe5de05095ed8c4ed37bfeb3a31",
+      "ast_sha256": "441799f2bf9bf839c7a48089252d8fb461b4c48d5badc2653b5634510f657928",
       "params": {
         "band_edges": {"default": [50000, 100000, 200000, 400000]},
         "bn": {"default": [96, 257, 74, 96, 257, 74]},

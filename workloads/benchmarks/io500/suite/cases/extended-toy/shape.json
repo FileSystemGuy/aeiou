@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "suite_extended",
-      "ast_sha256": "f5ab38e8a40920723789848686161705070d15ba623f94d2c543f5b0df46dbb9",
+      "ast_sha256": "d431e921a49a6690cafa990c4b09310266fbf970ad89cf8de53889725e25e176",
       "params": "case.lock.json",
-      "params_sha256": "fef2a6d35c59424bc30f0123a2d6af3dcca00011855365bbb06c4398ef235c06",
+      "params_sha256": "05dead33f983e27e1c0789a2b9af7714a8c268d89f3ec7ef1b652437b4cc6913",
       "replicas": 4,
       "seeds": [
         1,

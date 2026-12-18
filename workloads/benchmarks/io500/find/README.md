@@ -33,7 +33,8 @@ shared module. A find:
     tree a rank, `mdtest-hard`, its test directory and its one tree.
   - `find-easy`: from `mdtest-easy`; `find-hard`: from `mdtest-hard`.
 - **The names**: a name matches when it holds `01` (`-name "*01*"`, an unanchored regex, F17),
-  decided by arithmetic on the name's integer fields (`Namespace.name_contains`, G12). In `find`
+  tested by the runner on the name it formats, the glob `*01*` (`Namespace.name_contains`, G12;
+  contract 0.43's `name_matches`, G33, in place of G12's arithmetic on the name's digits). In `find`
   and `find-hard` every matching name is stated (`stat` for pfind's `lstat`), entry i of
   directory k by rank (k + i) mod ranks (G14). `find-easy` issues no call for a name.
 - **Emits**: `find_start` (min), `find_end` (max), `find_ns` (max), and `find_entries`, the names

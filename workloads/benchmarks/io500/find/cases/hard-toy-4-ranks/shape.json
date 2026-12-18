@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "find_hard",
-      "ast_sha256": "92e3c75cb96b8485698356d5a1d57807f47af891312a6eba74ed9ed3e6838f32",
+      "ast_sha256": "7bb44f4a2463c8439de02b92287baebdda657313b7d4e4473e7732a52d52d956",
       "params": "case.lock.json",
-      "params_sha256": "3ceae6063a28d8378a83f7e019d6e4021a02889973b79ec53f03ba89aa8c83f4",
+      "params_sha256": "d1ea9fee84cf5f8dba6e0c696f9940e01a200c808043462e048ad2c37fbc5bea",
       "replicas": 4,
       "seeds": [
         1,

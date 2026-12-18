@@ -79,6 +79,8 @@ pub const SINCE: &[Since] = &[
     Since { version: "0.42", what: "an `access`", used: |ast| ast.any_node(&|n| matches!(n, Node::Access { .. })) },
     Since { version: "0.42", what: "a `permute`", used: |ast| ast.uses_042.permute },
     Since { version: "0.42", what: "a content's `field`", used: |ast| ast.namespaces.values().any(|n| n.content.as_ref().is_some_and(|c| reads_field(&c.word))) },
+    Since { version: "0.43", what: "a `name_matches`", used: |ast| ast.uses_043.name_matches },
+    Since { version: "0.43", what: "a `table`", used: |ast| ast.uses_043.table },
 ];
 
 /// The lowest contract version that holds what the document uses, and the thing in it that
@@ -446,6 +448,20 @@ fn expr_refs<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
         }
         ExprNode::ChunkKey { seq, chunk, per } => [seq, chunk, per].into_iter().for_each(|e| expr_refs(e, out)),
         ExprNode::Permute(pm) => [&pm.n, &pm.seed, &pm.at].into_iter().for_each(|e| expr_refs(e, out)),
+        ExprNode::NameMatches(nm) => handle_refs(&nm.of, out),
+        ExprNode::Table(t) => {
+            t.exprs().into_iter().for_each(|e| expr_refs(e, out));
+            if let Some((Bounds::Array(name), _)) = t.bounds() {
+                out.insert(name.as_str());
+            }
+            for v in t.arms() {
+                match v {
+                    ExprLike::Expr(e) => expr_refs(e, out),
+                    ExprLike::Dist(d) => dist_refs(d, out),
+                    ExprLike::Handle(h) => handle_refs(h, out),
+                }
+            }
+        }
         ExprNode::Draw(d) => distref_refs(&d.dist, out),
         ExprNode::Size(h) | ExprNode::Offset(h) | ExprNode::UnitIndex(h) | ExprNode::Units(h) | ExprNode::Chunks(h) => handle_refs(h, out),
         ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
@@ -517,6 +533,10 @@ fn unpositional(v: &ExprLike) -> Option<&'static str> {
             ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => walk(a).or_else(|| walk(b)),
             ExprNode::ChunkKey { seq, chunk, per } => walk(seq).or_else(|| walk(chunk)).or_else(|| walk(per)),
             ExprNode::Permute(pm) => walk(&pm.n).or_else(|| walk(&pm.seed)).or_else(|| walk(&pm.at)),
+            ExprNode::Table(t) => t.exprs().into_iter().find_map(walk).or_else(|| t.arms().find_map(|v| match v {
+                ExprLike::Expr(e) => walk(e),
+                _ => None,
+            })),
             ExprNode::Cond(c) => walk(&c.test).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
                 ExprLike::Expr(e) => walk(e),
                 _ => None,
@@ -551,6 +571,10 @@ fn fed_read(e: &Expr, fed: &BTreeSet<&str>) -> Option<String> {
         ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => both(a, b),
         ExprNode::ChunkKey { seq, chunk, per } => both(seq, chunk).or_else(|| fed_read(per, fed)),
         ExprNode::Permute(pm) => both(&pm.n, &pm.seed).or_else(|| fed_read(&pm.at, fed)),
+        ExprNode::Table(t) => t.exprs().into_iter().find_map(|x| fed_read(x, fed)).or_else(|| t.arms().find_map(|v| match v {
+            ExprLike::Expr(e) => fed_read(e, fed),
+            _ => None,
+        })),
         ExprNode::Cond(c) => fed_read(&c.test, fed).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
             ExprLike::Expr(e) => fed_read(e, fed),
             _ => None,
@@ -773,6 +797,8 @@ fn plan_reads(e: &Expr, also: Option<&'static str>) -> Option<&'static str> {
         ExprNode::And(a) | ExprNode::Or(a) => a.iter().find_map(r),
         ExprNode::Neg(e) | ExprNode::Not(e) => r(e),
         ExprNode::Cond(c) => r(&c.test).or_else(|| like(&c.then)).or_else(|| like(&c.otherwise)),
+        ExprNode::Table(t) => t.exprs().into_iter().find_map(r).or_else(|| t.arms().find_map(like)),
+        ExprNode::NameMatches(_) => Some("name_matches"),
         ExprNode::Index(_) => Some("index"),
         ExprNode::Ref(_) => Some("ref"),
         ExprNode::At { .. } => Some("at"),
@@ -1475,6 +1501,8 @@ impl<'a> Checker<'a> {
             ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => self.varies(a, scope) || self.varies(b, scope),
             ExprNode::ChunkKey { seq, chunk, per } => [seq, chunk, per].into_iter().any(|e| self.varies(e, scope)),
             ExprNode::Permute(pm) => [&pm.n, &pm.seed, &pm.at].into_iter().any(|e| self.varies(e, scope)),
+            ExprNode::NameMatches(nm) => self.handle_varies(&nm.of, scope),
+            ExprNode::Table(t) => t.exprs().into_iter().any(|e| self.varies(e, scope)) || t.arms().any(|v| self.exprlike_varies(v, scope)),
         }
     }
 
@@ -2649,6 +2677,10 @@ impl<'a> Checker<'a> {
                     let (t, e) = (self.may_name(&c.then, scope), self.may_name(&c.otherwise, scope));
                     (t.0.or(e.0), t.1.or(e.1))
                 }
+                ExprNode::Table(t) => t.arms().fold((None, None), |acc, v| {
+                    let m = self.may_name(v, scope);
+                    (acc.0.or(m.0), acc.1.or(m.1))
+                }),
                 _ => (None, None),
             },
             _ => (None, None),
@@ -2774,6 +2806,14 @@ impl<'a> Checker<'a> {
                 let t = self.like_kind(&c.then, scope);
                 if t == self.like_kind(&c.otherwise, scope) { t } else { None }
             }
+            // a table's place without values; else the one kind of its arms
+            ExprNode::Table(t) if t.values.is_none() => Some("int"),
+            ExprNode::Table(t) => {
+                let mut k = t.arms().map(|v| self.like_kind(v, scope));
+                let first = k.next().flatten();
+                if k.all(|x| x == first) { first } else { None }
+            }
+            ExprNode::NameMatches(_) => Some("bool"),
             ExprNode::Draw(d) => self.draw_kind(&d.dist, scope),
             ExprNode::Fresh(_) | ExprNode::Shared { .. } | ExprNode::Prefix(_) | ExprNode::Cat(_) => Some("seq"),
             ExprNode::SeqLen(_) | ExprNode::ChunkKey { .. } | ExprNode::Permute(_) => Some("int"),
@@ -2818,6 +2858,16 @@ impl<'a> Checker<'a> {
                     };
                     let t = arm(&c.then);
                     return if t == arm(&c.otherwise) { t } else { None };
+                }
+                ExprNode::Table(t) if t.values.is_some() => {
+                    let arm = |v: &ExprLike| match v {
+                        ExprLike::Expr(e) => self.draw_kind_expr(e, scope),
+                        ExprLike::Dist(d) => self.draw_kind_dist(d, scope),
+                        ExprLike::Handle(_) => Some("handle"),
+                    };
+                    let mut k = t.arms().map(arm);
+                    let first = k.next().flatten();
+                    return if k.all(|x| x == first) { first } else { None };
                 }
                 _ => {}
             }
@@ -2978,6 +3028,72 @@ impl<'a> Checker<'a> {
     }
 
     // ---- expressions ----
+
+    /// V52: a `table`. As `check.py`'s `check_table`.
+    fn table(&mut self, t: &'a crate::ast::Table, path: &P, scope: &Scope<'a>, st: &mut ActorState<'a>, binding: Option<&'a str>) {
+        self.expr(&t.at, &p(path, &["at"]), scope, st, None);
+        self.int(&t.at, &p(path, &["at"]), scope);
+        let Some((b, exact)) = t.bounds() else {
+            self.err(path, "table: one of `from` and `keys` (V52)");
+            return;
+        };
+        let what = if exact { "keys" } else { "from" };
+        let bp = p(path, &[what]);
+        let n = match b {
+            Bounds::Array(name) => {
+                if self.ast.params.contains_key(name.as_str()) {
+                    self.array(name, "table", &bp, true);
+                } else {
+                    self.err(&bp, format!("table: `{name}` is no parameter array (V52)"));
+                }
+                None
+            }
+            Bounds::List(l) => {
+                let mut lits = Vec::new();
+                for (i, e) in l.iter().enumerate() {
+                    let ep = p(&bp, &[&i.to_string()]);
+                    match e {
+                        Expr::Lit(Literal::Int(v)) => lits.push(*v),
+                        Expr::Node(nd) if matches!(nd.as_ref(), ExprNode::Param(_)) => {
+                            self.expr(e, &ep, scope, st, None);
+                            self.int(e, &ep, scope);
+                        }
+                        _ => self.err(&ep, format!("table: each of `{what}` is an integer literal or a parameter (V52)")),
+                    }
+                }
+                if lits.len() == l.len() {
+                    if let Some(w) = lits.windows(2).find(|w| if exact { w[0] >= w[1] } else { w[0] > w[1] }) {
+                        self.err(&bp, format!("table: `{what}` not in order, {} before {} (V52)", w[0], w[1]));
+                    }
+                }
+                Some(l.len())
+            }
+        };
+        if let (Some(v), Some(n)) = (&t.values, n) {
+            if v.len() != n {
+                let (one, unit) = if exact { ("key", "keys") } else { ("bound", "bounds") };
+                self.err(&p(path, &["values"]), format!("table: `values` holds {} for {n} {unit}; a value a {one} (V52)", v.len()));
+            }
+        }
+        let misses = exact || t.values.is_some();
+        match (&t.otherwise, misses) {
+            (None, true) => self.err(path, "table: `else` needed, the value of an `at` in no entry (V52)"),
+            (Some(_), false) => self.err(&p(path, &["else"]), "table: a `from` without `values` never misses; no `else` (V52)"),
+            _ => {}
+        }
+        for (i, v) in t.values.iter().flatten().enumerate() {
+            self.exprlike(v, &p(path, &["values", &i.to_string()]), scope, st, binding);
+        }
+        if let Some(e) = &t.otherwise {
+            self.exprlike(e, &p(path, &["else"]), scope, st, binding);
+        }
+        if t.values.is_some() {
+            let kinds: BTreeSet<&str> = t.arms().filter_map(|v| self.like_kind(v, scope)).collect();
+            if kinds.len() > 1 {
+                self.err(path, "table: its values are not of one kind (V52)");
+            }
+        }
+    }
 
     fn exprlike(&mut self, v: &'a ExprLike, path: &P, scope: &Scope<'a>, st: &mut ActorState<'a>, binding: Option<&'a str>) {
         match v {
@@ -3242,6 +3358,26 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // V51 (contract 0.43): a glob that parses, on a handle that names one path
+            ExprNode::NameMatches(nm) => {
+                if let Err(why) = crate::glob::Glob::parse(&nm.glob) {
+                    self.err(&p(path, &["glob"]), format!("name_matches: `{}`: {why} (V51)", nm.glob));
+                }
+                let kind = match &nm.of {
+                    Handle::Dir { .. } => Some("a directory of a dataset"),
+                    Handle::Inventory(_) => Some("an inventory"),
+                    Handle::Unit(_) => Some("a unit"),
+                    Handle::Column(_) => Some("a column"),
+                    _ => None,
+                };
+                match kind {
+                    Some(k) => self.err(&p(path, &["of"]), format!("name_matches: `of` names an object or a file, not {k} (V51)")),
+                    None => self.handle(&nm.of, &p(path, &["of"]), scope, st),
+                }
+            }
+            // V52 (contract 0.43): bounds or keys fixed before the run, in order where literal;
+            // a value an entry; `else` where a miss can be; the arms of one kind
+            ExprNode::Table(t) => self.table(t, path, scope, st, binding),
             ExprNode::ChunkKey { seq, chunk, per } => {
                 self.expr(seq, &p(path, &["seq"]), scope, st, None);
                 self.seq_arg(seq, "chunk_key", &p(path, &["seq"]), scope);

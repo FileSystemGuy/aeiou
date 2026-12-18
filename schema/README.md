@@ -1,7 +1,7 @@
 # The AST contract
 
-Version `0.42`, 2026-12-15 (~~`0.41`, 2026-12-14~~; ~~`0.40`, 2026-12-04~~; ~~`0.39`, the same day~~; ~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
-**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, and 0.42's `access`, `permute`, and a content's `field`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
+Version `0.43`, 2026-12-17 (~~`0.42`, 2026-12-15~~; ~~`0.41`, 2026-12-14~~; ~~`0.40`, 2026-12-04~~; ~~`0.39`, the same day~~; ~~`0.38`, the same day~~; ~~`0.37`, 2026-12-03~~; ~~`0.36`, the same day~~; ~~`0.35`, 2026-12-02~~; ~~`0.34`, the same day~~; ~~`0.33`, the same day~~; ~~`0.32`, 2026-12-01~~; ~~`0.31`, the same day~~; ~~`0.30`, 2026-11-29~~; ~~`0.29`, 2026-11-23~~; ~~`0.28`, the same day~~; ~~`0.27`, the same day~~; ~~`0.26`, the same day~~; ~~`0.25`, 2026-11-22~~; ~~`0.24`, the same day~~; ~~`0.23`, the same day~~; ~~`0.22`, 2026-11-14~~; ~~`0.21`, the same day~~; ~~`0.20`, 2026-11-13~~; ~~`0.19`, the same day~~; ~~`0.18`, 2026-11-12~~; ~~`0.17`, the same day~~; ~~`0.16`, the same day~~; ~~`0.15`, the same day~~; ~~`0.14`, 2026-11-02~~; ~~`0.13`, 2026-10-23~~; ~~`0.12`, the same day~~; ~~`0.11`, 2026-10-22~~; ~~`0.10`, 2026-10-13~~; ~~`0.9`, the same day~~; ~~`0.5`, 2026-10-02~~; ~~`0.2`, 2026-09-30~~; the history is §9). This directory is layer 2 of the three-layer design in
+**A document's version** (brief item 80, built 2026-11-22; `ARCHITECTURE.md` 7.5). The version above is the latest. Both checkers read every version from a floor, ~~`0.23`~~ ~~`0.29` since 2026-11-23 (the first time the floor was raised: a cache became one layer and four spellings left, §9)~~ ~~`0.32` since 2026-12-01 (the second: the run's scale reserved, brief item 85, §9)~~ ~~`0.33` since 2026-12-02 (the third: one namespace, a name bound once in a document, rule V38, brief item 86, §9; its rows contract 0.34's `answered`, `answer`, and `keep`, and 0.35's `group`)~~ `0.36` since 2026-12-03 (the fourth: `span` retired for a measured `group`, brief item 83 (i)'s stage 2, §9; its rows since, contract 0.37's `recompute`, `demand_now`, `window`, and a touch in a measured group, 0.38's `state`, 0.39's keyed measured group and `count`, 0.40's `sites`, 0.41's `hook`, `emit`, `clock`, `word`, a namespace's `content`, and a read of `hosts` or `host_ranks`, 0.42's `access`, `permute`, and a content's `field`, and 0.43's `name_matches` and `table`), to the latest (the schema's `ast` lists them), and a document carries the lowest version that holds what it uses: the builder stamps it, and a document carrying another, lower or higher, is refused (`ast: version ...`). So a version that only adds changes the hash, the lock, and the workload id of no abstract that does not use the addition. What each version past the floor added is the table `SINCE`, the same rows in `schema/check.py` and the runner's `validate.rs`: a version, the thing that needs it, and a test of a document that uses it. A change that is not an addition (a removal, another meaning) raises the floor to its version, and every abstract is regenerated, as before (decided by the user 2026-11-22 ("I'm ok with 'raise the floor' at this stage of the project"): the floor is raised; to be done better once the project has dozens of users or more, when regenerating every abstract is no longer cheap; the other course, confining such a change to provisional pieces, is not built).
 
 `GRAMMAR_OPTIONS.md` Option D: the Python builder (layer 1) emits an AST; the Rust runner
 (layer 3) loads, validates, and executes it. The AST is the only thing the runner executes and
@@ -207,6 +207,28 @@ does not move under `sites`. One generator, `ior_lfsr`: IOR's `u_lfsr_range` (it
 its steps, each `n` of them a permutation, the next made from the generator's state; IOR's code
 is the definition, and the runner's `tests/permute/` holds it to goldens that code printed
 (`runner/REFERENCE.md` §2).
+Since contract 0.43 (2026-12-17, V51, `IO500_REGISTER.md` G33): `name_matches {of, glob}`, a
+boolean, whether the name of `of` (an object or a file; the last component of its path, as
+`readdir` returns it) matches `glob` whole. A glob is `*`, any run of characters, `?`, one,
+`[...]`, one of a class (`[!...]` one outside it, `a-z` a range, a `]` first a member), and any
+other character itself; no escapes, a special character written as a class of itself, `[*]`.
+The name is the one the run formats, so no build-time arithmetic over its digits stands in for
+it (find's `-name`, G12's arithmetic until 0.43). `schema/glob-cases.json` holds the runner, both
+checkers, and the builder to the same matches.
+Since contract 0.43 (V52): `table {at, from | keys, values?, else?}`, a value looked up by what
+holds the integer `at`, in one node and a binary search where a chain of `cond`s took a node a
+band. `from`, lower bounds not decreasing: entry i holds `at` when `from[i] ≤ at < from[i+1]`,
+the last entry open above; or `keys`, strictly increasing: entry i holds `at` when it equals
+`keys[i]`. Either is the name of a parameter array or a list of integer literals and
+`param`s, fixed before the run (a literal list's order checked by the checkers, a parameter's
+at the run). `values`, one an entry, each an expression, a distribution, or a handle, as a
+`cond`'s arms are, of one kind, evaluated only when chosen; without them the table is the
+entry's place: for `from` the number of bounds at or below `at`, 0 to n, never a miss; for
+`keys` the key's index. `else`, the value of a miss (`at` below the first bound, or equal to no
+key), stands where a miss can be and nowhere else. Bands with gaps between them are written as
+bands of their own, the gaps' values the default's: one array of lower bounds covers them, so
+no array of upper bounds is in the contract (decided 2026-12-17, `DESIGN_REVIEW.md` §3.100,
+"String operations and the contract's complex operations").
 Since contract 0.37 (V41): `demand_now`, `{"demand_now": {}}`, the lane's **demand clock** in
 nanoseconds: the clock ideal storage gives it, its planned time with every op and every wait (a
 resource's, a full cache's, a fed op's completion) taking none and a `compute`'s `recompute`
@@ -729,6 +751,16 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
 - **V50 An access's mode** (added 2026-12-15, contract 0.42; `DESIGN_REVIEW.md` §3.100,
   "Contract 0.42 proposed", P1). An `access`'s `mode` is one `access(2)` takes: `F_OK` alone,
   or some of `R_OK`, `W_OK`, `X_OK`, each once.
+- **V51 A name test** (added 2026-12-17, contract 0.43; `IO500_REGISTER.md` G33). A
+  `name_matches`'s `glob` parses (not empty, every class closed), and its `of` is an object or
+  a file, whose path has a name, never a directory, an inventory, a unit, or a column.
+- **V52 A table** (added 2026-12-17, contract 0.43; `DESIGN_REVIEW.md` §3.100, "String
+  operations and the contract's complex operations"). A `table` has one of `from` and `keys`,
+  a parameter array or a list of integer literals and parameters, in order (`from` not
+  decreasing, `keys` increasing; a literal list's order refused by the checkers, a parameter's
+  at the run); `values`, if any, one a bound or key, of one kind; an `else` where a miss can be
+  (`keys`, or `from` with `values`) and none where it cannot (`from` without them). A miss at
+  the run with no `else` cannot be, and the runner's check of it is an error.
 - **V48 A content** (added 2026-12-14, contract 0.41; `DESIGN_REVIEW.md` §3.100, "Contract
   0.41 proposed", P4). A namespace's `content` is a run's, written by its instances: never on an
   `input` namespace, which the abstract never writes, a `state` one, whose files `aeiou datagen`
@@ -1228,6 +1260,16 @@ side of the wall between plan and run, why it is not library, and its refusals.
   the counters `requests`, `recompute_tokens`, and `g2_no_room`, last in each request's group.
   No draw moved: the demand and plan fingerprints of every KV case are those of 0.38.
   Reasoning in `DESIGN_REVIEW.md` §3.100, "Stage 6's deferred work, built".
+- **0.43** (2026-12-17, brief item 88, stage B, G33): `name_matches` (V51), a name tested
+  against a glob, which pfind's `-name` and find's are, in place of G12's arithmetic over its
+  digits (an `or` of about 430 nodes a test, 5.6 µs a name in the contest's find phases); and
+  `table` (V52), a value looked up by band or by key, in place of the chains of `cond` the KV
+  generator's bands and classes were written as. An addition, so the floor stays 0.36 and
+  `SINCE` gains two rows in both checkers. IO500's `find`, `find_hard`, `suite`, and
+  `suite_extended` use `name_matches` and the KV generator's two abstracts `table`; no draw
+  moved, so every plan and demand fingerprint is 0.42's (`aeiou-catalog write --same-plan`).
+  Reasoning in `DESIGN_REVIEW.md` §3.100, "String operations and the contract's complex
+  operations".
 - **0.42** (2026-12-15, brief item 88, stage A5 step 3): the `access` op (V50), `access(2)`
   of a path, which IOR, mdtest, and pfind issue (`IO500_REGISTER.md` G10). An addition, so the
   floor stays 0.36 and `SINCE` gains a row in both checkers. ~~Reasoning in~~ Then `permute`

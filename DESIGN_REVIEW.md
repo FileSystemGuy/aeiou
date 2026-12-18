@@ -18321,5 +18321,75 @@ limit (the user, the same day: "One extra or missing operation out of the millio
 operations executed is not a big deal"):* with G29's close gone, the find's start, read through
 a second handle in pfind and through the kept one in the abstract (the contract keys a handle
 by its path), shows an open, an `fstat`, and a close fewer, rank 0's, each find phase; the
-delta is documented, and handles told apart in the contract are not built for three calls. After the fixes both captures of `aeiou run` score 16 met, 0 missed, 9 judged,
-IO500's own, with three differences, G30's and G32's.
+delta is documented, and handles told apart in the contract are not built for three calls.
+After the fixes both captures of `aeiou run` score 16 met, 0 missed, 9 judged, IO500's own,
+with three differences, G30's and G32's.
+
+*The rates on the same storage, addition 3 (begun 2026-12-17; `IO500_REGISTER.md`, "The rates on
+the same storage").* On this laptop's disk, against the unverified IO500: the data phases agree
+within the rounds' spread, the metadata phases run 6 to 23 % below, and the finds that state
+their matches run at 0.15 and 0.41, the runner bound by its own CPU testing names (G33).
+
+*String operations and the contract's complex operations (debated with the user 2026-12-17;
+decided: "I agree that we need at least some string operators in the contract", "I think that
+settles the string-operations debate", and, of the lookups, "record G33 and build contract
+0.43").* Files and objects have string names, and the contract had no operation on one: G12's
+`name_contains` built pfind's `-name` from the name's integer fields' decimal digits, 225 to 931
+nodes a test, and the runner paid ~5.6 µs a name for it (G33). pfind itself rewrites `-name P`
+to an unanchored POSIX regex and runs `regexec` on each name (`pfind-options.c` 75–99), so
+`-name 01` in pfind matches any name holding `01`, where find(1), `fnmatch`, and Python's `glob`
+anchor the pattern. The string operations weighed: (1) *a name's match*, kept, as one node,
+`name_matches`, a glob (`*`, `?`, `[...]`, `[!...]`; no escapes, a special character written as
+a class, `[*]`), anchored, tested on the last component of the object's path as `readdir` gives
+it; each tool's own rule is the builder's to state in the glob (pfind's `-name P` is `*P*`), and
+what it cannot state exactly it refuses; (2) *a regex*, not taken: only `-regex` would need one,
+no traced application uses it, and matching POSIX's exactly means an engine in the runner; (3) *a
+name's place in a sorted listing*, a real effect (`f10` before `f2` with unpadded integers, so a
+sorted listing's i-th file is not file i), but a positional generator's, as `permute`, not a
+string operation: queued as brief item 93, to be built on a traced application's evidence; (4)
+an object store's prefix, delimiter, and start-after: arguments of a listing op, brief item 61's;
+(5) a name's length: real (fewer entries a `getdents` or a READDIR), and already real, the
+runner formatting real names; (6) a name's hash or a parse of one: the hash's input is the
+application's key, already an integer or hex field, and what a parse would find is the plan's.
+
+The user then asked whether the AST holds other chains of arithmetic standing in for a missing
+complex operation. A survey of the 20 mechanisms' committed abstracts found 39 expressions of 60
+nodes or more in 13 of them, of four shapes: (1) the decimal name tests, above; (2) "which band
+does x fall in", `if x ≥ e[9] then 10 else if x ≥ e[8] …` over a sorted parameter array (the KV
+generator's `brk_edges`, 141 nodes, and `pos_edges`, 85 nodes twice); (3) "choose among N by a
+small integer", `if i = 0 then … else if i = 1 …`, 78 to 369 nodes, some choosing which
+distribution to draw (`pick`); (4) arithmetic of parameters alone repeated on every op (the G3
+server's field, 106 nodes 16 times; `holds`' index, 54 nodes 36 times), which no operation
+removes: the runner folds such a subexpression once the parameters are resolved, brief item 94,
+judged by the metadata rates. For (2) and (3) the user proposed an associative memory, a lookup
+of a value among tuples, exact or by the range that brackets it, sorted for a binary search:
+one node, `table`, serves both. Its `at` is looked up in a ranged form, `from`, the bands' lower
+bounds (entry i where `from[i] ≤ at < from[i+1]`, the last open above), or an exact form, `keys`
+(entry i where `at = keys[i]`); `values`, expressions, distributions, or handles evaluated only
+when chosen, as `cond`'s arms; `else`, the value of a miss (below `from[0]`, or no key equal).
+Without `values` it gives the entry's place: for `from` the number of bounds at or below `at` (0
+to n, never a miss: the band chains' `bucket`), for `keys` the key's index. The bounds and keys
+are literals or parameters, a list of them or a parameter array's name, never computed during
+the run, so they are fixed before it and checked sorted (bounds not decreasing, keys
+increasing) once their values are known. The user asked whether the ranged form needs a low and
+a high a tuple for regions that are not adjacent: not required, as lower bounds alone state a
+gap exactly as a band of its own (`from: [10, 20, 50, 60]`, `values: [A, D, B, D]`), bounds
+cannot overlap, and the known uses (a fitted histogram's bands) and the expected ones (size
+classes, thresholds between tiers, latency bins, quantile tables) are contiguous; a fitted
+parameter whose extents come with holes is written in that form, and an optional `to` could be
+added later, compatibly, if one ever makes that error-prone. The name `table`: the builder's
+`lookup` is the cache's, and `find` would read as the tool. Both in contract 0.43.
+
+*Contract 0.43, built (2026-12-17).* `name_matches` (V51) and `table` (V52) in the runner
+(`glob.rs`, the VM, the sites, `validate.rs`), `schema/check.py`, the JSON Schema, and the
+builder (`Namespace.name_matches`, `name_contains` now the glob `*TEXT*`, `aeiou.table`), the
+three glob matchers held to `schema/glob-cases.json` and the two checkers to `refusals.json`'s
+sixteen new cases. A glob's special character is written as a class of itself, no escapes, so
+a glob holds no character with two meanings. IO500's `find`, `find_hard`, `suite`, and
+`suite_extended` test names with `name_matches` (`find` 459 KB to 90 KB, `suite_extended` 759
+KB to 207 KB); the KV generator's three band chains are `table`s over their parameter arrays
+(`pos_edges`' bands numbered from its second edge, `max(table − 1, 0)`, as its chain counted),
+and `pick`'s class chain and its after-a-fresh-prompt choice are `table`s of keys over the
+classes' distributions, the draw's site its binding's as before. Its `i == 0` chains, whose arms
+test other things too, stay. A parameter array's order is checked at each evaluation, linear in
+its length; brief item 94's folding would check it once.

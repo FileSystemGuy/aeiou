@@ -36,9 +36,10 @@
         "0.39",
         "0.40",
         "0.41",
-        "0.42"
+        "0.42",
+        "0.43"
       ],
-      "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition."
+      "description": "The contract version this document conforms to: the lowest that holds everything it uses (brief item 80), one of those listed, the floor first. A checker reads every version from the floor to its own, so an addition to the contract changes the hash of no document that does not use it; what each version past the floor added is the table `SINCE` of schema/check.py and of the runner's validate.rs. The floor has been 0.36 since 2026-12-03 (`span` retired for a measured `group`, brief item 83 (i)'s stage 2; 0.33 from 2026-12-02, 0.32 from 2026-12-01, 0.29 from 2026-11-23): a change that is not an addition raises the floor to its version, and the table is empty until the next addition. 0.43 (2026-12-17): `name_matches` (V51) and `table` (V52)."
     },
     "name": {
       "$ref": "#/$defs/ident"
@@ -834,6 +835,76 @@
                 }
               },
               "description": "Contract 0.42 (rule V49, IO500_REGISTER.md G11): the `at`-th value of the generator `gen`'s permutations of `0..n`, an integer from 0 to n - 1, a pure function of `n`, `seed`, and `at` (each an integer; `n` at least 1, `at` at least 0). `ior_lfsr`: IOR's `u_lfsr_range` (src/utilities-rand.c at e4e4578) over `n` blocks seeded by `seed`, value `at` of its `u_lfsr_range_step`s, a new permutation from the generator's state after every `n`; its definition is IOR's code, and the runner's tests/permute/ holds the runner to goldens that code printed. Not a draw: aeiou's seeds are not in it."
+            },
+            "name_matches": {
+              "type": "object",
+              "required": [
+                "of",
+                "glob"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "of": {
+                  "$ref": "#/$defs/handle"
+                },
+                "glob": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "description": "Whether the last component of the path `of` names, as readdir gives it, matches `glob`, whole: `*` any run of characters, `?` one, `[...]` one of a class (`[!...]` one outside it, `a-z` a range, a `]` first a member); no escapes, a special character written as a class of itself, `[*]` (contract 0.43, rule V51). A boolean."
+            },
+            "table": {
+              "type": "object",
+              "required": [
+                "at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/expr"
+                },
+                "from": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/ident"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/expr"
+                      }
+                    }
+                  ],
+                  "description": "The bands' lower bounds, not decreasing: entry i holds `at` when from[i] <= at < from[i+1], the last open above. A parameter array's name, or a list of integer literals and parameters."
+                },
+                "keys": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/ident"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/expr"
+                      }
+                    }
+                  ],
+                  "description": "The keys, increasing: entry i holds `at` when at = keys[i]. As `from`."
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/exprlike"
+                  },
+                  "description": "A value an entry, evaluated only when chosen. Without it the table gives the entry's place: for `from` the number of bounds at or below `at` (0 to n, never a miss), for `keys` the key's index."
+                },
+                "else": {
+                  "$ref": "#/$defs/exprlike",
+                  "description": "The value of a miss: `at` below from[0], or equal to no key. Needed where a miss can be, refused where none can (a `from` without `values`)."
+                }
+              },
+              "description": "A value looked up by the band or the key that holds `at` (contract 0.43, rule V52): one of `from` and `keys`, fixed before the run."
             },
             "now": {
               "type": "object",

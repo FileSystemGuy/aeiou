@@ -85,6 +85,7 @@ from aeiou import (
     Workload,
 )
 from aeiou.builder import ArrayRef
+from aeiou import table as lookup
 
 HERE = pathlib.Path(__file__).resolve().parent
 FIT = json.loads((HERE / "kit" / "sessions.fit.json").read_text())
@@ -311,11 +312,10 @@ def shape(name, doc, g4):
     def chance(c, bind, p):                         # true with probability p, p × 1e6; `bind` as inv's
         return c.draw(bind, uniform(0, S)) < p
 
-    def pick(c, who, last, cls):
-        ks = getattr(P, "k_%s0" % who)
-        for i in range(1, NC):
-            ks = when(cls == i, getattr(P, "k_%s%d" % (who, i)), ks)
-        return draw(when(last == FS, getattr(P, "k_%sfs" % who), when(last == FB, getattr(P, "k_%sfb" % who), ks)))
+    def pick(c, who, last, cls):                    # the class's table, or after a fresh prompt its own (contract 0.43)
+        ks = lookup(cls, keys=list(range(1, NC)), values=[getattr(P, "k_%s%d" % (who, i)) for i in range(1, NC)],
+                   default=getattr(P, "k_%s0" % who))
+        return draw(lookup(last, keys=[FS, FB], values=[getattr(P, "k_%sfs" % who), getattr(P, "k_%sfb" % who)], default=ks))
 
 
     def reused(c, tl, tag, n, nw, pub=None):
@@ -369,10 +369,7 @@ def shape(name, doc, g4):
             dsmall = chance(c, N('dsmall_u'), P.p_d_small[cls])
             k0 = c.let(N('k0b'), when((last != FS) & (last != FB) & (k0 != F) & (plen * BL * 2 < rm) & dsmall, Dk, k0))
         if W == 'main':                             # a prefix break, by the band of the prompt before (2026-12-08)
-            bband = 0
-            for j in range(len(BRK['edges'])):
-                bband = when(plen * BL >= P.brk_edges[j], j + 1, bband)
-            bband = c.let(N('bband'), bband)
+            bband = c.let(N('bband'), lookup(plen * BL, from_=P.brk_edges))    # the edges at or below it
             bu = c.draw(N('brk_u'), uniform(0, S))
             hc = P.brk_cut[bband]
             hr = hc + P.brk_resend[bband]
@@ -437,10 +434,7 @@ def shape(name, doc, g4):
         # the reply: the session's pace × the table's, the main agent's × its opening at its position (2026-12-09)
         fo = extra['fo']
         if W == 'main':
-            pb = 0
-            for j in range(1, len(G['pos_edges'])):
-                pb = when(i + 1 >= P.pos_edges[j], j, pb)
-            pb = c.let(N('pos'), pb)
+            pb = c.let(N('pos'), max_(lookup(i + 1, from_=P.pos_edges) - 1, 0))    # the band from the second edge
             out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV * P.prof_out[pb] // S // S))
         else:
             out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV // S))
@@ -456,16 +450,10 @@ def shape(name, doc, g4):
         × the session's pace `fg`, the main agent's × the opening of the request after it, at `i` + 2."""
         if who == 'sub':
             return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') * fg // SV // 1000)
-        band = 0
-        for j in range(len(G['band_edges'])):
-            band = when(ln * BL >= P.band_edges[j], j + 1, band)
-        band = c.let(tag + 'band', band)
+        band = c.let(tag + 'band', lookup(ln * BL, from_=P.band_edges))
         human = c.let(tag + 'human', chance(c, tag + 'human_u', P.p_human[band]))
         think, tool = inv(c, tag + 'think', 'b.think', band), inv(c, tag + 'tool', 'b.tool', band)
-        gb = 0
-        for j in range(1, len(G['pos_edges'])):
-            gb = when(i + 2 >= P.pos_edges[j], j, gb)
-        gb = c.let(tag + 'gpos', gb)
+        gb = c.let(tag + 'gpos', max_(lookup(i + 2, from_=P.pos_edges) - 1, 0))
         return c.let(tag + 'gap', when(human, think, tool) * fg // SV // 1000 * P.prof_gap[gb] // S)
 
 

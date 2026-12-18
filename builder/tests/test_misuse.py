@@ -280,3 +280,36 @@ def test_a_content_reads_the_written_objects_integer_fields():
         a.write(a.let("f", ns.object(r=0)), 8, offset=field("r"))
     with pytest.raises(BuildError, match="outside a namespace's `content`"):
         w.build()
+
+
+def test_a_table_is_written_and_a_lookup_v52_refuses_is_refused():
+    """`table` (contract 0.43, rule V52): by band (`from_`) or by key, over a parameter array or a
+    list of integers and parameters, its values any arm `when` takes, a distribution among them;
+    refused when built: neither or both forms, a bound computed, literal bounds out of order, keys
+    repeated, values not one a bound, a miss with no default, a default where none can miss."""
+    from aeiou import table, uniform
+    k = _kit()
+    P = k.w.params(edges=[0, 10, 100])
+    with k.w.actor("x") as a:
+        with a.loop("i", 3) as i:
+            band = a.let("band", table(i * 7, from_=P.edges))
+            v = a.let("v", table(i, keys=[0, k.P.n], values=[5, i + 1], default=0))
+            n = a.draw("n", table(band, from_=[0, 2], values=[uniform(1, 2), uniform(3, 4)], default=uniform(0, 1)))
+            f = a.let("f", k.ns.object(k=i))
+            a.open(f, "WRONLY|CREAT")
+            a.write(f, v + n + 1)
+            a.close(f)
+    for kw, why in [(dict(), "one of `from_` and `keys`"), (dict(from_=[1], keys=[1]), "one of `from_` and `keys`"),
+                    (dict(from_=[Index("i")]), "an integer literal or a parameter"),
+                    (dict(from_=[5, 3]), "not in order, 5 before 3"), (dict(keys=[3, 3], default=0), "not in order, 3 before 3"),
+                    (dict(from_=[1, 2], values=[1], default=0), "holds 1 for 2 bounds"),
+                    (dict(from_=[1, 2], values=[1, 2]), "`else` needed"), (dict(keys=[1, 2]), "`else` needed"),
+                    (dict(from_=[1, 2], default=0), "never misses"), (dict(from_="edges"), "a parameter array or a list")]:
+        with pytest.raises(BuildError, match=why):
+            table(0, **kw)
+    ast = k.w.build()
+    body = ast["actors"]["x"]["body"][0]["loop"]["body"]
+    assert body[0]["let"]["value"] == {"table": {"at": {"mul": [{"index": "i"}, 7]}, "from": "edges"}}
+    assert body[1]["let"]["value"] == {"table": {"at": {"index": "i"}, "keys": [0, {"param": "n"}], "values": [5, {"add": [{"index": "i"}, 1]}],
+                                                 "else": 0}}
+    assert ast["ast"] == "0.43"

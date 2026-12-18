@@ -5,7 +5,7 @@
     {
       "name": "suite_extended",
       "abstract": "benchmarks/io500/suite/suite_extended.ast.json",
-      "ast_sha256": "6c5e8b483e06ea4a601afcb243bb373d03a524ce99e951e82ca42dd87656efa5",
+      "ast_sha256": "ed61ef208b475c243dd77181ab3e37789c87f479016baf6f640eea946c30fbd1",
       "params": {
         "drop_caches": {"default": 0},
         "easy_items": {"default": 1000},

@@ -2593,6 +2593,22 @@ numbers; the order is this note's.
     grown from a trace*, Sequitur as Pilgrim and Recorder use it (loops become rules) and FBench
     (arXiv 2606.30197, 2026: benchmarks generated from those grammars), read against the digest's
     path from a trace to an abstract.
+93. **A name's place in a sorted listing (raised 2026-12-17 in the debate on string operations,
+    brief item 88's G33; queued, not started; `DESIGN_REVIEW.md` §3.100, "String operations and
+    the contract's complex operations"):** an application that lists a directory and sorts it
+    (`sorted(os.listdir())`), or an object store's listing in byte order, takes its i-th entry,
+    and with unpadded integers `f10` sorts before `f2`: which file an index opens, and so the read
+    order against the write order, is the sorted order's. A positional generator, as `permute`,
+    from a pattern's fields to a name's rank among its siblings and back, by formula; built when a
+    traced application shows it.
+94. **Parameter arithmetic folded once (raised 2026-12-17 from the survey of the committed
+    abstracts' expressions, brief item 88's G33; queued, not started; `DESIGN_REVIEW.md` §3.100,
+    the same note):** a subexpression of parameters and literals alone (the G3 server's field,
+    106 nodes, 16 times an op in the KV generator; `holds`' index, 54 nodes, 36 times) is
+    evaluated by the VM every time an op needs it. The runner folds each into a value once the
+    parameters are resolved: no contract change, no fingerprint moved, every abstract the faster.
+    Judged by the metadata rates of brief item 88's addition 3 (aeiou 6 to 23 % below IOR's and
+    mdtest's own on the same disk), measured before and after.
 
 ## 7. Environment
 

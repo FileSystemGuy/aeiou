@@ -687,7 +687,10 @@ Not built, in rough order of interest:
   17): the blind digest of real IO500 against an answer key, gaps G18 to G27 fixed but G22 (a
   stated limit), a capture set read as one capture, and the application records of IO500, IOR,
   mdtest, pfind, and md-workbench; `aeiou run` of `suite` captured and compared with IO500
-  (every data site IO500's; G28, G29, and G31 fixed, G30 and G32 stated limits). Not yet:
+  (every data site IO500's; G28, G29, and G31 fixed, G30 and G32 stated limits); and contract
+  0.43 (2026-12-17, G33): `name_matches`, a name tested against a glob, in place of find's
+  arithmetic over a name's digits, and `table`, a lookup by band or by key, in place of the KV
+  generator's chains of `cond`. Not yet:
   the rates on the same storage, and the ten-node contest, with it the suite's use cases (`IO500_REGISTER.md` G17).
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand

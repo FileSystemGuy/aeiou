@@ -263,6 +263,23 @@ fn expr(e: &Expr, p: &mut Path) {
         ExprNode::Prefix(a) => args(a, "prefix", p),
         ExprNode::Cat(a) => args(a, "cat", p),
         ExprNode::SeqLen(e) => p.with(&["seq_len"], |p| expr(e, p)),
+        ExprNode::NameMatches(nm) => p.with(&["name_matches", "of"], |p| handle(&nm.of, p)),
+        ExprNode::Table(t) => {
+            p.with(&["table", "at"], |p| expr(&t.at, p));
+            for (k, b) in [("from", &t.from), ("keys", &t.keys)] {
+                if let Some(crate::ast::Bounds::List(l)) = b {
+                    for (i, e) in l.iter().enumerate() {
+                        p.with(&["table", k, &i.to_string()], |p| expr(e, p));
+                    }
+                }
+            }
+            for (i, v) in t.values.iter().flatten().enumerate() {
+                p.with(&["table", "values", &i.to_string()], |p| exprlike(v, p));
+            }
+            if let Some(e) = &t.otherwise {
+                p.with(&["table", "else"], |p| exprlike(e, p));
+            }
+        }
         ExprNode::Permute(pm) => {
             p.with(&["permute", "n"], |p| expr(&pm.n, p));
             p.with(&["permute", "seed"], |p| expr(&pm.seed, p));

@@ -64,6 +64,8 @@ SINCE: list = [
     ("0.42", "a `permute`", lambda ast: _has_key(ast.get("actors", {}), "permute")),
     ("0.42", "a content's `field`", lambda ast: any(reads_field(n.get("content", {}).get("word"))
                                                     for n in ast.get("namespaces", {}).values())),
+    ("0.43", "a `name_matches`", lambda ast: _has_key(ast.get("actors", {}), "name_matches") or _has_key(ast.get("namespaces", {}), "name_matches")),
+    ("0.43", "a `table`", lambda ast: _has_key(ast.get("actors", {}), "table") or _has_key(ast.get("namespaces", {}), "table")),
 ]
 
 
@@ -431,7 +433,22 @@ def unpositional(v):
         return unpositional(a["seq"]) or unpositional(a["chunk"]) or unpositional(a["per"])
     if k == "permute":
         return unpositional(a["n"]) or unpositional(a["seed"]) or unpositional(a["at"])
+    if k == "table":
+        return next((r for r in map(unpositional, table_parts(a)) if r), None)
     return None
+
+
+def table_parts(a):
+    """A `table`'s expressions and arms in the runner's order: `at`, a list's bounds or keys,
+    the values, `else` (contract 0.43)."""
+    parts = [a.get("at")]
+    for b in ("from", "keys"):
+        if isinstance(a.get(b), list):
+            parts += a[b]
+    parts += a.get("values") or []
+    if "else" in a:
+        parts.append(a["else"])
+    return parts
 
 
 def fed_read(v, fed):
@@ -465,6 +482,8 @@ def fed_read(v, fed):
         return fed_read(a["seq"], fed) or fed_read(a["chunk"], fed) or fed_read(a["per"], fed)
     if k == "permute":
         return fed_read(a["n"], fed) or fed_read(a["seed"], fed) or fed_read(a["at"], fed)
+    if k == "table":
+        return next((r for r in (fed_read(x, fed) for x in table_parts(a)) if r), None)
     return None
 
 
@@ -675,6 +694,8 @@ def plan_reads(e, also):
         return plan_reads(a, also)
     if k == "cond":
         return plan_reads(a["if"], also) or plan_reads(a["then"], also) or plan_reads(a["else"], also)
+    if k == "table":
+        return next((r for r in (plan_reads(x, also) for x in table_parts(a)) if r), None)
     return k
 
 
@@ -780,6 +801,76 @@ def span_bans_outside(nodes, p, out):
             span_bans_outside(a.get("else", []), np + ["cond", "else"], out)
 
 
+def glob_parse(text: str):
+    """The pieces of a `name_matches` glob (contract 0.43, V51), or why it is none: `*` any run,
+    `?` one character, `[...]` one of a class (`[!...]` one outside it, `a-z` a range, a `]` first
+    a member); no escapes. As the runner's `glob.rs`."""
+    if text == "":
+        return None, "an empty glob"
+    out, i = [], 0
+    while i < len(text):
+        c = text[i]
+        if c == "*":
+            if not out or out[-1] != ("*",):
+                out.append(("*",))
+            i += 1
+        elif c == "?":
+            out.append(("?",))
+            i += 1
+        elif c == "[":
+            j = i + 1
+            neg = j < len(text) and text[j] == "!"
+            if neg:
+                j += 1
+            start, ranges = j, []
+            while True:
+                if j >= len(text):
+                    return None, f"an unterminated class at character {i + 1}"
+                if text[j] == "]" and j > start:
+                    break
+                if j + 2 < len(text) and text[j + 1] == "-" and text[j + 2] != "]":
+                    ranges.append((text[j], text[j + 2]))
+                    j += 3
+                else:
+                    ranges.append((text[j], text[j]))
+                    j += 1
+            out.append(("[", tuple(ranges), neg))
+            i = j + 1
+        else:
+            out.append(("c", c))
+            i += 1
+    return out, None
+
+
+def glob_matches(pieces, name: str) -> bool:
+    """Whether `name`, the whole of it, matches parsed glob `pieces`. As the runner's."""
+    pi = ni = 0
+    star = None
+    while ni < len(name):
+        step = False
+        if pi < len(pieces):
+            q = pieces[pi]
+            if q[0] == "*":
+                star = (pi, ni)
+                pi += 1
+                continue
+            if q[0] == "?":
+                step = True
+            elif q[0] == "c":
+                step = q[1] == name[ni]
+            else:
+                step = any(lo <= name[ni] <= hi for lo, hi in q[1]) != q[2]
+        if step:
+            pi += 1
+            ni += 1
+        elif star is not None:
+            pi, ni = star[0] + 1, star[1] + 1
+            star = (star[0], star[1] + 1)
+        else:
+            return False
+    return all(q[0] == "*" for q in pieces[pi:])
+
+
 def param_refs(x, out: set):
     """V1: the parameters a value names with `param`, anywhere in it (a distribution's
     arguments, a mixture's arms, an expression's operands, a handle's expressions; not a
@@ -788,6 +879,10 @@ def param_refs(x, out: set):
         if len(x) == 1 and isinstance(x.get("param"), str):
             out.add(x["param"])
             return
+        if len(x) == 1 and isinstance(x.get("table"), dict):
+            for b in ("from", "keys"):
+                if isinstance(x["table"].get(b), str):
+                    out.add(x["table"][b])
         for k, v in x.items():
             if k == "fields" and isinstance(v, dict):
                 for f in v.values():
@@ -1420,6 +1515,13 @@ class Check:
         if k == "cond":
             t = self.kind(a["then"], scope)
             return t if t == self.kind(a["else"], scope) else None
+        if k == "table":
+            if not isinstance(a, dict) or a.get("values") is None:
+                return "int"
+            ks = [self.kind(v, scope) for v in a["values"] + ([a["else"]] if "else" in a else [])]
+            return ks[0] if ks and all(x == ks[0] for x in ks) else None
+        if k == "name_matches":
+            return "bool"
         if k == "draw":
             return self.drawkind(a, scope)
         if k in SCHEMA["$defs"]["handle"]["properties"]:
@@ -1462,8 +1564,63 @@ class Check:
             if k == "cond":
                 t = self.drawkind(a["then"], scope)
                 return t if t == self.drawkind(a["else"], scope) else None
+            if k == "table" and isinstance(a, dict) and a.get("values") is not None:
+                ks = [self.drawkind(v, scope) for v in a["values"] + ([a["else"]] if "else" in a else [])]
+                return ks[0] if ks and all(x == ks[0] for x in ks) else None
         k = self.kind(d, scope)
         return None if k == "dist" else k
+
+    def check_table(self, a, p, scope, binding):
+        """V52 (contract 0.43): a `table`'s bounds or keys fixed before the run, in order where
+        literal; a value an entry; `else` where a miss can be; its arms of one kind. As the
+        runner's `table`."""
+        self.expr(a["at"], p + ["at"], scope)
+        self.typed(a["at"], p + ["at"], scope)
+        if ("from" in a) == ("keys" in a):
+            self.err(p, "table: one of `from` and `keys` (V52)")
+            return
+        exact = "keys" in a
+        what = "keys" if exact else "from"
+        b = a[what]
+        n = None
+        if isinstance(b, str):
+            if b in self.params:
+                self.array(b, "table", p + [what], numbers=True)
+            else:
+                self.err(p + [what], f"table: `{b}` is no parameter array (V52)")
+        else:
+            lits = []
+            for i, e in enumerate(b):
+                if isinstance(e, int) and not isinstance(e, bool):
+                    lits.append(e)
+                elif isinstance(e, dict) and len(e) == 1 and "param" in e:
+                    self.expr(e, p + [what, i], scope)
+                    self.typed(e, p + [what, i], scope)
+                else:
+                    self.err(p + [what, i], f"table: each of `{what}` is an integer literal or a parameter (V52)")
+            if len(lits) == len(b):
+                for x, y in zip(lits, lits[1:]):
+                    if (x >= y) if exact else (x > y):
+                        self.err(p + [what], f"table: `{what}` not in order, {x} before {y} (V52)")
+                        break
+            n = len(b)
+        values = a.get("values")
+        if values is not None and n is not None and len(values) != n:
+            one, unit = ("key", "keys") if exact else ("bound", "bounds")
+            self.err(p + ["values"], f"table: `values` holds {len(values)} for {n} {unit}; a value a {one} (V52)")
+        misses = exact or values is not None
+        if "else" not in a and misses:
+            self.err(p, "table: `else` needed, the value of an `at` in no entry (V52)")
+        elif "else" in a and not misses:
+            self.err(p + ["else"], "table: a `from` without `values` never misses; no `else` (V52)")
+        for i, v in enumerate(values or []):
+            self.exprlike(v, p + ["values", i], scope, dist_ok=True, binding=binding)
+        if "else" in a:
+            self.exprlike(a["else"], p + ["else"], scope, dist_ok=True, binding=binding)
+        if values is not None:
+            ks = {k for k in (self.kind(v, scope) for v in values + ([a["else"]] if "else" in a else [])) if k is not None}
+            if len(ks) > 1:
+                self.err(p, "table: its values are not of one kind (V52)")
 
     def typed(self, e, p, scope, want="an integer", refuse=NOT_NUMBER, optional=False):
         """V27: a value the runner needs as `want` is not of a kind it refuses there. A `null`
@@ -1664,6 +1821,10 @@ class Check:
             return any(self.varies(v, scope) for v in a.values())
         if k == "permute":
             return any(self.varies(a[f], scope) for f in ("n", "seed", "at"))
+        if k == "table":
+            return any(self.varies(x, scope) for x in table_parts(a))
+        if k == "name_matches":
+            return self.varies(a["of"], scope)
         if k == "ref":
             return scope.is_varying(a)
         if k in self.DRAWS:
@@ -2297,6 +2458,12 @@ class Check:
         if k == "cond":
             t, e = self.may_name(a["then"], scope), self.may_name(a["else"], scope)
             return (t[0] or e[0], t[1] or e[1])
+        if k == "table":
+            ds = ns = None
+            for v in (a.get("values") or []) + ([a["else"]] if "else" in a else []):
+                m = self.may_name(v, scope)
+                ds, ns = ds or m[0], ns or m[1]
+            return (ds, ns)
         if k == "at":
             return (None, None) if a["ref"] in scope.forward else scope.reads_of(a["ref"])
         return (self.dataset_of(v, scope), self.input_namespace_of(v, scope))
@@ -2495,6 +2662,19 @@ class Check:
                 self.err(p + ["n"], f"permute: n {a['n']}, not at least 1 (V49)")
             if isinstance(a["at"], int) and not isinstance(a["at"], bool) and a["at"] < 0:
                 self.err(p + ["at"], f"permute: at {a['at']}, not at least 0 (V49)")
+        elif k == "name_matches":
+            # V51 (contract 0.43): a glob that parses, on a handle that names one path
+            _, why = glob_parse(a["glob"])
+            if why:
+                self.err(p + ["glob"], f"name_matches: `{a['glob']}`: {why} (V51)")
+            hk = next(iter(a["of"])) if isinstance(a["of"], dict) and len(a["of"]) == 1 else None
+            bad = {"dir": "a directory of a dataset", "inventory": "an inventory", "unit": "a unit", "column": "a column"}.get(hk)
+            if bad:
+                self.err(p + ["of"], f"name_matches: `of` names an object or a file, not {bad} (V51)")
+            else:
+                self.handle(a["of"], p + ["of"], scope)
+        elif k == "table":
+            self.check_table(a, p, scope, binding)
         elif k == "chunk_key":
             self.expr(a["seq"], p + ["seq"], scope)
             self.seq_arg(a["seq"], "chunk_key", p + ["seq"], scope)

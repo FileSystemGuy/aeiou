@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from .nodes import BuildError, Dist, Draw, Cond, Expr, SeqOp, ast_of, lift, distref
+from .nodes import BuildError, Dist, Draw, Cond, Expr, SeqOp, ast_of, lift, distref, Table, Param, _NO_ELSE
 
 none = None   # the `none` outcome of a mixture arm
 
@@ -126,6 +126,50 @@ def draw(dist) -> Draw:
 def when(test, then, otherwise) -> Cond:
     """Expression conditional. The arms may be expressions, distributions, or handles."""
     return Cond(test, then, otherwise)
+
+
+def table(at, *, from_=None, keys=None, values=None, default=_NO_ELSE) -> Expr:
+    """A value looked up by what holds `at` (contract 0.43, rule V52; `DESIGN_REVIEW.md` §3.100,
+    "String operations and the contract's complex operations"). `from_`, the bands' lower
+    bounds, not decreasing: entry i holds `at` when `from_[i] <= at < from_[i+1]`, the last open
+    above; or `keys`, increasing: entry i holds `at` when `at == keys[i]`. Either a parameter
+    array (`P.edges`) or a list of integers and parameters, fixed before the run. `values`, a
+    value an entry, each an expression, a distribution, or a handle, evaluated only when chosen;
+    without them the table gives the entry's place (for `from_` the number of bounds at or below
+    `at`, 0 to n, never a miss; for `keys` the key's index). `default`, the value of a miss (`at`
+    below the first bound, or no key equal): needed where a miss can be, refused where none can.
+    A gap between bands is a band of its own, whose value is the default's."""
+    if (from_ is None) == (keys is None):
+        raise BuildError("table: one of `from_` and `keys` (V52)")
+    exact = keys is not None
+    bounds = keys if exact else from_
+    what = "keys" if exact else "from"
+    if isinstance(bounds, Param):
+        n = None
+    elif isinstance(bounds, (list, tuple)):
+        bounds = [lift(x, f"table {what}") for x in bounds]
+        for x in bounds:
+            if not (isinstance(x, Param) or (isinstance(x, int) and not isinstance(x, bool))):
+                raise BuildError(f"table: each of `{what}` is an integer literal or a parameter (V52)")
+        lits = [x for x in bounds if not isinstance(x, Param)]
+        if len(lits) == len(bounds):
+            for x, y in zip(lits, lits[1:]):
+                if (x >= y) if exact else (x > y):
+                    raise BuildError(f"table: `{what}` not in order, {x} before {y} (V52)")
+        n = len(bounds)
+    else:
+        raise BuildError(f"table: `{what}` is a parameter array or a list of integers and parameters (V52)")
+    if values is not None:
+        values = [lift(v, "table value") for v in values]
+        if n is not None and len(values) != n:
+            one, unit = ("key", "keys") if exact else ("bound", "bounds")
+            raise BuildError(f"table: `values` holds {len(values)} for {n} {unit}; a value a {one} (V52)")
+    misses = exact or values is not None
+    if default is _NO_ELSE and misses:
+        raise BuildError("table: `else` needed, the value of an `at` in no entry (V52)")
+    if default is not _NO_ELSE and not misses:
+        raise BuildError("table: a `from` without `values` never misses; no `else` (V52)")
+    return Table(lift(at, "table at"), bounds, exact, values, default if default is _NO_ELSE else lift(default, "table else"))
 
 
 def fresh(n) -> Expr:

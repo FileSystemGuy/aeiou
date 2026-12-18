@@ -180,6 +180,16 @@ each is a recorded decision and the golden tests pin them.
   ≥ N (unbalanced halves when the bit count is odd), round function SplitMix64's mixer over
   `(key, round, half)`, cycle-walked until the image is below N. Tested as a bijection at
   N = 50M.
+- **A name test and a table** (contract 0.43, 2026-12-17, V51 and V52, `glob.rs`;
+  `IO500_REGISTER.md` G33). `name_matches` formats the path of its object or file as an op on it
+  would and tests the text after its last `/` against the glob, parsed once and kept with the
+  node; `*` backtracks to the last star only, so a test is linear in the name times the stars.
+  `table` evaluates its bounds (a parameter array's elements, or the list), checks their order
+  at each evaluation (a parameter's order known only at the run: an error naming the two out of
+  order), and finds the entry by `partition_point` (`from`, the count of bounds at or below
+  `at`) or `binary_search` (`keys`); only the chosen value, or `else`, is evaluated. Its sites:
+  `table/at`, `table/from/i` or `table/keys/i`, `table/values/i`, `table/else`, so a draw in a
+  value is keyed by its entry.
 - **`permute`'s generators** (contract 0.42, 2026-12-15, V49, `permute.rs`; `IO500_REGISTER.md`
   G11). `ior_lfsr` is IOR's `u_lfsr_range` (`src/utilities-rand.c` at e4e4578) ported line for
   line: for each set bit b of n, low bits first, a Fibonacci LFSR of b bits with

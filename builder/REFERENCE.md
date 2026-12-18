@@ -106,11 +106,14 @@ parallel arrays).
 
 **Handles**: `ds.file(id)`, `ds.dir(id)`, `ds.inventory()` (the dataset's inventory, contract 0.9), `ds.consume()`, `ds.pick(dist=None)`, `ds.count`,
 `ds.dirs`; an `array` dataset's single file is `ds.file()`; `h.size`, `h.offset`, `h.unit`,
-`h.chunks`, `h.chunk(k)`, `h.container`; `ns.object(**fields)`; `ns.name_contains(text, **fields)`,
-whether the name (the path's last component) of the object `fields` name holds `text`: True or
-False when the build can tell, else an expression over its integer fields' decimal digits (find's
-`-name "*TEXT*"`, brief item 88's A5, `IO500_REGISTER.md` G12), refused where arithmetic cannot
-decide. Bind a handle with
+`h.chunks`, `h.chunk(k)`, `h.container`; `ns.object(**fields)`; `ns.name_matches(glob, **fields)`,
+whether the name (the path's last component) of the object `fields` name matches `glob` whole
+(contract 0.43, V51, `IO500_REGISTER.md` G33): True or False when every field is a literal (the
+name formatted as the runner formats it), else a `name_matches` node the runner tests on the name
+it formats; `ns.name_contains(text, **fields)`, whether it holds `text`, find's `-name "*TEXT*"`
+(brief item 88's A5, G12), the glob `*TEXT*` with a special character written `[*]`, True where
+`text` stands in a literal part of the name (~~an expression over its integer fields' decimal
+digits, refused where arithmetic cannot decide~~, until contract 0.43). Bind a handle with
 `cursor.let(name, h)` before using it in ops when the same sample must flow through several
 ops (a `let` is the way to use one positional draw twice).
 
@@ -141,6 +144,13 @@ below 1, or a literal `at` below 0 refused at the build; `ior_easy.py`'s `ior_ea
 IOR's random offsets with it); and `field(name)`, in a namespace's `content=` alone, the written
 object's integer field (V48; `md_workbench.py`'s objects carry the words of the rank their names
 hold, `field("rank") * 2**32 + signature + word()`);
+since contract 0.43 (2026-12-17, V52): `table(at, *, from_=None, keys=None, values=None,
+default=...)`, a value looked up by the band (`from_`, lower bounds not decreasing) or the key
+(`keys`, increasing) that holds `at`, over a parameter array (`P.edges`) or a list of integers and
+parameters; `values` one an entry, expressions, distributions (a `draw` of a table of them is a
+draw from the chosen one), or handles; without them the entry's place (for `from_`, the number of
+bounds at or below `at`); `default` the value of a miss, required where one can be and refused
+where none can (the KV generator's bands, its classes' distributions);
 ~~`c.timeline(name, caches={"lm": [tier("disk", lru(), capacity=..., unit="bytes"), ...]})`, a
 `tier(name, evict="none"|"lru", capacity=None, unit="entries"|"bytes")`~~ ~~`tier(name,
 order=None, capacity=None, unit="entries"|"bytes", full="skip"|"wait"|"fail")` (contract 0.18)~~

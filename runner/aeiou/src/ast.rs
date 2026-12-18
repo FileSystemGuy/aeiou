@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// (`validate::SINCE`), so an addition changes the hash of no abstract without it. A change
 /// that is not an addition raises the floor to its version.
 pub const AST_FLOOR: &str = "0.36";
-pub const AST_VERSION: &str = "0.42";
+pub const AST_VERSION: &str = "0.43";
 
 /// A version in order (`0.9` before `0.23`), `None` for what is not one in its one spelling.
 pub fn version_key(v: &str) -> Option<(u32, u32)> {
@@ -80,6 +80,8 @@ pub struct Ast {
     pub uses_041: Uses041,
     #[serde(skip)]
     pub uses_042: Uses042,
+    #[serde(skip)]
+    pub uses_043: Uses043,
     /// Under `sites: "binding"` (contract 0.40), each draw, `pick`, or `fresh` in a body outside
     /// a binding's value, by its document path and kind, filled by `sites::annotate`: rule V45
     /// refuses them.
@@ -659,6 +661,11 @@ pub enum ExprNode {
     /// The `at`-th value of a named generator's permutations of `0..n` (contract 0.42, rule
     /// V49; `permute.rs`): `ior_lfsr`, IOR's `u_lfsr_range` seeded by `seed`.
     Permute(Permute),
+    /// Whether the last component of the path a handle names matches a glob (contract 0.43,
+    /// rule V51; `glob.rs`): find's `-name`, tested by the runner on the name it formats.
+    NameMatches(NameMatches),
+    /// A value looked up by the band or the key that holds `at` (contract 0.43, rule V52).
+    Table(Table),
 }
 
 /// A `permute`'s generator and operands (contract 0.42).
@@ -676,6 +683,73 @@ pub struct Permute {
 #[serde(rename_all = "snake_case")]
 pub enum PermuteGen {
     IorLfsr,
+}
+
+/// A `name_matches`'s operands (contract 0.43).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NameMatches {
+    pub of: Handle,
+    pub glob: String,
+    /// The glob parsed, at its first test (V51 refuses one that does not parse).
+    #[serde(skip)]
+    pub parsed: std::sync::OnceLock<Result<crate::glob::Glob, String>>,
+}
+
+/// A `table` (contract 0.43): `at` looked up among the bands `from` bounds below, or the
+/// `keys`; the chosen entry's `values` element, evaluated alone, or, without `values`, its place;
+/// `else` the value of a miss.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub at: Expr,
+    pub from: Option<Bounds>,
+    pub keys: Option<Bounds>,
+    pub values: Option<Vec<ExprLike>>,
+    #[serde(rename = "else")]
+    pub otherwise: Option<ExprLike>,
+}
+
+/// A table's bounds or keys: a parameter array's name, or a list of literals and parameters.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Bounds {
+    Array(String),
+    List(Vec<Expr>),
+}
+
+impl Table {
+    /// The bounds or the keys, and whether they are keys.
+    pub fn bounds(&self) -> Option<(&Bounds, bool)> {
+        match (&self.from, &self.keys) {
+            (Some(b), None) => Some((b, false)),
+            (None, Some(k)) => Some((k, true)),
+            _ => None,
+        }
+    }
+
+    /// Every expression a table holds but its values: `at` and a list's elements.
+    pub fn exprs(&self) -> Vec<&Expr> {
+        let mut v = vec![&self.at];
+        for b in [&self.from, &self.keys].into_iter().flatten() {
+            if let Bounds::List(l) = b {
+                v.extend(l.iter());
+            }
+        }
+        v
+    }
+
+    /// The values and `else`, the arms one of which is chosen.
+    pub fn arms(&self) -> impl Iterator<Item = &ExprLike> {
+        self.values.iter().flatten().chain(self.otherwise.iter())
+    }
+}
+
+/// What of contract 0.43 a document uses that is no statement of its own.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Uses043 {
+    pub name_matches: bool,
+    pub table: bool,
 }
 
 /// What of contract 0.42 a document's actors use that is no statement of its own.
@@ -1888,6 +1962,11 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
     if text.contains("\"permute\"") {
         let doc: serde_json::Value = serde_json::from_str(text)?;
         ast.uses_042 = Uses042 { permute: crate::clock::has_key(&doc["actors"], "permute") };
+    }
+    if text.contains("\"name_matches\"") || text.contains("\"table\"") {
+        let doc: serde_json::Value = serde_json::from_str(text)?;
+        let has = |k: &str| crate::clock::has_key(&doc["actors"], k) || crate::clock::has_key(&doc["namespaces"], k);
+        ast.uses_043 = Uses043 { name_matches: has("name_matches"), table: has("table") };
     }
     crate::sites::annotate(&ast);
     ast.splice_groups();

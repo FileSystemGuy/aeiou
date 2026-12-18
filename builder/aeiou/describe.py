@@ -39,7 +39,7 @@ EXPRS = ("param", "index", "ref", "at", "actor", "draw", "elem", "len", "run", "
          "chunks", "count", "dirs", "add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "neg", "eq", "ne", "lt",
          "le", "gt", "ge", "and", "or", "not", "cond", "published", "entry", "prev", "fresh", "shared", "prefix", "cat",
          "seq_len", "chunk_key", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word",
-         "permute", "field")
+         "permute", "field", "name_matches", "table")
 HANDLES = ("ref", "file", "dir", "object", "inventory", "consume", "pick", "unit", "column")
 
 # The measured attributes in a few words each (the dictionary has their meanings in full).
@@ -286,6 +286,10 @@ class Describer:
             return "count" if x and x == y else x
         if k == "cond":
             return self.unit_of(a["then"]) or self.unit_of(a["else"])
+        if k == "table":
+            if a.get("values") is None:
+                return "count"
+            return next((u for u in map(self.unit_of, a["values"] + ([a["else"]] if "else" in a else [])) if u), None)
         return None
 
     def value(self, e, hint: str | None = None) -> str:
@@ -367,6 +371,16 @@ class Describer:
             return f"the object's {a}"
         if k == "permute":
             return f"{a['gen']}({self.sym(a['n'])}, seed {self.sym(a['seed'])})[{self.sym(a['at'])}]"
+        if k == "name_matches":
+            return f"name of {self.handle_short(a['of'])} matches {a['glob']!r}"
+        if k == "table":
+            exact = "keys" in a
+            b = a["keys" if exact else "from"]
+            bs = b if isinstance(b, str) else "[" + ", ".join(self.sym(x) for x in b) + "]"
+            how = f"the key of {bs} equal to {self.sym(a['at'])}" if exact else f"the band of {bs} holding {self.sym(a['at'])}"
+            vals = "" if a.get("values") is None else " → [" + ", ".join(self.sym(v) for v in a["values"]) + "]"
+            other = f", else {self.sym(a['else'])}" if "else" in a else ""
+            return f"table({how}{vals}{other})"
         if k == "entry":
             g = f" of group {self.sym(a['group'])}" if "group" in a else ""
             return f"{a['timeline']}[{self.sym(a['index'])}{g}].{a['key']}"

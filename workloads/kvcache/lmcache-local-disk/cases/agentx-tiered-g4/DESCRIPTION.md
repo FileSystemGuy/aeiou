@@ -147,10 +147,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `long0` = `f0 ≥ mb`.
     - `f0s` = `(if long0 then cat(shared(0, mb), fresh(f0 − mb)) else fresh(f0))`.
     - For `i` from 0 while below `nm`:
-      - `m_k0` is drawn from the distribution `(if prev(m_last, 9) = 7 then k_mainfs else (if prev(m_last, 9) = 8 then k_mainfb else (if cls = 7 then k_main7 else (if cls = 6 then k_main6 else (if cls = 5 then k_main5 else (if cls = 4 then k_main4 else (if cls = 3 then k_main3 else (if cls = 2 then k_main2 else (if cls = 1 then k_main1 else k_main0)))))))))` selects.
+      - `m_k0` is drawn from the distribution `table(the key of [7, 8] equal to prev(m_last, 9) → [k_mainfs, k_mainfb], else table(the key of [1, 2, 3, 4, 5, 6, 7] equal to cls → [k_main1, k_main2, k_main3, k_main4, k_main5, k_main6, k_main7], else k_main0))` selects.
       - `m_dsmall_u` is drawn from uniform over 0 to 999,999.
       - `m_k0b` = `(if prev(m_last, 9) ≠ 7 and prev(m_last, 9) ≠ 8 and m_k0 ≠ 2 and prev(m_plen, 0) × 64 × 2 < prev(m_rm, f0 × 64) and m_dsmall_u < p_d_small[cls] then 4 else m_k0)`.
-      - `m_bband` = `(if prev(m_plen, 0) × 64 ≥ brk_edges[9] then 10 else (if prev(m_plen, 0) × 64 ≥ brk_edges[8] then 9 else (if prev(m_plen, 0) × 64 ≥ brk_edges[7] then 8 else (if prev(m_plen, 0) × 64 ≥ brk_edges[6] then 7 else (if prev(m_plen, 0) × 64 ≥ brk_edges[5] then 6 else (if prev(m_plen, 0) × 64 ≥ brk_edges[4] then 5 else (if prev(m_plen, 0) × 64 ≥ brk_edges[3] then 4 else (if prev(m_plen, 0) × 64 ≥ brk_edges[2] then 3 else (if prev(m_plen, 0) × 64 ≥ brk_edges[1] then 2 else (if prev(m_plen, 0) × 64 ≥ brk_edges[0] then 1 else 0))))))))))`.
+      - `m_bband` = `table(the band of brk_edges holding prev(m_plen, 0) × 64)`.
       - `m_brk_u` is drawn from uniform over 0 to 999,999.
       - `m_bt` = `(if i ≥ 2 then (if m_brk_u < brk_cut[m_bband] then 1 else (if m_brk_u < brk_cut[m_bband] + brk_resend[m_bband] then 2 else (if m_brk_u < brk_cut[m_bband] + brk_resend[m_bband] + brk_grow[m_bband] then 3 else (if prev(m_plen, 0) × 64 ≥ cap then 1 else 0)))) else 0)`.
       - `m_bdep_u` is drawn from uniform over 0 to 999,999.
@@ -237,12 +237,12 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_rm` = `max(prev(m_rm, f0 × 64), m_len × 64)`.
       - If `i ≥ 1`:
         - Publishes to `tl`, group `sess × 4294967296`: len = `m_len`, seq = `m_seq`.
-      - `m_pos` = `(if i + 1 ≥ pos_edges[7] then 7 else (if i + 1 ≥ pos_edges[6] then 6 else (if i + 1 ≥ pos_edges[5] then 5 else (if i + 1 ≥ pos_edges[4] then 4 else (if i + 1 ≥ pos_edges[3] then 3 else (if i + 1 ≥ pos_edges[2] then 2 else (if i + 1 ≥ pos_edges[1] then 1 else 0)))))))`.
+      - `m_pos` = `max(table(the band of pos_edges holding i + 1) − 1, 0)`.
       - `m_out_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
       - `m_out_q_f` is drawn from uniform over 0 to 65,535.
       - `m_out_q` = `tab[261 + m_out_q_s] + ((tab[261 + m_out_q_s + 1] − tab[261 + m_out_q_s]) × m_out_q_f div 65536)`.
       - `m_out` = `max(1, ((m_out_q × fo div 1000) × prof_out[m_pos] div 1000000) div 1000000)`.
-      - `m_band` = `(if m_len × 64 ≥ band_edges[3] then 4 else (if m_len × 64 ≥ band_edges[2] then 3 else (if m_len × 64 ≥ band_edges[1] then 2 else (if m_len × 64 ≥ band_edges[0] then 1 else 0))))`.
+      - `m_band` = `table(the band of band_edges holding m_len × 64)`.
       - `m_human_u` is drawn from uniform over 0 to 999,999.
       - `m_human` = `m_human_u < p_human[m_band]`.
       - `m_think_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
@@ -251,7 +251,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_tool_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
       - `m_tool_f` is drawn from uniform over 0 to 65,535.
       - `m_tool` = `tab[696 + m_band × 29 + m_tool_s] + ((tab[696 + m_band × 29 + m_tool_s + 1] − tab[696 + m_band × 29 + m_tool_s]) × m_tool_f div 65536)`.
-      - `m_gpos` = `(if i + 2 ≥ pos_edges[7] then 7 else (if i + 2 ≥ pos_edges[6] then 6 else (if i + 2 ≥ pos_edges[5] then 5 else (if i + 2 ≥ pos_edges[4] then 4 else (if i + 2 ≥ pos_edges[3] then 3 else (if i + 2 ≥ pos_edges[2] then 2 else (if i + 2 ≥ pos_edges[1] then 1 else 0)))))))`.
+      - `m_gpos` = `max(table(the band of pos_edges holding i + 2) − 1, 0)`.
       - `m_gap` = `(((if m_human then m_think else m_tool) × fg div 1000) div 1000) × prof_gap[m_gpos] div 1000000`.
       - `m_new` = `(m_len − m_kept) × 64`.
       - `m_dem` = `prefill_a_ns + prefill_b_ns × m_new + (prefill_c_fs × m_new × (m_kept × 64 + (m_new div 2)) div 1000000)`.
@@ -418,7 +418,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `yrate_q` = `tab[2465 + cls × 29 + yrate_q_s] + ((tab[2465 + cls × 29 + yrate_q_s + 1] − tab[2465 + cls × 29 + yrate_q_s]) × yrate_q_f div 65536)`.
               - `yrate_s` = `yrate_q`.
               - For `yj` from 0 while below `yns`:
-                - `ys_k0` is drawn from the distribution `(if prev(ys_last, 9) = 7 then k_subfs else (if prev(ys_last, 9) = 8 then k_subfb else (if cls = 7 then k_sub7 else (if cls = 6 then k_sub6 else (if cls = 5 then k_sub5 else (if cls = 4 then k_sub4 else (if cls = 3 then k_sub3 else (if cls = 2 then k_sub2 else (if cls = 1 then k_sub1 else k_sub0)))))))))` selects.
+                - `ys_k0` is drawn from the distribution `table(the key of [7, 8] equal to prev(ys_last, 9) → [k_subfs, k_subfb], else table(the key of [1, 2, 3, 4, 5, 6, 7] equal to cls → [k_sub1, k_sub2, k_sub3, k_sub4, k_sub5, k_sub6, k_sub7], else k_sub0))` selects.
                 - `ys_k` = `(if ys_k0 ≠ 2 and prev(ys_plen, 0) × 64 ≥ cap and (ys_k0 = 0 or ys_k0 = 1) then 4 else ys_k0)`.
                 - `ys_fresh_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
                 - `ys_fresh_q_f` is drawn from uniform over 0 to 65,535.
@@ -660,7 +660,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - `nrate_q` = `tab[2465 + cls × 29 + nrate_q_s] + ((tab[2465 + cls × 29 + nrate_q_s + 1] − tab[2465 + cls × 29 + nrate_q_s]) × nrate_q_f div 65536)`.
               - `nrate_s` = `nrate_q`.
               - For `nj` from 0 while below `nns`:
-                - `ns_k0` is drawn from the distribution `(if prev(ns_last, 9) = 7 then k_subfs else (if prev(ns_last, 9) = 8 then k_subfb else (if cls = 7 then k_sub7 else (if cls = 6 then k_sub6 else (if cls = 5 then k_sub5 else (if cls = 4 then k_sub4 else (if cls = 3 then k_sub3 else (if cls = 2 then k_sub2 else (if cls = 1 then k_sub1 else k_sub0)))))))))` selects.
+                - `ns_k0` is drawn from the distribution `table(the key of [7, 8] equal to prev(ns_last, 9) → [k_subfs, k_subfb], else table(the key of [1, 2, 3, 4, 5, 6, 7] equal to cls → [k_sub1, k_sub2, k_sub3, k_sub4, k_sub5, k_sub6, k_sub7], else k_sub0))` selects.
                 - `ns_k` = `(if ns_k0 ≠ 2 and prev(ns_plen, 0) × 64 ≥ cap and (ns_k0 = 0 or ns_k0 = 1) then 4 else ns_k0)`.
                 - `ns_fresh_q_s` is drawn from one of 28 weighted values, median 11, 5th–95th percentile 1 to 22, mean 11.5.
                 - `ns_fresh_q_f` is drawn from uniform over 0 to 65,535.

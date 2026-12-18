@@ -1,5 +1,5 @@
 {
-  "ast": "0.40",
+  "ast": "0.43",
   "name": "lmcache_local_disk_tiered",
   "doc": "A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test.",
   "sites": "binding",
@@ -10902,144 +10902,64 @@
                               "name": "m_k0",
                               "value": {
                                 "draw": {
-                                  "cond": {
-                                    "if": {
-                                      "eq": [
-                                        {
-                                          "prev": {
-                                            "ref": "m_last",
-                                            "init": 9
-                                          }
-                                        },
-                                        7
-                                      ]
+                                  "table": {
+                                    "at": {
+                                      "prev": {
+                                        "ref": "m_last",
+                                        "init": 9
+                                      }
                                     },
-                                    "then": {
-                                      "param": "k_mainfs"
-                                    },
+                                    "keys": [
+                                      7,
+                                      8
+                                    ],
+                                    "values": [
+                                      {
+                                        "param": "k_mainfs"
+                                      },
+                                      {
+                                        "param": "k_mainfb"
+                                      }
+                                    ],
                                     "else": {
-                                      "cond": {
-                                        "if": {
-                                          "eq": [
-                                            {
-                                              "prev": {
-                                                "ref": "m_last",
-                                                "init": 9
-                                              }
-                                            },
-                                            8
-                                          ]
+                                      "table": {
+                                        "at": {
+                                          "ref": "cls"
                                         },
-                                        "then": {
-                                          "param": "k_mainfb"
-                                        },
-                                        "else": {
-                                          "cond": {
-                                            "if": {
-                                              "eq": [
-                                                {
-                                                  "ref": "cls"
-                                                },
-                                                7
-                                              ]
-                                            },
-                                            "then": {
-                                              "param": "k_main7"
-                                            },
-                                            "else": {
-                                              "cond": {
-                                                "if": {
-                                                  "eq": [
-                                                    {
-                                                      "ref": "cls"
-                                                    },
-                                                    6
-                                                  ]
-                                                },
-                                                "then": {
-                                                  "param": "k_main6"
-                                                },
-                                                "else": {
-                                                  "cond": {
-                                                    "if": {
-                                                      "eq": [
-                                                        {
-                                                          "ref": "cls"
-                                                        },
-                                                        5
-                                                      ]
-                                                    },
-                                                    "then": {
-                                                      "param": "k_main5"
-                                                    },
-                                                    "else": {
-                                                      "cond": {
-                                                        "if": {
-                                                          "eq": [
-                                                            {
-                                                              "ref": "cls"
-                                                            },
-                                                            4
-                                                          ]
-                                                        },
-                                                        "then": {
-                                                          "param": "k_main4"
-                                                        },
-                                                        "else": {
-                                                          "cond": {
-                                                            "if": {
-                                                              "eq": [
-                                                                {
-                                                                  "ref": "cls"
-                                                                },
-                                                                3
-                                                              ]
-                                                            },
-                                                            "then": {
-                                                              "param": "k_main3"
-                                                            },
-                                                            "else": {
-                                                              "cond": {
-                                                                "if": {
-                                                                  "eq": [
-                                                                    {
-                                                                      "ref": "cls"
-                                                                    },
-                                                                    2
-                                                                  ]
-                                                                },
-                                                                "then": {
-                                                                  "param": "k_main2"
-                                                                },
-                                                                "else": {
-                                                                  "cond": {
-                                                                    "if": {
-                                                                      "eq": [
-                                                                        {
-                                                                          "ref": "cls"
-                                                                        },
-                                                                        1
-                                                                      ]
-                                                                    },
-                                                                    "then": {
-                                                                      "param": "k_main1"
-                                                                    },
-                                                                    "else": {
-                                                                      "param": "k_main0"
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            }
-                                                          }
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              }
-                                            }
+                                        "keys": [
+                                          1,
+                                          2,
+                                          3,
+                                          4,
+                                          5,
+                                          6,
+                                          7
+                                        ],
+                                        "values": [
+                                          {
+                                            "param": "k_main1"
+                                          },
+                                          {
+                                            "param": "k_main2"
+                                          },
+                                          {
+                                            "param": "k_main3"
+                                          },
+                                          {
+                                            "param": "k_main4"
+                                          },
+                                          {
+                                            "param": "k_main5"
+                                          },
+                                          {
+                                            "param": "k_main6"
+                                          },
+                                          {
+                                            "param": "k_main7"
                                           }
+                                        ],
+                                        "else": {
+                                          "param": "k_main0"
                                         }
                                       }
                                     }
@@ -11172,264 +11092,19 @@
                             "let": {
                               "name": "m_bband",
                               "value": {
-                                "cond": {
-                                  "if": {
-                                    "ge": [
+                                "table": {
+                                  "at": {
+                                    "mul": [
                                       {
-                                        "mul": [
-                                          {
-                                            "prev": {
-                                              "ref": "m_plen",
-                                              "init": 0
-                                            }
-                                          },
-                                          64
-                                        ]
-                                      },
-                                      {
-                                        "elem": {
-                                          "array": "brk_edges",
-                                          "index": 9
+                                        "prev": {
+                                          "ref": "m_plen",
+                                          "init": 0
                                         }
-                                      }
+                                      },
+                                      64
                                     ]
                                   },
-                                  "then": 10,
-                                  "else": {
-                                    "cond": {
-                                      "if": {
-                                        "ge": [
-                                          {
-                                            "mul": [
-                                              {
-                                                "prev": {
-                                                  "ref": "m_plen",
-                                                  "init": 0
-                                                }
-                                              },
-                                              64
-                                            ]
-                                          },
-                                          {
-                                            "elem": {
-                                              "array": "brk_edges",
-                                              "index": 8
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      "then": 9,
-                                      "else": {
-                                        "cond": {
-                                          "if": {
-                                            "ge": [
-                                              {
-                                                "mul": [
-                                                  {
-                                                    "prev": {
-                                                      "ref": "m_plen",
-                                                      "init": 0
-                                                    }
-                                                  },
-                                                  64
-                                                ]
-                                              },
-                                              {
-                                                "elem": {
-                                                  "array": "brk_edges",
-                                                  "index": 7
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          "then": 8,
-                                          "else": {
-                                            "cond": {
-                                              "if": {
-                                                "ge": [
-                                                  {
-                                                    "mul": [
-                                                      {
-                                                        "prev": {
-                                                          "ref": "m_plen",
-                                                          "init": 0
-                                                        }
-                                                      },
-                                                      64
-                                                    ]
-                                                  },
-                                                  {
-                                                    "elem": {
-                                                      "array": "brk_edges",
-                                                      "index": 6
-                                                    }
-                                                  }
-                                                ]
-                                              },
-                                              "then": 7,
-                                              "else": {
-                                                "cond": {
-                                                  "if": {
-                                                    "ge": [
-                                                      {
-                                                        "mul": [
-                                                          {
-                                                            "prev": {
-                                                              "ref": "m_plen",
-                                                              "init": 0
-                                                            }
-                                                          },
-                                                          64
-                                                        ]
-                                                      },
-                                                      {
-                                                        "elem": {
-                                                          "array": "brk_edges",
-                                                          "index": 5
-                                                        }
-                                                      }
-                                                    ]
-                                                  },
-                                                  "then": 6,
-                                                  "else": {
-                                                    "cond": {
-                                                      "if": {
-                                                        "ge": [
-                                                          {
-                                                            "mul": [
-                                                              {
-                                                                "prev": {
-                                                                  "ref": "m_plen",
-                                                                  "init": 0
-                                                                }
-                                                              },
-                                                              64
-                                                            ]
-                                                          },
-                                                          {
-                                                            "elem": {
-                                                              "array": "brk_edges",
-                                                              "index": 4
-                                                            }
-                                                          }
-                                                        ]
-                                                      },
-                                                      "then": 5,
-                                                      "else": {
-                                                        "cond": {
-                                                          "if": {
-                                                            "ge": [
-                                                              {
-                                                                "mul": [
-                                                                  {
-                                                                    "prev": {
-                                                                      "ref": "m_plen",
-                                                                      "init": 0
-                                                                    }
-                                                                  },
-                                                                  64
-                                                                ]
-                                                              },
-                                                              {
-                                                                "elem": {
-                                                                  "array": "brk_edges",
-                                                                  "index": 3
-                                                                }
-                                                              }
-                                                            ]
-                                                          },
-                                                          "then": 4,
-                                                          "else": {
-                                                            "cond": {
-                                                              "if": {
-                                                                "ge": [
-                                                                  {
-                                                                    "mul": [
-                                                                      {
-                                                                        "prev": {
-                                                                          "ref": "m_plen",
-                                                                          "init": 0
-                                                                        }
-                                                                      },
-                                                                      64
-                                                                    ]
-                                                                  },
-                                                                  {
-                                                                    "elem": {
-                                                                      "array": "brk_edges",
-                                                                      "index": 2
-                                                                    }
-                                                                  }
-                                                                ]
-                                                              },
-                                                              "then": 3,
-                                                              "else": {
-                                                                "cond": {
-                                                                  "if": {
-                                                                    "ge": [
-                                                                      {
-                                                                        "mul": [
-                                                                          {
-                                                                            "prev": {
-                                                                              "ref": "m_plen",
-                                                                              "init": 0
-                                                                            }
-                                                                          },
-                                                                          64
-                                                                        ]
-                                                                      },
-                                                                      {
-                                                                        "elem": {
-                                                                          "array": "brk_edges",
-                                                                          "index": 1
-                                                                        }
-                                                                      }
-                                                                    ]
-                                                                  },
-                                                                  "then": 2,
-                                                                  "else": {
-                                                                    "cond": {
-                                                                      "if": {
-                                                                        "ge": [
-                                                                          {
-                                                                            "mul": [
-                                                                              {
-                                                                                "prev": {
-                                                                                  "ref": "m_plen",
-                                                                                  "init": 0
-                                                                                }
-                                                                              },
-                                                                              64
-                                                                            ]
-                                                                          },
-                                                                          {
-                                                                            "elem": {
-                                                                              "array": "brk_edges",
-                                                                              "index": 0
-                                                                            }
-                                                                          }
-                                                                        ]
-                                                                      },
-                                                                      "then": 1,
-                                                                      "else": 0
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            }
-                                                          }
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              }
-                                            }
-                                          }
-                                        }
-                                      }
-                                    }
-                                  }
+                                  "from": "brk_edges"
                                 }
                               }
                             }
@@ -16001,31 +15676,12 @@
                             "let": {
                               "name": "m_pos",
                               "value": {
-                                "cond": {
-                                  "if": {
-                                    "ge": [
+                                "max": [
+                                  {
+                                    "sub": [
                                       {
-                                        "add": [
-                                          {
-                                            "index": "i"
-                                          },
-                                          1
-                                        ]
-                                      },
-                                      {
-                                        "elem": {
-                                          "array": "pos_edges",
-                                          "index": 7
-                                        }
-                                      }
-                                    ]
-                                  },
-                                  "then": 7,
-                                  "else": {
-                                    "cond": {
-                                      "if": {
-                                        "ge": [
-                                          {
+                                        "table": {
+                                          "at": {
                                             "add": [
                                               {
                                                 "index": "i"
@@ -16033,134 +15689,14 @@
                                               1
                                             ]
                                           },
-                                          {
-                                            "elem": {
-                                              "array": "pos_edges",
-                                              "index": 6
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      "then": 6,
-                                      "else": {
-                                        "cond": {
-                                          "if": {
-                                            "ge": [
-                                              {
-                                                "add": [
-                                                  {
-                                                    "index": "i"
-                                                  },
-                                                  1
-                                                ]
-                                              },
-                                              {
-                                                "elem": {
-                                                  "array": "pos_edges",
-                                                  "index": 5
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          "then": 5,
-                                          "else": {
-                                            "cond": {
-                                              "if": {
-                                                "ge": [
-                                                  {
-                                                    "add": [
-                                                      {
-                                                        "index": "i"
-                                                      },
-                                                      1
-                                                    ]
-                                                  },
-                                                  {
-                                                    "elem": {
-                                                      "array": "pos_edges",
-                                                      "index": 4
-                                                    }
-                                                  }
-                                                ]
-                                              },
-                                              "then": 4,
-                                              "else": {
-                                                "cond": {
-                                                  "if": {
-                                                    "ge": [
-                                                      {
-                                                        "add": [
-                                                          {
-                                                            "index": "i"
-                                                          },
-                                                          1
-                                                        ]
-                                                      },
-                                                      {
-                                                        "elem": {
-                                                          "array": "pos_edges",
-                                                          "index": 3
-                                                        }
-                                                      }
-                                                    ]
-                                                  },
-                                                  "then": 3,
-                                                  "else": {
-                                                    "cond": {
-                                                      "if": {
-                                                        "ge": [
-                                                          {
-                                                            "add": [
-                                                              {
-                                                                "index": "i"
-                                                              },
-                                                              1
-                                                            ]
-                                                          },
-                                                          {
-                                                            "elem": {
-                                                              "array": "pos_edges",
-                                                              "index": 2
-                                                            }
-                                                          }
-                                                        ]
-                                                      },
-                                                      "then": 2,
-                                                      "else": {
-                                                        "cond": {
-                                                          "if": {
-                                                            "ge": [
-                                                              {
-                                                                "add": [
-                                                                  {
-                                                                    "index": "i"
-                                                                  },
-                                                                  1
-                                                                ]
-                                                              },
-                                                              {
-                                                                "elem": {
-                                                                  "array": "pos_edges",
-                                                                  "index": 1
-                                                                }
-                                                              }
-                                                            ]
-                                                          },
-                                                          "then": 1,
-                                                          "else": 0
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              }
-                                            }
-                                          }
+                                          "from": "pos_edges"
                                         }
-                                      }
-                                    }
-                                  }
-                                }
+                                      },
+                                      1
+                                    ]
+                                  },
+                                  0
+                                ]
                               }
                             }
                           },
@@ -16368,96 +15904,16 @@
                             "let": {
                               "name": "m_band",
                               "value": {
-                                "cond": {
-                                  "if": {
-                                    "ge": [
+                                "table": {
+                                  "at": {
+                                    "mul": [
                                       {
-                                        "mul": [
-                                          {
-                                            "ref": "m_len"
-                                          },
-                                          64
-                                        ]
+                                        "ref": "m_len"
                                       },
-                                      {
-                                        "elem": {
-                                          "array": "band_edges",
-                                          "index": 3
-                                        }
-                                      }
+                                      64
                                     ]
                                   },
-                                  "then": 4,
-                                  "else": {
-                                    "cond": {
-                                      "if": {
-                                        "ge": [
-                                          {
-                                            "mul": [
-                                              {
-                                                "ref": "m_len"
-                                              },
-                                              64
-                                            ]
-                                          },
-                                          {
-                                            "elem": {
-                                              "array": "band_edges",
-                                              "index": 2
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      "then": 3,
-                                      "else": {
-                                        "cond": {
-                                          "if": {
-                                            "ge": [
-                                              {
-                                                "mul": [
-                                                  {
-                                                    "ref": "m_len"
-                                                  },
-                                                  64
-                                                ]
-                                              },
-                                              {
-                                                "elem": {
-                                                  "array": "band_edges",
-                                                  "index": 1
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          "then": 2,
-                                          "else": {
-                                            "cond": {
-                                              "if": {
-                                                "ge": [
-                                                  {
-                                                    "mul": [
-                                                      {
-                                                        "ref": "m_len"
-                                                      },
-                                                      64
-                                                    ]
-                                                  },
-                                                  {
-                                                    "elem": {
-                                                      "array": "band_edges",
-                                                      "index": 0
-                                                    }
-                                                  }
-                                                ]
-                                              },
-                                              "then": 1,
-                                              "else": 0
-                                            }
-                                          }
-                                        }
-                                      }
-                                    }
-                                  }
+                                  "from": "band_edges"
                                 }
                               }
                             }
@@ -16877,31 +16333,12 @@
                             "let": {
                               "name": "m_gpos",
                               "value": {
-                                "cond": {
-                                  "if": {
-                                    "ge": [
+                                "max": [
+                                  {
+                                    "sub": [
                                       {
-                                        "add": [
-                                          {
-                                            "index": "i"
-                                          },
-                                          2
-                                        ]
-                                      },
-                                      {
-                                        "elem": {
-                                          "array": "pos_edges",
-                                          "index": 7
-                                        }
-                                      }
-                                    ]
-                                  },
-                                  "then": 7,
-                                  "else": {
-                                    "cond": {
-                                      "if": {
-                                        "ge": [
-                                          {
+                                        "table": {
+                                          "at": {
                                             "add": [
                                               {
                                                 "index": "i"
@@ -16909,134 +16346,14 @@
                                               2
                                             ]
                                           },
-                                          {
-                                            "elem": {
-                                              "array": "pos_edges",
-                                              "index": 6
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      "then": 6,
-                                      "else": {
-                                        "cond": {
-                                          "if": {
-                                            "ge": [
-                                              {
-                                                "add": [
-                                                  {
-                                                    "index": "i"
-                                                  },
-                                                  2
-                                                ]
-                                              },
-                                              {
-                                                "elem": {
-                                                  "array": "pos_edges",
-                                                  "index": 5
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          "then": 5,
-                                          "else": {
-                                            "cond": {
-                                              "if": {
-                                                "ge": [
-                                                  {
-                                                    "add": [
-                                                      {
-                                                        "index": "i"
-                                                      },
-                                                      2
-                                                    ]
-                                                  },
-                                                  {
-                                                    "elem": {
-                                                      "array": "pos_edges",
-                                                      "index": 4
-                                                    }
-                                                  }
-                                                ]
-                                              },
-                                              "then": 4,
-                                              "else": {
-                                                "cond": {
-                                                  "if": {
-                                                    "ge": [
-                                                      {
-                                                        "add": [
-                                                          {
-                                                            "index": "i"
-                                                          },
-                                                          2
-                                                        ]
-                                                      },
-                                                      {
-                                                        "elem": {
-                                                          "array": "pos_edges",
-                                                          "index": 3
-                                                        }
-                                                      }
-                                                    ]
-                                                  },
-                                                  "then": 3,
-                                                  "else": {
-                                                    "cond": {
-                                                      "if": {
-                                                        "ge": [
-                                                          {
-                                                            "add": [
-                                                              {
-                                                                "index": "i"
-                                                              },
-                                                              2
-                                                            ]
-                                                          },
-                                                          {
-                                                            "elem": {
-                                                              "array": "pos_edges",
-                                                              "index": 2
-                                                            }
-                                                          }
-                                                        ]
-                                                      },
-                                                      "then": 2,
-                                                      "else": {
-                                                        "cond": {
-                                                          "if": {
-                                                            "ge": [
-                                                              {
-                                                                "add": [
-                                                                  {
-                                                                    "index": "i"
-                                                                  },
-                                                                  2
-                                                                ]
-                                                              },
-                                                              {
-                                                                "elem": {
-                                                                  "array": "pos_edges",
-                                                                  "index": 1
-                                                                }
-                                                              }
-                                                            ]
-                                                          },
-                                                          "then": 1,
-                                                          "else": 0
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              }
-                                            }
-                                          }
+                                          "from": "pos_edges"
                                         }
-                                      }
-                                    }
-                                  }
-                                }
+                                      },
+                                      1
+                                    ]
+                                  },
+                                  0
+                                ]
                               }
                             }
                           },
@@ -23345,144 +22662,64 @@
                                                             "name": "ys_k0",
                                                             "value": {
                                                               "draw": {
-                                                                "cond": {
-                                                                  "if": {
-                                                                    "eq": [
-                                                                      {
-                                                                        "prev": {
-                                                                          "ref": "ys_last",
-                                                                          "init": 9
-                                                                        }
-                                                                      },
-                                                                      7
-                                                                    ]
+                                                                "table": {
+                                                                  "at": {
+                                                                    "prev": {
+                                                                      "ref": "ys_last",
+                                                                      "init": 9
+                                                                    }
                                                                   },
-                                                                  "then": {
-                                                                    "param": "k_subfs"
-                                                                  },
+                                                                  "keys": [
+                                                                    7,
+                                                                    8
+                                                                  ],
+                                                                  "values": [
+                                                                    {
+                                                                      "param": "k_subfs"
+                                                                    },
+                                                                    {
+                                                                      "param": "k_subfb"
+                                                                    }
+                                                                  ],
                                                                   "else": {
-                                                                    "cond": {
-                                                                      "if": {
-                                                                        "eq": [
-                                                                          {
-                                                                            "prev": {
-                                                                              "ref": "ys_last",
-                                                                              "init": 9
-                                                                            }
-                                                                          },
-                                                                          8
-                                                                        ]
+                                                                    "table": {
+                                                                      "at": {
+                                                                        "ref": "cls"
                                                                       },
-                                                                      "then": {
-                                                                        "param": "k_subfb"
-                                                                      },
-                                                                      "else": {
-                                                                        "cond": {
-                                                                          "if": {
-                                                                            "eq": [
-                                                                              {
-                                                                                "ref": "cls"
-                                                                              },
-                                                                              7
-                                                                            ]
-                                                                          },
-                                                                          "then": {
-                                                                            "param": "k_sub7"
-                                                                          },
-                                                                          "else": {
-                                                                            "cond": {
-                                                                              "if": {
-                                                                                "eq": [
-                                                                                  {
-                                                                                    "ref": "cls"
-                                                                                  },
-                                                                                  6
-                                                                                ]
-                                                                              },
-                                                                              "then": {
-                                                                                "param": "k_sub6"
-                                                                              },
-                                                                              "else": {
-                                                                                "cond": {
-                                                                                  "if": {
-                                                                                    "eq": [
-                                                                                      {
-                                                                                        "ref": "cls"
-                                                                                      },
-                                                                                      5
-                                                                                    ]
-                                                                                  },
-                                                                                  "then": {
-                                                                                    "param": "k_sub5"
-                                                                                  },
-                                                                                  "else": {
-                                                                                    "cond": {
-                                                                                      "if": {
-                                                                                        "eq": [
-                                                                                          {
-                                                                                            "ref": "cls"
-                                                                                          },
-                                                                                          4
-                                                                                        ]
-                                                                                      },
-                                                                                      "then": {
-                                                                                        "param": "k_sub4"
-                                                                                      },
-                                                                                      "else": {
-                                                                                        "cond": {
-                                                                                          "if": {
-                                                                                            "eq": [
-                                                                                              {
-                                                                                                "ref": "cls"
-                                                                                              },
-                                                                                              3
-                                                                                            ]
-                                                                                          },
-                                                                                          "then": {
-                                                                                            "param": "k_sub3"
-                                                                                          },
-                                                                                          "else": {
-                                                                                            "cond": {
-                                                                                              "if": {
-                                                                                                "eq": [
-                                                                                                  {
-                                                                                                    "ref": "cls"
-                                                                                                  },
-                                                                                                  2
-                                                                                                ]
-                                                                                              },
-                                                                                              "then": {
-                                                                                                "param": "k_sub2"
-                                                                                              },
-                                                                                              "else": {
-                                                                                                "cond": {
-                                                                                                  "if": {
-                                                                                                    "eq": [
-                                                                                                      {
-                                                                                                        "ref": "cls"
-                                                                                                      },
-                                                                                                      1
-                                                                                                    ]
-                                                                                                  },
-                                                                                                  "then": {
-                                                                                                    "param": "k_sub1"
-                                                                                                  },
-                                                                                                  "else": {
-                                                                                                    "param": "k_sub0"
-                                                                                                  }
-                                                                                                }
-                                                                                              }
-                                                                                            }
-                                                                                          }
-                                                                                        }
-                                                                                      }
-                                                                                    }
-                                                                                  }
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
+                                                                      "keys": [
+                                                                        1,
+                                                                        2,
+                                                                        3,
+                                                                        4,
+                                                                        5,
+                                                                        6,
+                                                                        7
+                                                                      ],
+                                                                      "values": [
+                                                                        {
+                                                                          "param": "k_sub1"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub2"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub3"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub4"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub5"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub6"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub7"
                                                                         }
+                                                                      ],
+                                                                      "else": {
+                                                                        "param": "k_sub0"
                                                                       }
                                                                     }
                                                                   }
@@ -33976,144 +33213,64 @@
                                                             "name": "ns_k0",
                                                             "value": {
                                                               "draw": {
-                                                                "cond": {
-                                                                  "if": {
-                                                                    "eq": [
-                                                                      {
-                                                                        "prev": {
-                                                                          "ref": "ns_last",
-                                                                          "init": 9
-                                                                        }
-                                                                      },
-                                                                      7
-                                                                    ]
+                                                                "table": {
+                                                                  "at": {
+                                                                    "prev": {
+                                                                      "ref": "ns_last",
+                                                                      "init": 9
+                                                                    }
                                                                   },
-                                                                  "then": {
-                                                                    "param": "k_subfs"
-                                                                  },
+                                                                  "keys": [
+                                                                    7,
+                                                                    8
+                                                                  ],
+                                                                  "values": [
+                                                                    {
+                                                                      "param": "k_subfs"
+                                                                    },
+                                                                    {
+                                                                      "param": "k_subfb"
+                                                                    }
+                                                                  ],
                                                                   "else": {
-                                                                    "cond": {
-                                                                      "if": {
-                                                                        "eq": [
-                                                                          {
-                                                                            "prev": {
-                                                                              "ref": "ns_last",
-                                                                              "init": 9
-                                                                            }
-                                                                          },
-                                                                          8
-                                                                        ]
+                                                                    "table": {
+                                                                      "at": {
+                                                                        "ref": "cls"
                                                                       },
-                                                                      "then": {
-                                                                        "param": "k_subfb"
-                                                                      },
-                                                                      "else": {
-                                                                        "cond": {
-                                                                          "if": {
-                                                                            "eq": [
-                                                                              {
-                                                                                "ref": "cls"
-                                                                              },
-                                                                              7
-                                                                            ]
-                                                                          },
-                                                                          "then": {
-                                                                            "param": "k_sub7"
-                                                                          },
-                                                                          "else": {
-                                                                            "cond": {
-                                                                              "if": {
-                                                                                "eq": [
-                                                                                  {
-                                                                                    "ref": "cls"
-                                                                                  },
-                                                                                  6
-                                                                                ]
-                                                                              },
-                                                                              "then": {
-                                                                                "param": "k_sub6"
-                                                                              },
-                                                                              "else": {
-                                                                                "cond": {
-                                                                                  "if": {
-                                                                                    "eq": [
-                                                                                      {
-                                                                                        "ref": "cls"
-                                                                                      },
-                                                                                      5
-                                                                                    ]
-                                                                                  },
-                                                                                  "then": {
-                                                                                    "param": "k_sub5"
-                                                                                  },
-                                                                                  "else": {
-                                                                                    "cond": {
-                                                                                      "if": {
-                                                                                        "eq": [
-                                                                                          {
-                                                                                            "ref": "cls"
-                                                                                          },
-                                                                                          4
-                                                                                        ]
-                                                                                      },
-                                                                                      "then": {
-                                                                                        "param": "k_sub4"
-                                                                                      },
-                                                                                      "else": {
-                                                                                        "cond": {
-                                                                                          "if": {
-                                                                                            "eq": [
-                                                                                              {
-                                                                                                "ref": "cls"
-                                                                                              },
-                                                                                              3
-                                                                                            ]
-                                                                                          },
-                                                                                          "then": {
-                                                                                            "param": "k_sub3"
-                                                                                          },
-                                                                                          "else": {
-                                                                                            "cond": {
-                                                                                              "if": {
-                                                                                                "eq": [
-                                                                                                  {
-                                                                                                    "ref": "cls"
-                                                                                                  },
-                                                                                                  2
-                                                                                                ]
-                                                                                              },
-                                                                                              "then": {
-                                                                                                "param": "k_sub2"
-                                                                                              },
-                                                                                              "else": {
-                                                                                                "cond": {
-                                                                                                  "if": {
-                                                                                                    "eq": [
-                                                                                                      {
-                                                                                                        "ref": "cls"
-                                                                                                      },
-                                                                                                      1
-                                                                                                    ]
-                                                                                                  },
-                                                                                                  "then": {
-                                                                                                    "param": "k_sub1"
-                                                                                                  },
-                                                                                                  "else": {
-                                                                                                    "param": "k_sub0"
-                                                                                                  }
-                                                                                                }
-                                                                                              }
-                                                                                            }
-                                                                                          }
-                                                                                        }
-                                                                                      }
-                                                                                    }
-                                                                                  }
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
+                                                                      "keys": [
+                                                                        1,
+                                                                        2,
+                                                                        3,
+                                                                        4,
+                                                                        5,
+                                                                        6,
+                                                                        7
+                                                                      ],
+                                                                      "values": [
+                                                                        {
+                                                                          "param": "k_sub1"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub2"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub3"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub4"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub5"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub6"
+                                                                        },
+                                                                        {
+                                                                          "param": "k_sub7"
                                                                         }
+                                                                      ],
+                                                                      "else": {
+                                                                        "param": "k_sub0"
                                                                       }
                                                                     }
                                                                   }
@@ -42616,11 +41773,12 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "d3489e5482f19639aa44543ee24ebead67d4f38fcaf01d6c7c97844b63d18afc",
-      "builder_version": "0.7.0",
-      "git": "50989533e5d5-dirty"
+      "sha256": "9499c798081974dcc1b93cb7a14417a0db8e47a45af9747e2c46a70dbf980c1b",
+      "builder_version": "0.8.0",
+      "git": "5c25868a410f-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "2bf2b146048e49c73b39fe983731a332646abbe5de05095ed8c4ed37bfeb3a31"
+    "built_twice_identical": true,
+    "ast_sha256": "441799f2bf9bf839c7a48089252d8fb461b4c48d5badc2653b5634510f657928"
   }
 }

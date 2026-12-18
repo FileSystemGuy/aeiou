@@ -1083,7 +1083,7 @@
       "script": "find.py",
       "sha256": "9c8029954f90eb9efb349dac7a1e2a1358de5fa055699eff1628979ab998e9ff",
       "builder_version": "0.8.0",
-      "git": "d0f3b429b28b-dirty"
+      "git": "5c25868a410f"
     },
     "python": "3.12.13",
     "built_twice_identical": true,
