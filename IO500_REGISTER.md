@@ -728,3 +728,15 @@ the hard phases on NFS: a stonewall of about 300 s. A contest's `-o` must be apa
 directory (aeiou's check of its results, `runner/REFERENCE.md` §12): on the same file system
 aeiou refuses after the IO500 arms have run; ~~`contest.py` could refuse before them~~
 `contest.py` refuses before them since 2026-12-18 (its preflight makes the same link probe).
+
+NFS again with a 300 s stonewall, 2026-12-18 (`rates/nfs300/`; 4.1 h, about 1,650 s an arm;
+IO500 sized 37,343 mdtest-easy and 6,598 mdtest-hard items a rank). aeiou's median against the
+unverified IO500's: the formula 3.69 against 3.50 (1.05). The metadata phases 0.89 to 1.04:
+mdtest-easy-write, mdtest-hard-write, mdworkbench-create and -bench, mdtest-easy-stat, and
+find 1.00; mdtest-hard-stat and -read 0.95, mdtest-easy-delete 0.98, mdtest-hard-delete 1.04,
+mdworkbench-delete 0.89. The data phases: ior-easy-write 0.87 and ior-hard-write 1.10 (the arms'
+spreads overlap), ior-easy-read 1.04, ior-hard-read 0.60, bimodal in both arms (aeiou 0.547 to
+0.867 GiB/s, the unverified IO500 0.514 to 0.911), its median on aeiou's low mode in two rounds
+of three. find-hard 2.06 and find-easy 3.13, pfind's stealing (F24) at about 52,000 names a
+directory. mdworkbench-bench, 0.77 on the disk, is 1.00 here: where storage is the bound the
+runner keeps up, so the disk's metadata gap is the runner's CPU a call (brief item 94).
