@@ -690,5 +690,24 @@ to 1.13, within the rounds' spread; mdtest-hard-read 0.96; the other metadata ph
 0.94 (open: parameter folding, brief item 94, to be measured against them); find 0.15 and
 find-hard 0.41 (G33); find-easy 2.4, pfind's own cost (its work stealing and its `regexec` of
 every name, where the suite issues no test a name for a find that states nothing). The formula
-28.6 against 32.1. Report: `~/MLPerfStorage/stage-b-2026-12-17/rates/`. Still to run: NFS, on a
-loopback export of a directory on this disk, then again after G33.
+28.6 against 32.1. Report: `~/MLPerfStorage/stage-b-2026-12-17/rates/`. ~~Still to run: NFS, on a
+loopback export of a directory on this disk, then again after G33.~~
+
+After G33 (contract 0.43, 2845db6), the same disk and settings, 2026-12-17 night (IO500 sized
+462,682 mdtest-easy and 85,472 mdtest-hard items a rank): find 0.82 (was 0.15), find-hard 1.66
+(was 0.41), find-easy 1.90; the formula 31.99 against 32.04 (was 28.6 against 32.1). The data
+phases 0.96 to 1.04; the metadata phases 0.77 (mdworkbench-bench) to 0.96 (mdtest-hard-delete),
+mdtest-easy-write 0.84, the stats 0.85 and 0.86. find-hard above 1 is open: the suite's
+find-hard against pfind's on the same tree, which calls each issues a name, is the next look.
+Report: `rates/disk-g33/`.
+
+NFS, the same settings on a loopback NFS 4.2 export (`sync`) of a directory on this disk: a
+create waits for the disk, about 1,000 a second, so the 10 s stonewall left 1,354 mdtest-easy and
+714 mdtest-hard items a rank and the finds' trees too small to judge (their rates are their
+start). The data phases 0.94 to 1.07, mdworkbench 0.98 to 1.12, mdtest-easy write and stat 0.96
+and 1.06, mdtest-hard-stat 0.85, mdtest-hard-read 0.76 and mdtest-hard-delete 0.31, both with
+spreads wider than the gap at a few hundred files a rank. The verified IO500's reads reached
+23 to 25 GiB/s in some rounds, its page cache's. Report: `rates/nfs/`. To judge the finds and
+the hard phases on NFS: a stonewall of about 300 s. A contest's `-o` must be apart from its data
+directory (aeiou's check of its results, `runner/REFERENCE.md` §12): on the same file system
+aeiou refuses after the IO500 arms have run; `contest.py` could refuse before them.
