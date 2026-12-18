@@ -181,6 +181,7 @@ fn the_digest_metrics_are_the_metrics_documents() {
             instance_roots: args["instance_roots"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default(),
             chain_gap_us: args["chain_gap_us"].as_f64(),
             block: args["block"].as_u64(),
+            runner: false,
         };
         let kind = want["kind"].as_str().unwrap();
         let (root, exclude, cwd, slot) = match kind {

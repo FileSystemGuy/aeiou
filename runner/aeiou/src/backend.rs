@@ -829,6 +829,18 @@ pub fn close(f: Arc<OpenFile>) -> std::io::Result<()> {
     Ok(())
 }
 
+impl OpenFile {
+    /// Give the descriptor up without closing it: a handle the abstract never closed is left to
+    /// the process's exit, as an application's is (G29, brief item 88, addition 4), so no
+    /// `close` the application never made is issued. Its mappings are unmapped as at a close.
+    pub(crate) fn leave_open(mut self) {
+        if let Some(fd) = self.fd.take() {
+            let _ = std::os::fd::IntoRawFd::into_raw_fd(fd);
+            OPEN_FILES.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Drop for OpenFile {
     fn drop(&mut self) {
         if self.fd.is_some() {

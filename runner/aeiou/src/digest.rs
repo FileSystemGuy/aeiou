@@ -2241,6 +2241,8 @@ pub struct Analysis {
     pub header: Value,
     pub source: String,
     pub root: String,
+    /// The lanes set aside as `aeiou run`'s own (G28), by their exported number.
+    runner_lanes: Vec<i64>,
     d: Digester,
     parts: Vec<Vec<Part>>,
     names: Vec<String>,
@@ -2255,6 +2257,9 @@ pub struct MetricsOpts {
     pub instance_roots: Vec<i64>,
     pub chain_gap_us: Option<f64>,
     pub block: Option<u64>,
+    /// The trace is a capture of `aeiou run` (its record's command): the runner's own lanes, every
+    /// call on the root or a `.aeiou` name, are set aside before the analysis (G28).
+    pub runner: bool,
 }
 
 /// Reads exported lines, the header first, into a digester and the metrics.
@@ -2312,6 +2317,68 @@ struct Sink<'a> {
     buf: Vec<u8>,
     r: &'a mut Reader,
     err: Option<anyhow::Error>,
+    /// Lanes whose lines are not read (G28).
+    skip: HashSet<i64>,
+}
+
+/// An exported line's lane, read without parsing the line: `{"lane":N,...`.
+fn lane_of(line: &str) -> Option<i64> {
+    let rest = line.strip_prefix("{\"lane\":")?;
+    let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+    rest[..n].parse().ok()
+}
+
+/// Whether a path is the root itself or the runner's own: a name with a component beginning
+/// `.aeiou`, which no workload's name may (V13).
+fn runners_path(p: &str) -> bool {
+    p.is_empty() || p == "." || p.split('/').any(|c| c.starts_with(".aeiou"))
+}
+
+/// The first pass over a capture of `aeiou run` (G28): the lanes, and those that touch a path
+/// that is neither the root nor the runner's own.
+#[derive(Default)]
+struct Survey {
+    buf: Vec<u8>,
+    lanes: BTreeSet<i64>,
+    working: HashSet<i64>,
+}
+
+impl Survey {
+    /// The lanes of the runner's own: every call on the root or a `.aeiou` name; none when no
+    /// lane did the workload (a trace of nothing else is not the runner's to set aside).
+    fn runners(&self) -> Vec<i64> {
+        if self.working.is_empty() {
+            return vec![];
+        }
+        self.lanes.iter().copied().filter(|l| !self.working.contains(l)).collect()
+    }
+}
+
+impl Write for Survey {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        let mut from = 0;
+        while let Some(i) = self.buf[from..].iter().position(|&c| c == b'\n') {
+            let line = String::from_utf8_lossy(&self.buf[from..from + i]).into_owned();
+            from += i + 1;
+            let Some(lane) = lane_of(&line) else { continue };
+            self.lanes.insert(lane);
+            if self.working.contains(&lane) {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if ["path", "to"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).any(|p| !runners_path(p)) {
+                    self.working.insert(lane);
+                }
+            }
+        }
+        self.buf.drain(..from);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Write for Sink<'_> {
@@ -2321,6 +2388,9 @@ impl Write for Sink<'_> {
         while let Some(i) = self.buf[from..].iter().position(|&c| c == b'\n') {
             let line = String::from_utf8_lossy(&self.buf[from..from + i + 1]).into_owned();
             from += i + 1;
+            if lane_of(&line).is_some_and(|l| self.skip.contains(&l)) {
+                continue;
+            }
             if self.err.is_none() {
                 if let Err(e) = self.r.line(&line) {
                     self.err = Some(e);
@@ -2343,6 +2413,7 @@ impl Write for Sink<'_> {
 /// a file's and a log's are of the exported lines, which are all they have.
 pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String], cwd: Option<&str>, m: &MetricsOpts) -> Result<Analysis> {
     let mut r = Reader::new(m.block);
+    let mut runner_lanes = vec![];
     let source;
     let root_out;
     let mut traced = None;
@@ -2372,7 +2443,14 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         let Some(root) = root else {
             bail!("an strace or an object-store request log needs --root (the directory, or BUCKET[/PREFIX])");
         };
-        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None };
+        let mut skip = HashSet::default();
+        if m.runner && objectlog::source_of(first).is_none() {
+            let mut survey = Survey::default();
+            export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, None, &mut survey)?;
+            runner_lanes = survey.runners();
+            skip.extend(runner_lanes.iter().copied());
+        }
+        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip };
         let summary = if let Some(kind) = objectlog::source_of(first) {
             let s = objectlog::export(open, root, kind, &mut sink)?;
             if s.lines == 0 {
@@ -2416,7 +2494,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
     let early = start + (end - start).div_euclid(4);
     let parts = d.by_id.iter().map(|t| parts_of(t, early)).collect();
     let names = d.by_id.iter().map(Template::name).collect();
-    Ok(Analysis { header, source, root: root_out, d, parts, names, metrics })
+    Ok(Analysis { header, source, root: root_out, runner_lanes, d, parts, names, metrics })
 }
 
 /// The first of the options only an strace can answer, as the command line names it.
@@ -2454,6 +2532,13 @@ impl Analysis {
     /// the blind spots that follow, each also a note.
     pub fn document(&self, o: &Opts, answers: &[Value], by: Option<&str>, at: Option<&str>, application: &Value) -> Value {
         let mut notes: BTreeMap<String, Value> = BTreeMap::new();
+        if !self.runner_lanes.is_empty() {
+            let n = self.runner_lanes.len();
+            notes.insert(
+                "runner_lanes".into(),
+                json!(format!("{n} lane{} of `aeiou run`'s own set aside (the capture's command): every call on the root or a `.aeiou` name, none of the workload's", if n == 1 { "" } else { "s" })),
+            );
+        }
         if let Some(m) = self.header.get("notes").and_then(Value::as_object) {
             for (k, v) in m {
                 notes.insert(k.clone(), v.clone());

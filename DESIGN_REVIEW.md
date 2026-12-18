@@ -18296,3 +18296,30 @@ rows, the second's aspects named `(PHASE, within)`. Every IO500 pair still compa
 same`, the `within` rows among them; the set's digest with `--application io500@26.4` has 2
 open questions (both `memory`) where it had 7, 5 assertions and one the trace had decided,
 none refused, the score 16 met, 0 missed, 9 judged as before.
+
+*`aeiou run` captured, addition 4 (2026-12-17; the fixes proposed and approved by the user the
+same day, "I approve recording G28 to G31 with the fixes you've recommended", and G28's place
+"build G28 from the capture record, (A with C as a later addition if we need it)").* `suite` at
+the counts of IO500's eBPF capture, four ranks, captured by eBPF and by strace as IO500 was,
+digested blind, compared with IO500's capture: every data site matched. Four differences, each
+a gap (`IO500_REGISTER.md` G28 to G32). *G28:* the runner's main thread (the root's empty check,
+the manifest, the root's fsync) was a lane of the workload. `compare` could not set it aside,
+since it reads only a template's merged verdicts; the digest does, before the analysis, when
+the capture record's command is `aeiou run`: a lane whose every call is on the root or a
+`.aeiou` name, said in the note `runner_lanes`. The user asked whether a lane could instead be
+marked the runner's: not in the abstract, whose every lane is workload and which never holds
+the main thread; the explicit form is the converse, a trace's lanes kept only when their
+thread is named as an actor's (`{template}#{actor}`), which needs thread names in the trace,
+which eBPF could record and strace cannot (option C, held back until a lane is set aside
+wrongly). A real application whose thread touches only the root is untouched: the rule reads
+only a capture of `aeiou run`. *G29:* every backend closed at an actor's end what the abstract
+left open (pfind's start directory); a file held by its actor alone is now left to the
+process's exit (`OpenFile::leave_open`). *G30:* the fixed partition of D2 gives no tree
+directory the two lives work stealing does; stated. *G31:* `contest.py` places the suite's
+`io500_results` beside the data directory, as IO500 keeps its `resultdir`. *G32, a stated
+limit (the user, the same day: "One extra or missing operation out of the millions of
+operations executed is not a big deal"):* with G29's close gone, the find's start, read through
+a second handle in pfind and through the kept one in the abstract (the contract keys a handle
+by its path), shows an open, an `fstat`, and a close fewer, rank 0's, each find phase; the
+delta is documented, and handles told apart in the contract are not built for three calls. After the fixes both captures of `aeiou run` score 16 met, 0 missed, 9 judged,
+IO500's own, with three differences, G30's and G32's.

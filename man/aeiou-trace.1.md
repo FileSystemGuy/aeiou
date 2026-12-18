@@ -664,6 +664,12 @@ file: its `trace.txt` when every `--root` is a directory (an absolute path, one 
 both kinds at once are a usage error, and a directory without `capture.json` is refused. The
 command's working directory in the record (`command.cwd`) is the default `--cwd`.
 
+When the record's command is `aeiou run` (`command.argv`), `digest` sets aside the runner's own
+lanes before the analysis: a lane whose every call is on the root or a `.aeiou` name (the
+runner's empty check, its manifests, the root's fsync), none of the workload's; the note
+`runner_lanes` says how many. A capture of anything else, `aeiou` doing something else among
+them, keeps every lane; a capture of `--argv none`, which keeps the program's name alone, is not known to be one.
+
 A capture set's directory, rank 0's capture with its `capture-set.json` (several nodes, or one
 capture a rank inside a launcher's line), is read as one capture: every node's `trace.txt`,
 where the set recorded it or, collected from the nodes, beside rank 0's directory under its

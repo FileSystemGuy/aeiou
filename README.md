@@ -686,8 +686,9 @@ Not built, in rough order of interest:
   `QUICKSTART.md`, "IO500 against aeiou"). Stage B's analysis on the laptop (2026-12-16 and
   17): the blind digest of real IO500 against an answer key, gaps G18 to G27 fixed but G22 (a
   stated limit), a capture set read as one capture, and the application records of IO500, IOR,
-  mdtest, pfind, and md-workbench. Not yet: `aeiou run` captured and compared, the rates on the
-  same storage, and the ten-node contest, with it the suite's use cases (`IO500_REGISTER.md` G17).
+  mdtest, pfind, and md-workbench; `aeiou run` of `suite` captured and compared with IO500
+  (every data site IO500's; G28, G29, and G31 fixed, G30 and G32 stated limits). Not yet:
+  the rates on the same storage, and the ten-node contest, with it the suite's use cases (`IO500_REGISTER.md` G17).
 
 - The rest of the KV workload's comparability by demand (brief item 83 (i)): ~~the demand
   merged over several hosts,~~ `--order` with `--metrics` and `--emit-trace`, ~~the gate on a

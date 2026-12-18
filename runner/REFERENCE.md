@@ -820,7 +820,13 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   each the parent's state at the fork and the parent its own back after the last (2026-10-14;
   the walk had carried them from sub-actor to sub-actor and back to the parent, so its
   fingerprint was not the stream `run` issued). The kernel's position of an inherited
-  descriptor is shared, so an op at it is refused (V24, `schema/README.md` §4). The VM's walk runs on the thread, so blocking calls
+  descriptor is shared, so an op at it is refused (V24, `schema/README.md` §4). A file the
+  abstract opened and never closed, still held by its actor alone when the actor ends, is
+  left to the process's exit, as an application's is (pfind's start directory in IO500's find),
+  and not closed then: every backend once closed it, a `close` the application never makes,
+  which the capture of `aeiou run` against real IO500 showed (2026-12-17, `IO500_REGISTER.md`
+  G29; `ActorState`'s drop, `OpenFile::leave_open`); an object's handle is never left so, V18
+  requiring its close. The VM's walk runs on the thread, so blocking calls
   are simply blocking: this is the `sync` fidelity reference of `PROJECT_BRIEF.md` §5~~, and
   the asynchronous backends will need a resumable VM instead~~. The VM is resumable since
   2026-10-01 (`vm.rs`: `next` yields one event at a time), and the `io_uring` backends park

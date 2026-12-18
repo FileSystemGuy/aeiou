@@ -2575,8 +2575,9 @@ def test_contest_launches_every_host_without_a_prompt(tmp_path):
     assert c.mpirun(a, ["n1", "n2"], 8, ["io500", "x.ini"]) == ["mpirun", "-np", "16", "--host", "n1:8,n2:8", "--bind-to", "none",
                                                                 "io500", "x.ini"]
     one = c.aeiou_commands(a, ["localhost"], "s.ast.json", "p.json", "/data", "/out/run", [])
+    # IO500's result directory apart from the data directory, as IO500 keeps its resultdir (G31)
     assert one == [["/opt/aeiou/bin/aeiou", "run", "s.ast.json", "--params-file", "p.json", "--replicas", "8", "--root", "/data",
-                    "--results", "/out/run", "--no-drop-caches"]]
+                    "--endpoint", "io500_results=/data.results", "--results", "/out/run", "--no-drop-caches"]]
     two = c.aeiou_commands(a, ["localhost", "n2"], "s.ast.json", "p.json", "/data dir", "/out/run", ["--hook", "drop_caches=sudo -n x"])
     assert two[0][-6:] == ["--ranks", "2", "--rank", "0", "--coordinator", "localhost:7744"]
     assert two[1][:4] == ["ssh", "-o", "BatchMode=yes", "n2"] and "'/data dir'" in two[1][4] and "'drop_caches=sudo -n x'" in two[1][4]
@@ -2728,12 +2729,14 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch):
         md = (out / "contest.md").read_text()
         assert "| ior-easy-write | GiB/s | 1.5 [1.5, 1.5] |" in md and "| formula |" in md and "client CPU" in md
         assert not data.exists() or not any(data.iterdir())
+        assert not pathlib.Path(f"{data}.results").exists()  # IO500's result directory, apart, removed after (G31)
         # an arm that fails stops the contest with its log named
         launcher.write_text("#!/bin/sh\nexit 3\n")
         assert c.main(["--io500", str(src), "--config", str(ini), "--aeiou", str(RUNNER_BIN), "--ranks-per-host", "2",
                        "--rounds", "1", "--arms", "io500", "--mpirun", str(launcher), "-o", str(tmp_path / "o2")]) == 1
     finally:
         shutil.rmtree(data, ignore_errors=True)
+        shutil.rmtree(f"{data}.results", ignore_errors=True)
 
 
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):

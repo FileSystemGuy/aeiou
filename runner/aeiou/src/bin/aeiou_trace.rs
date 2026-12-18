@@ -344,6 +344,23 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
     Ok((path.to_string_lossy().into_owned(), cwd))
 }
 
+/// Whether `trace` is a capture of `aeiou run`, by its record's command (G28): the record beside
+/// a capture's trace that names it, or a capture set's rank 0's. A command not kept (`--argv none`)
+/// is not known to be one.
+fn runs_aeiou(trace: &str) -> bool {
+    let path = std::path::Path::new(trace);
+    let (dir, file) = if capset::is_set(path) { (Some(path), None) } else { (path.parent(), path.file_name().and_then(|f| f.to_str())) };
+    let Some(rec) = dir.and_then(|d| std::fs::read_to_string(d.join("capture.json")).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return false;
+    };
+    if file.is_some_and(|f| rec["trace"]["file"].as_str() != Some(f)) {
+        return false;
+    }
+    let argv = &rec["command"]["argv"];
+    let program = argv[0].as_str().and_then(|p| std::path::Path::new(p).file_name()).and_then(|f| f.to_str());
+    program == Some("aeiou") && argv[1].as_str() == Some("run")
+}
+
 /// The record of the capture `trace` is the trace of: the `capture.json` beside it, when its
 /// `trace` names this file and this content (`sha` its sha256, made when the record exists);
 /// its source's name and the checks it waived. A record of another trace says nothing of it.
@@ -636,7 +653,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     if a.metrics_block.is_some_and(|b| b < 1) {
         return Err(usage::err("--metrics-block must be at least 1"));
     }
-    let mut mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64) };
+    let mut mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64), runner: runs_aeiou(&trace) };
     if trace == "-" {
         return Err(usage::err("the digest reads the trace as a file, never stdin: the comparison after the fit and a re-run with answers read it again"));
     }

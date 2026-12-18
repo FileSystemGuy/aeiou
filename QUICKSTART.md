@@ -242,8 +242,9 @@ Each round runs three arms, one after another, in an order rotated from round to
 - `aeiou`: `aeiou run` of the suite at those counts, one process a host, its ranks threads.
 
 The data directory is your configuration's `datadir` and must start empty. Every arm leaves
-it empty. Put the output directory on other storage: aeiou refuses results kept on the
-storage under test.
+it empty. The aeiou arm writes IO500's timestamp file beside it, in `DATADIR.results`, as
+IO500 keeps its own result directory out of the data directory, and removes it after. Put the
+output directory on other storage: aeiou refuses results kept on the storage under test.
 
 Before anything runs, the script checks:
 

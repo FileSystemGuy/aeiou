@@ -253,7 +253,7 @@ def mpirun(args, hosts, per_host, argv):
 def aeiou_commands(args, hosts, ast, params, root, results, hooks):
     """Each host's `aeiou run`, rank 0 on the first host, which runs the coordinator."""
     base = [args.aeiou, "run", str(ast), "--params-file", str(params), "--replicas", str(len(hosts) * args.ranks_per_host),
-            "--root", str(root), "--results", str(results), "--no-drop-caches", *hooks]
+            "--root", str(root), "--endpoint", f"io500_results={results_of(root)}", "--results", str(results), "--no-drop-caches", *hooks]
     if len(hosts) == 1:
         return [on(hosts[0], base)]
     coord = f"{hosts[0]}:{args.coordinator_port}"
@@ -296,15 +296,22 @@ def preflight(args, hosts, datadir, out):
 
 # ---- the rounds -------------------------------------------------------------------------------
 
+def results_of(datadir):
+    """The aeiou arm's IO500 result directory (the suite's `io500_results`, where the timestamp file
+    is written): beside the data directory, never in it, as IO500 keeps its resultdir apart (G31),
+    and on the data's storage, which the run requires apart from its report."""
+    return f"{datadir}.results"
+
+
 def leftovers(datadir):
-    """What an aeiou arm leaves in the data directory it ran in: each namespace's manifest and the
-    timestamp file's directory. Anything else stops the contest."""
-    for p in (datadir / ".aeiou-namespace.json", datadir / "results" / ".aeiou-namespace.json",
-              datadir / "results" / "timestampfile"):
+    """What an aeiou arm leaves in the data directory it ran in and beside it: each namespace's
+    manifest, and the result directory with the timestamp file. Anything else stops the contest."""
+    results = pathlib.Path(results_of(datadir))
+    for p in (datadir / ".aeiou-namespace.json", results / ".aeiou-namespace.json", results / "timestampfile"):
         if p.exists():
             p.unlink()
-    if (datadir / "results").is_dir():
-        (datadir / "results").rmdir()
+    if results.is_dir():
+        results.rmdir()
     if datadir.exists() and any(datadir.iterdir()):
         raise Refused(f"{datadir}: not empty after an arm: {sorted(p.name for p in datadir.iterdir())[:10]}")
 
@@ -330,6 +337,7 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         params.write_text(json.dumps(suite_params(counts, extended, drop), indent=1) + "\n")
         hooks = ["--hook", f"drop_caches={cfg.get('global', 'drop-caches-cmd')}"] if drop else []
         datadir.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(results_of(datadir)).mkdir(exist_ok=True)
         cmds = aeiou_commands(args, hosts, args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json", params,
                               datadir, rdir / "run", hooks)
         procs = []

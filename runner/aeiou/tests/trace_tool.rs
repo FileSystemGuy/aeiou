@@ -650,6 +650,63 @@ fn node_capture(dir: &Path, trace: &str) {
     std::fs::write(dir.join("capture.json"), rec.to_string()).unwrap();
 }
 
+/// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
+/// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
+/// (its empty check, its manifest and the root's fsync), set aside before the analysis and
+/// said in a note; the same lane in another program's capture is the application's and kept.
+#[test]
+fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
+    let d = tmp("runner-lane");
+    let mut t = String::new();
+    let mut at = 1700000000.0f64;
+    let mut line = |tid: u32, call: &str| {
+        at += 0.001;
+        t += &format!("{tid} {at:.6} {call} <0.000010>\n");
+    };
+    // the runner's main thread: the root's empty check, then its manifest and the root's fsync
+    line(100, "newfstatat(AT_FDCWD</d>, \"/d\", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0");
+    line(100, "openat(AT_FDCWD</d>, \"/d\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d>");
+    line(100, "getdents64(3</d>, 0x5 /* 2 entries */, 32768) = 48");
+    line(100, "close(3</d>) = 0");
+    // the actors: each reads its files
+    for (tid, k) in [(101, 0), (102, 1), (101, 2), (102, 3)] {
+        let p = format!("/d/s/{k:03}.npz");
+        line(tid, &format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY|O_CLOEXEC) = 4<{p}>"));
+        line(tid, &format!("read(4<{p}>, \"x\"..., 4096) = 4096"));
+        line(tid, &format!("close(4<{p}>) = 0"));
+    }
+    line(100, "openat(AT_FDCWD</d>, \"/d/.aeiou-namespace.json.tmp.100\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 3</d/.aeiou-namespace.json.tmp.100>");
+    line(100, "write(3</d/.aeiou-namespace.json.tmp.100>, \"{}\", 2) = 2");
+    line(100, "close(3</d/.aeiou-namespace.json.tmp.100>) = 0");
+    line(100, "rename(\"/d/.aeiou-namespace.json.tmp.100\", \"/d/.aeiou-namespace.json\") = 0");
+    line(100, "openat(AT_FDCWD</d>, \"/d\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d>");
+    line(100, "fsync(3</d>) = 0");
+    line(100, "close(3</d>) = 0");
+    let digest_of = |tag: &str, argv: serde_json::Value| -> Value {
+        let cap = d.join(tag);
+        node_capture(&cap, &t);
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(cap.join("capture.json")).unwrap()).unwrap();
+        rec["command"]["argv"] = argv;
+        std::fs::write(cap.join("capture.json"), rec.to_string()).unwrap();
+        let o = tool(&["digest", s(&cap), "--root", "/d", "--no-questions"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let lanes = |doc: &Value| doc["lanes"].as_array().unwrap().len();
+    let names = |doc: &Value| doc["templates"].as_array().unwrap().iter().map(|t| t["template"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let run = digest_of("run", serde_json::json!(["/opt/aeiou/bin/aeiou", "run", "x.ast.json", "--root", "/d"]));
+    assert_eq!(lanes(&run), 2, "{}", run["lanes"]);
+    assert!(names(&run).iter().all(|n| n != "." && !n.starts_with(".aeiou")), "{:?}", names(&run));
+    assert_eq!(run["notes"]["runner_lanes"], "1 lane of `aeiou run`'s own set aside (the capture's command): every call on the root or a `.aeiou` name, none of the workload's");
+    // another program, or `aeiou` doing something else: the lane is the application's
+    for (tag, argv) in [("app", serde_json::json!(["/usr/bin/python3", "train.py"])), ("dry", serde_json::json!(["aeiou", "dry-run", "x.ast.json"]))] {
+        let doc = digest_of(tag, argv);
+        assert_eq!(lanes(&doc), 3, "{tag}");
+        assert!(names(&doc).iter().any(|n| n == "."), "{tag}: {:?}", names(&doc));
+        assert!(doc["notes"].get("runner_lanes").is_none(), "{tag}");
+    }
+}
+
 /// G23 (stage B, 2026-12-17): a capture set's directory, rank 0's capture with its
 /// `capture-set.json`, is read as one capture: the nodes' lines merged by time on rank 0's clock
 /// (each node's stamps less its offset), its pids, a clone's result among them, numbered

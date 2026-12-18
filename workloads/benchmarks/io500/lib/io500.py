@@ -415,7 +415,8 @@ class Walk:
     O_DIRECTORY|O_CLOEXEC`, its `O_NONBLOCK` dropped as the contract drops it, then `fstat`),
     `getdents64` until empty, and closedir; the start, directory 0, is read through the handle
     every instance opened it with (pfind opens it again to read it, a second handle on one path
-    the abstract does not hold apart). `entries` counts every name that is not a directory,
+    the abstract does not hold apart: rank 0's open, `fstat`, and close fewer a find, a stated limit,
+    `IO500_REGISTER.md` G32). `entries` counts every name that is not a directory,
     matched or not: pfind's rate."""
 
     def __init__(self, a, ranks, stat_matches, tag, start):

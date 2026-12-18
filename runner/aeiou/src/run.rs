@@ -1553,6 +1553,18 @@ pub(crate) struct ActorState {
     pub(crate) cur_cpu: (u64, u64),
 }
 
+impl Drop for ActorState {
+    /// The files the abstract left open when the actor ends, held by nothing else, are left to
+    /// the process's exit rather than closed (G29): the application's own end closes nothing.
+    fn drop(&mut self) {
+        for (_, f) in self.fds.own.drain() {
+            if let Ok(f) = Arc::try_unwrap(f) {
+                f.leave_open();
+            }
+        }
+    }
+}
+
 impl ActorState {
     /// `threads` is what this actor adds to the report's OS thread count (1 when it is one).
     pub(crate) fn new(sh: &Shared, template: &'static str, actor: i64, main: bool, inherited: Option<Arc<FdTable>>, threads: u64) -> Self {

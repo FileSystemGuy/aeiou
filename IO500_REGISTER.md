@@ -595,6 +595,43 @@ Two gaps found:
   units a lane, one total split otherwise, are `split by the run`, and a set's `shares` is not
   judged where one side has one lane. The find's shares between runs now read so (D2
   reported: seven splits between the stonewalls, three between strace and eBPF).
+- **G28, runner: its own calls on the data root, a lane of their own** (addition 4). The
+  runner's main thread stats and lists the root (its empty check) and fsyncs it after the
+  namespace manifest; `compare` set aside the manifest's names but not these, so a capture of
+  `aeiou run` had a fifth lane and the root's life, ops, and motifs differed from IO500's.
+  **Fixed 2026-12-17** (the user's choice of where: the digest, from the capture record, with a
+  thread's name as a later addition if a lane is ever set aside wrongly): in a capture whose
+  record says the command was `aeiou run`, a lane whose every call is on the root or a
+  `.aeiou` name is set aside before the analysis, said in the note `runner_lanes`
+  (`trace_tool::the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run`, red first).
+- **G29, runner: a handle the abstract never closes, closed at the actor's end** (addition 4).
+  pfind opens its start directory and never closes it, which the suite's find states; every
+  backend closed it when the actor ended, a `close` IO500 never makes. **Fixed 2026-12-17:** a
+  file the abstract left open, held by its actor alone, is left to the process's exit; an
+  object's handle never is (V18) (`run::a_handle_the_abstract_never_closes_is_left_to_the_process_exit`,
+  every POSIX backend, red first).
+- **G30, contract: which rank walks a directory** (addition 4; D2). Under pfind's work
+  stealing a rank may make a tree directory and remove it without walking it; the fixed
+  partition (D2) gives every rank the directories it made, so mdtest-easy's tree has one life
+  (`mkdir > open > fstat > readdir > rmdir`) where IO500's has two. **A stated limit,** D2's
+  consequence; no fixed partition gives the mix work stealing does.
+- **G31, kit: the aeiou arm's result directory in the data directory** (addition 4).
+  `contest.py` ran `suite` with its `io500_results` namespace under `--root`, so the timestamp
+  file and a manifest were written in the data directory, which IO500 keeps apart (its
+  `resultdir`); the abstract has offered `--endpoint io500_results=DIR` since A5. **Fixed
+  2026-12-17:** the arm places it at `DATADIR.results`, beside the data directory, and removes
+  it after (`test_contest_launches_every_host_without_a_prompt`, red first;
+  `QUICKSTART.md`).
+- **G32, contract: two handles on one path.** pfind reads the start directory through a second
+  handle (`opendir`, `getdents64`, `closedir`) beside the one every rank opened and keeps; the
+  contract keys a handle by its path, so the suite's find reads the start through the kept
+  one (`lib/io500.py` `Walk`, which says so). The runner's close at the end (G29) hid it; with
+  it gone, rank 0's root shows `open fstat readdir` where IO500's shows `open fstat` and
+  `open fstat readdir close`: an open, an `fstat`, and a close fewer. **A stated limit**
+  (the user, 2026-12-17: "one extra or missing operation out of the millions of operations
+  executed is not a big deal"): the delta is three calls a find phase on rank 0, IO500's
+  `open`, `fstat`, and `close` of the start's second handle, documented here and in the
+  suite's `Walk`; handles told apart in the contract are not built for it.
 
 ~~Still to run: the application records (addition 6).~~
 
@@ -619,3 +656,13 @@ first); the interview showed the wrong site for such a question; and `compare` t
 first site, so the rnd4K reads were never compared
 (`compare_tool::a_phase_of_two_sites_is_compared_site_by_site`, red first). Every pair of the
 captures still compares `structure: same`, now with the `within` rows.
+
+**`aeiou run` captured and compared (addition 4), 2026-12-17.** `suite` at the counts of the
+eBPF capture of 2026-12-17 (`io500_counts.py`: 16 transfers, 1,000 segments, 1,000 items each,
+8,192 random reads), four ranks as threads, captured around `aeiou run` by eBPF and by strace
+exactly as IO500 was, digested blind, and compared with IO500's capture of the same source.
+Every data site is IO500's, kind, verdicts, sizes, writers, and lives, the `within` rows among
+them. Found: G28 to G32. After G28, G29, and the results placed apart (G31): the digest of
+`aeiou run` scores 16 met, 0 missed, 9 judged, as IO500's does, and compares with three
+differences, G30's (mdtest-easy's tree) and G32's (the root's open, `fstat`, and close), both
+stated limits, the same by eBPF and by strace.

@@ -907,6 +907,37 @@ fn a_fork_leaves_the_parents_file_positions_as_run_does() {
     assert!(e.contains("parallel/body/0/read/file") && e.contains("(V24)"), "{e}");
 }
 
+/// G29 (brief item 88, addition 4, 2026-12-17): a handle the abstract never closes is left to
+/// the process's exit, as an application's is (pfind's start directory, IO500's find), not
+/// closed when its actor ends: the capture of `aeiou run` showed a `close` real IO500 never
+/// makes. One closed beside it is closed. Every POSIX backend; a test is its own process.
+#[test]
+fn a_handle_the_abstract_never_closes_is_left_to_the_process_exit() {
+    const AST: &str = r#"{"ast": "0.36","name":"left_open",
+      "datasets":{"d":{"pattern":"d/f{id:04}","layout":"whole","access":"indexed","count":2,"size":{"const":8192},"seed":7}},
+      "actors":{"gpu":{"body":[
+        {"open":{"file":{"file":{"dataset":"d","id":0}},"flags":["RDONLY"]}},
+        {"read":{"file":{"file":{"dataset":"d","id":0}},"len":4096}},
+        {"open":{"file":{"file":{"dataset":"d","id":1}},"flags":["RDONLY"]}},
+        {"read":{"file":{"file":{"dataset":"d","id":1}},"len":4096}},
+        {"close":{"file":{"file":{"dataset":"d","id":1}}}}
+      ]}}}"#;
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(AST).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    let root = tmpdir("left-open");
+    gen(loaded, cfg, model, &root);
+    let open_here = |name: &str| {
+        std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.ends_with(format!("d/{name}")))).count()
+    };
+    for (i, backend) in [BackendKind::Sync, BackendKind::Uring, BackendKind::PosixAio, BackendKind::LibAio, BackendKind::Mmap].into_iter().enumerate() {
+        let r = go(model, opts(&root, backend));
+        assert_eq!(r.stats.ops, 5, "{backend:?}");
+        assert_eq!((open_here("f0000"), open_here("f0001")), (i + 1, 0), "{backend:?}: the unclosed one left open, the closed one closed");
+    }
+}
+
 /// A loader worker whose op cannot get its buffer ends the run with the op and the size
 /// named: the allocation panicked on the worker's thread, the panic skipped setting
 /// `aborted` and failing the channel, and the consumer waited on its take forever (RC1
