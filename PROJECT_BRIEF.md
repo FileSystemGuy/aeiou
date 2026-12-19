@@ -2616,6 +2616,15 @@ numbers; the order is this note's.
     of the bench's samples): md-workbench's bench 13 % less user CPU, the KV case's dry run 19 %
     faster, every plan and demand held (`DESIGN_REVIEW.md` §3.100, "Brief item 94, built but
     (2b)"; `runner/REFERENCE.md` §3).
+95. **The lowering as an optimizer's passes (raised by the user 2026-12-18, "queue it as item 95";
+    queued, not started; `DESIGN_REVIEW.md` §3.100, "The lowering as an optimizer";
+    `ARCHITECTURE.md` §10a):** the runner rewrites its copy of the AST once its parameters are
+    resolved, the contract untouched, each pass held to the four things §10a names by the
+    same-plan check. Passes proposed: PGO of the runner binary, a bound handle's path kept, a
+    loop of affine ops fused, constant branches dropped, closures in place of the tree's match,
+    bindings by slot and loop invariants hoisted (brief item 94's 2b, deferred by the user the
+    same day). Each is built only when a profile of a real workload shows the share it
+    recovers; the cheapest to measure first is PGO.
 
 ## 7. Environment
 

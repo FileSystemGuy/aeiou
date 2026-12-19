@@ -30,6 +30,7 @@ microarchitecture under the instruction set.
 | Architectural state | Positional values, a lane's `prev`, and timeline state (entries, tiers, resources) |
 | Architectural result | The op multiset and its planned times, which is what the fingerprint names |
 | Microarchitecture, front end | The planner: decodes the AST into a stream of planned ops |
+| Optimizer passes before decode | The lowering (`lower.rs`, brief items 94 and 95): the AST rewritten once its parameters are resolved, the contract untouched |
 | Micro-ops | The planned-op stream, the trace file `dry-run --emit-trace` writes |
 | Microarchitecture, back end | The executor and the I/O backends: issue against real time |
 | Timing state, invisible to the program | Lag, staging, channel occupancy, D |
@@ -479,6 +480,44 @@ definition of a correct runner. Largely the golden tests and the two checkers' s
 ### 10. The planner (exists; not yet written)
 
 The walk and its bounded horizon. Points to `runner/REFERENCE.md` §2 and §4.
+
+### 10a. The lowering's passes (one pass exists, brief item 94; the rest a proposal, brief item 95, queued 2026-12-18)
+
+The runner optimizes, not the builder: the AST is the contract, hashed, locked, canonical, and
+read by people, and most of what a pass can do needs the parameters, which only the runner
+resolves. So the builder is a compiler that emits a stable, readable form, and the runner
+rewrites its own copy of it once at load, as a processor's decoder turns instructions into
+micro-ops it never shows the program. What is lowered is never the abstract a hash, a lock, or
+a workload id is of.
+
+*Every pass keeps four things,* held by `aeiou-catalog write --all-shapes --same-plan` over
+every committed case and by the pass's own unit tests: every draw's site key; each actor's ops
+in their order (the abstract is the application's call stream); the plan fingerprint and the
+demand; an error where and when it was. A pass that changes structure (a branch removed, code
+moved out of a loop) works on the parsed tree after the sites are annotated, as `group` is
+spliced away: a JSON pointer moved would move a pre-0.40 document's draws.
+
+*Built:* folding (brief item 94): a subexpression of parameters and literals alone, its
+value, on the JSON, with no draw beneath it so no pointer moves.
+
+*Proposed, each built only when a profile of a real workload shows the share it recovers* (the
+rule that held brief item 94's bindings by slot); shares from item 94's profile of
+md-workbench's bench, 2026-12-18:
+
+1. The runner binary built with a profile of the committed cases (PGO): compiler work on the
+   runner, no change to its code or semantics.
+2. A bound handle's resolved path kept (common subexpressions): an `open`, its reads, and its
+   `close` format one path; handles and their targets about 7.5 %.
+3. A loop whose body is one op at an affine offset fused into one node that yields its ops by
+   formula (IOR, much of training's I/O): the walk to each op (`Vm::next_at`) 12.3 %.
+4. A `cond` or `if` whose test folded to a constant replaced by its arm (dead code); on the tree.
+5. Expressions compiled to closures once, in place of a match per node per evaluation, which
+   would subsume 6.
+6. Bindings by slot, a name's value in an array by its index (V38: a name bound once), and loop
+   invariants hoisted; never a draw or an `x @ i`. About 1 to 1.5 %.
+
+The bound on all of it: the bench spends 74.5 % of its samples in system calls, the
+application's API, which no pass may trim.
 
 ### 11. The planned-op stream (exists; one decision; not yet written)
 

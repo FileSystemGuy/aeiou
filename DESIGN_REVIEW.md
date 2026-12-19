@@ -18460,3 +18460,21 @@ dropped 0.7, which slots keep), where slots would rework the VM's scopes and `x 
 re-evaluation of its siblings for perhaps half of that. The rest of the runner's share is the
 walk itself (`Vm::next_at` 12.3 %, the op and its path 6.4 and 5.4), the bookkeeping after an op
 (about 6), and the clock (about 2): an interpreter's walk against md-workbench's compiled loop.
+
+*The lowering as an optimizer (2026-12-18, the user: "the runner is an interpreter ... and the
+builder is a compiler ... we could add an 'optimizer' stage that operates on the compiler's
+intermediate language (the AST) ... Do you think it has high enough value in the short term to
+take action on it, or is this a 'someday' thing?"; queued as brief item 95, "queue it as item
+95").* The user deferred bindings by slot (2b) in the same message. Two corrections to the
+metaphor, accepted with the item: the passes are the runner's, not the builder's (the AST is the
+hashed, canonical, human-read contract, and the parameters most passes need are resolved by the
+runner: Java's split, `javac` emitting a stable form and the JVM optimizing it, which in this
+document's own framing is the decoder of `ARCHITECTURE.md` Part II); and a pass is defined by
+what it keeps (sites, each actor's op order, the fingerprint and demand, an error's place), with
+the same-plan check as the gate, and structural passes on the annotated tree, not the JSON.
+Value judged moderate in the short term on Amdahl's law: 74.5 % of the bench is system calls
+of the application's API, so a perfect optimizer recovers at most the quarter left; what gains
+is small ops on fast storage (md-workbench on disk, 0.77) and dry-run time (a calibration's
+twelve seeds). Hence a queued item with a rule, each pass built when a profile shows its share,
+and PGO, an hour's measurement with no code change, the first to try. The passes and their
+shares are `ARCHITECTURE.md` §10a.
