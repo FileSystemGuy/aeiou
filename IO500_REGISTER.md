@@ -206,6 +206,24 @@ Sources, read at IO500's pins (cloned 2026-12-14, not in the repository):
   pfind's own cost, as find-easy's 1.90 is (its stealing and its `regexec` of every name), not
   storage work the suite leaves out. **A stated limit,** D2's consequence as G30 is: the runner
   has no traffic between ranks to model it with, and it is not I/O.
+- **F25, ior-hard-read's two clusters on loopback NFS are one stalled `open` (stage B,
+  2026-12-18; `rates/nfs300/`, each arm's own timings, aeiou's report, and the client's
+  `/proc/self/mountstats`).** The phase ran at about 0.55 or 0.80 to 0.93 GiB/s in every arm. The
+  slow rounds are the fast rate plus one stall of about 5 s at the phase's start: aeiou's slowest
+  `open` in its two slow rounds 5.18 and 5.25 s (its phase 12.806 and 12.807 s), 0.13 s in its fast
+  round (8.08 s), its slowest read 48 ms in any; IOR's own columns put the unverified IO500's
+  round-1 stall in its open (5.17 s, its reads 8.45 s) and the verified IO500's round-2 stall in
+  its reads (11.98 s against 7.7 to 9.0). Without the stall aeiou's slow rounds run at about
+  0.92 GiB/s, the unverified IO500's fast rounds 0.91 and 0.93: **the phase is at parity**; its
+  median, 0.60, says which rounds stalled. The stall is the storage's, not a client's: the
+  loopback server grants a delegation at nearly every open (since the mount, 5.2 M OPENs, 7.0 M
+  DELEGRETURNs, 14 CLOSEs: a file closes on the client and its delegation goes back later, in
+  bulk; the DELEGRETURNs queued 46,494 s in all), and an open that meets the client's returns
+  waits for them. That link is inferred from the counters, not traced (the server's delegation
+  table and the client's tracepoints are root's). To confirm, should it matter: the NFS rates
+  again with the server's delegations off (`fs.leases-enable = 0`), the two clusters gone if this
+  is so. Any multi-round rate on NFS 4 is to be read with it: the median of a phase that opens
+  once is its rounds' stall count.
 
 How A2 was built (none of it installed on the host): GNU m4 1.4.19, autoconf 2.71, and automake
 1.16.5 from GNU's tarballs into the scratchpad, `aclocal` given the host's macros
@@ -737,7 +755,8 @@ find 1.00; mdtest-hard-stat and -read 0.95, mdtest-easy-delete 0.98, mdtest-hard
 mdworkbench-delete 0.89. The data phases: ior-easy-write 0.87 and ior-hard-write 1.10 (the arms'
 spreads overlap), ior-easy-read 1.04, ior-hard-read 0.60, bimodal in both arms (aeiou 0.547 to
 0.867 GiB/s, the unverified IO500 0.514 to 0.911), its median on aeiou's low mode in two rounds
-of three. find-hard 2.06 and find-easy 3.13, pfind's stealing (F24) at about 52,000 names a
+of three (F25: one `open` stalled about 5 s by the client's delegation returns, in every arm;
+without it the phase is at parity). find-hard 2.06 and find-easy 3.13, pfind's stealing (F24) at about 52,000 names a
 directory. mdworkbench-bench, 0.77 on the disk, is 1.00 here: where storage is the bound the
 runner keeps up, so the disk's metadata gap is the runner's CPU a call (brief item 94).
 
