@@ -740,3 +740,18 @@ spreads overlap), ior-easy-read 1.04, ior-hard-read 0.60, bimodal in both arms (
 of three. find-hard 2.06 and find-easy 3.13, pfind's stealing (F24) at about 52,000 names a
 directory. mdworkbench-bench, 0.77 on the disk, is 1.00 here: where storage is the bound the
 runner keeps up, so the disk's metadata gap is the runner's CPU a call (brief item 94).
+
+The disk again after brief item 94 (2bf0df0: the fold and the two fixes; md-workbench's bench
+13 % less user CPU alone), 2026-12-18 night, the settings of `rates/disk-g33/`
+(`rates/disk-94/`). aeiou's median against the unverified IO500's, then before: mdworkbench-bench
+0.82 (0.77), its rate 409.5 kIOPS against 389, the rounds' ranges [398.6, 420.4] and [373.6,
+401.5] barely overlapping; mdworkbench-create 0.99 (0.89) and -delete 0.95 (0.93);
+mdtest-easy-write 0.94 (0.84), -stat 0.88 (0.85), -delete 0.91 (0.90); mdtest-hard-write 1.00
+(1.03), -stat 0.94 (0.86), -read 0.96, -delete 1.02 (0.96); the formula 33.47 against 32.82
+(1.02). The client CPU of aeiou's arm 1,611 s against 1,648 (the unverified IO500's 1,430 and
+1,454). The IO500 arms moved as much between the two nights (mdtest-easy-write 404 to 372 kIOPS),
+so a phase's ratio within about 0.05 of before is the rounds' noise; what holds is the bench's
+rate, up 5 %, and the gap left there, 0.82, the interpreter's walk to each op (`ARCHITECTURE.md`
+§10a, brief item 95). One round of aeiou's mdtest-hard-read ran from the page cache (373 kIOPS
+in 1.6 s against 43 and 44 in 14 s, the same 2,438,849 ops): no arm drops caches, so which files
+an earlier phase's writes left resident varies by round; the median is the other two rounds'.
