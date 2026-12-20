@@ -174,24 +174,35 @@ def shared_prefix(flat, per, model=None, pooled=False):
     return best
 
 
-def main_blocks(path):
+def cuts(flat, kept):
+    """Counts in `kept` the length each main-agent prompt of a session keeps of the previous one of its
+    model when it cuts it, in blocks."""
+    last = {}
+    for g, r in flat:
+        if g >= 0:
+            continue
+        h, p = r["hash_ids"], last.get(r["model"])
+        if p is not None and 0 < common(p, h) < len(p) - 1:
+            kept[common(p, h)] += 1
+        last[r["model"]] = h
+
+
+def most_kept(kept):
     """The main agent's prefix, in blocks: the length a main-agent prompt most often keeps of
     the previous one of its model when it cuts it (a restart keeps its tools and system prompt;
     511 blocks, 32,704 tokens, in 134 of the 062126 build's cuts, no other length above 19)."""
+    return kept.most_common(1)[0][0] if kept else 0
+
+
+def main_blocks(path):
+    """`most_kept` over the corpus at `path`."""
     kept = collections.Counter()
     with open(path) as f:
         for line in f:
             flat = []
             flatten(json.loads(line)["requests"], flat)
-            last = {}
-            for g, r in flat:
-                if g >= 0:
-                    continue
-                h, p = r["hash_ids"], last.get(r["model"])
-                if p is not None and 0 < common(p, h) < len(p) - 1:
-                    kept[common(p, h)] += 1
-                last[r["model"]] = h
-    return kept.most_common(1)[0][0] if kept else 0
+            cuts(flat, kept)
+    return most_kept(kept)
 
 
 def main_prefix(flat, blocks, model=None):

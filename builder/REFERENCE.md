@@ -956,6 +956,15 @@ and 2026-10-08, §3.63, at 2 GiB and 6 GiB of engine KV, §3.64). A fit of what 
 holds records the engine it was fitted at (pool, model, CPU tier, slots) as its parameter
 file's `provenance`; `agentx.py holds` checks a replay's holds against a simulation of the
 engine's prefix cache, and `agentx.py log` writes the reduced server log the kit keeps.
+A prompt trace's format is read apart from its structure (2026-12-19, brief items 74 and 96,
+`DESIGN_REVIEW.md` §3.100, "Item 74: a session drawn as a tree of the corpus"): `kit/read_agentx.py`
+writes the AgentX corpus as the common prompt trace, whose format `kit/prompt_trace.py` states and
+checks line by line (a header, then a request a line: session, node, parent, times, tokens, model,
+and block ids; null for what a source does not record), and `kit/trees.py fit` reads only that and
+writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 59,453 numbers).
+Another source needs a reader of its own and nothing else. **The trees are not used yet:** the abstracts
+and `kit/heldout.py` still draw from `kit/sessions.fit.json`, below, until item 74's next steps.
+
 `agentx.py sessions` writes the session generator's fit (`kit/sessions.fit.json`, brief item 71:
 classes of sessions by mean prompt, quantile tables of their requests, step kinds, batches, and
 gaps, a class's per-session draws as its values and the main agent's gaps by the band of the

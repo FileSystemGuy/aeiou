@@ -55,6 +55,7 @@ The fits are `agentx.py sessions CORPUS --half even|odd -o FIT` and `agentx.py s
 import argparse, array, bisect, collections, heapq, itertools, json, math, multiprocessing, os, random, re, statistics, sys
 
 import agentx
+from trees import lanes
 
 BL, CT = agentx.BLOCK, 256
 PER = CT // BL
@@ -446,78 +447,6 @@ def replay(corpus, seed, streams=64, slots=16, pools=(-1, 6291456, 12582912), ra
         res.append(dict(pool=pool, reads=rd, writes=wr, preempted=pre))
     return dict(form=form, seed=seed, streams=streams, slots=slots, K=K, window=W, measured=len(M), req_per_s=len(M) / W,
                 util=busy / (slots * W), mean_prompt=sum(R[j]['inn'] for j in M) / max(1, len(M)), pools=res)
-
-
-def lanes(fl, sp, pre):
-    """A corpus session (`agentx.flatten`'s, in time order) in the KV abstract's terms, for `point`
-    (brief item 74, step 3, 2026-12-07): each request's `id` (its place), `kept`, and `after`, as
-    `generate` gives them. The corpus records each request's agent but not what it waited for, so the
-    waits are inferred as `agentx.py sessions` infers batches: a request waits on its agent's previous
-    one, the gap between them its delay; a sub-agent's first on the main agent's request last started
-    before it; the main agent's first request after a synchronous batch (sub-agents whose spans overlap,
-    no main request inside it) also on each member's last. A delay is the time from that request's end
-    (`t` + `api_time`) to this one's start, 0 when they overlap. `kept` is the longest prefix its own
-    agent sent before; a sub-agent's first, of the main agent's prompts but its first or the
-    sub-agents' shared prefix `sp`; the main agent's, of its own and its shared prefix `pre` (a short
-    first prompt is a side call sharing nothing, the second starts with `pre`). Returns how many delays
-    were clamped at 0."""
-    def chained(h):
-        out, x = [], None
-        for b in h:
-            x = hash((x, b))
-            out.append(x)
-        return out
-
-    def longest(ch, *sets):
-        n = 0
-        while n < len(ch) and any(ch[n] in z for z in sets):
-            n += 1
-        return n
-    end = [q['t'] + q.get('api_time', 0.0) for _, q in fl]
-    clamped = [0]
-
-    def wait(j, t):
-        d = t - end[j]
-        clamped[0] += d < 0
-        return (j, max(0.0, d))
-    grp = collections.defaultdict(list)
-    for n, (g, q) in enumerate(fl):
-        grp[g].append(n)
-    joins = collections.defaultdict(list)          # a main request's id: the members' last requests it waits on
-    main = grp.get(-1, [])
-    S = sorted((fl[v[0]][1]['t'], max(end[i] for i in v), g) for g, v in grp.items() if g >= 0)
-    i = 0
-    while i < len(S):
-        j, e = i, S[i][1]
-        while j + 1 < len(S) and S[j + 1][0] < e:
-            j += 1
-            e = max(e, S[j][1])
-        if not any(S[i][0] + 1 < fl[m][1]['t'] < e for m in main):
-            nxt = next((m for m in main if fl[m][1]['t'] >= e), None)
-            if nxt is not None:
-                joins[nxt] += [grp[g][-1] for _, _, g in S[i:j + 1]]
-        i = j + 1
-    own = collections.defaultdict(set)              # a group's prompts sent, by their chained prefixes
-    pub, shared = set(), (set(chained(pre)), set(chained(sp)))
-    last, mains = {}, []
-    for n, (g, q) in enumerate(fl):
-        h, t = q['hash_ids'], q['t']
-        ch = chained(h)
-        if g not in last:
-            q['kept'] = longest(ch, shared[0]) if g < 0 else longest(ch, shared[1], pub)
-            q['after'] = [] if g < 0 else [wait(mains[-1], t)] if mains else []
-        else:
-            q['kept'] = longest(ch, own[g], shared[0]) if g < 0 else longest(ch, own[g])
-            q['after'] = [wait(last[g], t)] + [wait(m, t) for m in joins.get(n, ())]
-        q['id'] = n
-        q.setdefault('kind', '')
-        own[g].update(ch)
-        if g < 0:
-            if g in last:
-                pub.update(ch)
-            mains.append(n)
-        last[g] = n
-    return clamped[0]
 
 
 class Lmc:
