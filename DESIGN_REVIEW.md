@@ -18478,3 +18478,138 @@ is small ops on fast storage (md-workbench on disk, 0.77) and dry-run time (a ca
 twelve seeds). Hence a queued item with a rule, each pass built when a profile shows its share,
 and PGO, an hour's measurement with no code change, the first to try. The passes and their
 shares are `ARCHITECTURE.md` §10a.
+
+**Item 74: a session drawn as a tree of the corpus, approved (2026-12-19; the user's "Proceed with
+option 1", "we should not be modelling each session independently, but as part of the session tree,
+using that part's traits", "yes, rebuild the trees with detours as child sessions", and "yes, write
+up the design, starting with the library size"; approved the same day, "Yes, amend the note, queue
+the digest, commit both, start the fit"). Not built yet: every number below is a
+scratch prototype's** (`~/MLPerfStorage/item74-trees-2026-12-19/`, outside the repository), 12
+seeds a side at Scout's point, `sessions_copy` 190, the bands `point.tolerances.json`'s.
+
+*The fault.* The generator draws a session's traits from tables, each apart from the others, and
+item 74 has mended the links that broke one at a time (the second prompt by the first's length, a
+session's row, its pace, the opening). More were broken: in the corpus a sub-agent's mean prompt
+says nothing of its number of requests (rank correlation 0.01, the generator's 0.26) and much of
+its waits (0.61 against 0.14); 29 % of sub-agents of six or more requests ever wait over 20 s,
+the generator's 63 %. Two single causes were tried in the engine and refused: a sub-agent's waits
+alone, and its waits and replies, real ones included (late loads 137 to 148 chunks a request
+against 106).
+
+*The proposal (the user's).* A synthesized session takes one of the corpus's session trees whole:
+the main agent and its sub-agents, where each starts, which requests wait for it, how many requests
+each makes, and each node's own traits. Its events are drawn fresh from those traits: every wait,
+reply, and prompt increment, where its irregular steps fall, its arrival, and all its content. No
+distance between sessions is needed, and the classes, the batches, and most tables go.
+
+*A detour is a child session.* Asked what tells the LLM that a detour has ended, the corpus answered
+that nothing does: they are requests of the agent's software, sharing no block with the context,
+which goes on afterwards. In time, the requests of a detour of two or more overlap in 94 % of the
+main agents' and 97 % of the sub-agents', where the kit plays them one after another. **The
+corpus side of the comparison has the same fault**, so the verdict could not show it. Rule: a
+thread that shares no block with any prompt before it, of at most 10 requests (the limit a choice),
+an older thread going on after its start, is a child of that node; the parent's next request waits
+for it unless it began within a second of it or before its end. 6,979 children, 97 % of one
+request, the median 46 blocks, 96 % waited for; irregular steps fall from 4,802 to 3,071 in main
+agents and from 10,386 to 867 in sub-agents. Corrected so, the corpus's counts move by 1.2 % at
+most and each request's loads by W1 0.7 %: the gain is a simpler model, not a nearer one. What the
+detours are for is not in the corpus (no text); that they are tools' own requests is a guess.
+
+*Three classes of session, one node (the user's: "formalizing them as a 3rd class of sessions that
+use the same session-node-and-traits structure").* A **main** session meets a human and tools,
+and starts from the shared system prompt; a **sub-agent** meets tools, and starts from its
+session's shared prefix or the main agent's context; a **helper**, the detour above, starts from
+nothing shared and is one request 97 times in 100. All three have the same traits, each class its own
+values. The helper is a new kind of branch: it hangs off either of the others (most off
+sub-agents, so the tree has a third level), inherits no context, and has no children of its own
+in this corpus. Whether its parent waits is a property of a branch, not of a class (96 % of helpers, 54 %
+of sub-agents). Two behaviours show among them, one class kept: 67 % are of 31 to 60 blocks, often in
+pairs, beginning as their parent ends and waited for 99 % of the time; 3 % are of 12 blocks or
+fewer, their replies short, waited for 63 %. The limit of 10 requests hardly binds: the longest
+found has 9, and 21 have more than 4.
+
+*The library's size*, the first question asked. Today's fit is 6,191 numbers.
+
+| library | numbers, about | each request's loads, W1 (≤ 10 %) | stores, W1 (≤ 10 %) | verdict |
+|---|---|---|---|---|
+| today's generator | 6,191 | 13.7 % | 7.7 % | outside |
+| trees, detours as children | 80,900 | 7.2 % | 6.8 % | holds |
+| the children a count a node and a shared pool of 300 groups a kind | 59,600 | 6.5 % | 5.0 % | holds |
+| and the other irregular steps pooled likewise | 55,700 | 11.3 % | 16.2 % | outside |
+| **proposed: the second, the node's irregular steps in their own order at random places, the shapes tables of 101 values** | **60,400** | **5.4 %** | **5.6 %** | **holds** |
+
+The proposed one's counts: requests −1.6 %, G3's loads −0.1 %, stores +0.4 %; KS D 0.019 and 0.038
+(≤ 0.05). Two things did not shrink. A node's own range (its shortest and longest wait and reply):
+replaced by two standard deviations either side, on an earlier form of the trees, loads were 36 %
+too many. And its large irregular steps, whose size belongs to their session: pooled, stores were
+11 % too many. The machine is not the limit: the abstracts are 2.8 and 3.1 MB today, and 60,400
+small integers add about 0.4 MB to each. The limits are review, and not becoming a replay.
+
+*What a node holds*: its requests; its first prompt's blocks and how many of them come from the
+shared prefix or the main agent's context; for a sub-agent, the main agent's request it follows, its
+delay, and whether a later request waits for it; its prompt's mean growth; the logs' mean, spread,
+least, and greatest of its waits and of its replies; its number of child groups; and its irregular
+steps, each a lag, a share kept, and its new blocks. Shared by all nodes of a kind: the shapes of the
+waits, the replies, and the growth, the opening by position, and the pool of child groups. A node of
+fewer than six requests takes its siblings' spread, or its kind's.
+
+*In the abstract.* No contract change is expected; this is read from the script, not built. The
+library is flat parameter arrays with offsets, as `sv` is now. A child is a `parallel` of its
+parent's step, joined or not, as a batch is; of 914 sub-agents waited for, 912 are waited for by the
+main agent's next request, which is what a joined `parallel` does, and the other two would be
+approximated. Irregular steps and child groups are placed without a shuffle, which the contract
+lacks: at each step the chance is what is left of them over the places left, carried by `prev`.
+A lag reads the agent's own earlier prompt (`tl.entry`), the pool then holding the first prompt
+too. **To settle while building:** an exponential, which the integer expressions lack (a table
+with interpolation); and the main agent's human label, which the measured groups `ttft` and `turn`
+need and a node's one wait distribution no longer draws: proposed, the label `gaps.py`'s classifier
+gives the drawn wait, which it decides on the wait alone; its share of human waits, and so the turns
+a session, have not been compared.
+
+*What still differs.* (1) Held out, trees of one half against the other half's sessions: each
+request's loads W1 7.6 % one way and 11.6 % the other, outside, where the corpus's halves are 7.4 %
+apart; stores 6.5 and 7.6 %. Today's generator, against the uncorrected corpus, was 9.5 and 18.0 %.
+The halves' own counts differ by 20 to 24 %, so counts cannot judge this. The library was chosen
+after seeing whole-corpus results; the held-out runs are of the form before the short tables. (2)
+Late sub-agent requests load 140 chunks against 121, mostly those of large prompts: better than
+today's, not explained. (3) A variant drawing a node's own values in place of the distributions
+loaded 14 % too few on an earlier form; not explained. (4) The children all served by one
+model, where 27 % of the main agents' detours and 41 % of the sub-agents' went to another, whose
+blocks could not be shared; they share none here either, so the difference is the load on G1 and
+the prefill.
+
+*Scale, subsets, and other corpora (the user's debate, for later).* Trees independent of each other
+are assumed, not shown: the corpus starts every session at 0 and numbers its blocks a session at a
+time, so any link between sessions was erased. Independence allows a representative subset, not a
+convenient one: ten of the 393 trees hold 27 % of the requests, and the corpus's two halves by
+parity differ by 20 % and more. Of three halves taken evenly by size (about 31,000 to 33,000
+numbers), two hold every band and the third is just outside (stores +7.2 % against ±7 %, D 0.052
+against 0.05). So the whole library is proposed now, and a subset only with its own verdict. One
+engine starts 401 sessions at Scout's point, so a run of many repeats each tree's shape with fresh
+events and content; scale adds no kind of session the corpus lacks. Trees of another trace may join
+the library if its agent software, its tokens' count, and its record of sub-agents and content allow
+the same fit; fidelity is then to a declared mixture whose weights are the WG's, the list of trees
+pinned by the lock and never the submitter's. One file a tree would serve that, and is proposed
+when a second source exists.
+
+*A trace's format apart from its structure (the user's: the WG has 19 prompt traces from the
+internet, each of its own format, "ideally we would be able to translate those formats into a
+common intermediate format").* Two steps with a document between them. A **reader**, one a format,
+knows fields, clocks, and units, and nothing of agents' behaviour; it writes a **prompt trace**. The
+**fit** reads only that, and names no source. The prompt trace, version 1, is JSON Lines: a header,
+`aeiou_prompt_trace: 1`, with the source, the tokens a block, and where block ids and clocks hold
+(`session` or `trace`); then a line a request, a session's together in time order: `session`,
+`node` (0 the main session), `parent`, `start_s`, `service_s`, `in_tokens`, `out_tokens`, `model`,
+and `blocks`, the prompt's block ids. What a source does not record is null, never guessed by its
+reader, and the fit refuses, by name, a trace that lacks what a trait needs. A reader writes the
+nodes its source records; helpers are found by the fit, since no source need know them.
+AgentX's is the first reader. Version 1 is fitted to one source, so the second will probably change
+it. In the kit and in Python now; its place among the suite's tools, and its language, are brief
+item 96's.
+
+*In order, each test first:* (1) the reader and the fit, in place of `agentx.py sessions`;
+(2) `heldout.py`: `lanes` with the children, `generate` by trees, held to the prototype's numbers;
+(3) both KV abstracts, link 1 judged again; (4) the demand moves, so Scout's `sessions_copy` is
+recalibrated (brief item 90) and every shape of both agentx-tiered cases and Scout measured again,
+shown before any push; (5) the verdict and the held-out check rerun at the new point, the READMEs'
+Characteristics and Fidelity with them. The tolerance file does not change.

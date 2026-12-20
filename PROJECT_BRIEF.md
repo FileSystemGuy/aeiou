@@ -1857,7 +1857,13 @@ numbers; the order is this note's.
     at 160). **Left:** sub-agent steps 6+ loading about 50 % more than the corpus's at equal
     prompts (a G2 residency effect, to diagnose); main step 21+ still 16 % of the window against
     23 %; breaks spread over too many sessions; whether the D bound (0.05) should follow the
-    corpus's own noise (its halves differ by D 0.066), the user's to decide.
+    corpus's own noise (its halves differ by D 0.066), the user's to decide. **Resumed 2026-12-19**
+    (`DESIGN_REVIEW.md` §3.100, "Item 74: a session drawn as a tree of the corpus, approved"): a
+    synthesized session takes a corpus session tree whole, its events drawn fresh, its detours a
+    third class of session, helpers; in scratch it holds every band (each request's loads W1 5.4 %,
+    stores 5.6 %). Design approved, the build begun: the prompt trace's reader and the fit, then
+    `heldout.py`, both abstracts, and the recalibration. Left after it: the held-out loads one way (W1
+    11.6 %) and late sub-agent loads (140 chunks a request against 121).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
@@ -2625,6 +2631,21 @@ numbers; the order is this note's.
     bindings by slot and loop invariants hoisted (brief item 94's 2b, deferred by the user the
     same day). Each is built only when a profile of a real workload shows the share it
     recovers; the cheapest to measure first is PGO.
+96. **A digest of prompt traces (raised by the user 2026-12-19: "what we're doing is actually
+    'reverse engineering' how something like claude code works", and the WG's 19 prompt traces
+    from the internet, each in its own format; "queue the digest"; queued, not started;
+    `DESIGN_REVIEW.md` §3.100, "Item 74: a session drawn as a tree of the corpus, approved").**
+    `aeiou-trace` reads system calls and object requests, and no prompt trace. Proposed: (1) a
+    reader a format, each writing the common prompt trace that item 74's build begins with
+    AgentX's; (2) a digest over it that labels each request by the rule that explains it (goes on,
+    a sub-agent's first, a helper, a cut) and reports the share no rule explains, the measure of
+    whether the session tree covers a new agent framework (about 4 % of AgentX's requests are
+    irregular steps today); (3) the tree fit and its judgment, from the kit; (4) a record a framework
+    and version, as `applications/` has for traced applications. Rules are sought first in a
+    framework's source where it is open, then by controlled sessions with their requests logged,
+    then in a trace; what people and models do (waits, replies) stays a distribution. Only what
+    changes which blocks are read, written, or idle is in scope. One corpus does not show that the
+    three classes are general: that waits for a second framework. Relates to items 48 and 92.
 
 ## 7. Environment
 
