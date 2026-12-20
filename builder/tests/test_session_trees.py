@@ -153,6 +153,14 @@ def test_the_fit_takes_a_half_and_refuses_what_it_cannot_fit(tmp_path):
     assert r.returncode != 0 and "session s0: node 2 is a sub-agent's sub-agent" in r.stderr
 
 
+def test_the_fit_keeps_how_growth_goes_through_a_session_and_the_longest_prompt(tmp_path):
+    """The main agent's plain steps by the tenth of its requests they fall in, against all of theirs."""
+    _, f = _fit(tmp_path, [_session(), _session()])
+    assert f["longest"] == 30 and "longest" not in f["trees"][0]
+    mean = 17 / 6                                                             # requests 1, 2, 3, 4, 6, 7 of 8 grew by 5, 4, 2, 4, 1, 1
+    assert f["growth_tenths"] == [pytest.approx(x, abs=1e-3) for x in (1, 5 / mean, 4 / mean, 2 / mean, 1, 4 / mean, 1, 1 / mean, 1 / mean, 1)]
+
+
 def test_the_fit_says_how_large_it_is(tmp_path):
     r, f = _fit(tmp_path, [_session()])
     assert "1 trees, 2 sub-agents, 2 helper groups" in r.stdout and "numbers" in r.stdout
@@ -190,3 +198,111 @@ def test_lanes_make_the_next_request_wait_for_a_helper_it_did_not_overlap(kit):
     assert [parent[g] for g in h] == [-1, -1] and [g for g, _ in fl[:5]] == [-1, -1, h[0], h[1], -1]
     assert [q["after"] for _, q in fl[2:5]] == [[(1, 0.0)], [(1, pytest.approx(0.1))], [(1, 8.0), (2, 5.0), (3, pytest.approx(3.9))]]
     assert [q["kept"] for _, q in fl[2:5]] == [0, 0, 20]
+
+
+def _generated(kit, f, n=40):
+    return [kit("trees").generate(f, seed) for seed in range(n)]
+
+
+def test_a_generated_session_is_one_tree_whole_with_its_events_drawn(tmp_path, kit):
+    """Every session of the generator has a tree's branches, its requests, and its helpers; no two their timing."""
+    _, f = _fit(tmp_path, [_session()])
+    t = f["trees"][0]
+    out = _generated(kit, f)
+    assert kit("trees").generate(f, 3) == out[3] and len({q["in"] for fl, _, _ in out for _, q in fl}) > 3
+    for fl, sp, pre in out:
+        by = {}
+        for g, q in fl:
+            by.setdefault(g, []).append(q)
+        assert len(sp) == 4 and len(pre) == 10
+        assert [len(by[g]) for g in (-1, 0, 1)] == [8, 3, 1]
+        assert [q["t"] for _, q in fl] == sorted(q["t"] for _, q in fl)
+        assert by[-1][0]["hash_ids"][:10] == pre and by[-1][0]["kept"] == 10 and len(by[-1][0]["hash_ids"]) == 15
+        assert by[0][0]["hash_ids"][:4] == sp and by[0][0]["kept"] == 4
+        at = {q["id"]: (g, i) for g, v in by.items() for i, q in enumerate(v)}
+        waits = lambda q: sorted(at[j] for j, _ in q["after"])
+        assert waits(by[0][0]) == [(-1, 2)] and waits(by[1][0]) == [(-1, 4)]          # where the branches start
+        assert [g for g in (0, 1) for q in by[-1] if (g, len(by[g]) - 1) in waits(q)] == [0]    # and the one waited for
+        assert (0, 2) in waits(by[-1][3])
+        helpers = [g for g in by if g >= kit("trees").HELPER]
+        assert 2 <= len(helpers) <= 3
+        for g in helpers:
+            assert by[g][0]["kept"] == 0 and not set(by[g][0]["hash_ids"]) & {b for h, q in fl if h != g for b in q["hash_ids"]}
+        for g, q in fl:
+            assert q["in"] == 64 * len(q["hash_ids"]) and q["out"] >= 1 and 0 <= q["kept"] <= len(q["hash_ids"])
+            assert q["t"] == pytest.approx(max((by[at[j][0]][at[j][1]]["t"] + by[at[j][0]][at[j][1]]["api_time"] + d for j, d in q["after"]), default=0.0))
+
+
+def test_a_generated_node_has_its_irregular_steps_in_order_at_random_places(tmp_path, kit):
+    _, f = _fit(tmp_path, [_session()])
+    f["longest"] = 1000
+    f["trees"][0]["main"].update(requests=12, units=[[["a", 1, 0.5, 3]], [["a", 1, 0.25, 1], 1, ["e", 3, 0, 2]], [["s", 1, 10, 6]]])
+    places = set()
+    for fl, sp, pre in _generated(kit, f):
+        kinds = "".join(q["kind"] or "-" for g, q in fl if g == -1)
+        assert kinds[:2] == "-e" and len(kinds) == 12
+        assert kinds.replace("e", "") == "-aas"
+        assert "ae" in kinds
+        places.add(kinds)
+        h = [q for g, q in fl if g == -1]
+        s = kinds.index("s")
+        assert h[s]["hash_ids"][:10] == pre and len(h[s]["hash_ids"]) == 16
+        b = [i for i, k in enumerate(kinds) if k == "a"][1]                    # its unit: the cut, a plain step, the return
+        assert h[b + 2]["kept"] == len(h[b - 1]["hash_ids"]) and h[b + 2]["hash_ids"][:-2] == h[b - 1]["hash_ids"]
+    assert len(places) > 5
+
+
+def test_a_generated_wait_and_reply_stay_in_the_node_s_own_range(tmp_path, kit):
+    """Their logs are the node's mean and deviation over the class's shape, half a deviation past its own extremes at most."""
+    _, f = _fit(tmp_path, [_session()])
+    m = f["trees"][0]["main"]
+    m.update(wait=[2.0, 0.5, 1.0, 2.5], reply=[5.0, 1.0, 4.0, 6.0])
+    f["opening"]["main"] = {"wait": [0.0] * 8, "reply": [0.0] * 8}
+    for fl, _, _ in _generated(kit, f):
+        q = [q for g, q in fl if g == -1]
+        assert all(math.exp(0.75) - 1e-6 <= min(d for _, d in x["after"]) <= math.exp(2.75) + 1e-6 for x in q[2:])
+        assert all(int(math.exp(3.5)) <= x["out"] <= math.exp(6.5) for x in q[1:])
+
+
+def test_a_sub_agent_s_first_prompt_from_the_main_agent_s_context(tmp_path, kit):
+    """`context` past the shared prefix: the longest main prompt sent by then, as far as the corpus's sub-agent held it."""
+    _, f = _fit(tmp_path, [_session()])
+    f["trees"][0]["subs"][0].update(context=12, first=20)
+    for fl, _, _ in _generated(kit, f, 5):
+        sent = [q["hash_ids"] for g, q in fl if g == -1][:3]
+        first = next(q for g, q in fl if g == 0)
+        assert first["kept"] == 12 and first["hash_ids"][:12] == max(sent, key=len)[:12] and len(first["hash_ids"]) == 20
+
+
+POINT = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000, prefill_b_ns=1000, prefill_c_fs=0,
+             decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4, g1_window_bytes=0, chunk_bytes=1, g2_bytes=8, g3_bytes=1 << 20)
+
+
+def test_the_point_takes_the_trees_and_the_common_trace_whole_or_a_half(tmp_path, kit):
+    """`heldout.py point`: `--fit` a trees file, `--trace` the corpus as the common trace, its helpers in lanes of their
+    own; `--half` one half of its sessions, for a fit judged on the other."""
+    _, f = _fit(tmp_path, [_session(), _session()])
+    pf = tmp_path / "p.json"
+    pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in POINT.items()}}))
+    rows = {}
+    for name, how in (("gen", ("--fit", tmp_path / "trees.json")), ("all", ("--trace", tmp_path / "trace.jsonl")),
+                      ("odd", ("--trace", tmp_path / "trace.jsonl", "--half", "odd"))):
+        r = _run("heldout.py", "point", *how, "--params", pf, "--seed", 1, "--detail")
+        assert r.returncode == 0, r.stderr
+        rows[name] = json.loads(r.stdout)
+        assert rows[name]["requests"] > 0 and len(rows[name]["per"]) == rows[name]["requests"]
+    assert (rows["gen"]["form"], rows["all"]["form"], rows["odd"]["form"]) == ("point", "point.corpus", "point.corpus.odd")
+    r = _run("heldout.py", "point", "--fit", tmp_path / "trees.json", "--half", "odd", "--params", pf, "--seed", 1)
+    assert r.returncode == 2 and "--half is of a --trace" in r.stderr
+
+
+def test_the_corpus_is_read_from_the_common_trace_by_place(tmp_path, kit):
+    _fit(tmp_path, [_session(), [_q(0, [1, 2], 3)], _session()])
+    ho = kit("heldout")
+    c = ho.Corpus(str(tmp_path / "trace.jsonl"))
+    assert len(c.off) == 3 and c.mb == 10
+    fl, sp = c.session(1)
+    assert [g for g, _ in fl] == [-1] and fl[0][1]["hash_ids"] == [1, 2] and sp == []
+    import random
+    assert {c.pick(random.Random(i), "even") for i in range(30)} == {0, 2} and {c.pick(random.Random(i), "odd") for i in range(9)} == {1}
+    assert {c.pick(random.Random(i)) for i in range(40)} == {0, 1, 2}

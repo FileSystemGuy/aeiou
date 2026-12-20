@@ -19,7 +19,8 @@ its own, and never an event:
                    follows, `delay` seconds after its end; `join`, the main request that waits for it, or null
   shared           the sub-agents' shared prefix, in blocks
 
-and of all of them `main_prefix`; `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
+and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; `growth_tenths`, the main agent's plain steps
+by the tenth of its requests they fall in, over all of theirs; `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
 `shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each; and `opening`,
 the mean log by position (`pos_edges`) against the node's own.
 
@@ -27,6 +28,8 @@ A step is `[kind, lag, share, new]`: `e` goes on from the prompt `lag` requests 
 its blocks; `s` starts over from `share` blocks, a count, of the shared prefix. `e` at lag 1 is a plain step, its
 growth drawn from `growth` and the shape; a run of them in a unit is written as its length, and those
 outside the units are what is left of `requests`.
+
+`generate` is the reference generator the KV abstracts are held to: one tree, drawn uniformly, whole, its events drawn.
 """
 import argparse
 import bisect
@@ -36,6 +39,7 @@ import json
 import math
 import multiprocessing
 import os
+import random
 import statistics
 
 import agentx
@@ -257,7 +261,7 @@ def tree(requests, main_prefix):
         prompts = [q_(n)["hash_ids"] for n in v]
         return {"requests": len(v), "first": len(prompts[0]), "kept": agentx.common(shared, prompts[0]), "units": steps(prompts, shared),
                 "wait": [max(0.0, q_(n)["t"] - max(end[j] for j, _ in q_(n)["after"])) for n in v[1:]],
-                "reply": [max(1, q_(n)["out"]) for n in v], "helpers": []}
+                "reply": [max(1, q_(n)["out"]) for n in v], "helpers": [], "longest": max(map(len, prompts))}
     subs = sorted(g for g in by if 0 <= g < HELPER)
     nodes = {g: node(g, pre if g < 0 else sp) for g in [-1] + subs}
     place, last = {n: i for i, n in enumerate(by[-1])}, {by[g][-1]: g for g in subs}
@@ -365,6 +369,19 @@ def traits(trees):
     return opening, {c: {k: table(c, k) for k in ("wait", "reply", "growth")} for c in CLASSES}
 
 
+def growth_tenths(trees):
+    """The main agents' plain steps by the tenth of the requests, each tenth's mean over all of theirs (1 for none)."""
+    by = [[] for _ in range(10)]
+    for t in trees:
+        m = t["main"]
+        for i, s in enumerate((s for u in m["units"] for s in u), 1):
+            if tuple(s[:2]) == PLAIN:
+                by[i * 10 // m["requests"]].append(s[3])
+    every_ = [x for v in by for x in v]
+    mean = statistics.mean(every_) if every_ else 0
+    return [round(statistics.mean(v) / mean, 3) if v and mean else 1.0 for v in by]
+
+
 def pools(trees):
     """The helpers taken out of the trees, a count a node left, as each class's pool of groups."""
     groups = {"main": [], "sub": []}
@@ -373,7 +390,7 @@ def pools(trees):
             by = collections.defaultdict(list)
             for h in x["helpers"]:
                 by[h.pop("at")].append(h)
-                h["units"] = [counted(u) for u in h["units"]]
+                h["units"] = [u for u in map(counted, h["units"]) if u != [1]]
             groups[c] += by.values()
             x["helpers"] = len(by)
             units = [counted(u) for u in x["units"]]
@@ -402,9 +419,131 @@ def fit(path, half=None, jobs=1):
             trees = p.map(_tree, work, chunksize=1)
     else:
         trees = list(map(_tree, work))
+    longest = max((x.pop("longest") for _, x, _ in every(trees)), default=0)
+    tenths = growth_tenths(trees)
     opening, shapes = traits(trees)
     return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": prefix,
-            "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}
+            "longest": longest, "growth_tenths": tenths, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}
+
+
+AGAIN = 0.2                                      # the deviation of the log of what a tree gives once: a delay, a first wait
+PLANNED_S, PLANNED_TOKEN_S = 1.0, 0.03           # a request's service where nothing serves it: the order drawn, no more
+MOST = {"wait": 12.0, "reply": 11.0}             # the greatest log drawn, whatever the opening adds
+
+
+def generate(f, seed):
+    """One session of the trees `f` at `seed`, as `heldout.point` takes it: (its [(group, request)] in planned time order, the
+    sub-agents' shared prefix, the main agent's), a request with its `kept` blocks, its step's `kind`, its `id`, and
+    `after`, the (id, delay) pairs it waits for. A tree is taken whole: its branches, its requests a node, the order of
+    each node's irregular steps. Drawn: their places among the plain ones, the growth of those, every wait and reply,
+    the helpers (a node's count of groups of the pool, each after a request of its own), and the delays."""
+    r = random.Random(seed)
+    t = f["trees"][r.randrange(len(f["trees"]))]
+    ids, size = itertools.count(), f["block_tokens"]
+
+    def fresh(n):
+        return [next(ids) for _ in range(max(0, n))]
+    pre, sp, fl = fresh(f["main_prefix"]), fresh(t["shared"]), []
+
+    def value(x, c, k, position):
+        """A wait or a reply (`k`) of node `x`, of class `c`, at its request's position, from 1."""
+        opening = f["opening"][c][k][band(position)]
+        if c == "main" and position == {"wait": 2, "reply": 1}[k]:
+            return math.exp(x[k + "0"] + opening + r.gauss(0, AGAIN))
+        mean, sd, least, greatest = x[k]
+        v = min(greatest + sd / 2, max(least - sd / 2, mean + sd * r.choice(f["shapes"][c][k])))
+        return math.exp(min(MOST[k], v + opening))
+
+    def placed(x, c):
+        """The node's steps after its first, plain ones as None."""
+        second = x["second"] if c == "main" else []
+        flat = lambda u: [y for s in u for y in ([None] * s if isinstance(s, int) else [s])]
+        left = x["requests"] - 1 - len(flat(second)) - sum(len(flat(u)) for u in x["units"])
+        n = left + len(x["units"])
+        at, units = set(r.sample(range(n), len(x["units"]))), iter(x["units"])
+        return flat(second) + [s for i in range(n) for s in (flat(next(units)) if i in at else [None])]
+
+    def prompts(x, c, first, kept, shared):
+        """The node's prompts, (prompt, blocks kept, kind), each drawn as its time comes."""
+        sent = [first]
+        yield first, kept, ""
+        for s in placed(x, c):
+            i = len(sent)
+            kind, lag, share, new = s or ("e", 1, 0, None)
+            if kind == "s":
+                kept = min(share, len(shared))
+                h = shared[:kept] + fresh(max(1, new))
+            else:
+                q = sent[max(0, i - lag)]
+                if kind == "e":
+                    if new is None:
+                        new = round(x["growth"] * r.choice(f["shapes"][c]["growth"]) * (f["growth_tenths"][i * 10 // x["requests"]] if c == "main" else 1)) if x["growth"] is not None else 1
+                    kept = max(1, min(len(q), f["longest"] - 1)) if q else 0
+                    new = max(1, new)
+                else:
+                    kept = min(len(q), round(share * len(q)))
+                    new = max(0 if kept else 1, new)
+                h = q[:kept] + fresh(min(new, f["longest"] - kept))
+            sent.append(h)
+            yield h, kept, kind
+
+    def emit(g, prompt, start, reply, after):
+        h, kept, kind = prompt
+        out, i = max(1, int(reply)), len(fl)
+        service = PLANNED_S + PLANNED_TOKEN_S * out
+        fl.append((g, {"t": start, "in": len(h) * size, "out": out, "hash_ids": h, "api_time": service, "model": "m", "type": "n",
+                       "kept": kept, "kind": kind, "id": i, "after": after}))
+        return i, start + service
+    numbers, drawn = itertools.count(HELPER), {}
+
+    def helpers(x, c, i, parent):
+        """The helpers request `i` of node `x` sets off, sent; those the node's next request waits for."""
+        if id(x) not in drawn:
+            places = range(max(1, x["requests"] - 1))
+            at = r.sample(places, min(x["helpers"], len(places)))
+            drawn[id(x)] = [(a, h) for a in at for h in r.choice(f["helpers"][c])]
+        waited = []
+        for a, h in drawn[id(x)]:
+            if a != i:
+                continue
+            g, last, wait = next(numbers), parent, h["delay"] * math.exp(r.gauss(0, AGAIN))
+            for k, p in enumerate(prompts(h, "helper", fresh(h["first"]), 0, []), 1):
+                wait = wait if k == 1 else value(h, "helper", "wait", k)
+                last = emit(g, p, last[1] + wait, value(h, "helper", "reply", k), [(last[0], wait)])
+            if h["join"]:
+                waited.append(last)
+        return waited
+
+    def node(x, c, g, first, kept, shared, begun=None, joins=lambda i: [], each=lambda i, last, prompt: None):
+        """A node's requests, sent: `begun`, what its first waits for and how long; `joins`, what else request i does."""
+        last, waited = None, []
+        for i, p in enumerate(prompts(x, c, first, kept, shared)):
+            if last is None:
+                on, wait = ([begun[0]], begun[1]) if begun else ([], 0.0)
+            else:
+                wait = value(x, c, "wait", i + 1)
+                on = [last] + waited + joins(i)
+            last = emit(g, p, max((e for _, e in on), default=0.0) + wait, value(x, c, "reply", i + 1), [(j, wait) for j, _ in on])
+            waited = helpers(x, c, i, last)
+            each(i, last, p[0])
+        return last
+    sent, done = [], {}                          # the main agent's prompts; each sub-agent's last request
+
+    def spawn(i, last, prompt):
+        sent.append(prompt)
+        for g, b in enumerate(t["subs"]):
+            if b["at"] != i:
+                continue
+            own = max(sent, key=len) if b["context"] > b["kept"] else sp
+            kept = min(max(b["context"], b["kept"]), len(own), b["first"])
+            first = own[:kept] + fresh(b["first"] - kept)
+            done[g] = node(b, "sub", g, first, kept, sp, (last, b["delay"] * math.exp(r.gauss(0, AGAIN))))
+    m = t["main"]
+    kept = min(m["kept"], len(pre))
+    node(m, "main", -1, pre[:kept] + fresh(m["first"] - kept), kept, pre,
+         joins=lambda i: [done[g] for g, b in enumerate(t["subs"]) if b["join"] == i and g in done], each=spawn)
+    fl.sort(key=lambda x: (x[1]["t"], x[1]["id"]))
+    return fl, sp, pre
 
 
 def main():

@@ -368,10 +368,20 @@ def _session_corpus(tmp_path):
             t += 3.0 + (90.0 if i % 3 == 2 else 0.0)          # a long gap now and then
         sub = [_req(t0, base[:4] + list(range(1000 * si + 500, 1000 * si + 500 + j + 1)), 64 * (5 + j), 20)
                for j, t0 in enumerate((4.0, 70.0, 140.0, 141.0, 210.0, 280.0))]
+        for q in sub:
+            q["api_time"] = 0.0
         sessions.append(main[:2] + [{"type": "subagent", "requests": sub}] + main[2:])
     corpus = tmp_path / "sessions.jsonl"
-    corpus.write_text("".join(json.dumps({"requests": s}) + "\n" for s in sessions))
+    corpus.write_text("".join(json.dumps({"block_size": 64, "hash_id_scope": "local", "requests": s}) + "\n" for s in sessions))
     return corpus
+
+
+def _common_trace(corpus):
+    """`corpus` as the common prompt trace `heldout.py` reads (2026-12-19)."""
+    out = corpus.with_name("trace.jsonl")
+    r = subprocess.run([sys.executable, str(KV / "read_agentx.py"), str(corpus), "-o", str(out)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return out
 
 
 def test_agentx_sessions_fits_the_session_generator(tmp_path):
@@ -752,7 +762,7 @@ def test_heldout_replay_counts_the_chunk_reads_and_writes_in_the_window(monkeypa
     chunk reads and writes in the counted window. A store writes a chunk once, whatever the engine
     holds, so the writes are every pool's; an engine holding nothing reads the most."""
     ho = _kit(monkeypatch, "heldout")
-    corpus = ho.Corpus(str(session_fit[0]))
+    corpus = ho.Corpus(str(_common_trace(session_fit[0])))
     assert len(corpus.off) == 4 and corpus.session(0)[0][0][0] == -1
     fit = json.loads(session_fit[1].read_text())
     for kw in (dict(), dict(half="odd"), dict(fit=fit), dict(fit=fit, ramp=3)):
@@ -775,7 +785,7 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     """`heldout.py replay`, one row; `check`, the rerun's grid (each half's fit on each half's
     table, steady and on the ramp, and the whole fit on the whole table) summarized; `summary` of
     the rows, the generator against the table as a ratio with its standard error."""
-    corpus, fit = session_fit
+    corpus, fit = _common_trace(session_fit[0]), session_fit[1]
     r = _heldout("replay", corpus, "--half", "even", "--seed", 1, "--streams", 4, "--slots", 2, "--pools", "none,512")
     assert r.returncode == 0, r.stderr
     row = json.loads(r.stdout)
@@ -961,7 +971,7 @@ def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch
     base = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000,
                 prefill_b_ns=1000, prefill_c_fs=0, decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4,
                 g1_window_bytes=0, chunk_bytes=1, g2_bytes=8, g3_bytes=1 << 20)
-    c = ho.Corpus(str(session_fit[0]))
+    c = ho.Corpus(str(_common_trace(session_fit[0])))
     fit = json.loads(session_fit[1].read_text())
     for row in (ho.point(None, 1, corpus=c, detail=True, **base), ho.point(fit, 1, detail=True, **base)):
         assert row["requests"] > 0 and len(row["per"]) == row["requests"]
@@ -972,10 +982,10 @@ def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch
                                                   if k not in ("per", "prompt_chunks", "new_chunks")}
     pf = tmp_path / "case.params.json"
     pf.write_text(json.dumps({"params_version": 2, "abstract": "x", "params": {k: {"default": v} for k, v in base.items()}}))
-    r = _heldout("point", "--corpus", session_fit[0], "--params", pf, "--seed", 1, "--detail")
+    r = _heldout("point", "--trace", _common_trace(session_fit[0]), "--params", pf, "--seed", 1, "--detail")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["form"] == "point.corpus"
-    r = _heldout("point", "--corpus", session_fit[0], "--fit", session_fit[1], "--params", pf, "--seed", 1)
+    r = _heldout("point", "--trace", _common_trace(session_fit[0]), "--fit", session_fit[1], "--params", pf, "--seed", 1)
     assert r.returncode == 2 and "not allowed with" in r.stderr
 
 

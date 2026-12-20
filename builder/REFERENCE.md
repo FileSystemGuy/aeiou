@@ -961,9 +961,12 @@ A prompt trace's format is read apart from its structure (2026-12-19, brief item
 writes the AgentX corpus as the common prompt trace, whose format `kit/prompt_trace.py` states and
 checks line by line (a header, then a request a line: session, node, parent, times, tokens, model,
 and block ids; null for what a source does not record), and `kit/trees.py fit` reads only that and
-writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 59,453 numbers).
-Another source needs a reader of its own and nothing else. **The trees are not used yet:** the abstracts
-and `kit/heldout.py` still draw from `kit/sessions.fit.json`, below, until item 74's next steps.
+writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 59,443 numbers).
+Another source needs a reader of its own and nothing else. `trees.generate` is the reference
+generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace
+(`point --trace TRACE [--half even|odd]`, the helpers in lanes of their own) and takes either fit
+(`--fit`). **The abstracts do not draw from the trees yet:** they still read
+`kit/sessions.fit.json`, below, until item 74's next step.
 
 `agentx.py sessions` writes the session generator's fit (`kit/sessions.fit.json`, brief item 71:
 classes of sessions by mean prompt, quantile tables of their requests, step kinds, batches, and

@@ -1861,9 +1861,12 @@ numbers; the order is this note's.
     (`DESIGN_REVIEW.md` §3.100, "Item 74: a session drawn as a tree of the corpus, approved"): a
     synthesized session takes a corpus session tree whole, its events drawn fresh, its detours a
     third class of session, helpers; in scratch it holds every band (each request's loads W1 5.4 %,
-    stores 5.6 %). Design approved, the build begun: the prompt trace's reader and the fit, then
-    `heldout.py`, both abstracts, and the recalibration. Left after it: the held-out loads one way (W1
-    11.6 %) and late sub-agent loads (140 chunks a request against 121).
+    stores 5.6 %). Design approved. **Steps 1 and 2 built the same day** (the common prompt trace,
+    its AgentX reader, the fit, the reference generator, and the corpus side; "Item 74's session
+    trees, steps 1 and 2, built"): every band holds on 12 fresh seeds too (5.9 and 6.6 %). **Next:**
+    step 3, both abstracts, then the recalibration and the verdict. Left after it: the held-out
+    loads (W1 16.5 and 12.6 % over 24 seeds, the corpus's own halves 10.0 % apart) and late
+    sub-agent loads (140 chunks a request against 121).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not

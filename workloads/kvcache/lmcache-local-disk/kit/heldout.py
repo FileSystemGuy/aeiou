@@ -35,9 +35,9 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the rerun's grid: each half's fit judged on the other half's table (held out) and its own
         (in sample), at ramp 0 (pools 6M, 12M) and ramp 3 (6M), and the whole fit on the whole table
     heldout.py summary OUT.jsonl...                     the generator against the table, per case
-    heldout.py point (--fit FIT | --corpus CORPUS) --params CASE.params.json... --seed S [--detail]
+    heldout.py point (--fit FIT | --trace CORPUS [--half even|odd]) --params CASE.params.json... --seed S [--detail]
         brief item 74's reference (2026-12-07): the generator's sessions (or the corpus's own, their
-        waits inferred by `lanes`) at the case's load point on one engine, as the KV abstract
+        waits inferred by `trees.tree_lanes`) at the case's load point on one engine, as the KV abstract
         states it, written apart from it (`point`, `G1`, `Lmc`): the counts `aeiou dry-run`
         reports of the judged window, `requests`, `recompute_tokens`, `g2_no_room`, `g3_loads`,
         and `g3_stores`, one JSON line; with --detail each judged request's numbers too
@@ -50,11 +50,14 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the tail index of session lengths, the corpus's and the generator's (Clauset, Shalizi,
         and Newman), reported
 
-The fits are `agentx.py sessions CORPUS --half even|odd -o FIT` and `agentx.py sessions CORPUS -o FIT`.
+CORPUS is the common prompt trace `read_agentx.py` writes. A FIT is `trees.py fit CORPUS [--half even|odd] -o FIT`'s, or,
+until the KV abstracts draw from the trees (brief item 74), `agentx.py sessions`'s, which reads the corpus's own file.
 """
 import argparse, array, bisect, collections, heapq, itertools, json, math, multiprocessing, os, random, re, statistics, sys
 
 import agentx
+import prompt_trace
+import trees
 from trees import lanes
 
 BL, CT = agentx.BLOCK, 256
@@ -74,7 +77,10 @@ def generate(D, seed):
     from `dfrom`, drawn again after each~~: by the band of the prompt before, a cut (a summary), a
     re-send (the context again), or a grow, at a depth drawn, every block past it new; a prompt at
     `cap` is cut when nothing else breaks it. A session's traits and pace are one of its class's sessions'
-    (2026-12-09), the main agent's opening by position."""
+    (2026-12-09), the main agent's opening by position. A document of trees (`trees.py fit`, 2026-12-19) is
+    `trees.generate`'s, which takes this one's place when the KV abstracts draw from it (brief item 74)."""
+    if 'aeiou_session_trees' in D:
+        return trees.generate(D, seed)
     G = D['glob']
     GR = G['grid']
     r = random.Random(seed)
@@ -276,22 +282,27 @@ def generate(D, seed):
 
 
 class Corpus:
-    """The corpus read in place: each session's offset, and the main agent's cut (`agentx.main_blocks`)."""
+    """The corpus read in place from its common prompt trace (`prompt_trace.py`; ~~`agentx`'s own file~~ until
+    2026-12-19): each session's offset, and the main agent's cut (`agentx.most_kept`)."""
 
     def __init__(self, path):
-        self.path, self.off, pos = path, [], 0
-        with open(path, 'rb') as f:
-            for line in f:
-                self.off.append(pos)
-                pos += len(line)
-        self.mb = agentx.main_blocks(path)
+        self.path, self.off, kept = path, [], collections.Counter()
+        for _, at, requests in prompt_trace.scan(path):
+            self.off.append(at)
+            agentx.cuts(trees.rows_of(requests), kept)
+        self.mb = agentx.most_kept(kept)
 
     def session(self, ti):
-        with open(self.path) as f:
-            f.seek(self.off[ti])
-            fl = []
-            agentx.flatten(json.loads(f.readline())['requests'], fl)
+        fl = trees.rows_of(prompt_trace.session(self.path, self.off[ti]))
         return fl, agentx.shared_prefix(fl, PER)
+
+    def pick(self, rng, half=None):
+        """A session's place, drawn uniformly, of one `half` when given."""
+        n = len(self.off)
+        if half is None:
+            return rng.randrange(n)
+        odd = half == 'odd'
+        return 2 * rng.randrange((n + (not odd)) // 2) + odd
 
 
 def replay(corpus, seed, streams=64, slots=16, pools=(-1, 6291456, 12582912), ramp=0, fit=None, half=None, form=None):
@@ -555,7 +566,7 @@ POINT_NEEDS = ('sessions_copy', 'life_s', 'warmup_s', 'measured_s', 'slots', 'pr
                'decode_ns', 'g1_bytes', 'chunk_bytes', 'g2_bytes', 'g3_bytes')
 
 
-def point(D, seed, corpus=None, detail=False, **case):
+def point(D, seed, corpus=None, detail=False, half=None, **case):
     """The generator's sessions at a load point on one engine, as the KV abstract states it, written
     apart from it (brief item 74, the abstract's own counts against this): ARR sessions arriving
     uniformly over [0, W + M] (H 0); a request's demand-clock start the latest of its `after`'s ends
@@ -567,8 +578,8 @@ def point(D, seed, corpus=None, detail=False, **case):
     (P3), then the stores, the decode, and the touches. Counts, of the requests whose demand-clock
     start is in [W, W + M): the requests, the tokens recomputed, the loads skipped for G2's room, and
     G3's chunks loaded and stored. With `corpus` (a `Corpus`; brief item 74, step 3), the corpus's
-    own sessions, drawn with replacement and read by `lanes`, in place of the generator's (`D`
-    unused); with `detail`, the judged requests' prompt and new chunks, and `per`, a list a request:
+    own sessions (one `half`'s, when given), drawn with replacement and read by ~~`lanes`~~ `trees.tree_lanes`
+    (2026-12-19: the helpers in lanes of their own), in place of the generator's (`D` unused); with `detail`, the judged requests' prompt and new chunks, and `per`, a list a request:
     its session, G3 loads, prompt chunks, new chunks, G3 stores, and lookup time."""
     P = dict(POINT, **case)
     if P['history_s']:
@@ -587,9 +598,9 @@ def point(D, seed, corpus=None, detail=False, **case):
         if corpus is None:
             fl, sp, pre = generate(D, pr.randrange(1 << 40))
         else:
-            fl, sp = corpus.session(pr.randrange(len(corpus.off)))
+            fl, sp = corpus.session(corpus.pick(pr, half))
             pre = agentx.main_prefix(fl, corpus.mb)
-            lanes(fl, sp, pre)
+            fl, _ = trees.tree_lanes(fl, sp, pre)
         at = {b: -(1 << 40) - p for p, b in enumerate(sp)}             # keys as ints, packed: the shared prefixes
         at.update({b: -1 - p for p, b in enumerate(pre)})              # negative, a session's own s << 32 | id
         base = len(R)
@@ -618,7 +629,7 @@ def point(D, seed, corpus=None, detail=False, **case):
             push(r['dstart'], 'ready', i)
     slotq, g1q, pfq = collections.deque(), collections.deque(), collections.deque()
     free, busy = P['slots'], [False]
-    out = dict(form='point' if corpus is None else 'point.corpus', seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
+    out = dict(form='point' if corpus is None else 'point.corpus' + ('.' + half if half else ''), seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
                g2_no_room=0, g3_loads=0, g3_stores=0)
 
     def fire(i, now):
@@ -1096,8 +1107,9 @@ def main(argv=None):
     c.add_argument('-o', '--out', required=True)
     pt = sub.add_parser('point')
     who = pt.add_mutually_exclusive_group(required=True)
-    who.add_argument('--fit', help="the generator's fit, `agentx.py sessions`'s file")
-    who.add_argument('--corpus', help="the corpus, its own sessions read by `lanes`")
+    who.add_argument('--fit', help="the generator's fit, `trees.py fit`'s file or `agentx.py sessions`'s")
+    who.add_argument('--trace', help="the corpus's common prompt trace, its own sessions read by `trees.tree_lanes`")
+    pt.add_argument('--half', choices=['even', 'odd'], help="one half of the trace's sessions")
     pt.add_argument('--params', nargs='+', required=True, help="the case's parameter files, the load point's values")
     pt.add_argument('--seed', type=int, required=True)
     pt.add_argument('--detail', action='store_true', help="each judged request's numbers, for `judge`")
@@ -1148,8 +1160,10 @@ def main(argv=None):
         miss = [k for k in POINT_NEEDS if k not in case]
         if miss:
             ap.error('point: the parameter files give no %s' % ', '.join(miss))
-        if a.corpus:
-            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.corpus), detail=a.detail, **case)))
+        if a.half and not a.trace:
+            ap.error("point: --half is of a --trace's sessions")
+        if a.trace:
+            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.trace), detail=a.detail, half=a.half, **case)))
         return print(json.dumps(point(json.load(open(a.fit)), a.seed, detail=a.detail, **case)))
     fit = json.load(open(a.fit)) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')

@@ -412,6 +412,8 @@ at the top).
 ```
 # from this directory; the corpus as in the AgentX section
 python kit/agentx.py sessions traces.jsonl -o kit/sessions.fit.json     # 393 sessions in 8 classes, 6,191 numbers
+python kit/read_agentx.py traces.jsonl -o trace.jsonl                   # the common prompt trace, which heldout.py reads
+python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees; the script does not read them yet
 aeiou-build lmcache_local_disk_tiered.py
 aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```

@@ -18567,8 +18567,8 @@ gives the drawn wait, which it decides on the wait alone; its share of human wai
 a session, have not been compared.
 
 *What still differs.* (1) Held out, trees of one half against the other half's sessions: each
-request's loads W1 7.6 % one way and 11.6 % the other, outside, where the corpus's halves are 7.4 %
-apart; stores 6.5 and 7.6 %. Today's generator, against the uncorrected corpus, was 9.5 and 18.0 %.
+request's loads W1 ~~7.6 % one way and 11.6 % the other, outside, where the corpus's halves are 7.4 %
+apart~~ (12 seeds; over 24, both ways outside: "Steps 1 and 2, built", below); stores 6.5 and 7.6 %. Today's generator, against the uncorrected corpus, was 9.5 and 18.0 %.
 The halves' own counts differ by 20 to 24 %, so counts cannot judge this. The library was chosen
 after seeing whole-corpus results; the held-out runs are of the form before the short tables. (2)
 Late sub-agent requests load 140 chunks against 121, mostly those of large prompts: better than
@@ -18613,3 +18613,41 @@ item 96's.
 recalibrated (brief item 90) and every shape of both agentx-tiered cases and Scout measured again,
 shown before any push; (5) the verdict and the held-out check rerun at the new point, the READMEs'
 Characteristics and Fidelity with them. The tolerance file does not change.
+
+**Item 74's session trees, steps 1 and 2, built (2026-12-19; "yes, go ahead with step 2, and push
+when green").** *Step 1:* `kit/prompt_trace.py` (the common prompt trace, checked line by line),
+`kit/read_agentx.py` (AgentX's reader), and `kit/trees.py fit` (`kit/trees.fit.json`, 59,443
+numbers), every main session, sub-agent, and irregular step equal to the prototype's. *Step 2:*
+`trees.generate`, equal to the prototype's in 1,497 sessions of 1,497 (requests, blocks, replies,
+and waits, to a microsecond) on the prototype's library; `trees.tree_lanes`, the corpus side with
+its helpers in lanes of their own, whose counts are the prototype's on 12 seeds of 12; and
+`heldout.py` reading the corpus as the common trace (`point --trace`, ~~`--corpus`~~, and `--half`).
+`heldout.generate` takes either fit until the abstracts draw from the trees. The committed
+`point.verdict.json` is of the former corpus side and generator, and stands until step 5. The fit
+also keeps the growth by tenth of a session and the longest prompt, which the prototype took from
+the former fit.
+
+*The whole corpus, on seeds the library was not chosen on.* The library was chosen on seeds 1 to 12.
+
+| seeds | generator | loads, W1 | KS D | stores, W1 | KS D | counts | bands |
+|---|---|---|---|---|---|---|---|
+| 1 to 12 | trees | 5.4 % | 0.019 | 5.5 % | 0.037 | −1.7 to +0.7 % | hold |
+| **13 to 24** | **trees** | **5.9 %** | **0.016** | **6.6 %** | **0.033** | **−2.4 to +4.1 %** | **hold** |
+| 13 to 24 | today's | 11.8 % | 0.044 | 7.6 % | 0.042 | −8.2 to −2.0 % | outside |
+
+The corpus's own seeds 1 to 12 against 13 to 24 are 4.1 and 3.3 % apart.
+
+*Held out, over 24 seeds, worse than the note above said.* Each request's loads, W1:
+
+| | seeds 1 to 12 | 13 to 24 | all 24 |
+|---|---|---|---|
+| the even half's trees against the odd half's sessions | 14.8 % | 18.0 % | 16.5 % |
+| the odd half's trees against the even half's sessions | 8.3 % | 18.4 % | 12.6 % |
+| the corpus's two halves against each other | 7.4 % | 13.1 % | 10.0 % |
+
+Twelve seeds are too few for a half: the halves' own distance is 7.4 or 13.1 % by the seeds taken.
+Both ways are outside the band, and so, at its edge, are the corpus's halves themselves; stores are
+inside (7.6 %, halves 8.1 %). The prototype's halves with full shape tables are nearer by about 2
+points (14.4 and 10.7 %): the short tables, or the traits now fitted a half at a time, cost that
+there and nothing on the whole corpus. So the claim is that the generator reproduces these 393
+sessions, not that 197 of them predict the others; another corpus of agents would be another fit.
