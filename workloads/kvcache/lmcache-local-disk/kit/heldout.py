@@ -887,7 +887,7 @@ PER_FIELD = dict(loads=1, prompt_chunks=2, new_chunks=3, stores=4, g3_loads=1, g
 
 def abstract_row(dry, instances, seed, per, window):
     """`aeiou dry-run`'s judged counts (its output `dry`) and its `ttft` instances (`--instances`
-    with `--instance-let` of `m_`, `ys_`, and `ns_` `len`, `kept`, and `l3`) as a row of `point
+    with `--instance-let` of `len`, `kept`, and `l3` under each lane's prefix, `m_`, `ys_`, ...) as a row of `point
     --detail`'s shape: a request's session, G3 loads, prompt chunks, new chunks, G3 stores (not in
     an instance: None), and its start."""
     t = open(dry).read()
@@ -903,7 +903,8 @@ def abstract_row(dry, instances, seed, per, window):
         if d['measure'] != 'ttft':
             continue
         v = d['values']
-        p = next(x for x in ('ys_', 'ns_', 'm_') if v.get(x + 'len') is not None)
+        # a lane's instance holds the values of the lanes it is nested in too; its own have the longest prefix
+        p = max((k[:-3] for k, x in v.items() if k.endswith('len') and x is not None), key=len)
         rows.append([d['indices']['sess'], v[p + 'l3'], v[p + 'len'] // per, (v[p + 'len'] - v[p + 'kept']) / per, None,
                      d['start_ns'] / 1e9])
     row.update(prompt_chunks=sum(x[2] for x in rows), new_chunks=sum(x[3] for x in rows), per=rows)
@@ -1115,7 +1116,7 @@ def main(argv=None):
     pt.add_argument('--detail', action='store_true', help="each judged request's numbers, for `judge`")
     ar = sub.add_parser('abstract-row')
     ar.add_argument('--dry', required=True, help="`aeiou dry-run`'s output")
-    ar.add_argument('--instances', required=True, help="its --instances file, with --instance-let of m_, ys_, ns_ len, kept, l3")
+    ar.add_argument('--instances', required=True, help="its --instances file, with --instance-let of each lane's len, kept, l3 (m_len, ys_len, ...)")
     ar.add_argument('--seed', type=int, required=True)
     ar.add_argument('--per', type=int, default=4, help='blocks a chunk')
     ar.add_argument('--window', required=True, help='W,W+M in seconds')

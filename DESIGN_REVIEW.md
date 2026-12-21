@@ -18651,3 +18651,42 @@ inside (7.6 %, halves 8.1 %). The prototype's halves with full shape tables are 
 points (14.4 and 10.7 %): the short tables, or the traits now fitted a half at a time, cost that
 there and nothing on the whole corpus. So the claim is that the generator reproduces these 393
 sessions, not that 197 of them predict the others; another corpus of agents would be another fit.
+
+**Item 74's session trees, step 3, built (2026-12-19; "yes").** Both KV abstracts draw a session as
+`trees.generate` does, with no change to the contract. *The library* is five arrays (`trees`,
+`tree_nodes`, `steps`, `pool`, `pool_n`), every number of `kit/trees.fit.json` kept, and one row
+whatever a node's class; *the node* is one set of statements (`sent`) for a main agent, a sub-agent,
+and a helper. A branch is a `parallel` of its agent's step, its body written twice, joined or not,
+since `join` is the document's: nine lanes in place of three. The measured groups gain
+`ttft_helper` beside `ttft_main` and `ttft_sub`.
+
+*What the note above left to settle.* (1) The exponential: two tables multiplied, e^x at each tenth
+and at each thousandth below it, so nothing is interpolated. (2) Irregular steps and helper groups by
+sequential sampling, carried by `prev`, as proposed. (3) The human's label: `gaps.py`'s classifier is
+a threshold, 31.6 s, on the wait drawn. **It finds fewer than in the corpus:** 16.2 % of the
+generator's main-agent waits against 18.6 % of the corpus's, so a session has 22.7 turns in the mean
+against 27.3 (median 9 and 11), and a human's median wait is 107 s against 144 s. The measured group
+`turn` has that error; `ttft` does not depend on the label. A session's last request now closes its turn.
+(4) Every waited-for sub-agent in the fit is waited for by the next request, so nothing is
+approximated there (the note counted two of 914 that were not; why the fit has none was not looked into).
+**The note's size was wrong:** the files are 6.8 and 8.0 MB, from 2.7 and 3.1, not 0.4 MB more: in the
+first, the six more lanes' statements are 3.2 MB of it and the library (85,000 integers, a row's width
+fixed) 0.8.
+
+*Link 1, the abstract against the generator*, Scout's point, 190 sessions a copy:
+
+| seeds | requests | G3 loads | G3 stores | loads a request, W1 (≤ 10 %) | KS D (≤ 0.05) |
+|---|---|---|---|---|---|
+| 1 to 12 | +8.2 ± 7.8 % | −2.3 ± 3.2 % | +0.3 ± 3.7 % | 7.2 % | 0.032 |
+| 13 to 24 | +1.0 ± 8.1 % | −1.8 ± 3.5 % | +1.3 ± 3.3 % | 2.9 % | 0.012 |
+
+The two sides draw apart, so that is a loose test. A closer one fixes one tree on both sides: five
+trees (0, 149, 164, 252, 376) had every main agent's and sub-agent's count and steps of each kind
+exactly, and tree 252 over 250 seeds had main prompts' new blocks 49.08 against 49.02, replies 1,464
+against 1,457, waits 2.68 against 2.66 s, and 52.4 helper requests against 52.1. Two trees are a test.
+
+*A fault found in the measuring, not the abstract.* `heldout.py abstract-row` read a request's
+numbers by the first lane name with a value, but an instance carries the values of the lanes it is
+nested in, so sub-agents' requests were booked as their main agent's and the first judgement was
+outside (loads −19.7 %). It takes the longest name now, the lane's own. Planning takes what it did a
+request (9.5 ms against 9.3).

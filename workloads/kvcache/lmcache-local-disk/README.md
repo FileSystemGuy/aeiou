@@ -68,7 +68,16 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   hit G2 lacks, the GPU's own included), the load all or nothing by G2's room, the loads only
   after every adapter's lookup (2026-11-23); the behaviour of one adapter alone (captured with
   two); G1 under vLLM's hybrid allocator (brief item 85, E6).
-- *Fitted:* the session generator, to SemiAnalysis's AgentX corpus (393 Claude Code sessions;
+- *Fitted:* the session generator, to SemiAnalysis's AgentX corpus (393 Claude Code sessions). **Since
+  2026-12-19 a session is one of the corpus's session trees taken whole** (brief item 74; `kit/trees.py
+  fit`, `kit/trees.fit.json`; `DESIGN_REVIEW.md` §3.100, "Item 74's session trees, step 3, built"): the main
+  agent, its sub-agents, and the helpers of either, with each one's requests, irregular steps, and what
+  waits for what; its waits, replies, growth, and places drawn. The abstract against the generator at
+  Scout's load point, 12 seeds the library was not chosen on: requests +1.0 %, G3's chunks loaded −1.8 % and
+  stored +1.3 %, each request's loads W1 2.9 % of the mean, D 0.012, every band held. A wait is a human's by
+  the classifier below: 16.2 % of the generator's main-agent waits, 18.6 % of the corpus's. The figures
+  against the corpus and held out are being measured again (item 74's steps 4 and 5); those that follow are of
+  the generator it replaced (
   `kit/agentx.py sessions`, `kit/sessions.fit.json`); since 2026-12-04 its timing too, each main
   agent's gap labelled a human's or a tool's by a classifier on the gap alone trained on the
   labelled `cc-traces-0` corpus (`kit/gaps.py`, `kit/gaps.json`: 89 % right on held-out
@@ -411,9 +420,8 @@ at the top).
 
 ```
 # from this directory; the corpus as in the AgentX section
-python kit/agentx.py sessions traces.jsonl -o kit/sessions.fit.json     # 393 sessions in 8 classes, 6,191 numbers
 python kit/read_agentx.py traces.jsonl -o trace.jsonl                   # the common prompt trace, which heldout.py reads
-python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees; the script does not read them yet
+python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees, which the script reads
 aeiou-build lmcache_local_disk_tiered.py
 aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```

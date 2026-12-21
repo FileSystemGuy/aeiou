@@ -1059,12 +1059,13 @@ def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
     dry.write_text("".join("count %s: 99 from time zero, %d in the judged window, as planned\n" % kv
                            for kv in (("g2_no_room", 0), ("g3_loads", 7), ("g3_stores", 3), ("recompute_tokens", 64), ("requests", 2))))
     inst = tmp_path / "inst.jsonl"
-    vals = lambda p, ln, kp, l3: {**{x + y: None for x in ("m_", "ys_", "ns_") for y in ("len", "kept", "l3")},
+    vals = lambda p, ln, kp, l3: {**{x + y: None for x in ("m_", "ys_", "ns_", "ys_n_") for y in ("len", "kept", "l3")},
                                   p + "len": ln, p + "kept": kp, p + "l3": l3}
     inst.write_text("".join(json.dumps(d) + "\n" for d in (
         {"measure": "admit", "indices": {"sess": 0}, "start_ns": 0, "values": vals("m_", 8, 4, 0)},
         {"measure": "ttft", "indices": {"sess": 0}, "start_ns": 400 * 10**9, "values": vals("m_", 8, 4, 5)},
-        {"measure": "ttft", "indices": {"sess": 3, "b": 0}, "start_ns": 500 * 10**9, "values": vals("ys_", 12, 0, 2)})))
+        {"measure": "ttft", "indices": {"sess": 3, "b": 0}, "start_ns": 500 * 10**9, "values": {
+            **vals("ys_n_", 12, 0, 2), "m_len": 99, "m_kept": 9, "m_l3": 9, "ys_len": 88, "ys_kept": 8, "ys_l3": 8}})))    # a helper's lane, in its agents' scopes
     row = ho.abstract_row(str(dry), str(inst), seed=1, per=4, window=[300, 900])
     assert row["requests"] == 2 and row["g3_loads"] == 7 and row["g3_stores"] == 3 and row["prompt_chunks"] == 5
     assert row["per"] == [[0, 5, 2, 1.0, None, 400.0], [3, 2, 3, 3.0, None, 500.0]]

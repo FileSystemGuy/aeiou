@@ -3,8 +3,10 @@
 "The run side of timelines").
 
 One engine (vLLM with LMCache 0.5.5) serving agentic-coding sessions, each a timeline lane of its
-main agent and its sub-agents, from the session generator fitted to the AgentX corpus
-(`kit/agentx.py sessions`, `kit/sessions.fit.json`, the scratch's `gen6`: planned-time order).
+main agent, its sub-agents, and their helpers, ~~from the session generator fitted to the AgentX
+corpus (`kit/agentx.py sessions`, `kit/sessions.fit.json`)~~ since 2026-12-19 one of the AgentX
+corpus's session trees taken whole, its events drawn (brief item 74; `kit/trees.py fit`,
+`kit/trees.fit.json`; `generate` there is the reference this follows).
 Every request takes one of `slots` (first come first, waiting in planned time), then holds its
 prompt and its reply's blocks, and its window of the local layers, in G1, vLLM's KV pool in HBM (a held tier, freed least recently first
 and a request's tail first, `full: wait`). LMCache's multi-process server then looks the prompt up
@@ -65,98 +67,112 @@ life_s` a copy, so that about `sessions_copy` are alive at W (`life_s` the mean 
 session's length L, `kit/agentx.py life`); no step whose demand-clock start is at or past W + M is
 issued (a `cond` on `demand_now`). A session is turns of steps: a step one model request and the gap
 after it, a tool's time, or at a turn's end the human's think time, ~~the steps a turn drawn when a
-turn starts~~ which of them and how long drawn by the band of the step's prompt (item 83 (e),
-2026-12-05; `kit/gaps.py`'s classifier on the corpus's gaps). A request's compute (P3): prefill of
+turn starts~~ ~~which of them and how long drawn by the band of the step's prompt (item 83 (e),
+2026-12-05)~~ each wait drawn from its node's own distribution and called a human's by
+`kit/gaps.py`'s classifier, which decides on the wait alone (2026-12-19). A request's compute (P3): prefill of
 the tokens it adds, a + b·n + c·n·(p + n/2) at their position p, and decode of its reply, `out ×
 decode_ns`, the demand; prefill of its stored tokens that neither G1 nor LMCache found, past the
 longest prefix found, the `recompute`, which follows the run; one prefill at a time an engine (its
 `prefill` resource, 2026-12-04). Its time to first token is the measured
-group `ttft` (and `ttft_main` or `ttft_sub` within it): the slot and G1's wait (`admit`), the lookup,
+group `ttft` (and `ttft_main`, `ttft_sub`, or `ttft_helper` within it): the slot and G1's wait (`admit`), the lookup,
 the loads, and the prefill with its wait for the engine; LMCache's touches and stores follow it, the decode after them. The
 constants are interim (`compute_interim`), from a roofline until a capture calibrates them.
 """
 import functools
 import json
+import math
 import pathlib
 
 from aeiou import (
-    cache, cached, cat, ceil_div, chunk_key, chunk_keys, demand_now, draw, empirical, fresh, gpu_id, max_,
-    member, min_, prefix, quantile, quantile_at, seq_len, shared, timed, uniform, victim, when,
-    Workload,
+    cache, cached, cat, ceil_div, chunk_key, chunk_keys, demand_now, fresh, gpu_id, max_, member, min_, normal,
+    prefix, seq_len, shared, timed, uniform, victim, when, Workload,
 )
-from aeiou.builder import ArrayRef
 from aeiou import table as lookup
 
 HERE = pathlib.Path(__file__).resolve().parent
-FIT = json.loads((HERE / "kit" / "sessions.fit.json").read_text())
-G, CL = FIT['glob'], FIT['classes']
-NC, NG = len(CL), len(G['grid'])
-S = 1_000_000                                   # fixed point
-BL = 64                                         # the corpus's block of tokens
-FR = 1 << 16                                    # the uniform point inside a segment
-widths = [G['grid'][i + 1] - G['grid'][i] for i in range(NG - 1)]
-LANES, MEMBERS = 1 << 32, 1 << 12                 # a lane's timeline group: session, then batch + 1, then member
-E, O, F, T, Dk, C, M, FS, FB, NONE = range(10)  # step kinds (agentx.py sessions), then after a fresh prompt (smaller, bigger)
-KC = dict(E=E, O=O, F=F, T=T, D=Dk, C=C, M=M)
-
-def _tables():
-    """The fit's quantile tables, one row a table on the fit's grid, and each table's offset; the
-    main agent's gap tables a row a band of the prompt before it (`b.think`, `b.tool`)."""
-    rows_all, at = [], {}
-
-    def put(table, rows):
-        at[table] = len(rows_all)
-        for row in rows:
-            assert len(row) == NG
-            rows_all.extend(round(x * S) for x in row)
-    for gk, gv in G.items():
-        if isinstance(gv, list) and len(gv) == NG and gk != 'grid':
-            put('g.' + gk, [gv])
-    put('b.think', G['think_band'])
-    put('b.tool', G['tool_band'])
-    for agent in ('main', 'sub'):
-        for ak, av in CL[0][agent].items():
-            if isinstance(av, list):
-                put('%s.%s' % (agent, ak), [c[agent][ak] for c in CL])
-    return rows_all, at
+FIT = json.loads((HERE / "kit" / "trees.fit.json").read_text())
+GAPS = json.loads((HERE / "kit" / "gaps.json").read_text())["bins"]
+BL = FIT["block_tokens"]                        # the corpus's block of tokens
+MS = 1000                                       # the fit's numbers have three decimals, held as thousandths
+LANES, NODE = 1 << 32, 1 << 20                  # a lane's timeline group: the session, the agent's place in its tree, then a helper's
+TURN = 1 << 3                                   # more than the helpers one request sets off
+WHO = {"main": 0, "sub": 1, "helper": 2}
+PLAIN, EXTEND, CUT, OVER = range(4)             # a step: a run of plain ones, `trees.py`'s `e`, `a`, and `s`
+# a node's row. A main agent's BRANCH holds its first wait and reply, a sub-agent's or a helper's its branch's
+REQUESTS, FIRST, KEPT, UNITS, PLACES, LEFT, GROWTH, WAIT, REPLY, HELPERS, BRANCH = 0, 1, 2, 3, 4, 5, 6, 7, 11, 15, 16
+WAIT0, REPLY0 = BRANCH, BRANCH + 2
+CONTEXT, AT, DELAY, JOIN, TOGETHER = range(BRANCH, BRANCH + 5)
+ROW, STEP = BRANCH + 5, 4
+LOW, HIGH = 10_000, 14_000                      # the logs `exp_` takes, in thousandths: -LOW to HIGH
+AGAIN = 200                                     # `trees.AGAIN`: the deviation of the log of what a tree gives once
+MOST = {"wait": 12_000, "reply": 11_000}        # `trees.MOST`: the greatest log drawn
 
 
-tab, off = _tables()
-# a class's per-session draws as its values, one drawn uniformly (item 83 (e), 2026-12-05): `vals`
-# holds them, fixed point, and table t of class c starts at vo[t × NC + c] and has vn[t × NC + c]
-VK = ('sp', 't2')         # ~~'dfrom'~~: a compaction's threshold retired for the prefix breaks, 2026-12-08; ~~'n_main', 'n_batch'~~ a session's row's, 2026-12-09
-vals, vo, vn = [], [], []
-for _k in VK:
-    for _c in CL:
-        vo.append(len(vals))
-        vn.append(len(_c[_k]['values']))
-        vals.extend(round(x * S) for x in _c[_k]['values'])
-# a class's sessions, one drawn whole (brief item 74, 2026-12-09; `agentx.py sessions`' `sess`): a row of
-# SW, [n_main, has_sub, n_batch, sp, fo, fg], its pace `fo` (a reply's tokens) and `fg` (a gap's seconds)
-# fixed point × SV; class c's rows start at row so[c] and are sn[c]
-SW, SV = 6, 1000
-sv, so, sn = [], [], []
-for _c in CL:
-    so.append(len(sv) // SW)
-    sn.append(len(_c['sess']))
-    for _r in _c['sess']:
-        sv.extend([int(_r[0]), int(_r[1]), int(_r[2]), int(_r[3]), round(_r[4] * SV), round(_r[5] * SV)])
-# the main agent's prefix breaks (brief item 74, 2026-12-08; `agentx.py sessions`' `brk`): their values,
-# the corpus's, one drawn uniformly, fixed point; table t starts at bo[t] and has bn[t]
-BRK = G['brk']
-BK = ('depth_cut', 'depth_resend', 'depth_grow', 'cut_new', 'resend', 'grow_to')
-bv, bo, bn = [], [], []
-for _k in BK:
-    bo.append(len(bv))
-    bn.append(len(BRK[_k]['values']))
-    bv.extend(round(x * S) for x in BRK[_k]['values'])
+def _library():
+    """The trees as flat tables (`kit/trees.fit.json`, every number kept; a lag, a count, a flag, and blocks
+    as they are, the rest in thousandths): `trees`, three a tree, its main agent's row in `tree_nodes`, its
+    sub-agents, which are the rows after it in the order they start, and their shared prefix; `tree_nodes`, ROW a
+    node; `steps`, STEP an entry, a kind (plus 4 when its unit goes on), a lag (a plain run's length), a share
+    (an `s`'s blocks), and new blocks; `pool`, the helper groups, a first row and a count each, the main
+    agents' first; `pool_n`, how many of each."""
+    trees, nodes, steps, pool, pool_n = [], [], [], [], []
+    m = lambda v: round(v * MS)                                          # noqa: E731
+
+    def node(x, first, branch):
+        units = first + x["units"]
+        begin = len(steps) // STEP
+        length = lambda us: sum(e if isinstance(e, int) else 1 for u in us for e in u)      # noqa: E731
+        for u in units:
+            for nth, e in enumerate(u, 1):
+                more = 4 * (nth < len(u))
+                k, lag, share, new = ("p", e, 0, 0) if isinstance(e, int) else e
+                steps.extend(["peas".index(k) + more, lag, share if k == "s" else m(share), new])
+        row = [x["requests"], x["first"], x.get("kept", 0), begin, x["requests"] - 1 - length(units) + len(x["units"]), len(x["units"]),
+               m(x["growth"] or 0), *map(m, x["wait"]), *map(m, x["reply"]), x.get("helpers", 0), *branch]
+        assert len(row) == ROW
+        nodes.extend(row)
+    for t in FIT["trees"]:
+        trees.extend([len(nodes) // ROW, len(t["subs"]), t["shared"]])
+        top = t["main"]
+        node(top, [top["second"]] if top["second"] else [], [m(top["wait0"]), -1, m(top["reply0"]), 0, 0])
+        at = [b["at"] for b in t["subs"]]
+        assert at == sorted(at)
+        for i, b in enumerate(t["subs"]):
+            node(b, [], [b["context"], b["at"], m(b["delay"]), int(b["join"] is not None), at[i:].count(b["at"])])
+    nodes.extend([0] * AT + [-1] + [0] * (ROW - AT - 1))                 # the last tree's sub-agents end here
+    for c in ("main", "sub"):
+        pool_n.append(len(FIT["helpers"][c]))
+        for g in FIT["helpers"][c]:
+            assert len(g) < TURN
+            pool.extend([len(nodes) // ROW, len(g)])
+            for h in g:
+                node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0])
+    return dict(trees=trees, tree_nodes=nodes, steps=steps, pool=pool, pool_n=pool_n)
+
+
+LIB = _library()
+# the classes' tables, main, sub, helper: where shape k of class c starts in `shapes`, and its values
+SHAPES, SHAPE_AT, SHAPE_N = [], [], []
+KINDS = ("wait", "reply", "growth")
+for _c in WHO:
+    for _k in KINDS:
+        SHAPE_AT.append(len(SHAPES))
+        SHAPE_N.append(len(FIT["shapes"][_c][_k]))
+        SHAPES.extend(round(x * MS) for x in FIT["shapes"][_c][_k])
+OPENING = [round(x * MS) for c in WHO for k in KINDS[:2] for x in FIT["opening"][c][k]]
+# e to the power of x thousandths, times 10^6: a step of 0.1 and one of 0.001 in it, multiplied
+EXP_TENTHS = [round(1e6 * math.exp(k / 10 - LOW / MS)) for k in range((LOW + HIGH) // 100)]
+EXP_REST = [round(1e6 * math.exp(k / 1000)) for k in range(100)]
+# `kit/gaps.py` calls a wait a human's from one half-decade on: the first such bin's lower edge
+HUMAN_MS = round(MS * 10 ** (min(int(b) for b, y in GAPS.items() if y == "human") / 2))
+
 
 def shape(name, doc, g4):
     w = Workload(name, doc=doc)
     P = w.P
     # A case gives the values with no default (DESIGN_REVIEW.md §3.78): the model's (chunk_bytes), the
     # WG's tier sizes (g1_bytes, g2_bytes, g3_bytes; §3.99 note "Tier names"), and the load's (sessions,
-    # warmup_s, measured_s, slots) and the accelerator × model compute constants. The fit's tables are the generator's defaults (agentx.py sessions on the AgentX corpus).
+    # warmup_s, measured_s, slots) and the accelerator × model compute constants. The session trees are the generator's defaults (kit/trees.py fit on the AgentX corpus).
     w.param("sessions_copy", kind=int, unit="count", doc="sessions a copy (an engine, a replica) serves; copy c serves sessions "
             "c × sessions_copy to its next sessions_copy − 1, so the run's are sessions_copy × replicas [load]")
     # a node's timeline (brief item 84, DESIGN_REVIEW.md §3.100, the notes "A node's timeline, the tiers' scope
@@ -210,40 +226,28 @@ def shape(name, doc, g4):
     w.param("evict_lanes", 4, unit="count", doc="LMCache's delete workers (the connector's num_workers, 4 in 0.5.5)")
     w.param("store_lanes", 4, unit="count", doc="LMCache's store workers: a chunk's write queued to them, the forward step waiting only "
             "for its copy to host memory (0.5.5's local-disk path, read 2026-11-09, DESIGN_REVIEW.md §3.99 item 13 (4))")
-    w.param("tab", tab, doc="[load, fitted] the fit's quantile tables, fixed point × 1e6, one row a table on the fit's grid")
-    w.param("vals", vals, doc="[load, fitted] a class's per-session draws, its values, fixed point × 1e6")
-    w.param("vo", vo, doc="[load, fitted] where table t of class c starts in vals, at t × classes + c")
-    w.param("vn", vn, doc="[load, fitted] how many values table t of class c has, at t × classes + c")
-    w.param("band_edges", G['band_edges'], unit="tokens", doc="[load, fitted] the bands of the prompt before a main-agent gap")
-    w.param("p_human", [round(x * S) for x in G['p_human_band']], doc="[load, fitted] a main-agent gap is a human's, by band")
-    w.param("prof", [round(x * S) for x in G['prof']], doc="[load, fitted] the main agent's growth by tenth of its session")
-    w.param("sv", sv, doc="[load, fitted] a class's sessions, a row of 6 each: main requests, has sub-agents, batches, their shared "
-            "prefix in blocks (0: drawn from `sp`), and its pace, a reply's mean tokens and a gap's geometric mean in seconds, × 1000")
-    w.param("so", so, doc="[load, fitted] the row class c's sessions start at in sv")
-    w.param("sn", sn, doc="[load, fitted] how many sessions class c has in sv")
-    w.param("pos_edges", G['pos_edges'], unit="count", doc="[load, fitted] the main agent's request positions, from 1, its opening is fitted by")
-    w.param("prof_out", [round(x * S) for x in G['prof_out']], doc="[load, fitted] a main reply against its session's mean, by position")
-    w.param("prof_gap", [round(x * S) for x in G['prof_gap']], doc="[load, fitted] a main gap against its session's, by the position of the request after it")
-    w.param("p_sync_size", [round(x * S) for x in G['p_sync_size']], doc="[load, fitted] a batch is synchronous, by its size 1 to 6 and more")
-    w.param("brk_edges", BRK['edges'], unit="tokens", doc="[load, fitted] the bands of the prompt before a main-agent prefix break")
-    for bk in ('cut', 'resend', 'grow'):
-        w.param("brk_" + bk, [round(x * S) for x in BRK['h_' + bk]],
-                doc="[load, fitted] a main-agent request from the third breaks its prefix as a %s, by band" % {'cut': 'cut (a summary)', 'resend': 're-send (the context again)', 'grow': 'grow'}[bk])
-    w.param("bv", bv, doc="[load, fitted] the prefix breaks' values, fixed point × 1e6: depths, a cut's new tokens, a re-send's ratio, a grow's size")
-    w.param("bo", bo, doc="[load, fitted] where break table t starts in bv: " + ", ".join(BK))
-    w.param("bn", bn, doc="[load, fitted] how many values break table t has")
-    w.param("p_d_small", [round(c['main']['p_D_small'] * S) for c in CL], doc="[load, fitted] a deep cut of a small tip, by class")
-    for pname in ('p_has_sp', 'p_ext_full'):
-        w.param(pname, round(G[pname] * S), doc="[load, fitted]")
-    w.param("cap", G['cap'], unit="tokens", doc="[load, fitted] the longest prompt: the main agent's context at it is cut when nothing else breaks it, a sub-agent's cut deep")
-    w.param("mb", G['mb'], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
-    w.param("cls", empirical(list(range(NC)), [c['weight'] for c in CL]), doc="[load, fitted] a session's class")
-    for agent in ('main', 'sub'):
-        for ci, cl in enumerate(CL):
-            steps = {sk: sv for sk, sv in cl[agent]['steps'].items() if not (agent == 'main' and sk == 'D')}
-            w.param("k_%s%d" % (agent, ci), empirical([KC[sk] for sk in steps], list(steps.values())), doc="[load, fitted] step kinds")
-    for after, kinds in G['afterF'].items():
-        w.param("k_" + after.lower(), empirical([KC[x] for x in kinds], list(kinds.values())), doc="[load, fitted] step kinds after a fresh prompt")
+    w.param("trees", LIB["trees"], unit="count", doc="[load, fitted] the corpus's session trees, 3 each: its main agent's row in "
+            "tree_nodes, its sub-agents (the rows after it), and their shared prefix in blocks")
+    w.param("tree_nodes", LIB["tree_nodes"], doc="[load, fitted] the trees' nodes and the pool's helpers, a row of %d each: requests; the first "
+            "prompt's blocks and those kept; its irregular steps' place in steps, the places they may take, and their units; a plain step's "
+            "blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; then a main agent's first wait and reply, or "
+            "a branch's context, the request it follows, its delay, whether it is waited for, and how many follow it with it; × 1000 "
+            "but the counts" % ROW)
+    w.param("steps", LIB["steps"], doc="[load, fitted] the irregular steps, 4 each: a kind (0 a run of plain steps, 1 an extension, 2 a cut, "
+            "3 a start over; plus 4 when its unit goes on), how many requests back (or the run's length), the share kept × 1000 (or blocks), new blocks")
+    w.param("pool", LIB["pool"], unit="count", doc="[load, fitted] the helper groups one request sets off, 2 each: the first one's row in tree_nodes, and how many")
+    w.param("pool_n", LIB["pool_n"], unit="count", doc="[load, fitted] how many groups are a main agent's, the first in pool, and how many a sub-agent's")
+    w.param("shapes", SHAPES, doc="[load, fitted] a class's standardized waits and replies, and its plain steps over their mean, equal shares, × 1000")
+    w.param("shape_at", SHAPE_AT, unit="count", doc="[load, fitted] where a class's table starts in shapes: wait, reply, growth; main, sub-agent, helper")
+    w.param("shape_n", SHAPE_N, unit="count", doc="[load, fitted] how many values that table has")
+    w.param("opening", OPENING, doc="[load, fitted] a class's mean log at a request's position against its node's, wait and reply, × 1000")
+    w.param("pos_edges", FIT["pos_edges"], unit="count", doc="[load, fitted] the positions, from 1, the opening is fitted by")
+    w.param("tenths", [round(x * MS) for x in FIT["growth_tenths"]], doc="[load, fitted] the main agent's growth by tenth of its session, × 1000")
+    w.param("cap", FIT["longest"] * BL, unit="tokens", doc="[load, fitted] the longest prompt")
+    w.param("mb", FIT["main_prefix"], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
+    w.param("exp_tenths", EXP_TENTHS, doc="e^x × 10^6 at each tenth from -10, an arithmetic table")
+    w.param("exp_rest", EXP_REST, doc="e^x × 10^6 at each thousandth below a tenth, an arithmetic table")
+    w.param("human_ms", HUMAN_MS, unit="count", doc="[load, fitted] milliseconds: a main agent's wait from here on is a human's (`kit/gaps.py`)")
 
     # the capacities, in the tiers' units: G1 in blocks, G2 and G3 in chunks
     # the engine's shape (E4, E5): its GPUs, its KV ranks, the copies a node, the nodes, the nodes an engine spans
@@ -288,173 +292,90 @@ def shape(name, doc, g4):
         ADAPTERS.append(("g4", kv4, "store4"))
 
 
-    def inv(c, bind, table, cls=None):
-        """The fit's inverse CDF, × 1e6: the library's `quantile` over the table's rows in `tab`, a
-        segment by the grid's widths, then a point in it. `bind` is its binding's name, the draws' site
-        (contract 0.40, brief item 91): named for its purpose and its caller's tag, never by a count of
-        the calls before it, so a call added elsewhere moves no other draw."""
-        b = off[table] + (0 if cls is None else cls * NG)
-        return quantile(c, bind, P.tab, widths, at=b, points=FR)
+    def at_(row, column):
+        """A node's number, or with the column an expression."""
+        return P.tree_nodes[row * ROW + column]
 
-    def vinv(c, bind, key, cls):
-        """A class's per-session draw, × 1e6: one of its values, uniformly (`vals`). `bind` as inv's."""
-        i = VK.index(key) * NC + cls
-        u = c.draw(bind + "_u", uniform(0, S))
-        return c.let(bind, P.vals[P.vo[i] + u * P.vn[i] // S])
+    def exp_(x):
+        """e to the power of x thousandths, × 10^6."""
+        y = max_(0, min_(LOW + HIGH - 1, x + LOW))
+        return P.exp_tenths[y // 100] * P.exp_rest[y % 100] // 1_000_000
 
-    def inv_at(seg, frac, table):
-        """inv() as one expression of a segment and a fraction drawn apart (an array's element)."""
-        return quantile_at(seg, frac, P.tab, at=off[table], points=FR)
+    def shaped(c, bind, who, k):
+        """One of the class's shares of `k`, uniformly, in thousandths; `bind` its draw's name, and so its site
+        (contract 0.40, brief item 91): named for its purpose, never by a count of the calls before it."""
+        t = WHO[who] * len(KINDS) + KINDS.index(k)
+        return P.shapes[P.shape_at[t] + c.draw(bind, uniform(0, SHAPE_N[t]))]
 
-    def blocks(x):                                  # a fixed-point token count in whole blocks
-        return x // (S * BL)
-
-    def chance(c, bind, p):                         # true with probability p, p × 1e6; `bind` as inv's
-        return c.draw(bind, uniform(0, S)) < p
-
-    def pick(c, who, last, cls):                    # the class's table, or after a fresh prompt its own (contract 0.43)
-        ks = lookup(cls, keys=list(range(1, NC)), values=[getattr(P, "k_%s%d" % (who, i)) for i in range(1, NC)],
-                   default=getattr(P, "k_%s0" % who))
-        return draw(lookup(last, keys=[FS, FB], values=[getattr(P, "k_%sfs" % who), getattr(P, "k_%sfb" % who)], default=ks))
-
-
-    def reused(c, tl, tag, n, nw, pub=None):
-        """A fresh prompt of n blocks writing nw: the longest of 8 prompts drawn from one agent's own
-        pool (the prompts that agent already sent, the entries of its timeline group `tl`), its start
-        re-sent. `pub`: the pool's first entries to draw from, when the pool is another lane's (a
-        sub-agent's first prompt, from its main agent's as they stood when it was spawned); the
-        pool's own count when absent. A prompt is never built from a lane running beside it, so
-        what a session asks for does not follow the order its lanes ran in (DESIGN_REVIEW.md §3.100,
-        the note "The generator's pool narrowed to the agent's own prompts"). Returns (len, seq,
-        the blocks of it kept from the pool)."""
-        pub = c.let(tag + 'pub', tl.published if pub is None else pub)
-        nn = c.let(tag + 'nn', max_(n, nw))
-        best_len, best_i = None, None
-        for t in range(8):
-            u = c.draw(tag + 'pu%d' % t, uniform(0, max_(pub, 1)))
-            ln = c.let(tag + 'pl%d' % t, when(pub > 0, tl.entry(u, 'len'), 0))
-            if best_len is None:
-                best_len, best_i = ln, u
-            else:
-                better = ln > best_len
-                best_len = c.let(tag + 'bl%d' % t, when(better, ln, best_len))
-                best_i = c.let(tag + 'bi%d' % t, when(better, u, best_i))
-        hit = c.let(tag + 'hit', (nn - nw > 0) & (pub > 0))
-        keep = c.let(tag + 'keep', when(hit, min_(nn - nw, best_len), 0))
-        ln = c.let(tag + 'len', when(hit, keep + max_(1, nw), max_(1, when(pub > 0, nw, nn))))
-        sq = c.let(tag + 'seq', when(hit, cat(prefix(tl.entry(best_i, 'seq'), keep), fresh(ln - keep)), fresh(ln)))
-        return ln, sq, keep
+    def logged(c, bind, who, row, k, position):
+        """A wait (seconds) or a reply (tokens) of a node's request at `position`, from 1, × 10^6 (`trees.generate`'s
+        `value`): its node's mean and deviation by the class's shape, within half a deviation of the node's least and
+        greatest, and the opening; a main agent's first of each its own."""
+        col = WAIT if k == "wait" else REPLY
+        mean, sd, least, greatest = (at_(row, col + i) for i in range(4))
+        band = c.let(bind + "_b", lookup(position, from_=P.pos_edges) - 1)
+        opening = P.opening[(WHO[who] * 2 + KINDS.index(k)) * len(FIT["pos_edges"]) + band]
+        z = shaped(c, bind + "_u", who, k)
+        x = min_(greatest + sd // 2, max_(least - sd // 2, mean + sd * z // MS))
+        x = min_(MOST[k], x + opening)
+        if who == "main":
+            own = c.draw(bind + "_o", normal(0, AGAIN))
+            x = when(position == (2 if k == "wait" else 1), at_(row, WAIT0 if k == "wait" else REPLY0) + opening + own, x)
+        return exp_(c.let(bind + "_x", x))
 
 
-    def chain(c, tl, i, who, n, first, cls, extra, tag):
-        """One context's prompt at index i of its loop; `first` = (len, seq, kept) of prompt 0. The lane's
-        state (its current prompt, last kind, largest prompt, ~~compaction size~~) is carried by `prev`. Its
-        names begin with `tag` (V38). Returns (len, out tokens, kept, seq), lengths in blocks, `kept`
-        the prompt's leading blocks stored before (an earlier prompt's, or a shared prefix). The main
-        agent breaks its prefix from its third prompt (brief item 74, 2026-12-08, ~~a compaction at a
-        threshold drawn from `dfrom`, drawn again after each~~): by the band of the prompt before, a cut
-        (a summary), a re-send (the context again after a change near its start), or a grow, each kept
-        to a depth drawn and every block past it new, a block's hash covering every token before it; a
-        prompt at `cap` is cut when nothing else breaks it."""
-        W = who
-        N = lambda x: tag + x
-        prev = lambda var, init: c.ref(N(var)).prev(init)
-        rate = extra['rate']
-        plen = prev('plen', 0)
-        pseq = prev('pseq', shared(9, 0))
-        last = prev('last', NONE)
-        rm = prev('rm', first[0] * BL)
-        k0 = c.let(N('k0'), pick(c, W, last, cls))
-        if W == 'main':
-            dsmall = chance(c, N('dsmall_u'), P.p_d_small[cls])
-            k0 = c.let(N('k0b'), when((last != FS) & (last != FB) & (k0 != F) & (plen * BL * 2 < rm) & dsmall, Dk, k0))
-        if W == 'main':                             # a prefix break, by the band of the prompt before (2026-12-08)
-            bband = c.let(N('bband'), lookup(plen * BL, from_=P.brk_edges))    # the edges at or below it
-            bu = c.draw(N('brk_u'), uniform(0, S))
-            hc = P.brk_cut[bband]
-            hr = hc + P.brk_resend[bband]
-            hg = hr + P.brk_grow[bband]
-            # 1 a cut, 2 a re-send, 3 a grow, 0 none; a prompt before at the cap is cut when nothing else breaks it
-            bt = c.let(N('bt'), when(i >= 2, when(bu < hc, 1, when(bu < hr, 2, when(bu < hg, 3, when(plen * BL >= P.cap, 1, 0)))), 0))
-            du = c.draw(N('bdep_u'), uniform(0, S))
-            dk = c.let(N('bdk'), max_(0, bt - 1))
-            bdep = c.let(N('bdep'), P.bv[P.bo[dk] + du * P.bn[dk] // S])
-            zu = c.draw(N('bsz_u'), uniform(0, S))
-            zk = c.let(N('bzk'), max_(1, bt) + 2)         # cut_new, resend, grow_to
-            bsz = c.let(N('bsz'), P.bv[P.bo[zk] + zu * P.bn[zk] // S])
-            bkept = c.let(N('bkept'), min_(blocks(bdep), plen))
-            bnew = when(bt == 1, blocks(bsz), when(bt == 2, plen * bsz // S - bkept, blocks(bsz) - bkept))
-            blen = c.let(N('blen'), bkept + max_(1, bnew))
-            k = c.let(N('k'), when(bt > 0, C, k0))
-        else:
-            k = c.let(N('k'), when((k0 != F) & (plen * BL >= P.cap) & ((k0 == E) | (k0 == O)), Dk, k0))
-        # F: a fresh prompt, its start perhaps an earlier prompt's
-        nf = blocks(inv(c, N('fresh_q'), W + '.fresh', cls))
-        nw = c.let(N('nw'), blocks(inv(c, N('fnew'), 'g.fnew_' + W)))
-        flen, fseq, fkeep = reused(c, tl, tag + 'f', nf, nw)
-        # E / O: extend the tip
-        pf = (P.prof[(i * 10) // n] if W == 'main' else S)
-        d = max_(BL, rate * inv(c, N('ext'), 'g.z_' + W) // S * pf // S // S)
-        full = chance(c, N('full_u'), P.p_ext_full)
-        # T, D, M: a cut, then new blocks; C, the main agent's prefix break
-        kf = when(k == T, inv(c, N('keep_t'), W + '.keepT', cls), inv(c, N('keep_d'), W + '.keepD', cls))
-        cn = when(k == T, inv(c, N('cutnew_t'), W + '.cutnewT', cls), inv(c, N('cutnew_d'), W + '.cutnew', cls))
-        ck = min_(when(k == M, P.mb, max_(1, plen * kf // S)), plen)
-        cl_ = ck + max_(1, blocks(cn))
-        if W == 'main':
-            ck, cl_ = when(k == C, bkept, ck), when(k == C, blen, cl_)
-        keep = when(k == F, fkeep, when((k == E) | (k == O), when(full, plen, plen - 1), ck))
-        ln = when(k == F, flen, when((k == E) | (k == O), when(full, plen, plen - 1) + max_(1, d // BL), cl_))
-        sq = when(k == F, fseq, cat(prefix(pseq, keep), fresh(ln - keep)))
-        if W == 'main':                             # the second prompt, the session's real start
-            # by the first's length (2026-12-09): after a first as long as the shared prefix, the whole
-            # first, kept, and `t2_ext` new (in the corpus 82 of 82); after a side call shorter than the
-            # prefix, `t2` alone (~~the larger of it and `t2_new`, kept of the first~~), a second prompt
-            # that long opening with all of the prefix, kept, and going on fresh (2026-12-07: 276 of 276),
-            # a shorter one the prefix's start, all of it kept (17 of 17 write nothing)
-            ext2 = max_(1, blocks(inv(c, N('t2ext'), 'g.t2_ext')))
-            n2 = max_(1, blocks(vinv(c, N('t2len'), 't2', cls)))
-            side = c.let(N('side2'), first[0] < P.mb)
-            keep2 = when(side, min_(n2, P.mb), first[0])
-            ln = when(i == 1, when(side, n2, first[0] + ext2), ln)
-            sq = when(i == 1, when(side, cat(shared(0, keep2), fresh(n2 - keep2)), cat(prefix(pseq, first[0]), fresh(ext2))), sq)
-            keep = when(i == 1, keep2, keep)
-        kept = c.let(N('kept'), when(i == 0, first[2], keep))
-        ln = c.let(N('len'), when(i == 0, first[0], ln))
-        sq = c.let(N('seq'), when(i == 0, first[1], sq))
-        kind = c.let(N('kind'), when(i == 0, NONE, when((W == 'main') & (i == 1), FB, when(k == F, when(plen > ln, FS, FB), k))))
-        c.let(N('last'), kind)
-        adv = (i <= 1) | (k == E) | (k == O) | (k == T) | (k == C) | (ln * 2 >= plen)
-        c.let(N('plen'), when(adv, ln, plen))
-        c.let(N('pseq'), when(adv, sq, pseq))
-        c.let(N('rm'), max_(rm, ln * BL) if W == 'main' else rm)
-        # sent: the agent's own pool holds every prompt of it but the first
-        with c.when(i >= 1):
+    def chain(c, tl, i, who, row, n, first, start, tag):
+        """A node's prompt at index i of its loop (`trees.generate`'s `placed` and `prompts`); `first` = (len, seq,
+        kept) of prompt 0, `start` = (len, seq) of its class's shared prefix. Its irregular steps stand in their
+        order, a unit's together, the units at random among the plain steps: at each free place the chance is the
+        units left over the places left, so every choice of places is as likely as another. The walk is carried by
+        `prev`: the next entry of `steps`, what is left of a run of plain steps and whether its unit goes on, and
+        the units and places left. A step goes back to the agent's own prompt `lag` requests before, in the node's
+        own group `tl`. Its names begin with `tag` (V38). Returns (len, out tokens, kept, seq), lengths in blocks,
+        `kept` the prompt's leading blocks sent before, or of the shared prefix."""
+        N = lambda x: tag + x                                           # noqa: E731
+        prev = lambda var, init: c.ref(N(var)).prev(init)               # noqa: E731
+        entry, rest, more = prev("entry", at_(row, UNITS)), prev("rest", 0), prev("more", 0)
+        left, places = prev("left", at_(row, LEFT)), prev("places", at_(row, PLACES))
+        free = c.let(N("free"), (i >= 1) & (rest == 0) & (more == 0))
+        if who == "main":                       # its second request's own unit, at its place
+            second = free & (i == 1)
+            free = c.let(N("free2"), free & (i >= 2))
+        opens = c.let(N("opens"), free & (c.draw(N("place_u"), uniform(0, max_(1, places))) < left))
+        read = opens | ((i >= 1) & (rest == 0) & (more > 0))
+        read = c.let(N("read"), read | second if who == "main" else read)
+        code = c.let(N("code"), when(read, P.steps[entry * STEP], PLAIN))
+        kind = c.let(N("kind"), code % 4)
+        c.let(N("rest"), when(read & (kind == PLAIN), P.steps[entry * STEP + 1] - 1, max_(0, rest - 1)))
+        c.let(N("more"), when(read, code // 4, when(i >= 1, more, 0)))
+        c.let(N("left"), left - when(opens, 1, 0))
+        c.let(N("places"), places - when(free, 1, 0))
+        lag = c.let(N("lag"), when(kind == PLAIN, 1, P.steps[entry * STEP + 1]))
+        share = c.let(N("share"), when(kind == PLAIN, 0, P.steps[entry * STEP + 2]))
+        grown = at_(row, GROWTH) * shaped(c, N("grow_u"), who, "growth")
+        if who == "main":
+            grown = grown * P.tenths[i * 10 // n] // MS
+        new = c.let(N("add"), when(kind == PLAIN, (grown + MS * MS // 2) // (MS * MS), P.steps[entry * STEP + 3]))
+        c.let(N("entry"), entry + when(read, 1, 0))
+        back = c.let(N("back"), max_(0, i - lag))
+        ql = c.let(N("ql"), when(i >= 1, tl.entry(back, "len"), 0))
+        longest = P.cap // BL
+        keep = when(kind == OVER, min_(share, start[0]), when(kind == CUT, min_(ql, (share * ql + MS // 2) // MS), min_(ql, longest - 1)))
+        kept = c.let(N("kept"), when(i == 0, first[2], keep))
+        add = max_(when((kind == CUT) & (kept > 0), 0, 1), new)
+        ln = c.let(N("len"), when(i == 0, first[0], kept + when(kind == OVER, add, min_(add, longest - kept))))
+        sq = c.let(N("seq"), when(i == 0, first[1], cat(prefix(when(kind == OVER, start[1], tl.entry(back, "seq")), kept), fresh(ln - kept))))
+        with c.when(n > 1):                     # sent: what its later steps, and a main agent's sub-agents, go back to
             c.publish(tl, len=ln, seq=sq)
-        # the reply: the session's pace × the table's, the main agent's × its opening at its position (2026-12-09)
-        fo = extra['fo']
-        if W == 'main':
-            pb = c.let(N('pos'), max_(lookup(i + 1, from_=P.pos_edges) - 1, 0))    # the band from the second edge
-            out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV * P.prof_out[pb] // S // S))
-        else:
-            out = c.let(N('out'), max_(1, inv(c, N('out_q'), 'g.out_' + W) * fo // SV // S))
+        out = c.let(N("out"), max_(1, logged(c, N("reply"), who, row, "reply", i + 1) // 1_000_000))
         return ln, out, kept, sq
 
 
-    def gap(c, tag, who, fg, ln=None, i=None):
-        """The gap after a step, in milliseconds (stage 4, point (2)): a sub-agent's a tool's time; the
-        main agent's a human's think time, a turn's end, or a tool's time (`kit/gaps.py`'s labels),
-        ~~the steps a turn drawn when a turn starts~~ drawn from the tables of the band of the step's
-        prompt of `ln` blocks, a human's with that band's share (item 83 (e), 2026-12-05: the corpus's
-        gap grows with the context, which a turn's steps drawn apart from it missed). Since 2026-12-09
-        × the session's pace `fg`, the main agent's × the opening of the request after it, at `i` + 2."""
-        if who == 'sub':
-            return c.let(tag + 'gap', inv(c, tag + 'tool', 'g.tool_sub') * fg // SV // 1000)
-        band = c.let(tag + 'band', lookup(ln * BL, from_=P.band_edges))
-        human = c.let(tag + 'human', chance(c, tag + 'human_u', P.p_human[band]))
-        think, tool = inv(c, tag + 'think', 'b.think', band), inv(c, tag + 'tool', 'b.tool', band)
-        gb = c.let(tag + 'gpos', max_(lookup(i + 2, from_=P.pos_edges) - 1, 0))
-        return c.let(tag + 'gap', when(human, think, tool) * fg // SV // 1000 * P.prof_gap[gb] // S)
+    def gap(c, tag, who, row, n, i):
+        """The wait after a node's request, in milliseconds (stage 4, point (2)), a tool's or a main agent's human's
+        (~~drawn apart, by the band of the prompt~~ one distribution a node, 2026-12-19), by the position of the
+        request that ends it; none after its last."""
+        return c.let(tag + "gap", when(i + 1 < n, logged(c, tag + "wait", who, row, "wait", i + 2) // 1000, 0))
 
 
     def prefill_ns(c, tag, ln, kept):
@@ -477,10 +398,10 @@ def shape(name, doc, g4):
 
     def step(c, tag, who, ln, kept, out, gp, sq, dem, then=None, turn=None):
         """One step (stage 4, points (3) to (5)), issued when its demand-clock start is before W + M:
-        the request to its first token (`ttft`), LMCache's touches and stores, the decode, `then` (the
-        main agent's sub-agents), and the gap after it. With `turn`, whether this step ends its turn,
-        the request is a part of the measured group `turn` (contract 0.39): a human's turn, from its
-        first request to its last one's first token, the decodes, sub-agents, and tools between in it,
+        the request to its first token (`ttft`), LMCache's touches and stores, the decode, `then` (what the
+        request sets off: helpers, and a main agent's sub-agents), and the gap after it. With `turn`, whether this
+        step ends its turn, the request is a part of the measured group `turn` (contract 0.39): a human's turn,
+        from its first request to its last one's first token, the decodes, sub-agents, and tools between in it,
         the think time after it not; one the cut at W + M leaves open is reported, not counted. Its
         key is 0: a turn's parts are one until the step that ends it, and the next turn begins anew.
         The group stands for the request's own group, one statement for one, so no draw moves."""
@@ -607,7 +528,7 @@ def shape(name, doc, g4):
         place, and the group is one statement whatever the path writes, so the G3 path and the G4 path,
         which write different statements, leave the caller's draws (the sessions, and the demand) the
         same in both abstracts. The time to first token (stage 4, point (4)) is the measured group
-        `ttft`, and `ttft_main` or `ttft_sub` over the same: the slot and G1's wait, the lookup, the
+        `ttft`, and `ttft_main`, `ttft_sub`, or `ttft_helper` over the same: the slot and G1's wait, the lookup, the
         loads, and the prefill, its recompute the stored tokens past the longest prefix found, G1's or
         LMCache's (P3 (b)); a touch may not stand in a measured group (V36), so LMCache's touches and
         stores follow it."""
@@ -756,29 +677,59 @@ def shape(name, doc, g4):
                     b.keep()
 
 
-    def sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, join, pre):
-        """A batch's members, each a lane: its start offset, first prompt, and chain. A member's pool
-        is its own group; its first prompt is drawn from the main agent's first `mpub` (`tl`). Emitted
-        twice, a synchronous batch's and an asynchronous one's, so its names begin with `pre` (V38)."""
-        with bt.parallel(pre + "k", sess.bsize[bt.index], join=join) as sa:
-            st = sa.let(pre + "st", sa.draw(pre + "stu", uniform(0, 1_000_000)))   # the main request's end + U(0, 1) s, in us
-            sa.compute(st * 1000)
-            hsp = sa.let(pre + "hsp", chance(sa, pre + "hsp_u", P.p_has_sp))
-            spf = sa.let(pre + "spf", blocks(inv(sa, pre + "past", 'g.sub_past')))
-            fo, fg = sess.ref("fo"), sess.ref("fg")
-            rlen, rseq, rkeep = reused(sa, tl, pre + 'sf_', blocks(inv(sa, pre + "first", 'g.sub_first')), blocks(inv(sa, pre + "first_new", 'g.first_new')), pub=mpub)
-            own = tl_all.group(sess.index * LANES + (bt.index + 1) * MEMBERS + sa.index)
-            first = (sa.let(pre + "fl", when(hsp, spl + max_(1, spf), rlen)),
-                     sa.let(pre + "fsq", when(hsp, cat(shared(1, spl), fresh(max_(1, spf))), rseq)),
-                     sa.let(pre + "fkp", when(hsp, spl, rkeep)))
-            nturns = sa.let(pre + "ns", max_(1, (inv(sa, pre + "turns", 'sub.turns', cls) + S // 2) // S))
-            rate_s = sa.let(pre + "rate_s", inv(sa, pre + "rate_q", 'sub.rate', cls))
-            with sa.loop(pre + "j", nturns) as j:
-                ln2, out2, kp2, sq2 = chain(sa, own, j, 'sub', nturns, first, cls, dict(rate=rate_s, fo=fo), pre + "s_")
-                gp2 = gap(sa, pre + "s_", 'sub', fg)
-                dem2 = prefill_ns(sa, pre + "s_", ln2, kp2)
-                step(sa, pre + "s_", 'sub', ln2, kp2, out2, gp2, sq2, dem2)
-                demand(sa, ln2, kp2, out2, gp2, sq2)
+    def sent(c, tag, who, tl, row, i, first, start, then=None, human=False):
+        """A node's request i, sent, the same statements for every class: its prompt and reply, its wait, its step,
+        and its demand, stated last."""
+        n = c.ref(tag + "n")
+        ln, out, kept, sq = chain(c, tl, i, who, row, n, first, start, tag)
+        gp = gap(c, tag, who, row, n, i)
+        turn = None
+        if human:                               # a turn ends at a human's wait, or with the session
+            turn = c.let(tag + "human", gp >= P.human_ms) | (i == n - 1)
+            most = c.ref(tag + "bl").prev(0)    # the longest prompt so far, the first of equals: its length and place
+            c.let(tag + "bi", when(ln > most, i, c.ref(tag + "bi").prev(0)))
+            c.let(tag + "bl", max_(most, ln))
+        dem = prefill_ns(c, tag, ln, kept)
+        step(c, tag, who, ln, kept, out, gp, sq, dem, then, turn)
+        demand(c, ln, kept, out, gp, sq)
+
+
+    def later(c, tag, row):
+        """A branch's start: its delay after the end of the request it follows, drawn about the tree's."""
+        c.compute(at_(row, DELAY) * exp_(c.draw(tag + "delay", normal(0, AGAIN))))     # ms × 10^6, ns
+
+
+    def branches(c, tag, index, width, row, body):
+        """`width` branches from `row` on, each a lane: those the next request does not wait for, then those it does.
+        Whether it waits is the branch's own, and a `parallel`'s `join` is the document's, so the body is written
+        twice, its names under `n` and `y` (V38)."""
+        for pre, join in (("n", False), ("y", True)):
+            with c.parallel(tag + pre + index, width, join=join) as b:
+                t = tag + pre + ("_" if tag else index + "_")
+                r = b.let(t + "row", row + b.index)
+                with b.when(at_(r, JOIN) == int(join)):
+                    body(b, t, r)
+
+
+    def helpers(c, tag, who, row, i, agent, tl_all):
+        """The helpers request `i` sets off (brief item 74): a node's count of groups of its class's pool, each after
+        a request of its own but the last, placed as `chain` places units; a group's helpers start from
+        nothing shared, each in a lane and a timeline group of its own."""
+        left = c.ref(tag + "hleft").prev(at_(row, HELPERS))
+        places = max_(1, c.ref(tag + "n") - 1) - i
+        goes = c.let(tag + "hgo", (places > 0) & (c.draw(tag + "h_u", uniform(0, max_(1, places))) < left))
+        c.let(tag + "hleft", left - when(goes, 1, 0))
+        g = c.let(tag + "hg", (P.pool_n[0] if who == "sub" else 0) + c.draw(tag + "hg_u", uniform(0, P.pool_n[WHO[who]])))
+
+        def helper(b, t, r):
+            later(b, t, r)
+            n = b.let(t + "n", at_(r, REQUESTS))
+            ln = b.let(t + "fl", at_(r, FIRST))
+            first = (ln, b.let(t + "fsq", fresh(ln)), 0)
+            own = tl_all.group(agent + (i * TURN + (r - P.pool[2 * g])) + 1)
+            with b.loop(t + "i", n) as j:
+                sent(b, t, "helper", own, r, j, first, (0, shared(9, 0)))
+        return lambda: branches(c, tag, "h", when(goes, P.pool[2 * g + 1], 0), P.pool[2 * g], helper)
 
 
     def node():
@@ -825,56 +776,46 @@ def shape(name, doc, g4):
                     IX["eng"] = sess.index // ARR - gpu_id * CPN   # the session's copy, as an engine of this node
                     IX["srv"] = when(SPAN > 1, 0, IX["eng"] % P.servers_node)
                     sess.compute(sess.draw("arrive", uniform(0, HWM * 1000)) * 1_000_000)
-                    cls = sess.let("cls", draw(P.cls))
-                    # one of the class's sessions, its traits together (brief item 74, 2026-12-09; ~~`n_main`,
-                    # `p_sub`, `n_batch`, `sp` drawn apart~~): main requests, sub-agents, batches, their shared
-                    # prefix (a row's 0, a single sub-agent's, drawn from the class's `sp`), and its pace
-                    srow = sess.let("srow", (P.so[cls] + sess.draw("srow_u", uniform(0, S)) * P.sn[cls] // S) * SW)
-                    nm = sess.let("nm", max_(1, P.sv[srow]))
-                    fo = sess.let("fo", P.sv[srow + 4])
-                    fg = sess.let("fg", P.sv[srow + 5])
-                    rate_m = sess.let("rate_m", inv(sess, "main_rate", 'main.rate', cls))
-                    has_sub = sess.let("has_sub", P.sv[srow + 1] > 0)
-                    spr = vinv(sess, "sp_len", 'sp', cls)
-                    spl = sess.let("spl", when(has_sub, max_(1, when(P.sv[srow + 3] > 0, P.sv[srow + 3], (spr + S // 2) // S)), 0))
-                    nb = sess.let("nb", when(has_sub, max_(1, P.sv[srow + 2]), 0))
-                    f0 = sess.let("f0", max_(1, blocks(inv(sess, "first_main", 'g.first_main'))))
-                    # a batch's draws, once a session: segment and fraction apart, so each is one draw
-                    seg = list(range(NG - 1))
-                    sess.array("sp_s", nb, "sp_s_i", draw(empirical(seg, widths)))
-                    sess.array("sp_f", nb, "sp_f_i", draw(uniform(0, FR)))
-                    sess.array("bz_s", nb, "bz_s_i", draw(empirical(seg, widths)))
-                    sess.array("bz_f", nb, "bz_f_i", draw(uniform(0, FR)))
-                    sess.array("bsy_u", nb, "bsy_u_i", draw(uniform(0, S)))
-                    A = lambda n: ArrayRef(n)
-                    sess.bspawn = sess.array("bspawn", nb, "bspawn_i", lambda bb: inv_at(A("sp_s")[bb], A("sp_f")[bb], 'g.spawn'))
-                    sess.bsize = sess.array("bsize", nb, "bsize_i", lambda bb: max_(1, (inv_at(A("bz_s")[bb], A("bz_f")[bb], 'g.batch') + S // 2) // S))
-                    # a batch synchronous by its size (2026-12-09; ~~one share, `p_sync`~~)
-                    sess.bsync = sess.array("bsync", nb, "bsync_i", lambda bb: A("bsy_u")[bb] < P.p_sync_size[min_(A("bsize")[bb], 6) - 1])
+                    # one of the corpus's sessions, its tree taken whole (brief item 74, 2026-12-19; ~~its class, then one
+                    # of the class's rows and its batches~~): `row` its main agent's, the sub-agents' after it
+                    tree = sess.draw("tree", uniform(0, len(FIT["trees"])))
+                    row = sess.let("row", P.trees[tree * 3])
+                    spl = sess.let("spl", P.trees[tree * 3 + 2])              # the sub-agents' shared prefix, in blocks
+                    n = sess.let("m_n", at_(row, REQUESTS))
                     # the main agent's shared prefix, its tools and system prompt, `mb` blocks the same in every
-                    # session: a first prompt that long opens with it, a shorter one is a side call sharing
-                    # nothing (2026-12-07: in the corpus 293 sessions of 393, ~~its first `mb` blocks shared~~)
-                    long0 = sess.let("long0", f0 >= P.mb)
-                    f0s = sess.let("f0s", when(long0, cat(shared(0, P.mb), fresh(f0 - P.mb)), fresh(f0)))
-                    tl = tl_all.group(sess.index * LANES)                     # the main agent's own pool
-                    with sess.loop("i", nm) as i:
-                        ln, out, kept, sq = chain(sess, tl, i, 'main', nm, (f0, f0s, when(long0, P.mb, 0)), cls, dict(rate=rate_m, fo=fo), 'm_')
-                        gp = gap(sess, 'm_', 'main', fg, ln, i)
-                        dem = prefill_ns(sess, 'm_', ln, kept)
+                    # session; a first prompt that keeps none of it is a side call sharing nothing
+                    f0, fk = sess.let("f0", at_(row, FIRST)), sess.let("fk", min_(at_(row, KEPT), P.mb))
+                    f0s = sess.let("f0s", cat(shared(0, fk), fresh(f0 - fk)))
+                    mine = sess.index * LANES
+                    tl = tl_all.group(mine)                                     # the main agent's own prompts
 
-                        def batches():
-                            mpub = sess.let("mpub", tl.published)             # what the main agent had sent when it spawned
-                            # the batches spawned after main's request i: a synchronous one holds main until its members end
-                            with sess.parallel("b", nb) as bt:
-                                pos = bt.let("pos", min_(nm - 1, sess.bspawn[bt.index] * nm // S))
-                                with bt.when((pos == i) & sess.bsync[bt.index]):
-                                    sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, True, "y")
-                                with bt.when((pos == i) & ~sess.bsync[bt.index]):
-                                    sub_agents(bt, tl_all, tl, mpub, sess, cls, spl, False, "n")
-                        # the step that ends a turn: the human's think time follows it (`gap`)
-                        step(sess, 'm_', 'main', ln, kept, out, gp, sq, dem, batches, turn=sess.ref("m_human"))
-                        demand(sess, ln, kept, out, gp, sq)
-                    sess.demand(cls=cls)                                      # the session's class, last for the same reason
+                    def sub(b, t, r):
+                        """A sub-agent: its first prompt cut from the main agent's longest so far when it has its
+                        context, else from the sub-agents' shared prefix."""
+                        later(b, t, r)
+                        ctx, kp = at_(r, CONTEXT), at_(r, KEPT)
+                        n2 = b.let(t + "n", at_(r, REQUESTS))
+                        ln = b.let(t + "fl", at_(r, FIRST))
+                        has = b.let(t + "has", ctx > kp)
+                        keep = b.let(t + "fkp", min_(ln, min_(max_(ctx, kp), when(has, sess.ref("m_bl"), spl))))
+                        sq = b.let(t + "fsq", cat(prefix(when(has, tl.entry(sess.ref("m_bi"), "seq"), shared(1, spl)), keep), fresh(ln - keep)))
+                        agent = mine + (r - row) * NODE
+                        with b.loop(t + "i", n2) as j:
+                            its = helpers(b, t, "sub", r, j, agent, tl_all)
+                            sent(b, t, "sub", tl_all.group(agent), r, j, (ln, sq, keep), (spl, shared(1, spl)), its)
+
+                    with sess.loop("i", n) as i:
+                        sets = helpers(sess, "m_", "main", row, i, mine, tl_all)
+                        # the sub-agents that follow this request: the next rows, as many as start with the first of them
+                        nxt = sess.let("m_next", sess.ref("m_after").prev(row + 1))
+                        subs = sess.let("m_subs", when(at_(nxt, AT) == i, at_(nxt, TOGETHER), 0))
+                        sess.let("m_after", nxt + subs)
+
+                        def then():
+                            sets()
+                            branches(sess, "", "s", subs, nxt, sub)
+                        sent(sess, "m_", "main", tl, row, i, (f0, f0s, fk), (P.mb, shared(0, P.mb)), then, human=True)
+                    sess.demand(tree=tree)                                    # the session's tree, last for the same reason
 
     node()
     return w

@@ -965,14 +965,15 @@ writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 5
 Another source needs a reader of its own and nothing else. `trees.generate` is the reference
 generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace
 (`point --trace TRACE [--half even|odd]`, the helpers in lanes of their own) and takes either fit
-(`--fit`). **The abstracts do not draw from the trees yet:** they still read
-`kit/sessions.fit.json`, below, until item 74's next step.
+(`--fit`). ~~The abstracts do not draw from the trees yet~~ `lmcache_local_disk_tiered.py` reads
+`kit/trees.fit.json` at build time since 2026-12-19, as flat tables (`trees`, `tree_nodes`, `steps`, `pool`),
+one row a node whatever its class, and its exponential from two arithmetic tables.
 
 `agentx.py sessions` writes the session generator's fit (`kit/sessions.fit.json`, brief item 71:
 classes of sessions by mean prompt, quantile tables of their requests, step kinds, batches, and
 gaps, a class's per-session draws as its values and the main agent's gaps by the band of the
-prompt before them since 2026-12-05, item 83 (e)), which `lmcache_local_disk_tiered.py` reads at
-build time for its defaults (2026-11-13); `heldout.py` judges a fit held out (brief item 71).
+prompt before them since 2026-12-05, item 83 (e)), which `lmcache_local_disk_tiered.py` read at
+build time for its defaults from 2026-11-13 until the trees (2026-12-19); `heldout.py` judges a fit held out (brief item 71).
 `lmcache_shared_fs`'s kit is the same load on LMCache's `fs://` backend, twice: an engine on
 an empty store, then a restarted engine on the filled one, sent the same requests
 (`lmcache_local_disk`'s `kit/replay.py --save`, `--replay`). `workloads/kvcache/lmcache-shared-fs/lmcache_shared_fs.py` emits both abstracts,

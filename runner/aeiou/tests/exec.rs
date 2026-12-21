@@ -275,14 +275,15 @@ fn agentx_tiered_g4_through_the_executor() {
     assert!(ops.iter().all(|o| o.completed >= o.issued && o.issued >= o.record.plan));
     // a request's lookup and its loads are spans in turn (the loads submitted only once every
     // adapter's lookup has answered); since stage 4 of brief item 83 (i) each request is six measured
-    // groups, `ttft`, `ttft_main` or `ttft_sub` over it, then `admit`, `lookup`, `load` (none loaded
+    // groups, `ttft`, `ttft_main`, `ttft_sub`, or `ttft_helper` over it, then `admit`, `lookup`, `load` (none loaded
     // where G2 has no room), and `prefill`, and the executor keeps the instances judged in the window
     let n = st.spans["ttft"].len();
     assert!(n > 0 && 6 * n <= spans, "{n} judged of {spans}");
     for name in ["admit", "lookup", "load", "prefill"] {
         assert_eq!(st.spans[name].len(), n, "{name}");
     }
-    assert_eq!(st.spans.get("ttft_main").map_or(0, |v| v.len()) + st.spans.get("ttft_sub").map_or(0, |v| v.len()), n);
+    // a session's three classes (brief item 74, 2026-12-19)
+    assert_eq!(["ttft_main", "ttft_sub", "ttft_helper"].iter().map(|k| st.spans.get(*k).map_or(0, |v| v.len())).sum::<usize>(), n);
     for name in ["lookup", "load"] {
         let d = &st.spans[name];
         // a span that looked a key up or loaded one waited for an op at least; one with nothing to do is 0

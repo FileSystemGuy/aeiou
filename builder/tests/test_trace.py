@@ -835,7 +835,7 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     assert len(turns) == 1 and turns[0]["key"] == 0 and "close" in turns[0], turns
     spans = [m for m in spans if m != "turn"]
     paths = [spans[i:i + 6] for i in range(0, len(spans), 6)]
-    assert paths and len(spans) == 6 * len(paths) and [p[1] for p in paths] == ["ttft_main", "ttft_sub", "ttft_sub"], spans
+    assert paths and len(spans) == 6 * len(paths) and [p[1] for p in paths] == ["ttft_main"] + ["ttft_helper"] * 2 + (["ttft_sub"] + ["ttft_helper"] * 2) * 2, spans
     assert all(p[0] == "ttft" and p[2:] == ["admit", "lookup", "load", "prefill"] for p in paths), spans
     assert not [s for s in walk(ast, "store") if s.get("present") == "renew"]
 
@@ -849,7 +849,8 @@ def test_kv_tiered_g4_reads_each_chunk_from_a_tier_that_holds_it(tmp_path):
     written or after it was unlinked, which is what the probe over both tiers decides."""
     case = case_dir("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")
     out = tmp_path / "trace.jsonl"
-    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1", "--seed", "1",
+    r = subprocess.run([str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered_g4")), "--replicas", "1",
+                        "--seed", "2",     # of seeds 1 to 4 the first whose small load reads G4 (2026-12-19)
                         "--params-file", str(case / "params.json"), "--param", "sessions_copy=6", "--param", "slots=6",
                         "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000", "--param", "g2_bytes=1228800",
                         "--param", "g3_bytes=12288000", "--param", "g4_bytes=1228800000", "--emit-trace", str(out)], capture_output=True, text=True)
@@ -1015,35 +1016,40 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     assert ast["params"]["unlink_retry"]["default"] == 1
 
 
+# the KV abstracts' lanes by the prefix of their names (brief item 74, 2026-12-19): the main agent's, a sub-agent's
+# joined or not, and a helper's, of either, joined or not
+KV_SUBS = ("ys_", "ns_")
+KV_HELPERS = tuple(p + h for p in ("m_",) + KV_SUBS for h in ("y_", "n_"))
+KV_LANES = ("m_",) + KV_SUBS + KV_HELPERS
+
+
 def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
     """A prompt is never built from a lane running beside it (2026-11-29, DESIGN_REVIEW.md §3.100,
-    the note "The generator's pool narrowed to the agent's own prompts"): the main agent and
-    each sub-agent publish to a timeline group of their own; a lane counts its own group, and
-    the main agent's group is counted only on the main agent's lane (once for its own fresh
-    prompt, once at a spawn, for the sub-agents' first prompts), never at a sub-agent's time."""
+    the note "The generator's pool narrowed to the agent's own prompts"): every node of a session's tree
+    publishes its prompts to a timeline group of its own and goes back to them alone, by its step's lag
+    (brief item 74, 2026-12-19); a sub-agent's first prompt is cut from the main agent's longest (`m_bi`),
+    an index the main agent's lane holds, never a count taken at the sub-agent's time."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        main = {"mul": [{"index": "sess"}, 1 << 32]}
-        # a batch is written twice, joined or not, its names under `y` and `n` (V38, contract 0.33)
-        sub = lambda k: {"add": [{"add": [main, {"mul": [{"add": [{"index": "b"}, 1]}, 1 << 12]}]}, {"index": k}]}   # noqa: E731
-        groups = lambda kind: [n.get("group") for n in walk(ast, kind)]
-        assert sorted(map(json.dumps, groups("publish"))) == sorted(map(json.dumps, [main, sub("yk"), sub("nk")]))
-        assert all(g in (main, sub("yk"), sub("nk")) for g in groups("entry"))
-        counted = [l for l in walk(ast, "let") if isinstance(l.get("value"), dict) and "published" in l["value"]]
-        assert len(counted) == len(groups("published"))                    # every count is a `let` of its own
-        assert sorted((l["name"], l["value"]["published"]["group"] == main) for l in counted) == [
-            ("m_fpub", True), ("mpub", True), ("ns_fpub", False), ("ys_fpub", False)]
-        sess = next(p for p in walk(ast, "parallel") if p.get("index") == "sess")
-        subs = [p for p in walk(sess["body"], "parallel") if p.get("index") in ("yk", "nk")]
-        assert len(subs) == 2 and not any("mpub" == l["name"] for p in subs for l in walk(p["body"], "let"))
+        groups = [json.dumps(n.get("group")) for n in walk(ast, "publish")]
+        assert len(groups) == len(set(groups)) == len(KV_LANES), name
+        assert not any('"published"' in json.dumps(l["value"]) for l in walk(ast, "let")), name
+        main = json.dumps({"mul": [{"index": "sess"}, 1 << 32]})
+        entries = {}
+        for l in walk(ast, "let"):
+            for e in walk(l["value"], "entry"):
+                entries.setdefault(l["name"], set()).add(json.dumps(e["group"]))
+        assert {n for n, g in entries.items() if main in g} <= {"m_ql", "m_seq", "m_len", "ys_fsq", "ns_fsq"}, entries
+        for k in KV_SUBS:
+            assert '"ref": "m_bi"' in json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == k + "fsq"))
 
 
 def test_kv_tiered_follows_the_run_and_states_its_demand():
     """Brief item 83 (i), stage 4 (2026-11-29, DESIGN_REVIEW.md §3.100, the note "The planner fed
     by the run"): both KV abstracts' timeline is of run order, so they carry contract 0.30, and
-    every prompt an agent sends is stated as demand, the main agent's and a sub-agent's (the
-    batch written twice): its length, its stored prefix, its reply, the gap after it, and the key of its
-    last whole chunk, which names its blocks; a session states its class."""
+    every prompt an agent sends is stated as demand, the main agent's, a sub-agent's, and a
+    helper's (each of the last two written twice, joined or not): its length, its stored prefix, its reply, the gap after it, and the key of its
+    last whole chunk, which names its blocks; a session states its tree."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
         assert ast["ast"] == "0.43", name     # 0.43: its bands and classes tables (G33); 0.40: its sites by binding (item 91); 0.34: G4's answers (item 84's stage 2); 0.35: a request's chunk ops a group (item 87); 0.37: a load point (item 83 (i)'s stage 4); 0.38: its tiers a state (stage 5); 0.39: its turns and counts
@@ -1052,61 +1058,145 @@ def test_kv_tiered_follows_the_run_and_states_its_demand():
         demands = [d["values"] for d in walk(ast, "demand")]
         # since stage 4 of brief item 83 (i): the prompt's stored prefix (`kept`) and the gap after it
         # (a tool's or a human's), P3's compute in place of the corpus's `api` time
-        assert sorted(sorted(d) for d in demands) == [["cls"]] + [["gap", "kept", "last", "len", "out"]] * 3, name
+        assert sorted(sorted(d) for d in demands) == [["gap", "kept", "last", "len", "out"]] * len(KV_LANES) + [["tree"]], name
         turn = next(d for d in demands if "len" in d)
-        assert turn["len"] in ({"ref": "m_len"}, {"ref": "ys_len"}, {"ref": "ns_len"}), turn
+        assert turn["len"] in [{"ref": k + "len"} for k in KV_LANES], turn
         assert "chunk_key" in json.dumps(turn["last"])
 
 
-def test_kv_tiered_main_agent_breaks_its_prefix_and_opens_with_the_shared_one():
-    """Brief item 74 (2026-12-07 and 12-08), the generator's main agent as the corpus has it, in both
-    KV abstracts: its shared prefix (`mb` blocks, its tools and system prompt) opens a first prompt
-    that long, a shorter one a side call sharing nothing, and a second prompt that long after it
-    (`m_side2`); from its third prompt a prefix break by the band of the prompt before (`m_bband`,
-    `brk_edges`), a cut, a re-send, or a grow (`m_bt` from `brk_cut`, `brk_resend`, `brk_grow`), kept
-    to a depth and sized from the break's values (`bv`, `bo`, `bn`). A compaction's threshold
-    (`dfrom`, `p_nodeep`, a session's `deep` and `atsz0`, a lane's `atsz`) is gone, and a sub-agent
-    never breaks a prefix."""
+def test_kv_tiered_takes_a_session_tree_whole():
+    """Brief item 74 (2026-12-19, DESIGN_REVIEW.md §3.100, "Item 74: a session drawn as a tree of the corpus,
+    approved"), in both KV abstracts as in `kit/trees.py generate`: a session draws one tree (`tree`), and its nodes,
+    the main agent, its sub-agents, and the helpers of either, are rows of one table (`tree_nodes`) read by the same
+    statements. The library holds `kit/trees.fit.json` number for number. The tables of sessions drawn apart are gone."""
+    fit = json.loads((ast_path("lmcache_local_disk_tiered").parent / "kit" / "trees.fit.json").read_text())
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
-        names = {l["name"] for l in walk(ast, "let")}
-        assert {"long0", "m_side2", "m_bband", "m_bt", "m_bkept", "m_blen", "m_t2ext", "m_t2len"} <= names, name
-        # the second prompt by the first's length (2026-12-09): after a long first, the whole first
-        # and `t2_ext` new; after a side call, `t2` alone, its draw no longer `t2_new`'s
-        assert "m_new2" not in names and "m_t2new" not in names, name
-        ext = json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == "m_t2ext"))
-        assert '"array": "tab"' in ext, name
-        assert not {n for n in names if n.startswith(("ys_b", "ns_b")) and n not in ("ys_band", "ns_band")}, name
-        assert not {n for n in names if "atsz" in n or "dfrom" in n or n == "deep"}, name
-        assert {"brk_edges", "brk_cut", "brk_resend", "brk_grow", "bv", "bo", "bn"} <= set(ast["params"]) and "p_nodeep" not in ast["params"]
-        bt = next(l["value"] for l in walk(ast, "let") if l["name"] == "m_bt")
-        assert bt["cond"]["if"] == {"ge": [{"index": "i"}, 2]}           # from the third prompt
-        f0s = json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == "f0s"))
-        assert '"ref": "long0"' in f0s and '"shared"' in f0s
-
-
-def test_kv_tiered_draws_a_session_s_row_and_its_pace_together():
-    """Brief item 74 (2026-12-09), in both KV abstracts as in `heldout.generate`: a session draws one of
-    its class's rows (`sv`, `so`, `sn`: the fit's `sess`, `[n_main, has_sub, n_batch, sp, fo, fg]`) and
-    takes from it together its main requests, sub-agents, batches, their shared prefix (a row's 0 drawn
-    from the class's `sp`), and its pace: a reply `fo` × the main agent's opening at its position
-    (`prof_out`, by `pos_edges`), a gap `fg` × the opening of the request after it (`prof_gap`), a
-    sub-agent's `fg` × its tool's; a batch synchronous by its size (`p_sync_size`). A class's `n_main`,
-    `n_batch`, and `p_sub`, drawn apart, and the pooled `p_sync` are gone."""
-    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
-        ast = json.loads(ast_path(name).read_text())
+        P = {k: v.get("default") for k, v in ast["params"].items()}
+        assert not {"tab", "vals", "sv", "bv", "cls", "p_sync_size", "prof", "p_human"} & set(P), name
         lets = {l["name"]: json.dumps(l["value"]) for l in walk(ast, "let")}
-        assert {"srow", "fo", "fg", "nm", "has_sub", "spl", "nb", "m_pos", "m_out", "ys_out"} <= set(lets), name
-        assert {"sv", "so", "sn", "pos_edges", "prof_out", "prof_gap", "p_sync_size"} <= set(ast["params"]), name
-        assert not {"p_sub", "p_sync"} & set(ast["params"]), name
-        for k in ("nm", "has_sub", "nb", "spl"):
-            assert '"array": "sv"' in lets[k] and '"ref": "srow"' in lets[k], (name, k)
-        assert '"ref": "fo"' in lets["m_out"] and '"array": "prof_out"' in lets["m_out"], name
-        assert '"ref": "fo"' in lets["ys_out"] and "prof_out" not in lets["ys_out"], name
-        assert '"ref": "fg"' in lets["m_gap"] and '"array": "prof_gap"' in lets["m_gap"], name
-        assert '"ref": "fg"' in lets["ys_gap"], name
-        bsync = json.dumps(next(a for a in walk(ast, "array") if a.get("name") == "bsync"))
-        assert '"array": "p_sync_size"' in bsync and '"array": "bsize"' in bsync, name
+        for k in KV_LANES:
+            assert {k + x for x in ("n", "kind", "kept", "len", "seq", "out")} <= set(lets), (name, k)
+        rows = [P["tree_nodes"][i:i + 21] for i in range(0, len(P["tree_nodes"]), 21)]
+        steps = [P["steps"][i:i + 4] for i in range(0, len(P["steps"]), 4)]
+        assert len(P["trees"]) == 3 * len(fit["trees"])
+        milli = lambda v: [round(x * 1000) for x in v]                                                   # noqa: E731
+
+        def units(at, n):
+            """The units of a node's steps from entry `at`, `n` of them, as the fit writes them."""
+            out = []
+            while len(out) < n:
+                u, more = [], 1
+                while more:
+                    k, lag, share, new = steps[at]
+                    more, k, at = k // 4, k % 4, at + 1
+                    u.append(lag if k == 0 else ["?eas"[k], lag, share if k == 3 else share / 1000, new])
+                out.append(u)
+            return out
+
+        def same(row, x, main):
+            second = [x["second"]] if main and x["second"] else []
+            assert row[:3] == [x["requests"], x["first"], x["kept"] if "kept" in x else 0]
+            assert row[5] == len(x["units"]) and units(row[3], len(second + x["units"])) == second + x["units"]
+            size = lambda u: sum(s if isinstance(s, int) else 1 for s in u)                              # noqa: E731
+            assert row[4] == x["requests"] - 1 - sum(map(size, second + x["units"])) + len(x["units"])
+            assert row[6] == round(1000 * (x["growth"] or 0)) and row[7:11] == milli(x["wait"]) and row[11:15] == milli(x["reply"])
+            assert row[15] == x.get("helpers", 0)
+        for t, (first, subs, shared) in zip(fit["trees"], zip(*[iter(P["trees"])] * 3)):
+            assert (subs, shared) == (len(t["subs"]), t["shared"])
+            same(rows[first], t["main"], True)
+            assert rows[first][16:20] == [round(1000 * t["main"]["wait0"]), -1, round(1000 * t["main"]["reply0"]), 0]
+            for i, b in enumerate(t["subs"], 1):
+                r = rows[first + i]
+                same(r, b, False)
+                assert r[16:20] == [b["context"], b["at"], round(1000 * b["delay"]), int(b["join"] is not None)]
+                assert i == 1 or rows[first + i - 1][17] <= r[17]         # in the order the main agent starts them
+                assert r[20] == sum(c["at"] == b["at"] for c in t["subs"][i - 1:])
+            assert rows[first + subs + 1][17] == -1                       # the next row is no sub-agent's
+        at = 0
+        for c, n in zip(("main", "sub"), P["pool_n"]):
+            assert n == len(fit["helpers"][c])
+            for g in fit["helpers"][c]:
+                first, count = P["pool"][2 * at:2 * at + 2]
+                at, r = at + 1, rows[first:first + count]
+                assert count == len(g) and [x[18:20] for x in r] == [[round(1000 * h["delay"]), int(h["join"])] for h in g]
+                for x, h in zip(r, g):
+                    same(x, h, False)
+        assert len(P["pool"]) == 2 * at
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+def test_kv_tiered_issues_a_tree_s_requests_as_the_tree_has_them(tmp_path):
+    """Brief item 74 (2026-12-19): with one tree for all of them, every session has its counts whatever the seed:
+    each node's requests and its steps of each kind, the groups of helpers its requests set off, the request
+    each sub-agent follows, and a branch that is waited for done before its agent's next request. What is drawn
+    differs by the seed. The trees are two of the corpus's: 164, whose five sub-agents nobody waits for, and 149,
+    whose thirteen are all waited for, with 108 helper groups."""
+    kit = ast_path("lmcache_local_disk_tiered").parent / "kit"
+    fit = json.loads((kit / "trees.fit.json").read_text())
+    table = json.loads(ast_path("lmcache_local_disk_tiered").read_text())["params"]["trees"]["default"]
+    base = json.loads((case_dir("lmcache_local_disk_tiered", "agentx-tiered") / "params.json").read_text())
+    runs = {}
+    for t in (149, 164):
+        base["params"].update({k: {"default": v} for k, v in dict(
+            trees=table[3 * t:3 * t + 3] * (len(table) // 3), warmup_s=0, measured_s=4 * 10**7, life_s=4 * 10**7, sessions_copy=1,
+            slots=1000, chunk_bytes=4096, g1_bytes=10**12, g2_bytes=10**12, g3_bytes=10**12).items()})
+        pf = tmp_path / f"p{t}.json"
+        pf.write_text(json.dumps(base))
+        for seed in (1, 2):
+            args = [str(RUNNER), "dry-run", str(ast_path("lmcache_local_disk_tiered")), "--replicas", "1", "--seed", str(seed),
+                    "--params-file", str(pf), "--instances", str(tmp_path / f"i{t}.{seed}")]
+            for k in KV_LANES:
+                args += ["--instance-let", k + "len", "--instance-let", k + "kind"]
+            runs[t, seed] = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    size = lambda units: [s for u in units for e in u for s in ([["e", 1]] * e if isinstance(e, int) else [e])]      # noqa: E731
+    lengths = {}
+    for (t, seed), proc in runs.items():
+        assert proc.communicate()[1] is not None and proc.returncode == 0
+        tree, lanes = fit["trees"][t], {}
+        for line in (tmp_path / f"i{t}.{seed}").read_text().splitlines():
+            r = json.loads(line)
+            if r["measure"] == "ttft":
+                # a lane's own names have the longest prefix of those it sees
+                k = max((n[:-3] for n, v in r["values"].items() if n.endswith("len") and v is not None), key=len)
+                at = r["indices"]
+                agent = next((at[x] + 1 for x in ("ys", "ns") if x in at), 0)
+                own = at["i"] if k == "m_" else at[k + "i"]
+                i = at[k[:-2] + "i"] if k in KV_HELPERS and agent else at["i"]
+                lanes.setdefault((k, at["i"] if agent else None, agent, i if k != "m_" else None, at.get(k[:-1] + "h")), []).append(
+                    (own, r["values"][k + "kind"], r["start_ns"], r["values"][k + "len"]))
+        for v in lanes.values():
+            v.sort()
+            assert [x[0] for x in v] == list(range(len(v)))
+        kinds = lambda v: sorted("eeas"[x[1]] for x in v[1:])                                                        # noqa: E731
+        asked = lambda x, second=[]: sorted([s[0] for s in size(([second] if second else []) + x["units"])]          # noqa: E731
+                                            + ["e"] * (x["requests"] - 1 - len(size(([second] if second else []) + x["units"]))))
+        main, = (v for (k, *_), v in lanes.items() if k == "m_")
+        assert len(main) == tree["main"]["requests"] and kinds(main) == asked(tree["main"], tree["main"]["second"])
+        subs = {key: v for key, v in lanes.items() if key[0] in KV_SUBS}
+        want = sorted((b["at"], b["join"] is not None, b["requests"], asked(b)) for b in tree["subs"])
+        assert sorted((key[1], key[0] == "ys_", len(v), kinds(v)) for key, v in subs.items()) == want
+        # a request sets off one group at most, so the requests that did are the groups
+        helped = {(key[0][:-2], *key[1:4]) for key in lanes if key[0] in KV_HELPERS}
+        assert len(helped) == tree["main"]["helpers"] + sum(b["helpers"] for b in tree["subs"])
+        for key, v in subs.items():
+            assert v[0][2] >= main[key[1]][2]
+            if key[0] == "ys_":                  # waited for
+                assert v[-1][2] < main[key[1] + 1][2]
+        lengths[t, seed] = sorted(x[3] for v in lanes.values() for x in v)
+    assert lengths[149, 1] != lengths[149, 2] and lengths[164, 1] != lengths[164, 2]
+
+
+def test_kv_tiered_names_a_human_s_wait_by_the_kit_s_classifier():
+    """Brief item 74 (2026-12-19): a node's waits are one distribution, so the label the measured group `turn`
+    needs is the one `kit/gaps.py` gives the wait drawn, which is a threshold: every bin from it on is a human's."""
+    bins = json.loads((ast_path("lmcache_local_disk_tiered").parent / "kit" / "gaps.json").read_text())["bins"]
+    human = [int(b) for b, y in bins.items() if y == "human"]
+    assert all(int(b) < min(human) for b, y in bins.items() if y == "tool" and b != "None")
+    for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
+        ast = json.loads(ast_path(name).read_text())
+        assert ast["params"]["human_ms"]["default"] == round(1000 * 10 ** (min(human) / 2))
+        assert next(l["value"] for l in walk(ast, "let") if l["name"] == "m_human") == {"ge": [{"ref": "m_gap"}, {"param": "human_ms"}]}
 
 
 def walk(x, kind):
@@ -1922,4 +2012,4 @@ def test_the_kv_abstracts_chunk_ops_are_a_group_at_the_same_place_in_both():
         found[name] = dict(groups(ast))
         assert not [w for w in walk(ast, "let") if re.search(r"pad\d+$", str(w.get("name")))], name
     assert found["lmcache_local_disk_tiered"] == found["lmcache_local_disk_tiered_g4"]
-    assert set(found["lmcache_local_disk_tiered"]) == {"m_chunk", "ys_chunk", "ns_chunk"}     # the main agent's, and a sub-agent's in each arm
+    assert set(found["lmcache_local_disk_tiered"]) == {k + "chunk" for k in KV_LANES}     # the main agent's, and a sub-agent's and a helper's in each arm
