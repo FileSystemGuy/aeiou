@@ -1865,8 +1865,12 @@ numbers; the order is this note's.
     its AgentX reader, the fit, the reference generator, and the corpus side; "Item 74's session
     trees, steps 1 and 2, built"): every band holds on 12 fresh seeds too (5.9 and 6.6 %). **Step 3
     built the same day** ("Item 74's session trees, step 3, built"): both abstracts draw from the trees,
-    the contract unchanged; link 1 holds on 24 seeds. **Next:** step 4, the recalibration of
-    `sessions_copy` and every shape measured again, then the verdict. Left after it: the held-out
+    the contract unchanged; link 1 holds on 24 seeds. ~~**Next:** step 4, the recalibration of
+    `sessions_copy` and every shape measured again, then the verdict.~~ **Step 4 built 2026-12-21**
+    ("Item 74's session trees, step 4: Scout recalibrated"; the user approved the moved shapes):
+    `life_s` stays 1,705, Scout's `sessions_copy` 190 to 145 (two corpus trees open with cold
+    prompts of over 600,000 tokens), every shape of the three KV cases measured again. **Next:**
+    step 5, the verdict and the held-out check at the new point. Left after it: the held-out
     loads (W1 16.5 and 12.6 % over 24 seeds, the corpus's own halves 10.0 % apart) and late
     sub-agent loads (140 chunks a request against 121).
 

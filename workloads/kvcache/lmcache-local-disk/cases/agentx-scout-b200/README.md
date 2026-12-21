@@ -21,14 +21,13 @@ LMCache's layer-by-layer loading, whose smaller reads a stalled step waits on (`
 
 ## Characteristics
 
-At seed 1 and one replica (one engine of TP 8 on one node, 140 sessions a copy alive at W on
-1,024 slots, W and M 1,800 s, H 0; [`shape.json`](shape.json), measured 2026-12-05 at contract
-0.40, after item 83 (e) gave the main agent's gap by its prompt and a class's per-session draws
-its values): 80,810,121 ops, every chunk call issued for each of its 8 KV-rank files of 6 MiB:
-22,419,784 `stat`, 18,269,632 `open` and as many `close`, 16,059,792 whole-file reads (91.9 TiB,
-about 28 GB/s over the hour), 2,209,840 files written and renamed into place (276,230 chunks,
-12.6 TiB), 1,371,600 `unlink` (G3, a 7.68 TB drive, fills and evicts within the hour), one
-`mkdir`. 0.88 of the bytes read, 3.4 metadata calls a data call,
+At seed 1 and one replica (one engine of TP 8 on one node, 145 sessions a copy alive at W on
+1,024 slots, W and M 1,800 s, H 0; [`shape.json`](shape.json), measured 2026-12-21, sessions
+drawn as whole corpus trees, brief item 74): 68,404,177 ops, every chunk call issued for each of
+its 8 KV-rank files of 6 MiB: 19,327,816 `stat`, 15,412,504 `open` and as many `close`,
+13,552,288 whole-file reads (77.5 TiB, about 24 GB/s over the hour), 1,860,216 files written and
+renamed into place (232,527 chunks, 10.6 TiB), 978,632 `unlink` (G3, a 7.68 TB drive, fills and
+evicts within the hour), one `mkdir`. 0.87 of the bytes read, 3.5 metadata calls a data call,
 nearly every read a re-read of a file this run wrote, the reads close to uniform. [`DESCRIPTION.md`](DESCRIPTION.md) is the whole
 abstract at these parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its
 attributes beside the others'.
@@ -58,17 +57,20 @@ W1 12.6 % of the mean and D 0.053, and its stores, W1 10.1 %, against 10 % and 0
 inside, G3's stores +2.0 %, its bootstrap −8.3 % to +7.5 %~~ since a session's traits are drawn
 together with its pace, 2026-12-09, at 190 sessions a copy, only on each request's loads, W1 14.0 %
 of the mean and D 0.057 against 10 % and 0.05; every count inside, G3's loads −8.4 % and stores
-−6.4 %, and each request's stores, W1 7.9 %).
+−6.4 %, and each request's stores, W1 7.9 %). That verdict is the former generator's: since
+2026-12-21 sessions are drawn as whole corpus trees at 145 sessions a copy, and the verdict is
+judged again in brief item 74's step 5.
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
 
 **Reproducibility.** Demand ~~`3e4e6fda16a3fb5f`~~ ~~`fdc24c1e9b492b5a`~~ ~~`3df0395e37792767`~~
-~~`bbf9a96992e9aa6e`~~ `13a9ab389f3be74c` at seed 1 and one replica (2026-12-09, brief item 74's
+~~`bbf9a96992e9aa6e`~~ ~~`13a9ab389f3be74c`~~ `d8336d06cccfc123` at seed 1 and one replica (2026-12-21, brief item 74's
+session trees, 145 sessions a copy; 2026-12-09, its
 session rows and pace, 190 sessions a copy; 2026-12-08, its shared prefix and prefix breaks, 120; before it 2026-12-05, item 83 (e), and 2026-12-04, contract 0.40's sites,
 ~~160~~ 140 sessions a copy, the fit's tables fixed); plan fingerprint ~~`9354ac8eac5e5bbf`~~
-~~`43146bfc91e48fdb`~~ ~~`fd8832a1474f4e49`~~ ~~`a79928c7cafec545`~~ `28d57386bd1fff62`; across seeds `stable = false`, ~~`read_share`,
-`reread`, and~~ `skew` moving.
+~~`43146bfc91e48fdb`~~ ~~`fd8832a1474f4e49`~~ ~~`a79928c7cafec545`~~ ~~`28d57386bd1fff62`~~ `bc019f73b04f2dc7`; across seeds `stable = false`, ~~`read_share`,
+`reread`, and~~ ~~`skew`~~ `read_share` moving.
 
 **The load point** (brief items 83 (i) and 90; `DESIGN_REVIEW.md` §3.100, "Stage 4, built" and
 "Scout's variance, and the case moved to B200"). Its SLA, `result.group.ttft.p99_c95_s <= 4.0`, and
@@ -78,25 +80,32 @@ tables, a sub-agent's tool time among them, 2026-12-04; `DESIGN_REVIEW.md` §3.1
 71's held-out check rerun, and a table's top point")~~ ~~120 (since the main agent's prefix breaks,
 2026-12-08; `DESIGN_REVIEW.md` §3.100, "Item 74: the main agent's shared prefix and its prefix
 breaks")~~ ~~160 (since the second prompt's fix, 2026-12-09; `DESIGN_REVIEW.md` §3.100, "Item 74: the
-main agent's second prompt by the first's length")~~ 190 (since a session's traits are drawn
+main agent's second prompt by the first's length")~~ ~~190 (since a session's traits are drawn
 together with its pace, 2026-12-09; `DESIGN_REVIEW.md` §3.100, "Item 74: a session's traits drawn
-together, its pace, and the main agent's opening") is the largest whose floor on ideal storage,
-over twelve seeds pooled (~~70,931~~ ~~91,514~~ ~~75,794~~ ~~101,410~~ 115,852 judged requests), has its p99's 95 % bound under α × T = 2.0 s:
+together, its pace, and the main agent's opening")~~ 145 (since a session is drawn as a whole corpus
+tree, 2026-12-21; `DESIGN_REVIEW.md`, "Item 74's session trees, step 4: Scout recalibrated") is the largest whose floor on ideal storage,
+over twelve seeds pooled (~~70,931~~ ~~91,514~~ ~~75,794~~ ~~101,410~~ ~~115,852~~ 102,004 judged requests), has its p99's 95 % bound under α × T = 2.0 s:
 ~~1.901 s (p99 1.810 s; 120 sessions 1.457 s, 160 2.139 s)~~ ~~1.547 s (p99 1.470 s; 120 sessions
 1.301 s, 160 2.005 s; recalibrated 2026-12-05 after item 83 (e), the knob unchanged)~~ ~~1.629 s (p99
 1.444 s; 100 sessions 0.749 s, 130 2.091 s, 140 3.011 s), the demand's
 own prefill about ~~0.27 s~~ 0.30 s of it at p99, the rest one prefill at a time on the engine, a
 re-send's whole prefill holding it (only 0.04 % of requests need over 2 s of prefill alone)~~ ~~1.424 s
 (p99 1.329 s; 120 sessions 0.923 s, 140 1.266 s, 170 2.644 s, 180 2.369 s, 200 5.444 s, the floor
-noisy at the edge; the prefill's share not measured again)~~ 1.920 s (p99 1.802 s; 160 sessions
-1.293 s, 180 1.856 s, 200 2.711 s). ~~So the knob
-stands at α × T's edge, as the rule puts it:~~ On ideal storage a run meets T in ~~92 %~~ ~~83 %~~ ~~75 %~~ 83 % of
-one-engine runs (~~10~~ ~~9~~ 10 of 12), ~~95 %~~ ~~every run of four~~ ~~91 % of runs of four (450 of the 495 combinations of the twelve seeds)~~ ~~494 of the 495~~ all 495 runs of four (combinations of the twelve seeds), and ~~every run
-of six~~ ~~920 of 924~~ all 924 runs of six (WGRulesToDo 52, a minimum run size). At seed 1 alone the floor's p99 is ~~1.87 s~~ ~~1.31 s~~ ~~0.67 s~~ ~~0.61 s~~ 0.60 s.
+noisy at the edge; the prefill's share not measured again)~~ ~~1.920 s (p99 1.802 s; 160 sessions
+1.293 s, 180 1.856 s, 200 2.711 s)~~ 1.579 s (p99 1.396 s; 120 sessions 1.594 s, 130 1.003 s, 140
+1.914 s, 150 2.541 s, 170 2.740 s, 190 3.897 s, the floor noisy at the edge). Its p99 is small
+requests queued behind a few cold prefills of over 600,000 tokens, which hold the engine about 5 s:
+two of the corpus's 393 sessions open with a prompt that long (664,000 and 764,000 tokens), and a
+whole tree brings it in. ~~So the knob
+stands at α × T's edge, as the rule puts it:~~ On ideal storage a run meets T in ~~92 %~~ ~~83 %~~ ~~75 %~~ ~~83 %~~ 67 % of
+one-engine runs (~~10~~ ~~9~~ ~~10~~ 8 of 12), ~~95 %~~ ~~every run of four~~ ~~91 % of runs of four (450 of the 495 combinations of the twelve seeds)~~ ~~494 of the 495~~ ~~all 495~~ 483 of the 495 runs of four (combinations of the twelve seeds), and ~~every run
+of six~~ ~~920 of 924~~ ~~all 924~~ 923 of the 924 runs of six (WGRulesToDo 52, a minimum run size). At seed 1 alone the floor's p99 is ~~1.87 s~~ ~~1.31 s~~ ~~0.67 s~~ ~~0.61 s~~ ~~0.60 s~~ 0.81 s.
 Each turn's latency on ideal storage at seed 1: ~~648 judged, p50 0.50 s, p99 897 s, 109 left
-open by the cut~~ ~~448 judged, p50 112 s, p99 931 s, 144 left open by the cut~~ 671 judged, p50
+open by the cut~~ ~~448 judged, p50 112 s, p99 931 s, 144 left open by the cut~~ ~~671 judged, p50
 82 s, p99 954 s, 165 left open by the cut (a turn now runs more steps: a human's gap is 10 % of
-the main agent's gaps after a small prompt). A run of the case reports the time to first token's p50, p90, p99, and the p99's
+the main agent's gaps after a small prompt)~~ 468 judged, p50 107 s, p99 963 s, 114 left open by
+the cut (2026-12-21: a human's wait is the kit's classifier's threshold on a wait drawn from the
+tree's shapes, 16.2 % of the main agent's waits against the corpus's 18.6 %). A run of the case reports the time to first token's p50, p90, p99, and the p99's
 95 % bound, what the storage added past the demand, the host's lateness share, the recompute
 time, each cache's fill at W and at the end, this floor (pooled, from `shape.json`) with its α
 check, each turn's latency, the counts `requests`, `recompute_tokens`, `g2_no_room`, `g3_loads`, and
@@ -118,7 +127,7 @@ layers, 49,152 bytes a token, and a window of 8,192 tokens of the local ones a r
 and `b200x8.params.json`, the node's and the engine's (TP 8, 8 GPUs a node, G1 the node's
 1.44 TB of HBM less Scout's 114,642,119,680 bytes of FP8 weights, G2 and G3 the WG's example
 sizes a server, the compute constants, `slots` 1,024 as vLLM's `max_num_seqs` on a B200,
-`life_s` 1,705, and `sessions_copy` ~~140~~ ~~120~~ ~~160~~ 190).
+`life_s` 1,705, and `sessions_copy` ~~140~~ ~~120~~ ~~160~~ ~~190~~ 145).
 
 `case.toml` states two constraints judged at resolve: vLLM's startup check (one request of
 `max_model_len` fits G1, `_check_enough_kv_cache_memory` in 0.30.0) and the corpus's longest

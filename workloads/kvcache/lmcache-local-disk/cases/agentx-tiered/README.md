@@ -16,13 +16,13 @@ parallel, not expert parallel", 2026-12-05).
 
 At seed 1 and one replica (one engine of Llama 3.1 8B at TP 1, 40 sessions a copy alive at W on
 16 slots, W and M 1,800 s, Scout's interim compute; [`shape.json`](shape.json), measured
-2026-12-05 at contract 0.40, after item 83 (e)): 1,614,717 ops, 511,662 `stat`, 338,146 `open`
-and as many `close`, 249,530 whole-file reads of 32 MiB (7.6 TiB), 88,616 files written and
-renamed into place (2.7 TiB), one `mkdir`, and no `unlink`: G3 never reaches its watermark, so its
-eviction path is not exercised. Some 2.8 chunks read for every file written; 0.79 of the bytes
-read, 3.7 metadata calls a data call, nearly every read a re-read of a file this run wrote, the
-reads skewed. The engine is saturated: its 16 slots, each held through a reply's decode, keep a
-request waiting a p50 of 55 s for one on ideal storage (the dry run's `group admit`), so its time
+2026-12-21, sessions drawn as whole corpus trees, brief item 74): 997,407 ops, 356,706 `stat`,
+195,058 `open` and as many `close`, 139,532 whole-file reads of 32 MiB (4.3 TiB), 55,526 files
+written and renamed into place (1.7 TiB), one `mkdir`, and no `unlink`: G3 never reaches its
+watermark, so its eviction path is not exercised. Some 2.5 chunks read for every file written;
+0.76 of the bytes read, 3.8 metadata calls a data call, nearly every read a re-read of a file this
+run wrote, the reads skewed. The engine is saturated: its 16 slots, each held through a reply's
+decode, keep a request waiting a p50 of 52 s for one on ideal storage (the dry run's `group admit`), so its time
 to first token is the slots'.
 The plan is cut at W + M on the demand clock, so it is a tenth of the 2026-12-02 plan, whose
 sessions ran to their ends over 51.9 hours. [`DESCRIPTION.md`](DESCRIPTION.md) is the
@@ -41,13 +41,14 @@ adapters; Llama 3.1 8B and one adapter alone were not traced.
 
 **Matches.** The mechanism's; its own counts are held to nothing.
 
-**Reproducibility.** Demand ~~`625f8b5e2e2c5331` (8,103 statements)~~ `82bf35b206736a5d` (13,805
-statements) and plan fingerprint ~~`9ca1eb8c072d9882`~~ `9b75559d195c86b3` at seed 1 and one
-replica (`aeiou dry-run`, 2026-12-04, stage 4 of brief item 83 (i)); across seeds
-`stable = false`, `read_share`, `metadata`, and `skew` moving.
+**Reproducibility.** Demand ~~`625f8b5e2e2c5331` (8,103 statements)~~ ~~`82bf35b206736a5d` (13,805
+statements)~~ `25982de704b94efa` (15,598 statements) and plan fingerprint ~~`9ca1eb8c072d9882`~~
+~~`9b75559d195c86b3`~~ `a66758418dab2e53` at seed 1 and one replica (`aeiou dry-run`, 2026-12-21,
+brief item 74's session trees; before it 2026-12-04, stage 4 of brief item 83 (i)); across seeds
+`stable = false`, `read_share`, `metadata`, `reread`, and `skew` moving.
 
 **Comparability.** Demand-level, as the mechanism's: `--results`, `--expect-demand
-82bf35b206736a5d` at seed 1 and one replica, the dry run fed the log, the gate after the run.
+25982de704b94efa` at seed 1 and one replica, the dry run fed the log, the gate after the run.
 
 **Limits.** G1 is 180 GiB less the weights, vLLM's `gpu_memory_utilization` and activations not
 taken off; no unlink at these sizes; and the mechanism's limits.

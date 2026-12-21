@@ -159,11 +159,14 @@ agentx-tiered cases (40)~~ since item 71's held-out rerun fixed the fit's tables
 agentx-tiered cases (40)~~ since item 83 (e) (2026-12-05) ~~`3df0395e37792767` for
 `agentx-scout-b200` (140 sessions a copy) and `984fcfff5e16e943` for both agentx-tiered cases (40)~~
 since the main agent's shared prefix and prefix breaks (2026-12-08, brief item 74)
-`bbf9a96992e9aa6e` for `agentx-scout-b200` (120 sessions a copy) and `f8066dfa8c321d9d` for both
-agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
+~~`bbf9a96992e9aa6e` for `agentx-scout-b200` (120 sessions a copy) and `f8066dfa8c321d9d` for both
+agentx-tiered cases (40)~~ since sessions are drawn as whole corpus trees (2026-12-21, brief item
+74) `d8336d06cccfc123` for `agentx-scout-b200` (145 sessions a copy) and `25982de704b94efa` for
+both agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
-Across seeds every case's `shape.json` has `stable = false`, `read_share`, `metadata`, and `skew`
-moving. How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
+Across seeds every case's `shape.json` has `stable = false`, ~~`read_share`, `metadata`, and `skew`
+moving~~ `read_share` moving in Scout's, and `read_share`, `metadata`, `reread`, and `skew` in both
+agentx-tiered cases' (2026-12-21). How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
 
 **Comparability.** Demand-level: every system under test is asked the same demand (`aeiou run
 --expect-demand`), `aeiou run` needs `--results PREFIX` and writes each lane's clocks and the

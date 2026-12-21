@@ -109,10 +109,10 @@ runs are the same load point.
 ## The Scout KV cache workload
 
 The case `lmcache-local-disk/agentx-scout-b200` is the KV cache of agentic coding sessions
-(a main agent and its sub-agents, drawn from a fit to a real corpus) served by
+(a main agent and its sub-agents, each session a whole session tree of a real corpus) served by
 Llama-4-Scout-17B-16E in FP8 on vLLM with LMCache. **One replica is one inference engine: one
 node of eight B200 GPUs running one copy of the model at tensor parallelism 8.** `--replicas N`
-is N such engines, each with its own sessions (190 alive at a time), its own G1 (GPU memory) and
+is N such engines, each with its own sessions (145 alive at a time), its own G1 (GPU memory) and
 G2 (host DRAM), which are modelled and issue no I/O, and its own G3, a directory of LMCache
 chunk files on the storage under test, `kv/SERVER/` under `--root`, 7.68 TB of capacity an
 engine. Each request looks its prompt's chunks up in G3 (`stat`), loads the chunks of the hit
@@ -159,12 +159,12 @@ aeiou datagen --case $C --replicas 4 --root /mnt/sut/aeiou-kv
 
 # 3. the run: about an hour; the report in /mnt/results/scout-<UTC time>/
 aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
-    --expect-demand 06cfc0c7b86fc661 --results /mnt/results/scout
+    --expect-demand 35a1121bcf9c662b --results /mnt/results/scout
 ```
 
 - `--expect-demand` refuses a run whose demand differs from the published one. The value is
   the `demand` line of step 1's dry run, and it depends on `--replicas` and `--seed`:
-  `13a9ab389f3be74c` at one replica and seed 1, `06cfc0c7b86fc661` at four.
+  `d8336d06cccfc123` at one replica and seed 1, `35a1121bcf9c662b` at four.
 - The run's report gives the time to first token's p50, p90, p99, and the p99's bound, judged
   against the SLA. It also gives what the storage added to each request past its demand, the
   host's lateness share, the recompute time (prompts whose KV the storage could not give back

@@ -18690,3 +18690,46 @@ numbers by the first lane name with a value, but an instance carries the values 
 nested in, so sub-agents' requests were booked as their main agent's and the first judgement was
 outside (loads −19.7 %). It takes the longest name now, the lane's own. Planning takes what it did a
 request (9.5 ms against 9.3).
+
+**Item 74's session trees, step 4: Scout recalibrated (2026-12-21; the user's "yes" to committing
+step 3 locally and starting step 4, and "yes" to the moved shapes).** *`life_s` stays 1,705.* On
+Scout's clock (`heldout.point`'s: each request's demand prefill and decode, each start the latest of
+its `after`'s ends plus their delays), E[min(L, 1,800 s)] of the main agent is 1,700 s over 400 of
+the tree generator's sessions and 1,677 s over 400 of the corpus's read by `trees.tree_lanes`;
+`agentx.py life`, the corpus's by its own gaps, gives 1,705. The three agree within 2 %, so the
+divisor of a copy's arrivals is unchanged.
+
+*`sessions_copy` 190 to 145*, by brief item 90's rule (the largest whose floor, the p99 of time to
+first token pooled over seeds 1 to 12, has its 95 % bound under α × T = 2.0 s):
+
+| sessions_copy | 80 | 100 | 120 | 130 | 140 | **145** | 150 | 170 | 190 |
+|---|---|---|---|---|---|---|---|---|---|
+| p99's bound (s) | 0.540 | 0.709 | 1.594 | 1.003 | 1.914 | **1.579** | 2.541 | 2.740 | 3.897 |
+
+The floor is not monotone near the edge (the count moves every arrival), as at 190 before; 145 is the
+largest tried below the first that fails. *Why it fell:* admission, lookup, and load add nothing at
+the p99; all of it is prefill, the engine's one-at-a-time prefill and the queue behind it. At seed 1
+the slowest 1 % are small requests (median 35 new blocks) bunched at three moments, behind the
+largest prefills: a main agent's first request of 10,375 blocks with only its 511 shared kept
+(5.3 s) and a helper of 9,256 blocks with nothing kept (4.6 s). Two of the corpus's 393 sessions
+open with a prompt of 664,000 and 764,000 tokens (the first exactly 10,375 blocks): a whole tree
+brings them in as they are, where the former generator drew a first prompt from a distribution and
+seldom made one so long. So the floor rests on rare blocking prefills, as the 2026-12-04 note ("Scout
+on B200") said of one huge prefill, and now more of them. Whether vLLM's chunked prefill blocks so
+under a long prompt (its v1 scheduler serving running requests' tokens first, a long prefill taking
+the step's whole budget) is the model's assumption, not checked against vLLM's source here.
+
+At 145 on ideal storage a run meets T = 4.0 s in 8 of 12 one-engine runs, 483 of the 495 runs of four
+seeds, and 923 of the 924 of six (WGRulesToDo 52); at seed 1 alone the floor's p99 is 0.81 s.
+
+*The shapes measured again* (`aeiou-catalog write`; every shape of the three KV cases, the demand
+and fingerprint of each moved). Scout at seed 1: 68.4 M ops against 80.8 M in its README (written at
+140, stale since) and the committed shape's 190; reads +5.6 % and writes −0.8 % against that shape,
+fewer sessions but more requests a session and longer prompts; `skew` stays `uniform`, and
+`read_share` now moves across seeds where `skew` did. Both agentx-tiered cases (40 sessions a copy,
+their few sessions weighing the long trees more): reads +74.3 % and +58.4 %, writes +14.5 %, stats
++68.8 % and +65.9 %, and agentx-tiered's `skew` from `uniform` to `skewed`; their engines stay saturated
+(admission p50 about 52 s). Every floor gains `ttft_helper`. The human's wait label (16.2 % of main
+waits against 18.6 %) makes `turn` longer at its p50 (Scout +23.7 %). The verdict, the held-out
+check, and the READMEs' Fidelity follow in step 5; the committed `point.verdict.json` is still the
+former generator's.
