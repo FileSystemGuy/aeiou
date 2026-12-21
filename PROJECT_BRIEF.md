@@ -1869,10 +1869,15 @@ numbers; the order is this note's.
     `sessions_copy` and every shape measured again, then the verdict.~~ **Step 4 built 2026-12-21**
     ("Item 74's session trees, step 4: Scout recalibrated"; the user approved the moved shapes):
     `life_s` stays 1,705, Scout's `sessions_copy` 190 to 145 (two corpus trees open with cold
-    prompts of over 600,000 tokens), every shape of the three KV cases measured again. **Next:**
-    step 5, the verdict and the held-out check at the new point. Left after it: the held-out
-    loads (W1 16.5 and 12.6 % over 24 seeds, the corpus's own halves 10.0 % apart) and late
-    sub-agent loads (140 chunks a request against 121).
+    prompts of over 600,000 tokens), every shape of the three KV cases measured again. ~~**Next:**
+    step 5, the verdict and the held-out check at the new point.~~ **Step 5 the same day** ("Item 74's
+    session trees, step 5"): the generator holds against the corpus on every measure (each request's
+    loads W1 6.3 %, D 0.035); the abstract against the generator misses on seeds 1 to 12 by D 0.0519
+    against 0.05 and holds on 13 to 24 and pooled; held out, outside both ways, the corpus's halves as
+    far apart. Left: the held-out
+    loads (~~W1 16.5 and 12.6 %~~ W1 15.2 and 18.6 % over 24 seeds, the corpus's own halves ~~10.0 %~~ 11.7 % apart), late
+    sub-agent loads (140 chunks a request against 121), the human's label (16.2 % against 18.6 %),
+    and the D bound (the user's).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not

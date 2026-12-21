@@ -18733,3 +18733,33 @@ their few sessions weighing the long trees more): reads +74.3 % and +58.4 %, wri
 waits against 18.6 %) makes `turn` longer at its p50 (Scout +23.7 %). The verdict, the held-out
 check, and the READMEs' Fidelity follow in step 5; the committed `point.verdict.json` is still the
 former generator's.
+
+**Item 74's session trees, step 5: the verdict and the held-out check at 145 (2026-12-21; the user's
+"commit and start step 5").** Scout's point, `point.tolerances.json` unchanged, 12 seeds a side
+(`point.verdict.json`):
+
+| link, seeds | requests | G3 loads | G3 stores | loads a request W1 / D | stores a request W1 / D | bands |
+|---|---|---|---|---|---|---|
+| abstract against generator, 1 to 12 | +9.3 % | −3.6 % | +1.1 % | 9.7 % / **0.0519** | | outside on D |
+| the same, 13 to 24 | −4.4 % | −2.2 % | +0.3 % | 1.9 % / 0.016 | | hold |
+| the same, 24 pooled | +2.3 % | −2.9 % | +0.7 % | 5.3 % / 0.026 | | hold |
+| **generator against corpus, 1 to 12** | **−0.3 %** | **+4.5 %** | **+4.5 %** | **6.3 % / 0.035** | **7.7 % / 0.041** | **hold** |
+
+The second link holds on every measure, the first time at any of Scout's points (at 190 under the
+former generator, each request's loads W1 14.0 %, D 0.057). The first misses on seeds 1 to 12 by
+D 0.0019, with requests +9.3 % (+8.2 % at 190 in step 3), and holds well on fresh seeds and pooled:
+the two sides draw their sessions apart, and seeds 1 to 12 drew apart. The committed verdict is the
+recipe's, seeds 1 to 12, so it reads outside; whether a link judged on sides drawn apart should take
+more seeds, or the same sessions on both sides, is open.
+
+*Held out* (each half's tree fit, `trees.py fit --half`, against the other half's sessions, 24 seeds):
+the even half's fit on the odd sessions requests +33.6 %, loads +18.3 %, stores +29.7 %, each
+request's loads W1 15.2 %, D 0.067; the odd on the even −23.2 %, −9.0 %, −15.7 %, W1 18.6 %, D 0.091.
+The corpus's halves against each other: requests +28.0 %, loads +17.2 %, stores +21.6 %, each
+request's loads W1 11.7 %, D 0.067. A fit carries its half's sessions, and the halves are not alike:
+the held-out gap is the corpus's own split, and 393 sessions are too few to say the generator carries
+to sessions it has not seen. The claim stays "reproduces these 393 sessions". The D bound of 0.05 is
+below the corpus's own split (0.067, as at 2026-12-09), still the user's to decide.
+
+Open after item 74's five steps: the human's label (16.2 % against 18.6 %), sub-agents' late loads
+(140 chunks a request against 121, not measured again here), the held-out claim, and the D bound.

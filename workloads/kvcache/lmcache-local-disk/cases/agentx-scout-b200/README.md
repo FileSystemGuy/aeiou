@@ -48,18 +48,21 @@ been found (`b200x8.params.json`'s doc names each source and what it is worth).
 **Tolerances** (brief item 74, 2026-12-07). [`point.tolerances.json`](point.tolerances.json), the
 bands at this case's load point for the abstract against the generator and the generator against
 the corpus, written before any result; [`point.verdict.json`](point.verdict.json), `kit/heldout.py
-judge`'s verdict over 12 seeds a side: the first link holds, the second is outside (~~G3's stores
+judge`'s verdict over 12 seeds a side: ~~the first link holds, the second is outside (~~ ~~G3's stores
 +22.8 %, each request's loads and stores~~ ~~since the main agent's shared prefix and prefix breaks,
 2026-12-08, G3's stores +8.5 % against ±7 %, its bootstrap −3.2 % to +15.5 %, and each request's
 loads, W1 11.4 % and D 0.065, and stores, W1 14.0 %, against 10 % and 0.05~~ ~~since the second
 prompt's fix, 2026-12-09, at 160 sessions a copy, only on each request's distributions: its loads,
 W1 12.6 % of the mean and D 0.053, and its stores, W1 10.1 %, against 10 % and 0.05; every count
-inside, G3's stores +2.0 %, its bootstrap −8.3 % to +7.5 %~~ since a session's traits are drawn
+inside, G3's stores +2.0 %, its bootstrap −8.3 % to +7.5 %~~ ~~since a session's traits are drawn
 together with its pace, 2026-12-09, at 190 sessions a copy, only on each request's loads, W1 14.0 %
 of the mean and D 0.057 against 10 % and 0.05; every count inside, G3's loads −8.4 % and stores
-−6.4 %, and each request's stores, W1 7.9 %). That verdict is the former generator's: since
-2026-12-21 sessions are drawn as whole corpus trees at 145 sessions a copy, and the verdict is
-judged again in brief item 74's step 5.
+−6.4 %, and each request's stores, W1 7.9 %)~~ since sessions are drawn as whole corpus trees,
+2026-12-21, at 145 sessions a copy: the second link holds on every measure (requests −0.3 %, G3's
+loads +4.5 % and stores +4.5 %, each request's loads W1 6.3 % and D 0.035, stores W1 7.7 % and D
+0.041), the first is outside on one, each request's loads D 0.0519 against 0.05 (W1 9.7 %, every
+count inside), and holds on fresh seeds 13 to 24 (W1 1.9 %, D 0.016) and on 24 seeds pooled (W1
+5.3 %, D 0.026); held out, outside both ways (the mechanism's README, "Fidelity").
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
