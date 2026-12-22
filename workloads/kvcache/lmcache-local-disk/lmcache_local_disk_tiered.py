@@ -69,7 +69,9 @@ issued (a `cond` on `demand_now`). A session is turns of steps: a step one model
 after it, a tool's time, or at a turn's end the human's think time, ~~the steps a turn drawn when a
 turn starts~~ ~~which of them and how long drawn by the band of the step's prompt (item 83 (e),
 2026-12-05)~~ each wait drawn from its node's own distribution and called a human's by
-`kit/gaps.py`'s classifier, which decides on the wait alone (2026-12-19). A request's compute (P3): prefill of
+`kit/gaps.py`'s classifier, which decides on the wait alone (2026-12-19); since 2026-12-21 a main
+agent's waits in two modes, a human's at the tree's own `turns` and a tool's elsewhere, each from its
+own distribution and held to its side of the classifier's boundary, so a session's turns are its tree's. A request's compute (P3): prefill of
 the tokens it adds, a + b·n + c·n·(p + n/2) at their position p, and decode of its reply, `out ×
 decode_ns`, the demand; prefill of its stored tokens that neither G1 nor LMCache found, past the
 longest prefix found, the `recompute`, which follows the run; one prefill at a time an engine (its
@@ -99,7 +101,7 @@ TURN = 1 << 3                                   # more than the helpers one requ
 WHO = {"main": 0, "sub": 1, "helper": 2}
 PLAIN, EXTEND, CUT, OVER = range(4)             # a step: a run of plain ones, `trees.py`'s `e`, `a`, and `s`
 # a node's row. A main agent's BRANCH holds its first wait and reply, a sub-agent's or a helper's its branch's
-REQUESTS, FIRST, KEPT, UNITS, PLACES, LEFT, GROWTH, WAIT, REPLY, HELPERS, BRANCH = 0, 1, 2, 3, 4, 5, 6, 7, 11, 15, 16
+REQUESTS, FIRST, KEPT, UNITS, PLACES, LEFT, GROWTH, WAIT, REPLY, HELPERS, HUMAN, TURNS, BRANCH = 0, 1, 2, 3, 4, 5, 6, 7, 11, 15, 16, 20, 21
 WAIT0, REPLY0 = BRANCH, BRANCH + 2
 CONTEXT, AT, DELAY, JOIN, TOGETHER = range(BRANCH, BRANCH + 5)
 ROW, STEP = BRANCH + 5, 4
@@ -115,7 +117,7 @@ def _library():
     node; `steps`, STEP an entry, a kind (plus 4 when its unit goes on), a lag (a plain run's length), a share
     (an `s`'s blocks), and new blocks; `pool`, the helper groups, a first row and a count each, the main
     agents' first; `pool_n`, how many of each."""
-    trees, nodes, steps, pool, pool_n = [], [], [], [], []
+    trees, nodes, steps, pool, pool_n, turns = [], [], [], [], [], [0]
     m = lambda v: round(v * MS)                                          # noqa: E731
 
     def node(x, first, branch):
@@ -127,8 +129,10 @@ def _library():
                 more = 4 * (nth < len(u))
                 k, lag, share, new = ("p", e, 0, 0) if isinstance(e, int) else e
                 steps.extend(["peas".index(k) + more, lag, share if k == "s" else m(share), new])
+        tat = len(turns) if x.get("turns") else 0   # a main agent's human waits' positions, then a 0 no position matches
+        turns.extend(x["turns"] + [0] if x.get("turns") else [])
         row = [x["requests"], x["first"], x.get("kept", 0), begin, x["requests"] - 1 - length(units) + len(x["units"]), len(x["units"]),
-               m(x["growth"] or 0), *map(m, x["wait"]), *map(m, x["reply"]), x.get("helpers", 0), *branch]
+               m(x["growth"] or 0), *map(m, x["wait"]), *map(m, x["reply"]), x.get("helpers", 0), *map(m, x.get("human", [0] * 4)), tat, *branch]
         assert len(row) == ROW
         nodes.extend(row)
     for t in FIT["trees"]:
@@ -147,19 +151,22 @@ def _library():
             pool.extend([len(nodes) // ROW, len(g)])
             for h in g:
                 node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0])
-    return dict(trees=trees, tree_nodes=nodes, steps=steps, pool=pool, pool_n=pool_n)
+    return dict(trees=trees, tree_nodes=nodes, steps=steps, pool=pool, pool_n=pool_n, turns=turns)
 
 
 LIB = _library()
 # the classes' tables, main, sub, helper: where shape k of class c starts in `shapes`, and its values
 SHAPES, SHAPE_AT, SHAPE_N = [], [], []
-KINDS = ("wait", "reply", "growth")
+KINDS = ("wait", "reply", "growth", "human")
 for _c in WHO:
     for _k in KINDS:
         SHAPE_AT.append(len(SHAPES))
         SHAPE_N.append(len(FIT["shapes"][_c][_k]))
         SHAPES.extend(round(x * MS) for x in FIT["shapes"][_c][_k])
-OPENING = [round(x * MS) for c in WHO for k in KINDS[:2] for x in FIT["opening"][c][k]]
+OPEN = ("wait", "reply", "human")              # the kinds an opening is fitted for
+OPENING = [round(x * MS) for c in WHO for k in OPEN for x in FIT["opening"][c][k]]
+assert SHAPE_N[KINDS.index("wait")] == SHAPE_N[KINDS.index("human")]     # a main agent's wait draws one share of either
+LOG_HUMAN = round(MS * math.log(10 ** 1.5))                              # `trees.LOG_HUMAN`, in thousandths
 # e to the power of x thousandths, times 10^6: a step of 0.1 and one of 0.001 in it, multiplied
 EXP_TENTHS = [round(1e6 * math.exp(k / 10 - LOW / MS)) for k in range((LOW + HIGH) // 100)]
 EXP_REST = [round(1e6 * math.exp(k / 1000)) for k in range(100)]
@@ -230,17 +237,21 @@ def shape(name, doc, g4):
             "tree_nodes, its sub-agents (the rows after it), and their shared prefix in blocks")
     w.param("tree_nodes", LIB["tree_nodes"], doc="[load, fitted] the trees' nodes and the pool's helpers, a row of %d each: requests; the first "
             "prompt's blocks and those kept; its irregular steps' place in steps, the places they may take, and their units; a plain step's "
-            "blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; then a main agent's first wait and reply, or "
+            "blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; a main agent's human waits as its waits, and "
+            "where its turns start in turns; then a main agent's first wait and reply, or "
             "a branch's context, the request it follows, its delay, whether it is waited for, and how many follow it with it; × 1000 "
             "but the counts" % ROW)
     w.param("steps", LIB["steps"], doc="[load, fitted] the irregular steps, 4 each: a kind (0 a run of plain steps, 1 an extension, 2 a cut, "
             "3 a start over; plus 4 when its unit goes on), how many requests back (or the run's length), the share kept × 1000 (or blocks), new blocks")
     w.param("pool", LIB["pool"], unit="count", doc="[load, fitted] the helper groups one request sets off, 2 each: the first one's row in tree_nodes, and how many")
     w.param("pool_n", LIB["pool_n"], unit="count", doc="[load, fitted] how many groups are a main agent's, the first in pool, and how many a sub-agent's")
-    w.param("shapes", SHAPES, doc="[load, fitted] a class's standardized waits and replies, and its plain steps over their mean, equal shares, × 1000")
-    w.param("shape_at", SHAPE_AT, unit="count", doc="[load, fitted] where a class's table starts in shapes: wait, reply, growth; main, sub-agent, helper")
+    w.param("turns", LIB["turns"], unit="count", doc="[load, fitted] the positions of a main agent's human waits, each node's followed by a 0, "
+            "where its row says")
+    w.param("shapes", SHAPES, doc="[load, fitted] a class's standardized waits and replies, its plain steps over their mean, and a main agent's "
+            "human waits apart, equal shares, × 1000")
+    w.param("shape_at", SHAPE_AT, unit="count", doc="[load, fitted] where a class's table starts in shapes: wait, reply, growth, human; main, sub-agent, helper")
     w.param("shape_n", SHAPE_N, unit="count", doc="[load, fitted] how many values that table has")
-    w.param("opening", OPENING, doc="[load, fitted] a class's mean log at a request's position against its node's, wait and reply, × 1000")
+    w.param("opening", OPENING, doc="[load, fitted] a class's mean log at a request's position against its node's, wait, reply, and human wait, × 1000")
     w.param("pos_edges", FIT["pos_edges"], unit="count", doc="[load, fitted] the positions, from 1, the opening is fitted by")
     w.param("tenths", [round(x * MS) for x in FIT["growth_tenths"]], doc="[load, fitted] the main agent's growth by tenth of its session, × 1000")
     w.param("cap", FIT["longest"] * BL, unit="tokens", doc="[load, fitted] the longest prompt")
@@ -307,17 +318,27 @@ def shape(name, doc, g4):
         t = WHO[who] * len(KINDS) + KINDS.index(k)
         return P.shapes[P.shape_at[t] + c.draw(bind, uniform(0, SHAPE_N[t]))]
 
-    def logged(c, bind, who, row, k, position):
+    def logged(c, bind, who, row, k, position, human=None):
         """A wait (seconds) or a reply (tokens) of a node's request at `position`, from 1, × 10^6 (`trees.generate`'s
         `value`): its node's mean and deviation by the class's shape, within half a deviation of the node's least and
-        greatest, and the opening; a main agent's first of each its own."""
+        greatest, and the opening; a main agent's first of each its own. A main agent's wait is of the mode `human`
+        says, the node's, the class's shape, and the opening of that mode, held to its side of the boundary."""
         col = WAIT if k == "wait" else REPLY
+        if human is not None:
+            col = when(human, HUMAN, WAIT)
         mean, sd, least, greatest = (at_(row, col + i) for i in range(4))
         band = c.let(bind + "_b", lookup(position, from_=P.pos_edges) - 1)
-        opening = P.opening[(WHO[who] * 2 + KINDS.index(k)) * len(FIT["pos_edges"]) + band]
+        npos = len(FIT["pos_edges"])
+        opening = P.opening[(WHO[who] * len(OPEN) + OPEN.index(k)) * npos + band]
         z = shaped(c, bind + "_u", who, k)
+        if human is not None:
+            t = WHO[who] * len(KINDS) + KINDS.index("human")
+            z = when(human, P.shapes[P.shape_at[t] + c.ref(bind + "_u")], z)
+            opening = when(human, P.opening[(WHO[who] * len(OPEN) + OPEN.index("human")) * npos + band], opening)
         x = min_(greatest + sd // 2, max_(least - sd // 2, mean + sd * z // MS))
         x = min_(MOST[k], x + opening)
+        if human is not None:
+            x = when(human, max_(x, LOG_HUMAN), min_(x, LOG_HUMAN - 1))
         if who == "main":
             own = c.draw(bind + "_o", normal(0, AGAIN))
             x = when(position == (2 if k == "wait" else 1), at_(row, WAIT0 if k == "wait" else REPLY0) + opening + own, x)
@@ -371,11 +392,17 @@ def shape(name, doc, g4):
         return ln, out, kept, sq
 
 
-    def gap(c, tag, who, row, n, i):
+    def gap(c, tag, who, row, n, i, human=False):
         """The wait after a node's request, in milliseconds (stage 4, point (2)), a tool's or a main agent's human's
-        (~~drawn apart, by the band of the prompt~~ one distribution a node, 2026-12-19), by the position of the
-        request that ends it; none after its last."""
-        return c.let(tag + "gap", when(i + 1 < n, logged(c, tag + "wait", who, row, "wait", i + 2) // 1000, 0))
+        (~~drawn apart, by the band of the prompt~~ ~~one distribution a node, 2026-12-19~~ a main agent's in two
+        modes, 2026-12-21: a human's where the next position is the one its cursor in `turns` stands at, which
+        then moves on), by the position of the request that ends it; none after its last."""
+        hum = None
+        if human:
+            cur = c.ref(tag + "tc").prev(at_(row, TURNS))
+            hum = c.let(tag + "hw", P.turns[cur] == i + 2)
+            c.let(tag + "tc", cur + when(hum, 1, 0))
+        return c.let(tag + "gap", when(i + 1 < n, logged(c, tag + "wait", who, row, "wait", i + 2, hum) // 1000, 0))
 
 
     def prefill_ns(c, tag, ln, kept):
@@ -682,7 +709,7 @@ def shape(name, doc, g4):
         and its demand, stated last."""
         n = c.ref(tag + "n")
         ln, out, kept, sq = chain(c, tl, i, who, row, n, first, start, tag)
-        gp = gap(c, tag, who, row, n, i)
+        gp = gap(c, tag, who, row, n, i, human)
         turn = None
         if human:                               # a turn ends at a human's wait, or with the session
             turn = c.let(tag + "human", gp >= P.human_ms) | (i == n - 1)

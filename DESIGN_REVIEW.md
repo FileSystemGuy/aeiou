@@ -18795,5 +18795,51 @@ sessions cannot match).
 *The human's label and the helpers* (the user's question). 0.9 % of main-agent waits are timed from
 a helper's end, in the generator and the corpus alike; timed from the main and sub-agents' ends alone
 the human shares are 16.58 % and 18.77 % (from 16.20 and 18.62). The helpers do not explain the gap.
-The next guess, being tested: a node's waits are drawn as its mean and spread over a shape pooled over
-its class, which may thin a node's few long (human) waits among its many short (tool) ones.
+~~The next guess, being tested: a node's waits are drawn as its mean and spread over a shape pooled over
+its class, which may thin a node's few long (human) waits among its many short (tool) ones.~~ *The
+user's second question* was whether a session's waits are either a human's or a tool's; they are
+not: a turn is a human's wait and then a run of tools', and 380 of the 393 trees mix both (the other
+13 have no wait past the threshold). *Tested the same day* (each tree's corpus session against 50
+draws of that tree): the shortfall is all in the mixed trees, 16.1 % human against 18.7 %, and the
+generator fills the corpus's valley between the modes and thins the human mode past it:
+
+| a main agent's wait | 3 to 10 s | 10 to 32 s | 32 to 100 s | 100 to 316 s | from 316 s |
+|---|---|---|---|---|---|
+| corpus | 39.3 % | 8.6 % | 7.3 % | 7.2 % | 4.1 % |
+| generator | 36.1 % | 15.7 % | 7.6 % | 3.9 % | 4.4 % |
+
+(p90 124 s against 72 s.) One mean and deviation a node smooths its two modes into one, and the
+classifier's boundary, 31.6 s, sits in the valley it fills.
+
+**Item 74: a main agent's waits in two modes, designed (2026-12-21; the user's "write up the design
+for the two-mode distribution, then start building it").** *The fit.* A main agent's waits after its
+first (`wait0` stays its own) are split by `kit/gaps.py`'s boundary, 10^1.5 s, the classifier's own:
+those from it on a human's, the rest a tool's. The node keeps (1) `turns`, the positions of its human
+waits, exactly: where a human speaks is the session's turn structure, which `turn` measures and the
+tree is taken whole for, not an event; (2) `wait`, the tool mode's [mean, deviation, least, greatest]
+of its logs less the opening, as now; (3) `human`, the same of the human mode. The class's `shapes`
+gain `human` beside `wait`, each mode standardized on its own, and the `opening`, the mean log by
+position, is fitted per mode (`wait` and `human`), since the positional effect is in large part
+which mode a position holds. A mode with fewer than `ENOUGH` waits takes the class's median
+deviation, as a node of few waits does now. Sub-agents and helpers keep one mode: nothing waits on
+a human there, and whether their waits are bimodal is not what the label asks.
+*The draw* (`trees.generate`, and the abstract as its copy): a main agent's wait at a position in
+its `turns` is drawn from `human`, any other from `wait`, each as now (mean plus deviation times the
+mode's shape, within half a deviation of the mode's least and greatest, plus the mode's opening),
+then held to its side of the boundary: a tool's below 10^1.5 s, a human's at or above it. So every
+drawn wait is called what the tree's was, the turns of a session are its tree's, and the human
+share of a draw is the corpus's on the trees drawn (the first wait aside).
+*The abstract.* `tree_nodes` gains five numbers a row: `human`'s four and where the node's turns
+begin in a new array `turns` (the positions, each node's followed by a 0, so a cursor past its last
+never matches); a main agent's lane carries the cursor by `prev`, as `chain` carries `steps`'s
+entry, and a wait is human when `turns[cursor]` is its position. `shapes`, `shape_at`, `shape_n`,
+and `opening` gain the `human` kind. No change to the contract. The library grows by about 10,700
+positions (the corpus's main agents' human waits) and 2,100 rows × 5.
+*What moves.* Every wait of a main agent, so the sessions' lengths: `life_s`, Scout's
+`sessions_copy` (the floor ladder again), every shape of the three KV cases, `turn` (its count and
+its p50), and the verdict. *Order*, each checked before the next: (A) the fit and `trees.generate`,
+red then green, and the corpus's quantiles and human share against 50 draws a tree; (B) both
+abstracts, and link 1 on matched sessions; (C) `life_s` and the floor ladder, and the shapes
+measured again, shown to the user before any push; (D) the verdict and the held-out check, and the
+READMEs' Fidelity. *Expected*: the human share within a point of 18.6 % (the first wait aside), the
+valley at 10 to 32 s back near 8.6 %, and `turn` shorter at its p50 (more turns, each fewer steps).
