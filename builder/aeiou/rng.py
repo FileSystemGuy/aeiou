@@ -27,6 +27,18 @@ def labeled_key(seed: int, label: str, parts) -> int:
     return _xxh3(label.encode() + b"\0" + b"".join(struct.pack("<Q", p & MASK) for p in parts), seed)
 
 
+def position_key(seed: int, actor: int, site: int, indices) -> int:
+    """The key of a positional draw: `xxh3_64(actor, site, i1 ... in as LE u64, seed = seed)`, the
+    indices the enclosing loops', outermost first (`rng::position_key`)."""
+    return _xxh3(struct.pack("<QQ", actor & MASK, site & MASK) + b"".join(struct.pack("<Q", i & MASK) for i in indices), seed & MASK)
+
+
+def site_hash(pointer: str) -> int:
+    """A draw's site: the hash of its JSON pointer (`rng::site_hash`); under `sites: "binding"`,
+    `/binding/NAME/value/...` (contract 0.40)."""
+    return _xxh3(pointer.encode(), 0x5174E5E17E5E0000)
+
+
 def dataset_key(dataset_seed: int, id: int) -> int:
     """The key of a per-id dataset draw: `xxh3_64(id as LE i64, seed = dataset seed)`."""
     return _xxh3(struct.pack("<q", id), dataset_seed)

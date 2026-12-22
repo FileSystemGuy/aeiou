@@ -296,6 +296,54 @@ def test_the_point_takes_the_trees_and_the_common_trace_whole_or_a_half(tmp_path
     assert r.returncode == 2 and "--half is of a --trace" in r.stderr
 
 
+def test_the_abstract_s_sessions_are_drawn_as_the_runner_draws_them(kit):
+    """`heldout.abstract_sessions`: each session's arrival and tree as the KV abstract's `arrive` and `tree` draw them, the
+    runner's key over its lanes (`LANE_KEYED`) and the session's index. Goldens from `aeiou dry-run --case
+    agentx-scout-b200 --replicas 1 --seed 1 --instances --instance-let row` (2026-12-21): sessions 0, 2, and 3 begin at
+    2,158.81, 3,077.362, and 2,053.03 s, of trees 270, 204, and 381 (rows 1,476, 1,232, and 2,064)."""
+    got = kit("heldout").abstract_sessions(1, 4, 3600, 393)
+    assert [got[s] for s in (0, 2, 3)] == [(2158.81, 270), (3077.362, 204), (2053.03, 381)]
+    assert len(got) == 4 and kit("heldout").abstract_sessions(7, 6, 3600, 393)[5][1] == 385
+
+
+def test_a_generated_session_takes_the_tree_it_is_given(tmp_path, kit):
+    """`trees.generate(..., tree=k)` takes tree k and draws the rest as before (a session matched to the abstract's)."""
+    _, f = _fit(tmp_path, [_session(), [_q(0, [1, 2], 3), _q(5, [1, 2, 3], 4)]])
+    g = kit("trees").generate
+    assert {len(g(f, s, tree=1)[0]) for s in range(20)} == {2}
+    assert {len(g(f, s, tree=0)[0]) for s in range(20)} == {len(g(f, 0, tree=0)[0])} != {2}
+    s = next(s for s in range(50) if len(g(f, s)[0]) == 2)
+    assert g(f, s, tree=1) == g(f, s)
+
+
+def test_the_point_matches_the_abstract_s_sessions(tmp_path, kit):
+    """`heldout.py point --match`: the generator's sessions arrive when the abstract's do and take its trees, their
+    events drawn; the corpus's, its sessions of the same places (tree k is session k), as recorded; refused with
+    --half, whose sessions are a half's, and with a fit of no trees."""
+    _, f = _fit(tmp_path, [_session(), _session()])
+    pf = tmp_path / "p.json"
+    pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in POINT.items()}}))
+    r = _run("heldout.py", "point", "--fit", tmp_path / "trees.json", "--match", "--params", pf, "--seed", 1, "--detail")
+    assert r.returncode == 0, r.stderr
+    row = json.loads(r.stdout)
+    assert row["form"] == "point.match" and row["requests"] > 0
+    ho = kit("heldout")
+    D = json.loads((tmp_path / "trees.json").read_text())
+    assert row == ho.point(D, 1, detail=True, match=True, **POINT)
+    assert row != ho.point(D, 1, detail=True, **POINT)
+    r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--match", "--params", pf, "--seed", 1, "--detail")
+    assert r.returncode == 0, r.stderr
+    cor = json.loads(r.stdout)
+    assert cor["form"] == "point.corpus.match" and cor["requests"] > 0
+    assert cor == ho.point(None, 1, corpus=ho.Corpus(str(tmp_path / "trace.jsonl")), detail=True, match=True, **POINT)
+    r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--half", "odd", "--match", "--params", pf, "--seed", 1)
+    assert r.returncode == 2 and "--match takes every session" in r.stderr
+    old = tmp_path / "sessions.json"
+    old.write_text(json.dumps({"glob": {}}))
+    r = _run("heldout.py", "point", "--fit", old, "--match", "--params", pf, "--seed", 1)
+    assert r.returncode == 2 and "--match needs a fit of trees" in r.stderr
+
+
 def test_the_corpus_is_read_from_the_common_trace_by_place(tmp_path, kit):
     _fit(tmp_path, [_session(), [_q(0, [1, 2], 3)], _session()])
     ho = kit("heldout")

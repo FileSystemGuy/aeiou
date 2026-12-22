@@ -431,14 +431,16 @@ PLANNED_S, PLANNED_TOKEN_S = 1.0, 0.03           # a request's service where not
 MOST = {"wait": 12.0, "reply": 11.0}             # the greatest log drawn, whatever the opening adds
 
 
-def generate(f, seed):
+def generate(f, seed, tree=None):
     """One session of the trees `f` at `seed`, as `heldout.point` takes it: (its [(group, request)] in planned time order, the
     sub-agents' shared prefix, the main agent's), a request with its `kept` blocks, its step's `kind`, its `id`, and
     `after`, the (id, delay) pairs it waits for. A tree is taken whole: its branches, its requests a node, the order of
     each node's irregular steps. Drawn: their places among the plain ones, the growth of those, every wait and reply,
-    the helpers (a node's count of groups of the pool, each after a request of its own), and the delays."""
+    the helpers (a node's count of groups of the pool, each after a request of its own), and the delays. `tree`, when
+    given, is the tree taken in place of the one drawn, the rest drawn as before (`heldout.point --match`)."""
     r = random.Random(seed)
-    t = f["trees"][r.randrange(len(f["trees"]))]
+    drawn = r.randrange(len(f["trees"]))
+    t = f["trees"][drawn if tree is None else tree]
     ids, size = itertools.count(), f["block_tokens"]
 
     def fresh(n):

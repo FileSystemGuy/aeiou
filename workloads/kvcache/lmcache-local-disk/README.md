@@ -75,15 +75,27 @@ The category's README, [`../README.md`](../README.md), places it among the KV me
   waits for what; its waits, replies, growth, and places drawn. The abstract against the generator at
   Scout's load point, 12 seeds the library was not chosen on: requests +1.0 %, G3's chunks loaded −1.8 % and
   stored +1.3 %, each request's loads W1 2.9 % of the mean, D 0.012, every band held. A wait is a human's by
-  the classifier below: 16.2 % of the generator's main-agent waits, 18.6 % of the corpus's. ~~The figures
+  the classifier below: 16.2 % of the generator's main-agent waits, 18.6 % of the corpus's (not the helpers':
+  0.9 % of main-agent waits, in both, are timed from a helper's end, and timed from the main and
+  sub-agents' ends alone the shares are 16.6 and 18.8 %, 2026-12-21). ~~The figures
   against the corpus and held out are being measured again (item 74's steps 4 and 5)~~ Judged by the
   case's tolerance file at Scout's point, 145 sessions a copy, seeds 1 to 12 (2026-12-21, item 74's
   step 5; `cases/agentx-scout-b200/point.verdict.json`): **the generator holds against the corpus's own
   sessions on every measure for the first time** (requests −0.3 %, G3's chunks loaded +4.5 % and stored
-  +4.5 %, each request's loads W1 6.3 % of the mean and D 0.035, its stores W1 7.7 % and D 0.041); the
+  +4.5 %, each request's loads W1 6.3 % of the mean and D 0.035, its stores W1 7.7 % and D 0.041); ~~the
   abstract against the generator is outside on one measure, each request's loads D 0.0519 against 0.05
   (W1 9.7 %), every count inside, and on fresh seeds 13 to 24 holds on every measure (W1 1.9 %, D 0.016;
-  24 seeds pooled W1 5.3 %, D 0.026), so seeds 1 to 12 drew apart. Held out, each half's fit against the
+  24 seeds pooled W1 5.3 %, D 0.026), so seeds 1 to 12 drew apart~~ the abstract against the generator
+  was outside on one measure, each request's loads D 0.0519 against 0.05, because the sides drew
+  different sessions. **Since the same day every side holds the same sessions** (`kit/heldout.py point
+  --match`: each session's arrival and tree the abstract's at the seed, the corpus's session of that
+  place, tree k being session k), and the verdict holds on every measure: the abstract against the
+  generator requests +0.5 %, G3's chunks loaded +2.3 % and stored +1.0 %, each request's loads W1 2.6 %
+  and D 0.012 (seeds 13 to 24: W1 6.3 %, D 0.042; 24 pooled: W1 2.0 %, D 0.019); the generator against
+  the corpus requests +3.6 %, loaded +0.4 % and stored +6.0 % (band 7 %), each request's loads W1 8.6 %
+  and D 0.038, its stores W1 6.0 % and D 0.033. The second link now asks whether a session's tree, its
+  events drawn, gives that session's own requests, and no longer which sessions each side drew; whether
+  the fit carries to other sessions is the held-out check's. Held out, each half's fit against the
   other half over 24 seeds, outside both ways (each request's loads W1 15.2 and 18.6 %, requests +33.6
   and −23.2 %), and the corpus's two halves are as far apart (requests +28.0 %, loads W1 11.7 %, D
   0.067): 393 sessions do not split into halves alike, so the claim is that the generator reproduces

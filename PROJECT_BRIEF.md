@@ -1877,7 +1877,10 @@ numbers; the order is this note's.
     far apart. Left: the held-out
     loads (~~W1 16.5 and 12.6 %~~ W1 15.2 and 18.6 % over 24 seeds, the corpus's own halves ~~10.0 %~~ 11.7 % apart), late
     sub-agent loads (140 chunks a request against 121), the human's label (16.2 % against 18.6 %),
-    and the D bound (the user's).
+    and the D bound (the user's). **The same day every side of the verdict holds the same sessions**
+    ("Item 74: every side of the verdict holds the same sessions"; `heldout.py point --match`): both
+    links hold on every measure (link 1 loads W1 2.6 %, D 0.012; link 2 W1 8.6 %, D 0.038). The
+    helpers do not explain the human's label (0.9 % of main waits timed from one).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not

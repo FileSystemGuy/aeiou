@@ -18763,3 +18763,37 @@ below the corpus's own split (0.067, as at 2026-12-09), still the user's to deci
 
 Open after item 74's five steps: the human's label (16.2 % against 18.6 %), sub-agents' late loads
 (140 chunks a request against 121, not measured again here), the held-out claim, and the D bound.
+
+**Item 74: every side of the verdict holds the same sessions (2026-12-21; the user's "draw the same
+sessions on both sides", then "match all three sides").** *Why.* Each side drew its own sessions, so
+a link measured which sessions were drawn as much as the thing it judges: link 1 missed on seeds 1 to
+12 by D 0.0019 and held on 13 to 24. *Built.* `heldout.py point --match`: session s arrives when the
+abstract's session s does at the seed and takes its tree, both drawn as the runner draws `arrive` and
+`tree` (`abstract_sessions`, over `aeiou.rng.position_key` and `site_hash`, newly ported; the timeline
+is keyed by its lanes, so the actor is 0, and the session's index is the only loop around them). The
+port was checked against `aeiou dry-run --instance-let row` at seed 1: 287 of 287 sessions' trees,
+171 of 171 arrivals, exact. The generator draws the tree's events (`trees.generate(..., tree=k)`, the
+draw of a tree still made so nothing else moves); the corpus takes its session of that place, the
+fit's tree k being the corpus's session k (57 of 57 checked). *Matching link 1 alone* moved link 2
+outside (G3's stores +15.3 %): the matched generator held another set of trees than the corpus side
+drew, the same fault on the other link. So all three sides match. That changes what link 2 asks:
+whether a session's tree, its events drawn, gives that session's own requests, no longer whether two
+draws of sessions look alike; the latter is the held-out check's, and at 393 sessions mostly the
+corpus's own split.
+
+| link, seeds | requests | G3 loads | G3 stores | loads a request W1 / D | stores a request W1 / D |
+|---|---|---|---|---|---|
+| abstract against generator, 1 to 12 | +0.5 % | +2.3 % | +1.0 % | 2.6 % / 0.012 | |
+| the same, 13 to 24 | +5.7 % | −3.1 % | +0.7 % | 6.3 % / 0.042 | |
+| the same, 24 pooled | +2.9 % | −0.5 % | +0.8 % | 2.0 % / 0.019 | |
+| generator against corpus, 1 to 12 | +3.6 % | +0.4 % | +6.0 % | 8.6 % / 0.038 | 6.0 % / 0.033 |
+
+Every band holds; `point.verdict.json` is this, and `point.tolerances.json`'s claim names the
+matching, its bands unchanged. The held-out check is unchanged (a half's fit against the other half's
+sessions cannot match).
+
+*The human's label and the helpers* (the user's question). 0.9 % of main-agent waits are timed from
+a helper's end, in the generator and the corpus alike; timed from the main and sub-agents' ends alone
+the human shares are 16.58 % and 18.77 % (from 16.20 and 18.62). The helpers do not explain the gap.
+The next guess, being tested: a node's waits are drawn as its mean and spread over a shape pooled over
+its class, which may thin a node's few long (human) waits among its many short (tool) ones.

@@ -965,7 +965,9 @@ writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 5
 Another source needs a reader of its own and nothing else. `trees.generate` is the reference
 generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace
 (`point --trace TRACE [--half even|odd]`, the helpers in lanes of their own) and takes either fit
-(`--fit`). ~~The abstracts do not draw from the trees yet~~ `lmcache_local_disk_tiered.py` reads
+(`--fit`); `point --match` (2026-12-21) draws each session's arrival and tree as the KV abstract does at
+the seed (the runner's key, `aeiou.rng.position_key` and `site_hash`, over the session's index), the
+corpus's side taking its session of that place, so a verdict's sides hold the same sessions. ~~The abstracts do not draw from the trees yet~~ `lmcache_local_disk_tiered.py` reads
 `kit/trees.fit.json` at build time since 2026-12-19, as flat tables (`trees`, `tree_nodes`, `steps`, `pool`),
 one row a node whatever its class, and its exponential from two arithmetic tables.
 

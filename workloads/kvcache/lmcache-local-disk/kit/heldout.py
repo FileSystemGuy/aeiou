@@ -35,12 +35,14 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the rerun's grid: each half's fit judged on the other half's table (held out) and its own
         (in sample), at ramp 0 (pools 6M, 12M) and ramp 3 (6M), and the whole fit on the whole table
     heldout.py summary OUT.jsonl...                     the generator against the table, per case
-    heldout.py point (--fit FIT | --trace CORPUS [--half even|odd]) --params CASE.params.json... --seed S [--detail]
+    heldout.py point (--fit FIT | --trace CORPUS [--half even|odd]) --params CASE.params.json... --seed S [--match] [--detail]
         brief item 74's reference (2026-12-07): the generator's sessions (or the corpus's own, their
         waits inferred by `trees.tree_lanes`) at the case's load point on one engine, as the KV abstract
         states it, written apart from it (`point`, `G1`, `Lmc`): the counts `aeiou dry-run`
         reports of the judged window, `requests`, `recompute_tokens`, `g2_no_room`, `g3_loads`,
-        and `g3_stores`, one JSON line; with --detail each judged request's numbers too
+        and `g3_stores`, one JSON line; with --detail each judged request's numbers too; with --match
+        (2026-12-21) the KV abstract's sessions at S, each its arrival and tree (the corpus's session of
+        that place), so a verdict's three sides hold the same sessions
     heldout.py abstract-row --dry OUT --instances INST --seed S --window W,W+M [--per 4]
         a dry run's counts and its `ttft` instances as the same row
     heldout.py judge TOLERANCES --side NAME=ROWS... [--boots 1000] [-o VERDICT]
@@ -59,6 +61,7 @@ import agentx
 import prompt_trace
 import trees
 from trees import lanes
+from aeiou import rng
 
 BL, CT = agentx.BLOCK, 256
 PER = CT // BL
@@ -566,7 +569,16 @@ POINT_NEEDS = ('sessions_copy', 'life_s', 'warmup_s', 'measured_s', 'slots', 'pr
                'decode_ns', 'g1_bytes', 'chunk_bytes', 'g2_bytes', 'g3_bytes')
 
 
-def point(D, seed, corpus=None, detail=False, half=None, **case):
+def abstract_sessions(seed, n, hwm_s, trees_n):
+    """The KV abstract's sessions 0 to n-1 at `seed` on one copy (`--replicas 1`), each (arrival in seconds, tree), as
+    its `arrive` and `tree` draw them (`sites: "binding"`): the runner's key over a timeline keyed by its lanes (the
+    actor `LANE_KEYED`, 0) and the session's index, the only loop around them; H is 0, as `point` requires."""
+    at, tr = rng.site_hash('/binding/arrive/value'), rng.site_hash('/binding/tree/value')
+    return [(rng.Words(rng.position_key(seed, 0, at, [s])).next_range(0, hwm_s * 1000) / 1000,
+             rng.Words(rng.position_key(seed, 0, tr, [s])).next_range(0, trees_n)) for s in range(n)]
+
+
+def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
     """The generator's sessions at a load point on one engine, as the KV abstract states it, written
     apart from it (brief item 74, the abstract's own counts against this): ARR sessions arriving
     uniformly over [0, W + M] (H 0); a request's demand-clock start the latest of its `after`'s ends
@@ -580,7 +592,11 @@ def point(D, seed, corpus=None, detail=False, half=None, **case):
     G3's chunks loaded and stored. With `corpus` (a `Corpus`; brief item 74, step 3), the corpus's
     own sessions (one `half`'s, when given), drawn with replacement and read by ~~`lanes`~~ `trees.tree_lanes`
     (2026-12-19: the helpers in lanes of their own), in place of the generator's (`D` unused); with `detail`, the judged requests' prompt and new chunks, and `per`, a list a request:
-    its session, G3 loads, prompt chunks, new chunks, G3 stores, and lookup time."""
+    its session, G3 loads, prompt chunks, new chunks, G3 stores, and lookup time. With `match` (brief item 74,
+    2026-12-21), each session arrives when the abstract's of its index does at `seed` and takes its tree
+    (`abstract_sessions`): the generator's events drawn here, the corpus's its session of that place (the fit's tree
+    k is the corpus's session k) as recorded, so the abstract, the generator, and the corpus are judged on the same
+    sessions."""
     P = dict(POINT, **case)
     if P['history_s']:
         raise ValueError('point: H > 0 is not modelled')
@@ -592,10 +608,19 @@ def point(D, seed, corpus=None, detail=False, half=None, **case):
     g1, lm = G1(P['g1_bytes'] // unit), Lmc(P['g2_bytes'] // P['chunk_bytes'], P['g3_bytes'] // P['chunk_bytes'])
     a_s, b_s, c_s, dec_s = P['prefill_a_ns'] * 1e-9, P['prefill_b_ns'] * 1e-9, P['prefill_c_fs'] * 1e-15, P['decode_ns'] * 1e-9
     R = []
+    same = abstract_sessions(seed, ARR, HWM, len(D['trees']) if corpus is None else len(corpus.off)) if match else None
     for s in range(ARR):
         pr = random.Random('%d.%d.point' % (seed, s))
         arrive = pr.uniform(0, HWM)
-        if corpus is None:
+        if same and corpus is not None:
+            arrive = same[s][0]
+            fl, sp = corpus.session(same[s][1])
+            pre = agentx.main_prefix(fl, corpus.mb)
+            fl, _ = trees.tree_lanes(fl, sp, pre)
+        elif same:
+            arrive = same[s][0]
+            fl, sp, pre = trees.generate(D, pr.randrange(1 << 40), tree=same[s][1])
+        elif corpus is None:
             fl, sp, pre = generate(D, pr.randrange(1 << 40))
         else:
             fl, sp = corpus.session(corpus.pick(pr, half))
@@ -629,7 +654,7 @@ def point(D, seed, corpus=None, detail=False, half=None, **case):
             push(r['dstart'], 'ready', i)
     slotq, g1q, pfq = collections.deque(), collections.deque(), collections.deque()
     free, busy = P['slots'], [False]
-    out = dict(form='point' if corpus is None else 'point.corpus' + ('.' + half if half else ''), seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
+    out = dict(form=('point' if corpus is None else 'point.corpus' + ('.' + half if half else '')) + ('.match' if match else ''), seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
                g2_no_room=0, g3_loads=0, g3_stores=0)
 
     def fire(i, now):
@@ -1112,6 +1137,7 @@ def main(argv=None):
     who.add_argument('--trace', help="the corpus's common prompt trace, its own sessions read by `trees.tree_lanes`")
     pt.add_argument('--half', choices=['even', 'odd'], help="one half of the trace's sessions")
     pt.add_argument('--params', nargs='+', required=True, help="the case's parameter files, the load point's values")
+    pt.add_argument('--match', action='store_true', help="the KV abstract's sessions at --seed, each its arrival and tree (the corpus's session of that place)")
     pt.add_argument('--seed', type=int, required=True)
     pt.add_argument('--detail', action='store_true', help="each judged request's numbers, for `judge`")
     ar = sub.add_parser('abstract-row')
@@ -1163,9 +1189,14 @@ def main(argv=None):
             ap.error('point: the parameter files give no %s' % ', '.join(miss))
         if a.half and not a.trace:
             ap.error("point: --half is of a --trace's sessions")
+        if a.match and a.half:
+            ap.error("point: --match takes every session, the abstract's places, not a --half")
         if a.trace:
-            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.trace), detail=a.detail, half=a.half, **case)))
-        return print(json.dumps(point(json.load(open(a.fit)), a.seed, detail=a.detail, **case)))
+            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.trace), detail=a.detail, half=a.half, match=a.match, **case)))
+        fit = json.load(open(a.fit))
+        if a.match and 'aeiou_session_trees' not in fit:
+            ap.error("point: --match needs a fit of trees (`trees.py fit`), its tree k the corpus's session k")
+        return print(json.dumps(point(fit, a.seed, detail=a.detail, match=a.match, **case)))
     fit = json.load(open(a.fit)) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')
     row = replay(Corpus(a.corpus), a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)

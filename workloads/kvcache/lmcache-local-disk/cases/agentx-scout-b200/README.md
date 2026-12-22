@@ -60,9 +60,14 @@ of the mean and D 0.057 against 10 % and 0.05; every count inside, G3's loads �
 −6.4 %, and each request's stores, W1 7.9 %)~~ since sessions are drawn as whole corpus trees,
 2026-12-21, at 145 sessions a copy: the second link holds on every measure (requests −0.3 %, G3's
 loads +4.5 % and stores +4.5 %, each request's loads W1 6.3 % and D 0.035, stores W1 7.7 % and D
-0.041), the first is outside on one, each request's loads D 0.0519 against 0.05 (W1 9.7 %, every
+0.041), ~~the first is outside on one, each request's loads D 0.0519 against 0.05 (W1 9.7 %, every
 count inside), and holds on fresh seeds 13 to 24 (W1 1.9 %, D 0.016) and on 24 seeds pooled (W1
-5.3 %, D 0.026); held out, outside both ways (the mechanism's README, "Fidelity").
+5.3 %, D 0.026)~~ the first outside on one, each request's loads D 0.0519 against 0.05, the sides
+drawing different sessions; since every side holds the same sessions, the abstract's at each seed
+(`kit/heldout.py point --match`, the same day), **both links hold on every measure**: the first
+requests +0.5 %, G3's loads +2.3 % and stores +1.0 %, each request's loads W1 2.6 % and D 0.012; the
+second requests +3.6 %, loads +0.4 % and stores +6.0 %, each request's loads W1 8.6 % and D 0.038,
+stores W1 6.0 % and D 0.033; held out, outside both ways (the mechanism's README, "Fidelity").
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.
