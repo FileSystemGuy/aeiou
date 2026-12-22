@@ -140,6 +140,35 @@ def test_the_fit_keeps_a_node_s_irregular_steps_and_its_traits(tmp_path):
     assert set(f["shapes"]) == {"main", "sub", "helper"} and f["pos_edges"][0] == 1
 
 
+def _turns(waits=(5, 50, 6, 7, 120, 5, 6, 300, 5)):
+    """A main agent alone, the wait before each request after its first as given: three a human's (50, 120, 300 s)."""
+    t, qs = 0.0, []
+    for k in range(len(waits) + 1):
+        qs.append(_q(t, PRE + list(range(100, 102 + 2 * k)), 10))
+        t += 2.0 + (waits[k] if k < len(waits) else 0)
+    return qs
+
+
+def test_the_fit_keeps_a_main_agent_s_turns_and_its_waits_in_two_modes(tmp_path, kit):
+    """A main agent's waits after its first split at `gaps.py`'s boundary (10^1.5 s): where a human's fall, exactly
+    (`turns`, the position of the request each comes before), and each mode's own distribution, opening, and shape."""
+    th = kit("trees").HUMAN_S
+    gaps = json.loads((KIT / "gaps.json").read_text())
+    assert th == pytest.approx(10 ** (min(int(b) for b, y in gaps["bins"].items() if y == "human") / 2))
+    _, f = _fit(tmp_path, [_turns(), _session()])
+    m = f["trees"][0]["main"]
+    assert m["turns"] == [3, 6, 9] and f["trees"][1]["main"]["turns"] == []
+    assert "turns" not in f["trees"][1]["subs"][0] and "human" not in f["trees"][1]["subs"][0]
+    op = f["opening"]["main"]
+    band = kit("trees").band
+    hum = [math.log(y) - op["human"][band(p)] for p, y in ((3, 50), (6, 120), (9, 300))]
+    tool = [math.log(y) - op["wait"][band(p)] for p, y in ((4, 6), (5, 7), (7, 5), (8, 6), (10, 5))]
+    assert m["human"][0] == pytest.approx(sum(hum) / 3, abs=2e-3) and m["human"][2:] == [pytest.approx(min(hum), abs=2e-3), pytest.approx(max(hum), abs=2e-3)]
+    assert m["wait"][0] == pytest.approx(sum(tool) / 5, abs=2e-3) and m["wait"][3] == pytest.approx(max(tool), abs=2e-3)
+    assert math.exp(m["wait0"] + op["wait"][band(2)]) == pytest.approx(5, rel=0.01)
+    assert set(f["opening"]["sub"]) == {"wait", "reply", "human"} and set(f["shapes"]["main"]) == {"wait", "reply", "growth", "human"}
+
+
 def test_the_fit_takes_a_half_and_refuses_what_it_cannot_fit(tmp_path):
     r, f = _fit(tmp_path, [_session(), _session(), _session()], "--half", "odd")
     assert r.returncode == 0 and [t["id"] for t in f["trees"]] == ["s1"]
@@ -262,6 +291,19 @@ def test_a_generated_wait_and_reply_stay_in_the_node_s_own_range(tmp_path, kit):
         q = [q for g, q in fl if g == -1]
         assert all(math.exp(0.75) - 1e-6 <= min(d for _, d in x["after"]) <= math.exp(2.75) + 1e-6 for x in q[2:])
         assert all(int(math.exp(3.5)) <= x["out"] <= math.exp(6.5) for x in q[1:])
+
+
+def test_a_generated_main_agent_s_turns_are_its_tree_s(tmp_path, kit):
+    """A wait at one of the node's `turns` is drawn from its human mode and held at or past the boundary, any other
+    from its tool mode and held below it; so every draw has the tree's turns."""
+    _, f = _fit(tmp_path, [_turns()])
+    th = kit("trees").HUMAN_S
+    m = f["trees"][0]["main"]
+    m["human"][1] = m["wait"][1] = 3.0                                         # spread wide: only the boundary holds them
+    for fl, _, _ in _generated(kit, f):
+        q = [q for g, q in fl if g == -1]
+        w = {p: min(d for _, d in q[p - 1]["after"]) for p in range(3, len(q) + 1)}
+        assert sorted(p for p, d in w.items() if d >= th) == [3, 6, 9]
 
 
 def test_a_sub_agent_s_first_prompt_from_the_main_agent_s_context(tmp_path, kit):

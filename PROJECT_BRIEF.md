@@ -1880,7 +1880,20 @@ numbers; the order is this note's.
     and the D bound (the user's). **The same day every side of the verdict holds the same sessions**
     ("Item 74: every side of the verdict holds the same sessions"; `heldout.py point --match`): both
     links hold on every measure (link 1 loads W1 2.6 %, D 0.012; link 2 W1 8.6 %, D 0.038). The
-    helpers do not explain the human's label (0.9 % of main waits timed from one).
+    helpers do not explain the human's label (0.9 % of main waits timed from one). **A main agent's
+    waits in two modes, designed the same day** ("Item 74: a main agent's waits in two modes,
+    designed"): one mean and deviation a node fills the corpus's valley between tool and human waits
+    (10 to 32 s, 15.7 % against 8.6 %); the fit keeps each main agent's turns exactly and each mode's
+    own distribution. Building: (A) fit and generator, (B) abstracts, (C) recalibration and shapes,
+    (D) verdict. (A) and (B) built 2026-12-21, on the branch `item74-two-mode-wip`, not on `main`
+    (the catalog's shapes wait for (C)). The ladder on seeds 1-12 gives 180, not chosen: the
+    sensitivity runs the same day (at 145) found seeds 1-12 a lucky block (pooled p99_c95 by
+    12-seed block 0.74, 0.74, 1.78, 1.38 s; 48 seeds 0.97 s; 6 % of random 12-seed subsets over
+    2.0 s), and the load growing with the run's M (p99_c95 0.74 s at M 1,800 s, 3.1 s at 3,600 s,
+    106 s at 7,200 s, the giant prefills an hour flat), likely because `life_s` is E[min(L,
+    1,800 s)] whatever M is; 8 replicas at seed 1 behave as 8 seeds (2.26 s). **Next:** measure
+    E[min(L, M)] for M 3,600 and 7,200 s and decide whether `life_s` follows M; calibrate on 48
+    seeds pooled; then (C)'s catalog write, moved shapes shown, and (D).
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not

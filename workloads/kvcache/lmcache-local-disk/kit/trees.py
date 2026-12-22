@@ -12,17 +12,20 @@ its own, and never an event:
   main, subs[]     `requests`; `first`, the first prompt's blocks, and `kept`, those of its kind's shared prefix;
                    `units`, its irregular steps in their order, a unit the steps a return ends; `growth`, the mean new
                    blocks of a plain step; `wait` and `reply`, [mean, deviation, least, greatest] of their logs less the
-                   opening's; `helpers`, how many groups of them
+                   opening's (a main agent's `wait` its tool waits'); `helpers`, how many groups of them
   main             `second`, its second request's unit, where a framework's side call gives way to the conversation;
-                   `wait0` and `reply0`, its first wait and reply, apart from the rest
+                   `wait0` and `reply0`, its first wait and reply, apart from the rest; `turns`, the positions (of the
+                   request each comes before, from 1) of its human waits, those from HUMAN_S on, and `human`, their
+                   [mean, deviation, least, greatest] as `wait` (2026-12-21: a main agent's waits in two modes)
   subs[]           `context`, the first prompt's blocks of the main agent's prompts before it; `at`, the main request it
                    follows, `delay` seconds after its end; `join`, the main request that waits for it, or null
   shared           the sub-agents' shared prefix, in blocks
 
 and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; `growth_tenths`, the main agent's plain steps
 by the tenth of its requests they fall in, over all of theirs; `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
-`shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each; and `opening`,
-the mean log by position (`pos_edges`) against the node's own.
+`shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each, and a main
+agent's human waits apart (`human`); and `opening`, the mean log by position (`pos_edges`) against the node's own, of
+each mode.
 
 A step is `[kind, lag, share, new]`: `e` goes on from the prompt `lag` requests back, whole; `a` cuts it to `share` of
 its blocks; `s` starts over from `share` blocks, a count, of the shared prefix. `e` at lag 1 is a plain step, its
@@ -50,6 +53,7 @@ HELPER = 1000000                                 # a helper's group ids begin he
 LONGEST = 10                                     # a helper's most requests
 POS = (1, 2, 3, 6, 11, 21, 41, 81)               # the opening's positions, each band's first request
 ENOUGH = 6                                       # the fewest values a node's own spread is taken from
+HUMAN_S = 10 ** 1.5                              # `gaps.py`'s boundary: a main agent's wait from here on is a human's
 SHARES, POOL = 101, 300
 CLASSES = ("main", "sub", "helper")
 PLAIN = ("e", 1)
@@ -329,23 +333,36 @@ def thin(values, key):
 
 def traits(trees):
     """Puts each node's distributions in place of its values, and returns the classes' `opening` and `shapes`."""
-    first = {"wait": 2, "reply": 1}              # the position of a node's first wait, and of its first reply
-    log = {"wait": log_wait, "reply": math.log}
+    first = {"wait": 2, "reply": 1, "human": 2}  # the position of a node's first wait, and of its first reply
+    log = {"wait": log_wait, "reply": math.log, "human": log_wait}
     nodes = list(every(trees))
+
+    def modes(c, x):
+        """The node's values of each kind as (position, value): a main agent's waits after its first a tool's or a human's."""
+        out = {k: [(i + first[k], y) for i, y in enumerate(x[k])] for k in ("wait", "reply")}
+        if c == "main":
+            w = out["wait"]
+            out["wait"] = w[:1] + [(p, y) for p, y in w[1:] if y < HUMAN_S]
+            out["human"] = [(p, y) for p, y in w[1:] if y >= HUMAN_S]
+            x["turns"] = [p for p, _ in out["human"]]
+        return out
+    split = {id(x): modes(c, x) for c, x, _ in nodes}
     off = {(c, k): [[] for _ in POS] for c in CLASSES for k in first}
     for c, x, _ in nodes:
-        for k in first if x["requests"] >= ENOUGH else ():
-            v = [log[k](y) for y in x[k]]
+        for k, pv in split[id(x)].items() if x["requests"] >= ENOUGH else ():
+            if len(pv) < 2 and k == "human":
+                continue
+            v = [log[k](y) for _, y in pv]
             m = statistics.mean(v)
-            for i, y in enumerate(v):
-                off[c, k][band(i + first[k])].append(y - m)
+            for (p, _), y in zip(pv, v):
+                off[c, k][band(p)].append(y - m)
     opening = {c: {k: [round(statistics.mean(v), 3) if v else 0.0 for v in off[c, k]] for k in first} for c in CLASSES}
     spread, shape = collections.defaultdict(list), collections.defaultdict(list)
     for c, x, _ in nodes:
-        for k in first:
-            v = [log[k](y) - opening[c][k][band(i + first[k])] for i, y in enumerate(x[k])]
-            if c == "main":
-                x[k + "0"], v = round(v[0], 3) if v else 0.0, v[1:] or v
+        for k, pv in split[id(x)].items():
+            v = [log[k](y) - opening[c][k][band(p)] for p, y in pv]
+            if c == "main" and k != "human":
+                x[k + "0"], v = round(v[0], 3) if v else 0.0, v[1:] or (v if k == "reply" else [])
             x[k] = v
             if len(v) >= ENOUGH:
                 m, s = statistics.mean(v), statistics.pstdev(v)
@@ -355,9 +372,9 @@ def traits(trees):
         x["growth"] = round(statistics.mean(inner), 3) if inner else None
         if len(inner) >= 3 and x["growth"] > 0:
             shape[c, "growth"] += [y / x["growth"] for y in inner]
-    own = {(id(x), k): statistics.pstdev(x[k]) for _, x, _ in nodes for k in first if len(x[k]) >= ENOUGH}
+    own = {(id(x), k): statistics.pstdev(x[k]) for _, x, _ in nodes for k in first if k in x and len(x[k]) >= ENOUGH}
     for c, x, t in nodes:                        # a node of few values takes its siblings' deviation, or its class's
-        for k in first:
+        for k in first if c == "main" else ("wait", "reply"):
             kin = [own[id(b), k] for b in t["subs"] if (id(b), k) in own] if c == "sub" else []
             s, v = own.get((id(x), k)), x[k]
             s = statistics.median(kin or spread[c, k] or [0.3]) if s is None else s
@@ -366,7 +383,7 @@ def traits(trees):
     def table(c, k):
         v = shape[c, k] or ([1.0] if k == "growth" else [-1.0, 0.0, 1.0])
         return [round(y, 3) for y in (level(shares(v), v) if k == "growth" else shares(v))]
-    return opening, {c: {k: table(c, k) for k in ("wait", "reply", "growth")} for c in CLASSES}
+    return opening, {c: {k: table(c, k) for k in ("wait", "reply", "growth", "human")} for c in CLASSES}
 
 
 def growth_tenths(trees):
@@ -428,7 +445,8 @@ def fit(path, half=None, jobs=1):
 
 AGAIN = 0.2                                      # the deviation of the log of what a tree gives once: a delay, a first wait
 PLANNED_S, PLANNED_TOKEN_S = 1.0, 0.03           # a request's service where nothing serves it: the order drawn, no more
-MOST = {"wait": 12.0, "reply": 11.0}             # the greatest log drawn, whatever the opening adds
+MOST = {"wait": 12.0, "reply": 11.0}
+LOG_HUMAN = round(math.log(HUMAN_S), 3)          # HUMAN_S's log, as the abstract holds it, in thousandths             # the greatest log drawn, whatever the opening adds
 
 
 def generate(f, seed, tree=None):
@@ -448,13 +466,17 @@ def generate(f, seed, tree=None):
     pre, sp, fl = fresh(f["main_prefix"]), fresh(t["shared"]), []
 
     def value(x, c, k, position):
-        """A wait or a reply (`k`) of node `x`, of class `c`, at its request's position, from 1."""
-        opening = f["opening"][c][k][band(position)]
+        """A wait or a reply (`k`) of node `x`, of class `c`, at its request's position, from 1; a main agent's wait at
+        one of its `turns` from its human mode and held at or past HUMAN_S, any other of its waits held below it."""
         if c == "main" and position == {"wait": 2, "reply": 1}[k]:
-            return math.exp(x[k + "0"] + opening + r.gauss(0, AGAIN))
-        mean, sd, least, greatest = x[k]
-        v = min(greatest + sd / 2, max(least - sd / 2, mean + sd * r.choice(f["shapes"][c][k])))
-        return math.exp(min(MOST[k], v + opening))
+            return math.exp(x[k + "0"] + f["opening"][c][k][band(position)] + r.gauss(0, AGAIN))
+        mode = "human" if k == "wait" and c == "main" and position in x["turns"] else k
+        mean, sd, least, greatest = x[mode]
+        v = min(greatest + sd / 2, max(least - sd / 2, mean + sd * r.choice(f["shapes"][c][mode])))
+        v = min(MOST[k], v + f["opening"][c][mode][band(position)])
+        if c == "main" and k == "wait":
+            v = max(v, LOG_HUMAN) if mode == "human" else min(v, LOG_HUMAN - 0.001)
+        return math.exp(v)
 
     def placed(x, c):
         """The node's steps after its first, plain ones as None."""
