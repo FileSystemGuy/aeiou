@@ -15839,7 +15839,8 @@ parallel, and 2 as a fallback".
 
 *A labelled corpus, found (2026-12-03).* None of SemiAnalysis's corpora after April carries
 AIPerf's `input_types` and `stop`, `cc-traces-weka-062126` among them; the older
-`semianalysisai/cc-traces-0` (Hugging Face, 2026-04-16, Apache-2.0, 228 Claude Code sessions,
+`semianalysisai/cc-traces-0` (Hugging Face, 2026-04-16, ~~Apache-2.0~~ no licence stated (corrected
+2026-12-22: the dataset has no card and no licence tag), 228 Claude Code sessions,
 96,543 requests, mostly `claude-opus-4-6`) carries both on every request: the input `text` or
 `tool_result`, the stop `end_turn` or `tool_use`. Its sub-agents' requests are in the session's one
 list, not nested as in `062126`, so a third of the gaps in list order are negative. The main agent
@@ -18797,3 +18798,391 @@ a helper's end, in the generator and the corpus alike; timed from the main and s
 the human shares are 16.58 % and 18.77 % (from 16.20 and 18.62). The helpers do not explain the gap.
 The next guess, being tested: a node's waits are drawn as its mean and spread over a shape pooled over
 its class, which may thin a node's few long (human) waits among its many short (tool) ones.
+
+**Pass and fail criteria: what they rest on, under debate (2026-12-22; the user's "consider
+loosening our success criteria ... I'm asking that we more-explicitly describe and build support
+for our current criteria and then evaluate whether we've picked the best criteria or not", then
+"Yes, write the note and measure life_s").** Nothing here is decided. The user's concern: on
+several axes (seeds, the run's length, replicas) the case is calibrated in a region where it
+passes, and a user who runs elsewhere in the space would fail; if the WG's locked parameters are
+nearly the only ones that pass, the benchmark does not stand for the workload. And unlike
+training's AU, whose 90 % has an objective value (the GPUs' ROI), a user's wait has no evident
+threshold: people wait 30 s for a first token now and then and nothing times out.
+
+*The criteria now, and their sources.*
+
+| Criterion | Now | Source | Objective? |
+|---|---|---|---|
+| The score | engines carried at the SLA | 2026-11-27, as training's accelerators at an AU | the form, yes |
+| The SLA | `ttft` p99, its 95 % upper bound, ≤ T | P7, 2026-12-03 | the form reasoned; T = 4.0 s a placeholder |
+| The load an engine | `sessions_copy`, the largest N whose ideal-storage floor ≤ α·T, α 0.5 | P6 (d); brief item 90 | α a guess at compute's share; seeds 1 to 12 Claude's choice |
+| Runs a point | k = 3 at one published seed, all pass | P6 (a) | reasoned |
+| Validity | the host's lateness ≤ 5 % of T | question 8, 2026-12-03 | reasoned (under the spread between runs) |
+| Fidelity | W1 ≤ 10 % of the mean, KS D ≤ 0.05, counts 2 sd and ±7 % | Claude's, from brief item 71 on | no: D 0.05 is tighter than the corpus's own split halves (0.067) |
+
+*What last night's runs measured (at 145, ideal storage, the two-mode fit, scratch).* Single seeds'
+`ttft` p99 from 0.42 to 5.70 s, 11 of 48 over 2 s, each with one or two 5 to 10 s cold prefills in
+its window. The pooled p99_c95 by 12-seed block 0.744, 0.741, 1.777, 1.382 s; 48 seeds 0.971 s;
+over 300 random 12-seed subsets median 1.04, p90 1.76, max 3.66 s, 6 % over 2.0 s. With the run's
+M: p99_c95 0.744 s at 1,800 s, 3.12 s at 3,600 s, 106 s at 7,200 s, the prefills of 2 s or more
+an hour flat (4.2, 3.5, 4.8). Eight replicas at seed 1: 2.26 s (seed 1 alone 0.50 s), within the
+spread of subsets of eight seeds.
+
+*The diagnosis.* (1) The absolute p99 is mostly the compute model's and the seed's, not the
+storage's: on ideal storage the seed alone moves it by more than an order of magnitude, the same
+for every system under test, so a verdict on it is in part a draw of the seed (against "charge a
+backend only its API"). (2) Calibrating where ideal storage just passes puts a region where
+nothing passes next to the WG's point. (3) The growth with M is a defect of the model, not of a
+criterion, below.
+
+*Stationarity, measured (`~/MLPerfStorage/criteria-2026-12-22/`, `code/stationarity.py` and
+`code/load_drift.py`).* The corpus's main-agent session lengths on the demand clock at Scout's
+constants: mean 62,709 s, median 12,782 s, p90 175,183 s; 87 % last past 1,800 s, 19 % past a day.
+E[min(L, x)]: 1,705 s at 1,800, 3,173 at 3,600, 4,459 at 5,400, 6,617 at 9,000. Arrivals uniform
+from −H at λ = `sessions_copy` ÷ E[min(L, H + W)] leave λ·E[min(L, t + H)] sessions open at t and
+λ·R(t + H) requests a second, R a session's requests by age; with H = 0 the population is still
+filling through the whole window. At 145 and W 1,800 s the requests a second grow over M by 45 %
+(M 1,800), 80 % (3,600), and 123 % (7,200); the model's requests an hour of M, 16,700 and 23,000,
+are the runs' 17,000 and 22,800, so `life_s` = E[min(L, H + W)] with H = 0 explains the growth.
+History steadies it: with H = 36,000 s the growth over M 7,200 is 3 %, with a day 3 %, with
+three days 0. *A second consequence (inferred):* a session's requests come early (18 % in its
+first 1,800 s, 36 % in 7,200 s, 78 % in a day), so with no history every session in the window is
+young: 18.3 openings (cold first prompts) a thousand requests against 5.0 with a day of history,
+about 4.5 times a steady state's cold prefills at the same request load. *Not yet measured:*
+whether the floor's tail and its spread over seeds shrink at a steady state, which a run with
+`history_s` > 0 answers (running). *Also inferred:* sessions open is a poor unit of load: the same
+145 give 3.75 requests a second with no history and 0.69 with three days, old sessions being idle
+in long human waits.
+
+*Proposed, in four parts, the more objective first.*
+1. *Preconditions, tests rather than thresholds.* (a) A stationary load: requests a second and
+   prefill-seconds a second agree between the first and last thirds of M within the noise; failing
+   today, fixed by a history long enough (the table above), at the price of the pre-history walk
+   and its state at time zero. (b) Signal above noise: a metric that varies more across seeds on
+   one system than across systems cannot rank systems at any threshold; measured by k seeds each on
+   ideal storage and two or three real ones (local NVMe, NFS).
+2. *Judge what storage adds, paired by request:* a run's TTFT less the same request's on the
+   demand clock (ideal storage), the same seed; the compute tail and the seed's luck cancel, and a
+   slow storage's knock-on delay through the engine's queue still counts against it. This was P2's
+   proposal (2026-12-03); P7 took absolute TTFT with the α split, which protects storage's share
+   only on average over seeds.
+3. *An AU-like criterion with an economic meaning, the share of the cache's value storage
+   delivers.* The cache exists to save prefill: per request the GPU time not spent recomputing the
+   reused prefix. A load slower than that recompute is worth less, to that request, than no cache:
+   a break-even no one chooses. In aggregate, efficiency = Σ(recompute time of the loaded prefix −
+   storage's added time) ÷ Σ(recompute time of the loaded prefix): 100 % on ideal storage, 0 at
+   break-even, negative when storage makes the request slower than no cache. A threshold on it reads
+   as AU's does; still the WG's number, but its ends are fixed by the GPUs' cost. The evidence plan
+   is below.
+4. *The human-facing latency, a ceiling and not the score.* Anchors exist, to be read before they
+   are cited (checked 2026-12-22 on secondary sources, the official rules still to read): the
+   human-factors limits of 0.1, 1, and 10 s (Nielsen 1993, drawn from earlier work including
+   Miller 1968, whose own thresholds differ), 10 s about where attention leaves the task; MLPerf
+   Inference's LLM server scenarios fix a p99 bound a model, the run invalid past it and the score
+   the load within it (Llama 2 70B TTFT 2 s and TPOT 200 ms, its interactive variant 450 ms and
+   40 ms, Llama 3.1 405B 6 s and 175 ms): the bound grows with the model, set by what its prefill can
+   reach rather than by a rule of human factors, a WG fixing the number by agreement, as α × T does. A p50 near the 1 s class
+   and a p99 ceiling near 10 s would catch pathological storage without deciding the score.
+
+*A rule for judging any criterion (the user's "nearly the only set that passes").* Name the space
+(seed, M, H, replicas, engines); require that ideal storage passes in at least 1 − ε of it (95 % of
+seeds at the WG's M, say), and that the verdict moves more between storage systems than across the
+space. Both are measurable, and publishing them says how representative the locked point is.
+
+*Point 3's evidence, first numbers (`code/cache_value.py`; the corpus, Scout's interim constants).*
+The reused prefix is 95.7 % of the corpus's prompt tokens; GPU prefill time without a cache
+133,080 s, with one 7,571 s, a 17.6× multiplier on prefill (G1's share in it not separated). A hit
+loads 48 GB of prefix on average (196,608 bytes a token) and saves 1.48 s of prefill. The break-even
+bandwidth a node, bytes over recompute time saved, is 21.7, 33.5, and 57.4 GB/s at the p10, p50,
+and p90 of loaded bytes: at 14 GB/s (one Gen5 drive) every load is slower than its recompute, at
+28 GB/s 66 % of bytes, at 56 GB/s 11 %, at 100 GB/s none. *Inferred:* under the interim roofline
+(40 % of the node's dense FP8) a G3 of one drive never beats recompute on a request's latency,
+though it still frees the GPU; the criterion's zero point is objective only as far as the compute
+constants are, the weakest numbers in the case (P3, interim until the Scout capture). It has two
+currencies, latency (the request's) and capacity (the GPU-seconds others get); vLLM loads every hit
+(read in its source, question 6 above), so a slow tier costs latency and still gives capacity.
+
+*Order agreed (the user's "I agree with your 4-point suggestion on the order"):* this note;
+stationarity; signal against noise for absolute p99, paired added latency, and cache efficiency;
+then the criteria chosen and `sessions_copy` calibrated again, the fidelity bands derived from the
+corpus's own split-half spread. Not followed tonight: whether "one prefill at a time an engine" is
+vLLM's (chunked prefill may interleave a giant prompt with small ones), a question for vLLM's
+scheduler source, since the tail comes from it.
+
+*Measured the same night (scratch; code and logs in `~/MLPerfStorage/criteria-2026-12-22/`).*
+(1) *Signal against noise, with queueing.* Twelve dry runs at 145 (H 0) exported each request's G3
+chunks, prefix found, and recompute tokens (`--instance-let`); a replay (`code/queue_sim.py`) puts
+one G3 FIFO of bandwidth BW a node before the engine's one prefill at a time, open loop, and at BW
+∞ gives the dry run's own time to first token on every request of every seed (mean difference
+0.0000 s), so its engine is the abstract's. The share of the twelve seeds that pass:
+
+| criterion | ∞ | 56 GB/s | 84 | 112 | 224 |
+|---|---|---|---|---|---|
+| absolute p99 ≤ 2 s | 92 % | 0 % | 75 % | 83 % | 92 % |
+| absolute p99 ≤ 4 s | 92 % | 8 % | 92 % | 92 % | 92 % |
+| paired p99 ≤ 1 s | 100 % | 0 % | 8 % | 100 % | 100 % |
+| efficiency ≥ 0 | 100 % | 0 % | 0 % | 100 % | 100 % |
+| efficiency ≥ 0.5 | 100 % | 0 % | 0 % | 0 % | 100 % |
+
+Under absolute p99 ≤ 4 s ideal storage fails one seed in twelve, and 84 GB/s passes exactly as often
+as ideal storage: the criterion cannot tell 84 GB/s from infinity, and its failures are the seed's.
+The paired criteria go from none to all between adjacent bandwidths: the verdict is the storage's.
+Paired p99's sd over seeds is 10 to 15 % of its mean, efficiency's 0.01 to 0.05, where storage is
+not saturated (utilisation under about 0.5); near saturation every criterion fails, and by seed.
+The G3 demand averages about 44 GB/s a node over M; with queueing break-even (efficiency 0) lies
+between 84 and 112 GB/s a node under the interim compute constants (about 50 without queueing),
+far above the case's one 7.68 TB drive (a sizing question, not followed). Caveats: open loop, a
+fluid storage, the interim compute curve, H 0.
+(2) *Fidelity bands from noise.* The generator's matched point at seeds 1 to 12 with its events
+drawn five ways (the same sessions; `code/null_runs.sh`, `null_bands.py`): two draws differ by loads
+KS D 0.017 (max 0.025), W1 2.7 % (max 4.1 %), g3 loads 2.5 % (max 4.9 %), g3 stores 1.8 % (max
+3.5 %); the generator against the corpus by D 0.045 (0.039 to 0.054), W1 7.4 %, g3 loads 4.2 % (2.4
+to 7.5 %), g3 stores 5.4 % (3.6 to 7.2 %). The generator's difference from the corpus is real (2
+to 10 times the noise) and the bands pass it because they are wider; and the verdict depends on
+the event draw: one draw of five fails stores (7.2 % against ±7 %), one fails loads' D (0.054
+against 0.05), the SLA's structure again. The count bands' "2 sd of the reference's seeds" judges a
+twelve-seed mean by one seed's sd, about 3.5 times looser than a 95 % test of the means. The
+corpus's split halves (D 0.067) are another null (which sessions), not the one for matched sides.
+(3) *What a fidelity error costs (the consequence).* G3's bytes scaled by 0.9 to 1.1 in the replay:
+a 5 % error in the bytes loaded moves paired p99 about 9 % at 112 GB/s and 15 % at 84 (about 0.7 of
+the seeds' sd), efficiency about 1.4 sd; queueing amplifies it. So a band has two objective limits,
+the event noise below (a tighter band fails a perfect generator) and the consequence above (a
+looser one lets an error move the storage's verdict as much as a seed does); for the bytes loaded
+both are near 5 %, and the band that matters most is the bytes each tier is asked for, not the
+shape of the per-request distribution.
+(4) *A steadier state.* Twelve dry runs at H 7,200 s (growth over M about 7 %), 300 sessions a copy
+for about the same request load as 145 at H 0, `life_s` 6,617 (24.6 minutes and 2.1 GB a run against
+about 3 minutes). Seed 1: recompute in the window 32.2M tokens against 2.5M, G3's loads +59 %, its
+stores about 16 TB in 30 minutes against a 7.68 TB G3, so G3 turns over in about 15 minutes and a
+session that waits longer for its human recomputes its prefix; some requests wait for G1's
+admission (HBM full). The floor's p99 by seed 1.73 to 7.11 s (mean 4.48). The share of seeds that
+pass: absolute p99 ≤ 4 s 42 % on ideal storage, at 112 and at 224 GB/s alike; paired p99 ≤ 1 s 0 %
+at 112 and 100 % at 224; efficiency ≥ 0.5 the same; efficiency at 224 GB/s 0.733 against 0.727 at H 0.
+So with no history the case hides the capacity pressure a steady state shows (the tail moves from
+cold first prompts to recompute and admission), the calibration at H 0 does not carry, and the
+paired criteria are the storage's at both states while the absolute one is the seed's and the
+caches' sizes'. *Not done:* a state steadier still (H a day costs about twelve times the history's
+walk), the compute constants at ½× and 2× (the break-even moves with them), and a closed loop.
+
+*The morning's questions, measured (2026-12-22; `~/MLPerfStorage/criteria-2026-12-22/NOTES.md`
+§7 to §10).* (5) *What each criterion misses* (`code/q1_tail.py`, seeds 1 to 4 at 224 GB/s, bad
+storage added to every G3 load). Efficiency ≥ 0 and paired p99 ≤ 1 s both pass a storage that
+makes 0.1 % of requests wait 120 s (0.20 and 0.30 s): p99 does not see what is rarer than 1 %, and
+efficiency charges a rare stall second for second but as a small share of a sum. Paired p99 ≤ 1 s
+passes a storage slower than recompute on every load (+0.2 s a load: efficiency −0.09, p99
+0.53 s). A stall that blocks the storage's queue cascades and every criterion catches it. The
+criteria answer different questions, and none bounds the outliers. (6) *A dry run's cost.* The
+`ops` line counts the ops from time zero, the history's are on their own line: two hours of
+history walk 1.6 to 1.7 times the ops at about twice the CPU each, 3.2 to 3.5 times the run with
+none (17:46 alone at 300 sessions a copy, not the night's 24.6 minutes, which wrote instances
+beside other jobs). One thread, CPU-bound; perf's profiles with and without history have the same
+shape (the interpreter, the planner's path table, libc's allocation and copies about 39 %), so no
+hot spot: history makes the same per-chunk work, which issues no op, larger for each op (longer
+contexts, more of them in G1 and G2; inferred, not counted). The history is walked three times,
+by datagen, by the run's startup, and by a dry run. (7) *Pooling engines* (`code/pool_engines.py`,
+each seed standing for one engine): over k pooled engines the absolute p99 on ideal storage
+ranges 0.42 to 4.33 s at k = 1, 0.56 to 0.87 s at 6 (H 0), and 1.73 to 7.11 s, then 4.79 to
+4.96 s (H 7,200); paired p99 and efficiency are tight at one engine (at 224 GB/s, H 7,200: 0.51 to
+0.95 s and 0.713 to 0.759, then 0.64 to 0.71 s and 0.729 to 0.737 at 6). Pooling converges every
+criterion; the risk is the small run judged on an absolute p99, and at H 7,200 the floor's pooled
+p99 is about 4.9 s: 300 sessions a copy is over a 4 s SLA at that state, which one engine's 1.7 s
+hid. (8) *Engines are nested* (the user's "a run with N+1 engines was exactly a run with N engines
+plus that one additional engine"): measured, every judged request of `--replicas 1` is in
+`--replicas 2` with the same planned TTFT, sessions being keyed by their global id; exact when one
+copy fills a node, on ideal storage; with several copies a node a new one changes its neighbours'
+hits but not their demand, and in a run only the demand is nested.
+
+*The user's positions, the same afternoon.* Engines even out the workload's variance (each draws
+its own sessions) and duration evens out the storage's (a pause hits every engine at once): two
+mechanisms, the analysis of which to use when still to do. Blaming a delay on the request that
+saw it, whatever in the system under test caused it, is right ("we simply don't know enough about
+the SUT's internal architecture"). Sample-aware statistics (an early-stopping rule like MLPerf
+Inference's, as recalled, to check) on the To Do list after the bigger fixes; scoring by measured
+service times through an engine model afterwards on the long-term list, the run-ordered issuing
+kept. Stratifying sessions over engines (each engine the corpus's share of giants, the luck of the
+draw removed, not the outliers) to be measured before it is decided; a fitted curve over the load
+points a submitter's search runs anyway, later.
+
+*Proposed, not decided: the paired gates (the user's "write up the paired gates and B in the
+note").* A submission is judged on what its storage adds, never on the workload's own floor.
+- *Pairing.* A judged request's added latency a = its TTFT in the run less its TTFT planned on
+  ideal storage (the floor, `planned D` of a dry run fed no order log), the same seed, parameters,
+  and replicas, request by request (the instance's indices), at least 0. Not the demand-clock D,
+  which leaves out the waits for a slot and for the prefill that ideal storage has too. The
+  seed's luck and the compute's tail are on both sides and cancel; a slow load's knock-on delay
+  to the requests behind it in the engine's queue stays on the run's side and counts against
+  the storage.
+- *Value.* v = the recompute time of the request's tokens loaded from storage's tiers (G3, G4),
+  on the case's prefill curve P3 (b·T + c·T·(ctx + T/2), T the tokens loaded, ctx the prefix
+  before them); 0 for a request with no load.
+- *Gate 1, worth having on average:* efficiency E = 1 − Σa ÷ Σv ≥ E₀. E₀ = 0 is objective
+  (break-even with recompute); the WG may set it higher. E is reported as training's AU is.
+- *Gate 2, the tail's body:* p99 of a ≤ p99 of v over the requests with a load: at the tail,
+  storage costs no more than the recompute it replaces. No seconds chosen by anyone.
+- *Gate 3, the outliers:* no request with a > C. C comes from outside the system under test, a
+  client's timeout or attention's limit (10 s, Nielsen), the WG's number; on ideal storage every
+  a is 0, so the gate has no seed noise of its own.
+- *The score* stays the engines carried with every gate holding, each gate over every engine's
+  judged requests pooled, with a minimum count of engines or judged requests (to be set with the
+  sample-aware statistics).
+- *The floor* (absolute TTFT on ideal storage) is reported, never judged in a submission; it is
+  the WG's calibration fact, `sessions_copy` chosen so that its pooled p99 at the minimum engine
+  count meets T, not seed by seed.
+- *What each gate catches* (5): gate 1 the uniformly slow storage, gate 2 a share above 1 % of
+  long waits, gate 3 the rare long stall, and every gate the cascading one.
+- *Caveats.* v rests on the compute constants, which define the workload and must be measured
+  (the user, 2026-12-22: "If they are 'constants' ... then they need to be measured, of course"),
+  until then the gates' zero points are provisional; v counts recompute on an idle engine, so
+  under load it understates the cache's worth and judges storage the more strictly; contention
+  between engines on shared storage couples them, so pooling engines overstates the confidence
+  about storage's own variance, which only duration evens out.
+- *To check before building:* whether the run's reported added latency (v0.7) is a as defined
+  here; the loaded tokens a request needs for v, today an `--instance-let` (`l3`, `found`, `rc`),
+  to become a count or a measured group's value the run reports.
+
+*Proposed, not decided: B, a steady state from time zero.* The problem: arrivals uniform over
+[−H, W + M] leave the load growing through the window unless H is about ten hours (6 above), and
+the history is walked three times, at 3.2 to 3.5 times a run's cost for two hours and a guessed
+1.5 to 3 hours a seed for a day. The idea, from renewal theory: a session alive at a random
+instant of a steady state has an age with density P(L > a) ÷ E[L] (the equilibrium age), so the
+steady state's population at time zero can be drawn directly, each session already part way
+through its tree, instead of grown into from −H. Two histories, two answers.
+- *The demand's history* is a function of the demand: a session alive at zero at age a has the
+  turns its tree places before a, never walked, and its context at its first walked request is
+  their tokens, a number. The generator drops the events before the walk's start and keeps the
+  context they leave; positional draws, keyed by the session's global id, so engines stay
+  nested and the demand stays a pure function of the seed and the parameters.
+- *The caches' history* needs a walk, but only as long as the caches remember: a prefix idle
+  longer than the slowest tier's turnover is evicted anyway (G3 turns over in about 15 minutes at
+  300 sessions a copy, measured, 4 above), so a walk of H_c, a few turnovers (30 to 60 minutes
+  here), leaves about the state a walk of days does. A rule the dry run can check: H_c at least
+  twice the longest turnover it measures; a large G4 shared by many nodes turns over slowest and
+  sets it.
+- *What it buys:* a load stationary over all of W + M (the precondition of part 1 (a), tested by
+  the first and last thirds of M); history's walk H_c long, by datagen, the run's startup, and the
+  dry run, so no snapshot of the state at time zero is needed; and a load unit that means one
+  thing (sessions open is a poor one, part 1; the arrival rate a copy, or requests a second, to
+  debate).
+- *The system under test's own warm-up* (the user's concern: a system that depends on caching
+  metadata, never shown the ramp, is punished). Today's history is never issued either, at any
+  H: the system under test sees datagen's writes and then the window, so its caches start cold
+  whatever H is. What warms them is W, the load issued and not judged, and under B it runs at the
+  full steady load with the real access pattern, where today it runs through the ramp at a
+  lighter one; B improves it. Two additions: W at least the time the load takes to touch the
+  working set once (G3's turnover, so 30 minutes is plausible here), a submitter allowed to
+  lengthen W with M and its demand unchanged (a rule for `WGRulesToDo.md`); and a drift check, the
+  paired measures over M's first and second halves agreeing within their noise, else the run is
+  invalid, which leaves the warm-up's length the system's to get right.
+- *Costs and open questions.* The generator changes (a session's age drawn, its tree's events
+  before it dropped), every KV shape moves, `sessions_copy` is calibrated again. To measure
+  before deciding, in scratch: the generator's mid-life start with H_c 1,800 against a full walk
+  of H 7,200 at the same seeds (G3's loads and stores, recompute, the floor in the window), to
+  test the claim that what is older than the turnover changes nothing; and the drift check on
+  both. To settle: the equilibrium age of a session whose sub-agents and helpers are its tree's
+  branches (the age is the main agent's; the branches follow its tree).
+
+*Order proposed:* the paired gates decided; B's scratch measurement, then B decided; stratified
+sessions measured; the compute constants measured on the target GPU; `sessions_copy` calibrated
+again on the pooled floor at the minimum engine count.
+
+*B measured, 2026-12-22 to 12-25, and its adoption proposed (not decided).* Scratch prototypes,
+`~/MLPerfStorage/criteria-2026-12-22/NOTES.md` §12 to §15; nothing in the repo changed.
+- *A cold start fails.* The population started with G1 to G3 empty in the model: every resuming
+  session recomputed its whole context, the floor's p50 128 s against 0.045 s, still draining at
+  the end of M. The claim above, that what is older than the turnover changes nothing, holds only
+  if the caches at the cut are what a long walk leaves, contents and recency order alike.
+- *The demand's state cannot be drawn directly yet.* A prompt at turn i is defined only through
+  turns 0 to i − 1 (the chain's `prev` values, `tl.entry(back, ...)`), so a session started at an
+  age needs the runner to start a lane partway through its loop, or a closed form of that state.
+  The prototype instead spreads arrivals over the last 6 hours (H_eq) and walks the old turns in
+  three modes by a request's demand-clock start: before −H_c the demand's timing alone; from −H_c
+  to −h the cache work alone (G1 to G3 contents, touches, stores and their file writes; no slot,
+  queue, lookups, loads, or recompute); from −h everything. With H_c 0 it reproduces the
+  committed dry run exactly (seed 1: ops, fingerprint, demand hash, every count).
+- *Even H 7,200 is young.* At the same request rate (about 300 sessions sending), the 6-hour
+  population's working set is 1.8 to 2.0 times G3 against 1.3 to 1.4, recompute a request 5 to 15
+  times, the engine's prefill demand over its time: the steady state at that rate is overloaded.
+- *The knee.* Over the arrival rate of the 6-hour population the floor's p99 rises slowly to
+  about 8 s, then breaks within about 10 % of the rate (p50 0.06 s to 3.3 s). At an equivalent
+  `sessions_copy` of 232 the p99 is 4 to 6.5 s by seed: 2.2 to 3.2 judged requests a second an
+  engine and a working set of 1.0 to 1.1 times G3, against 5.0 requests a second for today's 145
+  at H 0, so today's calibration loads an engine about twice what a steady state can take.
+- *B against its full walk at that load, seeds 1 to 4:* h 300 s biased the p99 18 to 31 % high on
+  every seed; h 1,800 s within −8 to +9 % per seed with no consistent sign (pooled 5.12 s against
+  4.74 s), recompute within ±10 %, G3's loads within ±7 %, at 0.38 times the full walk's cost (14
+  minutes a seed, about the two-hour walk's). H_c beyond 1 hour changed nothing.
+
+*Proposed: adopt B with H_c ≥ 1 hour, h ≥ W* (h's rule to be settled: measured at 300 and 1,800
+s only; 900 s and G3's turnover being measured, to tell whether h follows W or the turnover).
+Conditions: H_eq (6 hours) fixed and stated as part of the workload, since the population still
+lacks the 39 % of sessions longer than it and the calibration moves again once ages are drawn
+directly; the fidelity verdict (both links, the bands, held out) rerun on B before it is called
+faithful to the corpus; then `sessions_copy` recalibrated on B (item 74's step C), reporting
+requests a second and the working set over G3 beside it, with headroom below the knee; the G4
+abstract, several engines, and several hosts checked with the recalibration. Cautions: the cache-
+only mode is a modelling choice, not LMCache's behaviour; nothing about the system under test is
+tested yet (every result is a dry run); the walk is done three times, about 14 minutes each a seed,
+which lengthens datagen's tuning cycle; every KV shape moves and the cases are locked again. The
+direct age draw, the reread in order of last read, and SSD preconditioning stay separate
+proposals (RATIONALE.md §6.4, §11).
+
+*h at 900 s and G3's turnover, 2026-12-25* (NOTES.md §16). At the same load and seeds the pooled
+floor p99 against the full walk's 4.74 s: h 300 5.89 s (+24 %), h 900 5.43 s (+15 %), h 1,800
+5.12 s (+8 %), above the full walk on 4, 3, and 2 of 4 seeds; recompute, G3's loads and stores
+within about ±10 % at every h, so the bias is in the tail alone. G3's turnover (the chunks it
+holds at zero over its stores a second in M): 790 to 1,500 s here (median about 1,060), 450 to
+660 s in the two-hour walk at 300 sessions a copy, 120 to 180 s overloaded; it moved sixfold with
+the load and will scale with `g3_bytes`. These runs cannot tell W from the turnover (W is about
+1.7 turnovers here). Proposed: h = max(W, 2 × T_G3), T_G3 measured on a full walk at the
+calibrated point and recorded with the case's calibration constants; h = 2 × W until it is
+measured. Open: whether the +8 % left at h 1,800 is bias or noise between seed sets (an h 3,600
+run, about 18 minutes a seed, settles it).
+
+*h at 3,600 s, and the tail's noise, 2026-12-25* (NOTES.md §17). h 3,600 (its cache-only stretch
+3,600 s, H_c 7,200) gave a pooled p99 of 6.31 s (+33 %), worse than h 1,800, no trend in h. Two
+yardsticks of noise: the full walk on seeds 5 to 8 (pooled p99 6.98 s against 4.74 s on seeds 1
+to 4; per seed 1.9 to 9.9 s); and a perturbed full walk, the same demand with only the first 600 s
+of its 6-hour history cache-only, which moved the pooled p99 +21 % (+36 to +43 % on two seeds,
+none on two). Only 12 to 48 % of the slowest 1 % of requests are the same requests between two
+such runs. So the walk's tail is chaotic within a seed (a small change of history changes the
+eviction order and with it which giant prompts recompute); every B variant lies inside the
+perturbation's band, and their all being above the full walk says seeds 1 to 4 were a low draw.
+The means (recompute, G3's loads and stores, g2_no_room) agree within about ±10 % at every h, the
+perturbation's own spread. Consequences, proposed: h = max(W, 2 × T_G3) kept as a conservative
+default, not a measured requirement (h 1,800 costs 14 to 15 minutes against 11 to 12 for h 300);
+any change to B or to the history judged over at least 8 seeds, with a perturbed walk's spread as
+the yardstick; step C calibrated on pooled floors over at least 8 seeds. A real run has the same
+chaos (the storage's completion order perturbs it), so one run's absolute p99 carries roughly
+±20 to 40 % beyond the seed spread: further support for the paired gates and pooled engines over
+an absolute p99 judged from one run.
+
+*The cliff and the chaos, 2026-12-26* (the user's question: does the chaotic tail help, by turning
+a marginal pass into a large failure?). Two effects, not one. The *cliff* amplifies: near the
+knee recompute feeds on itself (a slow load delays its prefill, the one-at-a-time queue grows,
+more sessions in flight, G1 and G2 short of room, more evictions, more recompute; 10 % more load
+took the floor's p50 from 0.06 s to 3.3 s), and a slower system pushes a run towards it as more
+load does, monotonically: a marginal pass becomes a large failure. The *chaos* does not amplify:
+it is sensitivity to small changes of order, symmetric (+36 to +43 % on two seeds, none on two),
+so for a marginal system it makes the verdict a draw. Judged: the cliff is mostly good (sharp
+separation, and realistic, since a deployment near capacity collapses the same way), with three
+cautions: the model has no adaptive behaviour to soften it and assumes one prefill at a time, so
+its cliff may be steeper than vLLM's (the compute constants measured on the target GPU partly
+test it); systems a few percent apart land on opposite sides, which pass/fail accepts and a
+ranking would exaggerate; a submitter near the line can flip the verdict with a small change. The
+chaos is bad (a rerun can reverse a verdict), evened out by the paired gates, pooled engines and
+at least 8 seeds, and the sample-aware statistics (option C). Proposed, for the To Do list: report
+the margin to the cliff beside the verdict, the largest factor by which the run's measured
+storage times could be scaled before a gate fails, by replaying its own service times scaled
+(option D's scoring after the run, and option E's curve, at one point). RATIONALE.md §7.5.
+
+*Decided, 2026-12-26 (the user):* the paired gates as written above (efficiency against
+recompute, p99 of added latency no worse than p99 of value, a cap C from outside the system,
+scored on pooled engines; the absolute floor the working group's calibration fact, never judged
+in a submission), and B, the steady-state start (arrivals over H_eq 6 hours, the cache-only
+history H_c ≥ 1 hour, the full walk h = max(W, 2 × T_G3), h = 2 × W until T_G3 is measured), with
+its conditions: the fidelity verdict rerun on B over at least 8 seeds before B replaces today's
+start, then `sessions_copy` calibrated on B (brief item 74's step C) on pooled floors over at
+least 8 seeds with headroom below the knee, requests a second and the working set over G3
+reported beside it. Neither is built. Queued (PROJECT_BRIEF.md §6): sample-aware statistics
+(option C), scoring after the run (option D), the margin to the cliff, the runner's direct age
+draw, the reread in order of last read, and SSD preconditioning (`WGRulesToDo.md`).

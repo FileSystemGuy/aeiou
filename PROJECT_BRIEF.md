@@ -2664,6 +2664,24 @@ numbers; the order is this note's.
     changes which blocks are read, written, or idle is in scope. One corpus does not show that the
     three classes are general: that waits for a second framework. Relates to items 48 and 92.
 
+97. **The KV workload's pass and fail criteria and its steady state, the work that follows
+    (decided by the user 2026-12-26, "approve paired gates and B"; `DESIGN_REVIEW.md` §3.100,
+    "Pass and fail criteria: what they rest on"; `workloads/kvcache/lmcache-local-disk/RATIONALE.md`
+    §6.4, §7).** Decided, not built: (a) the paired gates (a request's added latency against its
+    TTFT planned on ideal storage; efficiency against recompute, the p99 of added latency no worse
+    than the p99 of the value of the tokens loaded, a cap from outside the system; scored on pooled
+    engines); (b) B, the steady-state start (arrivals over the last 6 hours, a cache-only history of
+    at least an hour, a full walk h = max(W, 2 × G3's turnover)), with its conditions: the fidelity
+    verdict rerun on B over at least 8 seeds, then `sessions_copy` calibrated on B, item 74's step
+    C. Queued, not started: (c) sample-aware statistics and early stopping, after the larger fixes;
+    (d) scoring after the run from the measured service times, long term, issuing stays
+    run-ordered; (e) the margin to the cliff beside the verdict, the factor by which the run's
+    storage times could be scaled before a gate fails; (f) the runner's direct age draw, a lane
+    started part way through its loop, which reaches the full steady state and makes B cheap; (g)
+    the reread of G3's and G4's files in order of their last read after a fill or a reset; (h) SSD
+    preconditioning, a rule for the WG (`WGRulesToDo.md` item 54; relates to item 89). Measured
+    before deciding: stratified sessions an engine. Relates to items 74, 89, 90.
+
 ## 7. Environment
 
 The development machine is WSL2 (kernel 6.18, 20 cores, 31 GB RAM), with no realistic NFS

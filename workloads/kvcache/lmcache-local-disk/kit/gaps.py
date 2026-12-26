@@ -3,11 +3,12 @@ gap alone, trained on a corpus that labels them, for one that does not (DESIGN_R
 notes "Load points and the SLA, under debate", "Decided: the generator's timing is `062126`'s own,
 classified", and "Stage 4's points"; brief item 83 (i)).
 
-    curl -L -o cc-traces-0.jsonl https://huggingface.co/datasets/semianalysisai/cc-traces-0/resolve/main/traces.jsonl
+    curl -L -o cc-traces-0.jsonl https://huggingface.co/datasets/semianalysisai/cc-traces-0/resolve/main/data/train.jsonl
     python gaps.py train cc-traces-0.jsonl -o gaps.json
 
-The labelled corpus is SemiAnalysis's `cc-traces-0` (Hugging Face, 2026-04-16, Apache-2.0, 228 Claude
-Code sessions): each request carries its input's types and its reply's stop, so a request whose input
+The labelled corpus is SemiAnalysis's `cc-traces-0` (Hugging Face, 2026-04-16, 228 Claude Code
+sessions; no licence stated, no card or licence tag, checked 2026-12-22, so it is read, never
+redistributed): each request carries its input's types and its reply's stop, so a request whose input
 holds a `tool_result` follows a tool, and any other follows a human's input. Its sub-agents' requests
 are in the session's one list; the main agent is the chain an agent with one request in flight and a
 growing context makes, the one that starts first (`main_chain`), a heuristic that keeps a median 85 %
@@ -29,7 +30,7 @@ import json
 import math
 import random
 
-SOURCE = "semianalysisai/cc-traces-0 (Hugging Face, 2026-04-16, Apache-2.0)"
+SOURCE = "semianalysisai/cc-traces-0 (Hugging Face, 2026-04-16, no licence stated)"
 
 
 def bin_of(gap):

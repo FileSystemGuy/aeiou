@@ -228,6 +228,24 @@ is proposed, or is open. Nothing below is built.
 35. Whether a prompt is built from its own agent's earlier prompts alone (the corpus supports
     it: under 0.4 % of blocks come from another branch).
 
+54. Preconditioning: a device that holds only the benchmark's data (a node's local NVMe as G3,
+    say) is preconditioned before datagen, for example by writing its capacity twice as SNIA's
+    solid-state performance test specification does, since a fresh SSD writes faster than one in
+    steady state and datagen writes the state at time zero without the churn of a long history.
+    A large shared system is not preconditioned: the benchmark's data is a small part of it.
+    *(Proposed 2026-12-25; not decided; brief items 89 and 97 (h).)*
+55. A demand-level workload judged by paired gates (brief item 97 (a); `DESIGN_REVIEW.md`
+    §3.100, "Pass and fail criteria"): a request's added latency against its TTFT planned on
+    ideal storage at the same seed and parameters; efficiency against recompute, the p99 of added
+    latency no worse than the p99 of the value of the tokens it loaded, and no request past a cap
+    the rules fix from outside the system (a client's timeout, or a human's patience); scored on
+    every engine's requests pooled. The absolute floor is the WG's calibration fact, never judged
+    in a submission. With the steady-state start (item 97 (b)): W at least the load's time to turn
+    the working set over once, a submitter allowed to lengthen W with M and the demand unchanged,
+    and a run invalid when its paired measures over M's two halves disagree beyond their noise.
+    *(Decided in the design 2026-12-26, not built; the cap's value and the minimum sample are the
+    WG's.)*
+
 ## 11. Callouts (hooks), any workload
 
 Added 2026-12-14 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed", P1′; brief item 88). Not
