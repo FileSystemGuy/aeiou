@@ -1108,7 +1108,9 @@ def test_kv_tiered_takes_a_session_tree_whole():
     """Brief item 74 (2026-12-19, DESIGN_REVIEW.md §3.100, "Item 74: a session drawn as a tree of the corpus,
     approved"), in both KV abstracts as in `kit/trees.py generate`: a session draws one tree (`tree`), and its nodes,
     the main agent, its sub-agents, and the helpers of either, are rows of one table (`tree_nodes`) read by the same
-    statements. The library holds `kit/trees.fit.json` number for number. The tables of sessions drawn apart are gone."""
+    statements. The library holds `kit/trees.fit.json` number for number. The tables of sessions drawn apart are gone.
+    Since 2026-12-21 (the two modes, steps (A) and (B)) a row holds a main agent's human waits apart, and where its
+    turns start in `turns`, before the branch columns."""
     fit = json.loads((ast_path("lmcache_local_disk_tiered").parent / "kit" / "trees.fit.json").read_text())
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
@@ -1117,7 +1119,7 @@ def test_kv_tiered_takes_a_session_tree_whole():
         lets = {l["name"]: json.dumps(l["value"]) for l in walk(ast, "let")}
         for k in KV_LANES:
             assert {k + x for x in ("n", "kind", "kept", "len", "seq", "out")} <= set(lets), (name, k)
-        rows = [P["tree_nodes"][i:i + 21] for i in range(0, len(P["tree_nodes"]), 21)]
+        rows = [P["tree_nodes"][i:i + 26] for i in range(0, len(P["tree_nodes"]), 26)]
         steps = [P["steps"][i:i + 4] for i in range(0, len(P["steps"]), 4)]
         assert len(P["trees"]) == 3 * len(fit["trees"])
         milli = lambda v: [round(x * 1000) for x in v]                                                   # noqa: E731
@@ -1141,25 +1143,29 @@ def test_kv_tiered_takes_a_session_tree_whole():
             size = lambda u: sum(s if isinstance(s, int) else 1 for s in u)                              # noqa: E731
             assert row[4] == x["requests"] - 1 - sum(map(size, second + x["units"])) + len(x["units"])
             assert row[6] == round(1000 * (x["growth"] or 0)) and row[7:11] == milli(x["wait"]) and row[11:15] == milli(x["reply"])
-            assert row[15] == x.get("helpers", 0)
+            assert row[15] == x.get("helpers", 0) and row[16:20] == milli(x.get("human", [0] * 4))
+            if x.get("turns"):                                            # its turns' positions, then a 0
+                assert P["turns"][row[20]:row[20] + len(x["turns"]) + 1] == x["turns"] + [0]
+            else:
+                assert row[20] == 0
         for t, (first, subs, shared) in zip(fit["trees"], zip(*[iter(P["trees"])] * 3)):
             assert (subs, shared) == (len(t["subs"]), t["shared"])
             same(rows[first], t["main"], True)
-            assert rows[first][16:20] == [round(1000 * t["main"]["wait0"]), -1, round(1000 * t["main"]["reply0"]), 0]
+            assert rows[first][21:25] == [round(1000 * t["main"]["wait0"]), -1, round(1000 * t["main"]["reply0"]), 0]
             for i, b in enumerate(t["subs"], 1):
                 r = rows[first + i]
                 same(r, b, False)
-                assert r[16:20] == [b["context"], b["at"], round(1000 * b["delay"]), int(b["join"] is not None)]
-                assert i == 1 or rows[first + i - 1][17] <= r[17]         # in the order the main agent starts them
-                assert r[20] == sum(c["at"] == b["at"] for c in t["subs"][i - 1:])
-            assert rows[first + subs + 1][17] == -1                       # the next row is no sub-agent's
+                assert r[21:25] == [b["context"], b["at"], round(1000 * b["delay"]), int(b["join"] is not None)]
+                assert i == 1 or rows[first + i - 1][22] <= r[22]         # in the order the main agent starts them
+                assert r[25] == sum(c["at"] == b["at"] for c in t["subs"][i - 1:])
+            assert rows[first + subs + 1][22] == -1                       # the next row is no sub-agent's
         at = 0
         for c, n in zip(("main", "sub"), P["pool_n"]):
             assert n == len(fit["helpers"][c])
             for g in fit["helpers"][c]:
                 first, count = P["pool"][2 * at:2 * at + 2]
                 at, r = at + 1, rows[first:first + count]
-                assert count == len(g) and [x[18:20] for x in r] == [[round(1000 * h["delay"]), int(h["join"])] for h in g]
+                assert count == len(g) and [x[23:25] for x in r] == [[round(1000 * h["delay"]), int(h["join"])] for h in g]
                 for x, h in zip(r, g):
                     same(x, h, False)
         assert len(P["pool"]) == 2 * at
