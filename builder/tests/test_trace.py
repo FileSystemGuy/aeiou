@@ -841,6 +841,46 @@ def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
 
 
 @pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+@pytest.mark.parametrize("name, case, extra", [("lmcache_local_disk_tiered", "agentx-tiered", []),
+                                               ("lmcache_local_disk_tiered_g4", "agentx-tiered-g4", ["--param", "g4_bytes=1228800000"])])
+def test_kv_history_starts_at_a_steady_state_with_its_caches_warm(name, case, extra):
+    """The steady-state start (brief item 97 (b), decided 2026-12-26; DESIGN_REVIEW.md §3.100, "B measured"): of
+    the history H, a request whose demand-clock start is before -H_c (`history_cache_s`) keeps its demand's time and
+    does nothing else; one in [-H_c, -h) (`history_full_s`, h) does its caches' work alone, no slot, prefill queue, or
+    recompute, on G3 no lookup or load (G4's stay, their answers binding what follows, planned and never issued);
+    from -h everything. The demand never moves, so the same requests are judged; with `history_cache_s` 0 the history
+    is walked whole, as before, whatever h is."""
+    c = case_dir(name, case)
+    base = [str(RUNNER), "dry-run", str(ast_path(name)), "--replicas", "1", "--seed", "1", "--params-file", str(c / "params.json"),
+            "--param", "sessions_copy=6", "--param", "slots=6", "--param", "chunk_bytes=4096", "--param", "g1_bytes=16384000",
+            "--param", "g2_bytes=1228800", "--param", "g3_bytes=12288000", "--param", "history_s=1200", *extra]
+
+    def run(**kw):
+        r = subprocess.run(base + [a for k, v in kw.items() for a in ("--param", f"{k}={v}")], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        out = r.stdout.splitlines()
+        line = lambda head: next(x for x in out if x.startswith(head))                          # noqa: E731
+        hist = re.search(r"read ([0-9.]+) (\w+)\s+written ([0-9.]+) (\w+)", line("history:"))
+        size = lambda v, u: float(v) * {"B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}[u]   # noqa: E731
+        return dict(demand=line("demand "), requests=line("count requests:"), fingerprint=line("fingerprint "),
+                    read=size(*hist.group(1, 2)), written=size(*hist.group(3, 4)),
+                    floor=[x for x in out if x.startswith("group ttft:")])
+    whole = run()
+    assert whole["read"] > 0 and whole["written"] > 0
+    assert run(history_full_s=600) == whole                     # H_c 0: the whole history walked, h inert
+    warm = run(history_cache_s=1200)                            # every request of the history its caches' work alone
+    assert (warm["demand"], warm["requests"]) == (whole["demand"], whole["requests"])
+    g3 = name == "lmcache_local_disk_tiered"
+    assert warm["written"] > 0 and (warm["read"] == 0) == g3
+    part = run(history_cache_s=1200, history_full_s=300)        # the last 300 s in full
+    assert (part["demand"], part["requests"]) == (whole["demand"], whole["requests"])
+    assert not g3 or warm["read"] < part["read"] <= whole["read"]
+    late = run(history_cache_s=300)                             # before -300 s nothing but the demand's time
+    assert (late["demand"], late["requests"]) == (whole["demand"], whole["requests"])
+    assert 0 < late["written"] < warm["written"]
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
 def test_kv_tiered_g4_reads_each_chunk_from_a_tier_that_holds_it(tmp_path):
     """`lmcache_local_disk_tiered_g4` (2026-11-22, brief item 78, contract 0.25): LMCache's two L2
     adapters, G3 on `kv` and G4 on `kv4`. Every chunk G2 newly takes is written to each adapter

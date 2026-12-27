@@ -336,6 +336,17 @@ longer than it (§11), and moving H_eq, or drawing ages directly, moves the cali
 it replaces today's start the fidelity verdict (§10) is rerun on it, and then `sessions_copy` is
 calibrated on it (§9).
 
+*Built 2026-12-26, off by default.* The generator's `history_cache_s` (H_c) and `history_full_s`
+(h): before −H_c a request keeps its demand's time alone; in [−H_c, −h) it does its caches' work
+alone (G1 held, G2 and each adapter's stores and their writes, the touches), with no slot, prefill
+queue, or recompute, and on G3 no lookup or load; from −h everything. At their default of 0 the
+history is walked whole as before, and the plans of all three cases are unchanged (checked
+against the abstracts before the change: fingerprint, demand, counts, and floor). On the G4
+abstract the cache-only stretch keeps G4's lookups and loads, whose answers bind what follows;
+before time zero they are planned and never issued. Held by `builder/tests/test_trace.py`,
+`test_kv_history_starts_at_a_steady_state_with_its_caches_warm`. The use case turns it on with
+its recalibration (brief item 74's step C).
+
 ## 7. What is judged, and why
 
 **7.1 The variances, and what evens each out.** A verdict must move with the storage, not with the

@@ -45,6 +45,10 @@ G4), as of 2026-12-04 (contract 0.37); the cases give their own numbers.
   the gap after it, a tool's time, or at a turn's end the human's think time.
 - *Scaled by* `--replicas` (copies of the model), `sessions_copy`, the tier sizes (`g1_bytes` to
   `g4_bytes`), the model (`chunk_bytes`, `tp`, `pp`, `mla`, G1's per-token bytes).
+- *Started* at time zero from the history `history_s` walked before it, never issued; with
+  `history_cache_s` and `history_full_s` (built 2026-12-26, off by default) from a steady state:
+  the oldest history the demand's time alone, then the caches' work alone, then the last stretch
+  in full ([`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md) §6.4).
 
 The category's README, [`../README.md`](../README.md), places it among the KV mechanisms, and
 [`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes. How and why the workload is

@@ -2686,7 +2686,9 @@ numbers; the order is this note's.
     engines); (b) B, the steady-state start (arrivals over the last 6 hours, a cache-only history of
     at least an hour, a full walk h = max(W, 2 × G3's turnover)), with its conditions: the fidelity
     verdict rerun on B over at least 8 seeds, then `sessions_copy` calibrated on B, item 74's step
-    C. Queued, not started: (c) sample-aware statistics and early stopping, after the larger fixes;
+    C. *(b) built 2026-12-26 on `item74-two-mode-wip`, off by default (`history_cache_s`,
+    `history_full_s`; the plans unchanged with it off); the case turns it on in step C.* Queued, not
+    started: (c) sample-aware statistics and early stopping, after the larger fixes;
     (d) scoring after the run from the measured service times, long term, issuing stays
     run-ordered; (e) the margin to the cliff beside the verdict, the factor by which the run's
     storage times could be scaled before a gate fails; (f) the runner's direct age draw, a lane

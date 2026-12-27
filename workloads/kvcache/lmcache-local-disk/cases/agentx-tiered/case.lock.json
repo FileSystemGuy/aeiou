@@ -5,7 +5,7 @@
     {
       "name": "lmcache_local_disk_tiered",
       "abstract": "kvcache/lmcache-local-disk/lmcache_local_disk_tiered.ast.json",
-      "ast_sha256": "5cc6413a11977a4800a95c7edc684ce458cab38c5d573b03f4647236d93232b5",
+      "ast_sha256": "87016085775e9162bd040275e64af75c0da507313eca345d3d1ade6c91c476e4",
       "params": {
         "cap": {"default": 989824},
         "chunk_bytes": {"default": 33554432},
@@ -20,6 +20,8 @@
         "g2_bytes": {"default": 526133493760},
         "g3_bytes": {"default": 7680000000000},
         "gpus_node": {"default": 8},
+        "history_cache_s": {"default": 0},
+        "history_full_s": {"default": 0},
         "history_s": {"default": 0},
         "human_ms": {"default": 31623},
         "life_s": {"default": 1692},
@@ -65,6 +67,8 @@
         "g2_bytes": "kvcache/lmcache-local-disk/cases/agentx-tiered/params.json",
         "g3_bytes": "kvcache/lmcache-local-disk/cases/agentx-tiered/params.json",
         "gpus_node": "kvcache/lmcache-local-disk/cases/agentx-tiered/params.json",
+        "history_cache_s": "abstract",
+        "history_full_s": "abstract",
         "history_s": "abstract",
         "human_ms": "abstract",
         "life_s": "kvcache/lmcache-local-disk/cases/agentx-tiered/params.json",

@@ -198,6 +198,15 @@ def shape(name, doc, g4):
     # about sessions_copy sessions alive at W
     w.param("history_s", 0, unit="count", doc="seconds: H, the history the lanes start at -H for; G3's and G4's files at "
             "time zero are what it leaves, made by `aeiou datagen` (brief item 59; item 83 (i), stage 5) [WG]")
+    # the steady-state start (brief item 97 (b), decided 2026-12-26; DESIGN_REVIEW.md §3.100, "B measured"): of the
+    # history, only the caches need walking, and only as long as they remember; the queues only at the end
+    w.param("history_cache_s", 0, unit="count", doc="seconds: H_c, the history the caches are walked for: a request whose "
+            "demand-clock start is before -H_c keeps its demand's time and does nothing else; 0 walks the whole history in "
+            "full, as before [WG]")
+    w.param("history_full_s", 0, unit="count", doc="seconds: h, the end of the history walked in full: a request in "
+            "[-H_c, -h) does its caches' work alone (G1 held, G2 and each adapter's stores and their writes, the touches), "
+            "with no slot, prefill queue, or recompute, and on G3 no lookup or load; from -h every request does "
+            "everything; with history_cache_s 0 unused [WG]")
     w.param("warmup_s", kind=int, unit="count", doc="seconds: W, the warm-up on the demand clock before the judged window [WG]")
     w.param("measured_s", kind=int, unit="count", doc="seconds: M, the judged window [W, W + M] on the demand clock; no step "
             "whose demand-clock start is at or past W + M is issued [WG]")
@@ -294,6 +303,7 @@ def shape(name, doc, g4):
     rsrv = lambda r: gsrv(IX["srv"] + r * SPAN // KVW)                 # noqa: E731  the server of rank r of the session's engine
     final = lambda nsp, key, r: chunk_file(nsp, key, "data", rsrv(r), r)   # noqa: E731
     IX = {}                                           # the session's engine and its server on the node, expressions of its index
+    CM = {}                                           # the request's mode in the history (brief item 97 (b)): "cache", 1 for its caches' work alone
     LAYER = {}                                        # the timeline's caches by name, one a layer: g1, g2, g3, and g4 when it is on
     ADAPTERS = [("g3", kv, "store")]                # each L2 adapter: its cache, its namespace, its workers
     if g4:                                          # G4's directory a namespace of its own, so `--endpoint kv4=DIR` places it on the shared system
@@ -433,13 +443,22 @@ def shape(name, doc, g4):
         key is 0: a turn's parts are one until the step that ends it, and the next turn begins anew.
         The group stands for the request's own group, one statement for one, so no draw moves."""
         with c.when(demand_now() < WM):
-            if turn is None:
-                chunk_ops(c, tag, who, sq, out, kept, dem)
-            else:
-                with c.group(tag + "turn", measure="turn", key=0, close=turn):
+            # the steady-state start (brief item 97 (b)): before -H_c the demand's time alone; in [-H_c, -h) the caches'
+            # work alone; with history_cache_s 0 both are off, and the history is walked whole
+            on = P.history_cache_s > 0
+            gone = c.let(tag + "gone", when(on & (demand_now() < -P.history_cache_s * 1_000_000_000), 1, 0))
+            CM["cache"] = c.let(tag + "cache", when(on & (demand_now() < -P.history_full_s * 1_000_000_000), 1, 0))
+            with c.when(gone == 1):
+                c.compute(dem)
+            with c.when(gone == 0):
+                if turn is None:
                     chunk_ops(c, tag, who, sq, out, kept, dem)
+                else:
+                    with c.group(tag + "turn", measure="turn", key=0, close=turn):
+                        chunk_ops(c, tag, who, sq, out, kept, dem)
             c.compute(out * P.decode_ns)
-            finish(c, sq)
+            with c.when(gone == 0):
+                finish(c, sq)
             if then is not None:
                 then()
             c.compute(gp * 1_000_000)
@@ -450,7 +469,8 @@ def shape(name, doc, g4):
         local layers (2026-12-04: as vLLM's hybrid allocator gives a running request its window's
         blocks, its whole window of `g1_window_bytes`, most requests being longer than it; fresh blocks
         after the prompt's, so they change no hit); the blocks G1 already held."""
-        c.acquire("slots", 1, "slot", index=IX["eng"])
+        with c.when(CM["cache"] == 0):
+            c.acquire("slots", 1, "slot", index=IX["eng"])
         gs = c.let(tag + "gs", cat(sq, fresh(ceil_div(out, BL))))
         gw = c.let(tag + "gw", cat(gs, fresh(WIN_BLOCKS)))
         return c.lookup(LAYER["g1"][IX["eng"]], chunk_keys(gw, 1), tag + "gh", hold="kv")
@@ -459,7 +479,8 @@ def shape(name, doc, g4):
     def finish(c, sq):
         c.touch(LAYER["g2"][IX["srv"]], chunk_keys(sq, P.per))           # LMCache touches every chunk at a request's end
         c.release("kv")
-        c.release("slot")
+        with c.when(CM["cache"] == 0):
+            c.release("slot")
 
 
     L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
@@ -570,9 +591,12 @@ def shape(name, doc, g4):
                     with c.group(tag + "prefill", measure="prefill"):
                         # the engine's compute, one prefill at a time (2026-12-04): vLLM's chunked prefill when
                         # the engine is prefill-bound, so the floor rises as its prefill saturates
-                        c.acquire("prefill", 1, "pf", index=IX["eng"])
-                        c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
-                        c.release("pf")
+                        with c.when(CM["cache"] == 0):
+                            c.acquire("prefill", 1, "pf", index=IX["eng"])
+                            c.compute(dem, recompute=P.prefill_b_ns * r + P.prefill_c_fs * r * (found + r // 2) // 1_000_000)
+                            c.release("pf")
+                        with c.when(CM["cache"] == 1):            # the caches' work alone: the demand's time, no queue
+                            c.compute(dem)
             tiers = post()
             # what the run did (contract 0.39), last in the group so no draw moves: the request, the
             # tokens it recomputed, and a load skipped whole because G2 had not the room (WGRulesToDo 25)
@@ -626,7 +650,7 @@ def shape(name, doc, g4):
         # two spans in turn: the loads are submitted only once every adapter's lookup has answered
         # (`prefetch_controller.py`, `_transition_to_load_phase`, read 2026-11-23, not traced), so a
         # slow adapter's lookup holds the other's loads; a run reports each span's wait by its name
-        with c.group(tag + "lookup", measure="lookup"):
+        with c.group(tag + "lookup", measure="lookup"), c.when(CM["cache"] == 0):
             # the lookup: every key past G2's hit statted in each adapter, whatever the other holds
             # (0.5.5's storage_manager.py), a key it lacks ENOENT
             for t, nsp, wk in ADAPTERS:
@@ -636,7 +660,7 @@ def shape(name, doc, g4):
                         with c.loop(tag + tg + "i", ceil_div(n - h2 - q, P.store_lanes)) as i:
                             with c.loop(tag + tg + "k", KVW) as r:           # a lookup a rank (E5)
                                 c.stat(final(nsp, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
-        with c.group(tag + "load", measure="load", staging="store"):
+        with c.group(tag + "load", measure="load", staging="store"), c.when(CM["cache"] == 0):
             for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, live):
                 tg = "r" + t[1]
                 with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:
@@ -659,7 +683,7 @@ def shape(name, doc, g4):
         t2 = c.store(L("g2"), chunk_keys(sq, P.per, hit, n - hit), taken=tag + "t2")
         taken = []
         for tr, nsp, wk in ADAPTERS:
-            with c.loop(tag + "c" + tr, t2.len) as j:                   # a store's check: each chunk statted first, on the adapter's workers
+            with c.when(CM["cache"] == 0), c.loop(tag + "c" + tr, t2.len) as j:   # a store's check: each chunk statted first, on the adapter's workers
                 with c.submit(wk):
                     with c.loop(tag + "c" + tr + "k", KVW) as r:
                         c.stat(final(nsp, chunk_key(sq, t2[j], P.per), r), expect=["ENOENT"])

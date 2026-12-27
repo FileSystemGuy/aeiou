@@ -19244,3 +19244,18 @@ READMEs split mechanism and case. Added in the split: what a result means, who s
 (the design, the use case, derived, the WG, the submitter), a **[WG]** tag on the working group's
 values, the dry run's section cut to how this workload uses it, and an opening that says it is a
 workload's design on aeiou, whose own is `ARCHITECTURE.md` and the references.
+
+*B built, off by default, 2026-12-26 (the user: "rebase the WIP branch onto main and start
+building B").* On `item74-two-mode-wip`, rebased onto main: the generator's `history_cache_s` (H_c)
+and `history_full_s` (h), the prototype's modes by a request's demand-clock start (before −H_c the
+demand's time alone; in [−H_c, −h) the caches' work alone, no slot, prefill queue, or recompute, on
+G3 no lookup, load, or store's `stat`; from −h everything). At 0, their default, the history is
+walked whole as before: the dry runs of `agentx-tiered`, `agentx-tiered-g4`, and
+`agentx-scout-b200` at seed 1 print the same fingerprint, demand, history, counts, and floor as
+the abstracts before the change. On the G4 abstract the cache-only stretch keeps G4's lookups and
+loads (`answered`, whose answers bind the hit and what follows); before time zero they are
+planned and never issued, so they cost the walk's time alone, and the G4 abstract's B is not yet
+measured against its full walk. Test first: `test_kv_history_starts_at_a_steady_state_with_its_caches_warm`
+(both abstracts: the demand and the judged requests unmoved; inert at H_c 0; on G3 no history
+read in the cache-only stretch; less written when H_c is shorter). Next, step C: the case sets
+H_eq, H_c, and h, and is calibrated on them.
