@@ -128,11 +128,14 @@ files point at each other, and the prose is kept true by whoever changes what it
   no dry run. The hand-written READMEs link up, in the last paragraph of *Characteristics*: a case
   to its `shape.json`, its `DESCRIPTION.md`, and `CATALOG.md`; a mechanism to its category's or
   class's README (`../README.md`) and `CATALOG.md`. The generated files are never edited by hand.
-- **A rationale, where one exists.** A mechanism's `RATIONALE.md` (the first, the KV
-  generator's, written 2026-12-22) says why the workload is built as it is, for review and for
-  publication. It is updated in the same commit as any change, measurement, or decision that
-  affects its reasoning, with its tags (*Decided*, *Proposed*, *To Do*, *Under study*) kept true,
-  and is linked from the mechanism's README.
+- **A benchmark design, where one exists.** A mechanism's `BENCHMARK_DESIGN.md` (the first, the
+  KV generator's, written 2026-12-22) says how and why the workload is configured on aeiou to be
+  representative and to even out its variance, for review and for publication; it is the
+  workload's design, not aeiou's. Each use case adds a short `cases/<case>/BENCHMARK_DESIGN.md`,
+  "as the mechanism's, plus:" its configuration, calibration, fidelity verdict, and threats. Both
+  are updated in the same commit as any change, measurement, or decision that affects their
+  reasoning, with their tags (*Decided*, *Proposed*, *To Do*, *Under study*, *WG*) kept true, and
+  are linked from the READMEs.
 - **Size.** A mechanism's two sections about 30 to 60 lines, a case's 10 to 30; a case says "as
   the mechanism's, plus:" and gives only its own facts. A new mechanism or case is not added
   without both sections: `builder/tests/test_catalog.py` holds the headings, the six labels in

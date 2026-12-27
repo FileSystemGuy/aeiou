@@ -30,7 +30,8 @@ renamed into place (232,527 chunks, 10.6 TiB), 978,632 `unlink` (G3, a 7.68 TB d
 evicts within the hour), one `mkdir`. 0.87 of the bytes read, 3.5 metadata calls a data call,
 nearly every read a re-read of a file this run wrote, the reads close to uniform. [`DESCRIPTION.md`](DESCRIPTION.md) is the whole
 abstract at these parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its
-attributes beside the others'.
+attributes beside the others'. How and why the case is configured and calibrated is
+[`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md), beside the mechanism's.
 
 ## Fidelity
 

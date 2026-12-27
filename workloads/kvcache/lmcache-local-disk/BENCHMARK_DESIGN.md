@@ -1,16 +1,31 @@
-# Why the KV-cache workload is built as it is
+# The KV-cache workload's benchmark design: how it is built, and why
 
-Written by hand on 2026-12-22, and kept true as the workload changes. It covers both abstracts,
-`lmcache_local_disk_tiered` (G3) and `lmcache_local_disk_tiered_g4` (G3 and G4). It describes the
-design of brief item 74 as it stands, the two-mode waits (4.3) built on the branch
-`item74-two-mode-wip` and not yet merged, and uses the numbers of the case `agentx-scout-b200`
-unless it says otherwise. Each section gives a claim, the reason for it, and the evidence with its
-source. Text tagged **[Decided]** is decided and not yet built; **[Proposed]** is under debate and
-not decided; **[To Do]** is queued; **[Under study]** is being measured. The dated reasoning
-behind every decision is in `DESIGN_REVIEW.md` (§3.100 and the notes it names); the decided and
-queued work is `PROJECT_BRIEF.md` §6 item 97. The other documents split as follows:
+Written by hand on 2026-12-22 (as `RATIONALE.md`, renamed 2026-12-26), and kept true as the
+workload changes. It is the design of a **workload configured on aeiou**, not of aeiou: how the
+mechanism's two abstracts, `lmcache_local_disk_tiered` (G3) and `lmcache_local_disk_tiered_g4`
+(G3 and G4), are built to represent agentic inference on vLLM with LMCache (fidelity), and to
+judge storage by what it adds while the workload's own variance is evened out. aeiou's own design
+is `ARCHITECTURE.md`, `runner/REFERENCE.md`, and `schema/README.md`; a runner feature this
+workload uses is named here and explained there.
 
-- `README.md`: what the I/O looks like, and its evidence (*Characteristics*, *Fidelity*).
+This file holds what every case of the mechanism shares. Each use case has its own
+`cases/<case>/BENCHMARK_DESIGN.md`, "as the mechanism's, plus:" its configuration (model,
+accelerator, tier sizes, compute constants), its calibration, its fidelity verdict, and its own
+threats; `cases/agentx-scout-b200/BENCHMARK_DESIGN.md` is the first. The measurements quoted here
+were made on that case unless a sentence says otherwise. Example cases, made to be traced and
+tested rather than judged, have none.
+
+It describes the design of brief item 74 as it stands, the two-mode waits (4.3) built on the
+branch `item74-two-mode-wip` and not yet merged. Each section gives a claim, the reason for it,
+and the evidence with its source. Text tagged **[Decided]** is decided and not yet built;
+**[Proposed]** is under debate and not decided; **[To Do]** is queued; **[Under study]** is being
+measured; **[WG]** marks a value or rule that is the working group's to set (`PROJECT_BRIEF.md`
+§8). The dated reasoning behind every decision is in `DESIGN_REVIEW.md` (§3.100 and the notes it
+names); the decided and queued work is `PROJECT_BRIEF.md` §6 item 97. The other documents split
+as follows:
+
+- `README.md`: what the I/O looks like, and the evidence that it matches the application
+  (*Characteristics*, *Fidelity*); this file is the argument for the design, and cites it.
 - `cases/*/DESCRIPTION.md`: the abstract in prose, generated.
 - `~/MLPerfStorage/criteria-2026-12-22/`, outside the repo: the measurements behind §6 and §7,
   with their code (to be brought into the repo before publication).
@@ -34,13 +49,29 @@ G2 lacks before its prefill. It then stores its new 256-token chunks. Each tier 
 KV cache? Supplied means that storage adds no more to their requests than recomputing would have,
 and never stalls a request past a limit set outside the system.
 
+**What a result means.** "This storage system carries N engines of this use case, with every
+gate of §7.3 holding over their pooled requests." N is the score (7.4); the gates' measures, the
+floor, and the counts of §7 are reported beside it.
+
+**Who sets each value.**
+
+| Value | Set by | Why |
+|---|---|---|
+| The demand: the corpus's trees, the fitted parameters, H_eq, the seeds' rule | this design | it is the workload; the same for every system under test |
+| The model, accelerator, TP and PP, tier sizes, `slots`, compute constants | the use case, **[WG]** | they change which ops are issued (§2) |
+| `sessions_copy` (the load an engine), h | derived: calibration (§9), G3's turnover (6.4) | from the case's values and the design's rules |
+| T, α, the gates' E₀ and cap C, the minimum sample | **[WG]** | what counts as good enough is the working group's |
+| The engine count, the hosts, W's length above its minimum | the submitter | they scale and warm the run; they do not change the demand |
+| The storage, its configuration, the backend within the declared API | the submitter | the system under test (§2) |
+
 **What storage sees.** Every call is on a whole file:
-- reads and writes of 6 MiB, one file for each of a chunk's 8 KV-rank files;
+- reads and writes of a chunk's share for one KV rank, one file a rank (6 MiB, 8 files a chunk,
+  for Scout at TP 8);
 - a `stat` of every key looked up;
 - a write to a temporary name, then a `rename` into place;
 - batches of `unlink` when a tier evicts.
 
-The mix is 0.87 of bytes read and 3.5 metadata calls for each data call. Nearly every read is a
+For Scout the mix is 0.87 of bytes read and 3.5 metadata calls for each data call. Nearly every read is a
 re-read of a file the run wrote.
 
 ## 2. Scope and boundary
@@ -58,7 +89,7 @@ server, 0.5.5, with its `fs_native` adapters.
 
 **Boundary** (the interposition test, `PROJECT_BRIEF.md` §5). What an unmodified application does
 belongs to the workload; anything a shim beneath it could change belongs to the system under test.
-The tiers' capacities change which ops are issued, so the working group fixes them (`g1_bytes` to
+The tiers' capacities change which ops are issued, so the working group fixes them **[WG]** (`g1_bytes` to
 `g3_bytes`, `slots`); submitters do not choose them.
 
 **Comparability is at the level of the demand.** vLLM reorders requests whose KV is still loading
@@ -79,13 +110,13 @@ This is the one input the rule "never learn from the run" allows, decided on 202
 | The calls on a chunk file, their order and sizes | traced | `strace` of LMCache 0.5.5's multi-process server, two `fs_native` adapters, under vLLM and the corpus's replay (2026-11-22; `kit/captures/agentx-mp/`) |
 | The lookup, load, and store rules; vLLM parking a request while its KV loads | read from source | LMCache 0.5.5 and vLLM's scheduler (2026-11-23, 11-27) |
 | G1 under vLLM's hybrid allocator; `max_num_seqs` | read from source | vLLM (brief item 85) |
-| The model's sizes (KV bytes a token, layers, weights) | read from the model's files | Llama-4-Scout's `config.json` and safetensors index [7] |
+| The model's sizes (KV bytes a token, layers, weights) | read from the model's files | the use case's model, e.g. Llama-4-Scout's `config.json` and safetensors index [7] |
 | The sessions | fitted to a corpus | AgentX: 393 Claude Code sessions [1] |
 | A wait labelled as a human's or a tool's | a classifier trained on a labelled corpus | `kit/gaps.py` on `cc-traces-0` [2], whose licence is unstated: 89 % right on held-out sessions |
-| Prefill and decode times | **interim**: a roofline at an assumed 40 % of the node's dense FP8 | no published measurement of Scout on B200 was found |
+| Prefill and decode times | the use case's; for Scout on B200 **interim**, a roofline | the case's `BENCHMARK_DESIGN.md` |
 
 The prefill and decode times are the weakest inputs, and §9 says why they must be measured. No
-capture exists of LMCache under a model of TP > 1, or of anything on a B200.
+capture exists of LMCache under a model of TP > 1.
 
 ## 4. The demand: session trees
 
@@ -168,7 +199,7 @@ whatever its speed. The pairing in §7 depends on this.
 
 - **Engines.** An engine is one copy of the model at TP × PP GPUs. Engines are data-parallel and
   independent. A node holds max(1, `gpus_node` div (TP × PP)) of them, one for Scout at TP 8 on
-  eight B200s.
+  eight B200s (the case's).
 - **The engine.** `slots` (1,024, vLLM's `max_num_seqs`) requests at once, and **one prefill at a
   time**.
   - The one-at-a-time rule is a resource in the abstract. That it is vLLM's behaviour for an
@@ -204,7 +235,7 @@ their demand.
 The arrival rate is flat. The workload models a steady peak hour, not a daily cycle: a cycle
 would need one site's day of arrivals, which a corpus of many users' sessions cannot give.
 
-**6.2 The warm-up W and the judged window M** (both 1,800 s now). W is load that is issued but not
+**6.2 The warm-up W and the judged window M** (each 1,800 s in the use case). W is load that is issued but not
 judged. It exists for two reasons:
 1. *The model's caches.* G1 to G3 must reach the state that steady traffic leaves before anything
    is judged.
@@ -356,9 +387,9 @@ its own costs.
 
 | Gate | Test | What it asks | Where its zero or limit comes from |
 |---|---|---|---|
-| 1, worth having | efficiency E = 1 − Σa ÷ Σv ≥ E₀ | is storage, on average, better than recomputing? | E₀ = 0 is break-even with recompute, set by the GPUs' cost; the working group may set it higher. E is reported as training's AU is. |
+| 1, worth having | efficiency E = 1 − Σa ÷ Σv ≥ E₀ | is storage, on average, better than recomputing? | E₀ = 0 is break-even with recompute, set by the GPUs' cost; **[WG]** may set it higher. E is reported as training's AU is. |
 | 2, the tail's body | p99(a) ≤ p99(v) over requests with a load | at the tail, does storage cost no more than the recompute it replaces? | the workload's own recompute; no seconds chosen by anyone |
-| 3, the outliers | no request with a > C | does any request stall past a limit? | outside the system: a client's timeout, or attention's limit of about 10 s [3]. On ideal storage every a is 0, so this gate has no noise from the seed. |
+| 3, the outliers | no request with a > C | does any request stall past a limit? | **[WG]**, from outside the system: a client's timeout, or attention's limit of about 10 s [3]. On ideal storage every a is 0, so this gate has no noise from the seed. |
 
 *Each gate catches a failure the others miss.* This was measured in the replay at 224 GB/s a node
 with faults added to G3's loads (`code/q1_tail.py`):
@@ -388,7 +419,7 @@ group's calibration fact (§9), never a gate in a submission.
 
 **7.4 The score.** The number of engines carried with every gate holding, judged on the pooled
 requests.
-- **[To Do]** A minimum number of engines or judged requests, and sample-aware statistics: with
+- **[To Do]** A minimum number of engines or judged requests **[WG]**, and sample-aware statistics: with
   fewer samples the bound to meet is computed conservatively, in the manner of MLPerf Inference's
   early-stopping rule [6]. With that, any engine count and duration is valid, and a small run
   pays a margin.
@@ -426,31 +457,30 @@ are treated differently.
 
 ## 8. What the dry run is for
 
-`aeiou dry-run` walks the whole plan without I/O, on ideal storage. It is used to:
+`aeiou dry-run` walks the whole plan on ideal storage without I/O (`runner/REFERENCE.md`, which
+explains its options). This workload uses it to:
 
-1. **Give the floor and the baseline for pairing.** Each judged request's planned TTFT on ideal
-   storage (`--instances`), for §7.3.
-2. **Fix the demand.** The demand fingerprint, which `aeiou run --expect-demand` checks, is the
-   same for every system under test.
-3. **Check a run.** Fed a run's order log, it reproduces that run's ops. This is part of a
-   submission's validity (§2).
-4. **Calibrate.** The `sessions_copy` ladder over seeds (§9).
-5. **Judge fidelity.** It exports requests (`--instances`, `--instance-let`) for the abstract
-   against the generator (§10), and measures the shapes in the catalog.
-6. **Analyse.** It exports each request's loaded chunks and prefix, which the replay studies of
-   §6 and §7 read.
+1. **Give the floor and the baseline for pairing,** each judged request's planned TTFT (7.3).
+2. **Fix the demand,** whose fingerprint every run must match (§2).
+3. **Check a run,** by reproducing its ops from its order log (§2).
+4. **Calibrate** `sessions_copy` over seeds (§9).
+5. **Judge fidelity:** the abstract's requests against the generator's (§10), and the shapes in
+   the catalog.
+6. **Analyse:** each request's loads and prefix, which the replay studies of §6 and §7 read.
 
-A run of 145 sessions without history takes about 2 minutes alone. With two hours of history it
-takes about 7 to 18 minutes, depending on the load.
+Its cost is the walk's: about 2 minutes for a run without history, and about 7 to 18 minutes
+with two hours of history or with the steady-state start (6.4), a seed.
 
 ## 9. Calibration
 
-- **`sessions_copy`** (now 145) is the largest N whose ideal-storage floor, `ttft` p99 with its
-  95 % upper bound, is at most α·T over seeds 1 to 12 pooled, where α = 0.5 and T = 4 s.
+The rules are the mechanism's; the values they give are each case's (its `BENCHMARK_DESIGN.md`).
+
+- **`sessions_copy`** is the largest N whose ideal-storage floor, `ttft` p99 with its
+  95 % upper bound, is at most α·T over seeds 1 to 12 pooled, where α and T are **[WG]** (0.5 and 4 s, placeholders, in the use case).
   Pooling at least 8 seeds is necessary: at the steady state of 6.4 the pooled p99 of seeds 5
   to 8 was 47 % above that of seeds 1 to 4.
-  - α and T are placeholders. Seeds 1 to 12 turned out to be a lucky block: by 12-seed block, the
-    pooled bound is 0.74, 0.74, 1.78, and 1.38 s.
+  - Seeds 1 to 12 turned out to be a lucky block for Scout: by 12-seed block, the pooled bound
+    is 0.74, 0.74, 1.78, and 1.38 s.
   - The two-mode waits require a recalibration (step C of brief item 74).
   - **[Decided 2026-12-26, with 6.4]** Calibrate on the pooled floor, at the minimum engine
     count and at the steady state of 6.4, not one seed at a time. At H = 7,200 s and 300 sessions an engine, the pooled
@@ -460,7 +490,7 @@ takes about 7 to 18 minutes, depending on the load.
     seeds 1 to 4) found the floor's p99 rising slowly to about 8 s and then breaking within about
     10 % of the rate, where recompute feeds back on itself: p50 jumps from 0.06 s to 3.3 s. A p99
     of 4 to 5 s comes at 2.2 to 3.2 judged requests a second an engine and a working set of 1.0
-    to 1.1 times G3, against 5.0 requests a second for today's 145 at H = 0: today's calibration
+    to 1.1 times G3, against 5.0 requests a second for Scout's 145 at H = 0: today's calibration
     lets an engine take about twice the requests a second a steady state can. Calibration should
     therefore be done at the steady-state start of 6.4, report requests a second and the working
     set over G3 beside `sessions_copy` (whose value depends on the history's convention), and
@@ -470,10 +500,10 @@ takes about 7 to 18 minutes, depending on the load.
   request computes between its I/Os, and where storage breaks even with recompute.
   - The break-even bandwidth scales with them. Under the interim constants it is 33.5 GB/s a node
     at the median of loaded bytes without queueing, and between 84 and 112 GB/s with queueing.
-  - They must be measured: prefill times for Scout in FP8 at TP 8 on B200 under vLLM, over a grid
-    of new tokens and context length, fitted to a, b, and c. The same runs would settle whether
-    prefills run one at a time.
-- **The tiers' sizes and `slots`** are fixed by the working group (§2).
+  - They must be measured for each case: prefill times of its model on its accelerator under
+    vLLM, over a grid of new tokens and context length, fitted to a, b, and c. The same runs would
+    settle whether prefills run one at a time.
+- **The tiers' sizes and `slots`** are fixed by the working group **[WG]** (§2).
 
 ## 10. Fidelity
 
@@ -488,12 +518,9 @@ takes about 7 to 18 minutes, depending on the load.
 - the distribution of each request's loads and stores, judged by W1 at most 10 % of the mean and
   KS D at most 0.05.
 
-**The verdict at 145, seeds 1 to 12** (2026-12-21, before the two modes; to be rerun): both links
-hold on every measure.
-- Link 1: loads W1 2.6 % and D 0.012.
-- Link 2: loads W1 8.6 % and D 0.038; requests +3.6 %; loaded +0.4 %; stored +6.0 % against a
-  band of 7 %.
-- Held out, it fails (4.1).
+**The verdict** is each case's (its `BENCHMARK_DESIGN.md`), to be rerun on the steady-state
+start (6.4) over at least 8 seeds before that start replaces today's. Held out, the generator
+fails (4.1).
 
 **The bands.** **[Proposed]** Set each band between two objective limits, rather than by choice:
 - *the noise below it:* the same sessions with their events drawn again. A band tighter than
@@ -509,14 +536,14 @@ looser than a test of the means, and the generator differs from the corpus by D 
 ## 11. Threats to validity
 
 - **One corpus.** 393 sessions of one agent (Claude Code), whose prompts were sized by Claude's
-  tokenizer and context, are served here by another model (Scout). Generalising to other agents or
+  tokenizer and context, are served here by another model (Scout, in the use case). Generalising to other agents or
   users is not claimed (4.1). More corpora are sought (`README.md`, "please send us yours").
 - **The human label is inferred** by a classifier that is right 89 % of the time [2].
-- **The compute constants are interim** (§3, §9). Every zero point and the calibration depend on
-  them.
+- **The compute constants** are each case's, and interim until measured (§3, §9). Every zero
+  point and the calibration depend on them.
 - **One prefill at a time** is an assumption about vLLM's scheduler (§5).
-- **Untraced at scale.** No capture exists of LMCache with TP > 1 or on a B200. The traced calls
-  are from a small model on an 8 GB GPU.
+- **Untraced at scale.** No capture exists of LMCache with TP > 1. The traced calls are from a
+  small model on an 8 GB GPU.
 - **The criteria's evidence is from replays,** with a simple storage model, not from real systems
   (7.3).
 - **No steady state yet.** The current H = 0 is non-stationary, and even two hours of history
@@ -527,7 +554,7 @@ looser than a test of the means, and the generator differs from the corpus by D 
 - **The system under test's media start fresh.** Datagen writes files without the churn of a long
   history. For 48 MiB files written whole, filesystem fragmentation is a trivial skew; a fresh SSD
   is not, since it writes faster than one in steady state, in the system's favour. **[Proposed]**
-  a working-group rule to precondition a device that holds only the benchmark's data, as SNIA's
+  **[WG]** a rule to precondition a device that holds only the benchmark's data, as SNIA's
   solid-state performance test does (`WGRulesToDo.md`), and W's own turnover (6.4).
 - **A cache that counts use** may keep files the reset wrote, so the reread in order of last read
   (6.4) brings it close to the known state, not exactly to it.

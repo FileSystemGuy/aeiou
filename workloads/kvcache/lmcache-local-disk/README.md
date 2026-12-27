@@ -47,9 +47,9 @@ G4), as of 2026-12-04 (contract 0.37); the cases give their own numbers.
   `g4_bytes`), the model (`chunk_bytes`, `tp`, `pp`, `mla`, G1's per-token bytes).
 
 The category's README, [`../README.md`](../README.md), places it among the KV mechanisms, and
-[`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes. Why the workload is built
-as it is, the demand, the load and its steady state, what is judged, the calibration, and the
-threats to validity, is [`RATIONALE.md`](RATIONALE.md).
+[`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes. How and why the workload is
+built, the demand, the load and its steady state, what is judged, the calibration, and the
+threats to validity, is [`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md); each use case adds its own.
 
 ## Fidelity
 

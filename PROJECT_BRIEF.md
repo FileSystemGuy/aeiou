@@ -2666,7 +2666,7 @@ numbers; the order is this note's.
 
 97. **The KV workload's pass and fail criteria and its steady state, the work that follows
     (decided by the user 2026-12-26, "approve paired gates and B"; `DESIGN_REVIEW.md` §3.100,
-    "Pass and fail criteria: what they rest on"; `workloads/kvcache/lmcache-local-disk/RATIONALE.md`
+    "Pass and fail criteria: what they rest on"; `workloads/kvcache/lmcache-local-disk/BENCHMARK_DESIGN.md`
     §6.4, §7).** Decided, not built: (a) the paired gates (a request's added latency against its
     TTFT planned on ideal storage; efficiency against recompute, the p99 of added latency no worse
     than the p99 of the value of the tokens loaded, a cap from outside the system; scored on pooled

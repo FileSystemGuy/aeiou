@@ -19124,7 +19124,7 @@ only mode is a modelling choice, not LMCache's behaviour; nothing about the syst
 tested yet (every result is a dry run); the walk is done three times, about 14 minutes each a seed,
 which lengthens datagen's tuning cycle; every KV shape moves and the cases are locked again. The
 direct age draw, the reread in order of last read, and SSD preconditioning stay separate
-proposals (RATIONALE.md §6.4, §11).
+proposals (~~RATIONALE.md~~ BENCHMARK_DESIGN.md §6.4, §11).
 
 *h at 900 s and G3's turnover, 2026-12-25* (NOTES.md §16). At the same load and seeds the pooled
 floor p99 against the full walk's 4.74 s: h 300 5.89 s (+24 %), h 900 5.43 s (+15 %), h 1,800
@@ -19173,7 +19173,7 @@ chaos is bad (a rerun can reverse a verdict), evened out by the paired gates, po
 at least 8 seeds, and the sample-aware statistics (option C). Proposed, for the To Do list: report
 the margin to the cliff beside the verdict, the largest factor by which the run's measured
 storage times could be scaled before a gate fails, by replaying its own service times scaled
-(option D's scoring after the run, and option E's curve, at one point). RATIONALE.md §7.5.
+(option D's scoring after the run, and option E's curve, at one point). ~~RATIONALE.md~~ BENCHMARK_DESIGN.md §7.5.
 
 *Decided, 2026-12-26 (the user):* the paired gates as written above (efficiency against
 recompute, p99 of added latency no worse than p99 of value, a cap C from outside the system,
@@ -19186,3 +19186,15 @@ least 8 seeds with headroom below the knee, requests a second and the working se
 reported beside it. Neither is built. Queued (PROJECT_BRIEF.md §6): sample-aware statistics
 (option C), scoring after the run (option D), the margin to the cliff, the runner's direct age
 draw, the reread in order of last read, and SSD preconditioning (`WGRulesToDo.md`).
+
+*Renamed and split, 2026-12-26 (the user: "rename all the RATIONALE.md file(s) to
+BENCHMARK_DESIGN.md ... how and why we designed the benchmark to be representative and to average
+out the variability factors"; they concern how aeiou is configured to recreate a workload, not
+aeiou's design).* `workloads/kvcache/lmcache-local-disk/RATIONALE.md` is now
+`BENCHMARK_DESIGN.md`, holding what the mechanism's cases share, and each use case has its own
+`cases/<case>/BENCHMARK_DESIGN.md`, "as the mechanism's, plus:" its configuration, calibration,
+fidelity verdict, and threats (`agentx-scout-b200` the first; example cases have none), as the
+READMEs split mechanism and case. Added in the split: what a result means, who sets each value
+(the design, the use case, derived, the WG, the submitter), a **[WG]** tag on the working group's
+values, the dry run's section cut to how this workload uses it, and an opening that says it is a
+workload's design on aeiou, whose own is `ARCHITECTURE.md` and the references.
