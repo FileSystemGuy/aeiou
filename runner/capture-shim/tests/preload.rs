@@ -250,3 +250,40 @@ return 0; }";
     assert_eq!(run(Some(both.into())), plain);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Four requests on one connection, a `vfork` child that closes it and runs a program before
+/// the third (Python's `subprocess`, `posix_spawn`): the child shares this library's memory,
+/// not the descriptors, and the parent's connection is still one.
+#[test]
+fn a_vfork_child_closing_descriptors_leaves_the_parent_s_sockets_known() {
+    let (dir, log) = place("vfork");
+    let main = "#define _GNU_SOURCE\n#include <arpa/inet.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <sys/socket.h>\n#include <sys/wait.h>\n#include <unistd.h>\n\
+int main(int c, char **v) { struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(atoi(v[1])), .sin_addr.s_addr = htonl(0x7f000001)}; int s = socket(AF_INET, SOCK_STREAM, 0), st; char b[999];\n\
+if (connect(s, (void *)&a, sizeof a)) return 1;\n\
+for (int i = 0; i < 4; i++) { if (i == 2) { pid_t p = vfork(); if (!p) { close(s); execl(\"/bin/true\", \"true\", (char *)0); _exit(1); } waitpid(p, &st, 0); }\n\
+int n = sprintf(b, \"GET /k%d HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n\", i); if (write(s, b, n) != n || read(s, b, sizeof b) <= 0) return 2; }\n\
+return 0; }";
+    let main = cc(&dir, "main", main, &[]);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let serving = std::thread::spawn(move || {
+        let (mut c, _) = server.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        while c.read(&mut buf).unwrap() > 0 {
+            c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        }
+    });
+    let o = Command::new(&main).arg(port.to_string()).env("LD_PRELOAD", library()).env("AEIOU_CAPTURE_LOG", &log).output().unwrap();
+    assert!(o.status.success(), "{o:?}");
+    serving.join().unwrap();
+    let mut heads = Vec::new();
+    aeiou_interpose::log::read(&std::fs::read(&log).unwrap(), |k, p| {
+        if let Record::Head { text, .. } = decode(k, p) {
+            heads.push(text.lines().next().unwrap().to_string());
+        }
+    })
+    .unwrap();
+    let want: Vec<String> = (0..4).flat_map(|i| [format!("GET /k{i} HTTP/1.1"), "HTTP/1.1 200 OK".into()]).collect();
+    assert_eq!(heads, want);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

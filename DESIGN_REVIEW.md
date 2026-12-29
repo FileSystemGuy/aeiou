@@ -9496,6 +9496,8 @@ Choices made in the building, each the simpler of two:
   comes from the auxiliary vector (`AT_EXECFN`), not a `readlink` of `/proc/self/exe`; the
   thread id is asked once per thread (`gettid`, in no traced class), the parent's once per
   process (`getppid`, likewise); a socket is known by its `connect`, never an `fstat`.
+  *(2026-12-29: until its own process closes it, `getpid` asked at a socket's `close`, likewise
+  in no traced class: a `vfork` child's closes were taken for its parent's.)*
 - *An SSL connection's socket.* `SSL_get_fd` returns -1 under curl, whose OpenSSL backend
   reads and writes through a BIO of its own, so the socket is learned from the libc call made
   under the SSL call (the guard held across it); the head is recorded after the SSL call

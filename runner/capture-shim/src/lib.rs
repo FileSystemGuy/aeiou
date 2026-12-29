@@ -9,8 +9,9 @@
 //! Nothing it does is a system call the application's trace would show, but for its start in
 //! each process: the log (`AEIOU_CAPTURE_LOG`, made by the capture) opened, mapped, and closed.
 //! Records go into the mapped log (`aeiou_interpose::log`); a descriptor is known for a socket
-//! by the `connect` that made it one (never an `fstat`), the thread id is asked once per thread
-//! (`gettid`, outside every traced class), the time read through the vDSO. A head's text keeps
+//! by the `connect` that made it one (never an `fstat`) until this process closes it (`getpid`,
+//! at a socket's `close` alone), the thread id is asked once per thread
+//! (`gettid`; both outside every traced class), the time read through the vDSO. A head's text keeps
 //! the request line, with what signs a presigned URL redacted, and only the headers that
 //! describe the request (`KEEP`, by whole name), a redirect's `Location` redacted the same way:
 //! never `Authorization`, a session token, a customer's encryption key, a cookie, or user metadata.
@@ -228,6 +229,7 @@ mod hooks {
     /// At load: map the log the capture named, and say this process has the library.
     extern "C" fn init() {
         let Some(_g) = Guard::enter() else { return };
+        PID.store(unsafe { libc::getpid() } as u32, Ordering::Relaxed);
         elf::prepare();
         resolve();
         ssl_over();
@@ -242,7 +244,6 @@ mod hooks {
         let mapped = unsafe { Log::map(fd) };
         unsafe { libc::close(fd) };
         let Some(log) = mapped else { return };
-        PID.store(unsafe { libc::getpid() } as u32, Ordering::Relaxed);
         LOG.store(Box::into_raw(Box::new(log)), Ordering::Release);
         unsafe { libc::pthread_atfork(None, None, Some(forked)) };
         process(rec::LOADED);
@@ -419,7 +420,11 @@ mod hooks {
 
     #[no_mangle]
     pub unsafe extern "C" fn close(fd: c_int) -> c_int {
-        mark(fd, false);
+        // a vfork child's closes are of its own descriptors, and this memory is its parent's
+        // too; getpid is a call in no traced class
+        if is_socket(fd) && libc::getpid() as u32 == PID.load(Ordering::Relaxed) {
+            mark(fd, false);
+        }
         real!(close, fn(c_int) -> c_int).unwrap()(fd)
     }
 

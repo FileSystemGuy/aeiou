@@ -219,3 +219,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `run` of 3,000 steps under sync, and a dry run of a timeline of 1,000, abort
   with the old binary ("stack overflow") and print their fingerprints with the new; three tests
   in run.rs. The runner's suite on the merged fixes: 893 passed.
+
+## 18. Requests on a connection open across a vfork were no longer recorded
+
+- **Where:** `runner/capture-shim/src/lib.rs`, `close`.
+- **Found by:** Review of the library, a program that vforks with a connection open.
+- **Defect:** A vfork's child shares the parent's memory, so its closing of the parent's socket
+  before its exec unmarked the socket for the parent, whose later requests were lost.
+- **Fix:** A socket is unmarked only when the process closing it is the one the library runs
+  for.
+- **Evidence:** A C program and Python's subprocess recorded requests 0 and 1 of four before,
+  all four after; the new test fails on the old library and passes.
