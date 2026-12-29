@@ -2727,8 +2727,9 @@ numbers; the order is this note's.
     over 600,000 tokens, not the load; for the WG's run size and (a), not decided.
 
 98. **Notes to our future selves: how to analyse a new KV trace (raised by the user 2026-12-28,
-    "I'd like to not have to relearn any of these lessons ... when we get new traces"; queued, to be
-    talked through after item 74's branch is merged and pushed; not started).** What brief items
+    "I'd like to not have to relearn any of these lessons ... when we get new traces"; ~~queued, to be
+    talked through after item 74's branch is merged and pushed; not started~~ written 2026-12-29,
+    `ANALYSIS_LESSONS.md`).** What brief items
     71, 74, 83 (e), 90, and 97 taught about the KV workload, written as guidelines and a list of
     techniques to apply to another KV trace, or to a different kind of trace: for example the
     bimodal waits (a tool's seconds against a person's minutes, and the classifier between them),
@@ -2740,6 +2741,12 @@ numbers; the order is this note's.
     links of a verdict and what each can show, and the order of checks that found each cause.
     The form (a document in the repo, a kit's README, a checklist) is part of the discussion.
     Relates to items 74, 96, 97.
+    **Decided by the user 2026-12-29:** one file for the lessons of every workload, not one per
+    workload, since we do not yet know which lessons will apply to which new trace, written as
+    "some of these may be valuable to our next analysis, YMMV". Written the same day,
+    `ANALYSIS_LESSONS.md` (capturing, reading, what the application really did, fitting, judging,
+    the storage and the tools), each lesson with its episode and where the reasoning is; added to
+    as we learn, a wrong one struck through, never deleted.
 
 99. **Recipes for runs on B200 machines: traces of vLLM with LMCache, and the tool suite tried
     (raised by the user 2026-12-28; queued after item 98, to be talked through when it reaches the
