@@ -243,10 +243,17 @@ among them (`runner/REFERENCE.md` §2). The abstracts declare no backend, so CLO
   `g3_stores`, and `g4_loads` and `g4_stores` in the G4 abstract, brief item 74's, no draw
   moved). The agentx-tiered
   cases keep 40 sessions a copy on 16 slots, saturated on the interim compute. ~~The Scout case's
-  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ ~~120~~ ~~160~~ 190 on B200,
-  calibrated over twelve seeds pooled (brief item 90, 2026-12-04; ~~120 since the prefix breaks,
+  13 sessions a copy at one seed~~ The Scout case's load point is `sessions_copy` ~~160~~ ~~140~~ ~~120~~ ~~160~~ ~~190~~ 175 on B200,
+  calibrated over ~~twelve~~ forty-eight seeds pooled (brief item 90, 2026-12-04; ~~120 since the prefix breaks,
   2026-12-08, a re-send's whole prefill holding the engine's one prefill~~ ~~160 since the second
-  prompt's fix, 2026-12-09~~ 190 since a session's traits are drawn together, 2026-12-09).
+  prompt's fix, 2026-12-09~~ ~~190 since a session's traits are drawn together, 2026-12-09~~ 175 since
+  2026-12-29, over forty-eight seeds, the case's `README.md` giving its history).
+- **On a real engine (brief item 99, 2026-12-29; not yet run).** `kit/B200.md` is the recipe for
+  a B200 node, `kit/b200.sh` its hands-off driver, and `kit/b200_load.py` the load client: the
+  case's sessions (`heldout.point_sessions`, the abstract's own at a seed) sent to vLLM with
+  LMCache, each request's time to first token measured, closed-loop on the engine; the compute
+  constants measured in place of the roofline; G1 read from vLLM's log; every engine run traced
+  with eBPF. Shipped in the release tarball.
 - ~~A request's service time is the corpus's measured time, not a model of prefill and decode; a
   miss costs no GPU time~~ A request's compute is P3's interim curve, prefill ~~as if alone~~ one
   request at a time an engine (since 2026-12-04; never slowed by the decodes it shares a step with)

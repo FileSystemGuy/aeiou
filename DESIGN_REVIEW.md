@@ -19481,3 +19481,42 @@ trees bring in a cold prefill of over 600,000 tokens, holding the engine about 5
 load. The WG's minimum run size (WGRulesToDo item 52) and the SLA's form are where this belongs;
 the paired gates of brief item 97 (a), judging the run against its own floor, remove it. Not
 decided here.
+
+**Brief item 99: the B200 kit, built (2026-12-29; the user's "yes, write the B200 kit and add it to the
+tarball").** A Hammerspace colleague with root on an HGX B200 node (how many nodes, and for how long, not
+known yet; a shared file system for G4) is to run a real engine under the Scout case's load, hands-off,
+and send back the results and the full eBPF traces, the traces kept for later fitting (the user: "we can
+get the full eBPF trace(s) of the run(s) for later reference and fitting"). Built in `kit/`:
+
+- `b200_load.py`, the load client. `run` sends the sessions `heldout.point` judges with `--match`, read
+  from a new `heldout.point_sessions` (and `point_session`, one session drawn alone, as its arrival
+  nears), factored out of `point` with no change to it (the verdict's stored rows for seeds 1 and 2
+  reproduced byte for byte): the abstract's own sessions at a seed, arrivals and trees from the
+  runner's keys, the generator's events from `trees.fit.json`, or the corpus's own sessions from its
+  common prompt trace. A prompt is the request's 64-token blocks, each block's tokens drawn from its
+  key (a session's blocks by the session, the two shared prefixes by their place, as `point` keys them),
+  so vLLM's prefix cache and LMCache see the session's reuse; streamed, `ignore_eos`, the time to first
+  token from the send. *Closed-loop*: a request is sent when the requests it waits for have ended on the
+  engine and its delay has passed, as an agent's is, where the abstract's demand clock is open; a request
+  sent in [W, W + M) is judged, one due later is not sent. `compute` measures prefill by length and by
+  held context, fitted as the case states it (a + b·n + c·n·(k + n/2)), and decode by batch; `g1` reads
+  vLLM's KV cache from its log against the case's G1; `summary` gives the p99 and its 95 % bound
+  (`aeiou.catalog.bound_rank`).
+- `b200.sh`, the driver: `check` (root, GPUs, tools, versions, the directories, a capture of `true`;
+  every problem named, nothing started), then the phases in order of value, each once (DONE, FAILED, or
+  SKIPPED under OUT), a failed phase not stopping the next, `BUDGET_H` skipping a phase that would not
+  fit, the small results packed after each phase and the traces at the end: `corpus`, `compute`
+  (vLLM alone, untraced), `floor-SEED` (G3 only), `floor-corpus-SEED`, `floor-g4-SEED` (a second
+  adapter on the shared file system, named for the node), `suite` (`aeiou datagen` and `aeiou run` of
+  the case, and across `HOSTS` with `aeiou-launch` when a shared results directory is given), then the
+  remaining seeds. Each floor run empties the script's own G3 and G4 directories (only paths under
+  `G3_DIR` or `G4_DIR` named `aeiou-b200-*`), and runs LMCache's server and vLLM under one eBPF capture
+  of their whole process tree, the model's directory a root too (the weights' load, a trace of model
+  loading on B200).
+- `B200.md`, the recipe: what each phase settles, what the node needs, the settings file, the commands,
+  what to send back, and the limits (closed loop; synthetic tokens; the first run's empty tiers).
+- The release tarball carries the KV kit's scripts, fits, and recipe (`release.yml`'s filter; a test
+  holds it to every module `b200_load.py` and `read_agentx.py` import).
+
+Not built, waiting for the colleague's answers: several engines at once on one G4 (each node runs
+alone today), and the phases' lengths fitted to the time they can give.

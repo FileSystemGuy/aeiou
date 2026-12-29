@@ -1,0 +1,393 @@
+"""The B200 kit (brief item 99): `b200_load.py`, the KV case's load on a real engine, against a stand-in vLLM that
+streams, and `b200.sh`, the driver of the runs, its checks and plan without a GPU."""
+from __future__ import annotations
+
+import http.server
+import importlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+KV = ROOT / "workloads" / "kvcache" / "lmcache-local-disk" / "kit"
+CASE = KV.parent / "cases" / "agentx-scout-b200"
+PARAMS = [CASE / "llama4-scout.params.json", CASE / "b200x8.params.json"]
+
+
+@pytest.fixture
+def load(monkeypatch):
+    monkeypatch.syspath_prepend(str(KV))
+    return importlib.import_module("b200_load")
+
+
+class _Stream(http.server.BaseHTTPRequestHandler):
+    """vLLM's streamed completions as `b200_load` reads them: a prompt of token ids, `max_tokens` streamed tokens
+    (three at most), then the usage; `/metrics` a line of text. `srv.delay` seconds before the first token."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"# HELP x\nvllm:num_requests_running 1\n")
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        srv = self.server
+        with srv.lock:
+            srv.seen.append((time.monotonic(), body))
+        if srv.fail(body):
+            self.send_response(500)
+            self.end_headers()
+            self.wfile.write(b'{"error": "no"}')
+            return
+        time.sleep(srv.delay(body))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        n = min(3, body["max_tokens"])
+        for _ in range(n):
+            self.wfile.write(b'data: {"choices": [{"text": "a"}]}\n\n')
+        usage = {"prompt_tokens": len(body["prompt"]), "completion_tokens": n, "prompt_tokens_details": {"cached_tokens": 0}}
+        self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.fixture
+def engine():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Stream)
+    srv.seen, srv.lock = [], threading.Lock()
+    srv.delay, srv.fail = (lambda body: 0.0), (lambda body: False)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    srv.url = "http://127.0.0.1:%d" % srv.server_address[1]
+    yield srv
+    srv.shutdown()
+
+
+def test_a_block_s_tokens_are_its_key_s_and_a_prompt_is_cut_to_its_tokens(load):
+    a, b = load.frag(1, 7, 5000), load.frag(1, 7, 5000)
+    assert a == b and len(a.split(",")) == 64 and all(1000 <= int(x) < 5000 for x in a.split(","))
+    assert load.frag(2, 7, 5000) != a and load.frag(1, -7, 5000) != a      # the salt and the sign both count
+    two = [a, load.frag(1, 8, 5000)]
+    assert json.loads(load.prompt_json(two, 128)) == [int(x) for x in ",".join(two).split(",")]
+    assert json.loads(load.prompt_json(two, 70)) == [int(x) for x in ",".join(two).split(",")][:70]
+    assert json.loads(load.prompt_json(two, 64)) == [int(x) for x in a.split(",")]
+    assert json.loads(load.prompt_json(two, 500)) == json.loads(load.prompt_json(two, 128))
+    assert load.prompt_json([], 5) == "[]"
+
+
+def test_stats_bound_the_p99_and_judge_it_against_the_sla_and_the_floor(load):
+    v = [i / 100 for i in range(1, 1001)]
+    s = load.stats(v, 4.0, 0.5)
+    assert (s["n"], s["p50_s"], s["p90_s"], s["p99_s"]) == (1000, 5.0, 9.0, 9.9)
+    assert s["p99_c95_s"] > s["p99_s"] and s["meets_sla"] is False and s["floor_s"] == 2.0
+    few = load.stats([1.0, 2.0])
+    assert few["p99_c95_s"] is None and "sla_s" not in few
+    assert load.stats([])["p50_s"] is None
+    assert load.overrides(["a=1", "b=2.5"]) == {"a": 1, "b": 2.5}
+    with pytest.raises(SystemExit, match="NAME=VALUE"):
+        load.overrides(["a"])
+
+
+def test_the_prefill_fit_recovers_the_case_s_form_and_a_singular_system_is_none(load):
+    a, b, c = 0.03, 2.4e-6, 1.7e-11
+    pts = [(n, k, a + b * n + c * n * (k + n / 2)) for n in (1024, 16384, 131072) for k in (0, 65536)]
+    got = load.fit_prefill(pts)
+    assert got[0] == pytest.approx(a, rel=1e-6) and got[1] == pytest.approx(b, rel=1e-6) and got[2] == pytest.approx(c, rel=1e-6)
+    assert load.fit_prefill(pts[:2]) is None
+    assert load.solve3([[1, 1, 1], [1, 1, 1], [1, 1, 1]], [1, 2, 3]) is None
+
+
+def _params(tmp_path, **over):
+    vals = dict(sessions_copy=1, life_s=3, warmup_s=1, measured_s=2, slots=8, prefill_a_ns=1, prefill_b_ns=1, prefill_c_fs=1,
+                decode_ns=1, g1_bytes=10 ** 9, g2_bytes=10 ** 9, g3_bytes=10 ** 9, chunk_bytes=1 << 20, g1_token_bytes=1000,
+                g1_window_bytes=10 ** 6)
+    vals.update(over)
+    p = tmp_path / "case.params.json"
+    p.write_text(json.dumps({"params": {k: {"default": v} for k, v in vals.items()}}))
+    return p
+
+
+def _session(monkeypatch, load):
+    """One session at 0 s of three requests: the main agent's first, its second 1.5 s after the first ends (judged in
+    [1, 3)), and a sub-agent's 2.5 s after the second ends (due past 3 s, never sent)."""
+    r0 = dict(id=0, hash_ids=[0, 1], **{"in": 100}, out=2, after=[])
+    r1 = dict(id=1, hash_ids=[0, 1, 2], **{"in": 150}, out=5, after=[(0, 1.5)])
+    r2 = dict(id=2, hash_ids=[0, 3], **{"in": 128}, out=1, after=[(1, 2.5)])
+    monkeypatch.setattr(load.heldout, "abstract_sessions", lambda seed, n, hwm, trees_n: [(0.0, 0)] * n)
+    monkeypatch.setattr(load.heldout, "point_session", lambda D, seed, s, hwm, same, corpus=None, half=None:
+                        (0.0, [(0, r0), (0, r1), (1, r2)], [], [0]))
+
+
+def test_a_run_sends_each_request_when_its_waits_are_over_and_judges_the_window(load, engine, monkeypatch, tmp_path):
+    _session(monkeypatch, load)
+    fit = tmp_path / "fit.json"
+    fit.write_text(json.dumps({"trees": [0]}))
+    out = tmp_path / "run.jsonl"
+    rc = load.main(["run", "--params", str(_params(tmp_path)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                    "--model", "m", "--vocab", "5000", "--metrics-every", "0.3", "--metrics-url", engine.url + "/nowhere-x",
+                    "-o", str(out)])
+    assert rc == 0
+    rows = [json.loads(x) for x in out.read_text().splitlines()]
+    head, reqs, summ = rows[0], rows[1:-1], rows[-1]
+    assert head["b200_load"] == 1 and head["sessions"] == 1 and head["window_s"] == [1, 3] and head["source"] == "fit"
+    assert [(r["id"], r["judged"], r["sent_prompt"], r["got"]) for r in reqs] == [(0, False, 100, 2), (1, True, 150, 3)]
+    assert reqs[1]["issue"] >= reqs[0]["end"] + 1.5 and all(r["err"] is None and r["ttft"] is not None for r in reqs)
+    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0) and summ["ttft"]["n"] == 1
+    p0, p1 = (b["prompt"] for _, b in engine.seen)
+    assert p1[:100] == p0 and len(p0) == 100 and len(p1) == 150     # the shared blocks send the same tokens
+    assert all(b["stream"] and b["ignore_eos"] and b["model"] == "m" for _, b in engine.seen)
+    m = (tmp_path / "run.jsonl.metrics").read_text()
+    assert "vllm:num_requests_running 1" in m and "# t=" in m and "# HELP" not in m
+    s = subprocess.run([sys.executable, str(KV / "b200_load.py"), "summary", str(out), str(out)], capture_output=True, text=True,
+                       env=dict(os.environ, PYTHONPATH=str(ROOT / "builder")))
+    assert s.returncode == 0, s.stderr
+    got = json.loads(s.stdout)
+    assert got["pooled"]["n"] == 2 and got["files"][0]["seed"] == 1 and got["files"][0]["errors"] == 0
+
+
+def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypatch, tmp_path):
+    _session(monkeypatch, load)
+    engine.fail = lambda body: len(body["prompt"]) == 150
+    fit = tmp_path / "fit.json"
+    fit.write_text(json.dumps({"trees": [0]}))
+    out = tmp_path / "run.jsonl"
+    rc = load.main(["run", "--params", str(_params(tmp_path)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                    "--vocab", "5000", "--metrics-every", "0", "-o", str(out)])
+    rows = [json.loads(x) for x in out.read_text().splitlines()]
+    assert rc == 1 and rows[-1]["summary"]["errors"] == 1 and rows[2]["err"].startswith("HTTP 500")
+    assert not (tmp_path / "run.jsonl.metrics").exists()
+
+
+def test_a_run_refuses_a_history_and_a_dead_engine_is_an_error_a_request(load, monkeypatch, tmp_path):
+    _session(monkeypatch, load)
+    fit = tmp_path / "fit.json"
+    fit.write_text(json.dumps({"trees": [0]}))
+    with pytest.raises(SystemExit, match="history"):
+        load.main(["run", "--params", str(_params(tmp_path, history_s=60)), "--seed", "1", "--fit", str(fit), "-o", str(tmp_path / "x")])
+    first, took, usage, err = load.stream("http://127.0.0.1:9", "m", "[1]", 1, timeout=2)
+    assert first is None and usage is None and err.startswith(("ConnectionRefusedError", "OSError", "TimeoutError"))
+
+
+def test_compute_measures_the_prefill_and_the_decode_and_shows_the_case_s(load, engine, tmp_path):
+    engine.delay = lambda body: 1e-7 * len(body["prompt"])
+    out = tmp_path / "compute.json"
+    rc = load.main(["compute", "--url", engine.url, "--vocab", "5000", "--lengths", "64,1024,4096", "--contexts", "1024",
+                    "--news", "64", "--batches", "1,3", "--repeats", "1", "--params", *map(str, PARAMS), "-o", str(out)])
+    got = json.loads(out.read_text())
+    assert rc == 0 and got["what"] == "compute" and set(got["fit"]) == {"prefill_a_ns", "prefill_b_ns", "prefill_c_fs"}
+    assert got["decode"]["3"] == {"requests": 3, "ok": 3, "median_ns": got["decode"]["3"]["median_ns"]}
+    assert got["case"]["prefill_b_ns"] == 2431 and got["case"]["decode_ns"] == 30_000_000
+    held = [p for p in got["points"] if p.get("held")]
+    assert held and held[0]["held"] == 1024 and held[0]["cached"] == 0
+    # the context and the prompt after it share their first 1,024 tokens
+    ctx, after = (b["prompt"] for _, b in engine.seen[3:5])
+    assert after[:1024] == ctx and len(after) == 1024 + 64
+
+
+def test_compute_with_no_answer_fits_nothing(load, tmp_path):
+    out = tmp_path / "compute.json"
+    rc = load.main(["compute", "--url", "http://127.0.0.1:9", "--timeout", "2", "--lengths", "64", "--contexts", "", "--batches", "1",
+                    "--repeats", "1", "-o", str(out)])
+    got = json.loads(out.read_text())
+    assert rc == 1 and got["fit"] is None and "case" not in got and got["decode"]["1"]["median_ns"] is None
+
+
+def test_g1_reads_vllm_s_kv_cache_against_the_case_s(load, tmp_path, capsys):
+    log = tmp_path / "vllm.log"
+    log.write_text("INFO GPU KV cache size: 1,000 tokens\nINFO GPU KV cache size: 26,939,184 tokens\n")
+    assert load.main(["g1", str(log), "--params", *map(str, PARAMS)]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["vllm_tokens"] == 26_939_184 and got["case_tokens"] == (1325357880320 - 1207959552) // 49152
+    log.write_text("nothing\n")
+    assert load.main(["g1", str(log), "--params", *map(str, PARAMS)]) == 1
+
+
+# ---------------------------------------------------------------- b200.sh
+
+SH = KV / "b200.sh"
+FAKE_VLLM = r'''#!PYTHON
+"""A stand-in for `vllm serve`: its log's KV cache line, and the endpoints b200_load.py uses."""
+import http.server, json, signal, sys
+port = int(sys.argv[sys.argv.index("--port") + 1])
+print("INFO GPU KV cache size: 1,000 tokens", flush=True)
+print("ARGS " + " ".join(sys.argv[1:]), flush=True)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"data": []}\n')
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(200); self.end_headers()
+        n = min(2, body["max_tokens"])
+        for _ in range(n):
+            self.wfile.write(b'data: {"choices": [{"text": "a"}]}\n\n')
+        u = {"prompt_tokens": len(body["prompt"]), "completion_tokens": n}
+        self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": u}).encode() + b"\n\ndata: [DONE]\n\n")
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+'''
+FAKE_TRACE = r'''#!/bin/sh
+# a stand-in for aeiou-trace: `capture ... -o DIR ... -- COMMAND` makes DIR/trace.txt and runs COMMAND; `metrics ... -o FILE` writes {}
+what=$1; shift
+out=""
+while [ $# -gt 0 ]; do
+    case "$1" in -o) out=$2; shift 2 ;; --) shift; break ;; *) shift ;; esac
+done
+echo "$what $out" >> "$(dirname "$0")/calls"
+if [ "$what" = capture ]; then mkdir -p "$out"; echo trace > "$out/trace.txt"; exec "$@"; fi
+echo '{}' > "$out"
+'''
+
+
+def _free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def node(tmp_path):
+    """A node of stand-ins: `vllm`, `lmcache`, and the release's `aeiou-trace`, and the settings b200.sh reads."""
+    bin_ = tmp_path / "path"
+    bin_.mkdir()
+    (bin_ / "vllm").write_text(FAKE_VLLM.replace("PYTHON", sys.executable))
+    (bin_ / "lmcache").write_text("#!/bin/sh\necho \"lmcache $*\"\nexec sleep 100000\n")
+    rel = tmp_path / "aeiou"
+    (rel / "bin").mkdir(parents=True)
+    (rel / "bin" / "aeiou-trace").write_text(FAKE_TRACE)
+    (rel / "workloads").symlink_to(ROOT / "workloads")
+    for f in (bin_ / "vllm", bin_ / "lmcache", rel / "bin" / "aeiou-trace"):
+        f.chmod(0o755)
+    for d in ("g3", "g4"):
+        (tmp_path / d).mkdir()
+    env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), AEIOU=str(rel), OUT=str(tmp_path / "out"), PY=sys.executable,
+               PYTHONPATH=str(ROOT / "builder"), G3_DIR=str(tmp_path / "g3"), G4_DIR=str(tmp_path / "g4"), PORT=str(_free_port()),
+               SPORT=str(_free_port()), PROM=str(_free_port()), POLL_S="1", READY_S="60", B200_ENV=str(tmp_path / "none.env"))
+    return tmp_path, env
+
+
+def _sh(env, *args, cwd=None):
+    return subprocess.run(["sh", str(SH), *args], env=env, capture_output=True, text=True, cwd=cwd, timeout=300)
+
+
+def test_the_plan_runs_every_phase_in_order_of_value_and_nothing_else(node):
+    tmp, env = node
+    env.update(HOSTS="n1 n2", SEEDS="7 8")
+    r = _sh(env, "plan")
+    assert r.returncode == 0, r.stderr
+    order = [line.split(": ")[1] for line in r.stderr.splitlines() if line.endswith("start (about 0.2 h)") or "start (about" in line]
+    assert order == ["corpus", "compute", "floor-7", "floor-corpus-7", "floor-g4-7", "suite", "floor-8"]
+    assert "HOSTS without RESULTS_SHARED" in r.stderr and "aeiou-launch n1" not in r.stderr and "check:" not in r.stderr
+    assert "--root %s/g3/aeiou-b200-g3 --root %s/g4/aeiou-b200-g4-" % (tmp, tmp) in r.stderr
+    assert not (tmp / "out").exists()                   # the plan writes nothing of OUT's
+    env.update(RESULTS_SHARED="/shared", CORPUS="0")
+    r = _sh(env, "plan")
+    assert "aeiou-launch n1 n2 -- " in r.stderr and "--replicas 2" in r.stderr and "/shared/aeiou-b200-run2" in r.stderr
+    assert "corpus" not in r.stderr.replace("cc-traces", "")
+
+
+def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
+    tmp, env = node
+    out = tmp / "out"
+    out.mkdir()
+    (out / "started").write_text(str(int(time.time()) - 3 * 3600))
+    env.update(DRY="1", BUDGET_H="4")
+    r = _sh(env, "compute")
+    assert r.returncode == 0 and (out / "compute" / "DONE").exists(), r.stderr
+    assert "done before" in _sh(env, "compute").stderr
+    r = _sh(env, "floor-3")
+    assert "skipped" in r.stderr and "budget: 3.0" in (out / "floor-3" / "SKIPPED").read_text()
+    s = _sh(env, "status")
+    assert "compute            done" in s.stderr and "floor-3            skipped" in s.stderr
+    assert [p.name for p in (out / "pack").glob("b200-results-*.tar.gz")]
+
+
+def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
+    tmp, env = node
+    env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)
+    r = _sh(env, "corpus")
+    assert r.returncode == 0 and "corpus: FAILED" in r.stderr
+    assert (tmp / "out" / "corpus" / "FAILED").read_text().strip() != "0"
+    (tmp / "src.jsonl").write_text("")
+    env.update(CORPUS_URL="file://%s/src.jsonl" % tmp)
+    r = _sh(env, "corpus")
+    assert "corpus: done" in r.stderr and not (tmp / "out" / "corpus" / "FAILED").exists()
+
+
+def test_the_check_names_every_problem_and_starts_nothing(node):
+    tmp, env = node
+    env.update(G3_DIR=str(tmp / "missing"), OUT=str(tmp / "g4" / "out"))
+    r = _sh(env, "all")
+    assert r.returncode == 1 and "nothing started" in r.stderr
+    for why in ("G3_DIR is not a directory", "OUT is under", "aeiou not found", "aeiou-launch not found"):
+        assert why in r.stderr, why
+    assert ("run as root" in r.stderr) == (os.geteuid() != 0)
+    assert not (tmp / "g4" / "out" / "compute").exists()
+    r = _sh(env, "bogus")
+    assert r.returncode == 2 and "sh b200.sh check" in r.stderr
+
+
+def test_compute_and_a_floor_start_the_engine_measure_and_stop_it(node):
+    tmp, env = node
+    env.update(COMPUTE_ARGS="--lengths 64,128,256 --contexts 128 --news 64 --batches 1,2 --repeats 1 --vocab 5000",
+               LOAD_ARGS="--set warmup_s=1 --set measured_s=2 --set sessions_copy=1 --drain-s 5 --metrics-every 0 --vocab 5000")
+    r = _sh(env, "compute")
+    out = tmp / "out"
+    assert "compute: done" in r.stderr, r.stderr + (out / "compute" / "phase.log").read_text()
+    assert json.loads((out / "compute" / "compute.json").read_text())["fit"] is not None
+    assert json.loads((out / "compute" / "g1.json").read_text())["vllm_tokens"] == 1000
+    assert "--kv-transfer-config" not in (out / "compute" / "vllm.log").read_text()     # vLLM alone
+    (tmp / "g3" / "aeiou-b200-g3").mkdir()
+    (tmp / "g3" / "aeiou-b200-g3" / "old").write_text("x")
+    r = _sh(env, "floor-g4-1")
+    log = (out / "floor-g4-1" / "phase.log").read_text()
+    assert "floor-g4-1: done" in r.stderr, r.stderr + log
+    assert not (tmp / "g3" / "aeiou-b200-g3" / "old").exists()                       # G3 starts empty
+    rows = [json.loads(x) for x in (out / "floor-g4-1" / "run.jsonl").read_text().splitlines()]
+    assert rows[0]["sessions"] == 1 and "summary" in rows[-1]
+    server = (out / "floor-g4-1" / "server.log").read_text()
+    assert "aeiou-b200-g3" in server and "aeiou-b200-g4-" in server and "--l1-size-gb 490" in server
+    assert "LMCacheMPConnector" in (out / "floor-g4-1" / "vllm.log").read_text()
+    calls = (tmp / "aeiou" / "bin" / "calls").read_text().split("\n")
+    assert calls[0] == "capture %s/floor-g4-1/cap" % out and calls[1] == "metrics %s/floor-g4-1/metrics.json" % out
+    for d in ("compute", "floor-g4-1"):                 # every process the phase started has ended
+        assert not list((out / d).glob("*.pid"))
+    r = _sh(env, "pack")
+    packed = sorted(p.name for p in (out / "pack").iterdir())
+    assert any(p.startswith("b200-traces-") for p in packed) and any(p.startswith("SHA256SUMS-") for p in packed)
+
+
+def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
+    """The release workflow's file filter ships `b200.sh`, its recipe, the fit it reads, and every module of the kit
+    that `b200_load.py` and `read_agentx.py` import, transitively, so the kit runs from the unpacked tarball."""
+    import ast
+    import re
+    m = re.search(r"git ls-files workloads \| grep -E '([^']+)'", (ROOT / ".github/workflows/release.yml").read_text())
+    keep = re.compile(m.group(1))
+    files = subprocess.run(["git", "ls-files", "workloads"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    shipped = {f for f in files if keep.search(f)}
+    kit = "workloads/kvcache/lmcache-local-disk/kit/"
+    for f in ("b200.sh", "b200_load.py", "read_agentx.py", "trees.fit.json"):
+        assert kit + f in shipped, f
+    seen, todo = set(), ["b200_load", "read_agentx"]
+    while todo:
+        mod = todo.pop()
+        if mod in seen or not (KV / (mod + ".py")).exists():
+            continue                                    # the standard library's, or the aeiou wheel's
+        seen.add(mod)
+        assert kit + mod + ".py" in shipped, mod
+        for node in ast.walk(ast.parse((KV / (mod + ".py")).read_text())):
+            if isinstance(node, ast.Import):
+                todo += [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                todo.append(node.module.split(".")[0])
+    assert {"heldout", "trees", "agentx", "prompt_trace", "fit", "gaps"} <= seen

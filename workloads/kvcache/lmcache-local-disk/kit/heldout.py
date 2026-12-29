@@ -579,6 +579,50 @@ def abstract_sessions(seed, n, hwm_s, trees_n):
              rng.Words(rng.position_key(seed, 0, tr, [s])).next_range(0, trees_n)) for s in range(n)]
 
 
+def point_sessions(D, seed, n, hwm_s, corpus=None, half=None, match=False):
+    """`point`'s sessions 0 to n-1 at `seed`, each (index, arrival in seconds from -H, its [(group, request)] in planned
+    time order, the sub-agents' shared prefix, the main agent's): the generator's from the fit `D`, or the corpus's own
+    (`corpus`, one `half`'s when given), each at the abstract's place with `match`. `point` and the load of a real
+    engine (`b200_load.py`, brief item 99) read the same sessions from here."""
+    same = abstract_sessions(seed, n, hwm_s, len(D['trees']) if corpus is None else len(corpus.off)) if match else None
+    for s in range(n):
+        yield (s,) + point_session(D, seed, s, hwm_s, same, corpus, half)
+
+
+def point_session(D, seed, s, hwm_s, same=None, corpus=None, half=None):
+    """`point_sessions`' session `s` alone, (arrival, requests, shared prefix, main prefix); `same` is
+    `abstract_sessions`' list when matched, else None."""
+    pr = random.Random('%d.%d.point' % (seed, s))
+    arrive = pr.uniform(0, hwm_s)
+    if same and corpus is not None:
+        arrive = same[s][0]
+        fl, sp = corpus.session(same[s][1])
+        pre = agentx.main_prefix(fl, corpus.mb)
+        fl, _ = trees.tree_lanes(fl, sp, pre)
+    elif same:
+        arrive = same[s][0]
+        fl, sp, pre = trees.generate(D, pr.randrange(1 << 40), tree=same[s][1])
+    elif corpus is None:
+        fl, sp, pre = generate(D, pr.randrange(1 << 40))
+    else:
+        fl, sp = corpus.session(corpus.pick(pr, half))
+        pre = agentx.main_prefix(fl, corpus.mb)
+        fl, _ = trees.tree_lanes(fl, sp, pre)
+    return arrive, fl, sp, pre
+
+
+def case_params(files):
+    """The load point's values from a case's parameter files (their defaults, the later file's over the earlier's), with
+    `POINT`'s for those they leave out; raises ValueError naming any of `POINT_NEEDS` none gives."""
+    case = {}
+    for f in files:
+        case.update({k: v['default'] for k, v in json.load(open(f))['params'].items() if k in POINT or k in POINT_NEEDS})
+    miss = [k for k in POINT_NEEDS if k not in case]
+    if miss:
+        raise ValueError('the parameter files give no %s' % ', '.join(miss))
+    return dict(POINT, **case)
+
+
 def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
     """The generator's sessions at a load point on one engine, as the KV abstract states it, written
     apart from it (brief item 74, the abstract's own counts against this): ARR sessions arriving
@@ -610,24 +654,7 @@ def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
     g1, lm = G1(P['g1_bytes'] // unit), Lmc(P['g2_bytes'] // P['chunk_bytes'], P['g3_bytes'] // P['chunk_bytes'])
     a_s, b_s, c_s, dec_s = P['prefill_a_ns'] * 1e-9, P['prefill_b_ns'] * 1e-9, P['prefill_c_fs'] * 1e-15, P['decode_ns'] * 1e-9
     R = []
-    same = abstract_sessions(seed, ARR, HWM, len(D['trees']) if corpus is None else len(corpus.off)) if match else None
-    for s in range(ARR):
-        pr = random.Random('%d.%d.point' % (seed, s))
-        arrive = pr.uniform(0, HWM)
-        if same and corpus is not None:
-            arrive = same[s][0]
-            fl, sp = corpus.session(same[s][1])
-            pre = agentx.main_prefix(fl, corpus.mb)
-            fl, _ = trees.tree_lanes(fl, sp, pre)
-        elif same:
-            arrive = same[s][0]
-            fl, sp, pre = trees.generate(D, pr.randrange(1 << 40), tree=same[s][1])
-        elif corpus is None:
-            fl, sp, pre = generate(D, pr.randrange(1 << 40))
-        else:
-            fl, sp = corpus.session(corpus.pick(pr, half))
-            pre = agentx.main_prefix(fl, corpus.mb)
-            fl, _ = trees.tree_lanes(fl, sp, pre)
+    for s, arrive, fl, sp, pre in point_sessions(D, seed, ARR, HWM, corpus, half, match):
         at = {b: -(1 << 40) - p for p, b in enumerate(sp)}             # keys as ints, packed: the shared prefixes
         at.update({b: -1 - p for p, b in enumerate(pre)})              # negative, a session's own s << 32 | id
         base = len(R)
@@ -1183,12 +1210,10 @@ def main(argv=None):
         lg = [session_lengths(generate(fit, s)[0]) for s in range(a.sessions)]
         return print(json.dumps(dict(corpus=tail_index(lc), generator=tail_index(lg))))
     if a.what == 'point':
-        case = {}
-        for f in a.params:
-            case.update({k: v['default'] for k, v in json.load(open(f))['params'].items() if k in POINT or k in POINT_NEEDS})
-        miss = [k for k in POINT_NEEDS if k not in case]
-        if miss:
-            ap.error('point: the parameter files give no %s' % ', '.join(miss))
+        try:
+            case = case_params(a.params)
+        except ValueError as e:
+            ap.error('point: %s' % e)
         if a.half and not a.trace:
             ap.error("point: --half is of a --trace's sessions")
         if a.match and a.half:

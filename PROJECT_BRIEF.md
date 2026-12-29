@@ -2749,8 +2749,8 @@ numbers; the order is this note's.
     as we learn, a wrong one struck through, never deleted.
 
 99. **Recipes for runs on B200 machines: traces of vLLM with LMCache, and the tool suite tried
-    (raised by the user 2026-12-28; queued after item 98, to be talked through when it reaches the
-    top; not started).** The user may be able to have runs done on machines with B200 GPUs by
+    (raised by the user 2026-12-28; ~~queued after item 98, to be talked through when it reaches the
+    top; not started~~ the kit built 2026-12-29, not yet run).** The user may be able to have runs done on machines with B200 GPUs by
     another person. Wanted: recipes for that person to capture traces with `aeiou-launch` running
     several `aeiou-trace` captures of vLLM and LMCache, so that the KV cases
     (`agentx-scout-b200` first) can be validated against a real engine (the compute constants,
@@ -2758,6 +2758,15 @@ numbers; the order is this note's.
     its tools on the way. To be discussed: what to capture and in which order, what the person
     needs installed and allowed (eBPF, strace), how results come back, what each capture validates,
     and what is tested of the suite. Relates to items 74, 85, 90.
+    **The user's answers, 2026-12-29:** the person has root and a shared file system (G4); how
+    many nodes, and how much time on them, is not known yet and will be found out when they are
+    asked, and the scripts then fitted to it; the person may download the AgentX corpus; they are
+    busy, so the scripts run hands-off; the full eBPF traces come back, for later fitting. **Built
+    the same day** (the user's "yes, write the B200 kit and add it to the tarball"; `DESIGN_REVIEW.md`,
+    "Brief item 99: the B200 kit, built"): `kit/B200.md`, the recipe; `kit/b200.sh`, the driver
+    (check, then corpus, compute, floor runs traced with eBPF on G3 and on G4, the suite, more seeds,
+    resumable, within `BUDGET_H`, packed after each phase); `kit/b200_load.py`, the load client; the
+    kit in the release tarball. Not yet run; to be fitted to the node count and time once known.
 
 100. **A flaky eBPF test under load (found 2026-12-29 in the coverage run for items 74 and 97;
     not started).** `capture_ebpf::libaio_completions_are_traced_and_read_as_the_calls_they_do`

@@ -1,0 +1,443 @@
+"""The KV case's load on a real engine (brief item 99, 2026-12-29): the sessions the KV abstract issues at a load point,
+sent to a vLLM server as requests, each request's time to first token measured, so a case's floor, its compute
+constants, and its G1 can be judged against a real engine rather than the roofline and the model the case states.
+
+    python b200_load.py run --params CASE.params.json... --seed S [--fit trees.fit.json | --trace CORPUS]
+                            [--url http://127.0.0.1:8000] [--model NAME] [--set NAME=VALUE]... [--vocab 200000]
+                            [--metrics-every 10] [--metrics-url URL]... [--drain-s 900] -o OUT.jsonl
+    python b200_load.py compute [--url ...] [--model NAME] [--lengths 1024,...] [--contexts 65536,...]
+                                [--news 1024,16384] [--batches 1,64,256,1024] [--repeats 3] [--params ...] -o OUT.json
+    python b200_load.py summary OUT.jsonl... [--sla 4.0] [--alpha 0.5]
+    python b200_load.py g1 VLLM.log --params CASE.params.json...
+
+`run`: the sessions are `heldout.point`'s with `--match` (`heldout.point_sessions`), the abstract's own at `--seed`
+(their arrivals and trees from the runner's keys), the generator's events drawn from `--fit` (the kit's
+`trees.fit.json`), or the corpus's own sessions with `--trace` (`read_agentx.py`'s common prompt trace). ARR =
+sessions_copy × (W + M) ÷ life_s sessions arrive over [0, W + M) of the run's clock, real seconds from its start, as the
+abstract's do on its demand clock; the case's history must be 0 (an engine starts empty). A request is sent when every
+request it waits for (`after`) has ended and its delay has passed, on the run's clock: the loop is closed by the engine,
+as an agent's is, where the abstract's demand clock is not, so a slow engine sends later. A request whose time comes at
+or after W + M is not sent, and neither is any that waits for it; the requests sent before then are waited for up to
+`--drain-s` past it.
+
+A prompt is the request's blocks of 64 tokens, each block's tokens drawn from its key (the session's own blocks keyed by
+the session, the two shared prefixes by their place, as `point` keys them), cut to the request's tokens, so two requests
+that share blocks send the same tokens and vLLM's prefix cache and LMCache see the session's reuse. A reply is asked for
+with `max_tokens` the request's `out` and `ignore_eos`, streamed: the time to first token is from the request's send to
+the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request, after a header
+line, and a summary line last; with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is
+written every so many seconds beside OUT, `OUT.metrics`.
+
+`compute`: vLLM alone (no LMCache), its prefix cache on, one request at a time: each length's prefill (a prompt of new
+tokens, one output token), each context's prefill of new tokens after it (the context sent first and held in G1), and
+each batch's decode (that many requests at once, 256 output tokens each); the prefill fitted as the case states it,
+a + b·n + c·n·(k + n/2) for n new tokens after k held, by least squares, and the decode's time a token by batch, beside
+the case's own values when `--params` is given.
+
+`summary`: each file's and the files' pooled judged time to first token, p50, p90, p99, and the p99's 95 % upper bound
+(`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share.
+
+`g1`: vLLM's KV cache as it started (its log's `GPU KV cache size`) against the case's G1 in tokens.
+"""
+import argparse
+import array
+import heapq
+import http.client
+import itertools
+import json
+import math
+import os
+import random
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+import heldout
+from aeiou.catalog import bound_rank
+
+BL = heldout.BL
+LO = 1000                                           # the lowest token id drawn: past every special token
+
+
+def frag(salt, key, vocab):
+    """A block's 64 tokens as JSON text, drawn from (`salt`, `key`): the same in every process."""
+    r = random.Random('%s:%d' % (salt, key))
+    return ','.join(str(r.randrange(LO, vocab)) for _ in range(BL))
+
+
+def prompt_json(frags, tokens):
+    """The prompt's token ids as a JSON list, `frags` its blocks' fragments, cut to `tokens` tokens."""
+    whole = len(frags) * BL
+    if tokens >= whole or not frags:
+        return '[' + ','.join(frags) + ']'
+    full, part = divmod(tokens, BL)
+    head = frags[:full]
+    if part:
+        head = head + [','.join(frags[full].split(',')[:part])]
+    return '[' + ','.join(head) + ']'
+
+
+def stream(url, model, prompt, max_tokens, timeout=3600.0):
+    """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send."""
+    u = urllib.parse.urlsplit(url)
+    body = '{"model":%s,"prompt":%s,"max_tokens":%d,"ignore_eos":true,"temperature":0,"stream":true,' \
+           '"stream_options":{"include_usage":true}}' % (json.dumps(model), prompt, max(1, max_tokens))
+    t0 = time.monotonic()
+    first, usage = None, None
+    try:
+        c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        c.request('POST', '/v1/completions', body.encode(), {'Content-Type': 'application/json'})
+        r = c.getresponse()
+        if r.status != 200:
+            return None, time.monotonic() - t0, None, 'HTTP %d: %s' % (r.status, r.read(400).decode(errors='replace'))
+        for line in r:
+            if not line.startswith(b'data: '):
+                continue
+            data = line[6:].strip()
+            if data == b'[DONE]':
+                break
+            j = json.loads(data)
+            if first is None and j.get('choices'):
+                first = time.monotonic() - t0
+            if j.get('usage'):
+                usage = j['usage']
+        c.close()
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        return first, time.monotonic() - t0, usage, '%s: %s' % (type(e).__name__, e)
+    return first, time.monotonic() - t0, usage, None if first is not None else 'no token streamed'
+
+
+def stats(values, sla=None, alpha=None):
+    """Count, p50, p90, p99, and the p99's 95 % upper bound of `values` (seconds), nearest rank, and against the SLA."""
+    v = sorted(values)
+    out = dict(n=len(v))
+    for p in (50, 90, 99):
+        out['p%d_s' % p] = round(v[math.ceil(p / 100 * len(v)) - 1], 4) if v else None
+    r = bound_rank(len(v), 0.99, 0.95) if v else None
+    out['p99_c95_s'] = round(v[r - 1], 4) if r else None
+    if sla is not None and out['p99_c95_s'] is not None:
+        out['sla_s'], out['meets_sla'] = sla, out['p99_c95_s'] <= sla
+        if alpha is not None:
+            out['floor_s'], out['within_floor'] = alpha * sla, out['p99_c95_s'] <= alpha * sla
+    return out
+
+
+def overrides(sets):
+    """`--set NAME=VALUE`s as numbers."""
+    out = {}
+    for x in sets:
+        k, eq, v = x.partition('=')
+        if not eq:
+            raise SystemExit('b200_load.py: --set %s: give NAME=VALUE' % x)
+        out[k] = float(v) if '.' in v else int(v)
+    return out
+
+
+class Load:
+    """One run's requests on the run's clock: sessions activated as their arrival nears, each request sent when its
+    waits are over, its successors released when it ends."""
+
+    LEAD = 20.0                                     # seconds before its arrival a session is drawn
+
+    def __init__(self, a, P, D, corpus, out):
+        self.a, self.P, self.D, self.corpus, self.out = a, P, D, corpus, out
+        self.W, self.HWM = P['warmup_s'], P['warmup_s'] + P['measured_s']
+        self.ARR = max(1, (P['sessions_copy'] * self.HWM + P['life_s'] // 2) // P['life_s'])
+        n = len(D['trees']) if corpus is None else len(corpus.off)
+        self.same = heldout.abstract_sessions(a.seed, self.ARR, self.HWM, n)
+        self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
+        self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
+        self.inflight, self.fed, self.t0 = 0, False, None
+        self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0)
+        self.wlock = threading.Lock()
+
+    def now(self):
+        return time.monotonic() - self.t0
+
+    def write(self, row):
+        with self.wlock:
+            self.out.write(json.dumps(row) + '\n')
+            self.out.flush()
+
+    def feed(self):
+        """Draw each session LEAD seconds before it arrives, in arrival order, and release its first requests."""
+        for s in sorted(range(self.ARR), key=lambda s: self.same[s][0]):
+            wait = self.same[s][0] - self.LEAD - self.now()
+            if wait > 0:
+                time.sleep(wait)
+            arrive, fl, sp, pre = heldout.point_session(self.D, self.a.seed, s, self.HWM, self.same, self.corpus)
+            at = {b: -(1 << 40) - p for p, b in enumerate(sp)}
+            at.update({b: -1 - p for p, b in enumerate(pre)})
+            with self.cv:
+                self.counts['sessions'] += 1
+                self.frags[s], self.left[s] = {}, len(fl)
+                for g, q in fl:
+                    self.rec[(s, q['id'])] = dict(s=s, id=q['id'], g=g, keys=array.array('q', [at.get(b, s << 32 | b) for b in q['hash_ids']]),
+                                                  tok=q['in'], out=q['out'], succ=[], need=len(q['after']), ready=arrive)
+                for g, q in fl:
+                    for j, d in q['after']:
+                        self.rec[(s, j)]['succ'].append(((s, q['id']), d))
+                    if not q['after']:
+                        heapq.heappush(self.heap, (arrive, next(self.seq), (s, q['id'])))
+                self.cv.notify_all()
+        with self.cv:
+            self.fed = True
+            self.cv.notify_all()
+
+    def body(self, r):
+        cache = self.frags[r['s']]
+        fs = []
+        for k in r['keys']:
+            c = self.shared if k < 0 else cache
+            f = c.get(k)
+            if f is None:
+                f = c[k] = frag(self.a.seed, k, self.a.vocab)
+            fs.append(f)
+        return prompt_json(fs, r['tok'])
+
+    def send(self, key, issue):
+        r = self.rec[key]
+        first, took, usage, err = stream(self.a.url, self.a.model, self.body(r), r['out'], self.a.timeout)
+        end = issue + took
+        u = usage or {}
+        self.write(dict(s=r['s'], id=r['id'], g=r['g'], issue=round(issue, 4), ttft=None if first is None else round(first, 4),
+                        end=round(end, 4), prompt=r['tok'], sent_prompt=u.get('prompt_tokens'),
+                        cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), out=r['out'],
+                        got=u.get('completion_tokens'), judged=self.W <= issue < self.HWM, err=err))
+        with self.cv:
+            self.inflight -= 1
+            self.counts['errors'] += err is not None
+            for j, d in r['succ']:
+                q = self.rec[j]
+                q['need'] -= 1
+                q['ready'] = max(q['ready'], self.now() + d)
+                if not q['need']:
+                    heapq.heappush(self.heap, (q['ready'], next(self.seq), j))
+            self.left[r['s']] -= 1
+            if not self.left[r['s']]:
+                self.frags.pop(r['s'], None)
+            r['keys'] = None
+            self.cv.notify_all()
+
+    def run(self):
+        self.t0 = time.monotonic()
+        threading.Thread(target=self.feed, daemon=True).start()
+        stop = self.HWM + self.a.drain_s
+        with self.cv:
+            while True:
+                if self.fed and not self.heap and not self.inflight:
+                    break
+                if self.now() >= stop:
+                    break
+                if self.heap and self.heap[0][0] <= self.now():
+                    due, _, key = heapq.heappop(self.heap)
+                    if due >= self.HWM:
+                        self.counts['not_sent'] += 1
+                        continue
+                    self.inflight += 1
+                    self.counts['issued'] += 1
+                    threading.Thread(target=self.send, args=(key, self.now()), daemon=True).start()
+                    continue
+                wait = 1.0 if not self.heap else min(1.0, self.heap[0][0] - self.now())
+                self.cv.wait(max(0.001, wait))
+            self.counts['unfinished'] = self.inflight
+        return self.counts
+
+
+def sample_metrics(urls, every, path, stop):
+    """Every `every` seconds, each URL's text, its comment lines dropped, under a line naming the time and the URL."""
+    with open(path, 'a') as f:
+        t0 = time.monotonic()
+        while not stop.wait(every):
+            for u in urls:
+                try:
+                    with urllib.request.urlopen(u, timeout=10) as r:
+                        text = r.read().decode(errors='replace')
+                except OSError as e:
+                    text = '# error %s\n' % e
+                f.write('# t=%.1f %s\n' % (time.monotonic() - t0, u))
+                f.writelines(line + '\n' for line in text.splitlines() if line and not line.startswith('#'))
+            f.flush()
+
+
+def run(a):
+    P = heldout.case_params(a.params)
+    P.update(overrides(a.set))
+    if P['history_s']:
+        raise SystemExit('b200_load.py: the case starts at a history of %s s; a real engine starts empty, give --set history_s=0' % P['history_s'])
+    D = None if a.trace else json.load(open(a.fit))
+    corpus = heldout.Corpus(a.trace) if a.trace else None
+    with open(a.out, 'w') as out:
+        load = Load(a, P, D, corpus, out)
+        load.write(dict(b200_load=1, what='run', seed=a.seed, sessions=load.ARR, window_s=[load.W, load.HWM],
+                        source='trace' if a.trace else 'fit', url=a.url, model=a.model, params=P,
+                        started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
+        stop = threading.Event()
+        if a.metrics_every:
+            urls = [a.url.rstrip('/') + '/metrics'] + list(a.metrics_url)
+            threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop), daemon=True).start()
+        counts = load.run()
+        stop.set()
+    rows = [json.loads(line) for line in open(a.out)][1:]
+    summ = dict(summary=counts, ttft=stats([r['ttft'] for r in rows if r['judged'] and r['ttft'] is not None], a.sla, a.alpha))
+    with open(a.out, 'a') as out:
+        out.write(json.dumps(summ) + '\n')
+    print(json.dumps(summ))
+    return 0 if not counts['errors'] and not counts['unfinished'] else 1
+
+
+def summary(a):
+    pooled, per = [], []
+    for path in a.rows:
+        rows = [json.loads(line) for line in open(path)]
+        t = [r['ttft'] for r in rows if r.get('judged') and r.get('ttft') is not None]
+        pooled += t
+        head = rows[0] if rows and 'b200_load' in rows[0] else {}
+        per.append(dict(file=path, seed=head.get('seed'), errors=sum(1 for r in rows if r.get('err')), ttft=stats(t, a.sla, a.alpha)))
+    out = dict(files=per, pooled=stats(pooled, a.sla, a.alpha))
+    print(json.dumps(out, indent=1))
+    return 0
+
+
+def solve3(m, v):
+    """The 3 × 3 system m·x = v by Gaussian elimination with partial pivoting; None when singular."""
+    m = [row[:] + [b] for row, b in zip(m, v)]
+    for c in range(3):
+        p = max(range(c, 3), key=lambda r: abs(m[r][c]))
+        if abs(m[p][c]) < 1e-300:
+            return None
+        m[c], m[p] = m[p], m[c]
+        for r in range(3):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                m[r] = [x - f * y for x, y in zip(m[r], m[c])]
+    return [m[i][3] / m[i][i] for i in range(3)]
+
+
+def fit_prefill(points):
+    """a, b, c of t = a + b·n + c·n·(k + n/2) over (n, k, t) points, least squares; None with fewer than three."""
+    if len(points) < 3:
+        return None
+    xs = [(1.0, n, n * (k + n / 2)) for n, k, _ in points]
+    m = [[sum(x[i] * x[j] for x in xs) for j in range(3)] for i in range(3)]
+    v = [sum(x[i] * t for x, (_, _, t) in zip(xs, points)) for i in range(3)]
+    return solve3(m, v)
+
+
+def ints(text):
+    return [int(x) for x in text.split(',') if x]
+
+
+def compute(a):
+    salt = 'compute.%d' % time.time_ns()
+    serial = itertools.count()
+
+    def prompt(n, base=None):
+        """`n` new tokens' prompt, after the blocks of `base` when given: (its fragments, the prompt's JSON)."""
+        fs = list(base or [])
+        fs += [frag(salt, next(serial), a.vocab) for _ in range(-(-n // BL))]
+        return fs, prompt_json(fs, len(base or []) * BL + n)
+    pts, rows = [], []
+    for n in ints(a.lengths):
+        for _ in range(a.repeats):
+            first, _, usage, err = stream(a.url, a.model, prompt(n)[1], 1, a.timeout)
+            rows.append(dict(what='prefill', new=n, held=0, ttft=first, err=err))
+            if first is not None:
+                pts.append((n, 0, first))
+    for k in ints(a.contexts):
+        for n in ints(a.news):
+            for _ in range(a.repeats):
+                base, body = prompt(k)
+                stream(a.url, a.model, body, 1, a.timeout)                   # the context, held in G1 after
+                k_held = len(base) * BL
+                first, _, usage, err = stream(a.url, a.model, prompt(n, base)[1], 1, a.timeout)
+                rows.append(dict(what='prefill', new=n, held=k_held, ttft=first, err=err,
+                                 cached=((usage or {}).get('prompt_tokens_details') or {}).get('cached_tokens')))
+                if first is not None:
+                    pts.append((n, k_held, first))
+    decode = {}
+    for b in ints(a.batches):
+        got = []
+
+        def one():
+            first, took, usage, err = stream(a.url, a.model, prompt(1024)[1], 256, a.timeout)
+            n = (usage or {}).get('completion_tokens') or 0
+            got.append((took - first) / (n - 1) if first is not None and n > 1 else None)
+        ts = [threading.Thread(target=one) for _ in range(b)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        ok = sorted(x for x in got if x is not None)
+        decode[str(b)] = dict(requests=b, ok=len(ok), median_ns=round(ok[len(ok) // 2] * 1e9) if ok else None)
+        rows.append(dict(what='decode', batch=b, ok=len(ok)))
+    f = fit_prefill(pts)
+    out = dict(b200_load=1, what='compute', url=a.url, model=a.model, points=rows, decode=decode,
+               fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
+    if a.params:
+        P = heldout.case_params(a.params)
+        out['case'] = {k: P[k] for k in ('prefill_a_ns', 'prefill_b_ns', 'prefill_c_fs', 'decode_ns')}
+    json.dump(out, open(a.out, 'w'), indent=1)
+    print(json.dumps(dict(fit=out['fit'], decode=decode, case=out.get('case'))))
+    return 0 if f else 1
+
+
+G1_RE = re.compile(r'GPU KV cache size:\s*([\d,]+)\s*tokens')
+
+
+def g1(a):
+    P = heldout.case_params(a.params)
+    found = G1_RE.findall(open(a.log, errors='replace').read())
+    tokens = int(found[-1].replace(',', '')) if found else None
+    tb = P['g1_token_bytes']
+    case_tokens = (P['g1_bytes'] - P['g1_window_bytes']) // tb if tb else None
+    out = dict(b200_load=1, what='g1', vllm_tokens=tokens, case_tokens=case_tokens,
+               ratio=round(tokens / case_tokens, 4) if tokens and case_tokens else None)
+    print(json.dumps(out))
+    return 0 if tokens else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='what', required=True)
+    r = sub.add_parser('run', help="the case's sessions sent to the engine")
+    c = sub.add_parser('compute', help="the engine's prefill and decode measured")
+    for p in (r, c):
+        p.add_argument('--url', default='http://127.0.0.1:8000')
+        p.add_argument('--model', default='RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic')
+        p.add_argument('--vocab', type=int, default=200000, help='token ids drawn below this')
+        p.add_argument('--timeout', type=float, default=3600.0, help="a request's seconds before it is failed")
+        p.add_argument('-o', '--out', required=True)
+    r.add_argument('--params', nargs='+', required=True, help="the case's parameter files")
+    r.add_argument('--seed', type=int, required=True)
+    src = r.add_mutually_exclusive_group()
+    src.add_argument('--fit', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'trees.fit.json'),
+                     help="the generator's fit (default the kit's trees.fit.json)")
+    src.add_argument('--trace', help="the corpus's common prompt trace: its own sessions in place of the generator's")
+    r.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', help="a load point's value in place of the case's")
+    r.add_argument('--metrics-every', type=float, default=10.0, help='seconds between samples of /metrics (0: none)')
+    r.add_argument('--metrics-url', action='append', default=[], help="another server's metrics to sample")
+    r.add_argument('--drain-s', type=float, default=900.0, help='seconds past W + M to wait for the requests sent')
+    c.add_argument('--lengths', default='1024,4096,16384,65536,131072,262144,524288')
+    c.add_argument('--contexts', default='65536,262144')
+    c.add_argument('--news', default='1024,16384')
+    c.add_argument('--batches', default='1,64,256,1024')
+    c.add_argument('--repeats', type=int, default=3)
+    c.add_argument('--params', nargs='*', default=[], help="the case's parameter files, its constants shown beside")
+    s = sub.add_parser('summary', help='the judged time to first token of runs')
+    s.add_argument('rows', nargs='+')
+    for p in (r, s):
+        p.add_argument('--sla', type=float, default=4.0, help="the SLA's threshold in seconds")
+        p.add_argument('--alpha', type=float, default=0.5, help="the floor's share of it")
+    g = sub.add_parser('g1', help="vLLM's KV cache against the case's G1")
+    g.add_argument('log')
+    g.add_argument('--params', nargs='+', required=True)
+    a = ap.parse_args(argv)
+    return dict(run=run, compute=compute, summary=summary, g1=g1)[a.what](a)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

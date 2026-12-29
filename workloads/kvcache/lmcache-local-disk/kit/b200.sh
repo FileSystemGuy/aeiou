@@ -1,0 +1,314 @@
+#!/bin/sh
+# Brief item 99's runs on a B200 node, hands-off (B200.md): Llama-4-Scout in FP8 at TP 8 on vLLM with LMCache's
+# multi-process server, the KV case's sessions sent to it (b200_load.py), every engine run traced with eBPF.
+#
+#   sh b200.sh check        the node, the tools, the settings, and a capture of `true`; nothing else starts until it passes
+#   sh b200.sh all          every phase in turn, each skipped when done, the results packed after each
+#   sh b200.sh PHASE        one phase: corpus, compute, floor-SEED, floor-corpus-1, floor-g4-1, suite
+#   sh b200.sh status       what is done, failed, and skipped, and the time used
+#   sh b200.sh pack         the results (small) and the traces (large) as two tarballs under OUT/pack/
+#   sh b200.sh stop         end the engine this script started (by its recorded process ids)
+#   sh b200.sh plan         what `all` would run, nothing run (DRY=1)
+#
+# Settings, from the environment or from the file B200_ENV (default ./b200.env), shell assignments:
+#   G3_DIR    a directory on the node's local NVMe, G3 (required); the script writes only under G3_DIR/aeiou-b200-*
+#   G4_DIR    a directory on the shared file system, G4 (required); the script writes only under G4_DIR/aeiou-b200-*
+#   OUT       the results, on a local disk outside G3_DIR and G4_DIR (default $HOME/aeiou-b200); traces need ~50 GB an hour
+#   AEIOU     the unpacked aeiou release (default: four directories above this script)
+#   PY        a Python with vllm, lmcache, and the release's aeiou wheel installed (default python3)
+#   MODEL     (default RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic; gated: HF_TOKEN, or the model already cached)
+#   G2_GB, G3_GB, G4_GB   LMCache's L1 (G2) and its two adapters' capacities (defaults 490, 7680, 7680: the case's)
+#   SEEDS     the floor's seeds, the first run early and the rest last (default "1 2 3 4 5 6")
+#   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
+#   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
+#   HOSTS     hosts for the suite's run across nodes with aeiou-launch (default none: this node alone); each needs
+#             the release at the same AEIOU path and ssh from this node without a password
+#   RESULTS_SHARED   with HOSTS: a directory every host shares, not on G4_DIR's file system (aeiou run's check)
+#   VLLM_ARGS, SERVER_ARGS   more flags of `vllm serve` and of `lmcache server`
+#   COMPUTE_ARGS, LOAD_ARGS  more flags of `b200_load.py compute` and `run` (a short try: LOAD_ARGS="--set measured_s=300")
+#   PORT, SPORT, PROM        vLLM's port, LMCache's, LMCache's metrics' (defaults 8000, 5555, 9400)
+#   READY_S   seconds to wait for the engine to load (default 3600)
+set -u
+KIT=$(cd "$(dirname "$0")" && pwd)
+ENVF=${B200_ENV:-./b200.env}
+[ -f "$ENVF" ] && . "$ENVF"
+AEIOU=${AEIOU:-$(cd "$KIT/../../../.." && pwd)}
+BIN=$AEIOU/bin
+PY=${PY:-python3}
+MODEL=${MODEL:-RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic}
+OUT=${OUT:-$HOME/aeiou-b200}
+G3_DIR=${G3_DIR:-}; G4_DIR=${G4_DIR:-}
+G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7680}; G4_GB=${G4_GB:-7680}
+SEEDS=${SEEDS:-1 2 3 4 5 6}
+BUDGET_H=${BUDGET_H:-0}
+CORPUS=${CORPUS:-1}
+CORPUS_URL=${CORPUS_URL:-https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl}
+HOSTS=${HOSTS:-}; RESULTS_SHARED=${RESULTS_SHARED:-}
+VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
+PORT=${PORT:-8000}; SPORT=${SPORT:-5555}; PROM=${PROM:-9400}
+READY_S=${READY_S:-3600}
+DRY=${DRY:-0}
+CASE=$AEIOU/workloads/kvcache/lmcache-local-disk/cases/agentx-scout-b200
+C=lmcache-local-disk/agentx-scout-b200
+PARAMS="$CASE/llama4-scout.params.json $CASE/b200x8.params.json"
+HOST=$(hostname -s 2>/dev/null || hostname)
+G3=$G3_DIR/aeiou-b200-g3
+G4=$G4_DIR/aeiou-b200-g4-$HOST
+export LMCACHE_TRACK_USAGE=false DO_NOT_TRACK=1 VLLM_NO_USAGE_STATS=1 PYTHONHASHSEED=0
+
+say() { mkdir -p "$OUT"; printf '%s b200: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/b200.log" >&2; }
+x() { say "run: $*"; [ "$DRY" = 1 ] || "$@"; }
+die() { say "error: $*"; exit 1; }
+
+# a directory this script owns, emptied: only a path under G3_DIR or G4_DIR whose last part begins aeiou-b200-
+fresh() {
+    case "$1" in "$G3_DIR"/aeiou-b200-*|"$G4_DIR"/aeiou-b200-*) ;; *) die "refusing to empty $1" ;; esac
+    [ "$DRY" = 1 ] && { say "run: empty $1"; return 0; }
+    rm -rf "$1" && mkdir -p "$1"
+}
+
+# the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
+stack() { # MODE DIR
+    mode=$1; d=$2
+    adapter() { printf '{"type":"fs_native","base_path":"%s","max_capacity_gb":%s,"eviction":{"eviction_policy":"LRU"}}' "$1" "$2"; }
+    kv=""
+    if [ "$mode" != vllm ]; then
+        l2="--l2-adapter $(adapter "$G3" "$G3_GB")"
+        [ "$mode" = g4 ] && l2="$l2 --l2-adapter $(adapter "$G4" "$G4_GB")"
+        # shellcheck disable=SC2086
+        lmcache server --host localhost --port "$SPORT" --prometheus-port "$PROM" --chunk-size 256 \
+            --l1-size-gb "$G2_GB" --eviction-policy LRU $l2 $SERVER_ARGS > "$d/server.log" 2>&1 &
+        echo $! > "$d/server.pid"
+        kv='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"$SPORT"'}}'
+    fi
+    # shellcheck disable=SC2086
+    vllm serve "$MODEL" --port "$PORT" --tensor-parallel-size 8 --max-model-len 1000000 --max-num-seqs 1024 \
+        --enable-prompt-tokens-details ${kv:+--kv-transfer-config "$kv"} $VLLM_ARGS > "$d/vllm.log" 2>&1 &
+    echo $! > "$d/vllm.pid"
+    trap 'kill $(cat "$d/vllm.pid") 2>/dev/null; [ -f "$d/server.pid" ] && kill $(cat "$d/server.pid") 2>/dev/null' TERM INT
+    wait
+}
+
+# start the engine in DIR, under an eBPF capture of its whole process tree when TRACED is 1, and wait until it answers
+start() { # MODE DIR TRACED
+    mode=$1; d=$2
+    mkdir -p "$d"
+    if [ "$3" = 1 ]; then
+        roots="--root $G3"
+        [ "$mode" = g4 ] && roots="$roots --root $G4"
+        hub=${HF_HOME:-$HOME/.cache/huggingface}/hub
+        [ -d "$hub" ] && roots="$roots --root $hub"
+        # shellcheck disable=SC2086
+        set -- "$BIN/aeiou-trace" capture --source ebpf $roots -o "$d/cap" -- sh "$KIT/b200.sh" _stack "$mode" "$d"
+    else
+        set -- sh "$KIT/b200.sh" _stack "$mode" "$d"
+    fi
+    say "run: $* (in the background)"
+    [ "$DRY" = 1 ] && return 0
+    "$@" > "$d/stack.log" 2>&1 &
+    echo $! > "$d/stack.pid"
+    waited=0
+    until curl -sf "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1; do
+        kill -0 "$(cat "$d/stack.pid")" 2>/dev/null || { say "the engine ended before it answered: $d/stack.log, $d/vllm.log"; return 1; }
+        [ "$waited" -ge "$READY_S" ] && { say "the engine did not answer in $READY_S s"; stop_in "$d"; return 1; }
+        sleep "${POLL_S:-10}"; waited=$((waited + ${POLL_S:-10}))
+    done
+    say "the engine answers after $waited s"
+}
+
+stop_in() { # DIR: vLLM first, then the server, then the capture (or the stack) ends by itself
+    d=$1
+    [ "$DRY" = 1 ] && { say "run: stop the engine in $d"; return 0; }
+    for p in vllm server; do
+        [ -f "$d/$p.pid" ] || continue
+        pid=$(cat "$d/$p.pid"); kill "$pid" 2>/dev/null
+        n=0; while kill -0 "$pid" 2>/dev/null && [ $n -lt 180 ]; do sleep 1; n=$((n + 1)); done
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+        rm -f "$d/$p.pid"
+    done
+    [ -f "$d/stack.pid" ] && { pid=$(cat "$d/stack.pid"); n=0
+        while kill -0 "$pid" 2>/dev/null && [ $n -lt 600 ]; do sleep 1; n=$((n + 1)); done; rm -f "$d/stack.pid"; }
+}
+
+hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
+
+# run phase NAME (about HOURS long) as FUNC ARGS, once: DONE, FAILED, or SKIPPED in OUT/NAME/
+phase() { # NAME HOURS FUNC ARGS...
+    name=$1; h=$2; shift 2
+    d=$OUT/$name
+    [ -f "$d/DONE" ] && { say "$name: done before"; return 0; }
+    if [ "$BUDGET_H" != 0 ] && awk -v u="$(hours_used)" -v h="$h" -v b="$BUDGET_H" 'BEGIN{exit !(u + h > b)}'; then
+        mkdir -p "$d"; echo "budget: $(hours_used) h used of $BUDGET_H, this phase about $h h" > "$d/SKIPPED"
+        say "$name: skipped, $(cat "$d/SKIPPED")"; return 0
+    fi
+    mkdir -p "$d"; rm -f "$d/FAILED" "$d/SKIPPED"
+    say "$name: start (about $h h)"
+    if [ "$DRY" = 1 ]; then log=/dev/stderr; else log=$d/phase.log; fi
+    if ( "$@" "$d" ) >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"
+    else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; fi
+    pack_results
+}
+
+ph_corpus() { # DIR
+    x curl -fL --retry 3 -o "$1/traces.jsonl" "$CORPUS_URL" && x "$PY" "$KIT/read_agentx.py" "$1/traces.jsonl" -o "$1/trace.jsonl"
+}
+
+ph_compute() { # DIR
+    start vllm "$1" 0 || return 1
+    x "$PY" "$KIT/b200_load.py" compute --url "http://127.0.0.1:$PORT" --model "$MODEL" --params $PARAMS $COMPUTE_ARGS -o "$1/compute.json"; rc=$?
+    stop_in "$1"
+    x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json"
+    return $rc
+}
+
+ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine whose G3 (and G4) start empty, traced
+    seed=$1; src=$2; mode=$3; d=$4
+    fresh "$G3" || return 1
+    [ "$mode" = g4 ] && { fresh "$G4" || return 1; }
+    trace=""
+    if [ "$src" = corpus ]; then
+        [ -f "$OUT/corpus/DONE" ] || [ "$DRY" = 1 ] || { say "no corpus: run the corpus phase first"; return 1; }
+        trace="--trace $OUT/corpus/trace.jsonl"
+    fi
+    start "$mode" "$d" 1 || return 1
+    # shellcheck disable=SC2086
+    x "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
+        --metrics-url "http://127.0.0.1:$PROM/metrics" $LOAD_ARGS -o "$d/run.jsonl"; rc=$?
+    stop_in "$d"
+    x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json"
+    roots="--root $G3"; [ "$mode" = g4 ] && roots="$roots --root $G4"
+    # shellcheck disable=SC2086
+    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt"
+    return $rc
+}
+
+ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and across HOSTS on G4 when given
+    d=$1; s=$G3_DIR/aeiou-b200-suite
+    x "$BIN/aeiou" dry-run --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 > "$d/dry-run.txt" || return 1
+    fresh "$s" || return 1
+    x "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --root "$s" || return 1
+    x "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 --root "$s" \
+        --expect-demand 5b3806ddaa4308e9 --results "$d/run"; rc=$?
+    [ $rc = 3 ] && rc=0                             # ran, and missed the SLA: a result
+    if [ -n "$HOSTS" ] && [ -z "$RESULTS_SHARED" ]; then
+        say "suite: HOSTS without RESULTS_SHARED: the run across nodes is left out"
+    elif [ -n "$HOSTS" ]; then
+        n=$(echo $HOSTS | wc -w); s4=$G4_DIR/aeiou-b200-suite
+        fresh "$s4" || return 1
+        # shellcheck disable=SC2086
+        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --root "$s4" || return 1
+        # shellcheck disable=SC2086
+        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
+            --root "$s4" --results "$RESULTS_SHARED/aeiou-b200-run$n"; r2=$?
+        [ $r2 = 3 ] && r2=0
+        x cp -r "$RESULTS_SHARED"/aeiou-b200-run$n-* "$d/"
+        [ $rc = 0 ] && rc=$r2
+    fi
+    return $rc
+}
+
+pack_results() {
+    mkdir -p "$OUT/pack"
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    ( cd "$OUT/.." && tar czf "$OUT/pack/b200-results-$HOST.tar.gz.part" --exclude=pack --exclude='*/cap/trace.txt' \
+        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='corpus/*.jsonl' "$(basename "$OUT")" ) &&
+        mv "$OUT/pack/b200-results-$HOST.tar.gz.part" "$OUT/pack/b200-results-$HOST.tar.gz" &&
+        say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"
+}
+
+pack_traces() {
+    mkdir -p "$OUT/pack"
+    caps=$(cd "$OUT" && ls -d */cap 2>/dev/null)
+    [ -n "$caps" ] || { say "no traces to pack"; return 0; }
+    if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi
+    # shellcheck disable=SC2086
+    ( cd "$OUT" && tar cf - $caps | $z > "pack/b200-traces-$HOST.tar.$ext" ) && \
+        ( cd "$OUT/pack" && sha256sum b200-*-"$HOST".tar.* > "SHA256SUMS-$HOST" ) && \
+        say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"
+}
+
+check() {
+    bad=0
+    fail() { say "check: $*"; bad=1; }
+    [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it): sudo -E sh b200.sh ..."
+    [ -n "$G3_DIR" ] && [ -d "$G3_DIR" ] || fail "G3_DIR is not a directory: give one on the node's local NVMe"
+    [ -n "$G4_DIR" ] && [ -d "$G4_DIR" ] || fail "G4_DIR is not a directory: give one on the shared file system"
+    for g in "$G3_DIR" "$G4_DIR"; do
+        [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
+    done
+    for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
+    for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
+    "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
+    command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
+    if command -v nvidia-smi > /dev/null; then
+        n=$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c .)
+        [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"
+        nvidia-smi --query-gpu=name --format=csv,noheader | grep -q B200 || say "check: warning: the GPUs are not B200s: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
+    else fail "nvidia-smi is not on PATH"; fi
+    [ $bad = 0 ] || return 1
+    mkdir -p "$OUT/check"
+    {
+        echo "host $HOST"; uname -a; date -u
+        "$PY" -c 'import vllm, lmcache, aeiou; print("vllm", vllm.__version__); print("lmcache", getattr(lmcache, "__version__", "?")); print("aeiou", getattr(aeiou, "__version__", "?"))'
+        "$BIN/aeiou" --version; "$BIN/aeiou-trace" --version
+        nvidia-smi; df -h "$G3_DIR" "$G4_DIR" "$OUT"; findmnt -T "$G3_DIR"; findmnt -T "$G4_DIR"
+        timedatectl 2>/dev/null; free -g; nproc
+    } > "$OUT/check/node.txt" 2>&1
+    grep -q '^vllm 0.30.0' "$OUT/check/node.txt" || say "check: warning: vLLM is not 0.30.0, the version the kit was written against"
+    grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"
+    free_gb=$(df -P -BG "$G3_DIR" | awk 'NR==2{sub("G","",$4); print $4}')
+    [ "$free_gb" -ge "$G3_GB" ] || say "check: warning: G3_DIR has $free_gb GB free, less than G3_GB $G3_GB: LMCache will fill it first"
+    out_gb=$(df -P -BG "$OUT" | awk 'NR==2{sub("G","",$4); print $4}')
+    [ "$out_gb" -ge 500 ] || say "check: warning: OUT has $out_gb GB free; the traces take about 50 GB an hour of engine"
+    mkdir -p "$G3"
+    x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
+    say "check: passed; the node's facts in $OUT/check/node.txt"
+}
+
+all() {
+    [ -f "$OUT/started" ] || date +%s > "$OUT/started"
+    if [ "$DRY" = 1 ]; then say "plan: the checks are left out (sh b200.sh check runs them)"
+    elif [ ! -f "$OUT/check/DONE" ]; then
+        check || die "the checks failed: nothing started"
+        date -u > "$OUT/check/DONE"
+    fi
+    [ "$CORPUS" = 1 ] && phase corpus 0.2 ph_corpus
+    phase compute 1.0 ph_compute
+    first=${SEEDS%% *}
+    phase "floor-$first" 1.7 ph_floor "$first" fit g3
+    [ "$CORPUS" = 1 ] && phase "floor-corpus-$first" 1.7 ph_floor "$first" corpus g3
+    phase "floor-g4-$first" 1.7 ph_floor "$first" fit g4
+    phase suite 2.0 ph_suite
+    for s in $SEEDS; do [ "$s" = "$first" ] || phase "floor-$s" 1.7 ph_floor "$s" fit g3; done
+    [ "$DRY" = 1 ] || pack_traces
+    status
+}
+
+status() {
+    say "status after $(hours_used) h:"
+    for d in "$OUT"/*/; do
+        n=$(basename "$d"); [ "$n" = pack ] && continue
+        if [ -f "$d/DONE" ]; then s=done; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
+        elif [ -f "$d/SKIPPED" ]; then s="skipped: $(cat "$d/SKIPPED")"; else s="not finished"; fi
+        printf '  %-18s %s\n' "$n" "$s" >&2
+    done
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    _stack) stack "$@" ;;
+    check) mkdir -p "$OUT"; check ;;
+    all) mkdir -p "$OUT"; all ;;
+    plan) DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
+    status) status ;;
+    pack) pack_results; pack_traces ;;
+    stop) for d in "$OUT"/*/; do stop_in "$d"; done ;;
+    corpus) phase corpus 0.2 ph_corpus ;;
+    compute) phase compute 1.0 ph_compute ;;
+    floor-corpus-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-corpus-}" corpus g3 ;;
+    floor-g4-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-g4-}" fit g4 ;;
+    floor-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-}" fit g3 ;;
+    suite) phase suite 2.0 ph_suite ;;
+    *) sed -n '2,13p' "$0" >&2; exit 2 ;;
+esac
