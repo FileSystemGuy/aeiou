@@ -342,6 +342,44 @@ fn a_stopped_datagen_leaves_the_state_for_the_next() {
     holds(&root, &table(&p));
 }
 
+/// What a state's manifest says is on stable storage when it says it: `writing` before the first
+/// file, then the files, flushed, before `complete`; and a run's marker before its first op (RC2
+/// review: nothing of a state was flushed). Seen in the order of the calls.
+#[test]
+fn a_state_is_flushed_before_its_manifest_says_so() {
+    if !std::process::Command::new("strace").args(["-o", "/dev/null", "true"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("skipped: no working strace");
+        return;
+    }
+    let dir = common_tmp("flushed");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root, trace) = (ast.to_str().unwrap(), dir.join("root"), dir.join("trace"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "unit=1000000"];
+    let strace = |cmd: &str, more: &[&str]| -> Vec<String> {
+        let o = std::process::Command::new("strace").args(["-f", "-y", "-e", "trace=openat,rename,unlink,fsync,syncfs,utimensat", "-o"]).arg(&trace)
+            .arg(env!("CARGO_BIN_EXE_aeiou")).arg(cmd).args(args).args(more).env_remove("AEIOU_CONFIG").output().unwrap();
+        ok(&o);
+        std::fs::read_to_string(&trace).unwrap().lines().map(String::from).collect()
+    };
+    let at = |t: &[String], what: &dyn Fn(&str) -> bool| t.iter().enumerate().filter(|(_, l)| what(l)).map(|(i, _)| i).collect::<Vec<_>>();
+    let t = strace("datagen", &["--writers", "1"]);
+    let renames = at(&t, &|l| l.contains(" rename(") && l.contains(state::MANIFEST));
+    let writes = at(&t, &|l| l.contains(" utimensat("));
+    let syncs = at(&t, &|l| l.contains(" syncfs(") && l.contains("/kv>"));
+    let fsyncs = at(&t, &|l| l.contains(" fsync(") && l.contains(".aeiou-state.tmp"));
+    let dirs = at(&t, &|l| l.contains(" fsync(") && l.contains("/kv>"));
+    assert_eq!((renames.len(), fsyncs.len()), (2, 2), "{t:#?}");
+    assert!(fsyncs[0] < renames[0] && dirs[0] > renames[0] && dirs[0] < writes[0], "{t:#?}");
+    assert!(syncs.iter().any(|s| *s > *writes.last().unwrap() && *s < renames[1]) && fsyncs[1] < renames[1], "{t:#?}");
+    let res = crate::common::results("state", "flushed");
+    let t = strace("run", &["--results", res.prefix().to_str().unwrap()]);
+    let marked = at(&t, &|l| l.contains(" rename(") && l.contains(state::DIRTY));
+    let first = at(&t, &|l| l.contains(" openat(") && l.contains("/kv/") && !l.contains(".aeiou"));
+    let flushed = at(&t, &|l| l.contains(" fsync(") && l.contains("/kv>"));
+    assert!(marked.len() == 1 && flushed.iter().any(|f| marked[0] < *f && *f < first[0]), "{t:#?}");
+}
+
 /// A marker the root's manifest says was dealt with is void: the datagen that reset the state ended
 /// between its manifest and the marker's removal (RC2 review).
 #[test]

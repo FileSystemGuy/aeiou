@@ -682,3 +682,13 @@ from the tag. A fix that moves a published number is not here until the user has
   finishes it.
 - **Evidence:** All three files were written after the signal before; fewer than three after,
   exit 143, and the next datagen finishes it.
+
+## 60. A state was reported complete with its files not flushed
+
+- **Where:** `runner/aeiou/src/state.rs`; `datagen.rs`, `syncfs`.
+- **Found by:** Review, the calls read with strace.
+- **Defect:** The file systems were flushed before the state was made and never after, so after
+  a power loss a complete manifest could stand over lost files.
+- **Fix:** Each host flushes them once its share is written, before any manifest says complete.
+- **Evidence:** Strace shows no syncfs between the last write and the manifest before, and one
+  after. A power loss was not tried.

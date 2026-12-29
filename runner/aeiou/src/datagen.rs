@@ -751,7 +751,7 @@ fn write_container(c: &Container, meta: &DsMeta<'_>, file: i64, seed_of: &dyn Fn
 }
 
 /// Flush the filesystem holding `dir` (what `O_DIRECT` left to the page cache, the metadata).
-fn syncfs(dir: &Path) -> Result<()> {
+pub(crate) fn syncfs(dir: &Path) -> Result<()> {
     let d = File::open(dir).with_context(|| format!("opening {}", dir.display()))?;
     if unsafe { libc::syncfs(d.as_raw_fd()) } != 0 {
         let e = std::io::Error::last_os_error();

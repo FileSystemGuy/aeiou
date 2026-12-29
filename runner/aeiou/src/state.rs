@@ -935,6 +935,10 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
         return Ok(Value::Null);
     }
     let done = work.done.into_inner().unwrap();
+    // what `O_DIRECT` left to the page cache, the times, and the unlinks, before any manifest says so
+    for (_, dir, _) in &found {
+        crate::datagen::syncfs(dir)?;
+    }
     let end = unix_ns();
     let mut parts = Vec::new();
     for ((r, dir, _), shared) in found.iter().zip(&shared) {
