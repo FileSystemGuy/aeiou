@@ -353,7 +353,7 @@ def test_cli_writes_json_or_text(tmp_path):
     r = run(str(tr), "--root", "/d")
     assert r.returncode == 0, r.stderr
     doc = json.loads(r.stdout)
-    assert doc["aeiou_digest"] == 2 and doc["trace"] == str(tr)
+    assert doc["aeiou_digest"] == 2 and doc["trace"] == tr.name
     out = tmp_path / "d.json"
     r = run(str(tr), "--root", "/d", "-o", str(out), "--epochs", "3", "--candidates", "500", "--paths")
     assert r.returncode == 0, r.stderr

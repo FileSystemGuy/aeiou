@@ -1048,7 +1048,8 @@ them at the reap, so the reuse-distance histogram of that pair differs within a 
 **`aeiou-trace digest`: the structural summary a fit is made from (added 2026-10-29;
 `DESIGN_REVIEW.md` §3.87, `PROJECT_BRIEF.md` item 47).** The same calls `export` writes,
 through the same resolver, or an exported trace file, reduced to a document that can leave
-the trace's owner (~~`aeiou_digest: 1`~~ `aeiou_digest: 2` since 2026-10-31, below; no raw path unless `--paths`, no data bytes ever):
+the trace's owner (~~`aeiou_digest: 1`~~ `aeiou_digest: 2` since 2026-10-31, below; no raw path unless `--paths`, no data bytes ever;
+its `trace` the file's name, not where it was, since 2026-12-29):
 
 ```
 aeiou-trace digest trace.txt --root /mnt/data [--exclude GLOB]… [--cwd DIR] [--epochs N] [--candidates N] [--paths] [--text]

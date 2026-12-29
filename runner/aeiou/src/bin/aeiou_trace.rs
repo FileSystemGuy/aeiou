@@ -171,7 +171,7 @@ struct DigestArgs {
     /// The files the application could have chosen among (the corpus); default: the distinct paths the trace touched. Decides a pass from a draw when no path repeats
     #[arg(long, value_name = "N", allow_negative_numbers = true)]
     candidates: Option<i64>,
-    /// Include every raw path under each template (the digest otherwise carries templates and counts only)
+    /// Include every raw path under each template, and the trace's own path as given (the digest otherwise carries templates, counts, and the trace's file name only)
     #[arg(long)]
     paths: bool,
     /// The block metrics too in the metrics section, reuse and popularity in blocks of BYTES, as captures taken before 2026-10-22 have them
@@ -409,6 +409,16 @@ fn capture_of(trace: &str, sha: Option<&str>) -> Option<(String, Value)> {
     }
     let name = rec["source"]["name"].as_str()?.to_string();
     Some((name, rec.get("waivers").cloned().unwrap_or(json!([]))))
+}
+
+/// A path as a digest names it: its last `keep` components, for where it was is its owner's; as
+/// it was given with `--paths`.
+fn named(path: &str, keep: usize, paths: bool) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
+    if paths || parts.is_empty() || parts[parts.len().saturating_sub(keep)..].contains(&"..") {
+        return if paths { path.to_string() } else { "trace".into() };
+    }
+    parts[parts.len().saturating_sub(keep)..].join("/")
 }
 
 fn write_out(path: &PathBuf, text: &str) -> Result<()> {
@@ -752,8 +762,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         at = given("at").unwrap_or(at);
         let mut doc = an.document(&o, &answers, Some(&by), Some(&at), header.get("application").unwrap_or(&Value::Null));
         if header.get("trace_sha256").and_then(Value::as_str) != Some(sha.as_str()) {
-            let named = header.get("trace").and_then(Value::as_str).unwrap_or("None");
-            doc["notes"]["answers_trace"] = json!(format!("{path} was answered on another trace ({named}); its answers were checked against this one"));
+            let other = header.get("trace").and_then(Value::as_str).unwrap_or("None");
+            doc["notes"]["answers_trace"] =
+                json!(format!("{} was answered on another trace ({}); its answers were checked against this one", named(path, 1, a.paths), named(other, 1, a.paths)));
         }
         doc
     } else if asking {
@@ -808,10 +819,16 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         }
         an.document(&o, &answers, Some(&by), Some(&at), &application)
     };
-    doc["trace"] = json!(trace);
+    doc["trace"] = json!(named(&trace, 1, a.paths));
     doc["trace_sha256"] = json!(sha);
     if let Some(set) = &input.set {
-        doc["capture_set"] = set.json();
+        let mut set = set.json();
+        let short = |v: &mut Value, keep: usize| *v = json!(named(v.as_str().unwrap_or(""), keep, a.paths));
+        short(&mut set["directory"], 1);
+        for n in set["nodes"].as_array_mut().into_iter().flatten() {
+            short(&mut n["trace"], 2);
+        }
+        doc["capture_set"] = set;
     }
     if let Some((name, waived)) = captured {
         doc["notes"]["capture"] = json!({"source": name, "waived": waived});

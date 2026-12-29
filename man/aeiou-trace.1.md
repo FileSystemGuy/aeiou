@@ -844,8 +844,11 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   the seen count used. At least 1.
 - **--paths**
 
-  Include every raw path under each template. Without it the document carries templates
-  and counts only, which is what leaves the trace's owner.
+  Include every raw path under each template, and the trace's own path as it was given.
+  Without it the document carries templates, counts, the root, and the trace's file name,
+  which is what leaves the trace's owner. A template keeps the letters of its names, all but
+  the digits and the hex keys: a name that says something by itself (`patients/alice.dcm`)
+  is in the document, so read the templates first and leave such paths out with `--exclude`.
 - **--metrics-block** *BYTES*
 
   The block metrics too in the `metrics` section, as `metrics --metrics-block` computes

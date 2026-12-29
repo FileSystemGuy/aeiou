@@ -648,7 +648,9 @@ fn digest_prints_the_document_the_report_or_writes_the_file() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
     let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(doc["aeiou_digest"], 2);
-    assert_eq!(doc["trace"], s(&trace));
+    // the document leaves the trace's owner: the trace's name, never where it was (RC2, 2026-12-29)
+    assert_eq!(doc["trace"], "t.strace");
+    assert!(!text(&o).0.contains(s(&d)), "{}", text(&o).0);
     assert_eq!(doc["trace_sha256"], sha256_of(&trace));
     assert_eq!(doc["sites"][0]["selection"]["verdict"], "consume");
     assert_eq!(doc["metrics"]["aeiou_metrics"], 2);
@@ -657,7 +659,7 @@ fn digest_prints_the_document_the_report_or_writes_the_file() {
     assert_eq!(doc["sites"][0]["facts"][1]["least"], 2);
 
     let (out, _) = text(&tool(&["digest", s(&trace), "--root", "/d", "--no-questions", "--text"]));
-    assert!(out.starts_with(&format!("digest of {}: 72 ops on 1 lane(s) under /d; 1 path template(s), 1 site(s), 0 open question(s)\n", s(&trace))), "{out}");
+    assert!(out.starts_with("digest of t.strace: 72 ops on 1 lane(s) under /d; 1 path template(s), 1 site(s), 0 open question(s)\n"), "{out}");
     assert!(out.contains("    selection: consume; choose refuted: 2 full passes of equal length 12"), "{out}");
 
     let file = d.join("t.digest.json");
@@ -672,6 +674,7 @@ fn digest_prints_the_document_the_report_or_writes_the_file() {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(doc["projection"], serde_json::json!({"epochs": 3, "candidates": 40}));
     assert_eq!(doc["templates"][0]["raw_paths"].as_array().unwrap().len(), 12);
+    assert_eq!(doc["trace"], s(&trace), "with --paths, as it was given");
 
     // an exported trace file carries its root, and digests as its strace
     let exported = d.join("t.jsonl");
@@ -835,6 +838,8 @@ fn a_capture_set_is_read_as_one_capture() {
     assert_eq!((cs["capture_id"].as_str(), cs["status"].as_str()), (Some("job-1"), Some("complete")), "{cs}");
     let n = &cs["nodes"][1];
     assert_eq!((n["rank"].as_i64(), n["offset_s"].as_f64(), n["bound_s"].as_f64(), n["offset_end_s"].as_f64(), n["pids_from"].as_i64()), (Some(1), Some(2.0), Some(0.0002), Some(2.0003), Some(10_000_000)), "{n}");
+    assert_eq!((cs["directory"].as_str(), n["trace"].as_str()), (Some("cap-n0"), Some("cap-n1/trace.txt")), "{cs}");
+    assert!(!text(&o).0.contains(s(&d)), "{}", text(&o).0);
     let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "set").expect("a set site");
     // rank 0's clock interleaves them: one pass over the twelve, in order, two lanes apart
     assert_eq!((site["touches"].as_i64(), site["shares"]["verdict"].as_str(), site["shares"]["lanes"].as_i64()), (Some(12), Some("disjoint"), Some(2)), "{site}");
@@ -1052,7 +1057,12 @@ fn digest_replays_an_answers_file_and_says_when_it_is_another_traces() {
     assert!(doc["notes"].get("answers_trace").is_none());
     std::fs::write(&answers, header("0").to_string()).unwrap();
     let doc: Value = serde_json::from_slice(&tool(&["digest", s(&trace), "--root", "/d", "--answers", s(&answers)]).stdout).unwrap();
-    assert!(doc["notes"]["answers_trace"].as_str().unwrap().contains("was answered on another trace (t)"), "{}", doc["notes"]);
+    assert!(doc["notes"]["answers_trace"].as_str().unwrap().contains("a.answers.json was answered on another trace (t)"), "{}", doc["notes"]);
+    let mut moved = header("0");
+    moved["trace"] = serde_json::json!("/home/owner/study/t.strace");
+    std::fs::write(&answers, moved.to_string()).unwrap();
+    let o = tool(&["digest", s(&trace), "--root", "/d", "--answers", s(&answers)]);
+    assert!(!text(&o).0.contains("/home/owner") && !text(&o).0.contains(s(&d)) && text(&o).0.contains("on another trace (t.strace)"), "{}", text(&o).0);
     for (body, want) in [("{", "a.answers.json: "), ("[]", "not an aeiou_answers: 1 file"), (r#"{"aeiou_answers": 1, "answers": [1]}"#, "answers must be a list of objects")] {
         std::fs::write(&answers, body).unwrap();
         let o = tool(&["digest", s(&trace), "--root", "/d", "--answers", s(&answers)]);

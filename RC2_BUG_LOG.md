@@ -321,3 +321,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The heading of an object log read "aeiou-requests of None seed None gpus None".
 - **Fix:** It is described as the request log it is.
 - **Evidence:** `an_object_log_is_described_as_one` fails before and passes after.
+
+## 27. A digest carried the path of the trace it was made from
+
+- **Where:** `runner/aeiou/src/bin/aeiou_trace.rs`, `digest_cmd`.
+- **Found by:** Review of the digest as a document to publish in place of a trace.
+- **Defect:** Its `trace` was the path as typed: a user's name and directories in a document
+  meant to be given away.
+- **Fix:** The file's name alone, and the last parts alone of a capture set's; `--paths` keeps
+  them as given. The man page says that names in templates stay.
+- **Evidence:** Three tests of trace_tool.rs fail before and pass after.
