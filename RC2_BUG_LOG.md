@@ -51,3 +51,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs`
   fails with the old script and passes with the new. The terabytes themselves were not written:
   the free space is a stand-in `df`'s.
+
+## 4. `HF_HOME` and `HF_TOKEN` set in `b200.env` never reached vLLM
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, the reading of the settings,
+  and `pack_results`.
+- **Found by:** the same review, a stand-in vLLM printing its environment.
+- **Defect:** The file was read without exporting it, so vLLM looked for the gated model in
+  root's own cache, with no token, while the capture watched the `HF_HOME` of the file.
+- **Fix:** What the file sets is exported; the token's value is taken out of every log before
+  the results are packed.
+- **Evidence:** `test_what_b200_env_sets_reaches_vllm_and_a_token_is_in_no_result` fails with
+  the old script and passes with the new.

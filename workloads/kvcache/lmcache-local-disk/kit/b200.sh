@@ -17,6 +17,7 @@
 #   AEIOU     the unpacked aeiou release (default: four directories above this script)
 #   PY        a Python with vllm, lmcache, and the release's aeiou wheel installed (default python3)
 #   MODEL     (default RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic; gated: HF_TOKEN, or the model already cached)
+#   HF_HOME, HF_TOKEN     Hugging Face's cache and token, for vLLM (default root's own ~/.cache/huggingface, and none)
 #   G2_GB, G3_GB, G4_GB   LMCache's L1 (G2) and its two adapters' capacities (defaults 490, 7680, 7680: the case's)
 #   SEEDS     the floor's seeds, the first run early and the rest last (default "1 2 3 4 5 6")
 #   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
@@ -32,7 +33,7 @@
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
-[ -f "$ENVF" ] && . "$ENVF"
+[ -f "$ENVF" ] && { set -a; . "$ENVF"; set +a; }    # exported: HF_HOME and HF_TOKEN are vLLM's to read
 AEIOU=${AEIOU:-$(cd "$KIT/../../../.." && pwd)}
 BIN=$AEIOU/bin
 PY=${PY:-python3}
@@ -278,8 +279,18 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     return $rc
 }
 
+# HF_TOKEN's value taken out of every log and result, were a tool to print it; never on a command line
+redact() {
+    [ -n "${HF_TOKEN:-}" ] || return 0
+    printf '%s\n' "$HF_TOKEN" | grep -rlIF --exclude=trace.txt --exclude-dir=pack --exclude='traces.jsonl' -f - "$OUT" | while IFS= read -r f; do
+        printf 's/%s/<redacted>/g\n' "$(printf '%s' "$HF_TOKEN" | sed 's/[][\/.*^$]/\\&/g')" | sed -i -f /dev/stdin "$f"
+        say "HF_TOKEN's value was in $f: taken out"
+    done
+}
+
 pack_results() {
     mkdir -p "$OUT/pack"
+    redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     ( cd "$OUT/.." && tar czf "$OUT/pack/b200-results-$HOST.tar.gz.part" --exclude=pack --exclude='*/cap/trace.txt' \
         --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='corpus/*.jsonl' "$(basename "$OUT")" ) &&

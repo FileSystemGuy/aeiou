@@ -221,10 +221,11 @@ def test_g1_reads_vllm_s_kv_cache_against_the_case_s(load, tmp_path, capsys):
 SH = KV / "b200.sh"
 FAKE_VLLM = r'''#!PYTHON
 """A stand-in for `vllm serve`: its log's KV cache line, and the endpoints b200_load.py uses."""
-import http.server, json, signal, sys
+import http.server, json, os, signal, sys
 port = int(sys.argv[sys.argv.index("--port") + 1])
 print("INFO GPU KV cache size: 1,000 tokens", flush=True)
 print("ARGS " + " ".join(sys.argv[1:]), flush=True)
+print("HF_HOME %s hf_token=%s" % (os.environ.get("HF_HOME"), os.environ.get("HF_TOKEN")), flush=True)
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -510,6 +511,22 @@ def test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs(no
     r = _sh(dict(env, FAKE_FREE_GB="20", FAKE_FREE_G3="9000"), "floor-1")
     assert "floor-1: skipped" in r.stderr and "OUT has 20 GB free" in r.stderr
     assert not (tmp / "out" / "floor-1" / "vllm.log").exists()
+
+
+def test_what_b200_env_sets_reaches_vllm_and_a_token_is_in_no_result(node):
+    """HF_HOME and HF_TOKEN set in b200.env (B200.md, step 4) are vLLM's; the token's value, were a tool to log it, is
+    taken out of the results before they are packed."""
+    tmp, env = node
+    for k in ("HF_HOME", "HF_TOKEN"):
+        env.pop(k, None)
+    (tmp / "b200.env").write_text("HF_HOME=%s/hf\nHF_TOKEN=hf_SecretSecret1   # the token\n" % tmp)
+    env.pop("B200_ENV")
+    r = _sh(env, "compute", cwd=tmp)
+    log = (tmp / "out" / "compute" / "vllm.log").read_text()
+    assert "compute: done" in r.stderr and "HF_HOME %s/hf hf_token=<redacted>" % tmp in log, log
+    assert "hf_Secret" not in r.stderr
+    (tar,) = (tmp / "out" / "pack").glob("b200-results-*.tar.gz")
+    assert "hf_Secret" not in subprocess.run(["tar", "xzOf", str(tar)], capture_output=True, text=True).stdout
 
 
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
