@@ -943,6 +943,33 @@ fn a_shared_root_moves_to_other_replicas() {
     }
 }
 
+/// A run refused before its first op leaves the state as it was, on the host that refuses and on the
+/// others, whose gate does not open: no marker, and a datagen writes nothing (RC2 review: the marker
+/// came before the last checks, and the state was then written whole again).
+#[test]
+fn a_run_refused_before_the_gate_leaves_the_state_clean() {
+    let dir = common_tmp("refused");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000"];
+    let marker = root.join("kv").join(state::DIRTY);
+    ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    // the run's directory on the storage under test
+    let o = aeiou(&[&["run"], &args[..], &["--results", root.join("res/run").to_str().unwrap()]].concat());
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("apart from the storage under test"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!marker.exists());
+    let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(out.contains("0 written (0 B)"), "{out}");
+    // two hosts, the second refusing after it connected: not given --results
+    all_ok(&two("datagen", &args, &|_| vec![]));
+    let res = crate::common::results("state", "refused");
+    let prefix = res.prefix().to_str().unwrap().to_string();
+    let got = two("run", &args, &|rank| if rank == 0 { vec!["--results".into(), prefix.clone()] } else { vec![] });
+    assert!(got.iter().all(|(ok, out)| !ok && out.contains("this host was not")), "{got:?}");
+    assert!(!marker.exists());
+}
+
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
 /// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
 /// read another host's root is refused, and so is one over roots of two fills.

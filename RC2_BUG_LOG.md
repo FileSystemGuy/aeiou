@@ -702,3 +702,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It flushes the directories it wrote.
 - **Evidence:** `datagen_does_not_open_a_place_it_wrote_nothing_in` exits 1 after writing the
   corpus before, and passes after.
+
+## 62. A run refused before its first op left the state dirty, to be written whole again
+
+- **Where:** `runner/aeiou/src/main.rs`, `run_connected`; `state.rs`, `unmark`.
+- **Found by:** Review of what may refuse after the marker.
+- **Defect:** The marker was written before the cold start, a case's constraints, and the check
+  of the run's directory, any of which may refuse.
+- **Fix:** It comes after every refusal the host makes alone, and is taken back when the gate
+  does not open.
+- **Evidence:** The marker was there after a refused run before; after, none, and the next
+  datagen writes 0 files.

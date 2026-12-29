@@ -1115,6 +1115,14 @@ pub fn fills(roots: &[Root]) -> Vec<String> {
     v
 }
 
+/// Take back the markers `mark` wrote for a run whose gate did not open: no op of it was issued. One
+/// that cannot be removed stays, and the state is reset as after a run.
+pub fn unmark(marked: &[&Root]) {
+    for x in marked {
+        let _ = std::fs::remove_file(x.dir.join(DIRTY));
+    }
+}
+
 /// Mark each state root this host is to mark dirty before the run's first op (rank 0 the shared
 /// ones, every host its own): the run's directory, which holds its order log, so a reset finds
 /// it unasked.

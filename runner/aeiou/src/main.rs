@@ -2401,23 +2401,6 @@ fn run_connected(
             }
         }
     }
-    // the state: checked before connecting; marked dirty now, with the run's directory, before
-    // the first op (rank 0 the roots every host shares, each host its own). The time between
-    // the fill and this run is the submitter's, and reported: what a system did to the state in
-    // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
-    if let Some(roots) = STATE_ROOTS.get() {
-        let now = aeiou::datagen::now_f64();
-        let mut rows = Vec::new();
-        for x in aeiou::state::mark(roots, a.rank, RUN_DIR.get().map(|p| p.as_path()))? {
-            let what = match &x.fill {
-                None => "empty, as this plan's state at time zero is".to_string(),
-                Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
-            };
-            writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", x.dir.display())?;
-            rows.push(serde_json::json!({"root": x.dir, "fill": x.fill, "shared": x.shared, "manifest_sha256": x.manifest_sha256, "gap_s": x.fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
-        }
-        doc.set("state", serde_json::json!(rows));
-    }
     // the paths a trace creates are checked absent by rank 0 alone, after its clean: the other
     // hosts would race it (they check what rank 0 does not prepare, the inputs)
     for t in traces.iter() {
@@ -2469,10 +2452,35 @@ fn run_connected(
         }
         _ => None,
     };
+    // the state: checked before connecting; marked dirty now, with the run's directory (rank 0 the
+    // roots every host shares, each host its own): after every refusal this host makes alone, so a
+    // run refused changes nothing, and before its `ready`, so before any op of any host. Should
+    // another host refuse, the gate does not open and the marker is taken back. The time between
+    // the fill and this run is the submitter's, and reported: what a system did to the state in
+    // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
+    let mut marked = Vec::new();
+    if let Some(roots) = STATE_ROOTS.get() {
+        let now = aeiou::datagen::now_f64();
+        let mut rows = Vec::new();
+        marked = aeiou::state::mark(roots, a.rank, RUN_DIR.get().map(|p| p.as_path()))?;
+        for x in &marked {
+            let what = match &x.fill {
+                None => "empty, as this plan's state at time zero is".to_string(),
+                Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
+            };
+            writeln!(out, "state root {}: {what}; marked dirty until `aeiou datagen` resets it", x.dir.display())?;
+            rows.push(serde_json::json!({"root": x.dir, "fill": x.fill, "shared": x.shared, "manifest_sha256": x.manifest_sha256, "gap_s": x.fill.as_ref().and_then(|f| f["end"].as_f64()).map(|e| now - e)}));
+        }
+        doc.set("state", serde_json::json!(rows));
+    }
+    out.flush()?;
     let mut started = aeiou::clock::wall_s();
     let mut since = std::time::Instant::now();
     if let Some(t) = tcp {
-        let (t0, hosts) = t.ready().map_err(|e| anyhow!("start gate: {e:#}"))?;
+        let (t0, hosts) = t.ready().map_err(|e| {
+            aeiou::state::unmark(&marked);
+            anyhow!("start gate: {e:#}")
+        })?;
         started = t0;
         since = std::time::Instant::now();
         writeln!(out, "start gate: {} host(s) ready: {}", hosts.len(), hosts.join(", "))?;
