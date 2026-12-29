@@ -1254,6 +1254,177 @@ fn full_passes(epochs: &[Vec<u32>]) -> &[Vec<u32>] {
     if epochs[epochs.len() - 1].len() == epochs[0].len() { epochs } else { &epochs[..epochs.len() - 1] }
 }
 
+fn ln_fact(n: u64) -> f64 {
+    if n < 256 {
+        return (2..=n).map(|i| (i as f64).ln()).sum();
+    }
+    let x = n as f64;
+    x * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI * x).ln() + 1.0 / (12.0 * x)
+}
+
+/// The chance that a standard normal falls below `z` (Abramowitz and Stegun 7.1.26, to 1e-7).
+fn normal_below(z: f64) -> f64 {
+    let x = z.abs() / std::f64::consts::SQRT_2;
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    let tail = 0.5 * poly * (-x * x).exp();
+    if z < 0.0 { tail } else { 1.0 - tail }
+}
+
+/// The fewest paths whose touches' spread is judged by its normal approximation.
+const MANY_PATHS: usize = 30;
+
+/// The chance that a draw with replacement which touches these paths, `counts` touches each,
+/// touches them as evenly or more: given the paths it touched, it is the same whatever corpus
+/// they were drawn from. Exact for fewer than `MANY_PATHS` whose touches differ by one at most,
+/// 1 (not judged) where they differ by more; from there on, by the spread of the touches (their
+/// squared distance from the mean) against that of Poisson counts of at least 1.
+fn p_even(counts: &[u64]) -> f64 {
+    let (d, k) = (counts.len(), counts.iter().sum::<u64>());
+    let (least, most) = (counts.iter().min().copied().unwrap_or(0), counts.iter().max().copied().unwrap_or(0));
+    if d < 2 || most < 2 {
+        return 1.0;
+    }
+    if d < MANY_PATHS {
+        if most - least > 1 {
+            return 1.0;
+        }
+        // the ways to touch `r` of the paths `most` times and the rest once fewer, over the ways
+        // to touch every one of them
+        let r = counts.iter().filter(|&&c| c == most).count() as u64;
+        let ways = ln_fact(k) - r as f64 * ln_fact(most) - (d as u64 - r) as f64 * ln_fact(most - 1);
+        let choices = ln_fact(d as u64) - ln_fact(r) - ln_fact(d as u64 - r);
+        let mut hit = vec![0.0f64; d + 1]; // the chance of each number of paths touched, draw by draw
+        hit[0] = 1.0;
+        for _ in 0..k.min(100 * d as u64) {
+            for j in (1..=d).rev() {
+                hit[j] = hit[j] * j as f64 / d as f64 + hit[j - 1] * (d - j + 1) as f64 / d as f64;
+            }
+            hit[0] = 0.0;
+        }
+        return (ways + choices - k as f64 * (d as f64).ln() - hit[d].ln()).exp().min(1.0);
+    }
+    let m = k as f64 / d as f64;
+    let spread: f64 = counts.iter().map(|&c| (c as f64 - m).powi(2)).sum();
+    // the count's moments about its mean: the Poisson's own once a 0 is out of the question
+    let (v, m3, m4) = if m > 40.0 {
+        (m, m, m + 3.0 * m * m)
+    } else {
+        let (mut lo, mut hi) = (0.0, m);
+        for _ in 0..80 {
+            let l = 0.5 * (lo + hi);
+            if l / -f64::exp_m1(-l) < m { lo = l } else { hi = l }
+        }
+        let l = 0.5 * (lo + hi);
+        let (mut p, mut at) = (l / f64::exp_m1(l), [0.0f64; 3]);
+        for c in 1..400 {
+            let x = c as f64 - m;
+            for (i, a) in at.iter_mut().enumerate() {
+                *a += p * x.powi(i as i32 + 2);
+            }
+            p *= l / (c + 1) as f64;
+        }
+        (at[0], at[1], at[2])
+    };
+    let var = m4 - v * v - m3 * m3 / v; // the spread's, a path, the touches' sum given
+    if !(var > 1e-12) {
+        return 1.0;
+    }
+    normal_below((spread - (d - 1) as f64 * v) / (d as f64 * var).sqrt())
+}
+
+/// The passes over `d` paths, more than `seen`, whose equal touches refute a draw.
+fn passes_to_decide(d: usize, seen: u64) -> u64 {
+    let mut e = seen + 1;
+    while e < 100 && p_even(&vec![e; d]) >= P_REFUTE {
+        e += 1;
+    }
+    e
+}
+
+/// The chance below which touches that differ by two or more are too even for a draw: stricter
+/// than `P_REFUTE`, for they show no pass, and a draw that came out even by chance is to be
+/// called one.
+const P_UNEVEN: f64 = 0.001;
+
+/// A set's touches as passes that may overlap (RC2, 2026-12-29): prefetch and several workers
+/// begin a pass before the last one ends, which cuts the greedy passes short, so the k-th touch
+/// of every path is taken as pass k's.
+struct Passes {
+    least: u64,
+    most: u64,
+    /// The longest stretch of touches from a pass's first to the end of the pass before it.
+    overlap: i64,
+    /// `overlap` is less than a pass, and no pass begins before the one two before it ends.
+    apart: bool,
+    /// `p_even` of the paths' touches.
+    p: f64,
+}
+
+impl Passes {
+    fn of(paths: &[u32]) -> Passes {
+        let mut seen: HashMap<u32, u64> = HashMap::default();
+        let mut span: Vec<(i64, i64)> = Vec::new(); // each pass's first and last touch
+        for (i, &p) in paths.iter().enumerate() {
+            let c = seen.entry(p).or_insert(0);
+            match span.get_mut(*c as usize) {
+                Some(s) => s.1 = i as i64,
+                None => span.push((i as i64, i as i64)),
+            }
+            *c += 1;
+        }
+        let counts: Vec<u64> = seen.values().copied().collect();
+        let overlap = span.windows(2).map(|w| (w[0].1 - w[1].0 + 1).max(0)).max().unwrap_or(0);
+        let apart = overlap < counts.len() as i64 && span.windows(3).all(|w| w[0].1 < w[2].0);
+        Passes { least: counts.iter().min().copied().unwrap_or(0), most: counts.iter().max().copied().unwrap_or(0), overlap, apart, p: p_even(&counts) }
+    }
+
+    /// Every path touched as often as the others, or once less, the last pass cut short.
+    fn even(&self) -> bool {
+        self.most - self.least <= 1
+    }
+
+    fn refute_a_draw(&self) -> bool {
+        self.p < if self.even() { P_REFUTE } else { P_UNEVEN }
+    }
+
+    /// The passes the touches show to be whole.
+    fn whole(&self) -> u64 {
+        if self.least == self.most { self.most } else { self.most - 1 }
+    }
+
+    /// Why a draw is refuted, over `d` paths.
+    fn why(&self, d: i64) -> String {
+        let times = match (self.least == self.most, self.even()) {
+            (true, _) => format!("{} times each", self.most),
+            (_, true) => format!("{} or {} times each", self.least, self.most),
+            _ => format!("{} to {} times each", self.least, self.most),
+        };
+        let p = if self.p < 1e-6 { "below 1e-06".to_string() } else { fmt_g(self.p, 2) };
+        format!("{d} paths touched {times}, as evenly as a draw with replacement touches them with probability {p}")
+    }
+}
+
+/// Whether greedy passes are a permutation's as they stand: two or more of one length, over
+/// about as many paths.
+fn equal_passes(full: &[Vec<u32>], d: i64) -> bool {
+    full.len() >= 2 && full.iter().all(|e| e.len() == full[0].len()) && (d as f64) < 1.5 * full[0].len() as f64
+}
+
+/// The whole passes a set's touches show: the greedy ones, or, where passes overlap, the times
+/// every path was touched.
+fn passes_shown(paths: &[u32]) -> i64 {
+    let epochs = epochs_of(paths);
+    let full = full_passes(&epochs);
+    let d = paths.iter().collect::<HashSet<_>>().len() as i64;
+    let n = full.len() as i64;
+    if n < 2 || equal_passes(full, d) {
+        return n;
+    }
+    let ps = Passes::of(paths);
+    if ps.even() || ps.refute_a_draw() { n.min(ps.whole() as i64) } else { n }
+}
+
 fn top_share(mut counts: Vec<u64>, total: f64) -> f64 {
     let top = 1.max((counts.len() as f64 / 10.0).ceil() as usize);
     counts.sort_unstable_by(|a, b| b.cmp(a));
@@ -1299,7 +1470,7 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, not
     }
     let l = lengths[0];
     let equal = lengths.iter().all(|&x| x == l);
-    if full.len() >= 2 && equal && (d as f64) < 1.5 * l as f64 {
+    if equal_passes(full, d) {
         out["verdict"] = json!("consume");
         out["consistent"] = json!(["consume"]);
         out["consume"] = json!({"epoch": l});
@@ -1327,6 +1498,31 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, not
         out["choose"] = choose;
         out["consistent"] = json!(["consume", "choose"]);
         out["settles"] = json!(format!("a second full pass: the same length {l} again is a permutation over the set; an earlier repeat, a draw with replacement from about {implied} candidates"));
+        return out;
+    }
+    // greedy passes that are not a permutation's: passes that overlap, or a draw
+    let ps = Passes::of(paths);
+    if ps.refute_a_draw() {
+        out["consistent"] = json!(["consume"]);
+        let mut why = ps.why(d);
+        if ps.even() && ps.apart {
+            out["verdict"] = json!("consume");
+            out["consume"] = json!({"epoch": d, "overlap": ps.overlap});
+            out["settles"] = json!("decided");
+            why += &format!("; the passes overlap, over at most {} touches at a boundary, as prefetch and several workers make them", ps.overlap);
+        } else {
+            out["settles"] = json!("a trace whose passes do not overlap (one worker, no prefetch), or the application's sampler: the touches are too even for a draw with replacement, and show no pass that touches each path once");
+        }
+        out["refuted"]["choose"] = json!(why);
+        return out;
+    }
+    // too few touches to tell passes that overlap from a draw; where the last is not whole,
+    // those that would overlap by more than half the set are taken for a draw
+    if ps.even() && (ps.least == ps.most || 2 * ps.overlap <= d) {
+        out["choose"] = choose;
+        out["consume"] = json!({"epoch": d, "overlap": ps.overlap});
+        out["consistent"] = json!(["consume", "choose"]);
+        out["settles"] = json!(format!("{} passes over the {d} paths: each touched as often as the others is a permutation whose passes overlap; touches that differ by two or more, a draw with replacement", passes_to_decide(d as usize, ps.most)));
         return out;
     }
     out["verdict"] = json!("choose");
@@ -1725,7 +1921,7 @@ fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
         }
         "passes" if part.kind == "set" => {
             let paths: Vec<u32> = part.paths(tp).collect();
-            let n = full_passes(&epochs_of(&paths)).len() as i64;
+            let n = passes_shown(&paths);
             Some((n, format!("the trace shows {n} full passes over the set")))
         }
         "passes" => {
@@ -2689,6 +2885,9 @@ impl Analysis {
                         let why = format!("the trace decided {verdict}: {}", evidence(q, v, ans_s));
                         reject(&mut rejected, i, why);
                     }
+                } else if v["refuted"].get(ans_s).is_some_and(Value::is_string) {
+                    let why = format!("the trace refuted {ans_s}: {}", evidence(q, v, ans_s));
+                    reject(&mut rejected, i, why);
                 } else {
                     let e = record(&mut asserted, p, a, "question", ans.clone());
                     let mut mine = Map::new();
@@ -3248,6 +3447,135 @@ mod tests {
         assert_eq!(s["shares"]["verdict"], "same");
     }
 
+    /// Numbers below the argument, the same for one seed (xorshift).
+    fn numbers(seed: u64) -> impl FnMut(usize) -> usize {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        move |n| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 16) as usize % n
+        }
+    }
+
+    fn shuffled(mut v: Vec<usize>, r: &mut impl FnMut(usize) -> usize) -> Vec<usize> {
+        for i in (1..v.len()).rev() {
+            v.swap(i, r(i + 1));
+        }
+        v
+    }
+
+    /// The set of files read whole in this order, by two lanes in turn.
+    fn set_of(ids: &[usize]) -> Value {
+        first_set(&ids.iter().enumerate().map(|(k, i)| (100 + (k % 2) as u32, format!("s/{i:04}.bin"))).collect::<Vec<_>>())
+    }
+
+    /// Passes that overlap (prefetch, several workers) are passes still (RC2, 2026-12-29): four
+    /// shuffles of 64 files, one pair swapped at each boundary, read as a draw with replacement
+    /// ("passes of unequal length 8-63"), every file touched exactly four times.
+    #[test]
+    fn passes_that_overlap_are_not_a_draw() {
+        let r = &mut numbers(1);
+        let mut ids: Vec<usize> = vec![];
+        for _ in 0..4 {
+            ids.extend(shuffled((0..64).collect(), r));
+        }
+        for b in [64, 128, 192] {
+            ids.swap(b - 1, b);
+        }
+        let s = set_of(&ids);
+        let sel = &s["selection"];
+        assert!(s["epochs"].as_array().unwrap().len() > 4, "the greedy passes are not the passes: {}", s["epochs"]);
+        assert_eq!((sel["verdict"].as_str(), sel["consume"].clone()), (Some("consume"), json!({"epoch": 64, "overlap": 2})), "{sel}");
+        assert!(sel["refuted"]["choose"].as_str().unwrap().contains("the passes overlap"), "{sel}");
+        assert_eq!(s["facts"][1]["least"], 4, "four passes, not the greedy ones' count: {}", s["facts"]);
+
+        // the last pass cut short
+        ids.truncate(64 * 3 + 40);
+        let s = set_of(&ids);
+        assert_eq!((s["selection"]["verdict"].as_str(), s["facts"][1]["least"].as_i64()), (Some("consume"), Some(3)), "{}", s["selection"]);
+
+        // four copies of the list shuffled as one: too even for a draw, and no pass to be seen
+        let ids = shuffled((0..256).map(|i| i % 64).collect(), r);
+        let sel = &set_of(&ids)["selection"];
+        assert_eq!((sel["verdict"].as_str(), sel["consistent"].clone()), (Some("undecided"), json!(["consume"])), "{sel}");
+        assert!(sel["refuted"]["choose"].is_string(), "{sel}");
+
+        // passes that leave a different few out, and overlap
+        let mut ids: Vec<usize> = vec![];
+        for _ in 0..5 {
+            ids.extend(shuffled((0..100).collect(), r).into_iter().take(96));
+        }
+        for b in [96, 192, 288, 384] {
+            ids[b - 6..b + 6].reverse();
+        }
+        let sel = &set_of(&ids)["selection"];
+        assert_eq!((sel["verdict"].as_str(), sel["consistent"].clone()), (Some("undecided"), json!(["consume"])), "{sel}");
+
+        // three files twice, overlapping: a draw does as much one time in six
+        let sel = &set_of(&[0, 1, 0, 2, 1, 2])["selection"];
+        assert_eq!((sel["verdict"].as_str(), sel["consistent"].clone()), (Some("undecided"), json!(["consume", "choose"])), "{sel}");
+        assert!(sel["settles"].as_str().unwrap().starts_with("6 passes"), "{sel}");
+    }
+
+    /// And a draw is a draw: uniform, over a corpus larger than what it touched, or of files of
+    /// more than one weight.
+    #[test]
+    fn a_draw_with_replacement_is_still_one() {
+        for seed in 1..40 {
+            let r = &mut numbers(seed);
+            for (n, k) in [(64, 256), (50, 120), (400, 600), (12, 60)] {
+                let ids: Vec<usize> = (0..k).map(|_| r(n)).collect();
+                let sel = &set_of(&ids)["selection"];
+                assert_eq!(sel["verdict"], "choose", "seed {seed}, {k} of {n}: {sel}");
+            }
+            // 8 files of 64 weighing four times the others, each pass a shuffle of the weighted list
+            let list: Vec<usize> = (0..64).chain((0..8).cycle().take(24)).collect();
+            let mut ids = vec![];
+            for _ in 0..4 {
+                ids.extend(shuffled(list.clone(), r));
+            }
+            let sel = &set_of(&ids)["selection"];
+            assert_eq!(sel["verdict"], "choose", "seed {seed}, two weights: {sel}");
+        }
+    }
+
+    /// The chance of touches this even, against its value counted out: 8 draws that touch 4
+    /// paths touch each twice in 2520 of 40,824 ways.
+    #[test]
+    fn the_chance_of_even_touches() {
+        assert!((p_even(&[2; 4]) - 2520.0 / 40824.0).abs() < 1e-9);
+        assert!((p_even(&[2, 1, 1]) - 1.0).abs() < 1e-9, "four draws that touch three paths fall no other way");
+        assert_eq!(p_even(&[5, 1, 1]), 1.0, "too few paths to judge an uneven one");
+        assert!(p_even(&[4; 64]) < 1e-6 && p_even(&[1000; 64]) < 1e-6);
+        // two repeats in 100 touches say nothing
+        let mut c = vec![1u64; 98];
+        c[0] = 2;
+        c[1] = 2;
+        assert!(p_even(&c) > 0.3, "{}", p_even(&c));
+        // the exact and the approximate agree where they meet
+        assert!(p_even(&[2; 29]) < 1e-3 && p_even(&[2; 30]) < 1e-3);
+        // three paths e times each: 9.3 % at 3, 6.7 % at 4, 5.3 % at 5, 4.4 % at 6
+        assert_eq!(passes_to_decide(3, 2), 6);
+    }
+
+    /// An answer the trace refuted is refused, though the verdict stays undecided.
+    #[test]
+    fn an_answer_the_trace_refutes_is_refused() {
+        let r = &mut numbers(3);
+        let mut calls = vec![];
+        for i in shuffled((0..256).map(|i| i % 64).collect(), r) {
+            calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s/{i:04}.bin\", O_RDONLY) = 3</d/s/{i:04}.bin>")));
+            calls.push((100, format!("read(3</d/s/{i:04}.bin>, \"\"..., 100) = 100")));
+            calls.push((100, format!("close(3</d/s/{i:04}.bin>) = 0")));
+        }
+        let ask = |answer: &str| doc_answered(&calls, &[json!({"template": "s/{a:04}.bin", "question": "selection", "answer": answer})]);
+        let doc = ask("choose");
+        assert_eq!(doc["asserted"], json!([]));
+        assert!(doc["rejected"][0]["why"].as_str().unwrap().starts_with("the trace refuted choose: "), "{}", doc["rejected"]);
+        assert_eq!(ask("consume")["asserted"][0]["answer"], "consume");
+    }
+
     /// The bulk write sites of an strace of `(pid, line)`, a millisecond apart: each line a call
     /// with its fd 3 bound to the path in the open before it.
     fn bulk_sites(calls: &[(u32, String)]) -> Vec<Value> {
@@ -3259,6 +3587,10 @@ mod tests {
     }
 
     fn doc_of_calls(calls: &[(u32, String)]) -> Value {
+        doc_answered(calls, &[])
+    }
+
+    fn doc_answered(calls: &[(u32, String)], answers: &[Value]) -> Value {
         let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
         for (pid, c) in calls {
             text += &format!("{pid} {t:.6} {c} <0.000010>\n");
@@ -3267,7 +3599,7 @@ mod tests {
         let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
         let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
         let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
-        an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null)
+        an.document(&Opts { epochs: 1, candidates: None, paths: false }, answers, None, None, &Value::Null)
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

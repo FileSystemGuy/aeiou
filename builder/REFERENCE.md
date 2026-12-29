@@ -1073,7 +1073,12 @@ three verdicts, each either decided or `undecided` with `settles`, the evidence 
 decide it: `selection` between `consume` (a permutation pass, each path once per pass) and
 `choose` (a draw with replacement), from the passes the path sequence shows (greedy: a pass
 ends at the first path it already holds) and, with no repeat, from the birthday bound at 5 %
-against `--candidates`, the corpus size; `order` within a pass, `sequential`, `permuted`, or
+against `--candidates`, the corpus size (*since 2026-12-29:* passes that overlap, as prefetch
+and several workers make them, cut the greedy ones short, so where those are unequal the paths'
+touches decide: every path touched equally often, or once less where the last pass is cut
+short, is `consume` with its `overlap` when a draw with replacement touches its paths that evenly
+less than 5 % of the time, and `undecided` when it may, or when the touches are too even for a
+draw and still show no pass; anything else is `choose`); `order` within a pass, `sequential`, `permuted`, or
 `other` (*since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
 paths' natural order, with its `step`, the merged order shown beside it, and the set's
 `shares` among its lanes); `size` per open, `constant`, `per-path`, or `drawn`. `open`: every undecided verdict

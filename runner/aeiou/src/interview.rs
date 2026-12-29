@@ -291,7 +291,13 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
         let n = loop {
             let Some(line) = io.ask(&format!("answer [1-{}]: ", cands.len() + 1)) else { finish!() };
             match number(line.trim()) {
-                Some(k) if k >= 1 && k as usize <= cands.len() + 1 => break k as usize,
+                Some(k) if k >= 1 && k as usize <= cands.len() + 1 => {
+                    let refuted = cands.get(k as usize - 1).and_then(|c| Some((c, s[it["question"].as_str()?]["refuted"].get(c)?.as_str()?)));
+                    match refuted {
+                        Some((c, why)) => io.say(&format!("  the trace refuted {c}: {why}")),
+                        None => break k as usize,
+                    }
+                }
                 _ => io.say(&format!("  a number from 1 to {}", cands.len() + 1)),
             }
         };

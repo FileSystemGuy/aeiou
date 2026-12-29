@@ -245,3 +245,18 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** On the tmpfs the application died with 135 ("Bus error") before; after, the
   capture is refused, and with `--requests-buffer 1MiB` it ends 0. The test of the cut died of
   signal 7 before and passes.
+
+## 20. Passes over a sample set that overlap were called a draw with replacement
+
+- **Where:** `runner/aeiou/src/digest.rs`, `selection`; `interview.rs`.
+- **Found by:** Review of the digest; four shuffles of 64 files with one pair swapped at each
+  boundary.
+- **Defect:** A pass was taken to end at the first repeat, so passes a few files out of step, as
+  a loader with several workers makes, had unequal lengths, which was read as refuting a
+  permutation.
+- **Fix:** Where the passes are unequal the evenness of the touches decides: too even for a draw
+  with replacement (under 5 %) is `consume` with its `overlap` or undecided, too few touches is
+  undecided with what would settle it, else `choose`.
+- **Evidence:** That trace said `choose` before and `consume`, epoch 64, overlap 2 after; 156
+  true draws and 39 weighted sets still say `choose`; the exact chance was checked against a
+  separate count.
