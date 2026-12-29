@@ -2,6 +2,7 @@
 streams, and `b200.sh`, the driver of the runs, its checks and plan without a GPU."""
 from __future__ import annotations
 
+import collections
 import http.server
 import importlib
 import json
@@ -170,6 +171,37 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     threading.Timer(0.3, stop.set).start()
     load.sample_metrics([engine.url + "/metrics"], 0.1, str(tmp_path / "run.jsonl.metrics"), stop)
     assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
+
+
+def test_the_sessions_in_several_processes_send_the_same_requests_and_write_the_same_rows(load, engine, tmp_path):
+    """One process and three over the case's own sessions, a small load: a session's requests are the same, in the same
+    order where one waits for another, with the same prompts, and the summary counts them alike."""
+    got = []
+    for procs in (1, 3):
+        engine.seen.clear()
+        out = tmp_path / ("run%d.jsonl" % procs)
+        r = subprocess.run([sys.executable, str(KV / "b200_load.py"), "run", "--params", *map(str, PARAMS), "--seed", "3", "--url", engine.url,
+                            "--set", "warmup_s=1", "--set", "measured_s=5", "--set", "sessions_copy=2000", "--vocab", "5000", "--drain-s", "20",
+                            "--metrics-every", "0.5", "--procs", str(procs), "-o", str(out)],
+                           capture_output=True, text=True, timeout=120, env=dict(os.environ, PYTHONPATH=str(ROOT / "builder")))
+        assert r.returncode == 0, r.stdout + r.stderr
+        head, *rows, summ = [json.loads(x) for x in out.read_text().splitlines()]
+        assert head["sessions"] >= 6 and summ["summary"]["sessions"] == head["sessions"]
+        assert summ["summary"]["issued"] == len(rows) and summ == json.loads(r.stdout)
+        assert summ["ttft"]["n"] == sum(q["judged"] for q in rows)
+        assert "# t=" in (tmp_path / (out.name + ".metrics")).read_text()
+        prompts = collections.Counter(json.dumps(b["prompt"]) for _, b in engine.seen)
+        got.append(({(q["s"], q["id"]): q for q in rows}, prompts))
+    D, P = json.loads((KV / "trees.fit.json").read_text()), head["params"]
+    hwm = P["warmup_s"] + P["measured_s"]
+    waits = {(s, q["id"]): q["after"] for s, _, fl, _, _ in load.heldout.point_sessions(D, 3, head["sessions"], hwm, match=True) for _, q in fl}
+    (one, sent1), (many, sent3) = got
+    for a, b in ((one, many), (many, one)):
+        assert len(a) > 10 and {k for k, q in a.items() if q["issue"] < hwm - 1.5} <= set(b)      # but for the window's last requests
+        for k, q in a.items():
+            assert all(q["issue"] >= a[k[0], j]["end"] + d - 0.01 for j, d in waits[k])           # after what it waits for
+            assert k not in b or [q[x] for x in ("g", "prompt", "out", "sent_prompt")] == [b[k][x] for x in ("g", "prompt", "out", "sent_prompt")]
+    assert sum(((sent1 - sent3) + (sent3 - sent1)).values()) == len(set(one) ^ set(many))         # the same tokens
 
 
 def test_a_run_refuses_a_history_and_a_dead_engine_is_an_error_a_request(load, monkeypatch, tmp_path):

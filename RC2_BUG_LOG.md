@@ -1152,3 +1152,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A `null` on an optional key is the key left out, as the rule says, in both; a list
   for an object is refused.
 - **Evidence:** 701 verdicts and 14 messages differed before; none after.
+
+## 105. The B200 load client's own CPU was in the time to first token it reports
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200_load.py`.
+- **Found by:** Review of where the client takes its clock.
+- **Defect:** Every session shared one Python process, so a token waited for that process before
+  it was timed.
+- **Fix:** The sessions run in eight processes (`--procs`), sending the same requests and
+  writing the same rows.
+- **Evidence:** On a loaded laptop with 170 streams the median went from 0.135 s to 0.08 and
+  0.10 s and the requests issued about doubled; the p99 was not shown to be better there.

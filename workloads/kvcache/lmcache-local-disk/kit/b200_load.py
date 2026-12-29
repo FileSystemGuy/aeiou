@@ -4,7 +4,7 @@ constants, and its G1 can be judged against a real engine rather than the roofli
 
     python b200_load.py run --params CASE.params.json... --seed S [--fit trees.fit.json | --trace CORPUS]
                             [--url http://127.0.0.1:8000] [--model NAME] [--set NAME=VALUE]... [--vocab 200000]
-                            [--metrics-every 10] [--metrics-url URL]... [--drain-s 900] -o OUT.jsonl
+                            [--metrics-every 10] [--metrics-url URL]... [--drain-s 900] [--procs 8] -o OUT.jsonl
     python b200_load.py compute [--url ...] [--model NAME] [--lengths 1024,...] [--contexts 65536,...]
                                 [--news 1024,16384] [--batches 1,64,256,1024] [--repeats 3] [--params ...] -o OUT.json
     python b200_load.py summary OUT.jsonl... [--sla 4.0] [--alpha 0.5]
@@ -26,7 +26,9 @@ that share blocks send the same tokens and vLLM's prefix cache and LMCache see t
 with `max_tokens` the request's `out` and `ignore_eos`, streamed: the time to first token is from the request's send to
 the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request, after a header
 line, and a summary line last; with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is
-written every so many seconds beside OUT, `OUT.metrics`.
+written every so many seconds beside OUT, `OUT.metrics`. The sessions are shared among `--procs` processes on one
+clock, each session whole in one (no request waits for another session's): in one Python process the reading of the
+other requests' streams added 0.1 to 0.2 s to a first token at p99 at the case's 170 streams (2026-12-29).
 
 `compute`: vLLM alone (no LMCache), its prefix cache on, one request at a time: each length's prefill (a prompt of new
 tokens, one output token), each context's prefill of new tokens after it (the context sent first and held in G1), and
@@ -41,14 +43,17 @@ the case's own values when `--params` is given.
 """
 import argparse
 import array
+import ctypes
 import heapq
 import http.client
 import itertools
 import json
 import math
+import multiprocessing
 import os
 import random
 import re
+import signal
 import sys
 import threading
 import time
@@ -96,6 +101,8 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0):
         for line in r:
             if not line.startswith(b'data: '):
                 continue
+            if first is not None and b'"completion_tokens"' not in line and b'[DONE]' not in line:
+                continue                                # a later token: neither the first nor the usage, so not parsed
             data = line[6:].strip()
             if data == b'[DONE]':
                 break
@@ -148,6 +155,7 @@ class Load:
         self.ARR = max(1, (P['sessions_copy'] * self.HWM + P['life_s'] // 2) // P['life_s'])
         n = len(D['trees']) if corpus is None else len(corpus.off)
         self.same = heldout.abstract_sessions(a.seed, self.ARR, self.HWM, n)
+        self.mine = sorted(range(self.ARR), key=lambda s: self.same[s][0])     # this process's sessions, by arrival
         self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
         self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
         self.inflight, self.fed, self.t0 = 0, False, None
@@ -164,7 +172,7 @@ class Load:
 
     def feed(self):
         """Draw each session LEAD seconds before it arrives, in arrival order, and release its first requests."""
-        for s in sorted(range(self.ARR), key=lambda s: self.same[s][0]):
+        for s in self.mine:
             wait = self.same[s][0] - self.LEAD - self.now()
             if wait > 0:
                 time.sleep(wait)
@@ -222,8 +230,8 @@ class Load:
             r['keys'] = None
             self.cv.notify_all()
 
-    def run(self):
-        self.t0 = time.monotonic()
+    def run(self, t0=None):
+        self.t0 = time.monotonic() if t0 is None else t0
         threading.Thread(target=self.feed, daemon=True).start()
         stop = self.HWM + self.a.drain_s
         with self.cv:
@@ -245,6 +253,38 @@ class Load:
                 self.cv.wait(max(0.001, wait))
             self.counts['unfinished'] = self.inflight
         return self.counts
+
+
+def part(load, pipe, i, procs, t0, parent):
+    """Process `i` of `procs`: every `procs`-th session by arrival, on the clock `t0`; ended with its parent."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)     # PR_SET_PDEATHSIG
+    if os.getppid() != parent:
+        os._exit(1)
+    load.mine = load.mine[i::procs]
+    pipe.send(load.run(t0))
+
+
+def run_parts(load, procs, begun):
+    """The run in `procs` processes, `begun()` called once they are started (it may start threads, which a fork must
+    not copy): their counts summed; a process that ended without its counts is an error."""
+    ctx, t0, got = multiprocessing.get_context('fork'), time.monotonic(), []
+    for i in range(procs):
+        end, theirs = ctx.Pipe(duplex=False)
+        p = ctx.Process(target=part, args=(load, theirs, i, procs, t0, os.getpid()))
+        p.start()
+        theirs.close()
+        got.append((p, end))
+    begun()
+    counts = dict(load.counts, unfinished=0)
+    for p, end in got:
+        try:
+            for k, n in end.recv().items():
+                counts[k] += n
+        except EOFError:
+            counts['errors'] += 1
+            print('b200_load.py: a process of the load ended before its sessions did', file=sys.stderr)
+        p.join()
+    return counts
 
 
 def sample_metrics(urls, every, path, stop):
@@ -276,10 +316,17 @@ def run(a):
                         source='trace' if a.trace else 'fit', url=a.url, model=a.model, params=P,
                         started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
         stop = threading.Event()
-        if a.metrics_every:
-            urls = [a.url.rstrip('/') + '/metrics'] + list(a.metrics_url)
-            threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop), daemon=True).start()
-        counts = load.run()
+
+        def begun():
+            if a.metrics_every:
+                urls = [a.url.rstrip('/') + '/metrics'] + list(a.metrics_url)
+                threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop), daemon=True).start()
+        procs = min(max(1, a.procs), load.ARR, os.cpu_count() or 1)
+        if procs == 1:
+            begun()
+            counts = load.run()
+        else:
+            counts = run_parts(load, procs, begun)
         stop.set()
     rows = [json.loads(line) for line in open(a.out)][1:]
     summ = dict(summary=counts, ttft=stats([r['ttft'] for r in rows if r['judged'] and r['ttft'] is not None], a.sla, a.alpha))
@@ -421,6 +468,7 @@ def main(argv=None):
     r.add_argument('--metrics-every', type=float, default=10.0, help='seconds between samples of /metrics (0: none)')
     r.add_argument('--metrics-url', action='append', default=[], help="another server's metrics to sample")
     r.add_argument('--drain-s', type=float, default=900.0, help='seconds past W + M to wait for the requests sent')
+    r.add_argument('--procs', type=int, default=8, help='processes the sessions are shared among')
     c.add_argument('--lengths', default='1024,4096,16384,65536,131072,262144,524288')
     c.add_argument('--contexts', default='65536,262144')
     c.add_argument('--news', default='1024,16384')
