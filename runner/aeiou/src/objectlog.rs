@@ -109,7 +109,7 @@ fn timegm(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
 pub fn iso_seconds(text: &str) -> Option<f64> {
     let t = text.trim();
     let b = t.as_bytes();
-    if b.len() < 19 || !all_digits(&t[0..4], 4) || b[4] != b'-' || !all_digits(&t[5..7], 2) || b[7] != b'-' || !all_digits(&t[8..10], 2) {
+    if !t.is_ascii() || b.len() < 19 || !all_digits(&t[0..4], 4) || b[4] != b'-' || !all_digits(&t[5..7], 2) || b[7] != b'-' || !all_digits(&t[8..10], 2) {
         return None;
     }
     if !(b[10] == b'T' || b[10] == b' ') || !all_digits(&t[11..13], 2) || b[13] != b':' || !all_digits(&t[14..16], 2) || b[16] != b':' || !all_digits(&t[17..19], 2) {
@@ -153,7 +153,7 @@ pub fn iso_seconds(text: &str) -> Option<f64> {
 pub fn access_seconds(text: &str) -> Option<f64> {
     let t = text.trim();
     let b = t.as_bytes();
-    if b.len() != 26 || b[2] != b'/' || b[6] != b'/' || b[11] != b':' || b[14] != b':' || b[17] != b':' || b[20] != b' ' {
+    if !t.is_ascii() || b.len() != 26 || b[2] != b'/' || b[6] != b'/' || b[11] != b':' || b[14] != b':' || b[17] != b':' || b[20] != b' ' {
         return None;
     }
     let ok = all_digits(&t[0..2], 2) && all_digits(&t[7..11], 4) && all_digits(&t[12..14], 2) && all_digits(&t[15..17], 2) && all_digits(&t[18..20], 2) && all_digits(&t[22..26], 4);
@@ -400,15 +400,11 @@ fn unquote(s: &str, plus: bool) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            let h = &s[i + 1..i + 3];
-            if let Ok(v) = u8::from_str_radix(h, 16) {
-                if h.bytes().all(|c| c.is_ascii_hexdigit()) {
-                    out.push(v);
-                    i += 3;
-                    continue;
-                }
-            }
+        // the two after a `%`, when they are not the middle of a longer character
+        if let Some(h) = s.get(i + 1..i + 3).filter(|h| b[i] == b'%' && h.bytes().all(|c| c.is_ascii_hexdigit())) {
+            out.push(u8::from_str_radix(h, 16).unwrap());
+            i += 3;
+            continue;
         }
         out.push(if plus && b[i] == b'+' { b' ' } else { b[i] });
         i += 1;

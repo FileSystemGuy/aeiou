@@ -334,3 +334,18 @@ fn a_record_of_no_client_s_request_does_not_stop_an_s3_log() {
     assert_eq!(h["notes"]["requests_without_request_line"], 3, "{h}");
     assert_eq!((h["notes"]["requests_not_exported:S3.COMPUTE.OBJECT.CHECKSUM"].as_u64(), h["notes"]["requests_not_exported:S3.EXPIRE.OBJECT"].as_u64()), (Some(1), Some(1)), "{h}");
 }
+
+#[test]
+fn a_character_past_ascii_where_a_log_has_none_does_not_panic() {
+    let minio = |time: &str| format!("{{\"time\":\"{time}\",\"api\":{{\"name\":\"GetObject\",\"bucket\":\"b\",\"object\":\"x\",\"statusCode\":200,\"tx\":5}}}}\n");
+    let (h, _) = exported("iso", "b", &(minio("2026-01-01T00:00:0é.000Z") + &minio("2026-01-01T00:00:01.000Z")));
+    assert_eq!(h["notes"]["requests_without_time"], 1, "{h}");
+    // a `%` before a character of two bytes is itself
+    let (_, l) = exported("percent", "b", &format!("{HEAD}\n{}\n", request(1.0, "GET", "/b/%é%4")));
+    assert_eq!(l[0]["path"], "%é%4", "{l:?}");
+    // an S3 record's time
+    let owner = "7".repeat(64);
+    let good = format!("{owner} b [06/Feb/2019:00:00:38 +0000] h r R REST.HEAD.OBJECT k \"HEAD /b/k HTTP/1.1\" 200 - - 5 1 1 \"-\" \"-\" - x\n");
+    let (h, _) = exported("access", "b", &(good.clone() + &good.replace("00:00:38 +0000", "00:00:3é +000")));
+    assert_eq!(h["notes"]["requests_without_time"], 1, "{h}");
+}

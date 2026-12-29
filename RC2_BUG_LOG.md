@@ -523,3 +523,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Such a record is read by its operation and counted under
   `requests_without_request_line`; the field ends at the quote the status follows.
 - **Evidence:** A log of both is refused before and read after.
+
+## 45. A character past ASCII in a log's time, or after a `%` in its URL, panicked the reader
+
+- **Where:** `runner/aeiou/src/objectlog.rs`, the time readers and `unquote`.
+- **Found by:** Review of the slices of strings.
+- **Defect:** A string was cut at byte offsets, inside a longer character.
+- **Fix:** A time that is not ASCII is not a time, its record counted under
+  `requests_without_time`; a `%` with no two hex digits after it is itself.
+- **Evidence:** A MinIO time, an S3 time, and a path each panicked before; read after.
