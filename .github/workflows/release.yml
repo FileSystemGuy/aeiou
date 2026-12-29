@@ -143,8 +143,9 @@ jobs:
           file bin/aeiou bin/aeiou-trace bin/aeiou-header lib/libaeiou_capture.so | tee /dev/stderr | grep -c "$(echo ${{ matrix.arch }} | tr _ -)" | grep -qx 4
           # aeiou-trace capture finds its library in lib/ (the requests check)
           bin/aeiou-trace capture --check --endpoint s3://bucket --accept alone --accept clock -o "$PWD/cap" 2>&1 | tee /dev/stderr | grep -Eq 'requests +ok .*/lib/libaeiou_capture.so'
-          # the object engine is in (a build without it carries this refusal)
-          ! grep -aq 'built without the object engine' bin/aeiou
+          # the object engine is in (a build without it carries this refusal; an `if`, since a `!` command never
+          # ends a step)
+          if grep -aq 'built without the object engine' bin/aeiou; then echo "bin/aeiou has no object engine" >&2; exit 1; fi
           bin/aeiou-header --version
           # HDF5 through the aeiou-header beside aeiou, in an environment with no Python
           # (through its case's lock, which gives the job's values the abstract requires)

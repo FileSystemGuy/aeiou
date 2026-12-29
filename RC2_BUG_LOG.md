@@ -344,3 +344,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** 100,000 turns: 1,134 MB and a 79.4 MB document before, 62 MB and 12 KB after.
   Over 300 random traces 299 have the same lanes from both; the other is one whose clock steps
   backwards.
+
+## 29. The release's check that the object engine is in the binary could not fail
+
+- **Where:** `.github/workflows/release.yml`, the smoke test.
+- **Found by:** Review of the workflows' shell.
+- **Defect:** The step ran `! grep -aq ...`; `set -e` never ends a script for a command `!`
+  inverts, so a release built without S3 would have shipped.
+- **Fix:** An `if` that exits 1.
+- **Evidence:** Builder/tests/test_workflows.py runs the step's own shell over a stand-in
+  tarball: two of its tests fail with the old workflow and pass with the new. The release
+  workflow itself has not been run.

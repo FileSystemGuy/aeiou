@@ -1,0 +1,98 @@
+"""The release workflow's smoke test fails on a binary without the object engine. No workflow can be run here,
+so the step's own shell is taken out of `release.yml` and run as GitHub runs it (`bash -e`, or, where
+the workflow says `shell: bash`, `bash --noprofile --norc -eo pipefail`) over a tarball of stand-ins, each of
+which can be told to fail. Until 2026-12-29 the check that the object engine is in the binary, a `!` command, could not
+fail at all."""
+import os
+import pathlib
+import re
+import subprocess
+import textwrap
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
+REFUSAL = "built without the object engine"
+
+
+def shell(text):
+    said = re.search(r"^defaults:\n  run:\n(?:    #.*\n)*    shell: (\S+)$", text, re.M)
+    return ["bash", "--noprofile", "--norc", "-eo", "pipefail"] if said and said[1] == "bash" else ["bash", "-e"]
+
+
+def steps(text):
+    """{name: script} of every `run: |` block of a workflow."""
+    out = {}
+    for m in re.finditer(r"^( +)- name: (.+)\n((?:\1  .*\n|\n)+)", text, re.M):
+        block = re.search(r"^ +run: \|\n((?: {10}.*\n|\n)+)", m[3], re.M)
+        if block:
+            out[m[2]] = textwrap.dedent(block[1])
+    return out
+
+
+# name in the tarball or on PATH -> the words of an invocation (a shell pattern over "$*") and what it prints
+TOOLS = {
+    "bin/aeiou": [("--version", "aeiou 0"), ("datagen*", "dataset train: 2 header(s) from bin/aeiou-header"),
+                  ("check*", "ok"), ("dry-run*", "fingerprint 0")],
+    "bin/aeiou-trace": [("--version", "aeiou-trace 0"),
+                        ("capture*", "aeiou-trace capture:   requests              ok      /x/lib/libaeiou_capture.so preloaded")],
+    "bin/aeiou-header": [("--version", "aeiou-header 0")],
+    "path/file": [("*", "a: x86-64\nb: x86-64\nc: x86-64\nd: x86-64")],
+    "path/man": [("*", "NAME")],
+    "path/uv": [("venv*", "made"), ("pip*requirements*", "ok"), ("pip*--no-deps*", "ok")],
+    "venv/aeiou-build": [("--help", "help")],
+    "venv/python": [("*contest.py --help", "help")],
+}
+CALLS = [(tool, words) for tool, says in TOOLS.items() for words, _ in says]
+
+
+def smoke(tmp_path, fail=None, lines=1, tail=""):
+    """The smoke step over stand-ins: `fail` one (tool, words) to exit 1 after printing what it always
+    prints, `lines` how many times each prints it, `tail` what `bin/aeiou` carries at its end."""
+    d = tmp_path / "aeiou-0-x86_64-linux"
+    for sub in ("bin", "wheel", "workloads/benchmarks/io500/suite", "share/man/man1"):
+        (d / sub).mkdir(parents=True)
+    (d / "wheel" / "python-version").write_text("3\n")
+    (d / "workloads/benchmarks/io500/suite/suite.ast.json").write_text("{}\n")
+    path, venv = tmp_path / "path", tmp_path / "venv"
+    path.mkdir()
+    venv.mkdir()
+    where = {"bin": d / "bin", "path": path, "venv": venv}
+    for tool, says in TOOLS.items():
+        body = "#!/bin/bash\ncase \"$*\" in\n"
+        for words, text in says:
+            pattern = "*".join(f'"{w}"' if w else "" for w in words.split("*"))
+            body += f"{pattern})\n"
+            if tool == "path/uv" and words == "venv*":
+                body += f"mkdir -p .venv && ln -s {venv} .venv/bin\n"
+            said = "\n".join([text] * (1 if tool == "path/file" else lines))     # `file`'s lines are counted
+            body += f"cat <<'X' || exit 9\n{said}\nX\n"
+            body += f"exit {int((tool, words) == fail)};;\n"
+        body += "esac\necho \"no stand-in for $0 $*\" >&2\nexit 8\n" + (tail if tool == "bin/aeiou" else "")
+        p = where[tool.split("/")[0]] / tool.split("/")[1]
+        p.write_text(body)
+        p.chmod(0o755)
+    subprocess.run(["tar", "czf", d.name + ".tar.gz", d.name], cwd=tmp_path, check=True)
+    text = RELEASE.read_text(encoding="utf-8")
+    script = tmp_path / "step.sh"
+    script.write_text(steps(text)["Smoke-test the tarball"].replace("${{ matrix.arch }}", "x86_64"))
+    env = dict(os.environ, DIST=d.name, PATH=f"{path}:/usr/bin:/bin")
+    return subprocess.run([*shell(text), str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_the_smoke_test_passes_over_tools_that_work(tmp_path):
+    r = smoke(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_smoke_test_fails_on_a_binary_without_the_object_engine(tmp_path):
+    r = smoke(tmp_path, tail=f"# {REFUSAL}\n")
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_no_workflow_loses_a_failure_in_its_shell():
+    for p in sorted(RELEASE.parent.glob("*.yml")):
+        text = p.read_text(encoding="utf-8")
+        for name, script in steps(text).items():
+            lines = [ln.strip() for ln in script.splitlines() if not ln.strip().startswith("#")]
+            # `set -e` never ends a script for a command `!` inverts, nor for one before the last of an `&&` list
+            assert not [ln for ln in lines if ln.startswith("! ")], (p.name, name)
