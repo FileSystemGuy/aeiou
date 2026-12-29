@@ -345,7 +345,8 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
     """The lock of the use case at `case_dir` (and of a benchmark entry, with `rules`)."""
     from .emit import load, sha256
     from .validate import validate
-    case_dir, workloads = pathlib.Path(case_dir), pathlib.Path(workloads)
+    # resolved: the mechanism and the name are read off its path, which `.` or `cases/NAME` do not spell
+    case_dir, workloads = pathlib.Path(case_dir).resolve(), pathlib.Path(workloads)
     mechanism = case_dir.parent.parent
     rules_doc = load_rules(rules) if rules else None
     freeze = (rules_doc or {}).get("freeze") or {}

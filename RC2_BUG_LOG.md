@@ -367,3 +367,13 @@ from the tag. A fix that moves a published number is not here until the user has
   file; the three of dev.sh stop with the reason.
 - **Evidence:** Each tool of the smoke step made to fail: 8 tests fail with the old workflow, 3
   of test_dev.py with the old dev.sh; all pass with the new.
+
+## 31. `aeiou-params lock` with a relative case wrote a wrong name, or refused a good case
+
+- **Where:** `builder/aeiou/lock.py`, `make_lock`.
+- **Found by:** Review of the Python tools, each run from other directories.
+- **Defect:** The mechanism and the lock's name were read off the path as typed: `lock cases/zz`
+  wrote the name `/zz`, and `lock .` looked for the abstract inside the case.
+- **Fix:** The case's directory is resolved first.
+- **Evidence:** `test_a_lock_is_the_same_whatever_directory_its_case_is_named_from`, one case
+  named four ways, fails before and passes after. No committed lock changes.

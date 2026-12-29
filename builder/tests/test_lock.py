@@ -193,6 +193,27 @@ def test_aeiou_params_lock_writes_beside_the_case_and_a_stale_lock_is_found(tmp_
     assert r.returncode == 2 and "<CASE>" in r.stderr
 
 
+def test_a_lock_is_the_same_whatever_directory_its_case_is_named_from(tmp_path, monkeypatch, capsys):
+    """The lock's name is its mechanism's and its case's directories, which a relative path need not spell:
+    `lock cases/x` wrote the name `/x`, and `lock .` looked for the abstract in the wrong directory."""
+    from aeiou import params
+    case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
+    want = lock.render(_lock(case))
+    assert json.loads(want)["name"] == "toy/job-h100"
+    f = case / lock.LOCK_FILE
+    for cwd, arg in ((case, "."), (case.parent, "job-h100"), (case.parents[1], "cases/job-h100"), (case.parents[1], "cases/job-h100/")):
+        monkeypatch.chdir(cwd)
+        assert params.main(["lock", arg]) == 0, (arg, capsys.readouterr().err)
+        assert f.read_text(encoding="utf-8") == want, arg
+        assert lock.stale(arg, workloads=case.parents[3]) is None, arg
+        f.unlink()
+    # and as `aeiou-build` re-locks it, given its script from the mechanism's directory
+    monkeypatch.chdir(case.parents[1])
+    f.write_text("{}", encoding="utf-8")
+    assert cli.main(["toy.py"]) == 0
+    assert f.read_text(encoding="utf-8") == want
+
+
 def test_aeiou_build_relocks_the_cases_of_what_it_rebuilt(tmp_path, capsys):
     case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
     wl = case.parents[3]
