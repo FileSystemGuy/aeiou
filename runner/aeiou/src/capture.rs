@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1023,15 +1023,49 @@ fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
     why
 }
 
-/// The signal the tool was sent, for the waiting loop (0 when none), and whether the kernel
-/// sent it (a terminal's, which the whole foreground process group got).
-static SIGNO: AtomicI32 = AtomicI32::new(0);
-static FROM_KERNEL: AtomicBool = AtomicBool::new(false);
+// A signal sent to the tool, by what the capture is doing (2026-12-29):
+//
+//   BEFORE   from the directory's claim to the command's start: any signal caught ends the tool by
+//            it, nothing started, the claim's files and `fault_around_bytes` put back (`stopped`,
+//            asked at every step and while the barrier or an anchor is waited for). Under eBPF the
+//            command may be forked by then and held before its `exec`: it is let go unrun.
+//   RUNNING  the command's to take: passed on to it, unless a terminal sent it, which the whole
+//            foreground process group got. The tool goes on until the command ends.
+//   WRITING  the command and what it left have ended: the record is written whatever comes.
+//
+// The record's `interrupted` is the first signal that asks for an end (`ENDS`). A sender that
+// signals the tool and the command both (a scheduler signalling every process of a step) has the
+// command take it twice: the tool cannot know it was sent both.
+
+/// The signals that ask the capture to end.
+const ENDS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
+
+/// The signals caught and not yet acted on, by bit `signo - 1`: those a process sent, and those the
+/// kernel did (a terminal's).
+static SENT: AtomicU64 = AtomicU64::new(0);
+static FROM_TERMINAL: AtomicU64 = AtomicU64::new(0);
+/// Whether any was caught, for the barrier to leave off at.
+static CAUGHT: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(signo: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     let code = if info.is_null() { 0 } else { unsafe { (*info).si_code } };
-    FROM_KERNEL.store(code == libc::SI_KERNEL, Ordering::SeqCst);
-    SIGNO.store(signo, Ordering::SeqCst);
+    let to = if code == libc::SI_KERNEL { &FROM_TERMINAL } else { &SENT };
+    to.fetch_or(1 << (signo - 1), Ordering::SeqCst);
+    CAUGHT.store(true, Ordering::SeqCst);
+}
+
+/// The signals caught since last asked, each with whether a terminal sent it.
+fn caught() -> Vec<(libc::c_int, bool)> {
+    let (sent, terminal) = (SENT.swap(0, Ordering::SeqCst), FROM_TERMINAL.swap(0, Ordering::SeqCst));
+    (1..=64).filter(|n| (sent | terminal) & (1 << (n - 1)) != 0).map(|n| (n, sent & (1 << (n - 1)) == 0)).collect()
+}
+
+/// BEFORE: whether a signal was caught, which then is the tool's end.
+fn stopped(ended: &mut End) -> bool {
+    if ended.before.is_none() {
+        ended.before = caught().first().map(|(n, _)| *n);
+    }
+    ended.before.is_some()
 }
 
 /// `signo` caught, unless the tool was started with it ignored (`nohup`, a shell's background
@@ -1338,9 +1372,10 @@ pub(crate) fn say(msg: &str) {
 }
 
 /// What `run` ends the tool with, whatever became of the capture: the command's wait status once
-/// it has ended, and whether its record was written.
+/// it has ended, or the signal that came before it was started, and whether its record was written.
 #[derive(Default)]
 struct End {
+    before: Option<libc::c_int>,
     status: Option<i32>,
     recorded: bool,
 }
@@ -1353,6 +1388,11 @@ pub fn run(o: Opts) -> Result<i32> {
     let record = o.out.join("capture.json");
     let mut end = End::default();
     let r = capture(o, &mut end);
+    if let Some(sig) = end.before {
+        say(&format!("{} before the command was started: nothing was run", signal_name(sig)));
+        // a wait status of a process the signal ended
+        return Ok(end_as(sig));
+    }
     match (r, end.status) {
         (Ok(()), None) => Ok(0),
         (Ok(()), Some(status)) => Ok(end_as(status)),
@@ -1464,6 +1504,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
 
     let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
     let command_rec = json!({"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": unsafe { libc::getuid() }, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0});
+    for s in ENDS {
+        catch(s);
+    }
     // the directory this capture's from here, its record saying what a killed one leaves
     let mut claim = Claim::take(
         &o.out,
@@ -1488,6 +1531,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let out = std::fs::canonicalize(&o.out)?;
     let trace = out.join("trace.txt");
     let inherited = inherited_descriptors();
+    if stopped(ended) {
+        return Ok(());
+    }
     let cache_drop = if o.cold { Some(crate::cold::drop_caches()?) } else { None };
     let ebpf = o.source.name == "ebpf";
     // every first touch of a page to fault (the fault-around check): set by root, then seen
@@ -1590,15 +1636,28 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         line[0] += &format!(", uprobe,uretprobe:{} (POSIX AIO)", libs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","));
     }
 
-    catch(libc::SIGINT);
-    catch(libc::SIGTERM);
     let arrived = unix_now();
     if let Some(j) = &joined {
-        j.tcp.barrier(START, &AtomicBool::new(false))?;
+        let met = j.tcp.barrier(START, &CAUGHT);
+        if stopped(ended) {
+            return Ok(());
+        }
+        met?;
     }
     let released = unix_now();
     let anchor_id = o.capture_id.clone().unwrap_or_else(|| format!("{host}-{}", std::process::id()));
-    let mut anchors: Vec<Value> = o.endpoints.iter().map(|(u, _)| crate::requests::anchor(u, &format!("aeiou-anchor-{anchor_id}-start"))).collect();
+    // apart: an endpoint that does not answer holds one for its time limit, and a signal does not wait
+    let sending = {
+        let to: Vec<(String, String)> = o.endpoints.iter().map(|(u, _)| (u.clone(), format!("aeiou-anchor-{anchor_id}-start"))).collect();
+        std::thread::Builder::new().name("anchors".into()).spawn(move || to.iter().map(|(u, name)| crate::requests::anchor(u, name)).collect::<Vec<Value>>())?
+    };
+    while !sending.is_finished() && !stopped(ended) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if stopped(ended) {
+        return Ok(());
+    }
+    let mut anchors = sending.join().map_err(|_| anyhow!("the anchors' thread panicked"))?;
     let start = json!({"realtime": unix_now(), "realtime_minus_monotonic": realtime_minus_monotonic()});
     // the clocks watched while the command runs: the wall clock's steps and the system clock's rate
     let clock_stop = Arc::new(AtomicBool::new(false));
@@ -1637,6 +1696,16 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                 "posix_aio": paio,
             });
             let reader = p.read_into(&bin, &header, stop.clone())?;
+            if stopped(ended) {
+                // held still: its read finds the pipe closed, and it ends without its exec
+                unsafe {
+                    libc::close(release);
+                    libc::waitpid(pid, std::ptr::null_mut(), 0);
+                }
+                stop.store(true, Ordering::SeqCst);
+                let _ = reader.join();
+                return Ok(());
+            }
             claim.started();
             unsafe {
                 libc::write(release, b"x".as_ptr() as *const libc::c_void, 1);
@@ -1656,6 +1725,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                     Ok(())
                 })
             };
+            if stopped(ended) {
+                return Ok(());
+            }
             let child = cmd.spawn().with_context(|| "strace".to_string())?;
             claim.started();
             (child.id() as i32, Some(child), None)
@@ -1690,12 +1762,13 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                 bail!("waitpid: {e}");
             }
         }
-        let sig = SIGNO.swap(0, Ordering::SeqCst);
-        if sig != 0 {
-            interrupted = Some(signal_name(sig));
+        for (sig, terminal) in caught() {
+            if ENDS.contains(&sig) {
+                interrupted.get_or_insert_with(|| signal_name(sig));
+            }
             // a terminal's signal reached the command's process group already; one sent to
             // this process alone (kill, a launcher, a scheduler's time limit) is passed on
-            if !FROM_KERNEL.load(Ordering::SeqCst) {
+            if !terminal {
                 let mut kids = if ebpf { vec![pid] } else { children_of(pid) };
                 for _ in 0..100 {
                     if !kids.is_empty() {

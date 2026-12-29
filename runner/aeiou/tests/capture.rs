@@ -389,6 +389,39 @@ fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// A signal before the command starts (here, while an anchor waits on an endpoint that never
+/// answers) ends the tool: nothing is started, and the directory can be given again (RC2
+/// review, C12).
+pub fn a_signal_before_the_start_starts_nothing(exe: &Path, source: &str) {
+    use std::os::unix::process::ExitStatusExt;
+    let d = tmp(&format!("early-{source}"));
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/bucket", l.local_addr().unwrap());
+    let (out, ran) = (d.join("cap"), d.join("ran"));
+    for signo in [libc::SIGINT, libc::SIGTERM] {
+        let child = start(exe, source, &root, &out, &["--requests", "none", "--endpoint", &url], &["touch", s(&ran)]);
+        // the anchor's connection: the checks are done, the command not started; its
+        // time limit is 10 s, and unloading the probes on a busy host takes some
+        let conn = l.accept().unwrap();
+        let t = Instant::now();
+        unsafe { libc::kill(child.id() as i32, signo) };
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.signal(), Some(signo), "{:?} {}", o.status, text(&o).1);
+        assert!(t.elapsed() < Duration::from_secs(8), "it took {:?}", t.elapsed());
+        assert!(text(&o).1.contains("before the command was started: nothing was run"), "{}", text(&o).1);
+        drop(conn);
+        assert!(!ran.exists(), "the command ran after signal {signo}");
+        assert!(std::fs::read_dir(&out).map_or(true, |mut e| e.next().is_none()), "{:?}", std::fs::read_dir(&out).unwrap().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_signal_before_the_command_starts_starts_nothing() {
+    a_signal_before_the_start_starts_nothing(Path::new(bin()), "strace");
+}
+
 /// Captures started together with one `-o`: one takes the directory, the others start nothing
 /// and say how each gets its own (RC2 review, C7).
 #[test]

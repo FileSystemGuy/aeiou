@@ -916,3 +916,12 @@ from the tag. A fix that moves a published number is not here until the user has
   once; `--convert` reads to the cut and counts it.
 - **Evidence:** "File too large (os error 27)" and no record before; the record, incomplete, and
   the command's own status 5 after.
+
+## 82. A signal before the command started did not stop the capture
+
+- **Where:** `runner/aeiou/src/capture.rs`, the signals' states.
+- **Found by:** Review of the signals by stage.
+- **Defect:** Ctrl-C while the ranks met or the anchors were asked was kept, the command run,
+  and the signal then sent to it.
+- **Fix:** Every wait before the start ends at a signal, and the command is not run.
+- **Evidence:** 10.5 s under strace and 10.8 s under eBPF before, about 1.2 s after.

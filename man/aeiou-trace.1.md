@@ -382,7 +382,9 @@ would without the tool (since 2026-12-29: before, it started with `SIGPIPE` igno
 eBPF). A
 `SIGINT` or `SIGTERM` sent to the tool alone (by `kill`, **aeiou-launch**(1), a scheduler's
 time limit) is passed to the command, and the record says the capture was interrupted; a
-terminal's Ctrl-C already reaches the command's process group. Messages go to standard error,
+terminal's Ctrl-C already reaches the command's process group. One that comes before the
+command is started (at the checks' end, the barrier, an anchor) ends the tool, and nothing is
+run (since 2026-12-29: the command was started first, and then sent it). Messages go to standard error,
 prefixed, so the command's standard output stays its own.
 
 **The eBPF source** (`--source ebpf`, `DESIGN_REVIEW.md` §3.96 "Phase 3"). Probes this binary
