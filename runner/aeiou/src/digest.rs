@@ -685,7 +685,7 @@ impl Data {
 
 struct Open {
     lane: i64,
-    slot: usize,
+    slot: u64,
     tpl: usize,
     touch: usize,
     path: u32,
@@ -719,18 +719,221 @@ struct Unit {
     bytes: [i64; 2],
 }
 
-struct Phase<'a> {
+/// Units of one motif on one template, one after another in a lane: a phase as it grows.
+struct Run {
     key: u32,
     template: i64,
     units: u64,
     ops: u64,
     bytes: [i64; 2],
-    repeats: BTreeMap<String, LogHist>,
+    /// Per group that repeats, by id, how often.
+    repeats: BTreeMap<u32, LogHist>,
     think: LogHist,
     first: i64,
     last: i64,
-    groups: &'a [(u32, u64)],
+    /// The first unit's start, and the latest start.
+    begun: i64,
+    newest: i64,
+    groups: Vec<(u32, u64)>,
     rich: i64,
+}
+
+impl Run {
+    fn new(u: &Unit) -> Run {
+        Run { key: u.key, template: u.template, units: 0, ops: 0, bytes: [0, 0], repeats: BTreeMap::new(), think: LogHist::default(), first: u.first, last: i64::MIN, begun: u.first, newest: u.first, groups: vec![], rich: -1 }
+    }
+
+    fn add(&mut self, u: Unit) {
+        self.units += 1;
+        self.ops += u.ops;
+        self.bytes[0] += u.bytes[0];
+        self.bytes[1] += u.bytes[1];
+        let mut repeated = 0;
+        for (g, r) in &u.groups {
+            if *r >= 2 {
+                repeated += 1;
+                self.repeats.entry(*g).or_default().add(*r, 1);
+            }
+        }
+        if repeated > self.rich {
+            self.rich = repeated;
+            self.groups = u.groups;
+        }
+        if self.last != i64::MIN && u.first > self.last {
+            add(&mut self.think, u.first - self.last);
+        }
+        self.first = self.first.min(u.first);
+        self.last = self.last.max(u.last);
+        self.newest = self.newest.max(u.first);
+    }
+
+    /// The units of `o`, which follow this run's: they closed before its last did, so none
+    /// waited for it, unless a clock was stepped.
+    fn follow(&mut self, mut o: Run) {
+        if o.newest <= self.last {
+            o.think = LogHist::default();
+        } else if o.begun > self.last {
+            add(&mut self.think, o.begun - self.last);
+        }
+        self.merge(o);
+    }
+
+    fn merge(&mut self, o: Run) {
+        self.units += o.units;
+        self.ops += o.ops;
+        self.bytes[0] += o.bytes[0];
+        self.bytes[1] += o.bytes[1];
+        for (g, h) in &o.repeats {
+            self.repeats.entry(*g).or_default().merge(h);
+        }
+        self.think.merge(&o.think);
+        if o.rich > self.rich {
+            self.rich = o.rich;
+            self.groups = o.groups;
+        }
+        self.first = self.first.min(o.first);
+        self.last = self.last.max(o.last);
+        self.newest = self.newest.max(o.newest);
+    }
+
+    fn motif(&self, groups: &[String]) -> String {
+        let of = |(g, _): &(u32, u64)| {
+            let text = &groups[*g as usize];
+            if self.repeats.contains_key(g) { plus(text) } else { text.clone() }
+        };
+        self.groups.iter().map(of).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// The most phases a lane keeps in order. One that turns from one behaviour to another more
+/// often (an image and its label, open by open) has them folded, one a template and motif.
+const PHASES_KEPT: usize = 1000;
+
+enum Entry {
+    /// An open not closed yet: what it will be is not known.
+    Open,
+    Run(Box<Run>),
+    /// Runs folded away stood here: what is on either side is not one run.
+    Folded,
+}
+
+/// A lane's units as runs, in the order they began: an open takes its place as it opens, and the
+/// units after it wait as runs, so what is held follows the runs and the opens open at once,
+/// never the units.
+#[derive(Default)]
+struct Lane {
+    next: u64,
+    entries: BTreeMap<u64, Entry>,
+    runs: usize,
+    /// Once there are more than `PHASES_KEPT`: a run a template and motif, with the place of its
+    /// first, and how many runs were folded.
+    folded: Option<(HashMap<(i64, String), (u64, Run)>, u64)>,
+}
+
+impl Lane {
+    fn slot(&mut self) -> u64 {
+        self.next += 1;
+        self.entries.insert(self.next, Entry::Open);
+        self.next
+    }
+
+    fn before(&self, at: u64) -> Option<(u64, &Entry)> {
+        self.entries.range(..at).next_back().map(|(k, e)| (*k, e))
+    }
+
+    fn after(&self, at: u64) -> Option<(u64, &Entry)> {
+        self.entries.range(at + 1..).next().map(|(k, e)| (*k, e))
+    }
+
+    fn place(&mut self, slot: u64, u: Unit, groups: &[String]) {
+        let same = |e: Option<(u64, &Entry)>| match e {
+            Some((k, Entry::Run(r))) if r.key == u.key && r.template == u.template => Some(k),
+            _ => None,
+        };
+        let (prev, next) = (same(self.before(slot)), same(self.after(slot)));
+        let at = prev.unwrap_or(slot);
+        if prev.is_some() {
+            self.entries.remove(&slot);
+        } else {
+            self.entries.insert(slot, Entry::Run(Box::new(Run::new(&u))));
+            self.runs += 1;
+        }
+        let after = next.and_then(|k| self.entries.remove(&k));
+        let Some(Entry::Run(run)) = self.entries.get_mut(&at) else { unreachable!("a run was put there") };
+        run.add(u);
+        if let Some(Entry::Run(o)) = after {
+            run.follow(*o);
+            self.runs -= 1;
+        }
+        if self.folded.is_some() {
+            let near = [self.before(at).map(|e| e.0), Some(at), self.after(at).map(|e| e.0)];
+            for k in near.into_iter().flatten() {
+                self.settle(k, groups);
+            }
+        } else if self.runs > PHASES_KEPT {
+            self.folded = Some(Default::default());
+            for k in self.entries.keys().copied().collect::<Vec<_>>() {
+                self.settle(k, groups);
+            }
+        }
+    }
+
+    /// Fold the run at `at` if it can grow no more: nothing open beside it, nor the lane's next
+    /// unit to come after it.
+    fn settle(&mut self, at: u64, groups: &[String]) {
+        let shut = |e: Option<(u64, &Entry)>| e.map(|(_, e)| !matches!(e, Entry::Open));
+        if matches!(self.entries.get(&at), Some(Entry::Run(_))) && shut(self.before(at)).unwrap_or(true) && shut(self.after(at)).unwrap_or(false) {
+            self.fold(at, groups);
+        }
+    }
+
+    fn fold(&mut self, at: u64, groups: &[String]) {
+        let beside = [self.before(at), self.after(at)].iter().flatten().any(|(_, e)| matches!(e, Entry::Folded));
+        let Some(Entry::Run(run)) = self.entries.remove(&at) else { return };
+        if !beside {
+            self.entries.insert(at, Entry::Folded);
+        }
+        self.runs -= 1;
+        let (by, n) = self.folded.get_or_insert_with(Default::default);
+        *n += 1;
+        match by.entry((run.template, run.motif(groups))) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert((at, *run));
+            }
+            std::collections::hash_map::Entry::Occupied(mut o) => {
+                let (first, r) = o.get_mut();
+                *first = (*first).min(at);
+                r.merge(*run);
+            }
+        }
+    }
+
+    /// The trace's end: with no open left, everything folded if anything was.
+    fn finish(&mut self, groups: &[String]) {
+        if self.folded.is_some() {
+            for k in self.entries.keys().copied().collect::<Vec<_>>() {
+                self.fold_run(k, groups);
+            }
+        }
+    }
+
+    fn fold_run(&mut self, at: u64, groups: &[String]) {
+        if matches!(self.entries.get(&at), Some(Entry::Run(_))) {
+            self.fold(at, groups);
+        }
+    }
+
+    /// The phases: the runs in order, or the folded in the order each first came.
+    fn phases(&self) -> Vec<&Run> {
+        match &self.folded {
+            Some((by, _)) => {
+                let mut v: Vec<&(u64, Run)> = by.values().collect();
+                v.sort_by_key(|(first, _)| *first);
+                v.into_iter().map(|(_, r)| r).collect()
+            }
+            None => self.entries.values().filter_map(|e| if let Entry::Run(r) = e { Some(&**r) } else { None }).collect(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the digester
@@ -743,7 +946,9 @@ struct Digester {
     /// moves its files without a look at any other (`FS_API_SWEEP.md` S-26).
     below: HashMap<String, Vec<(usize, u32)>>,
     opens: HashMap<i64, Open>,
-    lanes: BTreeMap<i64, Vec<Option<Unit>>>,
+    lanes: BTreeMap<i64, Lane>,
+    /// The first start and the last end of a unit.
+    span: Option<(i64, i64)>,
     lane_ops: BTreeMap<i64, u64>,
     ops: u64,
     notes: BTreeMap<String, u64>,
@@ -880,10 +1085,8 @@ impl Digester {
         }
     }
 
-    fn slot(&mut self, lane: i64) -> usize {
-        let units = self.lanes.entry(lane).or_default();
-        units.push(None);
-        units.len() - 1
+    fn slot(&mut self, lane: i64) -> u64 {
+        self.lanes.entry(lane).or_default().slot()
     }
 
     fn fold(&mut self, ops: &[u16]) -> (u32, Vec<(u32, u64)>) {
@@ -928,8 +1131,10 @@ impl Digester {
         self.place(lane, slot, Unit { first: t, last: t + dur, template: tpl as i64, key, groups, ops: 1, bytes: [0, 0] });
     }
 
-    fn place(&mut self, lane: i64, slot: usize, u: Unit) {
-        self.lanes.get_mut(&lane).unwrap()[slot] = Some(u);
+    fn place(&mut self, lane: i64, slot: u64, u: Unit) {
+        let (first, last) = self.span.unwrap_or((u.first, u.last));
+        self.span = Some((first.min(u.first), last.max(u.last)));
+        self.lanes.get_mut(&lane).unwrap().place(slot, u, &self.groups);
     }
 
     fn data(&mut self, e: &Ev, t: i64, dur: i64, member: Option<i64>) {
@@ -1157,57 +1362,25 @@ impl Digester {
             *self.notes.entry("opens_not_closed".into()).or_insert(0) += 1;
             self.retire(u, true);
         }
+        for lane in self.lanes.values_mut() {
+            lane.finish(&self.groups);
+        }
     }
 
     fn lanes_out(&self) -> Vec<Value> {
         let mut out = Vec::new();
-        for (lane, units) in &self.lanes {
+        for (lane, l) in &self.lanes {
             // in the trace's order (a lane's slots are taken as its calls come), never by the
             // stamps: a wall clock stepped during the capture would reorder them
-            let units: Vec<&Unit> = units.iter().map(|u| u.as_ref().expect("every unit folded")).collect();
-            let mut phases: Vec<Phase> = Vec::new();
-            for u in units {
-                let fresh = match phases.last() {
-                    Some(p) => !(p.key == u.key && p.template == u.template),
-                    None => true,
-                };
-                if fresh {
-                    phases.push(Phase { key: u.key, template: u.template, units: 0, ops: 0, bytes: [0, 0], repeats: BTreeMap::new(), think: LogHist::default(), first: u.first, last: i64::MIN, groups: &[], rich: -1 });
-                }
-                let p = phases.last_mut().unwrap();
-                p.units += 1;
-                p.ops += u.ops;
-                p.bytes[0] += u.bytes[0];
-                p.bytes[1] += u.bytes[1];
-                let mut repeated = 0;
-                for (g, r) in &u.groups {
-                    if *r >= 2 {
-                        repeated += 1;
-                        p.repeats.entry(plus(&self.groups[*g as usize])).or_default().add(*r, 1);
-                    }
-                }
-                if repeated > p.rich {
-                    p.rich = repeated;
-                    p.groups = &u.groups;
-                }
-                if p.last != i64::MIN && u.first > p.last {
-                    add(&mut p.think, u.first - p.last);
-                }
-                p.first = p.first.min(u.first);
-                p.last = p.last.max(u.last);
-            }
-            let phases: Vec<Value> = phases
+            let phases: Vec<Value> = l
+                .phases()
                 .iter()
                 .map(|p| {
-                    let motif: Vec<String> = p.groups.iter().map(|(g, _)| {
-                        let g = &self.groups[*g as usize];
-                        if p.repeats.contains_key(&plus(g)) { plus(g) } else { g.clone() }
-                    }).collect();
                     json!({
-                        "motif": motif.join(" "),
+                        "motif": p.motif(&self.groups),
                         "template": p.template,
                         "units": p.units,
-                        "repeats": p.repeats.iter().map(|(k, h)| (k.clone(), hist(h))).collect::<Map<_, _>>(),
+                        "repeats": p.repeats.iter().map(|(g, h)| (plus(&self.groups[*g as usize]), hist(h))).collect::<BTreeMap<_, _>>(),
                         "ops": p.ops,
                         "bytes_read": p.bytes[0],
                         "bytes_written": p.bytes[1],
@@ -1217,7 +1390,11 @@ impl Digester {
                     })
                 })
                 .collect();
-            out.push(json!({"lane": lane, "ops": self.lane_ops.get(lane).copied().unwrap_or(0), "phases": phases}));
+            let mut doc = json!({"lane": lane, "ops": self.lane_ops.get(lane).copied().unwrap_or(0), "phases": phases});
+            if let Some((_, n)) = &l.folded {
+                doc["phases_folded"] = json!(n);
+            }
+            out.push(doc);
         }
         out
     }
@@ -2712,9 +2889,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             metrics
         }
     };
-    let units = d.lanes.values().flatten().flatten();
-    let (start, end) = units.fold((i64::MAX, i64::MIN), |(s, e), u| (s.min(u.first), e.max(u.last)));
-    let (start, end) = if start == i64::MAX { (0, 0) } else { (start, end) };
+    let (start, end) = d.span.unwrap_or((0, 0));
     let early = start + (end - start).div_euclid(4);
     let parts = d.by_id.iter().map(|t| parts_of(t, early)).collect();
     let names = d.by_id.iter().map(Template::name).collect();
@@ -3211,7 +3386,8 @@ pub fn render(doc: &Value) -> String {
     }
     out.push("lanes:".into());
     for lane in arr(&doc["lanes"]) {
-        out.push(format!("  lane {}: {} ops", lane["lane"], lane["ops"]));
+        let folded = lane["phases_folded"].as_u64().map_or(String::new(), |n| format!("; {n} phases, folded by template and motif"));
+        out.push(format!("  lane {}: {} ops{folded}", lane["lane"], lane["ops"]));
         for (i, p) in arr(&lane["phases"]).iter().enumerate() {
             let mut line = format!("    phase {}  {} x{} on template {}", i + 1, py(&p["motif"]), p["units"], p["template"]);
             let reps: Vec<String> = p["repeats"].as_object().into_iter().flatten().map(|(k, h)| format!("{k} p50 {} max {}", p50(h), h["max"])).collect();
@@ -3938,6 +4114,47 @@ mod tests {
             let s = first_set(&reads);
             assert_eq!((s["touches"].as_i64(), s["distinct"].as_i64()), (Some(200), Some(200)), "{s}");
         }
+    }
+
+    /// A lane's phases are bounded by what it does, not by how often it turns from one thing to
+    /// another (RC2, 2026-12-29): an image and its label opened in turn made a phase an open,
+    /// 76 MB of document for a 44 MB trace. Up to `PHASES_KEPT` they are as they were.
+    #[test]
+    fn a_lanes_phases_are_folded_once_they_are_many() {
+        let open = |p: &str, fd: u32| (1, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = {fd}</d/{p}>"));
+        let read = |p: &str, fd: u32| (1, format!("read({fd}</d/{p}>, \"\"..., 100) = 100"));
+        let close = |p: &str, fd: u32| (1, format!("close({fd}</d/{p}>) = 0"));
+        let lane = |pairs: usize, held: bool| {
+            let mut calls = vec![];
+            if held {
+                calls.push(open("index", 9));
+            }
+            for i in 0..pairs {
+                for (p, reads) in [(format!("img{i}.jpg"), 1 + i % 2), (format!("lab{i}.txt"), 1)] {
+                    calls.push(open(&p, 3));
+                    calls.extend((0..reads).map(|_| read(&p, 3)));
+                    calls.push(close(&p, 3));
+                }
+            }
+            if held {
+                calls.push(close("index", 9));
+            }
+            doc_of_calls(&calls)["lanes"][0].clone()
+        };
+        let few = lane(500, false);
+        assert_eq!((few["phases"].as_array().unwrap().len(), few.get("phases_folded")), (1000, None));
+        for held in [false, true] {
+            let many = lane(3000, held);
+            let h = usize::from(held);
+            let got: Vec<(i64, &str)> = many["phases"].as_array().unwrap().iter().map(|p| (p["units"].as_i64().unwrap(), p["motif"].as_str().unwrap())).collect();
+            let want = [(1, "open close"), (1500, "open read close"), (3000, "open read close"), (1500, "open read+ close")];
+            assert_eq!(got, want[1 - h..], "in the order each first came");
+            assert_eq!(many["phases_folded"], 6000 + h, "the phases there were");
+            let (ops, read) = many["phases"].as_array().unwrap().iter().fold((0, 0), |(o, r), p| (o + p["ops"].as_i64().unwrap(), r + p["bytes_read"].as_i64().unwrap()));
+            assert_eq!((ops, read), (many["ops"].as_i64().unwrap(), 750_000));
+        }
+        let report = render(&json!({"sites": [], "templates": [], "lanes": [lane(3000, false)], "notes": {}}));
+        assert!(report.contains("6000 phases, folded by template and motif"), "{report}");
     }
 
     #[test]

@@ -331,3 +331,16 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The file's name alone, and the last parts alone of a capture set's; `--paths` keeps
   them as given. The man page says that names in templates stay.
 - **Evidence:** Three tests of trace_tool.rs fail before and pass after.
+
+## 28. The digest's memory and document grew with every turn between two templates
+
+- **Where:** `runner/aeiou/src/digest.rs`, lanes and phases.
+- **Found by:** Review of the memory rule (per open or path, never per call), then a generated
+  trace.
+- **Defect:** A lane that went back and forth between two files kept a phase a turn, in memory
+  and in the document.
+- **Fix:** Past 1,000 phases a lane's are folded, one a template and motif, with `phases_folded`
+  saying how many there were; under that the document is unchanged.
+- **Evidence:** 100,000 turns: 1,134 MB and a 79.4 MB document before, 62 MB and 12 KB after.
+  Over 300 random traces 299 have the same lanes from both; the other is one whose clock steps
+  backwards.

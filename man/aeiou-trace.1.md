@@ -246,7 +246,9 @@ template the op mix, bytes, request sizes, and how each open moved through its f
 the calls on one open from `open` to `close` (a path call, an open that failed, or an
 `io_submit` is a unit of one op, and a failed open touches nothing: no site counts it); a unit's motif is its op sequence with repeats collapsed (`read+`, `(lseek
 read)+`); a phase is a run of units of one motif on one template, with the repeat counts
-and the think time between units. **Space**: per template, only where something happened,
+and the think time between units. A lane that turns from one phase to another more than 1,000
+times (an image and its label, open by open) has them folded, one for each template and
+motif in the order each first came, `phases_folded` saying how many there were. **Space**: per template, only where something happened,
 what its calls did to the space its files hold, a load of the filesystem's own (taking a
 file's extents apart and reclaiming them, deferred): its opens with `TRUNC`, of them those on a
 path an earlier open had written and those on a path the trace had not seen before, its

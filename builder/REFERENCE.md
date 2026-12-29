@@ -1074,7 +1074,10 @@ from one that does not. `lanes`: per traced task its `phases`, runs of units
 (the calls on one open, or one path call, or one `io_submit`, or, since 2026-12-29, one open
 that failed, which counts in the template's `ops` and never in its `opens` or a site's touches) of one motif on one template,
 the motif the op sequence with repeating cycles collapsed (`read+`, `(lseek read)+`), with
-repeat counts, bytes, and think time. `sites`: every template opened at least twice, with
+repeat counts, bytes, and think time (*since 2026-12-29:* past 1,000 in a lane,
+`PHASES_KEPT`, one a template and motif in the order each first came, summed, with
+`phases_folded` the phases there were; and a unit is held only until its run is known, not to
+the trace's end). `sites`: every template opened at least twice, with
 three verdicts, each either decided or `undecided` with `settles`, the evidence that would
 decide it: `selection` between `consume` (a permutation pass, each path once per pass) and
 `choose` (a draw with replacement), from the passes the path sequence shows (greedy: a pass
