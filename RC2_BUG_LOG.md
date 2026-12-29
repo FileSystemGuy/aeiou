@@ -84,3 +84,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Each recorded process is looked at, and the rest of the stack is stopped at once.
 - **Evidence:** `test_an_engine_that_dies_as_it_starts_is_noticed_at_once` (vLLM, LMCache) fails
   with the old script and passes with the new.
+
+## 7. A single phase of `b200.sh` took no check, and without `G3_DIR` emptied and filled `/aeiou-b200-g3`
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `drop`, `checks`, `one`.
+- **Found by:** the same review, a phase planned from a directory without `b200.env`.
+- **Defect:** The checks were `all`'s alone, and the guard on what may be emptied accepted an
+  empty `G3_DIR`: as root, the root file system.
+- **Fix:** The checks that start nothing come before every phase, and nothing is emptied while
+  `G3_DIR` or `G4_DIR` is unset.
+- **Evidence:** `test_a_single_phase_takes_the_checks_first`, six phases, all fail with the old
+  script and pass with the new.

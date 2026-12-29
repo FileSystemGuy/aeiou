@@ -371,6 +371,7 @@ def _sh(env, *args, cwd=None):
 def test_the_plan_runs_every_phase_in_order_of_value_and_nothing_else(node):
     tmp, env = node
     env.update(HOSTS="n1 n2", SEEDS="7 8")
+    assert _sh(dict(env, G3_DIR=""), "plan").returncode == 1
     r = _sh(env, "plan")
     assert r.returncode == 0, r.stderr
     order = [line.split(": ")[1] for line in r.stderr.splitlines() if line.endswith("start (about 0.2 h)") or "start (about" in line]
@@ -540,6 +541,16 @@ def test_the_environment_wins_over_b200_env_and_the_file_over_the_defaults(node)
     r = _sh(dict(env, B200_ENV="b200.env"), "plan", cwd=tmp)
     assert "floor-1:" in r.stderr and "floor-3:" not in r.stderr and "corpus" not in r.stderr
     assert "--set 'x'=1" in r.stderr and "--file" not in r.stderr
+
+
+@pytest.mark.parametrize("phase", ["corpus", "compute", "floor-1", "floor-corpus-1", "floor-g4-1", "suite"])
+def test_a_single_phase_takes_the_checks_first(node, phase):
+    """Without its settings a phase ran as root on G3_DIR's default, nothing: it emptied and filled /aeiou-b200-g3."""
+    tmp, env = node
+    r = _sh(dict(env, G3_DIR="", G4_DIR=str(tmp / "none"), DRY="1"), phase)
+    assert r.returncode == 1 and "G3_DIR is not a directory" in r.stderr and "G4_DIR is not a directory" in r.stderr, r.stderr
+    assert "run: " not in r.stderr and " /aeiou-b200-" not in r.stderr and "nothing started" in r.stderr
+    assert not (tmp / "out" / phase).exists()
 
 
 def _left(tmp):

@@ -75,6 +75,7 @@ die() { say "error: $*"; exit 1; }
 
 # a directory this script owns, removed: only a path under G3_DIR or G4_DIR whose last part begins aeiou-b200-
 drop() {
+    [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || die "refusing to empty $1: G3_DIR or G4_DIR is not set"
     case "$1" in "$G3_DIR"/aeiou-b200-*|"$G4_DIR"/aeiou-b200-*) ;; *) die "refusing to empty $1" ;; esac
     [ "$DRY" = 1 ] && return 0
     rm -rf "$1"
@@ -321,7 +322,8 @@ pack_traces() {
         say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"
 }
 
-check() {
+# the checks that start nothing, every problem named; before every phase
+checks() {
     bad=0
     fail() { say "check: $*"; bad=1; }
     [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it): sudo -E sh b200.sh ..."
@@ -339,6 +341,12 @@ check() {
         [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"
         nvidia-smi --query-gpu=name --format=csv,noheader | grep -q B200 || say "check: warning: the GPUs are not B200s: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
     else fail "nvidia-smi is not on PATH"; fi
+    return $bad
+}
+
+# and those of `check` and `all`: the room, the node's facts, and a capture of `true`
+check() {
+    checks
     if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
         why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
     fi
@@ -379,6 +387,9 @@ all() {
     status
 }
 
+# a phase alone, by its name
+one() { mkdir -p "$OUT"; checks || die "the checks failed: nothing started"; phase "$@"; }
+
 status() {
     say "status after $(hours_used) h:"
     for d in "$OUT"/*/; do
@@ -396,15 +407,16 @@ case "$cmd" in
     _stack) stack "$@" ;;
     check) mkdir -p "$OUT"; check ;;
     all) mkdir -p "$OUT"; all ;;
-    plan) DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
+    plan) [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || { echo "b200.sh plan: G3_DIR and G4_DIR are not both set (b200.env)" >&2; exit 1; }
+        DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
     status) status ;;
     pack) pack_results; pack_traces ;;
     stop) for d in "$OUT"/*/; do stop_in "$d"; done ;;
-    corpus) phase corpus 0.2 ph_corpus ;;
-    compute) phase compute 1.0 ph_compute ;;
-    floor-corpus-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-corpus-}" corpus g3 ;;
-    floor-g4-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-g4-}" fit g4 ;;
-    floor-*) phase "$cmd" 1.7 ph_floor "${cmd#floor-}" fit g3 ;;
-    suite) phase suite 2.0 ph_suite ;;
+    corpus) one corpus 0.2 ph_corpus ;;
+    compute) one compute 1.0 ph_compute ;;
+    floor-corpus-*) one "$cmd" 1.7 ph_floor "${cmd#floor-corpus-}" corpus g3 ;;
+    floor-g4-*) one "$cmd" 1.7 ph_floor "${cmd#floor-g4-}" fit g4 ;;
+    floor-*) one "$cmd" 1.7 ph_floor "${cmd#floor-}" fit g3 ;;
+    suite) one suite 2.0 ph_suite ;;
     *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac
