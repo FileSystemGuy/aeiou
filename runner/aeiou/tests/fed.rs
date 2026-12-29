@@ -246,6 +246,10 @@ fn a_completion_seen_late_is_fed_past_the_walks_clock() {
 /// The two-adapter KV abstract's case with its timeline's order set to `run`, at
 /// `AEIOU_TEST_SESSIONS` sessions (2 unless set), its tiers made small.
 fn kv_model(order_run: bool) -> &'static Model<'static> {
+    kv_model_of("lmcache_local_disk_tiered_g4", "agentx-tiered-g4", order_run)
+}
+
+fn kv_model_of(name: &str, case: &str, order_run: bool) -> &'static Model<'static> {
     fn set(v: &mut Value) {
         match v {
             Value::Object(m) => {
@@ -259,7 +263,7 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
         }
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workloads/kvcache/lmcache-local-disk");
-    let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join("cases/agentx-tiered-g4/case.lock.json")).unwrap()).unwrap();
+    let lock: Value = serde_json::from_str(&std::fs::read_to_string(root.join(format!("cases/{case}/case.lock.json"))).unwrap()).unwrap();
     let sessions = std::env::var("AEIOU_TEST_SESSIONS").unwrap_or_else(|_| "2".into());
     let mut overrides: Vec<(String, String)> = lock["runs"][0]["params"].as_object().unwrap().iter()
         .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
@@ -276,7 +280,7 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
     // them since item 84 moved the abstract's sites, and this test is of run order, not of that;
     // seed 1 too since item 83 (e) (2026-12-05) moved the sessions, so seed 3
     let cfg = Box::leak(Box::new(Config { seed: 3, replicas: 1, overrides, sets: vec![], st_blksize: Default::default(), hosts: 1 }));
-    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join("lmcache_local_disk_tiered_g4.ast.json")).unwrap()).unwrap();
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(root.join(format!("{name}.ast.json"))).unwrap()).unwrap();
     if order_run {
         set(&mut doc);                  // its version the abstract's own: 0.34 since its answers (V39)
     }
@@ -384,6 +388,51 @@ fn the_kv_abstract_under_run_order() {
     assert_eq!(again.len(), by_seq.len());
     for (a, b) in again.iter().zip(&by_seq) {
         assert_eq!((a.seq, a.kind, &a.path, a.offset, a.len, a.plan), (b.seq, b.kind, &b.path, b.offset, b.len, b.plan));
+    }
+}
+
+/// A G3 chunk an eviction unlinked between a request's lookup and its load answers the load's
+/// `open` ENOENT, and the hit ends at the first such chunk, as LMCache's `fs_native` adapter has it
+/// (GitHub issue 4: the run ended there): in both KV abstracts every load of G3 expects it, the
+/// run goes on, and a walk given its log plans what it issued.
+#[test]
+fn a_g3_chunk_gone_before_its_load_shortens_the_hit() {
+    use aeiou::vm::OpKind;
+    let opts = TimelineOpts { keep_going: true, ..Default::default() };
+    for (name, case) in [("lmcache_local_disk_tiered", "agentx-tiered"), ("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")] {
+        let g3_load = |r: &Record| r.kind == OpKind::Open && r.path.starts_with("kv/") && r.path.ends_with(".data");
+        let slow = |r: &Record, _: i64| if r.kind == OpKind::Read { 500_000_000 } else { 100_000 };
+        let run = |lose: bool| {
+            let mut p = Plan::new(kv_model_of(name, case, true), "node", 0, 1);
+            let mut fs = file_system();
+            let mut lost = false;
+            simulate_fed_answering(&mut p, &opts, slow, |r| {
+                if lose && !lost && g3_load(r) {
+                    lost = true;
+                    return Some("ENOENT");
+                }
+                fs(r)
+            }).unwrap_or_else(|e| panic!("{name}: {e:#}"))
+        };
+        let (whole, ..) = run(false);
+        assert!(whole.iter().any(|o| g3_load(&o.record)), "{name}: G3 is loaded from");
+        for o in whole.iter().filter(|o| g3_load(&o.record)) {
+            assert_eq!(o.record.expect, ["ENOENT"], "{name}: {}", o.record.path);
+        }
+        let (ops, _, log) = run(true);
+        // the chunk lost is not read by that load, and its request goes on past it
+        let gone = ops.iter().filter(|o| g3_load(&o.record)).min_by_key(|o| (o.completed, o.record.seq)).unwrap();
+        let next = ops.iter().filter(|o| o.record.path == gone.record.path && o.record.seq > gone.record.seq).min_by_key(|o| o.record.seq);
+        assert!(next.is_none_or(|o| o.record.kind != OpKind::Read), "{name}: a chunk that is gone is not read");
+        assert!(ops.iter().any(|o| o.issued > gone.completed && o.record.kind == OpKind::Rename), "{name}: the run goes on");
+        let mut p = Plan::new(kv_model_of(name, case, true), "node", 0, 1);
+        let mut it = log.into_iter();
+        p.order_from_log(Box::new(move || it.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+        let mut n = 0;
+        while let Some(x) = p.next().unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+            n += matches!(x, Planned::Op(_)) as usize;
+        }
+        assert_eq!(n, ops.len(), "{name}");
     }
 }
 

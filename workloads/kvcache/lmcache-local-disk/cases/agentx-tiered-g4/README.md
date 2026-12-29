@@ -47,7 +47,7 @@ lookup's, the load's).
 **Reproducibility.** Demand ~~`625f8b5e2e2c5331`~~ ~~`82bf35b206736a5d`~~ ~~`25982de704b94efa`~~ `decd46145c71ad8d` (2026-12-28) at seed 1 and one replica,
 the same as `agentx-tiered`'s; plan fingerprint ~~`df6515830331f288` (`DESIGN_REVIEW.md` §3.100,
 "Item 87: the group statement")~~ ~~`5448473a5c6b0be4` (2026-12-04, stage 4 of brief item 83 (i))~~
-~~`c81610ac628d908c` (2026-12-21, brief item 74's session trees)~~ `77a3dd1a2059d566` (2026-12-28, its
+~~`c81610ac628d908c` (2026-12-21, brief item 74's session trees)~~ ~~`77a3dd1a2059d566`~~ `85bd93003e9f9730` (2026-12-29, brief item 101: a load takes one loop index, not two; the ops the same) (2026-12-28, its
 two-mode waits, growth by index, and openings); across seeds `stable = false`,
 `read_share`, `metadata`, `reread`, and `skew` moving.
 

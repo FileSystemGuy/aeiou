@@ -11,6 +11,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -1046,7 +1047,8 @@ def test_kv_tiered_g4_calls_on_a_chunk_file_are_the_native_adapters(tmp_path):
     # ENOENT writes that rank's file; an eviction's unlink an `answer` whose ENOENT keeps the victim
     for s in spans:
         bound = [a["bind"] for a in walk(s["body"], "answered")]
-        assert len(bound) == 1 and bound[0].endswith("_s4" if s["measure"] == "lookup" else "_ok4"), (s["measure"], bound)
+        # a load's `open` answers on G3 too since 2026-12-29: this server's own eviction may have unlinked it (GitHub issue 4)
+        assert [b.rsplit("_", 1)[1] for b in bound] == (["s4"] if s["measure"] == "lookup" else ["ok3", "ok4"]), (s["measure"], bound)
     answers = list(walk(ast, "answer"))
     stores = [a for a in answers if "stat" in a["op"]]
     assert stores and all(a["match"] == {"errno": ["ENOENT"]} and list(walk(a["then"], "write")) for a in stores)
@@ -2042,6 +2044,46 @@ def test_the_scout_case_checks_vllms_startup_at_resolve():
     assert r.returncode == 1, r.stdout + r.stderr
     assert "constraint(s) not met at resolve, an invalid run, refused before any I/O: param.max_model_len * param.g1_token_bytes" in r.stderr
     assert "\nfingerprint " not in r.stdout
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+def test_the_shipped_scout_case_runs_end_to_end(tmp_path):
+    """GitHub issues 1 to 4 (2026-12-16) and the seed of a state (found 2026-12-29): `QUICKSTART.md`'s
+    three commands on the shipped case at seed 1, its window 10 s and its chunks 64 bytes a rank,
+    the tiers in proportion and G3 small enough to evict: the plan, the state, the run and its gate, and
+    the reset. No lane outlives W + M by more than the steps in flight: a think time that
+    would pass the window ends with it."""
+    shm = pathlib.Path("/dev/shm")
+    results = tempfile.mkdtemp(prefix="aeiou-scout-", dir=shm if shm.is_dir() else None)     # off the storage under test
+    try:
+        root = tmp_path / "root"
+        root.mkdir()
+        chunk = 512                                                     # 64 bytes a KV rank, 48 MiB a chunk in the case
+        case = ["--case", "agentx-scout-b200", "--replicas", "1", "--seed", "1", "--param", "warmup_s=5", "--param", "measured_s=5",
+                "--param", "sessions_copy=40", "--param", "life_s=10", "--param", "decode_ns=500000", "--param", f"chunk_bytes={chunk}",
+                "--param", f"g2_bytes={chunk * 400}", "--param", f"g3_bytes={chunk * 1200}"]
+
+        def aeiou(cmd, *extra):
+            return subprocess.run([str(RUNNER), cmd, *case, *extra], capture_output=True, text=True, cwd=ROOT, timeout=300)
+        dry = aeiou("dry-run")
+        assert dry.returncode == 0, dry.stderr
+        ends = float(re.search(r"^timeline: the last lane ends ([0-9.]+) s after time zero", dry.stdout, re.M)[1])
+        assert 10 <= ends < 40, dry.stdout                             # the last requests' decodes, not their think times
+        demand = re.search(r"^demand ([0-9a-f]{16})", dry.stdout, re.M)[1]
+        r = aeiou("datagen", "--root", str(root))
+        assert r.returncode == 0, r.stderr
+        r = aeiou("run", "--root", str(root), "--expect-demand", demand, "--no-drop-caches", "--results", f"{results}/scout")
+        assert r.returncode in (0, 3), r.stdout[-3000:] + r.stderr       # 3: valid, and past the SLA on this host
+        report, = pathlib.Path(results).glob("scout-*/report.json")
+        assert json.loads(report.read_text())["result"], report.read_text()[:2000]
+        kinds = dict(k.split("=") for k in re.search(r"by kind: (.*)", r.stdout)[1].split())
+        assert int(kinds["mkdir"]) == 1 and int(kinds["read"]) > 0 and int(kinds["unlink"]) > 0, kinds
+        assert (root / "kv" / "0").is_dir()
+        r = aeiou("datagen", "--root", str(root))                       # the reset, from the run's order log
+        assert r.returncode == 0, r.stderr
+        assert not (root / "kv" / "0").exists(), "this case's history leaves nothing"
+    finally:
+        shutil.rmtree(results)
 
 
 def test_the_kv_abstracts_chunk_ops_are_a_group_at_the_same_place_in_both():

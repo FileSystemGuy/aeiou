@@ -590,7 +590,13 @@ each is a recorded decision and the golden tests pin them.
   read had paid 2 ms each, the buffers' faults, inside its L and its span's D). A lane thread
   reports each completion's time, taken when the call returns, to the actor's thread, which
   waits for one or the next planned record. The report's `threads` counts them. Refused: an
-  object namespace, `--time-scale` other than 1, and an op outside the timeline.
+  object namespace, and `--time-scale` other than 1 ~~, and an op outside the timeline~~.
+- **Ops around a timeline** (2026-12-29, GitHub issue 1; refused until then). An op of the
+  actor's body before its timeline, or after it, has no planned time (`exec::due_at` gives none)
+  and issues alone: the ones before it in order, each completed before the next and all before
+  planned time 0, and the ones after it once every lane has ended. Their changes of names and
+  their answers go to the gate after the run with the lanes' (`gate.rs`), and they are not in the
+  order log, which holds the timeline's.
 - **D and lag, reported** (2026-11-14, step 5). A `span` in a timeline's lane marks its begin
   and end for the planner (`Planned::SpanBegin`, `SpanEnd`); the executor launches it when the
   lane reaches it (`max(plan + L, previous completion)`, so the lag before it is not in it) and
@@ -636,7 +642,8 @@ each is a recorded decision and the golden tests pin them.
   number of `Stats::spans`, read by `late_pPP_s`. The dry run sends an op planned before time
   zero to `Sink::history`, counted apart (`history: ops N  read …  written …, planned before
   time zero and never issued`) and out of the fingerprint and the metrics; a `demand` there
-  counts. It also reports each measured group's judged instances as planned: `group M: n=…
+  counts. It says when the last lane ends, how long a run lasts at least (2026-12-29: `timeline: the last
+  lane ends N s after time zero, on ideal storage`). It also reports each measured group's judged instances as planned: `group M: n=…
   floor (planned D) p50 … p99 … max …  demand-clock D mean … p50 … p99 …`, the first the floor
   ideal storage gives (the slots' waits in it), the second what the demand alone takes (a
   `session` group's mean is L̄, P1). ~~`aeiou run` refuses a history (H > 0) when its walk enters
@@ -1535,7 +1542,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
   makes, a log that ends early ending it), every path the plan names for an abstract with no
   timeline of run order, and without the log every path the plan names and every canonical path,
-  with a warning that a path only that run named stays, read by nothing, and makes a later run's
+  a directory that run made removed once its files are (2026-12-29; never one where a file is
+  believed to be, which is refused), with a warning that a path only that run named stays, read by nothing, and makes a later run's
   gate after it find an answer no order explains (an invalid run, never a wrong one). No tree
   walk, ever (§3.94 item 2). *The manifest* `.aeiou-state.json` at each root (`aeiou_state: 1`):
   `status`, `plan` (the abstract's hash and name, the resolved parameters, the seed, the

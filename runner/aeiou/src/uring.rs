@@ -429,6 +429,27 @@ struct TlDrive {
     stopping: bool,
     /// A timeline of run order's completions, fed to the plan and logged (`order.rs`).
     feed: crate::order::Feed,
+    /// The op around the timeline now in flight, by `seq`: nothing else issues, or is pulled.
+    around: Option<u64>,
+    /// An event of the timeline itself was pulled: `t0` is set, and moves no more.
+    begun: bool,
+}
+
+impl TlDrive {
+    /// Record `seq` completed, answering `answer`: the executor and the plan's feed told; time
+    /// zero is after the last op before the timeline.
+    fn completed(&mut self, seq: u64, answer: Option<&str>) -> Result<()> {
+        let now = self.t0.elapsed().as_nanos() as i64;
+        self.ex.complete(seq, now);
+        self.feed.completed(&mut self.plan, seq, now, answer)?;
+        if self.around == Some(seq) {
+            self.around = None;
+            if !self.begun {
+                self.t0 = Instant::now();
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Task {
@@ -1222,7 +1243,7 @@ impl<E: Engine> Loop<E> {
                 let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
                 let mut ex = crate::exec::Exec::new();
                 ex.configure(&self.sh.opts.timeline);
-                let d = TlDrive { plan, ex, ahead: None, t0: Instant::now(), lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed };
+                let d = TlDrive { plan, ex, ahead: None, t0: Instant::now(), lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, begun: false };
                 self.add_task(Prog::Tl(Box::new(d)), a, None, Role::Main, true);
                 continue;
             }
@@ -1377,10 +1398,7 @@ impl<E: Engine> Loop<E> {
                 t.prog = Prog::XLane { coord, rec: None };
                 t.wait = Wait::None;
                 if let Prog::Tl(d) = &mut self.tasks[coord].prog {
-                    let d = &mut **d;
-                    let now = d.t0.elapsed().as_nanos() as i64;
-                    d.ex.complete(seq, now);
-                    d.feed.completed(&mut d.plan, seq, now, answer.as_deref())?;
+                    d.completed(seq, answer.as_deref())?;
                 }
                 self.ready(coord);
             }
@@ -1396,6 +1414,9 @@ impl<E: Engine> Loop<E> {
             let t = &mut self.tasks[id];
             let Prog::Tl(d) = &mut t.prog else { unreachable!() };
             let d = &mut **d;
+            if d.around.is_some() {
+                return Ok(()); // its completion steps this task again
+            }
             let now = d.t0.elapsed().as_nanos() as i64;
             if d.timer.is_some_and(|w| w <= Instant::now()) {
                 d.timer = None;
@@ -1403,20 +1424,33 @@ impl<E: Engine> Loop<E> {
             if d.ahead.is_none() && !d.plan.ended() && !d.stopping {
                 d.ahead = d.plan.pull(now)?;
             }
+            let mut around = None;
             while let Some(p) = d.ahead.take() {
-                if crate::exec::planned_at(&p) > now.saturating_add(HORIZON_NS) {
+                if crate::exec::due_at(&p).map_or(!d.ex.idle(), |at| at > now.saturating_add(HORIZON_NS)) {
                     d.ahead = Some(p);
                     break;
                 }
-                match &p {
+                // around the timeline: alone, before time zero or after the last lane's end
+                let p = match p {
                     crate::plan::Planned::Op(r) if r.outside => {
-                        bail!("{} {} outside the timeline of an actor whose body has one: not run yet (brief item 72 (7)): only the timeline's ops are issued", r.op().kind.name(), r.path)
+                        around = Some(r);
+                        break;
                     }
+                    p => p,
+                };
+                d.begun = true;
+                match &p {
                     crate::plan::Planned::Compute { ns, .. } => t.io.a.computed((*ns).max(0) as u64),
                     _ => {}
                 }
                 d.ex.push(p);
                 d.ahead = d.plan.pull(now)?;
+            }
+            if let Some(r) = around {
+                d.around = Some(r.seq);
+                d.feed.issued(&r);
+                self.issue_x(id, r)?;
+                continue; // done inline, or in flight and left to its completion
             }
             if d.plan.paths() >= d.keep {
                 let (plan, ex) = (&mut d.plan, &d.ex);
@@ -1444,7 +1478,7 @@ impl<E: Engine> Loop<E> {
                 d.ex.stats.stopped = true;
                 d.ahead = None;
             }
-            let lead = d.ahead.as_ref().map(|p| crate::exec::planned_at(p) - now);
+            let lead = d.ahead.as_ref().and_then(crate::exec::due_at).map(|at| at - now);
             let label = format!("{}#{}", t.io.a.template, t.io.a.actor);
             self.sh.put_series(&label, d.ex.series_rows(now, lead, false))?;
             if d.stopping && d.ex.in_flight() == 0 {
@@ -1465,7 +1499,11 @@ impl<E: Engine> Loop<E> {
                     t.io.a.st.mutations.extend(changes);
                     return self.end_tl(id);
                 }
-                let wake = [d.ex.next_wake(), walk, d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min();
+                // the timeline's last lane has just ended, and an op after it is held
+                if d.ahead.as_ref().is_some_and(|p| crate::exec::due_at(p).is_none()) && d.ex.idle() {
+                    continue;
+                }
+                let wake = [d.ex.next_wake(), walk, d.ahead.as_ref().and_then(crate::exec::due_at).map(|at| at.saturating_sub(HORIZON_NS))].into_iter().flatten().min();
                 match wake {
                     Some(w) => {
                         let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
@@ -1488,7 +1526,7 @@ impl<E: Engine> Loop<E> {
                 let t = &mut self.tasks[id];
                 let Prog::Tl(d) = &mut t.prog else { unreachable!() };
                 let walk = if d.ahead.is_none() && !d.plan.ended() && !d.stopping { d.plan.waiting().flatten() } else { None };
-                if let Some(w) = [d.ex.next_wake(), walk, d.ahead.as_ref().map(|p| crate::exec::planned_at(p).saturating_sub(HORIZON_NS))].into_iter().flatten().min() {
+                if let Some(w) = [d.ex.next_wake(), walk, d.ahead.as_ref().and_then(crate::exec::due_at).map(|at| at.saturating_sub(HORIZON_NS))].into_iter().flatten().min() {
                     let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
                     if d.timer.is_none_or(|x| at < x) {
                         d.timer = Some(at);
@@ -1535,10 +1573,7 @@ impl<E: Engine> Loop<E> {
                 let seq = r.seq;
                 *prog = Prog::XLane { coord, rec: None };
                 let Prog::Tl(d) = &mut self.tasks[coord].prog else { unreachable!() };
-                let d = &mut **d;
-                let now = d.t0.elapsed().as_nanos() as i64;
-                d.ex.complete(seq, now);
-                d.feed.completed(&mut d.plan, seq, now, answer.as_deref())?;
+                d.completed(seq, answer.as_deref())?;
                 Ok(true)
             }
             Issued::Pending => {

@@ -19520,3 +19520,33 @@ get the full eBPF trace(s) of the run(s) for later reference and fitting"). Buil
 
 Not built, waiting for the colleague's answers: several engines at once on one G4 (each node runs
 alone today), and the phases' lengths fitted to the time they can give.
+
+**Brief item 101: the Scout case end to end under `aeiou run` (2026-12-29; GitHub issues 1 to 4 by
+russfellows, and two found while fixing them).** The case `QUICKSTART.md` walks through had been
+planned thousands of times and never run whole, and each fix uncovered the next failure. What was
+decided:
+
+- **Ops around a timeline are issued (1).** The abstract makes its G3 directory before its timeline.
+  The two courses were to issue such ops or to move the `mkdir` into datagen; issued, since the
+  `mkdir` is the application's call and the contract already allows the op there (`dry-run` counted
+  it). Before the timeline, in order, all done before time zero; after it, once every lane has ended.
+- **`gate::Recorder` makes its own directory (2)**, as the order log's writer does.
+- **A demand wait is cut at W + M in the abstract (3)**, not the timeline ended by the runner: the
+  runner would have to know that nothing but `compute` is left on lanes it has not walked, and the
+  plan, the dry run, and the run would no longer say the same thing. Cut to W + M exactly rather
+  than left out, since the lane's clock is what stops its later steps. The demand's `gap` is stated
+  whole, so the demand fingerprints published did not move. A decode past W + M is not cut (its slot
+  is one a judged request may wait for): at seed 1 the last lane ends at 4,665 s where it was
+  145,403 s, and the dry run now prints it.
+- **A G3 load expects `ENOENT` and the hit ends at the first chunk gone (4)**, by the `answered` the G4
+  load had, in both abstracts. The other course, holding the chunks from lookup to load, is not what
+  LMCache 0.5.5 does with `fs_native`. On ideal storage nothing is evicted in between, so the plan
+  is what it was.
+- **`aeiou datagen --seed` (5)**, with the case's lock behind it as for `run`: the seed is in the
+  state's identity, so `QUICKSTART.md`'s datagen at seed 0 and run at seed 1 refused each other.
+- **A reset removes a directory the run made (6)** once its files are gone; a directory standing
+  where the state believes a file is still refused.
+
+Why none of it was seen: the abstract's tests stop at the plan and at simulated storage, and the
+runner's run toy timelines. The case itself, shortened to a 10 s window with chunks of 64 bytes a
+rank and a G3 that evicts, now goes through dry-run, datagen, run, gate, and reset in CI.

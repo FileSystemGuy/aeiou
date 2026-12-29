@@ -293,6 +293,9 @@ def test_the_plan_runs_every_phase_in_order_of_value_and_nothing_else(node):
     r = _sh(env, "plan")
     assert "aeiou-launch n1 n2 -- " in r.stderr and "--replicas 2" in r.stderr and "/shared/aeiou-b200-run2" in r.stderr
     assert "corpus" not in r.stderr.replace("cc-traces", "")
+    # a state is its seed's: each datagen is given the seed of the run after it, or that run is refused (2026-12-29)
+    made = [line for line in r.stderr.splitlines() if "aeiou datagen " in line]
+    assert len(made) == 2 and all("--seed 1 " in line for line in made), made
 
 
 def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):

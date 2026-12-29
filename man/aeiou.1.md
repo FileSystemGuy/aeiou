@@ -448,6 +448,11 @@ turns it off, and the last one on the line wins.
 - **--replicas** *REPLICAS*
 
   The replicas, for dataset definitions that read `replicas` or `gpus`. Default 1.
+- **--seed** *SEED*
+
+  The run seed of the runs the state is for: the files the history of a namespace declared
+  `state` leaves are the seed's, and a run at another seed is refused. Default 0, or the
+  lock's. The dataset seed is separate and lives in the abstract.
 
 **Writer**
 

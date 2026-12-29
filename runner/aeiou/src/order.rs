@@ -253,4 +253,16 @@ mod tests {
         assert!(format!("{:#}", Writer::create(&file.join("under"), "gpu", 0).err().unwrap()).contains("the order log"));
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    /// The first op a feed is given may be one whose answer is recorded, before anything has
+    /// made `order/` (GitHub issue 2: the run ended with ENOENT on its own answers file).
+    #[test]
+    fn an_answer_recorded_first_makes_the_directory() {
+        let d = dir("answer_first").join("run/order");
+        assert!(!d.exists());
+        let mut g = crate::gate::Recorder::new(&d, "node", 0);
+        g.put(&crate::gate::Answer { name: 7, kind: 0, present: true, issued: 1, done: 2 }).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(g.finish().unwrap(), Some(crate::gate::path(&d, "node", 0)));
+        assert!(crate::gate::path(&d, "node", 0).exists());
+    }
 }

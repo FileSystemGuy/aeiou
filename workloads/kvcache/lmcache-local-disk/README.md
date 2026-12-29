@@ -182,6 +182,14 @@ threats to validity, is [`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md); each use c
   promoted: the capture. On shared G4 (contract 0.34) a server whose `stat` finds the file
   writes nothing: the two-server capture; a load answered `ENOENT` (another server unlinked
   it) ends the hit there: read from the source, no delete racing a load having been captured.
+  The same on G3 since 2026-12-29 (GitHub issue 4; until then the run ended there): this server's
+  own eviction may unlink a chunk between its lookup and its load, since 0.5.5's L2 eviction passes
+  over no locked key (`eviction_controller.py`) and a failed load trims the hit to the leading run
+  (`prefetch_controller.py`): source, not traced; held by `runner/aeiou/tests/fed.rs`
+  (`a_g3_chunk_gone_before_its_load_shortens_the_hit`).
+- A wait of the demand (a think time, a tool's, a sub-agent's delay) is cut at W + M (2026-12-29,
+  GitHub issue 3): no step starts past it, so nothing issued or judged differs, and the run ends
+  with the requests in flight instead of days later.
 - Scheduling that responds to storage: `order: "run"` on the timeline (contract 0.30), so the
   order of the events on the shared cache state follows the run's completions, as vLLM's
   scheduler reorders; the rig showed its own order and stores following the loads' speed at two

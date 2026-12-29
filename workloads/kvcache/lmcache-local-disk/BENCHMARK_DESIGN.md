@@ -253,6 +253,12 @@ first prompt in the session's main lane, in tree order, so its content never fol
 
 ## 6. Load and time
 
+**6.0 The end of a run** (built 2026-12-29, GitHub issue 3). No step starts at or past W + M on
+the demand clock, so a wait that would pass it is cut there (`pause` in the script): the corpus's
+think times reach days, and the run used to sit through the last one. The demand states each gap
+whole, so its fingerprint did not move. A reply still decoding at W + M is not cut: its end gives
+back its slot, which a request already waiting, and judged, may be waiting for.
+
 **6.1 Load.** `sessions_copy` sessions an engine. Sessions arrive uniformly over [−H, W + M] on
 the demand clock, `sessions_copy` × (H + W + M) ÷ `life_s` of them an engine, so that about
 `sessions_copy` are alive at W. `life_s` is E[min(L, H + W)], where L is a session's length.

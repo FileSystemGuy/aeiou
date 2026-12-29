@@ -342,21 +342,72 @@ fn run_issues_a_timeline_on_every_backend() {
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(2), "{err}");
     assert!(err.contains("a timeline's planned clock is the workload"), "{err}");
-    // an op outside the timeline of an actor whose body has one is not issued yet
-    let text = json!({"ast": "0.36", "name": "t",
-        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
-        "actors": {"gpu": {"count": 1, "body": [
-            {"let": {"name": "g", "value": {"object": {"namespace": "kv", "fields": {"key": 9}}}}},
-            {"open": {"file": rf("g"), "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": rf("g")}},
-            {"timeline": {"name": "tl", "body": [{"compute": {"ns": 1}}]}}]}}}).to_string();
-    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
-    let root = dir.join("outside");
-    std::fs::create_dir_all(&root).unwrap();
+}
+
+/// An actor's ops around its timeline are issued (GitHub issue 1: the KV abstract makes its G3
+/// directory before its timeline, and the run was refused): those before it in order, each done
+/// before time zero, and those after it once every lane has ended. A failure there is the run's.
+#[test]
+fn ops_around_a_timeline_are_issued_in_order() {
+    let rf = |n: &str| json!({"ref": n});
+    let object = |name: &str, key: Value| json!({"let": {"name": name, "value": {"object": {"namespace": "kv", "fields": {"key": key}}}}});
+    let doc = |before: Value| {
+        let mut body = vec![object("g", json!(9)), object("late", json!(8))];
+        body.extend(before.as_array().unwrap().iter().cloned());
+        body.push(json!({"timeline": {"name": "tl", "body": [{"parallel": {"index": "k", "width": 2, "body": [
+            object("f", json!({"index": "k"})), {"compute": {"ns": 100_000_000}},
+            // the file made before time zero is there for every lane
+            {"stat": {"file": rf("g")}},
+            {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("f"), "len": 4096}}, {"close": {"file": rf("f")}}]}}]}}));
+        // the lanes' files are there once the timeline has ended
+        body.push(json!({"stat": {"file": {"object": {"namespace": "kv", "fields": {"key": 1}}}}}));
+        body.push(json!({"rename": {"from": rf("g"), "to": rf("late")}}));
+        json!({"ast": "0.36", "name": "t",
+            "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+            "actors": {"gpu": {"count": 1, "body": body}}}).to_string()
+    };
+    let make = json!([{"open": {"file": rf("g"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": rf("g"), "len": 4096}}, {"close": {"file": rf("g")}}]);
+    let dir = crate::common::tmpdir("timeline", "around");
+    let ast = dir.join("t.ast.json");
+    let a = ast.to_str().unwrap();
+    let out = |args: &[&str]| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+    let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    std::fs::write(&ast, crate::common::bound_once_text(&doc(make))).unwrap();
+    let dry = out(&["dry-run", a, "--replicas", "1"]);
+    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
+    for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
+        let root = dir.join(posix);
+        std::fs::create_dir_all(&root).unwrap();
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix]);
+        assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
+        assert!(fp(&r).is_some() && fp(&r) == fp(&dry), "{posix}: the run's ops are the plan's");
+        assert!(root.join("kv/8").exists() && !root.join("kv/9").exists(), "{posix}: the rename after the timeline");
+    }
+    // an op before the timeline that fails ends the run, named
+    std::fs::write(&ast, crate::common::bound_once_text(&doc(json!([{"open": {"file": rf("g"), "flags": ["RDONLY"]}}, {"close": {"file": rf("g")}}])))).unwrap();
     for posix in ["io_uring", "sync"] {
+        let root = dir.join(format!("{posix}-fails"));
+        std::fs::create_dir_all(&root).unwrap();
         let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix]);
         let err = String::from_utf8_lossy(&r.stderr);
-        assert!(!r.status.success() && err.contains("open kv/9 outside the timeline of an actor whose body has one"), "{posix}: {err}");
+        assert!(!r.status.success() && err.contains("open") && err.contains("kv/9") && err.contains("ENOENT"), "{posix}: {err}");
+        assert!(!root.join("kv/0").exists(), "{posix}: the timeline never started");
     }
+}
+
+/// The dry run says when a timeline's last lane ends (GitHub issue 3: a run that would sit for
+/// days after its window said nothing of it beforehand).
+#[test]
+fn the_dry_run_says_when_the_last_lane_ends() {
+    let text = json!({"ast": "0.36", "name": "t", "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl",
+        "body": [{"parallel": {"index": "k", "width": 3, "body": [{"compute": {"ns": {"mul": [{"index": "k"}, 45_000_000_000i64]}}}]}}]}}]}}}).to_string();
+    let dir = crate::common::tmpdir("timeline", "ends");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
+    let r = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", ast.to_str().unwrap(), "--replicas", "1"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(stdout.lines().any(|l| l == "timeline: the last lane ends 90.0 s after time zero, on ideal storage"), "{stdout}");
 }
 
 /// Under a blocking backend a timeline's executor lanes take a thread while they live (brief

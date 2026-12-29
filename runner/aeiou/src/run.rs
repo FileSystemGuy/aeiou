@@ -4408,7 +4408,7 @@ impl Runner {
 
     #[allow(clippy::too_many_arguments)]
     fn timeline_loop(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64, tx: &mpsc::Sender<LaneMsg>, rx: &mpsc::Receiver<LaneMsg>, threads: &mut Vec<(mpsc::Sender<LaneJob>, JoinHandle<Stats>)>, ex: &mut crate::exec::Exec) -> Result<()> {
-        use crate::exec::{planned_at, HORIZON_NS, RETIRE_FLOOR};
+        use crate::exec::{due_at, HORIZON_NS, RETIRE_FLOOR};
         use crate::plan::{Plan, Planned};
         let mut plan = Plan::new(model, template, actor, count);
         // a timeline of run order (contract 0.30) is fed each op's completion, and the clocks
@@ -4439,13 +4439,23 @@ impl Runner {
                 ahead = plan.pull(now)?;
             }
             while let Some(p) = ahead.take() {
-                if planned_at(&p) > now.saturating_add(HORIZON_NS) {
+                if due_at(&p).map_or(!ex.idle(), |at| at > now.saturating_add(HORIZON_NS)) {
                     ahead = Some(p);
                     break;
                 }
                 match &p {
+                    // around the timeline: alone, on the actor's own thread, before time zero or
+                    // after the last lane's end
                     Planned::Op(r) if r.outside => {
-                        bail!("{} {} outside the timeline of an actor whose body has one: not run yet (brief item 72 (7)): only the timeline's ops are issued", r.op().kind.name(), r.path)
+                        feed.issued(r);
+                        let op = r.op();
+                        self.a.check_align(&self.sh, &op)?;
+                        let (res, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, &op);
+                        let answer = answer_of(&res);
+                        self.a.settle(&op, &r.ctx(), res, ns)?;
+                        feed.completed(&mut plan, r.seq, now, answer.as_deref())?;
+                        ahead = plan.pull(now)?;
+                        continue;
                     }
                     // a lane takes its thread `BIND_LEAD_NS` before its first op is planned
                     Planned::Op(r) => {
@@ -4519,7 +4529,7 @@ impl Runner {
                 ahead = None;
                 pending.clear();
             }
-            let lead = ahead.as_ref().map(|p| planned_at(p) - now);
+            let lead = ahead.as_ref().and_then(due_at).map(|at| at - now);
             self.sh.put_series(&label, ex.series_rows(now, lead, false))?;
             if stopping {
                 if ex.in_flight() == 0 {
@@ -4540,10 +4550,14 @@ impl Runner {
                 self.a.st.mutations.extend(changes);
                 return Ok(());
             }
+            // the timeline's last lane has just ended, and an op after it is held
+            if ahead.as_ref().is_some_and(|p| due_at(p).is_none()) && ex.idle() {
+                continue;
+            }
             // a walk waiting on a lane's clock is pulled again then; one waiting to be fed, at
             // the completion that feeds it
             let walk = if ahead.is_none() && !ended { plan.waiting().flatten() } else { None };
-            let wake = [ex.next_wake(), walk, ahead.as_ref().map(|p| planned_at(p).saturating_sub(HORIZON_NS)), pending.first().map(|(at, _)| at.saturating_sub(BIND_LEAD_NS))].into_iter().flatten().min();
+            let wake = [ex.next_wake(), walk, ahead.as_ref().and_then(due_at).map(|at| at.saturating_sub(HORIZON_NS)), pending.first().map(|(at, _)| at.saturating_sub(BIND_LEAD_NS))].into_iter().flatten().min();
             if wake.is_none() && ex.in_flight() == 0 {
                 bail!("timeline stopped: {}", ex.stuck().unwrap_or_else(|| "no lane able to go on".into()));
             }

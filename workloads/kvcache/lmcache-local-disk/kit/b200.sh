@@ -186,7 +186,7 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     d=$1; s=$G3_DIR/aeiou-b200-suite
     x "$BIN/aeiou" dry-run --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 > "$d/dry-run.txt" || return 1
     fresh "$s" || return 1
-    x "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --root "$s" || return 1
+    x "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 --root "$s" || return 1
     x "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 --root "$s" \
         --expect-demand 5b3806ddaa4308e9 --results "$d/run"; rc=$?
     [ $rc = 3 ] && rc=0                             # ran, and missed the SLA: a result
@@ -196,7 +196,7 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         n=$(echo $HOSTS | wc -w); s4=$G4_DIR/aeiou-b200-suite
         fresh "$s4" || return 1
         # shellcheck disable=SC2086
-        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --root "$s4" || return 1
+        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
         # shellcheck disable=SC2086
         x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
             --root "$s4" --results "$RESULTS_SHARED/aeiou-b200-run$n"; r2=$?

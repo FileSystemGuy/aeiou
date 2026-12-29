@@ -304,6 +304,60 @@ fn datagen_run_and_reset_through_the_binaries() {
     ok(&run());
 }
 
+/// The state is the seed's (it is in the plan's identity), so `aeiou datagen` takes `--seed` as
+/// `aeiou run` does: a run at a seed other than the state's is refused, and one at the state's
+/// goes (found 2026-12-29: `QUICKSTART.md`'s datagen and `run --seed 1` could not follow each other).
+#[test]
+fn datagen_makes_the_state_of_the_run_s_seed() {
+    let dir = common_tmp("seed");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let res = crate::common::results("state", "seed");
+    let prefix = res.prefix();
+    let run = |seed: &str| aeiou(&["run", a, "--root", r, "--replicas", "1", "--seed", seed, "--param", "unit=1000000", "--results", prefix.to_str().unwrap()]);
+    let datagen = |seed: &[&str]| {
+        let mut v = vec!["datagen", a, "--root", r, "--replicas", "1", "--param", "unit=1000000"];
+        v.extend(seed);
+        ok(&aeiou(&v))
+    };
+    datagen(&["--seed", "1"]);
+    assert_eq!(manifest(&root)["plan"]["seed"], json!(1), "{}", manifest(&root));
+    let o = run("0");
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("made for another plan"), "{}", String::from_utf8_lossy(&o.stderr));
+    ok(&run("1"));
+    // seed 0 when none is given, as for the run
+    datagen(&[]);
+    assert_eq!(manifest(&root)["plan"]["seed"], json!(0));
+    ok(&run("0"));
+}
+
+/// A directory the run made (the KV abstract's `mkdir` of its G3 directory, before its timeline) is
+/// removed by the reset with the files in it, not taken for a file (found 2026-12-29: the second
+/// `aeiou datagen` of the Scout case ended with EISDIR).
+#[test]
+fn a_reset_removes_the_directory_the_run_made() {
+    let dir = common_tmp("madedir");
+    let ast = dir.join("toy.ast.json");
+    let mut d = doc();
+    // the toy's actor makes a directory in the state's root before its timeline
+    let actor = d["actors"].as_object_mut().unwrap().values_mut().next().unwrap();
+    actor["body"].as_array_mut().unwrap().insert(0, json!({"mkdir": {"dir": {"object": {"namespace": "kv", "fields": {"key": 5000}}}, "expect": ["EEXIST"]}}));
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let res = crate::common::results("state", "madedir");
+    let prefix = res.prefix();
+    let common = ["--root", r, "--replicas", "1", "--param", "unit=1000000"];
+    for _ in 0..2 {
+        ok(&aeiou(&[&["datagen", a], &common[..]].concat()));
+        assert!(!root.join("kv/5000").exists(), "the reset removed what the run made");
+        ok(&aeiou(&[&["run", a], &common[..], &["--results", prefix.to_str().unwrap()]].concat()));
+        assert!(root.join("kv/5000").is_dir());
+    }
+}
+
 /// The dry run reports the state at time zero `aeiou datagen` would make, when the plan has a
 /// history (stage 5, point 7: what a fill writes, before it is written).
 #[test]

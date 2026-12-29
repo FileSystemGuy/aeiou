@@ -463,6 +463,11 @@ struct DatagenArgs {
     /// The replicas, for dataset definitions that read `replicas` or `gpus`.
     #[arg(long, default_value_t = 1, help_heading = "Workload")]
     replicas: i64,
+    /// The run seed of the runs the state is for (a namespace declared `state`: the files its
+    /// history leaves are the seed's, and a run at another seed is refused) [default: 0, or the
+    /// lock's]. The dataset seed is separate and lives in the abstract.
+    #[arg(long, help_heading = "Workload")]
+    seed: Option<u64>,
     /// Required: directory the abstract's paths are relative to. From the command line, else
     /// $AEIOU_ROOT, else `root` in the [datagen] table of the config file.
     #[arg(long, value_name = "DIR", help_heading = "Writer")]
@@ -511,7 +516,7 @@ struct DatagenArgs {
     /// manifest, in place of an abstract: every file the manifest lists as unfinished is written
     /// again, whole (an object already in the bucket is whole and is kept). The dataset, the
     /// payload, and the format come from the manifest, so no abstract, --root, --endpoint,
-    /// parameter, --replicas, --dedupe, --compress, or --dataset; any host count.
+    /// parameter, --replicas, --seed, --dedupe, --compress, or --dataset; any host count.
     #[arg(long, value_name = "ROOT", help_heading = "Resume")]
     resume: Option<String>,
     /// Grow the complete dataset at ROOT to a count of N (samples, or files where a file is a
@@ -1204,6 +1209,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
             (!a.shape.params.is_empty(), "--param"),
             (!a.shape.param_files.is_empty(), "--params-file"),
             (a.replicas != 1, "--replicas"),
+            (a.seed.is_some(), "--seed"),
             (a.dedupe != 1, "--dedupe"),
             (a.compress != 1, "--compress"),
             (!a.datasets.is_empty(), "--dataset"),
@@ -1220,6 +1226,8 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     let abstract_path = if op.is_some() { None } else { miss.want(a.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None) };
     fix_shape(&mut l, &a.shape)?;
     l.fixed("replicas", &a.replicas, a.replicas != 1)?;
+    let seed = case_option(case.as_ref(), "seed", a.seed, Some(0))?.unwrap_or(0);
+    l.fixed("seed", &seed, seed != 0)?;
     l.fixed("dedupe", &a.dedupe, a.dedupe != 1)?;
     l.fixed("compress", &a.compress, a.compress != 1)?;
     l.fixed("dataset", &a.datasets, !a.datasets.is_empty())?;
@@ -1283,7 +1291,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     if a.compress > aeiou::payload::MAX_COMPRESS {
         aeiou::usage!("--compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece)", a.compress, aeiou::payload::MAX_COMPRESS);
     }
-    let mut cfg = parse_config(&a.shape, a.replicas, 0)?;
+    let mut cfg = parse_config(&a.shape, a.replicas, seed)?;
     cfg.hosts = ranks; // contract 0.41's `hosts`
     // at a dataset root, rank 0 alone reads the manifest (DESIGN_REVIEW.md §3.70): with several
     // hosts it listens first, decides, and gives every rank the manifest with `Welcome`, so a

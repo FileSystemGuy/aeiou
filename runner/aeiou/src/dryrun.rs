@@ -455,7 +455,8 @@ pub fn write_projection(out: &mut impl Write, p: &crate::project::Projection) ->
     )
 }
 
-/// A window's history and the measured groups as planned (contract 0.37): each group's D on the
+/// When a timeline's last lane ends (a run lasts at least so long), and
+/// a window's history and the measured groups as planned (contract 0.37): each group's D on the
 /// planned clock, the floor ideal storage gives it with the slots' waits, and on the demand
 /// clock, what the demand alone takes, over its judged instances.
 fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
@@ -491,6 +492,9 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
     }
     for (name, c) in &d.tally.counts {
         writeln!(out, "count {name}: {} from time zero, {} in the judged window, as planned", c.total, c.judged)?;
+    }
+    if d.tally.last_end > 0 {
+        writeln!(out, "timeline: the last lane ends {:.1} s after time zero, on ideal storage", d.tally.last_end as f64 / 1e9)?;
     }
     Ok(())
 }

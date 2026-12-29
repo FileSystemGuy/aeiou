@@ -94,7 +94,7 @@ read from its source; vLLM's startup check is a constraint judged at resolve.
 session trees, 145 sessions a copy; 2026-12-09, its
 session rows and pace, 190 sessions a copy; 2026-12-08, its shared prefix and prefix breaks, 120; before it 2026-12-05, item 83 (e), and 2026-12-04, contract 0.40's sites,
 ~~160~~ 140 sessions a copy, the fit's tables fixed); plan fingerprint ~~`9354ac8eac5e5bbf`~~
-~~`43146bfc91e48fdb`~~ ~~`fd8832a1474f4e49`~~ ~~`a79928c7cafec545`~~ ~~`28d57386bd1fff62`~~ ~~`bc019f73b04f2dc7`~~ ~~`eca1a090faab680c`~~ `ae2ed30a18e8ffd7`; across seeds `stable = false`, ~~`read_share`,
+~~`43146bfc91e48fdb`~~ ~~`fd8832a1474f4e49`~~ ~~`a79928c7cafec545`~~ ~~`28d57386bd1fff62`~~ ~~`bc019f73b04f2dc7`~~ ~~`eca1a090faab680c`~~ ~~`ae2ed30a18e8ffd7`~~ `2a4917832ca3373f` (2026-12-29, brief item 101: a load takes one loop index, not two; the ops the same); across seeds `stable = false`, ~~`read_share`,
 `reread`, and~~ ~~`skew`~~ `read_share` and (since 2026-12-28) `skew` moving.
 
 **The load point** (brief items 83 (i) and 90; `DESIGN_REVIEW.md` §3.100, "Stage 4, built" and

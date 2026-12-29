@@ -2778,6 +2778,14 @@ numbers; the order is this note's.
     ring buffer, or a probe lost) or the test's assumption is too strict; until then a failure
     of this one test alone under load is not taken as a regression.
 
+101. **The Scout case end to end under `aeiou run` (russfellows' GitHub issues 1 to 4, 2026-12-16,
+    and two found on the way; built 2026-12-29, the user's "Yes").** The shipped case had only been
+    planned, never run: the runner refused its `mkdir` before the timeline (1), an answer recorded
+    before `order/` existed ended the run (2), the run sat for days after its window (3), a G3 chunk
+    evicted between lookup and load ended it (4), `aeiou datagen` took no `--seed` (5), and the reset
+    after a run failed on the directory the run made (6). Fixed, with the case shortened run end to
+    end in CI (`test_the_shipped_scout_case_runs_end_to_end`); `DESIGN_REVIEW.md`, "Brief item 101".
+
 ## 7. Environment
 
 The development machine is WSL2 (kernel 6.18, 20 cores, 31 GB RAM), with no realistic NFS

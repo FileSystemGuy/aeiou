@@ -437,6 +437,11 @@ def shape(name, doc, g4):
 
     WM = (P.warmup_s + P.measured_s) * 1_000_000_000                # the cut, W + M, on the demand clock
 
+    def pause(c, ns):
+        """A wait of the demand, cut at W + M (GitHub issue 3, 2026-12-29): no step starts past it, so a think
+        time of days would only hold the run open. A lane so cut stands at W + M, where `step` issues nothing."""
+        c.compute(min_(ns, max_(0, WM - demand_now())))
+
     def step(c, tag, who, ln, kept, out, gp, sq, dem, then=None, turn=None):
         """One step (stage 4, points (3) to (5)), issued when its demand-clock start is before W + M:
         the request to its first token (`ttft`), LMCache's touches and stores, the decode, `then` (what the
@@ -465,7 +470,7 @@ def shape(name, doc, g4):
                 finish(c, sq)
             if then is not None:
                 then()
-            c.compute(gp * 1_000_000)
+            pause(c, gp * 1_000_000)
 
 
     def admit(c, tag, sq, out):  # the slot and G1
@@ -488,6 +493,14 @@ def shape(name, doc, g4):
 
 
     L = lambda t: LAYER[t][IX["srv"]]                                  # noqa: E731  a cache of the session's server
+
+    def loaded(c, tag, hit, adapters):
+        """The hit, to the first load that failed on any adapter (LMCache 0.5.5's `prefetch_controller.py`: the
+        leading run that loaded); each adapter its digit, its keys, their answers, and how many it was asked."""
+        for t, arr, ok, cnt in adapters:
+            f = c.let(tag + "f" + t, ok.run(0))
+            hit = min_(hit, when(f < cnt, arr[f], hit))
+        return hit
 
     def lookup_load4(c, tag, sq):
         """`chunk_ops3` with G3 and G4 together, G4 shared (brief item 84's stage 2; DESIGN_REVIEW.md
@@ -527,18 +540,15 @@ def shape(name, doc, g4):
         l3 = c.let(tag + "l3", when(fits, n3, 0))
         l4 = c.let(tag + "l4", when(fits, n4, 0))
         with c.group(tag + "load", measure="load", staging="store"):
-            with c.loop(tag + "r3", min_(P.store_lanes, l3)) as q:
-                with c.submit("store", join=True):
-                    with c.loop(tag + "r3i", ceil_div(l3 - q, P.store_lanes)) as i:
-                        with c.loop(tag + "r3k", KVW) as r:
-                            native_read(c, c.let(tag + "r3f", final(kv, chunk_key(sq, a3[q + i * P.store_lanes], P.per), r)))
-            # a load's `open` answers too: a rank's file another server unlinked since the lookup is gone
+            # a load's `open` answers too: a file an eviction unlinked since the lookup (GitHub issue 4: this server's
+            # own on G3, another's too on G4) is gone
+            with c.answered(tag + "r3", l3, "store", bind=tag + "ok3") as (j3, ok3):
+                with c.loop(tag + "r3k", KVW) as r:
+                    native_read(c, c.let(tag + "r3f", final(kv, chunk_key(sq, a3[j3], P.per), r)))
             with c.answered(tag + "r4", l4, "store4", bind=tag + "ok4") as (j4, ok4):
                 with c.loop(tag + "r4k", KVW) as r:
-                    native_read(c, c.let(tag + "r4f", final(kv4, chunk_key(sq, a4[j4], P.per), r)), expect=["ENOENT"])
-        # the hit, to the first G4 load that failed (`prefetch_controller.py`: the leading run that loaded)
-        f4 = c.let(tag + "f4", ok4.run(0))
-        hit = c.let(tag + "hit", when(fits, when(f4 < l4, min_(h2 + h3, a4[f4]), h2 + h3), h2))
+                    native_read(c, c.let(tag + "r4f", final(kv4, chunk_key(sq, a4[j4], P.per), r)))
+        hit = c.let(tag + "hit", when(fits, loaded(c, tag, h2 + h3, [("3", a3, ok3, l3), ("4", a4, ok4, l4)]), h2))
 
         def post4():
             c.touch(L("g3"), chunk_keys(sq, P.per, chunks=a3, count=l3))
@@ -646,7 +656,6 @@ def shape(name, doc, g4):
         # has not the room nothing is loaded, the hit is G2's own, and the engine computes and
         # stores the rest again; G2's room is its planned one at the request's instant
         fits = c.let(tag + "fits", functools.reduce(lambda x, y: x + y, counts) <= G2_CHUNKS - c.let(tag + "u2", L("g2").used))
-        hit = c.let(tag + "hit", h2 + when(fits, h3, 0))
         live = [c.let(tag + "l" + t[1], when(fits, cnt, 0)) for (t, _, _), cnt in zip(ADAPTERS, counts)]   # none loaded without room
         # the request waits for its lookup and its loads, which each adapter's workers carry (contract
         # 0.26; traced 2026-11-22: an adapter's four threads issue all its calls): worker q of an
@@ -664,14 +673,19 @@ def shape(name, doc, g4):
                         with c.loop(tag + tg + "i", ceil_div(n - h2 - q, P.store_lanes)) as i:
                             with c.loop(tag + tg + "k", KVW) as r:           # a lookup a rank (E5)
                                 c.stat(final(nsp, chunk_key(sq, h2 + q + i * P.store_lanes, P.per), r), expect=["ENOENT"])
-        with c.group(tag + "load", measure="load", staging="store"), c.when(CM["cache"] == 0):
-            for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, live):
+        # nothing holds a chunk in an adapter from the lookup to its load: `fs_native`'s eviction passes over no
+        # locked key (0.5.5's `eviction_controller.py`, read 2026-12-29, not traced), so a load's `open` may find
+        # its file gone, and the hit is the leading run that loaded (GitHub issue 4)
+        asked = [c.let(tag + "o" + t[1], when(CM["cache"] == 0, cnt, 0)) for (t, _, _), cnt in zip(ADAPTERS, live)]
+        oks = []
+        with c.group(tag + "load", measure="load", staging="store"):
+            for (t, nsp, wk), arr, cnt in zip(ADAPTERS, loads, asked):
                 tg = "r" + t[1]
-                with c.loop(tag + tg, min_(P.store_lanes, cnt)) as q:
-                    with c.submit(wk, join=True):
-                        with c.loop(tag + tg + "i", ceil_div(cnt - q, P.store_lanes)) as i:
-                            with c.loop(tag + tg + "k", KVW) as r:
-                                native_read(c, c.let(tag + tg + "f", final(nsp, chunk_key(sq, arr[q + i * P.store_lanes], P.per), r)))
+                with c.answered(tag + tg, cnt, wk, bind=tag + "ok" + t[1]) as (j, ok):
+                    with c.loop(tag + tg + "k", KVW) as r:
+                        native_read(c, c.let(tag + tg + "f", final(nsp, chunk_key(sq, arr[j], P.per), r)))
+                oks.append(ok)
+        hit = c.let(tag + "hit", when(fits, loaded(c, tag, h2 + h3, [(t[1], arr, ok, cnt) for (t, _, _), arr, ok, cnt in zip(ADAPTERS, loads, oks, asked)]), h2))
 
         def post3():
             for (tt, _, _), ta, tc in zip(ADAPTERS, loads, live):
@@ -700,10 +714,11 @@ def shape(name, doc, g4):
         return taken
 
 
-    def native_read(a, b, expect=None):
+    def native_read(a, b):
         """One chunk loaded by LMCache's `fs_native` adapter (the multi-process server, traced 2026-11-22);
-        on a shared adapter its `open` may answer ENOENT, another server having unlinked it."""
-        a.open(b, "RDONLY", expect=expect)
+        its `open` may answer ENOENT, an eviction having unlinked it since its lookup: this server's own, or on
+        a shared adapter another's."""
+        a.open(b, "RDONLY", expect=["ENOENT"])
         a.read(b, RB)
         a.close(b)
 
@@ -751,7 +766,7 @@ def shape(name, doc, g4):
 
     def later(c, tag, row):
         """A branch's start: its delay after the end of the request it follows, drawn about the tree's."""
-        c.compute(at_(row, DELAY) * exp_(c.draw(tag + "delay", normal(0, AGAIN))))     # ms × 10^6, ns
+        pause(c, at_(row, DELAY) * exp_(c.draw(tag + "delay", normal(0, AGAIN))))     # ms × 10^6, ns
 
 
     def branches(c, tag, index, width, row, body):

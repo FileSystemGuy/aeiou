@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-scout-b200`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 6 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `m_n`: when `m_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_gone = 1`, compute for `m_dem`; when `m_gone = 0`, when `m_cache = 0`, nothing; when `m_cache = 0`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: 8 times: stat; when `m_cache = 0`, for each `m_r3` below `min(store_lanes, m_l3)`: on a worker lane, for each `m_r3i` below `⌈(m_l3 − m_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_cache = 0`, compute for `m_dem`; when `m_cache = 1`, compute for `m_dem`; when `m_cache = 0`, for each `m_cg3` below `len(m_t2)`: on a worker lane, 8 times: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_out × decode_ns`; when `m_gone = 0`, when `m_cache = 0`, nothing; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_n_row × 27 + 24] = 0`, compute for `tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`; for each `m_n_i` below `m_n_n`: when `m_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_n_gone = 1`, compute for `m_n_dem`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; when `m_n_cache = 0`, for each `m_n_q3` below `min(store_lanes, m_n_nch − run(m_n_h2 from 0))`: on a worker lane, for each `m_n_q3i` below `⌈(m_n_nch − run(m_n_h2 from 0) − m_n_q3) / store_lanes⌉`: 8 times: stat; when `m_n_cache = 0`, for each `m_n_r3` below `min(store_lanes, m_n_l3)`: on a worker lane, for each `m_n_r3i` below `⌈(m_n_l3 − m_n_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_n_cache = 0`, compute for `m_n_dem`; when `m_n_cache = 1`, compute for `m_n_dem`; when `m_n_cache = 0`, for each `m_n_cg3` below `len(m_n_t2)`: on a worker lane, 8 times: stat; for each `m_n_wg3` below `len(m_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_n_out × decode_ns`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; compute for `m_n_gap × 1000000`; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_y_row × 27 + 24] = 1`, compute for `tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`; for each `m_y_i` below `m_y_n`: when `m_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_y_gone = 1`, compute for `m_y_dem`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; when `m_y_cache = 0`, for each `m_y_q3` below `min(store_lanes, m_y_nch − run(m_y_h2 from 0))`: on a worker lane, for each `m_y_q3i` below `⌈(m_y_nch − run(m_y_h2 from 0) − m_y_q3) / store_lanes⌉`: 8 times: stat; when `m_y_cache = 0`, for each `m_y_r3` below `min(store_lanes, m_y_l3)`: on a worker lane, for each `m_y_r3i` below `⌈(m_y_l3 − m_y_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_y_cache = 0`, compute for `m_y_dem`; when `m_y_cache = 1`, compute for `m_y_dem`; when `m_y_cache = 0`, for each `m_y_cg3` below `len(m_y_t2)`: on a worker lane, 8 times: stat; for each `m_y_wg3` below `len(m_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_y_out × decode_ns`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; compute for `m_y_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ns_row × 27 + 24] = 0`, compute for `tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`; for each `ns_i` below `ns_n`: when `ns_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_gone = 1`, compute for `ns_dem`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; when `ns_cache = 0`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: 8 times: stat; when `ns_cache = 0`, for each `ns_r3` below `min(store_lanes, ns_l3)`: on a worker lane, for each `ns_r3i` below `⌈(ns_l3 − ns_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_cache = 0`, compute for `ns_dem`; when `ns_cache = 1`, compute for `ns_dem`; when `ns_cache = 0`, for each `ns_cg3` below `len(ns_t2)`: on a worker lane, 8 times: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_out × decode_ns`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_n_row × 27 + 24] = 0`, compute for `tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`; for each `ns_n_i` below `ns_n_n`: when `ns_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_n_gone = 1`, compute for `ns_n_dem`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; when `ns_n_cache = 0`, for each `ns_n_q3` below `min(store_lanes, ns_n_nch − run(ns_n_h2 from 0))`: on a worker lane, for each `ns_n_q3i` below `⌈(ns_n_nch − run(ns_n_h2 from 0) − ns_n_q3) / store_lanes⌉`: 8 times: stat; when `ns_n_cache = 0`, for each `ns_n_r3` below `min(store_lanes, ns_n_l3)`: on a worker lane, for each `ns_n_r3i` below `⌈(ns_n_l3 − ns_n_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_n_cache = 0`, compute for `ns_n_dem`; when `ns_n_cache = 1`, compute for `ns_n_dem`; when `ns_n_cache = 0`, for each `ns_n_cg3` below `len(ns_n_t2)`: on a worker lane, 8 times: stat; for each `ns_n_wg3` below `len(ns_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_n_out × decode_ns`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; compute for `ns_n_gap × 1000000`; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_y_row × 27 + 24] = 1`, compute for `tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`; for each `ns_y_i` below `ns_y_n`: when `ns_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_y_gone = 1`, compute for `ns_y_dem`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; when `ns_y_cache = 0`, for each `ns_y_q3` below `min(store_lanes, ns_y_nch − run(ns_y_h2 from 0))`: on a worker lane, for each `ns_y_q3i` below `⌈(ns_y_nch − run(ns_y_h2 from 0) − ns_y_q3) / store_lanes⌉`: 8 times: stat; when `ns_y_cache = 0`, for each `ns_y_r3` below `min(store_lanes, ns_y_l3)`: on a worker lane, for each `ns_y_r3i` below `⌈(ns_y_l3 − ns_y_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_y_cache = 0`, compute for `ns_y_dem`; when `ns_y_cache = 1`, compute for `ns_y_dem`; when `ns_y_cache = 0`, for each `ns_y_cg3` below `len(ns_y_t2)`: on a worker lane, 8 times: stat; for each `ns_y_wg3` below `len(ns_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_y_out × decode_ns`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; compute for `ns_y_gap × 1000000`; compute for `ns_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ys_row × 27 + 24] = 1`, compute for `tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`; for each `ys_i` below `ys_n`: when `ys_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_gone = 1`, compute for `ys_dem`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; when `ys_cache = 0`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: 8 times: stat; when `ys_cache = 0`, for each `ys_r3` below `min(store_lanes, ys_l3)`: on a worker lane, for each `ys_r3i` below `⌈(ys_l3 − ys_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_cache = 0`, compute for `ys_dem`; when `ys_cache = 1`, compute for `ys_dem`; when `ys_cache = 0`, for each `ys_cg3` below `len(ys_t2)`: on a worker lane, 8 times: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_out × decode_ns`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_n_row × 27 + 24] = 0`, compute for `tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`; for each `ys_n_i` below `ys_n_n`: when `ys_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_n_gone = 1`, compute for `ys_n_dem`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; when `ys_n_cache = 0`, for each `ys_n_q3` below `min(store_lanes, ys_n_nch − run(ys_n_h2 from 0))`: on a worker lane, for each `ys_n_q3i` below `⌈(ys_n_nch − run(ys_n_h2 from 0) − ys_n_q3) / store_lanes⌉`: 8 times: stat; when `ys_n_cache = 0`, for each `ys_n_r3` below `min(store_lanes, ys_n_l3)`: on a worker lane, for each `ys_n_r3i` below `⌈(ys_n_l3 − ys_n_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_n_cache = 0`, compute for `ys_n_dem`; when `ys_n_cache = 1`, compute for `ys_n_dem`; when `ys_n_cache = 0`, for each `ys_n_cg3` below `len(ys_n_t2)`: on a worker lane, 8 times: stat; for each `ys_n_wg3` below `len(ys_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_n_out × decode_ns`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; compute for `ys_n_gap × 1000000`; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_y_row × 27 + 24] = 1`, compute for `tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`; for each `ys_y_i` below `ys_y_n`: when `ys_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_y_gone = 1`, compute for `ys_y_dem`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; when `ys_y_cache = 0`, for each `ys_y_q3` below `min(store_lanes, ys_y_nch − run(ys_y_h2 from 0))`: on a worker lane, for each `ys_y_q3i` below `⌈(ys_y_nch − run(ys_y_h2 from 0) − ys_y_q3) / store_lanes⌉`: 8 times: stat; when `ys_y_cache = 0`, for each `ys_y_r3` below `min(store_lanes, ys_y_l3)`: on a worker lane, for each `ys_y_r3i` below `⌈(ys_y_l3 − ys_y_r3) / store_lanes⌉`: 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_y_cache = 0`, compute for `ys_y_dem`; when `ys_y_cache = 1`, compute for `ys_y_dem`; when `ys_y_cache = 0`, for each `ys_y_cg3` below `len(ys_y_t2)`: on a worker lane, 8 times: stat; for each `ys_y_wg3` below `len(ys_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_y_out × decode_ns`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; compute for `ys_y_gap × 1000000`; compute for `ys_gap × 1000000`; compute for `m_gap × 1000000`. Measured by dry run at 1 replica (91,216,161 ops: 26,245,040 stat, 20,421,568 close, 20,421,568 open, 18,087,424 read, 2,334,144 rename, 2,334,144 write, 1,372,272 unlink, 1 mkdir; 103.5 TiB read, 13.4 TiB written): read runs: medium (6 MiB); write runs: medium (6 MiB); read requests: medium (6 MiB); write requests: medium (6 MiB); share of bytes read: read-mostly (87%); metadata ops per data op: high (3.47); reads its own writes: yes; share of bytes read that are re-reads: repeated (91.2%); share of accessed bytes on the most accessed 1% of bytes: uniform (9.38%).
+A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-scout-b200`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 6 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `m_n`: when `m_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_gone = 1`, compute for `m_dem`; when `m_gone = 0`, when `m_cache = 0`, nothing; when `m_cache = 0`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_cache = 0`, compute for `m_dem`; when `m_cache = 1`, compute for `m_dem`; when `m_cache = 0`, for each `m_cg3` below `len(m_t2)`: on a worker lane, 8 times: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_out × decode_ns`; when `m_gone = 0`, when `m_cache = 0`, nothing; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_n_row × 27 + 24] = 0`, compute for `min(tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `m_n_i` below `m_n_n`: when `m_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_n_gone = 1`, compute for `m_n_dem`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; when `m_n_cache = 0`, for each `m_n_q3` below `min(store_lanes, m_n_nch − run(m_n_h2 from 0))`: on a worker lane, for each `m_n_q3i` below `⌈(m_n_nch − run(m_n_h2 from 0) − m_n_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_n_cache = 0`, compute for `m_n_dem`; when `m_n_cache = 1`, compute for `m_n_dem`; when `m_n_cache = 0`, for each `m_n_cg3` below `len(m_n_t2)`: on a worker lane, 8 times: stat; for each `m_n_wg3` below `len(m_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_n_out × decode_ns`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; compute for `min(m_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_y_row × 27 + 24] = 1`, compute for `min(tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `m_y_i` below `m_y_n`: when `m_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_y_gone = 1`, compute for `m_y_dem`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; when `m_y_cache = 0`, for each `m_y_q3` below `min(store_lanes, m_y_nch − run(m_y_h2 from 0))`: on a worker lane, for each `m_y_q3i` below `⌈(m_y_nch − run(m_y_h2 from 0) − m_y_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `m_y_cache = 0`, compute for `m_y_dem`; when `m_y_cache = 1`, compute for `m_y_dem`; when `m_y_cache = 0`, for each `m_y_cg3` below `len(m_y_t2)`: on a worker lane, 8 times: stat; for each `m_y_wg3` below `len(m_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `m_y_out × decode_ns`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; compute for `min(m_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; `m_subs` in parallel, each: when `tree_nodes[ns_row × 27 + 24] = 0`, compute for `min(tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ns_i` below `ns_n`: when `ns_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_gone = 1`, compute for `ns_dem`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; when `ns_cache = 0`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_cache = 0`, compute for `ns_dem`; when `ns_cache = 1`, compute for `ns_dem`; when `ns_cache = 0`, for each `ns_cg3` below `len(ns_t2)`: on a worker lane, 8 times: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_out × decode_ns`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_n_row × 27 + 24] = 0`, compute for `min(tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ns_n_i` below `ns_n_n`: when `ns_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_n_gone = 1`, compute for `ns_n_dem`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; when `ns_n_cache = 0`, for each `ns_n_q3` below `min(store_lanes, ns_n_nch − run(ns_n_h2 from 0))`: on a worker lane, for each `ns_n_q3i` below `⌈(ns_n_nch − run(ns_n_h2 from 0) − ns_n_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_n_cache = 0`, compute for `ns_n_dem`; when `ns_n_cache = 1`, compute for `ns_n_dem`; when `ns_n_cache = 0`, for each `ns_n_cg3` below `len(ns_n_t2)`: on a worker lane, 8 times: stat; for each `ns_n_wg3` below `len(ns_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_n_out × decode_ns`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; compute for `min(ns_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_y_row × 27 + 24] = 1`, compute for `min(tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ns_y_i` below `ns_y_n`: when `ns_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_y_gone = 1`, compute for `ns_y_dem`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; when `ns_y_cache = 0`, for each `ns_y_q3` below `min(store_lanes, ns_y_nch − run(ns_y_h2 from 0))`: on a worker lane, for each `ns_y_q3i` below `⌈(ns_y_nch − run(ns_y_h2 from 0) − ns_y_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ns_y_cache = 0`, compute for `ns_y_dem`; when `ns_y_cache = 1`, compute for `ns_y_dem`; when `ns_y_cache = 0`, for each `ns_y_cg3` below `len(ns_y_t2)`: on a worker lane, 8 times: stat; for each `ns_y_wg3` below `len(ns_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ns_y_out × decode_ns`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; compute for `min(ns_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; compute for `min(ns_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; `m_subs` in parallel, each: when `tree_nodes[ys_row × 27 + 24] = 1`, compute for `min(tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ys_i` below `ys_n`: when `ys_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_gone = 1`, compute for `ys_dem`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; when `ys_cache = 0`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_cache = 0`, compute for `ys_dem`; when `ys_cache = 1`, compute for `ys_dem`; when `ys_cache = 0`, for each `ys_cg3` below `len(ys_t2)`: on a worker lane, 8 times: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_out × decode_ns`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_n_row × 27 + 24] = 0`, compute for `min(tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ys_n_i` below `ys_n_n`: when `ys_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_n_gone = 1`, compute for `ys_n_dem`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; when `ys_n_cache = 0`, for each `ys_n_q3` below `min(store_lanes, ys_n_nch − run(ys_n_h2 from 0))`: on a worker lane, for each `ys_n_q3i` below `⌈(ys_n_nch − run(ys_n_h2 from 0) − ys_n_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_n_cache = 0`, compute for `ys_n_dem`; when `ys_n_cache = 1`, compute for `ys_n_dem`; when `ys_n_cache = 0`, for each `ys_n_cg3` below `len(ys_n_t2)`: on a worker lane, 8 times: stat; for each `ys_n_wg3` below `len(ys_n_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_n_out × decode_ns`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; compute for `min(ys_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_y_row × 27 + 24] = 1`, compute for `min(tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; for each `ys_y_i` below `ys_y_n`: when `ys_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_y_gone = 1`, compute for `ys_y_dem`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; when `ys_y_cache = 0`, for each `ys_y_q3` below `min(store_lanes, ys_y_nch − run(ys_y_h2 from 0))`: on a worker lane, for each `ys_y_q3i` below `⌈(ys_y_nch − run(ys_y_h2 from 0) − ys_y_q3) / store_lanes⌉`: 8 times: stat; on a worker lane, for each key, 8 times: on an object of `kv`, open, read 6 MiB, close; when `ys_y_cache = 0`, compute for `ys_y_dem`; when `ys_y_cache = 1`, compute for `ys_y_dem`; when `ys_y_cache = 0`, for each `ys_y_cg3` below `len(ys_y_t2)`: on a worker lane, 8 times: stat; for each `ys_y_wg3` below `len(ys_y_tg3)`: on a worker lane, 8 times: on an object of `kv`, open for writing, write 6 MiB, close, rename; compute for `ys_y_out × decode_ns`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; compute for `min(ys_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; compute for `min(ys_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`; compute for `min(m_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`. Measured by dry run at 1 replica (91,216,161 ops: 26,245,040 stat, 20,421,568 close, 20,421,568 open, 18,087,424 read, 2,334,144 rename, 2,334,144 write, 1,372,272 unlink, 1 mkdir; 103.5 TiB read, 13.4 TiB written): read runs: medium (6 MiB); write runs: medium (6 MiB); read requests: medium (6 MiB); write requests: medium (6 MiB); share of bytes read: read-mostly (87%); metadata ops per data op: high (3.47); reads its own writes: yes; share of bytes read that are re-reads: repeated (91.2%); share of accessed bytes on the most accessed 1% of bytes: uniform (9.38%).
 
 ## The account
 
@@ -162,7 +162,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - `m_n3` = `below(m_a3, run(m_h2 from 0) + m_h3)`.
                 - `m_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                 - `m_fits` = `m_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − m_u2`.
-                - `m_hit` = `run(m_h2 from 0) + (if m_fits then m_h3 else 0)`.
                 - `m_l3` = `(if m_fits then m_n3 else 0)`.
                 - Measured as `lookup`, a request's own time:
                   - If `m_cache = 0`:
@@ -171,16 +170,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - For `m_q3i` from 0 while below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`:
                           - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_q3k` = 0 to 7:
                             - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_q3k`, key = `chunk_key(m_seq, run(m_h2 from 0) + m_q3 + m_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                - `m_o3` = `(if m_cache = 0 then m_l3 else 0)`.
                 - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                  - If `m_cache = 0`:
-                    - For `m_r3` from 0 while below `min(store_lanes, m_l3)`:
-                      - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                        - For `m_r3i` from 0 while below `⌈(m_l3 − m_r3) / store_lanes⌉`:
-                          - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_r3k` = 0 to 7:
-                            - `m_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_r3k`, key = `chunk_key(m_seq, m_a3[m_r3 + m_r3i × store_lanes], per)`, ext = `data`.
-                            - `open` `m_r3f` (RDONLY).
-                            - `read` `m_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                            - `close` `m_r3f`.
+                  - For each of the `m_o3` keys `m_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `m_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                    - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_r3k` = 0 to 7:
+                      - `m_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_r3k`, key = `chunk_key(m_seq, m_a3[m_r3], per)`, ext = `data`.
+                      - `open` `m_r3f` (RDONLY) (may fail with ENOENT).
+                      - `read` `m_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                      - `close` `m_r3f`.
+                - `m_f3` = `run(m_ok3 from 0)`.
+                - `m_hit` = `(if m_fits then min(run(m_h2 from 0) + m_h3, (if m_f3 < m_o3 then m_a3[m_f3] else run(m_h2 from 0) + m_h3)) else run(m_h2 from 0))`.
                 - `m_found` = `max(m_gh × 64, m_hit × per × 64)`.
                 - `m_rc` = `max(0, m_kept × 64 − m_found)`.
                 - Measured as `prefill`, a request's own time:
@@ -221,7 +220,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - `m_n_row` = `pool[2 × m_hg] + m_nh`.
           - If `tree_nodes[m_n_row × 27 + 24] = 0`:
             - `m_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - Computes for `min(tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
             - `m_n_n` = `tree_nodes[m_n_row × 27 + 0]`.
             - `m_n_fl` = `tree_nodes[m_n_row × 27 + 1]`.
             - `m_n_fsq` = `fresh(m_n_fl)`.
@@ -282,7 +281,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `m_n_n3` = `below(m_n_a3, run(m_n_h2 from 0) + m_n_h3)`.
                       - `m_n_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                       - `m_n_fits` = `m_n_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − m_n_u2`.
-                      - `m_n_hit` = `run(m_n_h2 from 0) + (if m_n_fits then m_n_h3 else 0)`.
                       - `m_n_l3` = `(if m_n_fits then m_n_n3 else 0)`.
                       - Measured as `lookup`, a request's own time:
                         - If `m_n_cache = 0`:
@@ -291,16 +289,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - For `m_n_q3i` from 0 while below `⌈(m_n_nch − run(m_n_h2 from 0) − m_n_q3) / store_lanes⌉`:
                                 - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_n_q3k` = 0 to 7:
                                   - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_n_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_n_q3k`, key = `chunk_key(m_n_seq, run(m_n_h2 from 0) + m_n_q3 + m_n_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                      - `m_n_o3` = `(if m_n_cache = 0 then m_n_l3 else 0)`.
                       - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                        - If `m_n_cache = 0`:
-                          - For `m_n_r3` from 0 while below `min(store_lanes, m_n_l3)`:
-                            - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                              - For `m_n_r3i` from 0 while below `⌈(m_n_l3 − m_n_r3) / store_lanes⌉`:
-                                - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_n_r3k` = 0 to 7:
-                                  - `m_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_n_r3k`, key = `chunk_key(m_n_seq, m_n_a3[m_n_r3 + m_n_r3i × store_lanes], per)`, ext = `data`.
-                                  - `open` `m_n_r3f` (RDONLY).
-                                  - `read` `m_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                  - `close` `m_n_r3f`.
+                        - For each of the `m_n_o3` keys `m_n_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `m_n_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                          - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_n_r3k` = 0 to 7:
+                            - `m_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_n_r3k`, key = `chunk_key(m_n_seq, m_n_a3[m_n_r3], per)`, ext = `data`.
+                            - `open` `m_n_r3f` (RDONLY) (may fail with ENOENT).
+                            - `read` `m_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                            - `close` `m_n_r3f`.
+                      - `m_n_f3` = `run(m_n_ok3 from 0)`.
+                      - `m_n_hit` = `(if m_n_fits then min(run(m_n_h2 from 0) + m_n_h3, (if m_n_f3 < m_n_o3 then m_n_a3[m_n_f3] else run(m_n_h2 from 0) + m_n_h3)) else run(m_n_h2 from 0))`.
                       - `m_n_found` = `max(m_n_gh × 64, m_n_hit × per × 64)`.
                       - `m_n_rc` = `max(0, m_n_kept × 64 − m_n_found)`.
                       - Measured as `prefill`, a request's own time:
@@ -337,13 +335,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Releases `kv`.
                   - If `m_n_cache = 0`:
                     - Releases `slot`.
-                - Computes for `m_n_gap × 1000000`, no I/O.
+                - Computes for `min(m_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
               - States its demand, the same whatever the run does: gap = `m_n_gap`, kept = `m_n_kept`, last = `(if m_n_len ≥ per then chunk_key(m_n_seq, (m_n_len div per) − 1, per) else 0)`, len = `m_n_len`, out = `m_n_out`.
         - `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, `m_yh` = 0 onward, joined at the end:
           - `m_y_row` = `pool[2 × m_hg] + m_yh`.
           - If `tree_nodes[m_y_row × 27 + 24] = 1`:
             - `m_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - Computes for `min(tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
             - `m_y_n` = `tree_nodes[m_y_row × 27 + 0]`.
             - `m_y_fl` = `tree_nodes[m_y_row × 27 + 1]`.
             - `m_y_fsq` = `fresh(m_y_fl)`.
@@ -404,7 +402,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `m_y_n3` = `below(m_y_a3, run(m_y_h2 from 0) + m_y_h3)`.
                       - `m_y_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                       - `m_y_fits` = `m_y_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − m_y_u2`.
-                      - `m_y_hit` = `run(m_y_h2 from 0) + (if m_y_fits then m_y_h3 else 0)`.
                       - `m_y_l3` = `(if m_y_fits then m_y_n3 else 0)`.
                       - Measured as `lookup`, a request's own time:
                         - If `m_y_cache = 0`:
@@ -413,16 +410,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - For `m_y_q3i` from 0 while below `⌈(m_y_nch − run(m_y_h2 from 0) − m_y_q3) / store_lanes⌉`:
                                 - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_y_q3k` = 0 to 7:
                                   - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_y_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_y_q3k`, key = `chunk_key(m_y_seq, run(m_y_h2 from 0) + m_y_q3 + m_y_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                      - `m_y_o3` = `(if m_y_cache = 0 then m_y_l3 else 0)`.
                       - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                        - If `m_y_cache = 0`:
-                          - For `m_y_r3` from 0 while below `min(store_lanes, m_y_l3)`:
-                            - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                              - For `m_y_r3i` from 0 while below `⌈(m_y_l3 − m_y_r3) / store_lanes⌉`:
-                                - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_y_r3k` = 0 to 7:
-                                  - `m_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_y_r3k`, key = `chunk_key(m_y_seq, m_y_a3[m_y_r3 + m_y_r3i × store_lanes], per)`, ext = `data`.
-                                  - `open` `m_y_r3f` (RDONLY).
-                                  - `read` `m_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                  - `close` `m_y_r3f`.
+                        - For each of the `m_y_o3` keys `m_y_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `m_y_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                          - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `m_y_r3k` = 0 to 7:
+                            - `m_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (m_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `m_y_r3k`, key = `chunk_key(m_y_seq, m_y_a3[m_y_r3], per)`, ext = `data`.
+                            - `open` `m_y_r3f` (RDONLY) (may fail with ENOENT).
+                            - `read` `m_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                            - `close` `m_y_r3f`.
+                      - `m_y_f3` = `run(m_y_ok3 from 0)`.
+                      - `m_y_hit` = `(if m_y_fits then min(run(m_y_h2 from 0) + m_y_h3, (if m_y_f3 < m_y_o3 then m_y_a3[m_y_f3] else run(m_y_h2 from 0) + m_y_h3)) else run(m_y_h2 from 0))`.
                       - `m_y_found` = `max(m_y_gh × 64, m_y_hit × per × 64)`.
                       - `m_y_rc` = `max(0, m_y_kept × 64 − m_y_found)`.
                       - Measured as `prefill`, a request's own time:
@@ -459,7 +456,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - Releases `kv`.
                   - If `m_y_cache = 0`:
                     - Releases `slot`.
-                - Computes for `m_y_gap × 1000000`, no I/O.
+                - Computes for `min(m_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
               - States its demand, the same whatever the run does: gap = `m_y_gap`, kept = `m_y_kept`, last = `(if m_y_len ≥ per then chunk_key(m_y_seq, (m_y_len div per) − 1, per) else 0)`, len = `m_y_len`, out = `m_y_out`.
         - For `so` from 0 while below `m_subs`:
           - `so_row` = `m_next + so`.
@@ -474,7 +471,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - `ns_row` = `m_next + ns`.
           - If `tree_nodes[ns_row × 27 + 24] = 0`:
             - `ns_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - Computes for `min(tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
             - `ns_n` = `tree_nodes[ns_row × 27 + 0]`.
             - `ns_fl` = `tl[ns_row − row − 1 of group sess × 4294967296 + 4294967295].len`.
             - `ns_fkp` = `tl[ns_row − row − 1 of group sess × 4294967296 + 4294967295].kept`.
@@ -541,7 +538,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `ns_n3` = `below(ns_a3, run(ns_h2 from 0) + ns_h3)`.
                       - `ns_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                       - `ns_fits` = `ns_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ns_u2`.
-                      - `ns_hit` = `run(ns_h2 from 0) + (if ns_fits then ns_h3 else 0)`.
                       - `ns_l3` = `(if ns_fits then ns_n3 else 0)`.
                       - Measured as `lookup`, a request's own time:
                         - If `ns_cache = 0`:
@@ -550,16 +546,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - For `ns_q3i` from 0 while below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`:
                                 - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_q3k` = 0 to 7:
                                   - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_q3k`, key = `chunk_key(ns_seq, run(ns_h2 from 0) + ns_q3 + ns_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                      - `ns_o3` = `(if ns_cache = 0 then ns_l3 else 0)`.
                       - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                        - If `ns_cache = 0`:
-                          - For `ns_r3` from 0 while below `min(store_lanes, ns_l3)`:
-                            - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                              - For `ns_r3i` from 0 while below `⌈(ns_l3 − ns_r3) / store_lanes⌉`:
-                                - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_r3k` = 0 to 7:
-                                  - `ns_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_r3k`, key = `chunk_key(ns_seq, ns_a3[ns_r3 + ns_r3i × store_lanes], per)`, ext = `data`.
-                                  - `open` `ns_r3f` (RDONLY).
-                                  - `read` `ns_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                  - `close` `ns_r3f`.
+                        - For each of the `ns_o3` keys `ns_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ns_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                          - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_r3k` = 0 to 7:
+                            - `ns_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_r3k`, key = `chunk_key(ns_seq, ns_a3[ns_r3], per)`, ext = `data`.
+                            - `open` `ns_r3f` (RDONLY) (may fail with ENOENT).
+                            - `read` `ns_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                            - `close` `ns_r3f`.
+                      - `ns_f3` = `run(ns_ok3 from 0)`.
+                      - `ns_hit` = `(if ns_fits then min(run(ns_h2 from 0) + ns_h3, (if ns_f3 < ns_o3 then ns_a3[ns_f3] else run(ns_h2 from 0) + ns_h3)) else run(ns_h2 from 0))`.
                       - `ns_found` = `max(ns_gh × 64, ns_hit × per × 64)`.
                       - `ns_rc` = `max(0, ns_kept × 64 − ns_found)`.
                       - Measured as `prefill`, a request's own time:
@@ -600,7 +596,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - `ns_n_row` = `pool[2 × ns_hg] + ns_nh`.
                   - If `tree_nodes[ns_n_row × 27 + 24] = 0`:
                     - `ns_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - Computes for `min(tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                     - `ns_n_n` = `tree_nodes[ns_n_row × 27 + 0]`.
                     - `ns_n_fl` = `tree_nodes[ns_n_row × 27 + 1]`.
                     - `ns_n_fsq` = `fresh(ns_n_fl)`.
@@ -661,7 +657,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - `ns_n_n3` = `below(ns_n_a3, run(ns_n_h2 from 0) + ns_n_h3)`.
                               - `ns_n_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                               - `ns_n_fits` = `ns_n_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ns_n_u2`.
-                              - `ns_n_hit` = `run(ns_n_h2 from 0) + (if ns_n_fits then ns_n_h3 else 0)`.
                               - `ns_n_l3` = `(if ns_n_fits then ns_n_n3 else 0)`.
                               - Measured as `lookup`, a request's own time:
                                 - If `ns_n_cache = 0`:
@@ -670,16 +665,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                                       - For `ns_n_q3i` from 0 while below `⌈(ns_n_nch − run(ns_n_h2 from 0) − ns_n_q3) / store_lanes⌉`:
                                         - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_n_q3k` = 0 to 7:
                                           - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_n_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_n_q3k`, key = `chunk_key(ns_n_seq, run(ns_n_h2 from 0) + ns_n_q3 + ns_n_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                              - `ns_n_o3` = `(if ns_n_cache = 0 then ns_n_l3 else 0)`.
                               - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                                - If `ns_n_cache = 0`:
-                                  - For `ns_n_r3` from 0 while below `min(store_lanes, ns_n_l3)`:
-                                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                                      - For `ns_n_r3i` from 0 while below `⌈(ns_n_l3 − ns_n_r3) / store_lanes⌉`:
-                                        - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_n_r3k` = 0 to 7:
-                                          - `ns_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_n_r3k`, key = `chunk_key(ns_n_seq, ns_n_a3[ns_n_r3 + ns_n_r3i × store_lanes], per)`, ext = `data`.
-                                          - `open` `ns_n_r3f` (RDONLY).
-                                          - `read` `ns_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                          - `close` `ns_n_r3f`.
+                                - For each of the `ns_n_o3` keys `ns_n_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ns_n_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                                  - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_n_r3k` = 0 to 7:
+                                    - `ns_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_n_r3k`, key = `chunk_key(ns_n_seq, ns_n_a3[ns_n_r3], per)`, ext = `data`.
+                                    - `open` `ns_n_r3f` (RDONLY) (may fail with ENOENT).
+                                    - `read` `ns_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                                    - `close` `ns_n_r3f`.
+                              - `ns_n_f3` = `run(ns_n_ok3 from 0)`.
+                              - `ns_n_hit` = `(if ns_n_fits then min(run(ns_n_h2 from 0) + ns_n_h3, (if ns_n_f3 < ns_n_o3 then ns_n_a3[ns_n_f3] else run(ns_n_h2 from 0) + ns_n_h3)) else run(ns_n_h2 from 0))`.
                               - `ns_n_found` = `max(ns_n_gh × 64, ns_n_hit × per × 64)`.
                               - `ns_n_rc` = `max(0, ns_n_kept × 64 − ns_n_found)`.
                               - Measured as `prefill`, a request's own time:
@@ -716,13 +711,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
                           - Releases `kv`.
                           - If `ns_n_cache = 0`:
                             - Releases `slot`.
-                        - Computes for `ns_n_gap × 1000000`, no I/O.
+                        - Computes for `min(ns_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                       - States its demand, the same whatever the run does: gap = `ns_n_gap`, kept = `ns_n_kept`, last = `(if ns_n_len ≥ per then chunk_key(ns_n_seq, (ns_n_len div per) − 1, per) else 0)`, len = `ns_n_len`, out = `ns_n_out`.
                 - `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, `ns_yh` = 0 onward, joined at the end:
                   - `ns_y_row` = `pool[2 × ns_hg] + ns_yh`.
                   - If `tree_nodes[ns_y_row × 27 + 24] = 1`:
                     - `ns_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - Computes for `min(tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                     - `ns_y_n` = `tree_nodes[ns_y_row × 27 + 0]`.
                     - `ns_y_fl` = `tree_nodes[ns_y_row × 27 + 1]`.
                     - `ns_y_fsq` = `fresh(ns_y_fl)`.
@@ -783,7 +778,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - `ns_y_n3` = `below(ns_y_a3, run(ns_y_h2 from 0) + ns_y_h3)`.
                               - `ns_y_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                               - `ns_y_fits` = `ns_y_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ns_y_u2`.
-                              - `ns_y_hit` = `run(ns_y_h2 from 0) + (if ns_y_fits then ns_y_h3 else 0)`.
                               - `ns_y_l3` = `(if ns_y_fits then ns_y_n3 else 0)`.
                               - Measured as `lookup`, a request's own time:
                                 - If `ns_y_cache = 0`:
@@ -792,16 +786,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                                       - For `ns_y_q3i` from 0 while below `⌈(ns_y_nch − run(ns_y_h2 from 0) − ns_y_q3) / store_lanes⌉`:
                                         - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_y_q3k` = 0 to 7:
                                           - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_y_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_y_q3k`, key = `chunk_key(ns_y_seq, run(ns_y_h2 from 0) + ns_y_q3 + ns_y_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                              - `ns_y_o3` = `(if ns_y_cache = 0 then ns_y_l3 else 0)`.
                               - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                                - If `ns_y_cache = 0`:
-                                  - For `ns_y_r3` from 0 while below `min(store_lanes, ns_y_l3)`:
-                                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                                      - For `ns_y_r3i` from 0 while below `⌈(ns_y_l3 − ns_y_r3) / store_lanes⌉`:
-                                        - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_y_r3k` = 0 to 7:
-                                          - `ns_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_y_r3k`, key = `chunk_key(ns_y_seq, ns_y_a3[ns_y_r3 + ns_y_r3i × store_lanes], per)`, ext = `data`.
-                                          - `open` `ns_y_r3f` (RDONLY).
-                                          - `read` `ns_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                          - `close` `ns_y_r3f`.
+                                - For each of the `ns_y_o3` keys `ns_y_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ns_y_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                                  - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ns_y_r3k` = 0 to 7:
+                                    - `ns_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ns_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ns_y_r3k`, key = `chunk_key(ns_y_seq, ns_y_a3[ns_y_r3], per)`, ext = `data`.
+                                    - `open` `ns_y_r3f` (RDONLY) (may fail with ENOENT).
+                                    - `read` `ns_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                                    - `close` `ns_y_r3f`.
+                              - `ns_y_f3` = `run(ns_y_ok3 from 0)`.
+                              - `ns_y_hit` = `(if ns_y_fits then min(run(ns_y_h2 from 0) + ns_y_h3, (if ns_y_f3 < ns_y_o3 then ns_y_a3[ns_y_f3] else run(ns_y_h2 from 0) + ns_y_h3)) else run(ns_y_h2 from 0))`.
                               - `ns_y_found` = `max(ns_y_gh × 64, ns_y_hit × per × 64)`.
                               - `ns_y_rc` = `max(0, ns_y_kept × 64 − ns_y_found)`.
                               - Measured as `prefill`, a request's own time:
@@ -838,15 +832,15 @@ The API the traced application used: `posix` sync (none declared); a run under a
                           - Releases `kv`.
                           - If `ns_y_cache = 0`:
                             - Releases `slot`.
-                        - Computes for `ns_y_gap × 1000000`, no I/O.
+                        - Computes for `min(ns_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                       - States its demand, the same whatever the run does: gap = `ns_y_gap`, kept = `ns_y_kept`, last = `(if ns_y_len ≥ per then chunk_key(ns_y_seq, (ns_y_len div per) − 1, per) else 0)`, len = `ns_y_len`, out = `ns_y_out`.
-                - Computes for `ns_gap × 1000000`, no I/O.
+                - Computes for `min(ns_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
               - States its demand, the same whatever the run does: gap = `ns_gap`, kept = `ns_kept`, last = `(if ns_len ≥ per then chunk_key(ns_seq, (ns_len div per) − 1, per) else 0)`, len = `ns_len`, out = `ns_out`.
         - `m_subs` in parallel, `ys` = 0 onward, joined at the end:
           - `ys_row` = `m_next + ys`.
           - If `tree_nodes[ys_row × 27 + 24] = 1`:
             - `ys_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - Computes for `min(tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
             - `ys_n` = `tree_nodes[ys_row × 27 + 0]`.
             - `ys_fl` = `tl[ys_row − row − 1 of group sess × 4294967296 + 4294967295].len`.
             - `ys_fkp` = `tl[ys_row − row − 1 of group sess × 4294967296 + 4294967295].kept`.
@@ -913,7 +907,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - `ys_n3` = `below(ys_a3, run(ys_h2 from 0) + ys_h3)`.
                       - `ys_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                       - `ys_fits` = `ys_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ys_u2`.
-                      - `ys_hit` = `run(ys_h2 from 0) + (if ys_fits then ys_h3 else 0)`.
                       - `ys_l3` = `(if ys_fits then ys_n3 else 0)`.
                       - Measured as `lookup`, a request's own time:
                         - If `ys_cache = 0`:
@@ -922,16 +915,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - For `ys_q3i` from 0 while below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`:
                                 - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_q3k` = 0 to 7:
                                   - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_q3k`, key = `chunk_key(ys_seq, run(ys_h2 from 0) + ys_q3 + ys_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                      - `ys_o3` = `(if ys_cache = 0 then ys_l3 else 0)`.
                       - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                        - If `ys_cache = 0`:
-                          - For `ys_r3` from 0 while below `min(store_lanes, ys_l3)`:
-                            - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                              - For `ys_r3i` from 0 while below `⌈(ys_l3 − ys_r3) / store_lanes⌉`:
-                                - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_r3k` = 0 to 7:
-                                  - `ys_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_r3k`, key = `chunk_key(ys_seq, ys_a3[ys_r3 + ys_r3i × store_lanes], per)`, ext = `data`.
-                                  - `open` `ys_r3f` (RDONLY).
-                                  - `read` `ys_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                  - `close` `ys_r3f`.
+                        - For each of the `ys_o3` keys `ys_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ys_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                          - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_r3k` = 0 to 7:
+                            - `ys_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_r3k`, key = `chunk_key(ys_seq, ys_a3[ys_r3], per)`, ext = `data`.
+                            - `open` `ys_r3f` (RDONLY) (may fail with ENOENT).
+                            - `read` `ys_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                            - `close` `ys_r3f`.
+                      - `ys_f3` = `run(ys_ok3 from 0)`.
+                      - `ys_hit` = `(if ys_fits then min(run(ys_h2 from 0) + ys_h3, (if ys_f3 < ys_o3 then ys_a3[ys_f3] else run(ys_h2 from 0) + ys_h3)) else run(ys_h2 from 0))`.
                       - `ys_found` = `max(ys_gh × 64, ys_hit × per × 64)`.
                       - `ys_rc` = `max(0, ys_kept × 64 − ys_found)`.
                       - Measured as `prefill`, a request's own time:
@@ -972,7 +965,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
                   - `ys_n_row` = `pool[2 × ys_hg] + ys_nh`.
                   - If `tree_nodes[ys_n_row × 27 + 24] = 0`:
                     - `ys_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - Computes for `min(tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                     - `ys_n_n` = `tree_nodes[ys_n_row × 27 + 0]`.
                     - `ys_n_fl` = `tree_nodes[ys_n_row × 27 + 1]`.
                     - `ys_n_fsq` = `fresh(ys_n_fl)`.
@@ -1033,7 +1026,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - `ys_n_n3` = `below(ys_n_a3, run(ys_n_h2 from 0) + ys_n_h3)`.
                               - `ys_n_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                               - `ys_n_fits` = `ys_n_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ys_n_u2`.
-                              - `ys_n_hit` = `run(ys_n_h2 from 0) + (if ys_n_fits then ys_n_h3 else 0)`.
                               - `ys_n_l3` = `(if ys_n_fits then ys_n_n3 else 0)`.
                               - Measured as `lookup`, a request's own time:
                                 - If `ys_n_cache = 0`:
@@ -1042,16 +1034,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                                       - For `ys_n_q3i` from 0 while below `⌈(ys_n_nch − run(ys_n_h2 from 0) − ys_n_q3) / store_lanes⌉`:
                                         - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_n_q3k` = 0 to 7:
                                           - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_n_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_n_q3k`, key = `chunk_key(ys_n_seq, run(ys_n_h2 from 0) + ys_n_q3 + ys_n_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                              - `ys_n_o3` = `(if ys_n_cache = 0 then ys_n_l3 else 0)`.
                               - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                                - If `ys_n_cache = 0`:
-                                  - For `ys_n_r3` from 0 while below `min(store_lanes, ys_n_l3)`:
-                                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                                      - For `ys_n_r3i` from 0 while below `⌈(ys_n_l3 − ys_n_r3) / store_lanes⌉`:
-                                        - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_n_r3k` = 0 to 7:
-                                          - `ys_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_n_r3k`, key = `chunk_key(ys_n_seq, ys_n_a3[ys_n_r3 + ys_n_r3i × store_lanes], per)`, ext = `data`.
-                                          - `open` `ys_n_r3f` (RDONLY).
-                                          - `read` `ys_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                          - `close` `ys_n_r3f`.
+                                - For each of the `ys_n_o3` keys `ys_n_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ys_n_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                                  - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_n_r3k` = 0 to 7:
+                                    - `ys_n_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_n_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_n_r3k`, key = `chunk_key(ys_n_seq, ys_n_a3[ys_n_r3], per)`, ext = `data`.
+                                    - `open` `ys_n_r3f` (RDONLY) (may fail with ENOENT).
+                                    - `read` `ys_n_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                                    - `close` `ys_n_r3f`.
+                              - `ys_n_f3` = `run(ys_n_ok3 from 0)`.
+                              - `ys_n_hit` = `(if ys_n_fits then min(run(ys_n_h2 from 0) + ys_n_h3, (if ys_n_f3 < ys_n_o3 then ys_n_a3[ys_n_f3] else run(ys_n_h2 from 0) + ys_n_h3)) else run(ys_n_h2 from 0))`.
                               - `ys_n_found` = `max(ys_n_gh × 64, ys_n_hit × per × 64)`.
                               - `ys_n_rc` = `max(0, ys_n_kept × 64 − ys_n_found)`.
                               - Measured as `prefill`, a request's own time:
@@ -1088,13 +1080,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
                           - Releases `kv`.
                           - If `ys_n_cache = 0`:
                             - Releases `slot`.
-                        - Computes for `ys_n_gap × 1000000`, no I/O.
+                        - Computes for `min(ys_n_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                       - States its demand, the same whatever the run does: gap = `ys_n_gap`, kept = `ys_n_kept`, last = `(if ys_n_len ≥ per then chunk_key(ys_n_seq, (ys_n_len div per) − 1, per) else 0)`, len = `ys_n_len`, out = `ys_n_out`.
                 - `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, `ys_yh` = 0 onward, joined at the end:
                   - `ys_y_row` = `pool[2 × ys_hg] + ys_yh`.
                   - If `tree_nodes[ys_y_row × 27 + 24] = 1`:
                     - `ys_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - Computes for `min(tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000), max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                     - `ys_y_n` = `tree_nodes[ys_y_row × 27 + 0]`.
                     - `ys_y_fl` = `tree_nodes[ys_y_row × 27 + 1]`.
                     - `ys_y_fsq` = `fresh(ys_y_fl)`.
@@ -1155,7 +1147,6 @@ The API the traced application used: `posix` sync (none declared); a run under a
                               - `ys_y_n3` = `below(ys_y_a3, run(ys_y_h2 from 0) + ys_y_h3)`.
                               - `ys_y_u2` = `g2[(if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node)].used`.
                               - `ys_y_fits` = `ys_y_n3 ≤ (g2_bytes × ⌈tp × pp / gpus_node⌉ div chunk_bytes) − ys_y_u2`.
-                              - `ys_y_hit` = `run(ys_y_h2 from 0) + (if ys_y_fits then ys_y_h3 else 0)`.
                               - `ys_y_l3` = `(if ys_y_fits then ys_y_n3 else 0)`.
                               - Measured as `lookup`, a request's own time:
                                 - If `ys_y_cache = 0`:
@@ -1164,16 +1155,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
                                       - For `ys_y_q3i` from 0 while below `⌈(ys_y_nch − run(ys_y_h2 from 0) − ys_y_q3) / store_lanes⌉`:
                                         - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_y_q3k` = 0 to 7:
                                           - `stat` the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_y_q3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_y_q3k`, key = `chunk_key(ys_y_seq, run(ys_y_h2 from 0) + ys_y_q3 + ys_y_q3i × store_lanes, per)`, ext = `data` (may fail with ENOENT).
+                              - `ys_y_o3` = `(if ys_y_cache = 0 then ys_y_l3 else 0)`.
                               - Measured as `load`, a request's own time, its reads drawing on the staging of `store`:
-                                - If `ys_y_cache = 0`:
-                                  - For `ys_y_r3` from 0 while below `min(store_lanes, ys_y_l3)`:
-                                    - On a worker lane of `store`, at this lane's planned time, the measured group waiting for it:
-                                      - For `ys_y_r3i` from 0 while below `⌈(ys_y_l3 − ys_y_r3) / store_lanes⌉`:
-                                        - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_y_r3k` = 0 to 7:
-                                          - `ys_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_y_r3k`, key = `chunk_key(ys_y_seq, ys_y_a3[ys_y_r3 + ys_y_r3i × store_lanes], per)`, ext = `data`.
-                                          - `open` `ys_y_r3f` (RDONLY).
-                                          - `read` `ys_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
-                                          - `close` `ys_y_r3f`.
+                                - For each of the `ys_y_o3` keys `ys_y_r3` from `0`, on a worker lane of `store`, the measured group waiting for them; `ys_y_ok3` is the keys whose every answering op succeeded (when no run answers: every key):
+                                  - 8 times (`(if mla ≠ 0 then pp else tp × pp)`), `ys_y_r3k` = 0 to 7:
+                                    - `ys_y_r3f` is the object of `kv` named by srv = `actor id × (if ⌈tp × pp / gpus_node⌉ > 1 then ⌈tp × pp / gpus_node⌉ else servers_node) + ((if ⌈tp × pp / gpus_node⌉ > 1 then 0 else ((sess div max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)) − actor id × max(1, gpus_node div (tp × pp))) mod servers_node) + (ys_y_r3k × ⌈tp × pp / gpus_node⌉ div (if mla ≠ 0 then pp else tp × pp)))`, rank = `ys_y_r3k`, key = `chunk_key(ys_y_seq, ys_y_a3[ys_y_r3], per)`, ext = `data`.
+                                    - `open` `ys_y_r3f` (RDONLY) (may fail with ENOENT).
+                                    - `read` `ys_y_r3f`: 6 MiB (`chunk_bytes div (if mla ≠ 0 then pp else tp × pp)`) at the file position.
+                                    - `close` `ys_y_r3f`.
+                              - `ys_y_f3` = `run(ys_y_ok3 from 0)`.
+                              - `ys_y_hit` = `(if ys_y_fits then min(run(ys_y_h2 from 0) + ys_y_h3, (if ys_y_f3 < ys_y_o3 then ys_y_a3[ys_y_f3] else run(ys_y_h2 from 0) + ys_y_h3)) else run(ys_y_h2 from 0))`.
                               - `ys_y_found` = `max(ys_y_gh × 64, ys_y_hit × per × 64)`.
                               - `ys_y_rc` = `max(0, ys_y_kept × 64 − ys_y_found)`.
                               - Measured as `prefill`, a request's own time:
@@ -1210,11 +1201,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                           - Releases `kv`.
                           - If `ys_y_cache = 0`:
                             - Releases `slot`.
-                        - Computes for `ys_y_gap × 1000000`, no I/O.
+                        - Computes for `min(ys_y_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
                       - States its demand, the same whatever the run does: gap = `ys_y_gap`, kept = `ys_y_kept`, last = `(if ys_y_len ≥ per then chunk_key(ys_y_seq, (ys_y_len div per) − 1, per) else 0)`, len = `ys_y_len`, out = `ys_y_out`.
-                - Computes for `ys_gap × 1000000`, no I/O.
+                - Computes for `min(ys_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
               - States its demand, the same whatever the run does: gap = `ys_gap`, kept = `ys_kept`, last = `(if ys_len ≥ per then chunk_key(ys_seq, (ys_len div per) − 1, per) else 0)`, len = `ys_len`, out = `ys_out`.
-        - Computes for `m_gap × 1000000`, no I/O.
+        - Computes for `min(m_gap × 1000000, max(0, (warmup_s + measured_s) × 1000000000 − demand_now))`, no I/O.
       - States its demand, the same whatever the run does: gap = `m_gap`, kept = `m_kept`, last = `(if m_len ≥ per then chunk_key(m_seq, (m_len div per) − 1, per) else 0)`, len = `m_len`, out = `m_out`.
     - States its demand, the same whatever the run does: tree = `tree`.
 

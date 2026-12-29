@@ -1161,6 +1161,15 @@ pub fn planned_at(p: &Planned) -> i64 {
     }
 }
 
+/// When `p` is due, ns from the timeline's start; `None` for an op around the timeline, which has
+/// no time of its own: it issues alone, once nothing before it is left (`Exec::idle`).
+pub fn due_at(p: &Planned) -> Option<i64> {
+    match p {
+        Planned::Op(r) if r.outside => None,
+        p => Some(planned_at(p)),
+    }
+}
+
 /// The window D is judged by, a span assigned to one by its planned start (`DESIGN_REVIEW.md`
 /// §3.99, the note "The run side of timelines", point 3): 5 minutes.
 pub const WINDOW_NS: i64 = 300_000_000_000;

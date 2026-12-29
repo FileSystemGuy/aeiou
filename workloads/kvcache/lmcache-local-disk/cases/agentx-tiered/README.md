@@ -45,7 +45,7 @@ adapters; Llama 3.1 8B and one adapter alone were not traced.
 
 **Reproducibility.** Demand ~~`625f8b5e2e2c5331` (8,103 statements)~~ ~~`82bf35b206736a5d` (13,805
 statements)~~ ~~`25982de704b94efa` (15,598 statements)~~ `decd46145c71ad8d` (15,876 statements) and plan fingerprint ~~`9ca1eb8c072d9882`~~
-~~`9b75559d195c86b3`~~ ~~`a66758418dab2e53`~~ `57bccb902ffaf384` at seed 1 and one replica (`aeiou dry-run`, 2026-12-28, brief item 74's two-mode waits, growth by index, and openings; 2026-12-21,
+~~`9b75559d195c86b3`~~ ~~`a66758418dab2e53`~~ ~~`57bccb902ffaf384`~~ `9d9cb7a7dd4a7b82` (2026-12-29, brief item 101: a load takes one loop index, not two; the ops the same) at seed 1 and one replica (`aeiou dry-run`, 2026-12-28, brief item 74's two-mode waits, growth by index, and openings; 2026-12-21,
 brief item 74's session trees; before it 2026-12-04, stage 4 of brief item 83 (i)); across seeds
 `stable = false`, `read_share`, `metadata`, `reread`, and `skew` moving.
 

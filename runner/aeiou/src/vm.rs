@@ -396,6 +396,9 @@ pub struct Tally {
     pub counts: BTreeMap<String, Count>,
     #[serde(default)]
     pub open: BTreeMap<String, u64>,
+    /// When the last lane ends, ns from time zero: how long the timeline lasts as walked.
+    #[serde(default)]
+    pub last_end: i64,
     /// Under `aeiou dry-run --instances` (`INSTANCES`): each judged measured-group instance, a
     /// JSON object, in no set order.
     #[serde(skip)]
@@ -427,6 +430,7 @@ impl Tally {
     pub fn add(&mut self, o: &Tally) {
         self.recompute_ns += o.recompute_ns;
         self.recomputes += o.recomputes;
+        self.last_end = self.last_end.max(o.last_end);
         for (k, c) in &o.counts {
             let m = self.counts.entry(k.clone()).or_default();
             m.total += c.total;
@@ -1865,6 +1869,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         }
                     }
                     let (end, dend) = lane.vm.take().map_or((0, 0), |v| (v.clock, v.dclock));
+                    {
+                        let mut g = run.shared.lock().unwrap();
+                        g.tally.last_end = g.tally.last_end.max(end);
+                    }
                     if lane.class == 1 {
                         if let Some(n) = &run.notes {
                             n.lock().unwrap().push(TlNote::End { lane: lane.exec, plan: end });

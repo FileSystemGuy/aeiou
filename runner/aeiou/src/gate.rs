@@ -312,7 +312,8 @@ impl Recorder {
 
     /// Record `r` handed to its lane now, when it is an op whose answer or change is judged.
     pub fn issued(&mut self, r: &Record) {
-        if !r.fed || !matches!(r.kind, OpKind::Stat | OpKind::Open | OpKind::Unlink | OpKind::Rename | OpKind::Mkdir | OpKind::Rmdir) {
+        // an op around the timeline changes names its lanes' answers are judged by
+        if !(r.fed || r.outside) || !matches!(r.kind, OpKind::Stat | OpKind::Open | OpKind::Unlink | OpKind::Rename | OpKind::Mkdir | OpKind::Rmdir) {
             return;
         }
         let creates = r.kind == OpKind::Open && r.aux & (1 << crate::ast::OpenFlag::CREAT as u8) != 0;
@@ -355,8 +356,12 @@ impl Recorder {
         Ok(())
     }
 
-    fn put(&mut self, a: &Answer) -> Result<()> {
+    pub(crate) fn put(&mut self, a: &Answer) -> Result<()> {
         if self.out.is_none() {
+            // the order log's writer makes the directory too, but an answer may be written first
+            if let Some(d) = self.file.parent() {
+                std::fs::create_dir_all(d).with_context(|| format!("answers: {}", d.display()))?;
+            }
             let mut out = BufWriter::new(std::fs::File::create(&self.file).with_context(|| format!("answers: {}", self.file.display()))?);
             writeln!(out, "{}", self.header).with_context(|| format!("answers: {}", self.file.display()))?;
             self.out = Some(out);

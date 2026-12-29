@@ -399,6 +399,8 @@ fn converge(place: &Place<'_>, roots: &[String], want: &Table, have: &Table, nam
     let next = AtomicUsize::new(0);
     let mode = crate::datagen::Mode::new();
     let err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+    // the paths named that are directories (a run's `mkdir`): removed below, once their files are
+    let made: Mutex<Vec<String>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..place.writers.max(1) {
             s.spawn(|| {
@@ -441,6 +443,7 @@ fn converge(place: &Place<'_>, roots: &[String], want: &Table, have: &Table, nam
                                 match std::fs::remove_file(&full) {
                                     Ok(()) => d.unlinked = 1,
                                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                                    Err(e) if e.kind() == std::io::ErrorKind::IsADirectory && !have.files.contains_key(p) => made.lock().unwrap().push(p.clone()),
                                     Err(e) => return Err(e).with_context(|| format!("unlinking {}", full.display())),
                                 }
                                 p.as_str()
@@ -471,7 +474,11 @@ fn converge(place: &Place<'_>, roots: &[String], want: &Table, have: &Table, nam
     }
     // directories the history left and the run did not: the plan's ones keep their times, the
     // rest go when empty (a stray directory is read by nothing, but costs a lookup)
-    for d in have.dirs.keys().chain(named.iter()) {
+    let made = made.into_inner().unwrap();
+    let mut stray: Vec<&String> = have.dirs.keys().chain(made.iter()).collect();
+    // deepest first, so a directory is empty when its turn comes
+    stray.sort_by_key(|d| std::cmp::Reverse(d.matches('/').count()));
+    for d in stray {
         if !want.dirs.contains_key(d) && !want.files.keys().any(|f| f.starts_with(&format!("{d}/"))) && roots.iter().all(|r| r != d) {
             let _ = std::fs::remove_dir(place.endpoints.path(place.root, d));
         }

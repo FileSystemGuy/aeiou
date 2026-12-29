@@ -158,9 +158,9 @@ aeiou cases agentx-scout-b200                # the case: model, node, parameters
 aeiou dry-run --case $C --replicas 4 --seed 1
 
 # 2. make the state G3 starts from (empty at this case's history of 0 s, ~5 min of planning)
-aeiou datagen --case $C --replicas 4 --root /mnt/sut/aeiou-kv
+aeiou datagen --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv
 
-# 3. the run: about an hour; the report in /mnt/results/scout-<UTC time>/
+# 3. the run: about an hour and a quarter; the report in /mnt/results/scout-<UTC time>/
 aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
     --expect-demand 35a14d9b17515cea --results /mnt/results/scout
 ```
@@ -175,6 +175,9 @@ aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
   ideal storage. Two runs are the same load point when their reports' `identity` objects are
   equal. Exit 0 means it passed, 3 that it ran but missed the SLA, and 1 that the run was
   invalid.
+- The state is the seed's: give step 2 the `--seed` of step 3, or the run is refused. The window
+  is an hour, and the run ends when the requests in flight at its end have (long replies still
+  decoding, up to about 20 minutes); step 1 prints when, `timeline: the last lane ends`.
 - `aeiou run` drops every client's caches first, which needs root (`sudo -n`). Without root,
   give `--no-drop-caches`, and the report records the warm start.
 - A run leaves G3 dirty, and the next run is refused until step 2 runs again with the same
