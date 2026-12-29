@@ -389,3 +389,14 @@ from the tag. A fix that moves a published number is not here until the user has
   fails, `write` puts it right.
 - **Evidence:** Two tests of test_catalog.py fail before and pass after. No committed file
   changes.
+
+## 33. `contest.py` with drop-caches and no drop-caches-cmd was a traceback after IO500's first arm
+
+- **Where:** `workloads/benchmarks/io500/kit/contest.py`, aeiou's hook.
+- **Found by:** Review of the contest package against IO500's source.
+- **Defect:** IO500 has a default command, which its own arms ran; aeiou's hook read the key
+  without one.
+- **Fix:** The hook takes IO500's default.
+- **Evidence:**
+  `test_contest_drops_caches_by_io500s_own_command_when_the_configuration_names_none` fails
+  before and passes after.

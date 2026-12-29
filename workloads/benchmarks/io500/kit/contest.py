@@ -99,6 +99,15 @@ def truthy(v):
     return str(v).strip().upper() in ("TRUE", "1", "YES")
 
 
+def drop_hook(cfg):
+    """`aeiou run`'s hook that drops the caches as IO500 does, or nothing: the configuration's command,
+    else IO500's default (phase_opt.c 12)."""
+    if not truthy(cfg.get("global", "drop-caches", fallback="FALSE")):
+        return []
+    cmd = cfg.get("global", "drop-caches-cmd", fallback='sudo -n bash -c "echo 3 > /proc/sys/vm/drop_caches"')
+    return ["--hook", f"drop_caches={cmd}"]
+
+
 def io500_config(base, resultdir, *, counts=None):
     """The configuration an IO500 arm runs: the engineer's, its result directory OUT's and neither
     directory suffixed by a time; with `counts` (the unverified arm) each count set, the stonewall
@@ -363,10 +372,9 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         phases, formulas = parse_summary((rdir / "results" / "result_summary.txt").read_text())
         result = {"phases": phases, "formula": formulas}
     else:
-        drop = truthy(cfg.get("global", "drop-caches", fallback="FALSE"))
+        hooks = drop_hook(cfg)
         params = rdir / f"{'suite_extended' if extended else 'suite'}.params.json"
-        params.write_text(json.dumps(suite_params(counts, extended, drop), indent=1) + "\n")
-        hooks = ["--hook", f"drop_caches={cfg.get('global', 'drop-caches-cmd')}"] if drop else []
+        params.write_text(json.dumps(suite_params(counts, extended, bool(hooks)), indent=1) + "\n")
         datadir.mkdir(parents=True, exist_ok=True)
         pathlib.Path(results_of(datadir)).mkdir(exist_ok=True)
         cmds = aeiou_commands(args, hosts, args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json", params,

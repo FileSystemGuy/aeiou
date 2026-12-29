@@ -2919,6 +2919,18 @@ def test_contest_runs_io500_first_in_round_1_however_the_arms_are_given(tmp_path
     assert ran == [("io500", None), ("aeiou", {"n": 1}), ("aeiou", {"n": 1}), ("io500", {"n": 1})]
 
 
+def test_contest_drops_caches_by_io500s_own_command_when_the_configuration_names_none(tmp_path):
+    """phase_opt.c 12 (81c4196): `drop-caches-cmd` has a default, which IO500 runs, so aeiou's hook runs it too."""
+    c = _contest()
+    ini = tmp_path / "x.ini"
+    ini.write_text("[global]\ndrop-caches = TRUE\n")
+    assert c.drop_hook(c.read_ini(ini)) == ["--hook", 'drop_caches=sudo -n bash -c "echo 3 > /proc/sys/vm/drop_caches"']
+    ini.write_text("[global]\ndrop-caches = TRUE\ndrop-caches-cmd = /sbin/drop\n")
+    assert c.drop_hook(c.read_ini(ini)) == ["--hook", "drop_caches=/sbin/drop"]
+    ini.write_text("[global]\n")
+    assert c.drop_hook(c.read_ini(ini)) == []
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):
