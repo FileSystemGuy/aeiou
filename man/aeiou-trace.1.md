@@ -650,7 +650,9 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   to the second, remote IP, requester, request id, `REST.<METHOD>.<RESOURCE>`, key,
   "request URI", status, error, bytes sent, object size, total time in milliseconds, ...).
   It carries no Range, so a GET that sent fewer bytes than the object holds is read from
-  offset 0 and counted under `ranges_unknown`; its times are to the second. AWS delivers
+  offset 0 and counted under `ranges_unknown`; a record with `-` for its request line (work S3
+  did itself, as a lifecycle expiry or a checksum job, or a request whose line it did not have)
+  is read by its operation and counted under `requests_without_request_line`; its times are to the second. AWS delivers
   these logs best-effort and late; CloudTrail data events are the complete source.
 - **The capture's requests** (`requests.jsonl`, written by `capture --requests shim`; FILES).
   Each request is named as the S3 REST API names it from its method, path, query, and headers

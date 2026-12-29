@@ -428,6 +428,10 @@ fn query_value(q: &str, key: &str) -> Option<String> {
     None
 }
 
+/// A record of the S3 access log: fields one space apart, the time in brackets, the request
+/// line in quotes, and `-` for any field "unknown or unavailable, or [...] not applicable to this
+/// request" (Amazon S3 User Guide, "Amazon S3 server access log format"), the request line of
+/// work the store did itself among them (its example is a checksum job's).
 fn s3_request(line: &str, no: usize) -> Result<Request> {
     let bad = || anyhow!("line {no}: not an S3 server access log record");
     let mut rest = line;
@@ -442,9 +446,12 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
                 }
                 (&r[..e], &r[e + 1..])
             }
-            8 => {
-                let r = rest.strip_prefix('"').ok_or_else(bad)?;
-                let e = r.find('"').ok_or_else(bad)?;
+            8 if rest.starts_with('"') => {
+                // the quotes a client's request line holds are not escaped: it ends at the one
+                // the status follows
+                let r = &rest[1..];
+                let status = |s: &str| s.strip_prefix(' ').and_then(|s| s.split_once(' ')).is_some_and(|(s, _)| s == "-" || all_digits(s, 3));
+                let e = r.match_indices('"').map(|(e, _)| e).find(|e| status(&r[e + 1..])).ok_or_else(bad)?;
                 (&r[..e], &r[e + 1..])
             }
             _ => {
@@ -491,7 +498,7 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
         delimiter: query_value(query, "delimiter"),
         logged: start,
         timed: true,
-        foreign: None,
+        foreign: (uri == "-").then(|| "requests_without_request_line".to_string()),
     })
 }
 

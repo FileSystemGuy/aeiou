@@ -512,3 +512,14 @@ from the tag. A fix that moves a published number is not here until the user has
   `?list-type=2&fetch-owner&prefix=p/` was a listing of the whole bucket.
 - **Fix:** Such a part is passed over.
 - **Evidence:** A unit case and a listing exported at its prefix fail before and pass after.
+
+## 44. One record of S3's own work stopped the reading of a whole server access log
+
+- **Where:** `runner/aeiou/src/objectlog.rs`.
+- **Found by:** Review against AWS's page of the log format, which says that any field may be
+  `-`.
+- **Defect:** A request line that is `-`, unquoted, was an error for the whole file; so was one
+  holding unescaped quotes, which the page also documents.
+- **Fix:** Such a record is read by its operation and counted under
+  `requests_without_request_line`; the field ends at the quote the status follows.
+- **Evidence:** A log of both is refused before and read after.

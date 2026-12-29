@@ -314,3 +314,23 @@ fn a_query_s_parameter_with_no_value_hides_none_after_it() {
     assert_eq!((l[0]["op"].as_str(), l[0]["path"].as_str()), (Some("open"), Some("p")), "{l:?}");
     assert!(h["notes"].get("list_recursive").is_none(), "{h}");
 }
+
+#[test]
+fn a_record_of_no_client_s_request_does_not_stop_an_s3_log() {
+    let owner = "7".repeat(64);
+    let record = |rest: &str| format!("{owner} b [06/Feb/2019:00:00:38 +0000] {rest}\n");
+    let log = record(r#"1.2.3.4 r R1 REST.GET.OBJECT k "GET /b/k HTTP/1.1" 200 - 100 100 70 10 "-" "-" - x"#)
+        // the form of the format's own example, a job of the store's
+        + &record("- r R2 S3.COMPUTE.OBJECT.CHECKSUM k - - - - 1048576 - - - - - x= - - - - - - - -")
+        + &record("- AmazonS3 R3 S3.EXPIRE.OBJECT k - - - - 100 - - - - - x")
+        // a quote in the request line, which the format leaves unescaped, and a record with
+        // fields at its end this reader does not know
+        + &record(r#"1.2.3.4 r R4 REST.GET.OBJECT q "GET /b/q?x-a="b" c" HTTP/1.1" 200 - 7 7 70 10 "-" "a "b" c" - x SigV4 - - h - - Yes us-east-1 new"#)
+        // no request line, though a client's
+        + &record("1.2.3.4 r R5 REST.PUT.OBJECT p - 200 - - 9 70 10 - - - x");
+    let (h, l) = exported("s3", "b", &log);
+    let data: Vec<(&str, i64)> = l.iter().filter_map(|e| e["len"].as_i64().map(|n| (e["op"].as_str().unwrap(), n))).collect();
+    assert_eq!(data, [("read", 100), ("read", 7), ("write", 9)], "{l:?}");
+    assert_eq!(h["notes"]["requests_without_request_line"], 3, "{h}");
+    assert_eq!((h["notes"]["requests_not_exported:S3.COMPUTE.OBJECT.CHECKSUM"].as_u64(), h["notes"]["requests_not_exported:S3.EXPIRE.OBJECT"].as_u64()), (Some(1), Some(1)), "{h}");
+}
