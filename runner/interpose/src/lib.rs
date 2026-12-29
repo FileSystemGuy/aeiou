@@ -5,6 +5,7 @@
 //! - `next`: the real definition of a symbol this library also defines, found past a library
 //!   loaded `RTLD_LOCAL` (CPython loads `_ssl` and its `libssl` so, and `dlsym(RTLD_NEXT)`
 //!   returns NULL for them).
+//! - `elf`: the loaded objects' own symbol tables, read without the dynamic linker's load lock.
 //! - `Guard`: a thread's way into a hook once; a call the hook itself makes (a `write` inside
 //!   `SSL_write`, an `open` of the hook's own) passes straight through.
 //! - `log`: an appending log in a file every process of the application maps, written with no
@@ -16,42 +17,25 @@ use std::cell::Cell;
 use std::ffi::{c_void, CStr};
 
 pub mod capture;
+pub mod elf;
 pub mod log;
 pub mod secret;
 
 /// The definition of `name` that a call would reach without this library: the next in the
-/// lookup order, else any loaded object's but `own` (this library's, by its address).
+/// lookup order, else the first loaded object's but `own` (this library's, by its address).
+/// `dlsym` waits for the dynamic linker's load lock, which a `dlopen` holds while it runs
+/// constructors: ask at the library's start, not in the middle of an application's call.
 pub fn next(name: &CStr, own: *const c_void) -> *mut c_void {
     let s = unsafe { libc::dlsym(libc::RTLD_NEXT, name.as_ptr()) };
     if !s.is_null() && s as *const c_void != own {
         return s;
     }
-    struct Find<'a> {
-        name: &'a CStr,
-        own: *const c_void,
-        hit: *mut c_void,
-    }
-    unsafe extern "C" fn one(info: *mut libc::dl_phdr_info, _: usize, data: *mut c_void) -> libc::c_int {
-        let f = &mut *(data as *mut Find);
-        let n = (*info).dlpi_name;
-        if n.is_null() || *n == 0 {
-            return 0;
-        }
-        let h = libc::dlopen(n, libc::RTLD_LAZY | libc::RTLD_NOLOAD);
-        if h.is_null() {
-            return 0;
-        }
-        let s = libc::dlsym(h, f.name.as_ptr());
-        libc::dlclose(h);
-        if !s.is_null() && s as *const c_void != f.own {
-            f.hit = s;
-            return 1;
-        }
-        0
-    }
-    let mut f = Find { name, own, hit: std::ptr::null_mut() };
-    unsafe { libc::dl_iterate_phdr(Some(one), &mut f as *mut Find as *mut c_void) };
-    f.hit
+    let mut hit = std::ptr::null_mut();
+    elf::each(|o| {
+        hit = unsafe { o.defines(name) }.filter(|p| *p as *const c_void != own).unwrap_or(std::ptr::null_mut());
+        !hit.is_null()
+    });
+    hit
 }
 
 thread_local! {

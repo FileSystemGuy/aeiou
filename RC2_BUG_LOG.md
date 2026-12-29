@@ -152,3 +152,16 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** The review's script found SECRETSESSION, SECRETSSO, SECRETQ, and a signature in
   the log before, none after; the library's header tests fail on the old source and pass. The
   runner's suite on the merged fixes: 893 passed.
+
+## 13. The capture's library could deadlock the application at its first SSL call
+
+- **Where:** `runner/interpose/src/lib.rs`, `next`.
+- **Found by:** review of the library's safety inside an application, then a stress program.
+- **Defect:** `next` called `dlopen` from a `dl_iterate_phdr` callback, which holds one of the
+  loader's locks and wants the other, while any thread in `dlopen` holds them in the other
+  order.
+- **Fix:** The loaded objects' own tables are read (`runner/interpose/src/elf.rs`), with no
+  `dl*` call under the lock.
+- **Evidence:** The stress program: 5 hangs in 19 runs before (0 in 100 without the library), 0
+  in 100 after; the new test hung on the old library at its first run and passes. The runner's
+  suite on the merged fixes: 893 passed.

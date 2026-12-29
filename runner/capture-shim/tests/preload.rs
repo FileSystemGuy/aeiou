@@ -6,7 +6,7 @@
 //! of the runner takes it through `aeiou-trace capture`, TLS included.
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aeiou_interpose::capture::{self as rec, decode, Record};
@@ -121,4 +121,68 @@ fn every_hooked_socket_call_records_its_head_and_each_process_its_start() {
     assert!(heads.iter().filter(|h| h.2 != rec::VIA_SSL).all(|h| h.2 == rec::VIA_SOCKET));
     assert_eq!(heads.iter().filter(|h| h.0 == child.0).count(), 2);
     assert!(heads.iter().all(|h| !h.4.contains("secret") && !h.4.contains("Authorization")), "{heads:?}");
+}
+
+/// `src` compiled into `dir/out` by the C compiler Rust links with.
+fn cc(dir: &Path, out: &str, src: &str, args: &[&str]) -> PathBuf {
+    let (c, out) = (dir.join(format!("{out}.c")), dir.join(out));
+    std::fs::write(&c, src).unwrap();
+    let o = Command::new("cc").current_dir(dir).args(["-O2", "-w", "-o"]).arg(&out).arg(&c).args(args).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    out
+}
+
+const SHARED: [&str; 2] = ["-shared", "-fPIC"];
+
+/// A log of its own and a directory for `tag`'s files, neither there before.
+fn place(tag: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("aeiou-capture-shim-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let log = dir.join("requests.bin");
+    aeiou_interpose::log::create(&log, 1 << 20).unwrap();
+    (dir, log)
+}
+
+const SSL_FUNCTIONS: &str = "int SSL_read(void *s, void *b, int n) { return 0; } int SSL_write(void *s, const void *b, int n) { return 0; } int SSL_get_fd(void *s) { return -1; }\n\
+int SSL_read_ex(void *s, void *b, unsigned long n, unsigned long *g) { return 0; } int SSL_write_ex(void *s, const void *b, unsigned long n, unsigned long *g) { return 0; }\n";
+
+/// The first SSL calls of a thread, through a libssl loaded `RTLD_LOCAL` as CPython loads its
+/// own, while another thread loads and unloads: neither may wait for the other for good.
+#[test]
+fn a_first_ssl_call_and_another_thread_s_dlopen_never_wait_for_each_other() {
+    let (dir, log) = place("dlopen");
+    cc(&dir, "libssl.so", SSL_FUNCTIONS, &SHARED);
+    cc(&dir, "other.so", "int other(void) { return 1; }", &SHARED);
+    // many objects to walk, as a Python job has
+    for i in 0..150 {
+        std::fs::copy(dir.join("other.so"), dir.join(format!("l{i}.so"))).unwrap();
+    }
+    let plug = "int SSL_read(void *, void *, int); int SSL_write(void *, const void *, int); int SSL_read_ex(void *, void *, unsigned long, unsigned long *); int SSL_write_ex(void *, const void *, unsigned long, unsigned long *);\n\
+void go(void) { char b[8]; unsigned long g; SSL_read(0, b, 1); SSL_write(0, b, 1); SSL_read_ex(0, b, 1, &g); SSL_write_ex(0, b, 1, &g); }";
+    cc(&dir, "plug.so", plug, &["-shared", "-fPIC", "-L.", "-l:libssl.so", "-Wl,-rpath,$ORIGIN"]);
+    let main = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\nstatic volatile int started;\n\
+static void *imports(void *a) { started = 1; for (int i = 0; i < 300; i++) { void *h = dlopen(\"./other.so\", RTLD_NOW); if (h) dlclose(h); } return 0; }\n\
+int main(void) { for (int i = 0; i < 150; i++) { char n[64]; sprintf(n, \"./l%d.so\", i); if (!dlopen(n, RTLD_NOW)) return 2; }\n\
+void *p = dlopen(\"./plug.so\", RTLD_NOW | RTLD_LOCAL); if (!p) { puts(dlerror()); return 2; } void (*go)(void) = (void (*)(void))dlsym(p, \"go\");\n\
+pthread_t t; pthread_create(&t, 0, imports, 0); while (!started); go(); pthread_join(t, 0); return 0; }";
+    let main = cc(&dir, "main", main, &["-ldl", "-lpthread"]);
+    // it hung in one run of four
+    for i in 0..40 {
+        let mut c = Command::new(&main).current_dir(&dir).env("LD_PRELOAD", library()).env("AEIOU_CAPTURE_LOG", &log).spawn().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(s) = c.try_wait().unwrap() {
+                break s;
+            }
+            if std::time::Instant::now() > end {
+                let _ = c.kill();
+                let _ = c.wait();
+                panic!("run {i}: still waiting after 20 s");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        assert!(status.success(), "run {i}: {status}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

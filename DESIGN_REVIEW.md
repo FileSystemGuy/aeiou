@@ -9478,6 +9478,11 @@ Choices made in the building, each the simpler of two:
   environment survives it as `LD_PRELOAD` does. Both are put in the command's environment by
   strace's `-E`, so strace itself runs without the library. The log is cut to what was
   recorded at the end and kept (`requests.bin`).
+- *No call of the dynamic linker's in the middle of the application's* (2026-12-29). The first
+  `SSL_write` found libssl by a `dlopen` within `dl_iterate_phdr`, which deadlocked with another
+  thread's `dlopen` (an import, while CPython has let go of its lock). libc's functions are now
+  found at the library's start, and libssl's in the loaded objects' own symbol tables
+  (`runner/interpose/src/elf.rs`), which waits for no load lock.
 - *What the trace shows of the library.* Each process's start: `openat`, `fstat`, `mmap`, and
   `close` of `requests.bin`, and the dynamic loader's open of the library, all outside every
   `--root`, so no reader counts them and the readers need no filter. The program's name

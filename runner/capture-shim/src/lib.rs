@@ -213,6 +213,7 @@ mod hooks {
     /// At load: map the log the capture named, and say this process has the library.
     extern "C" fn init() {
         let Some(_g) = Guard::enter() else { return };
+        resolve();
         let path = unsafe { libc::getenv(c"AEIOU_CAPTURE_LOG".as_ptr()) };
         if path.is_null() {
             return;
@@ -296,15 +297,44 @@ mod hooks {
         unsafe { *libc::__errno_location() = e };
     }
 
-    /// The real definition of a hooked function, found once.
+    /// `at`, where each hooked function of libc's really is, and `resolve`, which finds them.
+    macro_rules! hooked {
+        ($($name:ident)*) => {
+            #[allow(non_upper_case_globals)]
+            mod at {
+                use super::*;
+                $(pub static $name: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());)*
+            }
+
+            /// Every hooked function of libc's found, at this library's start: found at its
+            /// first call it would wait there for a lock another thread's `dlopen` holds.
+            fn resolve() {
+                $(find(&at::$name, concat!(stringify!($name), "\0"), $name as *const c_void);)*
+            }
+        };
+    }
+    hooked!(connect close write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
+
+    fn find(at: &AtomicPtr<c_void>, name: &str, own: *const c_void) -> *mut c_void {
+        let p = std::ffi::CStr::from_bytes_with_nul(name.as_bytes()).map_or(std::ptr::null_mut(), |n| next(n, own));
+        at.store(p, Ordering::Relaxed);
+        p
+    }
+
+    /// The real definition of a hooked function: from `at::NAME`, or a static of its own.
     macro_rules! real {
-        ($name:ident, fn($($t:ty),*) -> $r:ty) => {{
+        ($name:ident, fn($($t:ty),*) -> $r:ty) => {
+            real!(at::$name, $name, fn($($t),*) -> $r)
+        };
+        (ssl $name:ident, fn($($t:ty),*) -> $r:ty) => {{
             static P: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-            let mut p = P.load(Ordering::Relaxed);
+            real!(P, $name, fn($($t),*) -> $r)
+        }};
+        ($at:expr, $name:ident, fn($($t:ty),*) -> $r:ty) => {{
+            let mut p = $at.load(Ordering::Relaxed);
             if p.is_null() {
-                let name = std::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()).unwrap();
-                p = next(name, $name as *const c_void);
-                P.store(p, Ordering::Relaxed);
+                // before this library's start: another's constructor called
+                p = find(&$at, concat!(stringify!($name), "\0"), $name as *const c_void);
             }
             if p.is_null() {
                 None
@@ -506,7 +536,7 @@ mod hooks {
         unsafe extern "C" fn SSL_get_fd(_: *mut c_void) -> c_int {
             -1
         }
-        match real!(SSL_get_fd, fn(*mut c_void) -> c_int) {
+        match real!(ssl SSL_get_fd, fn(*mut c_void) -> c_int) {
             Some(f) => unsafe { f(ssl) },
             None => -1,
         }
@@ -536,21 +566,21 @@ mod hooks {
     #[no_mangle]
     #[allow(non_snake_case)]
     pub unsafe extern "C" fn SSL_write(ssl: *mut c_void, buf: *const c_void, n: c_int) -> c_int {
-        let f = real!(SSL_write, fn(*mut c_void, *const c_void, c_int) -> c_int).unwrap();
+        let f = real!(ssl SSL_write, fn(*mut c_void, *const c_void, c_int) -> c_int).unwrap();
         ssl_call(ssl, rec::SENT, || (f(ssl, buf, n), buf, n.max(0) as usize))
     }
 
     #[no_mangle]
     #[allow(non_snake_case)]
     pub unsafe extern "C" fn SSL_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t) -> c_int {
-        let f = real!(SSL_write_ex, fn(*mut c_void, *const c_void, size_t, *mut size_t) -> c_int).unwrap();
+        let f = real!(ssl SSL_write_ex, fn(*mut c_void, *const c_void, size_t, *mut size_t) -> c_int).unwrap();
         ssl_call(ssl, rec::SENT, || (f(ssl, buf, n, written), buf, n))
     }
 
     #[no_mangle]
     #[allow(non_snake_case)]
     pub unsafe extern "C" fn SSL_read(ssl: *mut c_void, buf: *mut c_void, n: c_int) -> c_int {
-        let f = real!(SSL_read, fn(*mut c_void, *mut c_void, c_int) -> c_int).unwrap();
+        let f = real!(ssl SSL_read, fn(*mut c_void, *mut c_void, c_int) -> c_int).unwrap();
         ssl_call(ssl, rec::RECEIVED, || {
             let r = f(ssl, buf, n);
             (r, buf, r.max(0) as usize)
@@ -560,7 +590,7 @@ mod hooks {
     #[no_mangle]
     #[allow(non_snake_case)]
     pub unsafe extern "C" fn SSL_read_ex(ssl: *mut c_void, buf: *mut c_void, n: size_t, got: *mut size_t) -> c_int {
-        let f = real!(SSL_read_ex, fn(*mut c_void, *mut c_void, size_t, *mut size_t) -> c_int).unwrap();
+        let f = real!(ssl SSL_read_ex, fn(*mut c_void, *mut c_void, size_t, *mut size_t) -> c_int).unwrap();
         ssl_call(ssl, rec::RECEIVED, || {
             let r = f(ssl, buf, n, got);
             (r, buf, if r > 0 && !got.is_null() { *got } else { 0 })
