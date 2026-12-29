@@ -469,7 +469,9 @@ def main(argv=None):
         ap.error(f"--arms: {', '.join(bad) or 'io500 missing'}: the arms are {', '.join(ARMS)}, io500 among them (it sizes the others)")
     if a.ranks_per_host < 1 or a.rounds < 1:
         ap.error("--ranks-per-host and --rounds are at least 1")
-    a.io500 = a.io500.resolve()
+    # the arms run in IO500's directory: a path given relative to the caller's is made absolute (a bare name is PATH's)
+    a.io500, a.suite, a.aeiou = a.io500.resolve(), a.suite.resolve(), os.path.abspath(a.aeiou)
+    a.make, a.mpirun = (os.path.abspath(x) if "/" in x else x for x in (a.make, a.mpirun))
     a.workdir = a.io500                           # IO500 runs where its build is, as its own guide does
     hosts = [h for h in a.hosts.split(",") if h]
     extended = a.mode == "extended"

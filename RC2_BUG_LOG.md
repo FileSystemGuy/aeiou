@@ -95,3 +95,14 @@ from the tag. A fix that moves a published number is not here until the user has
   `G3_DIR` or `G4_DIR` is unset.
 - **Evidence:** `test_a_single_phase_takes_the_checks_first`, six phases, all fail with the old
   script and pass with the new.
+
+## 8. `contest.py` with a relative `--aeiou` failed after IO500's whole first round
+
+- **Where:** `workloads/benchmarks/io500/kit/contest.py`, `main`.
+- **Found by:** review of the contest package, run with a stand-in IO500.
+- **Defect:** The checks tested the path from the caller's directory, and the arms run in
+  IO500's: a FileNotFoundError traceback once the first IO500 round was over.
+- **Fix:** `--aeiou`, `--suite`, and a `--make` or `--mpirun` given as a path are made absolute,
+  as `--io500` is.
+- **Evidence:** `test_contest_takes_its_paths_relative_to_where_it_is_called` fails with the old
+  script and passes with the new.

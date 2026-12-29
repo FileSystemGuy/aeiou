@@ -2884,6 +2884,23 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch):
         shutil.rmtree(f"{data}.results", ignore_errors=True)
 
 
+def test_contest_takes_its_paths_relative_to_where_it_is_called(tmp_path, monkeypatch):
+    """The arms run in IO500's directory, so a relative --aeiou, --suite, --make, or --mpirun is made absolute first; a
+    bare name stays one, found on PATH."""
+    c = _contest()
+    (tmp_path / "x.ini").write_text("[global]\ndatadir = /data\n")
+    seen = []
+    monkeypatch.setattr(c, "preflight", lambda a, hosts, data, out: (seen.append(a), (_ for _ in ()).throw(c.Refused("stop"))))
+    monkeypatch.chdir(tmp_path)
+    base = ["--io500", "io500", "--config", "x.ini", "--ranks-per-host", "1", "-o", "out"]
+    assert c.main(base + ["--aeiou", "bin/aeiou", "--suite", "suite", "--make", "./mk", "--mpirun", "mpi/mpirun"]) == 1
+    a = seen[0]
+    assert (a.aeiou, a.suite, a.make, a.mpirun) == (str(tmp_path / "bin/aeiou"), tmp_path / "suite", str(tmp_path / "mk"),
+                                                    str(tmp_path / "mpi/mpirun"))
+    c.main(base + ["--aeiou", "/opt/aeiou"])
+    assert (seen[1].aeiou, seen[1].make, seen[1].mpirun) == ("/opt/aeiou", "make", "mpirun")
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):
