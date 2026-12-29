@@ -461,3 +461,16 @@ from the tag. A fix that moves a published number is not here until the user has
   config page still had `gpus`; QUICKSTART's table lacked the capture library.
 - **Fix:** Brought up to date, and tests hold them to the runner's.
 - **Evidence:** The list's test and the page's fail before; 136 tests pass after.
+
+## 39. A file renamed while open lost its position
+
+- **Where:** `runner/aeiou/src/strace.rs`, the renames.
+- **Found by:** Review of the paths' state, then 150 random traces a feature against a model of
+  a file system.
+- **Defect:** An open file was followed by its path, so after a rename its later calls went to
+  an open made up at offset 0: a checkpoint written to a temporary name and renamed had wrong
+  offsets and opens.
+- **Fix:** The open file is followed through renames of files and directories, over a file, by
+  exchange, and in flight, and NFS's `.nfs` names.
+- **Evidence:** With renames in them nearly all of the 150 traces were wrong before and none is
+  after. Not followed: a rename through a symlinked path or by io_uring.

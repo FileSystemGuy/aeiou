@@ -31,6 +31,7 @@ mod compare_tool;
 mod emit;
 mod applications;
 mod trace_tool;
+mod trace_state;
 mod usage;
 mod timeline;
 mod seqcache;

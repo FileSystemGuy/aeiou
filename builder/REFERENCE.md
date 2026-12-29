@@ -800,7 +800,12 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   by name. A failed call counts as its op, as an op the abstract expects to fail does.
 - **Offsets.** `pread`/`pwrite` carry theirs. `read`/`write` use the position of the open
   file description, tracked from `open`, `lseek`, and the bytes each call moved, shared by
-  `dup`ed descriptors, by threads, and across `fork`. An `O_APPEND` write goes to the end
+  `dup`ed descriptors, by threads, and across `fork`, and kept whatever the file's name
+  does while it is open: a rename of it, of a directory above it, or over it, an exchange, an
+  unlink (2026-12-29, RC2 review: the name `-yy` prints after a rename was taken for a file
+  the trace showed no open of, at position 0). A file renamed out of the roots is outside them
+  from there on, whether the trace prints its descriptors' paths or not; one opened outside
+  and renamed in gets a synthesized open, its calls exported positioned. An `O_APPEND` write goes to the end
   of the file wherever the trace knows the file's size: from an open that truncated or
   exclusively created it, or a `creat`, kept through `ftruncate`, `truncate`, `fallocate`,
   every write that extends it, and a `rename`, and lost at an `unlink` (2026-10-14, RC1

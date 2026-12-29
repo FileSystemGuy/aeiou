@@ -1,0 +1,176 @@
+//! What `aeiou-trace` keeps between a trace's calls (the release-candidate review of 2026-12-29):
+//! an open's position and a file's size follow the file whatever its name does (a rename, a
+//! directory's rename, an exchange, an unlink, a hard link), appends go to its end by every
+//! interface, a failed open says nothing of what was there, and a clock time past midnight is
+//! the next day's; and the object-log records that stopped a whole log. Each through the
+//! command line, over a trace written here.
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn tool(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_aeiou-trace")).args(args).output().unwrap()
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// The header and the lines `export` makes of `input` under `root`, checked to agree with
+/// `metrics` of the same input on every total.
+fn exported(tag: &str, root: &str, input: &str) -> (Value, Vec<Value>) {
+    let d = crate::common::tmpdir("trace-state", tag);
+    let (t, out) = (d.join("t.txt"), d.join("t.jsonl"));
+    std::fs::write(&t, input).unwrap();
+    let o = tool(&["export", s(&t), "--root", root, "-o", s(&out)]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut lines = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>();
+    let total = |args: &[&str]| serde_json::from_slice::<Value>(&tool(args).stdout).unwrap()["total"].clone();
+    let (a, b) = (total(&["metrics", s(&t), "--root", root]), total(&["metrics", s(&out)]));
+    for k in ["bytes_read", "bytes_written", "reuse_extents", "popularity_objects", "run_length"] {
+        // runs are in the order of completion in the metrics, of submission in the export
+        if k == "run_length" && ["libaio", "io_uring"].contains(&tag) {
+            continue;
+        }
+        assert_eq!(a[k], b[k], "{tag}: {k} of the trace and of its export");
+    }
+    let header = lines.remove(0);
+    (header, lines)
+}
+
+/// An strace of `calls`, each `[TID ]CALL`, a tenth of a millisecond apart.
+fn strace(calls: &[&str]) -> String {
+    calls.iter().enumerate().map(|(i, c)| {
+        let (tid, call) = c.split_once(' ').filter(|(t, _)| t.parse::<u32>().is_ok()).unwrap_or(("1", c));
+        let took = if call.ends_with("...>") || call.starts_with("aeiou_") { "" } else { " <0.000010>" };
+        format!("{tid} 1700000000.{:06} {call}{took}\n", (i + 1) * 100)
+    }).collect()
+}
+
+/// Each read and write in the file's order: its op and offset, a sequential one's worked out as
+/// the runner's descriptor would.
+fn places(lines: &[Value]) -> Vec<(String, i64)> {
+    let mut pos = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for e in lines {
+        let fd = e["fd"].as_u64().unwrap_or(0);
+        match e["op"].as_str().unwrap() {
+            "open" => drop(pos.insert(fd, 0)),
+            "submit" => out.extend(e["ops"].as_array().unwrap().iter().map(|m| (m["op"].as_str().unwrap().to_string(), m["offset"].as_i64().unwrap()))),
+            op @ ("read" | "write") => {
+                let at = e["offset"].as_i64().unwrap_or_else(|| {
+                    let p = pos.get_mut(&fd).unwrap();
+                    *p += e["ret"].as_i64().unwrap_or(0);
+                    *p - e["ret"].as_i64().unwrap_or(0)
+                });
+                out.push((op.to_string(), at));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn writes(lines: &[Value]) -> Vec<i64> {
+    places(lines).into_iter().filter(|(op, _)| op == "write").map(|(_, at)| at).collect()
+}
+
+fn no_open_missing(header: &Value) {
+    assert!(header.get("missing_opens").is_none() && header["notes"].get("opens_synthesized").is_none(), "{header}");
+}
+
+#[test]
+fn an_open_s_position_follows_its_file_through_a_rename() {
+    let create = r#"openat(AT_FDCWD</d>, "/d/a.tmp", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/a.tmp>"#;
+    let (h, l) = exported("rename", "/d", &strace(&[create, r#"write(3</d/a.tmp>, ""..., 100) = 100"#, r#"rename("/d/a.tmp", "/d/a") = 0"#, r#"write(3</d/a>, ""..., 100) = 100"#, "close(3</d/a>) = 0"]));
+    no_open_missing(&h);
+    assert_eq!(l.iter().map(|e| e["op"].as_str().unwrap()).collect::<Vec<_>>(), ["open", "write", "rename", "write", "close"]);
+    assert_eq!(writes(&l), [0, 100]);
+
+    // the directory above it renamed, and again; a file unlinked in it moves with it, and the
+    // working directory too
+    let (h, l) = exported("rename-dir", "/d", &strace(&[
+        r#"chdir("/d/p") = 0"#,
+        r#"openat(AT_FDCWD</d/p>, "a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/p/a>"#,
+        r#"openat(AT_FDCWD</d/p>, "b", O_RDWR|O_CREAT|O_TRUNC, 0644) = 4</d/p/b>"#,
+        r#"write(3</d/p/a>, ""..., 10) = 10"#,
+        r#"write(4</d/p/b>, ""..., 20) = 20"#,
+        r#"unlink("b") = 0"#,
+        r#"rename("/d/p", "/d/q") = 0"#,
+        r#"rename("a", "c") = 0"#,
+        r#"rename("/d/q", "/d/r") = 0"#,
+        r#"write(3</d/r/c>, ""..., 10) = 10"#,
+        r#"write(4</d/r/b>(deleted), ""..., 20) = 20"#,
+        "close(3</d/r/c>) = 0",
+        "close(4</d/r/b>(deleted)) = 0",
+    ]));
+    no_open_missing(&h);
+    assert_eq!(writes(&l), [0, 0, 10, 20]);
+    assert_eq!(l.iter().filter(|e| e["op"] == "rename").map(|e| (e["path"].as_str().unwrap(), e["to"].as_str().unwrap())).collect::<Vec<_>>(), [("p", "q"), ("q/a", "q/c"), ("q", "r")]);
+
+    // two names exchanged, and a file renamed over another that is open
+    let (h, l) = exported("exchange", "/d", &strace(&[
+        r#"openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/a>"#,
+        r#"openat(AT_FDCWD</d>, "/d/b", O_RDWR|O_CREAT|O_TRUNC, 0644) = 4</d/b>"#,
+        r#"write(3</d/a>, ""..., 10) = 10"#,
+        r#"write(4</d/b>, ""..., 20) = 20"#,
+        r#"renameat2(AT_FDCWD</d>, "a", AT_FDCWD</d>, "b", RENAME_EXCHANGE) = 0"#,
+        r#"write(3</d/b>, ""..., 10) = 10"#,
+        r#"write(4</d/a>, ""..., 20) = 20"#,
+        r#"rename("/d/a", "/d/b") = 0"#,
+        r#"write(3</d/b>(deleted), ""..., 10) = 10"#,
+        r#"write(4</d/b>, ""..., 20) = 20"#,
+    ]));
+    no_open_missing(&h);
+    assert_eq!(writes(&l), [0, 0, 10, 20, 20, 40]);
+}
+
+#[test]
+fn a_rename_beside_other_threads_calls_loses_no_position() {
+    let share = "clone3({flags=CLONE_VM|CLONE_FILES, exit_signal=0}, 88) = 2";
+    let (h, l) = exported("in-flight", "/d", &strace(&[
+        share,
+        r#"openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/a>"#,
+        r#"write(3</d/a>, ""..., 10) = 10"#,
+        // begun before the rename, returned after it
+        r#"write(3</d/a>, ""..., 20 <unfinished ...>"#,
+        r#"2 rename("/d/a", "/d/b") = 0"#,
+        "<... write resumed>) = 20",
+        // the rename done in the kernel, its return not yet shown
+        r#"2 rename("/d/b", "/d/c" <unfinished ...>"#,
+        r#"write(3</d/c>, ""..., 30) = 30"#,
+        "2 <... rename resumed>) = 0",
+        r#"write(3</d/c>, ""..., 40) = 40"#,
+        r#"2 renameat2(AT_FDCWD</d>, "c", AT_FDCWD</d>, "e", RENAME_NOREPLACE <unfinished ...>"#,
+        "close(3</d/e>) = 0",
+        "2 <... renameat2 resumed>) = 0",
+    ]));
+    no_open_missing(&h);
+    assert_eq!(writes(&l), [0, 10, 30, 60]);
+}
+
+#[test]
+fn a_file_renamed_into_the_root_while_open_is_replayed_where_it_was_written() {
+    // opened outside the root: its open is not exported, so one is synthesized, and the write
+    // after the rename keeps its place
+    let (h, l) = exported("staged", "/d", &strace(&[
+        r#"openat(AT_FDCWD</d>, "/tmp/a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</tmp/a>"#,
+        r#"write(3</tmp/a>, ""..., 100) = 100"#,
+        r#"rename("/tmp/a", "/d/a") = 0"#,
+        r#"write(3</d/a>, ""..., 100) = 100"#,
+        "close(3</d/a>) = 0",
+    ]));
+    assert_eq!(h["missing_opens"][0]["path"], "a", "{h}");
+    assert_eq!(writes(&l), [100]);
+    // on NFS an unlink of an open file is the client's rename to a name of its own
+    let (h, l) = exported("nfs", "/d", &strace(&[
+        r#"openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/a>"#,
+        r#"write(3</d/a>, ""..., 100) = 100"#,
+        r#"unlink("/d/a") = 0"#,
+        r#"write(3</d/.nfs00000000000a1b2c00000001>, ""..., 100) = 100"#,
+        "close(3</d/.nfs00000000000a1b2c00000001>) = 0",
+    ]));
+    no_open_missing(&h);
+    assert_eq!(writes(&l), [0, 100]);
+}

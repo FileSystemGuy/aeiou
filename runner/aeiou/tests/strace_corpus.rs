@@ -32,6 +32,10 @@
 //! `execve_arguments_printed`, the metrics' `trace_may_hold_secrets` saying not to send it
 //! (2026-11-04, brief item 62, `DESIGN_REVIEW.md` §3.97; most cases, each checked by script to
 //! differ by these notes alone).
+//! And a descriptor of a file renamed out of the roots outside them whether or not the trace
+//! prints its path (2026-12-29, RC2 review; two cases of one strace, an `lseek` and a `close`
+//! after the rename the only difference: where the path was not printed, the file's old name
+//! was taken for its own).
 //! Added by the port, not the Python's: an eBPF capture's `io_uring` records (2026-11-04, brief
 //! item 54 phase 4, `DESIGN_REVIEW.md` §3.98; three cases, each checked by hand against its
 //! input): every record form written out (an open, reads and writes in one enter, a registered
