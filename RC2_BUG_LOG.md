@@ -425,3 +425,17 @@ from the tag. A fix that moves a published number is not here until the user has
   the fork.
 - **Evidence:** `a_prev_of_a_loop_around_the_fork_is_refused_before_any_op` fails before and
   passes after.
+
+## 36. `dry-run --order` left a measured group's joined bodies out of its D
+
+- **Where:** `runner/aeiou/src/vm.rs`, `SpanEnd` and `judged_instance`; `dryrun.rs`,
+  `write_windowed`.
+- **Found by:** Review of the measured groups under a run's log.
+- **Defect:** An instance was counted at its last statement, before the lane waited for the
+  bodies it joined, so a group of joined bodies had a D of 0 by a run's log; and the line called
+  it a floor.
+- **Fix:** It is counted when the last body ends, and under `--order` the report says "by the
+  run's log".
+- **Evidence:** A group of three had D 0, 0, 0 before and 130, 0, 0 after. Without a log the
+  report is byte for byte the same; `--instances` holds the same lines, some of one instant in
+  another order.

@@ -655,7 +655,10 @@ each is a recorded decision and the golden tests pin them.
   lane ends N s after time zero, on ideal storage`). It also reports each measured group's judged instances as planned: `group M: n=…
   floor (planned D) p50 … p99 … max …  demand-clock D mean … p50 … p99 …`, the first the floor
   ideal storage gives (the slots' waits in it), the second what the demand alone takes (a
-  `session` group's mean is L̄, P1). ~~`aeiou run` refuses a history (H > 0) when its walk enters
+  `session` group's mean is L̄, P1). Under `--order` the first is `D by the run's log`, no floor
+  (since 2026-12-29, with the end of a group's joined bodies in it, which no walk but one by a
+  log finds after the group's own last statement), and the counts and the last lane's end say the
+  same. ~~`aeiou run` refuses a history (H > 0) when its walk enters
   the timeline, until the state at time zero is made (stage 5).~~ Since stage 5 (2026-12-04)
   `aeiou run` walks the history in memory when its walk enters the timeline, before its planned
   time 0: each op planned before zero is done at its planned time, as a walk nobody feeds does

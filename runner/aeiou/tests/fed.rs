@@ -721,3 +721,39 @@ fn a_demand_is_read_at_the_floor() {
     let e = format!("{:#}", aeiou::load_str(&low.to_string()).err().expect("refused"));
     assert!(e.contains(&format!("ast version `0.31` is not one this runner reads, `0.36` to `{}`", aeiou::ast::AST_VERSION)), "{e}");
 }
+
+/// RC2 review: `dry-run --order` counted a measured group's D up to its last statement and not to
+/// the end of the bodies it joined, as the run does, so a group of joined bodies alone had a D of 0
+/// in every instance; and it called the D of a run's own clocks a floor. The plan's numbers, where
+/// a body takes no time, stay.
+#[test]
+fn a_groups_d_by_the_runs_log_ends_with_its_joined_bodies() {
+    let body = json!([{"loop": {"index": "i", "to": 3, "body": [
+        compute(json!(1000)),
+        {"group": {"name": "g", "measure": "load", "body": [
+            {"submit": {"workers": "w", "join": true, "body": [stat(json!({"index": "i"}))]}},
+            {"submit": {"workers": "w", "join": true, "body": [stat(json!(7))]}}]}},
+        {"group": {"name": "s", "measure": "own", "body": [stat(json!(8))]}}]}}]);
+    let model = model_of(doc(Some("run"), body));
+    let dir = crate::common::tmpdir("fed", "joined-d");
+    let mut log = aeiou::order::Writer::create(&dir, "gpu", 0).unwrap();
+    // an iteration's ops in planned order: the first body's `stat` 100 ns, the second's, behind
+    // it on the one worker lane, 30, and the lane's own 5
+    for (ord, delta) in [100, 30, 5].into_iter().cycle().take(9).enumerate() {
+        log.put(ord as u64, aeiou::order::Fed::from(delta)).unwrap();
+    }
+    log.finish(9).unwrap();
+    let text = |r: &aeiou::dryrun::Report| {
+        let mut t = Vec::new();
+        aeiou::dryrun::write_report(&mut t, r, None, 1).unwrap();
+        String::from_utf8(t).unwrap()
+    };
+    let r = aeiou::dryrun::run_ordered(model, 1, None, None, Some(&dir)).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(r.total.groups["load"], [(130, 0); 3]);
+    assert_eq!(r.total.groups["own"], [(5, 0); 3]);
+    let t = text(&r);
+    assert!(t.contains("group load: n=3  D by the run's log p50") && !t.contains("floor") && !t.contains("ideal storage"), "{t}");
+    let r = aeiou::dryrun::run(model, 1, None).unwrap();
+    assert_eq!((&r.total.groups["load"], &r.total.groups["own"]), (&vec![(0, 0); 3], &vec![(0, 0); 3]));
+    assert!(text(&r).contains("group load: n=3  floor (planned D) p50 0.000 s"), "{}", text(&r));
+}

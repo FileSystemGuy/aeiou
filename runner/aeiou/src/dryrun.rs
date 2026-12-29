@@ -267,6 +267,9 @@ pub struct TemplateReport {
 pub struct Report {
     pub templates: Vec<TemplateReport>,
     pub total: DryRun,
+    /// Its timelines of run order were walked by a run's log (`--order`), so what it says of
+    /// them is that run's and not ideal storage's.
+    pub ordered: bool,
 }
 
 /// Run the dry run over every instance of every template with `threads` worker threads.
@@ -354,7 +357,7 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
     for t in &mut templates {
         t.run.per_instance.sort();
     }
-    Ok(Report { templates, total })
+    Ok(Report { templates, total, ordered: order.is_some() })
 }
 
 /// Total memory of this host in bytes, from `/proc/meminfo`.
@@ -418,7 +421,7 @@ pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>, gpus: 
     if r.total.demands > 0 {
         writeln!(out, "demand {:016x} ({} statements)", r.total.demand, r.total.demands)?;
     }
-    write_windowed(out, &r.total)?;
+    write_windowed(out, &r.total, r.ordered)?;
     if let Some(ranks) = ranks.map(|r| r.max(1)) {
         let per_host = (gpus + ranks - 1) / ranks;
         // instances are assigned to hosts by contiguous id range: host h owns [h·per_host, (h+1)·per_host)
@@ -458,8 +461,9 @@ pub fn write_projection(out: &mut impl Write, p: &crate::project::Projection) ->
 /// When a timeline's last lane ends (a run lasts at least so long), and
 /// a window's history and the measured groups as planned (contract 0.37): each group's D on the
 /// planned clock, the floor ideal storage gives it with the slots' waits, and on the demand
-/// clock, what the demand alone takes, over its judged instances.
-fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
+/// clock, what the demand alone takes, over its judged instances. `ordered`: walked by a run's
+/// log, whose clocks follow the storage the run was on, so the first is no floor.
+fn write_windowed(out: &mut impl Write, d: &DryRun, ordered: bool) -> std::io::Result<()> {
     let h = &d.history;
     if h.ops > 0 {
         writeln!(out, "history: ops {}  read {}  written {}, planned before time zero and never issued", h.ops, human_bytes(h.bytes_read), human_bytes(h.bytes_written))?;
@@ -477,8 +481,9 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
         let qn = |x: &[i64], f: f64| ms(crate::exec::quantile(x, f));
         writeln!(
             out,
-            "group {name}: n={}  floor (planned D) p50 {}  p99 {}  max {}  demand-clock D mean {}  p50 {}  p99 {}",
+            "group {name}: n={}  {} p50 {}  p99 {}  max {}  demand-clock D mean {}  p50 {}  p99 {}",
             v.len(),
+            if ordered { "D by the run's log" } else { "floor (planned D)" },
             qn(&p, 0.5),
             qn(&p, 0.99),
             ms(p.last().copied().unwrap_or(0)),
@@ -491,10 +496,10 @@ fn write_windowed(out: &mut impl Write, d: &DryRun) -> std::io::Result<()> {
         writeln!(out, "group {name}: {n} judged instance(s) nothing closed (left open by the cut), not counted")?;
     }
     for (name, c) in &d.tally.counts {
-        writeln!(out, "count {name}: {} from time zero, {} in the judged window, as planned", c.total, c.judged)?;
+        writeln!(out, "count {name}: {} from time zero, {} in the judged window, as {}", c.total, c.judged, if ordered { "the run's log has it" } else { "planned" })?;
     }
     if d.tally.last_end > 0 {
-        writeln!(out, "timeline: the last lane ends {:.1} s after time zero, on ideal storage", d.tally.last_end as f64 / 1e9)?;
+        writeln!(out, "timeline: the last lane ends {:.1} s after time zero, {}", d.tally.last_end as f64 / 1e9, if ordered { "by the run's log" } else { "on ideal storage" })?;
     }
     Ok(())
 }

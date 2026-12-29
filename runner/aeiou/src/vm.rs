@@ -991,6 +991,10 @@ struct Lane<'m, 'a> {
     /// A worker lane's body submitted with `join` (contract 0.26): the executor lane of the
     /// span that waits for it.
     joined: Option<(u8, i64, i64)>,
+    /// A judged measured group this lane has left whose joined bodies have not all ended (it
+    /// stands at `span_wait`): its measure and its start on both clocks. Its D runs to the last
+    /// body's end, as the run's does (contract 0.26).
+    ended: Option<(&'a str, i64, i64)>,
 }
 
 /// A timeline being walked: its lanes, a heap of (planned time, lane key, order put, lane)
@@ -1115,7 +1119,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.victim_member = w.2;
             kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None });
+            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None, ended: None });
             let l = self.lanes.len() - 1;
             self.begin(l);
         }
@@ -1789,7 +1793,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec, joined: None });
+                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec, joined: None, ended: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1835,7 +1839,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 2, exec, joined });
+                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 2, exec, joined, ended: None });
                     let l = run.lanes.len() - 1;
                     if join {
                         run.lanes[l].span_parent = Some(cur);
@@ -1871,6 +1875,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                 }
                 S::SpanEnd => {
+                    let waits = run.lanes[cur].bodies > 0;
                     let demand = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
                         let (m, c, d, keyed) = v.gstack.pop().expect("a span's end follows its begin");
@@ -1882,14 +1887,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             Some((k, true)) => v.keyed.remove(&(m, k)).expect("a keyed group's first instance began it"),
                             Some((_, false)) => (c, d, false),
                         };
-                        if judged {
-                            g.groups.entry(m.to_string()).or_default().push((v.clock - c, v.dclock - d));
-                            if let Some(names) = INSTANCES.get() {
-                                let rec = v.instance_record(m, names, c, d);
-                                g.tally.instances.push(rec);
-                            }
+                        let demand = v.dclock - d;
+                        if judged && waits {
+                            run.lanes[cur].ended = Some((m, c, d));
+                        } else if judged {
+                            v.judged_instance(&mut g, m, c, d);
                         }
-                        v.dclock - d
+                        demand
                     };
                     if let Some(n) = &run.notes {
                         let lane = &run.lanes[cur];
@@ -1898,7 +1902,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // the lane goes on when the bodies its span joined have ended, as the run
                     // does; under planned order too (2026-11-29), or an op the lane plans next on
                     // a path a body writes is planned before the write
-                    if run.lanes[cur].bodies > 0 {
+                    if waits {
                         run.lanes[cur].span_wait = true;
                         run.cur = None;
                     }
@@ -1965,6 +1969,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             let v = waits.vm.as_mut().expect("a lane waiting for its span's bodies has not ended");
                             v.clock = v.clock.max(waits.bodies_until);
                             waits.bodies_until = i64::MIN;
+                            // the group that waited is over now, its lane where it stood
+                            if let Some((m, c, d)) = waits.ended.take() {
+                                v.judged_instance(&mut run.shared.lock().unwrap(), m, c, d);
+                            }
                             run.ready(p);
                         }
                     }
@@ -2141,6 +2149,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     // ---- positions ----
+
+    /// Count a judged instance of measured group `m` that ends here, started at `c` on the planned
+    /// and `d` on the demand clock, and record it when `dry-run --instances` asks.
+    fn judged_instance(&mut self, g: &mut TlShared<'a>, m: &str, c: i64, d: i64) {
+        g.groups.entry(m.to_string()).or_default().push((self.clock - c, self.dclock - d));
+        if let Some(names) = INSTANCES.get() {
+            let rec = self.instance_record(m, names, c, d);
+            g.tally.instances.push(rec);
+        }
+    }
 
     /// A judged measured-group instance for `dry-run --instances`: its lane's indices and the
     /// bindings `names` where it ended, its starts (`c` planned, `d` demand clock) and its D on
@@ -3847,7 +3865,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 main.clock = -history;
                 main.dclock = -history;
                 main.push_body(body);
-                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec: (1, 0, 0), joined: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec: (1, 0, 0), joined: None, ended: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
                     fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::default() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
