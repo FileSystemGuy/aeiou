@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 32 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `m_n`: when `m_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_gone = 1`, compute for `m_dem`; when `m_gone = 0`, when `m_cache = 0`, nothing; when `m_cache = 0`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: once: stat; when `m_cache = 0`, for each `m_r3` below `min(store_lanes, m_l3)`: on a worker lane, for each `m_r3i` below `⌈(m_l3 − m_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_cache = 0`, compute for `m_dem`; when `m_cache = 1`, compute for `m_dem`; when `m_cache = 0`, for each `m_cg3` below `len(m_t2)`: on a worker lane, once: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_out × decode_ns`; when `m_gone = 0`, when `m_cache = 0`, nothing; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_n_row × 26 + 24] = 0`, compute for `tree_nodes[m_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`; for each `m_n_i` below `m_n_n`: when `m_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_n_gone = 1`, compute for `m_n_dem`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; when `m_n_cache = 0`, for each `m_n_q3` below `min(store_lanes, m_n_nch − run(m_n_h2 from 0))`: on a worker lane, for each `m_n_q3i` below `⌈(m_n_nch − run(m_n_h2 from 0) − m_n_q3) / store_lanes⌉`: once: stat; when `m_n_cache = 0`, for each `m_n_r3` below `min(store_lanes, m_n_l3)`: on a worker lane, for each `m_n_r3i` below `⌈(m_n_l3 − m_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_n_cache = 0`, compute for `m_n_dem`; when `m_n_cache = 1`, compute for `m_n_dem`; when `m_n_cache = 0`, for each `m_n_cg3` below `len(m_n_t2)`: on a worker lane, once: stat; for each `m_n_wg3` below `len(m_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_n_out × decode_ns`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; compute for `m_n_gap × 1000000`; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_y_row × 26 + 24] = 1`, compute for `tree_nodes[m_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`; for each `m_y_i` below `m_y_n`: when `m_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_y_gone = 1`, compute for `m_y_dem`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; when `m_y_cache = 0`, for each `m_y_q3` below `min(store_lanes, m_y_nch − run(m_y_h2 from 0))`: on a worker lane, for each `m_y_q3i` below `⌈(m_y_nch − run(m_y_h2 from 0) − m_y_q3) / store_lanes⌉`: once: stat; when `m_y_cache = 0`, for each `m_y_r3` below `min(store_lanes, m_y_l3)`: on a worker lane, for each `m_y_r3i` below `⌈(m_y_l3 − m_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_y_cache = 0`, compute for `m_y_dem`; when `m_y_cache = 1`, compute for `m_y_dem`; when `m_y_cache = 0`, for each `m_y_cg3` below `len(m_y_t2)`: on a worker lane, once: stat; for each `m_y_wg3` below `len(m_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_y_out × decode_ns`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; compute for `m_y_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ns_row × 26 + 24] = 0`, compute for `tree_nodes[ns_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`; for each `ns_i` below `ns_n`: when `ns_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_gone = 1`, compute for `ns_dem`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; when `ns_cache = 0`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: once: stat; when `ns_cache = 0`, for each `ns_r3` below `min(store_lanes, ns_l3)`: on a worker lane, for each `ns_r3i` below `⌈(ns_l3 − ns_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_cache = 0`, compute for `ns_dem`; when `ns_cache = 1`, compute for `ns_dem`; when `ns_cache = 0`, for each `ns_cg3` below `len(ns_t2)`: on a worker lane, once: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_out × decode_ns`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_n_row × 26 + 24] = 0`, compute for `tree_nodes[ns_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`; for each `ns_n_i` below `ns_n_n`: when `ns_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_n_gone = 1`, compute for `ns_n_dem`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; when `ns_n_cache = 0`, for each `ns_n_q3` below `min(store_lanes, ns_n_nch − run(ns_n_h2 from 0))`: on a worker lane, for each `ns_n_q3i` below `⌈(ns_n_nch − run(ns_n_h2 from 0) − ns_n_q3) / store_lanes⌉`: once: stat; when `ns_n_cache = 0`, for each `ns_n_r3` below `min(store_lanes, ns_n_l3)`: on a worker lane, for each `ns_n_r3i` below `⌈(ns_n_l3 − ns_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_n_cache = 0`, compute for `ns_n_dem`; when `ns_n_cache = 1`, compute for `ns_n_dem`; when `ns_n_cache = 0`, for each `ns_n_cg3` below `len(ns_n_t2)`: on a worker lane, once: stat; for each `ns_n_wg3` below `len(ns_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_n_out × decode_ns`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; compute for `ns_n_gap × 1000000`; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_y_row × 26 + 24] = 1`, compute for `tree_nodes[ns_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`; for each `ns_y_i` below `ns_y_n`: when `ns_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_y_gone = 1`, compute for `ns_y_dem`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; when `ns_y_cache = 0`, for each `ns_y_q3` below `min(store_lanes, ns_y_nch − run(ns_y_h2 from 0))`: on a worker lane, for each `ns_y_q3i` below `⌈(ns_y_nch − run(ns_y_h2 from 0) − ns_y_q3) / store_lanes⌉`: once: stat; when `ns_y_cache = 0`, for each `ns_y_r3` below `min(store_lanes, ns_y_l3)`: on a worker lane, for each `ns_y_r3i` below `⌈(ns_y_l3 − ns_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_y_cache = 0`, compute for `ns_y_dem`; when `ns_y_cache = 1`, compute for `ns_y_dem`; when `ns_y_cache = 0`, for each `ns_y_cg3` below `len(ns_y_t2)`: on a worker lane, once: stat; for each `ns_y_wg3` below `len(ns_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_y_out × decode_ns`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; compute for `ns_y_gap × 1000000`; compute for `ns_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ys_row × 26 + 24] = 1`, compute for `tree_nodes[ys_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`; for each `ys_i` below `ys_n`: when `ys_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_gone = 1`, compute for `ys_dem`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; when `ys_cache = 0`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: once: stat; when `ys_cache = 0`, for each `ys_r3` below `min(store_lanes, ys_l3)`: on a worker lane, for each `ys_r3i` below `⌈(ys_l3 − ys_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_cache = 0`, compute for `ys_dem`; when `ys_cache = 1`, compute for `ys_dem`; when `ys_cache = 0`, for each `ys_cg3` below `len(ys_t2)`: on a worker lane, once: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_out × decode_ns`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_n_row × 26 + 24] = 0`, compute for `tree_nodes[ys_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`; for each `ys_n_i` below `ys_n_n`: when `ys_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_n_gone = 1`, compute for `ys_n_dem`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; when `ys_n_cache = 0`, for each `ys_n_q3` below `min(store_lanes, ys_n_nch − run(ys_n_h2 from 0))`: on a worker lane, for each `ys_n_q3i` below `⌈(ys_n_nch − run(ys_n_h2 from 0) − ys_n_q3) / store_lanes⌉`: once: stat; when `ys_n_cache = 0`, for each `ys_n_r3` below `min(store_lanes, ys_n_l3)`: on a worker lane, for each `ys_n_r3i` below `⌈(ys_n_l3 − ys_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_n_cache = 0`, compute for `ys_n_dem`; when `ys_n_cache = 1`, compute for `ys_n_dem`; when `ys_n_cache = 0`, for each `ys_n_cg3` below `len(ys_n_t2)`: on a worker lane, once: stat; for each `ys_n_wg3` below `len(ys_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_n_out × decode_ns`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; compute for `ys_n_gap × 1000000`; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_y_row × 26 + 24] = 1`, compute for `tree_nodes[ys_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`; for each `ys_y_i` below `ys_y_n`: when `ys_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_y_gone = 1`, compute for `ys_y_dem`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; when `ys_y_cache = 0`, for each `ys_y_q3` below `min(store_lanes, ys_y_nch − run(ys_y_h2 from 0))`: on a worker lane, for each `ys_y_q3i` below `⌈(ys_y_nch − run(ys_y_h2 from 0) − ys_y_q3) / store_lanes⌉`: once: stat; when `ys_y_cache = 0`, for each `ys_y_r3` below `min(store_lanes, ys_y_l3)`: on a worker lane, for each `ys_y_r3i` below `⌈(ys_y_l3 − ys_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_y_cache = 0`, compute for `ys_y_dem`; when `ys_y_cache = 1`, compute for `ys_y_dem`; when `ys_y_cache = 0`, for each `ys_y_cg3` below `len(ys_y_t2)`: on a worker lane, once: stat; for each `ys_y_wg3` below `len(ys_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_y_out × decode_ns`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; compute for `ys_y_gap × 1000000`; compute for `ys_gap × 1000000`; compute for `m_gap × 1000000`. Measured by dry run at 1 replica (1,169,335 ops: 393,815 stat, 237,950 close, 237,950 open, 176,281 read, 61,669 rename, 61,669 write, 1 mkdir; 5.4 TiB read, 1.9 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: mixed (74.9%); metadata ops per data op: high (3.81); reads its own writes: yes; share of bytes read that are re-reads: repeated (90.1%); share of accessed bytes on the most accessed 1% of bytes: skewed (11.5%).
+A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 and G3 (LMCache's), G3 the directory under test. In the catalog it is `kvcache/lmcache-local-disk`: application `vllm-lmcache`, format `lmcache-chunks`, phase inference, domain ai. Not yet decided between the two; the case's README says why (`agentx-tiered`: agentic data, a llm model), its parameters holding at 1 replica. Not traced yet. It writes the objects of `kv`, each 32 MiB. It writes the objects of `kvdir`, each 0 bytes. The one `node` actor: once: mkdir; lanes planned together: `min(max(1, gpus_node div (tp × pp)), replicas − actor id × max(1, gpus_node div (tp × pp))) × max(1, (sessions_copy × (history_s + warmup_s + measured_s) + (life_s div 2)) div life_s)` in parallel, each: compute for `arrive × 1000000`; for each `i` below `m_n`: when `m_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_gone = 1`, compute for `m_dem`; when `m_gone = 0`, when `m_cache = 0`, nothing; when `m_cache = 0`, for each `m_q3` below `min(store_lanes, m_nch − run(m_h2 from 0))`: on a worker lane, for each `m_q3i` below `⌈(m_nch − run(m_h2 from 0) − m_q3) / store_lanes⌉`: once: stat; when `m_cache = 0`, for each `m_r3` below `min(store_lanes, m_l3)`: on a worker lane, for each `m_r3i` below `⌈(m_l3 − m_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_cache = 0`, compute for `m_dem`; when `m_cache = 1`, compute for `m_dem`; when `m_cache = 0`, for each `m_cg3` below `len(m_t2)`: on a worker lane, once: stat; for each `m_wg3` below `len(m_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_out × decode_ns`; when `m_gone = 0`, when `m_cache = 0`, nothing; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_n_row × 27 + 24] = 0`, compute for `tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`; for each `m_n_i` below `m_n_n`: when `m_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_n_gone = 1`, compute for `m_n_dem`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; when `m_n_cache = 0`, for each `m_n_q3` below `min(store_lanes, m_n_nch − run(m_n_h2 from 0))`: on a worker lane, for each `m_n_q3i` below `⌈(m_n_nch − run(m_n_h2 from 0) − m_n_q3) / store_lanes⌉`: once: stat; when `m_n_cache = 0`, for each `m_n_r3` below `min(store_lanes, m_n_l3)`: on a worker lane, for each `m_n_r3i` below `⌈(m_n_l3 − m_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_n_cache = 0`, compute for `m_n_dem`; when `m_n_cache = 1`, compute for `m_n_dem`; when `m_n_cache = 0`, for each `m_n_cg3` below `len(m_n_t2)`: on a worker lane, once: stat; for each `m_n_wg3` below `len(m_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_n_out × decode_ns`; when `m_n_gone = 0`, when `m_n_cache = 0`, nothing; compute for `m_n_gap × 1000000`; `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, each: when `tree_nodes[m_y_row × 27 + 24] = 1`, compute for `tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`; for each `m_y_i` below `m_y_n`: when `m_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `m_y_gone = 1`, compute for `m_y_dem`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; when `m_y_cache = 0`, for each `m_y_q3` below `min(store_lanes, m_y_nch − run(m_y_h2 from 0))`: on a worker lane, for each `m_y_q3i` below `⌈(m_y_nch − run(m_y_h2 from 0) − m_y_q3) / store_lanes⌉`: once: stat; when `m_y_cache = 0`, for each `m_y_r3` below `min(store_lanes, m_y_l3)`: on a worker lane, for each `m_y_r3i` below `⌈(m_y_l3 − m_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `m_y_cache = 0`, compute for `m_y_dem`; when `m_y_cache = 1`, compute for `m_y_dem`; when `m_y_cache = 0`, for each `m_y_cg3` below `len(m_y_t2)`: on a worker lane, once: stat; for each `m_y_wg3` below `len(m_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `m_y_out × decode_ns`; when `m_y_gone = 0`, when `m_y_cache = 0`, nothing; compute for `m_y_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ns_row × 27 + 24] = 0`, compute for `tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`; for each `ns_i` below `ns_n`: when `ns_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_gone = 1`, compute for `ns_dem`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; when `ns_cache = 0`, for each `ns_q3` below `min(store_lanes, ns_nch − run(ns_h2 from 0))`: on a worker lane, for each `ns_q3i` below `⌈(ns_nch − run(ns_h2 from 0) − ns_q3) / store_lanes⌉`: once: stat; when `ns_cache = 0`, for each `ns_r3` below `min(store_lanes, ns_l3)`: on a worker lane, for each `ns_r3i` below `⌈(ns_l3 − ns_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_cache = 0`, compute for `ns_dem`; when `ns_cache = 1`, compute for `ns_dem`; when `ns_cache = 0`, for each `ns_cg3` below `len(ns_t2)`: on a worker lane, once: stat; for each `ns_wg3` below `len(ns_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_out × decode_ns`; when `ns_gone = 0`, when `ns_cache = 0`, nothing; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_n_row × 27 + 24] = 0`, compute for `tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`; for each `ns_n_i` below `ns_n_n`: when `ns_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_n_gone = 1`, compute for `ns_n_dem`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; when `ns_n_cache = 0`, for each `ns_n_q3` below `min(store_lanes, ns_n_nch − run(ns_n_h2 from 0))`: on a worker lane, for each `ns_n_q3i` below `⌈(ns_n_nch − run(ns_n_h2 from 0) − ns_n_q3) / store_lanes⌉`: once: stat; when `ns_n_cache = 0`, for each `ns_n_r3` below `min(store_lanes, ns_n_l3)`: on a worker lane, for each `ns_n_r3i` below `⌈(ns_n_l3 − ns_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_n_cache = 0`, compute for `ns_n_dem`; when `ns_n_cache = 1`, compute for `ns_n_dem`; when `ns_n_cache = 0`, for each `ns_n_cg3` below `len(ns_n_t2)`: on a worker lane, once: stat; for each `ns_n_wg3` below `len(ns_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_n_out × decode_ns`; when `ns_n_gone = 0`, when `ns_n_cache = 0`, nothing; compute for `ns_n_gap × 1000000`; `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, each: when `tree_nodes[ns_y_row × 27 + 24] = 1`, compute for `tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`; for each `ns_y_i` below `ns_y_n`: when `ns_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ns_y_gone = 1`, compute for `ns_y_dem`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; when `ns_y_cache = 0`, for each `ns_y_q3` below `min(store_lanes, ns_y_nch − run(ns_y_h2 from 0))`: on a worker lane, for each `ns_y_q3i` below `⌈(ns_y_nch − run(ns_y_h2 from 0) − ns_y_q3) / store_lanes⌉`: once: stat; when `ns_y_cache = 0`, for each `ns_y_r3` below `min(store_lanes, ns_y_l3)`: on a worker lane, for each `ns_y_r3i` below `⌈(ns_y_l3 − ns_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ns_y_cache = 0`, compute for `ns_y_dem`; when `ns_y_cache = 1`, compute for `ns_y_dem`; when `ns_y_cache = 0`, for each `ns_y_cg3` below `len(ns_y_t2)`: on a worker lane, once: stat; for each `ns_y_wg3` below `len(ns_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ns_y_out × decode_ns`; when `ns_y_gone = 0`, when `ns_y_cache = 0`, nothing; compute for `ns_y_gap × 1000000`; compute for `ns_gap × 1000000`; `m_subs` in parallel, each: when `tree_nodes[ys_row × 27 + 24] = 1`, compute for `tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`; for each `ys_i` below `ys_n`: when `ys_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_gone = 1`, compute for `ys_dem`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; when `ys_cache = 0`, for each `ys_q3` below `min(store_lanes, ys_nch − run(ys_h2 from 0))`: on a worker lane, for each `ys_q3i` below `⌈(ys_nch − run(ys_h2 from 0) − ys_q3) / store_lanes⌉`: once: stat; when `ys_cache = 0`, for each `ys_r3` below `min(store_lanes, ys_l3)`: on a worker lane, for each `ys_r3i` below `⌈(ys_l3 − ys_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_cache = 0`, compute for `ys_dem`; when `ys_cache = 1`, compute for `ys_dem`; when `ys_cache = 0`, for each `ys_cg3` below `len(ys_t2)`: on a worker lane, once: stat; for each `ys_wg3` below `len(ys_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_out × decode_ns`; when `ys_gone = 0`, when `ys_cache = 0`, nothing; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_n_row × 27 + 24] = 0`, compute for `tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`; for each `ys_n_i` below `ys_n_n`: when `ys_n_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_n_gone = 1`, compute for `ys_n_dem`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; when `ys_n_cache = 0`, for each `ys_n_q3` below `min(store_lanes, ys_n_nch − run(ys_n_h2 from 0))`: on a worker lane, for each `ys_n_q3i` below `⌈(ys_n_nch − run(ys_n_h2 from 0) − ys_n_q3) / store_lanes⌉`: once: stat; when `ys_n_cache = 0`, for each `ys_n_r3` below `min(store_lanes, ys_n_l3)`: on a worker lane, for each `ys_n_r3i` below `⌈(ys_n_l3 − ys_n_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_n_cache = 0`, compute for `ys_n_dem`; when `ys_n_cache = 1`, compute for `ys_n_dem`; when `ys_n_cache = 0`, for each `ys_n_cg3` below `len(ys_n_t2)`: on a worker lane, once: stat; for each `ys_n_wg3` below `len(ys_n_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_n_out × decode_ns`; when `ys_n_gone = 0`, when `ys_n_cache = 0`, nothing; compute for `ys_n_gap × 1000000`; `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, each: when `tree_nodes[ys_y_row × 27 + 24] = 1`, compute for `tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`; for each `ys_y_i` below `ys_y_n`: when `ys_y_n > 1`, nothing; when `demand_now < (warmup_s + measured_s) × 1000000000`, when `ys_y_gone = 1`, compute for `ys_y_dem`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; when `ys_y_cache = 0`, for each `ys_y_q3` below `min(store_lanes, ys_y_nch − run(ys_y_h2 from 0))`: on a worker lane, for each `ys_y_q3i` below `⌈(ys_y_nch − run(ys_y_h2 from 0) − ys_y_q3) / store_lanes⌉`: once: stat; when `ys_y_cache = 0`, for each `ys_y_r3` below `min(store_lanes, ys_y_l3)`: on a worker lane, for each `ys_y_r3i` below `⌈(ys_y_l3 − ys_y_r3) / store_lanes⌉`: once: on an object of `kv`, open, read 32 MiB, close; when `ys_y_cache = 0`, compute for `ys_y_dem`; when `ys_y_cache = 1`, compute for `ys_y_dem`; when `ys_y_cache = 0`, for each `ys_y_cg3` below `len(ys_y_t2)`: on a worker lane, once: stat; for each `ys_y_wg3` below `len(ys_y_tg3)`: on a worker lane, once: on an object of `kv`, open for writing, write 32 MiB, close, rename; compute for `ys_y_out × decode_ns`; when `ys_y_gone = 0`, when `ys_y_cache = 0`, nothing; compute for `ys_y_gap × 1000000`; compute for `ys_gap × 1000000`; compute for `m_gap × 1000000`. Measured by dry run at 1 replica (1,125,772 ops: 372,434 stat, 230,724 close, 230,724 open, 169,559 read, 61,165 rename, 61,165 write, 1 mkdir; 5.2 TiB read, 1.9 TiB written): read runs: large (32 MiB); write runs: large (32 MiB); read requests: large (32 MiB); write requests: large (32 MiB); share of bytes read: mixed (76.5%); metadata ops per data op: high (3.87); reads its own writes: yes; share of bytes read that are re-reads: repeated (90.6%); share of accessed bytes on the most accessed 1% of bytes: skewed (10%).
 
 ## The account
 
@@ -44,7 +44,7 @@ A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 a
 | `evict_lanes` | 4 | same | count | LMCache's delete workers (the connector's num_workers, 4 in 0.5.5) |
 | `store_lanes` | 4 | same | count | LMCache's store workers: a chunk's write queued to them, the forward step waiting only for its copy to host memory (0.5.5's local-disk path, read 2026-11-09, DESIGN_REVIEW.md §3.99 item 13 (4)) |
 | `trees` | [0, 4, 536, 5, 0, 0, 6, 3, …] (1179 values) | same | count | [load, fitted] the corpus's session trees, 3 each: its main agent's row in tree_nodes, its sub-agents (the rows after it), and their shared prefix in blocks |
-| `tree_nodes` | [130, 10, 0, 0, 128, 20, 48,546, 1,151, …] (80054 values) | same | — | [load, fitted] the trees' nodes and the pool's helpers, a row of 26 each: requests; the first prompt's blocks and those kept; its irregular steps' place in steps, the places they may take, and their units; a plain step's blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; a main agent's human waits as its waits, and where its turns start in turns; then a main agent's first wait and reply, or a branch's context, the request it follows, its delay, whether it is waited for, and how many follow it with it; × 1000 but the counts |
+| `tree_nodes` | [130, 10, 0, 0, 128, 20, 49,451, 1,151, …] (83133 values) | same | — | [load, fitted] the trees' nodes and the pool's helpers, a row of 27 each: requests; the first prompt's blocks and those kept; its irregular steps' place in steps, the places they may take, and their units; a plain step's blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; a main agent's human waits as its waits, and where its turns start in turns; then a main agent's first wait and reply, or a branch's context, the request it follows, its delay, whether it is waited for, how many follow it with it, and the blocks its first prompt repeats past what it keeps of the sub-agent's before it; × 1000 but the counts |
 | `steps` | [3, 1, 511, 485, 2, 1, 998, 3, …] (17412 values) | same | — | [load, fitted] the irregular steps, 4 each: a kind (0 a run of plain steps, 1 an extension, 2 a cut, 3 a start over; plus 4 when its unit goes on), how many requests back (or the run's length), the share kept × 1000 (or blocks), new blocks |
 | `pool` | [2,091, 1, 2,092, 1, 2,093, 1, 2,094, 1, …] (1200 values) | same | count | [load, fitted] the helper groups one request sets off, 2 each: the first one's row in tree_nodes, and how many |
 | `pool_n` | [300, 300] | same | count | [load, fitted] how many groups are a main agent's, the first in pool, and how many a sub-agent's |
@@ -54,7 +54,8 @@ A node's engines and their sessions on a timeline: slots, G1 (vLLM's pool), G2 a
 | `shape_n` | [101, 101, 101, 101, 101, 101, 101, 3, …] (12 values) | same | count | [load, fitted] how many values that table has |
 | `opening` | [0, -2,760, -432, -313, -181, -102, -11, 112, …] (72 values) | same | — | [load, fitted] a class's mean log at a request's position against its node's, wait, reply, and human wait, × 1000 |
 | `pos_edges` | [1, 2, 3, 6, 11, 21, 41, 81] | same | count | [load, fitted] the positions, from 1, the opening is fitted by |
-| `tenths` | [1,565, 1,047, 1,024, 953, 954, 906, 910, 886, …] (10 values) | same | — | [load, fitted] the main agent's growth by tenth of its session, × 1000 |
+| `growth_edges` | [0, 1, 2, 3, 5, 10, 20, 50, …] (12 values) | same | count | [load, fitted] the request indices, from 0, a main agent's growth's bands start at |
+| `growth_bands` | [1,000, 3,093, 1,891, 1,817, 1,650, 1,085, 924, 869, …] (12 values) | same | — | [load, fitted] a main agent's growth in each band against its node's, × 1000 |
 | `cap` | 989,824 tokens | same | tokens | [load, fitted] the longest prompt |
 | `mb` | 511 | same | count | [load, fitted] the main agent's shared prefix in blocks |
 | `exp_tenths` | [45, 50, 55, 61, 68, 75, 83, 91, …] (240 values) | same | — | e^x × 10^6 at each tenth from -10, an arithmetic table |
@@ -83,35 +84,35 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `tree` is drawn from uniform over 0 to 392.
     - `row` = `trees[tree × 3]`.
     - `spl` = `trees[tree × 3 + 2]`.
-    - `m_n` = `tree_nodes[row × 26 + 0]`.
-    - `f0` = `tree_nodes[row × 26 + 1]`.
-    - `fk` = `min(tree_nodes[row × 26 + 2], mb)`.
+    - `m_n` = `tree_nodes[row × 27 + 0]`.
+    - `f0` = `tree_nodes[row × 27 + 1]`.
+    - `fk` = `min(tree_nodes[row × 27 + 2], mb)`.
     - `f0s` = `cat(shared(0, fk), fresh(f0 − fk))`.
     - For `i` from 0 while below `m_n`:
       - `m_h_u` is drawn from uniform over [0, `max(1, max(1, m_n − 1) − i)`).
-      - `m_hgo` = `max(1, m_n − 1) − i > 0 and m_h_u < prev(m_hleft, tree_nodes[row × 26 + 15])`.
-      - `m_hleft` = `prev(m_hleft, tree_nodes[row × 26 + 15]) − (if m_hgo then 1 else 0)`.
+      - `m_hgo` = `max(1, m_n − 1) − i > 0 and m_h_u < prev(m_hleft, tree_nodes[row × 27 + 15])`.
+      - `m_hleft` = `prev(m_hleft, tree_nodes[row × 27 + 15]) − (if m_hgo then 1 else 0)`.
       - `m_hg_u` is drawn from uniform over 0 to 299.
       - `m_hg` = `0 + m_hg_u`.
       - `m_next` = `prev(m_after, row + 1)`.
-      - `m_subs` = `(if tree_nodes[m_next × 26 + 22] = i then tree_nodes[m_next × 26 + 25] else 0)`.
+      - `m_subs` = `(if tree_nodes[m_next × 27 + 22] = i then tree_nodes[m_next × 27 + 25] else 0)`.
       - `m_after` = `m_next + m_subs`.
       - `m_free` = `i ≥ 1 and prev(m_rest, 0) = 0 and prev(m_more, 0) = 0`.
       - `m_free2` = `m_free and i ≥ 2`.
-      - `m_place_u` is drawn from uniform over [0, `max(1, prev(m_places, tree_nodes[row × 26 + 4]))`).
-      - `m_opens` = `m_free2 and m_place_u < prev(m_left, tree_nodes[row × 26 + 5])`.
+      - `m_place_u` is drawn from uniform over [0, `max(1, prev(m_places, tree_nodes[row × 27 + 4]))`).
+      - `m_opens` = `m_free2 and m_place_u < prev(m_left, tree_nodes[row × 27 + 5])`.
       - `m_read` = `m_opens or i ≥ 1 and prev(m_rest, 0) = 0 and prev(m_more, 0) > 0 or m_free and i = 1`.
-      - `m_code` = `(if m_read then steps[prev(m_entry, tree_nodes[row × 26 + 3]) × 4] else 0)`.
+      - `m_code` = `(if m_read then steps[prev(m_entry, tree_nodes[row × 27 + 3]) × 4] else 0)`.
       - `m_kind` = `m_code mod 4`.
-      - `m_rest` = `(if m_read and m_kind = 0 then steps[prev(m_entry, tree_nodes[row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(m_rest, 0) − 1))`.
+      - `m_rest` = `(if m_read and m_kind = 0 then steps[prev(m_entry, tree_nodes[row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(m_rest, 0) − 1))`.
       - `m_more` = `(if m_read then m_code div 4 else (if i ≥ 1 then prev(m_more, 0) else 0))`.
-      - `m_left` = `prev(m_left, tree_nodes[row × 26 + 5]) − (if m_opens then 1 else 0)`.
-      - `m_places` = `prev(m_places, tree_nodes[row × 26 + 4]) − (if m_free2 then 1 else 0)`.
-      - `m_lag` = `(if m_kind = 0 then 1 else steps[prev(m_entry, tree_nodes[row × 26 + 3]) × 4 + 1])`.
-      - `m_share` = `(if m_kind = 0 then 0 else steps[prev(m_entry, tree_nodes[row × 26 + 3]) × 4 + 2])`.
+      - `m_left` = `prev(m_left, tree_nodes[row × 27 + 5]) − (if m_opens then 1 else 0)`.
+      - `m_places` = `prev(m_places, tree_nodes[row × 27 + 4]) − (if m_free2 then 1 else 0)`.
+      - `m_lag` = `(if m_kind = 0 then 1 else steps[prev(m_entry, tree_nodes[row × 27 + 3]) × 4 + 1])`.
+      - `m_share` = `(if m_kind = 0 then 0 else steps[prev(m_entry, tree_nodes[row × 27 + 3]) × 4 + 2])`.
       - `m_grow_u` is drawn from uniform over 0 to 100.
-      - `m_add` = `(if m_kind = 0 then ((tree_nodes[row × 26 + 6] × shapes[shape_at[2] + m_grow_u] × tenths[i × 10 div m_n] div 1000) + 500000) div 1000000 else steps[prev(m_entry, tree_nodes[row × 26 + 3]) × 4 + 3])`.
-      - `m_entry` = `prev(m_entry, tree_nodes[row × 26 + 3]) + (if m_read then 1 else 0)`.
+      - `m_add` = `(if m_kind = 0 then ((tree_nodes[row × 27 + 6] × shapes[shape_at[2] + m_grow_u] × growth_bands[table(the band of growth_edges holding i) − 1] div 1000) + 500000) div 1000000 else steps[prev(m_entry, tree_nodes[row × 27 + 3]) × 4 + 3])`.
+      - `m_entry` = `prev(m_entry, tree_nodes[row × 27 + 3]) + (if m_read then 1 else 0)`.
       - `m_back` = `max(0, i − m_lag)`.
       - `m_ql` = `(if i ≥ 1 then tl[m_back of group sess × 4294967296].len else 0)`.
       - `m_kept` = `(if i = 0 then fk else (if m_kind = 3 then min(m_share, mb) else (if m_kind = 2 then min(m_ql, (m_share × m_ql + 500) div 1000) else min(m_ql, (cap div 64) − 1))))`.
@@ -122,14 +123,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `m_reply_b` = `table(the band of pos_edges holding i + 1) − 1`.
       - `m_reply_u` is drawn from uniform over 0 to 100.
       - `m_reply_o` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-      - `m_reply_x` = `(if i + 1 = 1 then tree_nodes[row × 26 + 23] + opening[8 + m_reply_b] + m_reply_o else min(11000, min(tree_nodes[row × 26 + 14] + (tree_nodes[row × 26 + 12] div 2), max(tree_nodes[row × 26 + 13] − (tree_nodes[row × 26 + 12] div 2), tree_nodes[row × 26 + 11] + (tree_nodes[row × 26 + 12] × shapes[shape_at[1] + m_reply_u] div 1000))) + opening[8 + m_reply_b]))`.
+      - `m_reply_x` = `(if i + 1 = 1 then tree_nodes[row × 27 + 23] + opening[8 + m_reply_b] + m_reply_o else min(11000, min(tree_nodes[row × 27 + 14] + (tree_nodes[row × 27 + 12] div 2), max(tree_nodes[row × 27 + 13] − (tree_nodes[row × 27 + 12] div 2), tree_nodes[row × 27 + 11] + (tree_nodes[row × 27 + 12] × shapes[shape_at[1] + m_reply_u] div 1000))) + opening[8 + m_reply_b]))`.
       - `m_out` = `max(1, (exp_tenths[max(0, min(23999, m_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
-      - `m_hw` = `turns[prev(m_tc, tree_nodes[row × 26 + 20])] = i + 2`.
-      - `m_tc` = `prev(m_tc, tree_nodes[row × 26 + 20]) + (if m_hw then 1 else 0)`.
+      - `m_hw` = `turns[prev(m_tc, tree_nodes[row × 27 + 20])] = i + 2`.
+      - `m_tc` = `prev(m_tc, tree_nodes[row × 27 + 20]) + (if m_hw then 1 else 0)`.
       - `m_wait_b` = `table(the band of pos_edges holding i + 2) − 1`.
       - `m_wait_u` is drawn from uniform over 0 to 100.
       - `m_wait_o` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-      - `m_wait_x` = `(if i + 2 = 2 then tree_nodes[row × 26 + 21] + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b]) + m_wait_o else (if m_hw then max(min(12000, min(tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 3)] + (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] div 2), max(tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 2)] − (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] div 2), tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 0)] + (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] × (if m_hw then shapes[shape_at[3] + m_wait_u] else shapes[shape_at[0] + m_wait_u]) div 1000))) + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b])), 3454) else min(min(12000, min(tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 3)] + (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] div 2), max(tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 2)] − (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] div 2), tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 0)] + (tree_nodes[row × 26 + ((if m_hw then 16 else 7) + 1)] × (if m_hw then shapes[shape_at[3] + m_wait_u] else shapes[shape_at[0] + m_wait_u]) div 1000))) + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b])), 3453)))`.
+      - `m_wait_x` = `(if i + 2 = 2 then tree_nodes[row × 27 + 21] + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b]) + m_wait_o else (if m_hw then max(min(12000, min(tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 3)] + (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] div 2), max(tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 2)] − (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] div 2), tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 0)] + (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] × (if m_hw then shapes[shape_at[3] + m_wait_u] else shapes[shape_at[0] + m_wait_u]) div 1000))) + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b])), 3454) else min(min(12000, min(tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 3)] + (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] div 2), max(tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 2)] − (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] div 2), tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 0)] + (tree_nodes[row × 27 + ((if m_hw then 16 else 7) + 1)] × (if m_hw then shapes[shape_at[3] + m_wait_u] else shapes[shape_at[0] + m_wait_u]) div 1000))) + (if m_hw then opening[16 + m_wait_b] else opening[0 + m_wait_b])), 3453)))`.
       - `m_gap` = `(if i + 1 < m_n then (exp_tenths[max(0, min(23999, m_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
       - `m_human` = `m_gap ≥ human_ms`.
       - `m_bi` = `(if m_len > prev(m_bl, 0) then i else prev(m_bi, 0))`.
@@ -218,28 +219,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
             - Releases `slot`.
         - `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, `m_nh` = 0 onward, not joined: the lane goes on at once:
           - `m_n_row` = `pool[2 × m_hg] + m_nh`.
-          - If `tree_nodes[m_n_row × 26 + 24] = 0`:
+          - If `tree_nodes[m_n_row × 27 + 24] = 0`:
             - `m_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[m_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
-            - `m_n_n` = `tree_nodes[m_n_row × 26 + 0]`.
-            - `m_n_fl` = `tree_nodes[m_n_row × 26 + 1]`.
+            - Computes for `tree_nodes[m_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - `m_n_n` = `tree_nodes[m_n_row × 27 + 0]`.
+            - `m_n_fl` = `tree_nodes[m_n_row × 27 + 1]`.
             - `m_n_fsq` = `fresh(m_n_fl)`.
             - For `m_n_i` from 0 while below `m_n_n`:
               - `m_n_free` = `m_n_i ≥ 1 and prev(m_n_rest, 0) = 0 and prev(m_n_more, 0) = 0`.
-              - `m_n_place_u` is drawn from uniform over [0, `max(1, prev(m_n_places, tree_nodes[m_n_row × 26 + 4]))`).
-              - `m_n_opens` = `m_n_free and m_n_place_u < prev(m_n_left, tree_nodes[m_n_row × 26 + 5])`.
+              - `m_n_place_u` is drawn from uniform over [0, `max(1, prev(m_n_places, tree_nodes[m_n_row × 27 + 4]))`).
+              - `m_n_opens` = `m_n_free and m_n_place_u < prev(m_n_left, tree_nodes[m_n_row × 27 + 5])`.
               - `m_n_read` = `m_n_opens or m_n_i ≥ 1 and prev(m_n_rest, 0) = 0 and prev(m_n_more, 0) > 0`.
-              - `m_n_code` = `(if m_n_read then steps[prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) × 4] else 0)`.
+              - `m_n_code` = `(if m_n_read then steps[prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) × 4] else 0)`.
               - `m_n_kind` = `m_n_code mod 4`.
-              - `m_n_rest` = `(if m_n_read and m_n_kind = 0 then steps[prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(m_n_rest, 0) − 1))`.
+              - `m_n_rest` = `(if m_n_read and m_n_kind = 0 then steps[prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(m_n_rest, 0) − 1))`.
               - `m_n_more` = `(if m_n_read then m_n_code div 4 else (if m_n_i ≥ 1 then prev(m_n_more, 0) else 0))`.
-              - `m_n_left` = `prev(m_n_left, tree_nodes[m_n_row × 26 + 5]) − (if m_n_opens then 1 else 0)`.
-              - `m_n_places` = `prev(m_n_places, tree_nodes[m_n_row × 26 + 4]) − (if m_n_free then 1 else 0)`.
-              - `m_n_lag` = `(if m_n_kind = 0 then 1 else steps[prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) × 4 + 1])`.
-              - `m_n_share` = `(if m_n_kind = 0 then 0 else steps[prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) × 4 + 2])`.
+              - `m_n_left` = `prev(m_n_left, tree_nodes[m_n_row × 27 + 5]) − (if m_n_opens then 1 else 0)`.
+              - `m_n_places` = `prev(m_n_places, tree_nodes[m_n_row × 27 + 4]) − (if m_n_free then 1 else 0)`.
+              - `m_n_lag` = `(if m_n_kind = 0 then 1 else steps[prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) × 4 + 1])`.
+              - `m_n_share` = `(if m_n_kind = 0 then 0 else steps[prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) × 4 + 2])`.
               - `m_n_grow_u` is drawn from uniform over 0 to 15.
-              - `m_n_add` = `(if m_n_kind = 0 then (tree_nodes[m_n_row × 26 + 6] × shapes[shape_at[10] + m_n_grow_u] + 500000) div 1000000 else steps[prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) × 4 + 3])`.
-              - `m_n_entry` = `prev(m_n_entry, tree_nodes[m_n_row × 26 + 3]) + (if m_n_read then 1 else 0)`.
+              - `m_n_add` = `(if m_n_kind = 0 then (tree_nodes[m_n_row × 27 + 6] × shapes[shape_at[10] + m_n_grow_u] + 500000) div 1000000 else steps[prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) × 4 + 3])`.
+              - `m_n_entry` = `prev(m_n_entry, tree_nodes[m_n_row × 27 + 3]) + (if m_n_read then 1 else 0)`.
               - `m_n_back` = `max(0, m_n_i − m_n_lag)`.
               - `m_n_ql` = `(if m_n_i ≥ 1 then tl[m_n_back of group sess × 4294967296 + (i × 8 + (m_n_row − pool[2 × m_hg])) + 1].len else 0)`.
               - `m_n_kept` = `(if m_n_i = 0 then 0 else (if m_n_kind = 3 then min(m_n_share, 0) else (if m_n_kind = 2 then min(m_n_ql, (m_n_share × m_n_ql + 500) div 1000) else min(m_n_ql, (cap div 64) − 1))))`.
@@ -249,11 +250,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - Publishes to `tl`, group `sess × 4294967296 + (i × 8 + (m_n_row − pool[2 × m_hg])) + 1`: len = `m_n_len`, seq = `m_n_seq`.
               - `m_n_reply_b` = `table(the band of pos_edges holding m_n_i + 1) − 1`.
               - `m_n_reply_u` is drawn from uniform over 0 to 90.
-              - `m_n_reply_x` = `min(11000, min(tree_nodes[m_n_row × 26 + 14] + (tree_nodes[m_n_row × 26 + 12] div 2), max(tree_nodes[m_n_row × 26 + 13] − (tree_nodes[m_n_row × 26 + 12] div 2), tree_nodes[m_n_row × 26 + 11] + (tree_nodes[m_n_row × 26 + 12] × shapes[shape_at[9] + m_n_reply_u] div 1000))) + opening[56 + m_n_reply_b])`.
+              - `m_n_reply_x` = `min(11000, min(tree_nodes[m_n_row × 27 + 14] + (tree_nodes[m_n_row × 27 + 12] div 2), max(tree_nodes[m_n_row × 27 + 13] − (tree_nodes[m_n_row × 27 + 12] div 2), tree_nodes[m_n_row × 27 + 11] + (tree_nodes[m_n_row × 27 + 12] × shapes[shape_at[9] + m_n_reply_u] div 1000))) + opening[56 + m_n_reply_b])`.
               - `m_n_out` = `max(1, (exp_tenths[max(0, min(23999, m_n_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
               - `m_n_wait_b` = `table(the band of pos_edges holding m_n_i + 2) − 1`.
               - `m_n_wait_u` is drawn from uniform over 0 to 47.
-              - `m_n_wait_x` = `min(12000, min(tree_nodes[m_n_row × 26 + 10] + (tree_nodes[m_n_row × 26 + 8] div 2), max(tree_nodes[m_n_row × 26 + 9] − (tree_nodes[m_n_row × 26 + 8] div 2), tree_nodes[m_n_row × 26 + 7] + (tree_nodes[m_n_row × 26 + 8] × shapes[shape_at[8] + m_n_wait_u] div 1000))) + opening[48 + m_n_wait_b])`.
+              - `m_n_wait_x` = `min(12000, min(tree_nodes[m_n_row × 27 + 10] + (tree_nodes[m_n_row × 27 + 8] div 2), max(tree_nodes[m_n_row × 27 + 9] − (tree_nodes[m_n_row × 27 + 8] div 2), tree_nodes[m_n_row × 27 + 7] + (tree_nodes[m_n_row × 27 + 8] × shapes[shape_at[8] + m_n_wait_u] div 1000))) + opening[48 + m_n_wait_b])`.
               - `m_n_gap` = `(if m_n_i + 1 < m_n_n then (exp_tenths[max(0, min(23999, m_n_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_n_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
               - `m_n_new` = `(m_n_len − m_n_kept) × 64`.
               - `m_n_dem` = `prefill_a_ns + prefill_b_ns × m_n_new + (prefill_c_fs × m_n_new × (m_n_kept × 64 + (m_n_new div 2)) div 1000000)`.
@@ -340,28 +341,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - States its demand, the same whatever the run does: gap = `m_n_gap`, kept = `m_n_kept`, last = `(if m_n_len ≥ per then chunk_key(m_n_seq, (m_n_len div per) − 1, per) else 0)`, len = `m_n_len`, out = `m_n_out`.
         - `(if m_hgo then pool[2 × m_hg + 1] else 0)` in parallel, `m_yh` = 0 onward, joined at the end:
           - `m_y_row` = `pool[2 × m_hg] + m_yh`.
-          - If `tree_nodes[m_y_row × 26 + 24] = 1`:
+          - If `tree_nodes[m_y_row × 27 + 24] = 1`:
             - `m_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[m_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
-            - `m_y_n` = `tree_nodes[m_y_row × 26 + 0]`.
-            - `m_y_fl` = `tree_nodes[m_y_row × 26 + 1]`.
+            - Computes for `tree_nodes[m_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, m_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - `m_y_n` = `tree_nodes[m_y_row × 27 + 0]`.
+            - `m_y_fl` = `tree_nodes[m_y_row × 27 + 1]`.
             - `m_y_fsq` = `fresh(m_y_fl)`.
             - For `m_y_i` from 0 while below `m_y_n`:
               - `m_y_free` = `m_y_i ≥ 1 and prev(m_y_rest, 0) = 0 and prev(m_y_more, 0) = 0`.
-              - `m_y_place_u` is drawn from uniform over [0, `max(1, prev(m_y_places, tree_nodes[m_y_row × 26 + 4]))`).
-              - `m_y_opens` = `m_y_free and m_y_place_u < prev(m_y_left, tree_nodes[m_y_row × 26 + 5])`.
+              - `m_y_place_u` is drawn from uniform over [0, `max(1, prev(m_y_places, tree_nodes[m_y_row × 27 + 4]))`).
+              - `m_y_opens` = `m_y_free and m_y_place_u < prev(m_y_left, tree_nodes[m_y_row × 27 + 5])`.
               - `m_y_read` = `m_y_opens or m_y_i ≥ 1 and prev(m_y_rest, 0) = 0 and prev(m_y_more, 0) > 0`.
-              - `m_y_code` = `(if m_y_read then steps[prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) × 4] else 0)`.
+              - `m_y_code` = `(if m_y_read then steps[prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) × 4] else 0)`.
               - `m_y_kind` = `m_y_code mod 4`.
-              - `m_y_rest` = `(if m_y_read and m_y_kind = 0 then steps[prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(m_y_rest, 0) − 1))`.
+              - `m_y_rest` = `(if m_y_read and m_y_kind = 0 then steps[prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(m_y_rest, 0) − 1))`.
               - `m_y_more` = `(if m_y_read then m_y_code div 4 else (if m_y_i ≥ 1 then prev(m_y_more, 0) else 0))`.
-              - `m_y_left` = `prev(m_y_left, tree_nodes[m_y_row × 26 + 5]) − (if m_y_opens then 1 else 0)`.
-              - `m_y_places` = `prev(m_y_places, tree_nodes[m_y_row × 26 + 4]) − (if m_y_free then 1 else 0)`.
-              - `m_y_lag` = `(if m_y_kind = 0 then 1 else steps[prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) × 4 + 1])`.
-              - `m_y_share` = `(if m_y_kind = 0 then 0 else steps[prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) × 4 + 2])`.
+              - `m_y_left` = `prev(m_y_left, tree_nodes[m_y_row × 27 + 5]) − (if m_y_opens then 1 else 0)`.
+              - `m_y_places` = `prev(m_y_places, tree_nodes[m_y_row × 27 + 4]) − (if m_y_free then 1 else 0)`.
+              - `m_y_lag` = `(if m_y_kind = 0 then 1 else steps[prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) × 4 + 1])`.
+              - `m_y_share` = `(if m_y_kind = 0 then 0 else steps[prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) × 4 + 2])`.
               - `m_y_grow_u` is drawn from uniform over 0 to 15.
-              - `m_y_add` = `(if m_y_kind = 0 then (tree_nodes[m_y_row × 26 + 6] × shapes[shape_at[10] + m_y_grow_u] + 500000) div 1000000 else steps[prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) × 4 + 3])`.
-              - `m_y_entry` = `prev(m_y_entry, tree_nodes[m_y_row × 26 + 3]) + (if m_y_read then 1 else 0)`.
+              - `m_y_add` = `(if m_y_kind = 0 then (tree_nodes[m_y_row × 27 + 6] × shapes[shape_at[10] + m_y_grow_u] + 500000) div 1000000 else steps[prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) × 4 + 3])`.
+              - `m_y_entry` = `prev(m_y_entry, tree_nodes[m_y_row × 27 + 3]) + (if m_y_read then 1 else 0)`.
               - `m_y_back` = `max(0, m_y_i − m_y_lag)`.
               - `m_y_ql` = `(if m_y_i ≥ 1 then tl[m_y_back of group sess × 4294967296 + (i × 8 + (m_y_row − pool[2 × m_hg])) + 1].len else 0)`.
               - `m_y_kept` = `(if m_y_i = 0 then 0 else (if m_y_kind = 3 then min(m_y_share, 0) else (if m_y_kind = 2 then min(m_y_ql, (m_y_share × m_y_ql + 500) div 1000) else min(m_y_ql, (cap div 64) − 1))))`.
@@ -371,11 +372,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - Publishes to `tl`, group `sess × 4294967296 + (i × 8 + (m_y_row − pool[2 × m_hg])) + 1`: len = `m_y_len`, seq = `m_y_seq`.
               - `m_y_reply_b` = `table(the band of pos_edges holding m_y_i + 1) − 1`.
               - `m_y_reply_u` is drawn from uniform over 0 to 90.
-              - `m_y_reply_x` = `min(11000, min(tree_nodes[m_y_row × 26 + 14] + (tree_nodes[m_y_row × 26 + 12] div 2), max(tree_nodes[m_y_row × 26 + 13] − (tree_nodes[m_y_row × 26 + 12] div 2), tree_nodes[m_y_row × 26 + 11] + (tree_nodes[m_y_row × 26 + 12] × shapes[shape_at[9] + m_y_reply_u] div 1000))) + opening[56 + m_y_reply_b])`.
+              - `m_y_reply_x` = `min(11000, min(tree_nodes[m_y_row × 27 + 14] + (tree_nodes[m_y_row × 27 + 12] div 2), max(tree_nodes[m_y_row × 27 + 13] − (tree_nodes[m_y_row × 27 + 12] div 2), tree_nodes[m_y_row × 27 + 11] + (tree_nodes[m_y_row × 27 + 12] × shapes[shape_at[9] + m_y_reply_u] div 1000))) + opening[56 + m_y_reply_b])`.
               - `m_y_out` = `max(1, (exp_tenths[max(0, min(23999, m_y_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
               - `m_y_wait_b` = `table(the band of pos_edges holding m_y_i + 2) − 1`.
               - `m_y_wait_u` is drawn from uniform over 0 to 47.
-              - `m_y_wait_x` = `min(12000, min(tree_nodes[m_y_row × 26 + 10] + (tree_nodes[m_y_row × 26 + 8] div 2), max(tree_nodes[m_y_row × 26 + 9] − (tree_nodes[m_y_row × 26 + 8] div 2), tree_nodes[m_y_row × 26 + 7] + (tree_nodes[m_y_row × 26 + 8] × shapes[shape_at[8] + m_y_wait_u] div 1000))) + opening[48 + m_y_wait_b])`.
+              - `m_y_wait_x` = `min(12000, min(tree_nodes[m_y_row × 27 + 10] + (tree_nodes[m_y_row × 27 + 8] div 2), max(tree_nodes[m_y_row × 27 + 9] − (tree_nodes[m_y_row × 27 + 8] div 2), tree_nodes[m_y_row × 27 + 7] + (tree_nodes[m_y_row × 27 + 8] × shapes[shape_at[8] + m_y_wait_u] div 1000))) + opening[48 + m_y_wait_b])`.
               - `m_y_gap` = `(if m_y_i + 1 < m_y_n then (exp_tenths[max(0, min(23999, m_y_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, m_y_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
               - `m_y_new` = `(m_y_len − m_y_kept) × 64`.
               - `m_y_dem` = `prefill_a_ns + prefill_b_ns × m_y_new + (prefill_c_fs × m_y_new × (m_y_kept × 64 + (m_y_new div 2)) div 1000000)`.
@@ -460,37 +461,45 @@ The API the traced application used: `posix` sync (none declared); a run under a
                     - Releases `slot`.
                 - Computes for `m_y_gap × 1000000`, no I/O.
               - States its demand, the same whatever the run does: gap = `m_y_gap`, kept = `m_y_kept`, last = `(if m_y_len ≥ per then chunk_key(m_y_seq, (m_y_len div per) − 1, per) else 0)`, len = `m_y_len`, out = `m_y_out`.
+        - For `so` from 0 while below `m_subs`:
+          - `so_row` = `m_next + so`.
+          - `so_fl` = `tree_nodes[so_row × 27 + 1]`.
+          - `so_has` = `tree_nodes[so_row × 27 + 21] > tree_nodes[so_row × 27 + 2]`.
+          - `so_fkp` = `min(so_fl, min(max(tree_nodes[so_row × 27 + 21], tree_nodes[so_row × 27 + 2]), (if so_has then m_bl else spl)))`.
+          - `so_no` = `so_row − row − 1`.
+          - `so_to` = `(if so_no > 0 then min(min(so_fkp + tree_nodes[so_row × 27 + 26], tl[so_no − 1 of group sess × 4294967296 + 4294967295].len), so_fl) else 0)`.
+          - `so_fsq` = `cat(prefix((if so_to > so_fkp then tl[so_no − 1 of group sess × 4294967296 + 4294967295].seq else (if so_has then tl[m_bi of group sess × 4294967296].seq else shared(1, spl))), max(so_to, so_fkp)), fresh(so_fl − max(so_to, so_fkp)))`.
+          - Publishes to `tl`, group `sess × 4294967296 + 4294967295`: len = `so_fl`, seq = `so_fsq`, kept = `so_fkp`.
         - `m_subs` in parallel, `ns` = 0 onward, not joined: the lane goes on at once:
           - `ns_row` = `m_next + ns`.
-          - If `tree_nodes[ns_row × 26 + 24] = 0`:
+          - If `tree_nodes[ns_row × 27 + 24] = 0`:
             - `ns_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[ns_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`, no I/O.
-            - `ns_n` = `tree_nodes[ns_row × 26 + 0]`.
-            - `ns_fl` = `tree_nodes[ns_row × 26 + 1]`.
-            - `ns_has` = `tree_nodes[ns_row × 26 + 21] > tree_nodes[ns_row × 26 + 2]`.
-            - `ns_fkp` = `min(ns_fl, min(max(tree_nodes[ns_row × 26 + 21], tree_nodes[ns_row × 26 + 2]), (if ns_has then m_bl else spl)))`.
-            - `ns_fsq` = `cat(prefix((if ns_has then tl[m_bi of group sess × 4294967296].seq else shared(1, spl)), ns_fkp), fresh(ns_fl − ns_fkp))`.
+            - Computes for `tree_nodes[ns_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - `ns_n` = `tree_nodes[ns_row × 27 + 0]`.
+            - `ns_fl` = `tl[ns_row − row − 1 of group sess × 4294967296 + 4294967295].len`.
+            - `ns_fkp` = `tl[ns_row − row − 1 of group sess × 4294967296 + 4294967295].kept`.
+            - `ns_fsq` = `tl[ns_row − row − 1 of group sess × 4294967296 + 4294967295].seq`.
             - For `ns_i` from 0 while below `ns_n`:
               - `ns_h_u` is drawn from uniform over [0, `max(1, max(1, ns_n − 1) − ns_i)`).
-              - `ns_hgo` = `max(1, ns_n − 1) − ns_i > 0 and ns_h_u < prev(ns_hleft, tree_nodes[ns_row × 26 + 15])`.
-              - `ns_hleft` = `prev(ns_hleft, tree_nodes[ns_row × 26 + 15]) − (if ns_hgo then 1 else 0)`.
+              - `ns_hgo` = `max(1, ns_n − 1) − ns_i > 0 and ns_h_u < prev(ns_hleft, tree_nodes[ns_row × 27 + 15])`.
+              - `ns_hleft` = `prev(ns_hleft, tree_nodes[ns_row × 27 + 15]) − (if ns_hgo then 1 else 0)`.
               - `ns_hg_u` is drawn from uniform over 0 to 299.
               - `ns_hg` = `pool_n[0] + ns_hg_u`.
               - `ns_free` = `ns_i ≥ 1 and prev(ns_rest, 0) = 0 and prev(ns_more, 0) = 0`.
-              - `ns_place_u` is drawn from uniform over [0, `max(1, prev(ns_places, tree_nodes[ns_row × 26 + 4]))`).
-              - `ns_opens` = `ns_free and ns_place_u < prev(ns_left, tree_nodes[ns_row × 26 + 5])`.
+              - `ns_place_u` is drawn from uniform over [0, `max(1, prev(ns_places, tree_nodes[ns_row × 27 + 4]))`).
+              - `ns_opens` = `ns_free and ns_place_u < prev(ns_left, tree_nodes[ns_row × 27 + 5])`.
               - `ns_read` = `ns_opens or ns_i ≥ 1 and prev(ns_rest, 0) = 0 and prev(ns_more, 0) > 0`.
-              - `ns_code` = `(if ns_read then steps[prev(ns_entry, tree_nodes[ns_row × 26 + 3]) × 4] else 0)`.
+              - `ns_code` = `(if ns_read then steps[prev(ns_entry, tree_nodes[ns_row × 27 + 3]) × 4] else 0)`.
               - `ns_kind` = `ns_code mod 4`.
-              - `ns_rest` = `(if ns_read and ns_kind = 0 then steps[prev(ns_entry, tree_nodes[ns_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ns_rest, 0) − 1))`.
+              - `ns_rest` = `(if ns_read and ns_kind = 0 then steps[prev(ns_entry, tree_nodes[ns_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ns_rest, 0) − 1))`.
               - `ns_more` = `(if ns_read then ns_code div 4 else (if ns_i ≥ 1 then prev(ns_more, 0) else 0))`.
-              - `ns_left` = `prev(ns_left, tree_nodes[ns_row × 26 + 5]) − (if ns_opens then 1 else 0)`.
-              - `ns_places` = `prev(ns_places, tree_nodes[ns_row × 26 + 4]) − (if ns_free then 1 else 0)`.
-              - `ns_lag` = `(if ns_kind = 0 then 1 else steps[prev(ns_entry, tree_nodes[ns_row × 26 + 3]) × 4 + 1])`.
-              - `ns_share` = `(if ns_kind = 0 then 0 else steps[prev(ns_entry, tree_nodes[ns_row × 26 + 3]) × 4 + 2])`.
+              - `ns_left` = `prev(ns_left, tree_nodes[ns_row × 27 + 5]) − (if ns_opens then 1 else 0)`.
+              - `ns_places` = `prev(ns_places, tree_nodes[ns_row × 27 + 4]) − (if ns_free then 1 else 0)`.
+              - `ns_lag` = `(if ns_kind = 0 then 1 else steps[prev(ns_entry, tree_nodes[ns_row × 27 + 3]) × 4 + 1])`.
+              - `ns_share` = `(if ns_kind = 0 then 0 else steps[prev(ns_entry, tree_nodes[ns_row × 27 + 3]) × 4 + 2])`.
               - `ns_grow_u` is drawn from uniform over 0 to 100.
-              - `ns_add` = `(if ns_kind = 0 then (tree_nodes[ns_row × 26 + 6] × shapes[shape_at[6] + ns_grow_u] + 500000) div 1000000 else steps[prev(ns_entry, tree_nodes[ns_row × 26 + 3]) × 4 + 3])`.
-              - `ns_entry` = `prev(ns_entry, tree_nodes[ns_row × 26 + 3]) + (if ns_read then 1 else 0)`.
+              - `ns_add` = `(if ns_kind = 0 then (tree_nodes[ns_row × 27 + 6] × shapes[shape_at[6] + ns_grow_u] + 500000) div 1000000 else steps[prev(ns_entry, tree_nodes[ns_row × 27 + 3]) × 4 + 3])`.
+              - `ns_entry` = `prev(ns_entry, tree_nodes[ns_row × 27 + 3]) + (if ns_read then 1 else 0)`.
               - `ns_back` = `max(0, ns_i − ns_lag)`.
               - `ns_ql` = `(if ns_i ≥ 1 then tl[ns_back of group sess × 4294967296 + (ns_row − row) × 1048576].len else 0)`.
               - `ns_kept` = `(if ns_i = 0 then ns_fkp else (if ns_kind = 3 then min(ns_share, spl) else (if ns_kind = 2 then min(ns_ql, (ns_share × ns_ql + 500) div 1000) else min(ns_ql, (cap div 64) − 1))))`.
@@ -500,11 +509,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - Publishes to `tl`, group `sess × 4294967296 + (ns_row − row) × 1048576`: len = `ns_len`, seq = `ns_seq`.
               - `ns_reply_b` = `table(the band of pos_edges holding ns_i + 1) − 1`.
               - `ns_reply_u` is drawn from uniform over 0 to 100.
-              - `ns_reply_x` = `min(11000, min(tree_nodes[ns_row × 26 + 14] + (tree_nodes[ns_row × 26 + 12] div 2), max(tree_nodes[ns_row × 26 + 13] − (tree_nodes[ns_row × 26 + 12] div 2), tree_nodes[ns_row × 26 + 11] + (tree_nodes[ns_row × 26 + 12] × shapes[shape_at[5] + ns_reply_u] div 1000))) + opening[32 + ns_reply_b])`.
+              - `ns_reply_x` = `min(11000, min(tree_nodes[ns_row × 27 + 14] + (tree_nodes[ns_row × 27 + 12] div 2), max(tree_nodes[ns_row × 27 + 13] − (tree_nodes[ns_row × 27 + 12] div 2), tree_nodes[ns_row × 27 + 11] + (tree_nodes[ns_row × 27 + 12] × shapes[shape_at[5] + ns_reply_u] div 1000))) + opening[32 + ns_reply_b])`.
               - `ns_out` = `max(1, (exp_tenths[max(0, min(23999, ns_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
               - `ns_wait_b` = `table(the band of pos_edges holding ns_i + 2) − 1`.
               - `ns_wait_u` is drawn from uniform over 0 to 100.
-              - `ns_wait_x` = `min(12000, min(tree_nodes[ns_row × 26 + 10] + (tree_nodes[ns_row × 26 + 8] div 2), max(tree_nodes[ns_row × 26 + 9] − (tree_nodes[ns_row × 26 + 8] div 2), tree_nodes[ns_row × 26 + 7] + (tree_nodes[ns_row × 26 + 8] × shapes[shape_at[4] + ns_wait_u] div 1000))) + opening[24 + ns_wait_b])`.
+              - `ns_wait_x` = `min(12000, min(tree_nodes[ns_row × 27 + 10] + (tree_nodes[ns_row × 27 + 8] div 2), max(tree_nodes[ns_row × 27 + 9] − (tree_nodes[ns_row × 27 + 8] div 2), tree_nodes[ns_row × 27 + 7] + (tree_nodes[ns_row × 27 + 8] × shapes[shape_at[4] + ns_wait_u] div 1000))) + opening[24 + ns_wait_b])`.
               - `ns_gap` = `(if ns_i + 1 < ns_n then (exp_tenths[max(0, min(23999, ns_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
               - `ns_new` = `(ns_len − ns_kept) × 64`.
               - `ns_dem` = `prefill_a_ns + prefill_b_ns × ns_new + (prefill_c_fs × ns_new × (ns_kept × 64 + (ns_new div 2)) div 1000000)`.
@@ -589,28 +598,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
                     - Releases `slot`.
                 - `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, `ns_nh` = 0 onward, not joined: the lane goes on at once:
                   - `ns_n_row` = `pool[2 × ns_hg] + ns_nh`.
-                  - If `tree_nodes[ns_n_row × 26 + 24] = 0`:
+                  - If `tree_nodes[ns_n_row × 27 + 24] = 0`:
                     - `ns_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ns_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
-                    - `ns_n_n` = `tree_nodes[ns_n_row × 26 + 0]`.
-                    - `ns_n_fl` = `tree_nodes[ns_n_row × 26 + 1]`.
+                    - Computes for `tree_nodes[ns_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - `ns_n_n` = `tree_nodes[ns_n_row × 27 + 0]`.
+                    - `ns_n_fl` = `tree_nodes[ns_n_row × 27 + 1]`.
                     - `ns_n_fsq` = `fresh(ns_n_fl)`.
                     - For `ns_n_i` from 0 while below `ns_n_n`:
                       - `ns_n_free` = `ns_n_i ≥ 1 and prev(ns_n_rest, 0) = 0 and prev(ns_n_more, 0) = 0`.
-                      - `ns_n_place_u` is drawn from uniform over [0, `max(1, prev(ns_n_places, tree_nodes[ns_n_row × 26 + 4]))`).
-                      - `ns_n_opens` = `ns_n_free and ns_n_place_u < prev(ns_n_left, tree_nodes[ns_n_row × 26 + 5])`.
+                      - `ns_n_place_u` is drawn from uniform over [0, `max(1, prev(ns_n_places, tree_nodes[ns_n_row × 27 + 4]))`).
+                      - `ns_n_opens` = `ns_n_free and ns_n_place_u < prev(ns_n_left, tree_nodes[ns_n_row × 27 + 5])`.
                       - `ns_n_read` = `ns_n_opens or ns_n_i ≥ 1 and prev(ns_n_rest, 0) = 0 and prev(ns_n_more, 0) > 0`.
-                      - `ns_n_code` = `(if ns_n_read then steps[prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) × 4] else 0)`.
+                      - `ns_n_code` = `(if ns_n_read then steps[prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) × 4] else 0)`.
                       - `ns_n_kind` = `ns_n_code mod 4`.
-                      - `ns_n_rest` = `(if ns_n_read and ns_n_kind = 0 then steps[prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ns_n_rest, 0) − 1))`.
+                      - `ns_n_rest` = `(if ns_n_read and ns_n_kind = 0 then steps[prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ns_n_rest, 0) − 1))`.
                       - `ns_n_more` = `(if ns_n_read then ns_n_code div 4 else (if ns_n_i ≥ 1 then prev(ns_n_more, 0) else 0))`.
-                      - `ns_n_left` = `prev(ns_n_left, tree_nodes[ns_n_row × 26 + 5]) − (if ns_n_opens then 1 else 0)`.
-                      - `ns_n_places` = `prev(ns_n_places, tree_nodes[ns_n_row × 26 + 4]) − (if ns_n_free then 1 else 0)`.
-                      - `ns_n_lag` = `(if ns_n_kind = 0 then 1 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) × 4 + 1])`.
-                      - `ns_n_share` = `(if ns_n_kind = 0 then 0 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) × 4 + 2])`.
+                      - `ns_n_left` = `prev(ns_n_left, tree_nodes[ns_n_row × 27 + 5]) − (if ns_n_opens then 1 else 0)`.
+                      - `ns_n_places` = `prev(ns_n_places, tree_nodes[ns_n_row × 27 + 4]) − (if ns_n_free then 1 else 0)`.
+                      - `ns_n_lag` = `(if ns_n_kind = 0 then 1 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) × 4 + 1])`.
+                      - `ns_n_share` = `(if ns_n_kind = 0 then 0 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) × 4 + 2])`.
                       - `ns_n_grow_u` is drawn from uniform over 0 to 15.
-                      - `ns_n_add` = `(if ns_n_kind = 0 then (tree_nodes[ns_n_row × 26 + 6] × shapes[shape_at[10] + ns_n_grow_u] + 500000) div 1000000 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) × 4 + 3])`.
-                      - `ns_n_entry` = `prev(ns_n_entry, tree_nodes[ns_n_row × 26 + 3]) + (if ns_n_read then 1 else 0)`.
+                      - `ns_n_add` = `(if ns_n_kind = 0 then (tree_nodes[ns_n_row × 27 + 6] × shapes[shape_at[10] + ns_n_grow_u] + 500000) div 1000000 else steps[prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) × 4 + 3])`.
+                      - `ns_n_entry` = `prev(ns_n_entry, tree_nodes[ns_n_row × 27 + 3]) + (if ns_n_read then 1 else 0)`.
                       - `ns_n_back` = `max(0, ns_n_i − ns_n_lag)`.
                       - `ns_n_ql` = `(if ns_n_i ≥ 1 then tl[ns_n_back of group sess × 4294967296 + (ns_row − row) × 1048576 + (ns_i × 8 + (ns_n_row − pool[2 × ns_hg])) + 1].len else 0)`.
                       - `ns_n_kept` = `(if ns_n_i = 0 then 0 else (if ns_n_kind = 3 then min(ns_n_share, 0) else (if ns_n_kind = 2 then min(ns_n_ql, (ns_n_share × ns_n_ql + 500) div 1000) else min(ns_n_ql, (cap div 64) − 1))))`.
@@ -620,11 +629,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - Publishes to `tl`, group `sess × 4294967296 + (ns_row − row) × 1048576 + (ns_i × 8 + (ns_n_row − pool[2 × ns_hg])) + 1`: len = `ns_n_len`, seq = `ns_n_seq`.
                       - `ns_n_reply_b` = `table(the band of pos_edges holding ns_n_i + 1) − 1`.
                       - `ns_n_reply_u` is drawn from uniform over 0 to 90.
-                      - `ns_n_reply_x` = `min(11000, min(tree_nodes[ns_n_row × 26 + 14] + (tree_nodes[ns_n_row × 26 + 12] div 2), max(tree_nodes[ns_n_row × 26 + 13] − (tree_nodes[ns_n_row × 26 + 12] div 2), tree_nodes[ns_n_row × 26 + 11] + (tree_nodes[ns_n_row × 26 + 12] × shapes[shape_at[9] + ns_n_reply_u] div 1000))) + opening[56 + ns_n_reply_b])`.
+                      - `ns_n_reply_x` = `min(11000, min(tree_nodes[ns_n_row × 27 + 14] + (tree_nodes[ns_n_row × 27 + 12] div 2), max(tree_nodes[ns_n_row × 27 + 13] − (tree_nodes[ns_n_row × 27 + 12] div 2), tree_nodes[ns_n_row × 27 + 11] + (tree_nodes[ns_n_row × 27 + 12] × shapes[shape_at[9] + ns_n_reply_u] div 1000))) + opening[56 + ns_n_reply_b])`.
                       - `ns_n_out` = `max(1, (exp_tenths[max(0, min(23999, ns_n_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
                       - `ns_n_wait_b` = `table(the band of pos_edges holding ns_n_i + 2) − 1`.
                       - `ns_n_wait_u` is drawn from uniform over 0 to 47.
-                      - `ns_n_wait_x` = `min(12000, min(tree_nodes[ns_n_row × 26 + 10] + (tree_nodes[ns_n_row × 26 + 8] div 2), max(tree_nodes[ns_n_row × 26 + 9] − (tree_nodes[ns_n_row × 26 + 8] div 2), tree_nodes[ns_n_row × 26 + 7] + (tree_nodes[ns_n_row × 26 + 8] × shapes[shape_at[8] + ns_n_wait_u] div 1000))) + opening[48 + ns_n_wait_b])`.
+                      - `ns_n_wait_x` = `min(12000, min(tree_nodes[ns_n_row × 27 + 10] + (tree_nodes[ns_n_row × 27 + 8] div 2), max(tree_nodes[ns_n_row × 27 + 9] − (tree_nodes[ns_n_row × 27 + 8] div 2), tree_nodes[ns_n_row × 27 + 7] + (tree_nodes[ns_n_row × 27 + 8] × shapes[shape_at[8] + ns_n_wait_u] div 1000))) + opening[48 + ns_n_wait_b])`.
                       - `ns_n_gap` = `(if ns_n_i + 1 < ns_n_n then (exp_tenths[max(0, min(23999, ns_n_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_n_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
                       - `ns_n_new` = `(ns_n_len − ns_n_kept) × 64`.
                       - `ns_n_dem` = `prefill_a_ns + prefill_b_ns × ns_n_new + (prefill_c_fs × ns_n_new × (ns_n_kept × 64 + (ns_n_new div 2)) div 1000000)`.
@@ -711,28 +720,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - States its demand, the same whatever the run does: gap = `ns_n_gap`, kept = `ns_n_kept`, last = `(if ns_n_len ≥ per then chunk_key(ns_n_seq, (ns_n_len div per) − 1, per) else 0)`, len = `ns_n_len`, out = `ns_n_out`.
                 - `(if ns_hgo then pool[2 × ns_hg + 1] else 0)` in parallel, `ns_yh` = 0 onward, joined at the end:
                   - `ns_y_row` = `pool[2 × ns_hg] + ns_yh`.
-                  - If `tree_nodes[ns_y_row × 26 + 24] = 1`:
+                  - If `tree_nodes[ns_y_row × 27 + 24] = 1`:
                     - `ns_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ns_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
-                    - `ns_y_n` = `tree_nodes[ns_y_row × 26 + 0]`.
-                    - `ns_y_fl` = `tree_nodes[ns_y_row × 26 + 1]`.
+                    - Computes for `tree_nodes[ns_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ns_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - `ns_y_n` = `tree_nodes[ns_y_row × 27 + 0]`.
+                    - `ns_y_fl` = `tree_nodes[ns_y_row × 27 + 1]`.
                     - `ns_y_fsq` = `fresh(ns_y_fl)`.
                     - For `ns_y_i` from 0 while below `ns_y_n`:
                       - `ns_y_free` = `ns_y_i ≥ 1 and prev(ns_y_rest, 0) = 0 and prev(ns_y_more, 0) = 0`.
-                      - `ns_y_place_u` is drawn from uniform over [0, `max(1, prev(ns_y_places, tree_nodes[ns_y_row × 26 + 4]))`).
-                      - `ns_y_opens` = `ns_y_free and ns_y_place_u < prev(ns_y_left, tree_nodes[ns_y_row × 26 + 5])`.
+                      - `ns_y_place_u` is drawn from uniform over [0, `max(1, prev(ns_y_places, tree_nodes[ns_y_row × 27 + 4]))`).
+                      - `ns_y_opens` = `ns_y_free and ns_y_place_u < prev(ns_y_left, tree_nodes[ns_y_row × 27 + 5])`.
                       - `ns_y_read` = `ns_y_opens or ns_y_i ≥ 1 and prev(ns_y_rest, 0) = 0 and prev(ns_y_more, 0) > 0`.
-                      - `ns_y_code` = `(if ns_y_read then steps[prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) × 4] else 0)`.
+                      - `ns_y_code` = `(if ns_y_read then steps[prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) × 4] else 0)`.
                       - `ns_y_kind` = `ns_y_code mod 4`.
-                      - `ns_y_rest` = `(if ns_y_read and ns_y_kind = 0 then steps[prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ns_y_rest, 0) − 1))`.
+                      - `ns_y_rest` = `(if ns_y_read and ns_y_kind = 0 then steps[prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ns_y_rest, 0) − 1))`.
                       - `ns_y_more` = `(if ns_y_read then ns_y_code div 4 else (if ns_y_i ≥ 1 then prev(ns_y_more, 0) else 0))`.
-                      - `ns_y_left` = `prev(ns_y_left, tree_nodes[ns_y_row × 26 + 5]) − (if ns_y_opens then 1 else 0)`.
-                      - `ns_y_places` = `prev(ns_y_places, tree_nodes[ns_y_row × 26 + 4]) − (if ns_y_free then 1 else 0)`.
-                      - `ns_y_lag` = `(if ns_y_kind = 0 then 1 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) × 4 + 1])`.
-                      - `ns_y_share` = `(if ns_y_kind = 0 then 0 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) × 4 + 2])`.
+                      - `ns_y_left` = `prev(ns_y_left, tree_nodes[ns_y_row × 27 + 5]) − (if ns_y_opens then 1 else 0)`.
+                      - `ns_y_places` = `prev(ns_y_places, tree_nodes[ns_y_row × 27 + 4]) − (if ns_y_free then 1 else 0)`.
+                      - `ns_y_lag` = `(if ns_y_kind = 0 then 1 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) × 4 + 1])`.
+                      - `ns_y_share` = `(if ns_y_kind = 0 then 0 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) × 4 + 2])`.
                       - `ns_y_grow_u` is drawn from uniform over 0 to 15.
-                      - `ns_y_add` = `(if ns_y_kind = 0 then (tree_nodes[ns_y_row × 26 + 6] × shapes[shape_at[10] + ns_y_grow_u] + 500000) div 1000000 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) × 4 + 3])`.
-                      - `ns_y_entry` = `prev(ns_y_entry, tree_nodes[ns_y_row × 26 + 3]) + (if ns_y_read then 1 else 0)`.
+                      - `ns_y_add` = `(if ns_y_kind = 0 then (tree_nodes[ns_y_row × 27 + 6] × shapes[shape_at[10] + ns_y_grow_u] + 500000) div 1000000 else steps[prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) × 4 + 3])`.
+                      - `ns_y_entry` = `prev(ns_y_entry, tree_nodes[ns_y_row × 27 + 3]) + (if ns_y_read then 1 else 0)`.
                       - `ns_y_back` = `max(0, ns_y_i − ns_y_lag)`.
                       - `ns_y_ql` = `(if ns_y_i ≥ 1 then tl[ns_y_back of group sess × 4294967296 + (ns_row − row) × 1048576 + (ns_i × 8 + (ns_y_row − pool[2 × ns_hg])) + 1].len else 0)`.
                       - `ns_y_kept` = `(if ns_y_i = 0 then 0 else (if ns_y_kind = 3 then min(ns_y_share, 0) else (if ns_y_kind = 2 then min(ns_y_ql, (ns_y_share × ns_y_ql + 500) div 1000) else min(ns_y_ql, (cap div 64) − 1))))`.
@@ -742,11 +751,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - Publishes to `tl`, group `sess × 4294967296 + (ns_row − row) × 1048576 + (ns_i × 8 + (ns_y_row − pool[2 × ns_hg])) + 1`: len = `ns_y_len`, seq = `ns_y_seq`.
                       - `ns_y_reply_b` = `table(the band of pos_edges holding ns_y_i + 1) − 1`.
                       - `ns_y_reply_u` is drawn from uniform over 0 to 90.
-                      - `ns_y_reply_x` = `min(11000, min(tree_nodes[ns_y_row × 26 + 14] + (tree_nodes[ns_y_row × 26 + 12] div 2), max(tree_nodes[ns_y_row × 26 + 13] − (tree_nodes[ns_y_row × 26 + 12] div 2), tree_nodes[ns_y_row × 26 + 11] + (tree_nodes[ns_y_row × 26 + 12] × shapes[shape_at[9] + ns_y_reply_u] div 1000))) + opening[56 + ns_y_reply_b])`.
+                      - `ns_y_reply_x` = `min(11000, min(tree_nodes[ns_y_row × 27 + 14] + (tree_nodes[ns_y_row × 27 + 12] div 2), max(tree_nodes[ns_y_row × 27 + 13] − (tree_nodes[ns_y_row × 27 + 12] div 2), tree_nodes[ns_y_row × 27 + 11] + (tree_nodes[ns_y_row × 27 + 12] × shapes[shape_at[9] + ns_y_reply_u] div 1000))) + opening[56 + ns_y_reply_b])`.
                       - `ns_y_out` = `max(1, (exp_tenths[max(0, min(23999, ns_y_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
                       - `ns_y_wait_b` = `table(the band of pos_edges holding ns_y_i + 2) − 1`.
                       - `ns_y_wait_u` is drawn from uniform over 0 to 47.
-                      - `ns_y_wait_x` = `min(12000, min(tree_nodes[ns_y_row × 26 + 10] + (tree_nodes[ns_y_row × 26 + 8] div 2), max(tree_nodes[ns_y_row × 26 + 9] − (tree_nodes[ns_y_row × 26 + 8] div 2), tree_nodes[ns_y_row × 26 + 7] + (tree_nodes[ns_y_row × 26 + 8] × shapes[shape_at[8] + ns_y_wait_u] div 1000))) + opening[48 + ns_y_wait_b])`.
+                      - `ns_y_wait_x` = `min(12000, min(tree_nodes[ns_y_row × 27 + 10] + (tree_nodes[ns_y_row × 27 + 8] div 2), max(tree_nodes[ns_y_row × 27 + 9] − (tree_nodes[ns_y_row × 27 + 8] div 2), tree_nodes[ns_y_row × 27 + 7] + (tree_nodes[ns_y_row × 27 + 8] × shapes[shape_at[8] + ns_y_wait_u] div 1000))) + opening[48 + ns_y_wait_b])`.
                       - `ns_y_gap` = `(if ns_y_i + 1 < ns_y_n then (exp_tenths[max(0, min(23999, ns_y_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ns_y_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
                       - `ns_y_new` = `(ns_y_len − ns_y_kept) × 64`.
                       - `ns_y_dem` = `prefill_a_ns + prefill_b_ns × ns_y_new + (prefill_c_fs × ns_y_new × (ns_y_kept × 64 + (ns_y_new div 2)) div 1000000)`.
@@ -835,35 +844,34 @@ The API the traced application used: `posix` sync (none declared); a run under a
               - States its demand, the same whatever the run does: gap = `ns_gap`, kept = `ns_kept`, last = `(if ns_len ≥ per then chunk_key(ns_seq, (ns_len div per) − 1, per) else 0)`, len = `ns_len`, out = `ns_out`.
         - `m_subs` in parallel, `ys` = 0 onward, joined at the end:
           - `ys_row` = `m_next + ys`.
-          - If `tree_nodes[ys_row × 26 + 24] = 1`:
+          - If `tree_nodes[ys_row × 27 + 24] = 1`:
             - `ys_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-            - Computes for `tree_nodes[ys_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`, no I/O.
-            - `ys_n` = `tree_nodes[ys_row × 26 + 0]`.
-            - `ys_fl` = `tree_nodes[ys_row × 26 + 1]`.
-            - `ys_has` = `tree_nodes[ys_row × 26 + 21] > tree_nodes[ys_row × 26 + 2]`.
-            - `ys_fkp` = `min(ys_fl, min(max(tree_nodes[ys_row × 26 + 21], tree_nodes[ys_row × 26 + 2]), (if ys_has then m_bl else spl)))`.
-            - `ys_fsq` = `cat(prefix((if ys_has then tl[m_bi of group sess × 4294967296].seq else shared(1, spl)), ys_fkp), fresh(ys_fl − ys_fkp))`.
+            - Computes for `tree_nodes[ys_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_delay + 10000)) mod 100] div 1000000)`, no I/O.
+            - `ys_n` = `tree_nodes[ys_row × 27 + 0]`.
+            - `ys_fl` = `tl[ys_row − row − 1 of group sess × 4294967296 + 4294967295].len`.
+            - `ys_fkp` = `tl[ys_row − row − 1 of group sess × 4294967296 + 4294967295].kept`.
+            - `ys_fsq` = `tl[ys_row − row − 1 of group sess × 4294967296 + 4294967295].seq`.
             - For `ys_i` from 0 while below `ys_n`:
               - `ys_h_u` is drawn from uniform over [0, `max(1, max(1, ys_n − 1) − ys_i)`).
-              - `ys_hgo` = `max(1, ys_n − 1) − ys_i > 0 and ys_h_u < prev(ys_hleft, tree_nodes[ys_row × 26 + 15])`.
-              - `ys_hleft` = `prev(ys_hleft, tree_nodes[ys_row × 26 + 15]) − (if ys_hgo then 1 else 0)`.
+              - `ys_hgo` = `max(1, ys_n − 1) − ys_i > 0 and ys_h_u < prev(ys_hleft, tree_nodes[ys_row × 27 + 15])`.
+              - `ys_hleft` = `prev(ys_hleft, tree_nodes[ys_row × 27 + 15]) − (if ys_hgo then 1 else 0)`.
               - `ys_hg_u` is drawn from uniform over 0 to 299.
               - `ys_hg` = `pool_n[0] + ys_hg_u`.
               - `ys_free` = `ys_i ≥ 1 and prev(ys_rest, 0) = 0 and prev(ys_more, 0) = 0`.
-              - `ys_place_u` is drawn from uniform over [0, `max(1, prev(ys_places, tree_nodes[ys_row × 26 + 4]))`).
-              - `ys_opens` = `ys_free and ys_place_u < prev(ys_left, tree_nodes[ys_row × 26 + 5])`.
+              - `ys_place_u` is drawn from uniform over [0, `max(1, prev(ys_places, tree_nodes[ys_row × 27 + 4]))`).
+              - `ys_opens` = `ys_free and ys_place_u < prev(ys_left, tree_nodes[ys_row × 27 + 5])`.
               - `ys_read` = `ys_opens or ys_i ≥ 1 and prev(ys_rest, 0) = 0 and prev(ys_more, 0) > 0`.
-              - `ys_code` = `(if ys_read then steps[prev(ys_entry, tree_nodes[ys_row × 26 + 3]) × 4] else 0)`.
+              - `ys_code` = `(if ys_read then steps[prev(ys_entry, tree_nodes[ys_row × 27 + 3]) × 4] else 0)`.
               - `ys_kind` = `ys_code mod 4`.
-              - `ys_rest` = `(if ys_read and ys_kind = 0 then steps[prev(ys_entry, tree_nodes[ys_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ys_rest, 0) − 1))`.
+              - `ys_rest` = `(if ys_read and ys_kind = 0 then steps[prev(ys_entry, tree_nodes[ys_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ys_rest, 0) − 1))`.
               - `ys_more` = `(if ys_read then ys_code div 4 else (if ys_i ≥ 1 then prev(ys_more, 0) else 0))`.
-              - `ys_left` = `prev(ys_left, tree_nodes[ys_row × 26 + 5]) − (if ys_opens then 1 else 0)`.
-              - `ys_places` = `prev(ys_places, tree_nodes[ys_row × 26 + 4]) − (if ys_free then 1 else 0)`.
-              - `ys_lag` = `(if ys_kind = 0 then 1 else steps[prev(ys_entry, tree_nodes[ys_row × 26 + 3]) × 4 + 1])`.
-              - `ys_share` = `(if ys_kind = 0 then 0 else steps[prev(ys_entry, tree_nodes[ys_row × 26 + 3]) × 4 + 2])`.
+              - `ys_left` = `prev(ys_left, tree_nodes[ys_row × 27 + 5]) − (if ys_opens then 1 else 0)`.
+              - `ys_places` = `prev(ys_places, tree_nodes[ys_row × 27 + 4]) − (if ys_free then 1 else 0)`.
+              - `ys_lag` = `(if ys_kind = 0 then 1 else steps[prev(ys_entry, tree_nodes[ys_row × 27 + 3]) × 4 + 1])`.
+              - `ys_share` = `(if ys_kind = 0 then 0 else steps[prev(ys_entry, tree_nodes[ys_row × 27 + 3]) × 4 + 2])`.
               - `ys_grow_u` is drawn from uniform over 0 to 100.
-              - `ys_add` = `(if ys_kind = 0 then (tree_nodes[ys_row × 26 + 6] × shapes[shape_at[6] + ys_grow_u] + 500000) div 1000000 else steps[prev(ys_entry, tree_nodes[ys_row × 26 + 3]) × 4 + 3])`.
-              - `ys_entry` = `prev(ys_entry, tree_nodes[ys_row × 26 + 3]) + (if ys_read then 1 else 0)`.
+              - `ys_add` = `(if ys_kind = 0 then (tree_nodes[ys_row × 27 + 6] × shapes[shape_at[6] + ys_grow_u] + 500000) div 1000000 else steps[prev(ys_entry, tree_nodes[ys_row × 27 + 3]) × 4 + 3])`.
+              - `ys_entry` = `prev(ys_entry, tree_nodes[ys_row × 27 + 3]) + (if ys_read then 1 else 0)`.
               - `ys_back` = `max(0, ys_i − ys_lag)`.
               - `ys_ql` = `(if ys_i ≥ 1 then tl[ys_back of group sess × 4294967296 + (ys_row − row) × 1048576].len else 0)`.
               - `ys_kept` = `(if ys_i = 0 then ys_fkp else (if ys_kind = 3 then min(ys_share, spl) else (if ys_kind = 2 then min(ys_ql, (ys_share × ys_ql + 500) div 1000) else min(ys_ql, (cap div 64) − 1))))`.
@@ -873,11 +881,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                 - Publishes to `tl`, group `sess × 4294967296 + (ys_row − row) × 1048576`: len = `ys_len`, seq = `ys_seq`.
               - `ys_reply_b` = `table(the band of pos_edges holding ys_i + 1) − 1`.
               - `ys_reply_u` is drawn from uniform over 0 to 100.
-              - `ys_reply_x` = `min(11000, min(tree_nodes[ys_row × 26 + 14] + (tree_nodes[ys_row × 26 + 12] div 2), max(tree_nodes[ys_row × 26 + 13] − (tree_nodes[ys_row × 26 + 12] div 2), tree_nodes[ys_row × 26 + 11] + (tree_nodes[ys_row × 26 + 12] × shapes[shape_at[5] + ys_reply_u] div 1000))) + opening[32 + ys_reply_b])`.
+              - `ys_reply_x` = `min(11000, min(tree_nodes[ys_row × 27 + 14] + (tree_nodes[ys_row × 27 + 12] div 2), max(tree_nodes[ys_row × 27 + 13] − (tree_nodes[ys_row × 27 + 12] div 2), tree_nodes[ys_row × 27 + 11] + (tree_nodes[ys_row × 27 + 12] × shapes[shape_at[5] + ys_reply_u] div 1000))) + opening[32 + ys_reply_b])`.
               - `ys_out` = `max(1, (exp_tenths[max(0, min(23999, ys_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
               - `ys_wait_b` = `table(the band of pos_edges holding ys_i + 2) − 1`.
               - `ys_wait_u` is drawn from uniform over 0 to 100.
-              - `ys_wait_x` = `min(12000, min(tree_nodes[ys_row × 26 + 10] + (tree_nodes[ys_row × 26 + 8] div 2), max(tree_nodes[ys_row × 26 + 9] − (tree_nodes[ys_row × 26 + 8] div 2), tree_nodes[ys_row × 26 + 7] + (tree_nodes[ys_row × 26 + 8] × shapes[shape_at[4] + ys_wait_u] div 1000))) + opening[24 + ys_wait_b])`.
+              - `ys_wait_x` = `min(12000, min(tree_nodes[ys_row × 27 + 10] + (tree_nodes[ys_row × 27 + 8] div 2), max(tree_nodes[ys_row × 27 + 9] − (tree_nodes[ys_row × 27 + 8] div 2), tree_nodes[ys_row × 27 + 7] + (tree_nodes[ys_row × 27 + 8] × shapes[shape_at[4] + ys_wait_u] div 1000))) + opening[24 + ys_wait_b])`.
               - `ys_gap` = `(if ys_i + 1 < ys_n then (exp_tenths[max(0, min(23999, ys_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
               - `ys_new` = `(ys_len − ys_kept) × 64`.
               - `ys_dem` = `prefill_a_ns + prefill_b_ns × ys_new + (prefill_c_fs × ys_new × (ys_kept × 64 + (ys_new div 2)) div 1000000)`.
@@ -962,28 +970,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
                     - Releases `slot`.
                 - `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, `ys_nh` = 0 onward, not joined: the lane goes on at once:
                   - `ys_n_row` = `pool[2 × ys_hg] + ys_nh`.
-                  - If `tree_nodes[ys_n_row × 26 + 24] = 0`:
+                  - If `tree_nodes[ys_n_row × 27 + 24] = 0`:
                     - `ys_n_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ys_n_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
-                    - `ys_n_n` = `tree_nodes[ys_n_row × 26 + 0]`.
-                    - `ys_n_fl` = `tree_nodes[ys_n_row × 26 + 1]`.
+                    - Computes for `tree_nodes[ys_n_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_n_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - `ys_n_n` = `tree_nodes[ys_n_row × 27 + 0]`.
+                    - `ys_n_fl` = `tree_nodes[ys_n_row × 27 + 1]`.
                     - `ys_n_fsq` = `fresh(ys_n_fl)`.
                     - For `ys_n_i` from 0 while below `ys_n_n`:
                       - `ys_n_free` = `ys_n_i ≥ 1 and prev(ys_n_rest, 0) = 0 and prev(ys_n_more, 0) = 0`.
-                      - `ys_n_place_u` is drawn from uniform over [0, `max(1, prev(ys_n_places, tree_nodes[ys_n_row × 26 + 4]))`).
-                      - `ys_n_opens` = `ys_n_free and ys_n_place_u < prev(ys_n_left, tree_nodes[ys_n_row × 26 + 5])`.
+                      - `ys_n_place_u` is drawn from uniform over [0, `max(1, prev(ys_n_places, tree_nodes[ys_n_row × 27 + 4]))`).
+                      - `ys_n_opens` = `ys_n_free and ys_n_place_u < prev(ys_n_left, tree_nodes[ys_n_row × 27 + 5])`.
                       - `ys_n_read` = `ys_n_opens or ys_n_i ≥ 1 and prev(ys_n_rest, 0) = 0 and prev(ys_n_more, 0) > 0`.
-                      - `ys_n_code` = `(if ys_n_read then steps[prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) × 4] else 0)`.
+                      - `ys_n_code` = `(if ys_n_read then steps[prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) × 4] else 0)`.
                       - `ys_n_kind` = `ys_n_code mod 4`.
-                      - `ys_n_rest` = `(if ys_n_read and ys_n_kind = 0 then steps[prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ys_n_rest, 0) − 1))`.
+                      - `ys_n_rest` = `(if ys_n_read and ys_n_kind = 0 then steps[prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ys_n_rest, 0) − 1))`.
                       - `ys_n_more` = `(if ys_n_read then ys_n_code div 4 else (if ys_n_i ≥ 1 then prev(ys_n_more, 0) else 0))`.
-                      - `ys_n_left` = `prev(ys_n_left, tree_nodes[ys_n_row × 26 + 5]) − (if ys_n_opens then 1 else 0)`.
-                      - `ys_n_places` = `prev(ys_n_places, tree_nodes[ys_n_row × 26 + 4]) − (if ys_n_free then 1 else 0)`.
-                      - `ys_n_lag` = `(if ys_n_kind = 0 then 1 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) × 4 + 1])`.
-                      - `ys_n_share` = `(if ys_n_kind = 0 then 0 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) × 4 + 2])`.
+                      - `ys_n_left` = `prev(ys_n_left, tree_nodes[ys_n_row × 27 + 5]) − (if ys_n_opens then 1 else 0)`.
+                      - `ys_n_places` = `prev(ys_n_places, tree_nodes[ys_n_row × 27 + 4]) − (if ys_n_free then 1 else 0)`.
+                      - `ys_n_lag` = `(if ys_n_kind = 0 then 1 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) × 4 + 1])`.
+                      - `ys_n_share` = `(if ys_n_kind = 0 then 0 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) × 4 + 2])`.
                       - `ys_n_grow_u` is drawn from uniform over 0 to 15.
-                      - `ys_n_add` = `(if ys_n_kind = 0 then (tree_nodes[ys_n_row × 26 + 6] × shapes[shape_at[10] + ys_n_grow_u] + 500000) div 1000000 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) × 4 + 3])`.
-                      - `ys_n_entry` = `prev(ys_n_entry, tree_nodes[ys_n_row × 26 + 3]) + (if ys_n_read then 1 else 0)`.
+                      - `ys_n_add` = `(if ys_n_kind = 0 then (tree_nodes[ys_n_row × 27 + 6] × shapes[shape_at[10] + ys_n_grow_u] + 500000) div 1000000 else steps[prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) × 4 + 3])`.
+                      - `ys_n_entry` = `prev(ys_n_entry, tree_nodes[ys_n_row × 27 + 3]) + (if ys_n_read then 1 else 0)`.
                       - `ys_n_back` = `max(0, ys_n_i − ys_n_lag)`.
                       - `ys_n_ql` = `(if ys_n_i ≥ 1 then tl[ys_n_back of group sess × 4294967296 + (ys_row − row) × 1048576 + (ys_i × 8 + (ys_n_row − pool[2 × ys_hg])) + 1].len else 0)`.
                       - `ys_n_kept` = `(if ys_n_i = 0 then 0 else (if ys_n_kind = 3 then min(ys_n_share, 0) else (if ys_n_kind = 2 then min(ys_n_ql, (ys_n_share × ys_n_ql + 500) div 1000) else min(ys_n_ql, (cap div 64) − 1))))`.
@@ -993,11 +1001,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - Publishes to `tl`, group `sess × 4294967296 + (ys_row − row) × 1048576 + (ys_i × 8 + (ys_n_row − pool[2 × ys_hg])) + 1`: len = `ys_n_len`, seq = `ys_n_seq`.
                       - `ys_n_reply_b` = `table(the band of pos_edges holding ys_n_i + 1) − 1`.
                       - `ys_n_reply_u` is drawn from uniform over 0 to 90.
-                      - `ys_n_reply_x` = `min(11000, min(tree_nodes[ys_n_row × 26 + 14] + (tree_nodes[ys_n_row × 26 + 12] div 2), max(tree_nodes[ys_n_row × 26 + 13] − (tree_nodes[ys_n_row × 26 + 12] div 2), tree_nodes[ys_n_row × 26 + 11] + (tree_nodes[ys_n_row × 26 + 12] × shapes[shape_at[9] + ys_n_reply_u] div 1000))) + opening[56 + ys_n_reply_b])`.
+                      - `ys_n_reply_x` = `min(11000, min(tree_nodes[ys_n_row × 27 + 14] + (tree_nodes[ys_n_row × 27 + 12] div 2), max(tree_nodes[ys_n_row × 27 + 13] − (tree_nodes[ys_n_row × 27 + 12] div 2), tree_nodes[ys_n_row × 27 + 11] + (tree_nodes[ys_n_row × 27 + 12] × shapes[shape_at[9] + ys_n_reply_u] div 1000))) + opening[56 + ys_n_reply_b])`.
                       - `ys_n_out` = `max(1, (exp_tenths[max(0, min(23999, ys_n_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
                       - `ys_n_wait_b` = `table(the band of pos_edges holding ys_n_i + 2) − 1`.
                       - `ys_n_wait_u` is drawn from uniform over 0 to 47.
-                      - `ys_n_wait_x` = `min(12000, min(tree_nodes[ys_n_row × 26 + 10] + (tree_nodes[ys_n_row × 26 + 8] div 2), max(tree_nodes[ys_n_row × 26 + 9] − (tree_nodes[ys_n_row × 26 + 8] div 2), tree_nodes[ys_n_row × 26 + 7] + (tree_nodes[ys_n_row × 26 + 8] × shapes[shape_at[8] + ys_n_wait_u] div 1000))) + opening[48 + ys_n_wait_b])`.
+                      - `ys_n_wait_x` = `min(12000, min(tree_nodes[ys_n_row × 27 + 10] + (tree_nodes[ys_n_row × 27 + 8] div 2), max(tree_nodes[ys_n_row × 27 + 9] − (tree_nodes[ys_n_row × 27 + 8] div 2), tree_nodes[ys_n_row × 27 + 7] + (tree_nodes[ys_n_row × 27 + 8] × shapes[shape_at[8] + ys_n_wait_u] div 1000))) + opening[48 + ys_n_wait_b])`.
                       - `ys_n_gap` = `(if ys_n_i + 1 < ys_n_n then (exp_tenths[max(0, min(23999, ys_n_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_n_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
                       - `ys_n_new` = `(ys_n_len − ys_n_kept) × 64`.
                       - `ys_n_dem` = `prefill_a_ns + prefill_b_ns × ys_n_new + (prefill_c_fs × ys_n_new × (ys_n_kept × 64 + (ys_n_new div 2)) div 1000000)`.
@@ -1084,28 +1092,28 @@ The API the traced application used: `posix` sync (none declared); a run under a
                       - States its demand, the same whatever the run does: gap = `ys_n_gap`, kept = `ys_n_kept`, last = `(if ys_n_len ≥ per then chunk_key(ys_n_seq, (ys_n_len div per) − 1, per) else 0)`, len = `ys_n_len`, out = `ys_n_out`.
                 - `(if ys_hgo then pool[2 × ys_hg + 1] else 0)` in parallel, `ys_yh` = 0 onward, joined at the end:
                   - `ys_y_row` = `pool[2 × ys_hg] + ys_yh`.
-                  - If `tree_nodes[ys_y_row × 26 + 24] = 1`:
+                  - If `tree_nodes[ys_y_row × 27 + 24] = 1`:
                     - `ys_y_delay` is drawn from normal, mean 0, standard deviation 200 (5th–95th percentile -329 to 329).
-                    - Computes for `tree_nodes[ys_y_row × 26 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
-                    - `ys_y_n` = `tree_nodes[ys_y_row × 26 + 0]`.
-                    - `ys_y_fl` = `tree_nodes[ys_y_row × 26 + 1]`.
+                    - Computes for `tree_nodes[ys_y_row × 27 + 23] × (exp_tenths[max(0, min(23999, ys_y_delay + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_delay + 10000)) mod 100] div 1000000)`, no I/O.
+                    - `ys_y_n` = `tree_nodes[ys_y_row × 27 + 0]`.
+                    - `ys_y_fl` = `tree_nodes[ys_y_row × 27 + 1]`.
                     - `ys_y_fsq` = `fresh(ys_y_fl)`.
                     - For `ys_y_i` from 0 while below `ys_y_n`:
                       - `ys_y_free` = `ys_y_i ≥ 1 and prev(ys_y_rest, 0) = 0 and prev(ys_y_more, 0) = 0`.
-                      - `ys_y_place_u` is drawn from uniform over [0, `max(1, prev(ys_y_places, tree_nodes[ys_y_row × 26 + 4]))`).
-                      - `ys_y_opens` = `ys_y_free and ys_y_place_u < prev(ys_y_left, tree_nodes[ys_y_row × 26 + 5])`.
+                      - `ys_y_place_u` is drawn from uniform over [0, `max(1, prev(ys_y_places, tree_nodes[ys_y_row × 27 + 4]))`).
+                      - `ys_y_opens` = `ys_y_free and ys_y_place_u < prev(ys_y_left, tree_nodes[ys_y_row × 27 + 5])`.
                       - `ys_y_read` = `ys_y_opens or ys_y_i ≥ 1 and prev(ys_y_rest, 0) = 0 and prev(ys_y_more, 0) > 0`.
-                      - `ys_y_code` = `(if ys_y_read then steps[prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) × 4] else 0)`.
+                      - `ys_y_code` = `(if ys_y_read then steps[prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) × 4] else 0)`.
                       - `ys_y_kind` = `ys_y_code mod 4`.
-                      - `ys_y_rest` = `(if ys_y_read and ys_y_kind = 0 then steps[prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) × 4 + 1] − 1 else max(0, prev(ys_y_rest, 0) − 1))`.
+                      - `ys_y_rest` = `(if ys_y_read and ys_y_kind = 0 then steps[prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) × 4 + 1] − 1 else max(0, prev(ys_y_rest, 0) − 1))`.
                       - `ys_y_more` = `(if ys_y_read then ys_y_code div 4 else (if ys_y_i ≥ 1 then prev(ys_y_more, 0) else 0))`.
-                      - `ys_y_left` = `prev(ys_y_left, tree_nodes[ys_y_row × 26 + 5]) − (if ys_y_opens then 1 else 0)`.
-                      - `ys_y_places` = `prev(ys_y_places, tree_nodes[ys_y_row × 26 + 4]) − (if ys_y_free then 1 else 0)`.
-                      - `ys_y_lag` = `(if ys_y_kind = 0 then 1 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) × 4 + 1])`.
-                      - `ys_y_share` = `(if ys_y_kind = 0 then 0 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) × 4 + 2])`.
+                      - `ys_y_left` = `prev(ys_y_left, tree_nodes[ys_y_row × 27 + 5]) − (if ys_y_opens then 1 else 0)`.
+                      - `ys_y_places` = `prev(ys_y_places, tree_nodes[ys_y_row × 27 + 4]) − (if ys_y_free then 1 else 0)`.
+                      - `ys_y_lag` = `(if ys_y_kind = 0 then 1 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) × 4 + 1])`.
+                      - `ys_y_share` = `(if ys_y_kind = 0 then 0 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) × 4 + 2])`.
                       - `ys_y_grow_u` is drawn from uniform over 0 to 15.
-                      - `ys_y_add` = `(if ys_y_kind = 0 then (tree_nodes[ys_y_row × 26 + 6] × shapes[shape_at[10] + ys_y_grow_u] + 500000) div 1000000 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) × 4 + 3])`.
-                      - `ys_y_entry` = `prev(ys_y_entry, tree_nodes[ys_y_row × 26 + 3]) + (if ys_y_read then 1 else 0)`.
+                      - `ys_y_add` = `(if ys_y_kind = 0 then (tree_nodes[ys_y_row × 27 + 6] × shapes[shape_at[10] + ys_y_grow_u] + 500000) div 1000000 else steps[prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) × 4 + 3])`.
+                      - `ys_y_entry` = `prev(ys_y_entry, tree_nodes[ys_y_row × 27 + 3]) + (if ys_y_read then 1 else 0)`.
                       - `ys_y_back` = `max(0, ys_y_i − ys_y_lag)`.
                       - `ys_y_ql` = `(if ys_y_i ≥ 1 then tl[ys_y_back of group sess × 4294967296 + (ys_row − row) × 1048576 + (ys_i × 8 + (ys_y_row − pool[2 × ys_hg])) + 1].len else 0)`.
                       - `ys_y_kept` = `(if ys_y_i = 0 then 0 else (if ys_y_kind = 3 then min(ys_y_share, 0) else (if ys_y_kind = 2 then min(ys_y_ql, (ys_y_share × ys_y_ql + 500) div 1000) else min(ys_y_ql, (cap div 64) − 1))))`.
@@ -1115,11 +1123,11 @@ The API the traced application used: `posix` sync (none declared); a run under a
                         - Publishes to `tl`, group `sess × 4294967296 + (ys_row − row) × 1048576 + (ys_i × 8 + (ys_y_row − pool[2 × ys_hg])) + 1`: len = `ys_y_len`, seq = `ys_y_seq`.
                       - `ys_y_reply_b` = `table(the band of pos_edges holding ys_y_i + 1) − 1`.
                       - `ys_y_reply_u` is drawn from uniform over 0 to 90.
-                      - `ys_y_reply_x` = `min(11000, min(tree_nodes[ys_y_row × 26 + 14] + (tree_nodes[ys_y_row × 26 + 12] div 2), max(tree_nodes[ys_y_row × 26 + 13] − (tree_nodes[ys_y_row × 26 + 12] div 2), tree_nodes[ys_y_row × 26 + 11] + (tree_nodes[ys_y_row × 26 + 12] × shapes[shape_at[9] + ys_y_reply_u] div 1000))) + opening[56 + ys_y_reply_b])`.
+                      - `ys_y_reply_x` = `min(11000, min(tree_nodes[ys_y_row × 27 + 14] + (tree_nodes[ys_y_row × 27 + 12] div 2), max(tree_nodes[ys_y_row × 27 + 13] − (tree_nodes[ys_y_row × 27 + 12] div 2), tree_nodes[ys_y_row × 27 + 11] + (tree_nodes[ys_y_row × 27 + 12] × shapes[shape_at[9] + ys_y_reply_u] div 1000))) + opening[56 + ys_y_reply_b])`.
                       - `ys_y_out` = `max(1, (exp_tenths[max(0, min(23999, ys_y_reply_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_reply_x + 10000)) mod 100] div 1000000) div 1000000)`.
                       - `ys_y_wait_b` = `table(the band of pos_edges holding ys_y_i + 2) − 1`.
                       - `ys_y_wait_u` is drawn from uniform over 0 to 47.
-                      - `ys_y_wait_x` = `min(12000, min(tree_nodes[ys_y_row × 26 + 10] + (tree_nodes[ys_y_row × 26 + 8] div 2), max(tree_nodes[ys_y_row × 26 + 9] − (tree_nodes[ys_y_row × 26 + 8] div 2), tree_nodes[ys_y_row × 26 + 7] + (tree_nodes[ys_y_row × 26 + 8] × shapes[shape_at[8] + ys_y_wait_u] div 1000))) + opening[48 + ys_y_wait_b])`.
+                      - `ys_y_wait_x` = `min(12000, min(tree_nodes[ys_y_row × 27 + 10] + (tree_nodes[ys_y_row × 27 + 8] div 2), max(tree_nodes[ys_y_row × 27 + 9] − (tree_nodes[ys_y_row × 27 + 8] div 2), tree_nodes[ys_y_row × 27 + 7] + (tree_nodes[ys_y_row × 27 + 8] × shapes[shape_at[8] + ys_y_wait_u] div 1000))) + opening[48 + ys_y_wait_b])`.
                       - `ys_y_gap` = `(if ys_y_i + 1 < ys_y_n then (exp_tenths[max(0, min(23999, ys_y_wait_x + 10000)) div 100] × exp_rest[max(0, min(23999, ys_y_wait_x + 10000)) mod 100] div 1000000) div 1000 else 0)`.
                       - `ys_y_new` = `(ys_y_len − ys_y_kept) × 64`.
                       - `ys_y_dem` = `prefill_a_ns + prefill_b_ns × ys_y_new + (prefill_c_fs × ys_y_new × (ys_y_kept × 64 + (ys_y_new div 2)) div 1000000)`.
@@ -1212,9 +1220,9 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 ### Measured shape
 
-From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3; the seeds differ on read_share, reread, skew.
+From `aeiou dry-run --metrics-json` at 1 replica, the median of seeds 1, 2, 3; the seeds differ on read_share, metadata, reread, skew.
 
-Ops in all (seed 1): 1,169,335: 393,815 `stat`, 237,950 `close`, 237,950 `open`, 176,281 `read`, 61,669 `rename`, 61,669 `write`, 1 `mkdir`; 5.4 TiB read, 1.9 TiB written.
+Ops in all (seed 1): 1,125,772: 372,434 `stat`, 230,724 `close`, 230,724 `open`, 169,559 `read`, 61,165 `rename`, 61,165 `write`, 1 `mkdir`; 5.2 TiB read, 1.9 TiB written.
 
 | Attribute | Class | Value |
 |---|---|---|
@@ -1222,8 +1230,8 @@ Ops in all (seed 1): 1,169,335: 393,815 `stat`, 237,950 `close`, 237,950 `open`,
 | `run_length_write` (write runs) | large | 32 MiB |
 | `request_size_read` (read requests) | large | 32 MiB |
 | `request_size_write` (write requests) | large | 32 MiB |
-| `read_share` (share of bytes read) | mixed | 74.9% |
-| `metadata` (metadata ops per data op) | high | 3.81 |
+| `read_share` (share of bytes read) | mixed | 76.5% |
+| `metadata` (metadata ops per data op) | high | 3.87 |
 | `reads_own_writes` (reads its own writes) | yes | yes |
-| `reread` (share of bytes read that are re-reads) | repeated | 90.1% |
-| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 11.5% |
+| `reread` (share of bytes read that are re-reads) | repeated | 90.6% |
+| `skew` (share of accessed bytes on the most accessed 1% of bytes) | skewed | 10% |

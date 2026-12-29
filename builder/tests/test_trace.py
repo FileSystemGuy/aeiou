@@ -1068,20 +1068,24 @@ def test_kv_tiered_builds_a_prompt_from_its_own_agent_s_prompts():
     the note "The generator's pool narrowed to the agent's own prompts"): every node of a session's tree
     publishes its prompts to a timeline group of its own and goes back to them alone, by its step's lag
     (brief item 74, 2026-12-19); a sub-agent's first prompt is cut from the main agent's longest (`m_bi`),
-    an index the main agent's lane holds, never a count taken at the sub-agent's time."""
+    an index the main agent's lane holds, never a count taken at the sub-agent's time. Since 2026-12-28 the main
+    agent's lane builds its sub-agents' first prompts (`so_fsq`, from `m_bi` or the sibling's before it) and publishes
+    them, in tree order, to its session's group `OPENS`, one past its agents' own, which a sub-agent reads by its
+    number: that group too has one lane publishing it."""
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
         groups = [json.dumps(n.get("group")) for n in walk(ast, "publish")]
-        assert len(groups) == len(set(groups)) == len(KV_LANES), name
+        opens = json.dumps({"add": [{"mul": [{"index": "sess"}, 1 << 32]}, (1 << 32) - 1]})
+        assert len(groups) == len(set(groups)) == len(KV_LANES) + 1 and opens in groups, name
         assert not any('"published"' in json.dumps(l["value"]) for l in walk(ast, "let")), name
         main = json.dumps({"mul": [{"index": "sess"}, 1 << 32]})
         entries = {}
         for l in walk(ast, "let"):
             for e in walk(l["value"], "entry"):
                 entries.setdefault(l["name"], set()).add(json.dumps(e["group"]))
-        assert {n for n, g in entries.items() if main in g} <= {"m_ql", "m_seq", "m_len", "ys_fsq", "ns_fsq"}, entries
-        for k in KV_SUBS:
-            assert '"ref": "m_bi"' in json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == k + "fsq"))
+        assert {n for n, g in entries.items() if main in g} <= {"m_ql", "m_seq", "m_len", "so_fsq"}, entries
+        assert {n for n, g in entries.items() if opens in g} == {"so_to", "so_fsq"} | {k + x for k in KV_SUBS for x in ("fl", "fkp", "fsq")}, entries
+        assert '"ref": "m_bi"' in json.dumps(next(l["value"] for l in walk(ast, "let") if l["name"] == "so_fsq"))
 
 
 def test_kv_tiered_follows_the_run_and_states_its_demand():
@@ -1110,7 +1114,9 @@ def test_kv_tiered_takes_a_session_tree_whole():
     the main agent, its sub-agents, and the helpers of either, are rows of one table (`tree_nodes`) read by the same
     statements. The library holds `kit/trees.fit.json` number for number. The tables of sessions drawn apart are gone.
     Since 2026-12-21 (the two modes, steps (A) and (B)) a row holds a main agent's human waits apart, and where its
-    turns start in `turns`, before the branch columns."""
+    turns start in `turns`, before the branch columns. Since 2026-12-28 a branch's row ends with `open`, the blocks its
+    first prompt repeats of its sibling's, and a main agent grows by its request's band (`growth_edges`,
+    `growth_bands`), not by the tenth of its session."""
     fit = json.loads((ast_path("lmcache_local_disk_tiered").parent / "kit" / "trees.fit.json").read_text())
     for name in ("lmcache_local_disk_tiered", "lmcache_local_disk_tiered_g4"):
         ast = json.loads(ast_path(name).read_text())
@@ -1119,7 +1125,9 @@ def test_kv_tiered_takes_a_session_tree_whole():
         lets = {l["name"]: json.dumps(l["value"]) for l in walk(ast, "let")}
         for k in KV_LANES:
             assert {k + x for x in ("n", "kind", "kept", "len", "seq", "out")} <= set(lets), (name, k)
-        rows = [P["tree_nodes"][i:i + 26] for i in range(0, len(P["tree_nodes"]), 26)]
+        rows = [P["tree_nodes"][i:i + 27] for i in range(0, len(P["tree_nodes"]), 27)]
+        assert "tenths" not in P and P["growth_edges"] == fit["growth_edges"]
+        assert P["growth_bands"] == [round(1000 * x) for x in fit["growth_bands"]]
         steps = [P["steps"][i:i + 4] for i in range(0, len(P["steps"]), 4)]
         assert len(P["trees"]) == 3 * len(fit["trees"])
         milli = lambda v: [round(x * 1000) for x in v]                                                   # noqa: E731
@@ -1151,13 +1159,13 @@ def test_kv_tiered_takes_a_session_tree_whole():
         for t, (first, subs, shared) in zip(fit["trees"], zip(*[iter(P["trees"])] * 3)):
             assert (subs, shared) == (len(t["subs"]), t["shared"])
             same(rows[first], t["main"], True)
-            assert rows[first][21:25] == [round(1000 * t["main"]["wait0"]), -1, round(1000 * t["main"]["reply0"]), 0]
+            assert rows[first][21:27] == [round(1000 * t["main"]["wait0"]), -1, round(1000 * t["main"]["reply0"]), 0, 0, 0]
             for i, b in enumerate(t["subs"], 1):
                 r = rows[first + i]
                 same(r, b, False)
                 assert r[21:25] == [b["context"], b["at"], round(1000 * b["delay"]), int(b["join"] is not None)]
                 assert i == 1 or rows[first + i - 1][22] <= r[22]         # in the order the main agent starts them
-                assert r[25] == sum(c["at"] == b["at"] for c in t["subs"][i - 1:])
+                assert r[25] == sum(c["at"] == b["at"] for c in t["subs"][i - 1:]) and r[26] == b["open"]
             assert rows[first + subs + 1][22] == -1                       # the next row is no sub-agent's
         at = 0
         for c, n in zip(("main", "sub"), P["pool_n"]):
@@ -1165,7 +1173,7 @@ def test_kv_tiered_takes_a_session_tree_whole():
             for g in fit["helpers"][c]:
                 first, count = P["pool"][2 * at:2 * at + 2]
                 at, r = at + 1, rows[first:first + count]
-                assert count == len(g) and [x[23:25] for x in r] == [[round(1000 * h["delay"]), int(h["join"])] for h in g]
+                assert count == len(g) and [x[23:27] for x in r] == [[round(1000 * h["delay"]), int(h["join"]), 0, 0] for h in g]
                 for x, h in zip(r, g):
                     same(x, h, False)
         assert len(P["pool"]) == 2 * at

@@ -42,6 +42,19 @@ steady-state start): both links hold on every measure.
 - Link 2, the generator against the corpus: loads W1 8.6 % and D 0.038; requests +3.6 %; loaded
   +0.4 %; stored +6.0 % against a band of 7 %.
 
+On the steady-state start (2026-12-27, B against a full walk, a 6-hour population at 440 arrivals
+a copy, the two-mode waits; scratch): ~~link 1 holds, though its stores are~~ link 1 fails on stores alone,
++7.2 % ± 18.3 % against a band of 7 % (first misread as holding; corrected 2026-12-28). Link 2 fails on stores: +22.4 % over 24 seeds, bootstrap [+13.7, +26.0], and each
+request's stores W1 19.6 %; requests and loads hold. The cause is where a main agent's growth falls
+and content another agent sent (the mechanism's 4.5 and 4.6, **[Decided]**); with both, in scratch,
+link 2 holds: stores +0.9 %, bootstrap [−6.3, +4.1], W1 4.8 %. ~~To be judged again once built~~
+(`DESIGN_REVIEW.md` §3.100, "Item 74: the generator's stores bias, found"). Built and judged
+2026-12-28, 24 seeds: link 2 holds on every measure (stores +5.5 %, bootstrap [−2.0, +9.1], each
+request's stores W1 4.2 %); link 1 still fails on stores alone (+8.3 % ± 10.6 % against 7 %), as
+before the build, and a check by lane finds no difference of content at its power. A full
+positional match, which would make link 1 exact, is proposed, not decided ("Item 74: the build
+judged").
+
 ## 4. Threats to validity, this case's
 
 - **The compute constants are a roofline.** Every zero point of the gates, the break-even, the

@@ -133,7 +133,8 @@ def test_the_fit_keeps_a_node_s_irregular_steps_and_its_traits(tmp_path):
     m = f["trees"][0]["main"]
     assert m["units"] == [[["a", 1, 0.333, 2]]]                               # 10 of its 30 blocks kept, 2 new
     assert m["second"] == [1]                                                 # one plain step
-    assert m["growth"] == pytest.approx((5 + 4 + 2 + 4 + 1 + 1) / 6, abs=1e-3)
+    g = (5 + 4 + 2 + 4 + 1 + 1) / 6                                           # its plain steps' mean, at requests 1, 2, 3, 4, 6, 7
+    assert m["growth"] == pytest.approx(g / (18 / (7 * g)), abs=2e-3)          # less its bands' mean over requests 1 to 7
     mean, sd, lo, hi = m["reply"]
     assert lo <= mean <= hi and sd > 0
     assert math.exp(m["reply0"] + f["opening"]["main"]["reply"][0]) == pytest.approx(10, rel=0.01)   # the first reply, at its place
@@ -182,12 +183,14 @@ def test_the_fit_takes_a_half_and_refuses_what_it_cannot_fit(tmp_path):
     assert r.returncode != 0 and "session s0: node 2 is a sub-agent's sub-agent" in r.stderr
 
 
-def test_the_fit_keeps_how_growth_goes_through_a_session_and_the_longest_prompt(tmp_path):
-    """The main agent's plain steps by the tenth of its requests they fall in, against all of theirs."""
+def test_the_fit_keeps_how_growth_goes_by_a_request_s_index_and_the_longest_prompt(tmp_path):
+    """The main agent's plain steps by the band of their request's index (brief item 74, 2026-12-28; ~~by the tenth of
+    its session~~), each band's growth against its node's mean, the first prompt's band 1 and a band with none 1."""
     _, f = _fit(tmp_path, [_session(), _session()])
-    assert f["longest"] == 30 and "longest" not in f["trees"][0]
-    mean = 17 / 6                                                             # requests 1, 2, 3, 4, 6, 7 of 8 grew by 5, 4, 2, 4, 1, 1
-    assert f["growth_tenths"] == [pytest.approx(x, abs=1e-3) for x in (1, 5 / mean, 4 / mean, 2 / mean, 1, 4 / mean, 1, 1 / mean, 1 / mean, 1)]
+    assert f["longest"] == 30 and "longest" not in f["trees"][0] and "growth_tenths" not in f
+    g = 17 / 6                                                                # requests 1, 2, 3, 4, 6, 7 of 8 grew by 5, 4, 2, 4, 1, 1
+    assert f["growth_edges"] == [0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000]
+    assert f["growth_bands"] == [pytest.approx(x, abs=1e-3) for x in [1, 5 / g, 4 / g, 3 / g, 1 / g] + [1] * 7]
 
 
 def test_the_fit_says_how_large_it_is(tmp_path):
@@ -306,6 +309,52 @@ def test_a_generated_main_agent_s_turns_are_its_tree_s(tmp_path, kit):
         assert sorted(p for p, d in w.items() if d >= th) == [3, 6, 9]
 
 
+def _siblings():
+    """`_session` with its late sub-agent opening as the first one did, two blocks past the shared prefix."""
+    s = _session()
+    s[-4]["requests"][0]["hash_ids"] = PRE[:4] + [200, 201, 300]
+    return s
+
+
+def test_the_fit_keeps_what_a_sub_agent_s_first_prompt_repeats_of_its_sibling_s(tmp_path):
+    """`open`: the blocks past what it keeps that its first prompt shares with the sub-agent before it in the tree;
+    0 for the first sub-agent and for one that shares nothing more (brief item 74, 2026-12-28)."""
+    _, f = _fit(tmp_path, [_session(), _siblings()])
+    assert [b["open"] for b in f["trees"][0]["subs"]] == [0, 0]
+    assert [b["open"] for b in f["trees"][1]["subs"]] == [0, 2]
+    assert "open" not in f["trees"][1]["main"]
+
+
+def test_a_generated_main_agent_grows_by_its_request_s_band(tmp_path, kit):
+    """A main agent's plain step adds its node's growth times its shape times its request's band, so its prompts follow
+    the bands; a sub-agent's growth has no band."""
+    _, f = _fit(tmp_path, [_session()])
+    f["longest"] = 1000
+    f["shapes"]["main"]["growth"] = f["shapes"]["sub"]["growth"] = [1.0]
+    f["growth_bands"] = [1, 1, 3, 1, 0.5, 2, 1, 1, 1, 1, 1, 1]
+    f["trees"][0]["main"].update(requests=12, units=[], second=[], growth=2.0)
+    for fl, _, _ in _generated(kit, f, 5):
+        h = [len(q["hash_ids"]) for g, q in fl if g == -1]
+        assert [b - a for a, b in zip(h, h[1:])] == [2, 6, 2, 2, 1, 1, 1, 1, 1, 4, 4]
+
+
+def test_a_generated_sub_agent_opens_as_its_sibling_did(tmp_path, kit):
+    """A sub-agent with `open` takes the sibling before it's first prompt to its kept plus `open`, the rest new; the
+    first sub-agent, and one with `open` 0, as before."""
+    _, f = _fit(tmp_path, [_siblings()])
+    a, b = f["trees"][0]["subs"]
+    b.update(first=9)
+    for fl, sp, _ in _generated(kit, f, 5):
+        fa = next(q for g, q in fl if g == 0)["hash_ids"]
+        fb = next(q for g, q in fl if g == 1)
+        assert fb["kept"] == 4 and fb["hash_ids"][:6] == fa[:6] and len(fb["hash_ids"]) == 9
+        assert not set(fb["hash_ids"][6:]) & {x for g, q in fl if g != 1 for x in q["hash_ids"]}
+    b["open"] = 0
+    for fl, sp, _ in _generated(kit, f, 5):
+        fb = next(q for g, q in fl if g == 1)["hash_ids"]
+        assert fb[:4] == sp and not set(fb[4:]) & {x for g, q in fl if g != 1 for x in q["hash_ids"]}
+
+
 def test_a_sub_agent_s_first_prompt_from_the_main_agent_s_context(tmp_path, kit):
     """`context` past the shared prefix: the longest main prompt sent by then, as far as the corpus's sub-agent held it."""
     _, f = _fit(tmp_path, [_session()])
@@ -373,6 +422,10 @@ def test_the_point_matches_the_abstract_s_sessions(tmp_path, kit):
     D = json.loads((tmp_path / "trees.json").read_text())
     assert row == ho.point(D, 1, detail=True, match=True, **POINT)
     assert row != ho.point(D, 1, detail=True, **POINT)
+    # with H (2026-12-27): the abstract's sessions arrive over [-H, W + M], so a history is a longer warm-up, the clock later
+    warm, long = (ho.point(D, 1, detail=True, match=True, **dict(POINT, **kw)) for kw in (dict(history_s=1800), dict(warmup_s=2100)))
+    assert warm["requests"] > 0 and {**warm, "window": 0, "per": 0} == {**long, "window": 0, "per": 0}
+    assert [x[:5] + [x[5] - 1800] for x in long["per"]] == warm["per"] and warm["window"] == [300, 900]
     r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--match", "--params", pf, "--seed", 1, "--detail")
     assert r.returncode == 0, r.stderr
     cor = json.loads(r.stdout)

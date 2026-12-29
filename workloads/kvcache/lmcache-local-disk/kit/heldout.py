@@ -572,7 +572,8 @@ POINT_NEEDS = ('sessions_copy', 'life_s', 'warmup_s', 'measured_s', 'slots', 'pr
 def abstract_sessions(seed, n, hwm_s, trees_n):
     """The KV abstract's sessions 0 to n-1 at `seed` on one copy (`--replicas 1`), each (arrival in seconds, tree), as
     its `arrive` and `tree` draw them (`sites: "binding"`): the runner's key over a timeline keyed by its lanes (the
-    actor `LANE_KEYED`, 0) and the session's index, the only loop around them; H is 0, as `point` requires."""
+    actor `LANE_KEYED`, 0) and the session's index, the only loop around them; `hwm_s` H + W + M, the
+    arrival in seconds from -H (~~H is 0, as `point` requires~~ 2026-12-27)."""
     at, tr = rng.site_hash('/binding/arrive/value'), rng.site_hash('/binding/tree/value')
     return [(rng.Words(rng.position_key(seed, 0, at, [s])).next_range(0, hwm_s * 1000) / 1000,
              rng.Words(rng.position_key(seed, 0, tr, [s])).next_range(0, trees_n)) for s in range(n)]
@@ -581,7 +582,9 @@ def abstract_sessions(seed, n, hwm_s, trees_n):
 def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
     """The generator's sessions at a load point on one engine, as the KV abstract states it, written
     apart from it (brief item 74, the abstract's own counts against this): ARR sessions arriving
-    uniformly over [0, W + M] (H 0); a request's demand-clock start the latest of its `after`'s ends
+    uniformly over [-H, W + M] (~~H 0~~ since 2026-12-27, brief item 97 (b), any H, the history walked in full:
+    the reference the abstract's steady-state start, `history_cache_s` and `history_full_s`, is judged against,
+    so those two are not read here), ARR = sessions_copy × (H + W + M) ÷ life_s as the abstract's; a request's demand-clock start the latest of its `after`'s ends
     plus their delays (the abstract's lanes, not `replay`'s trigger rule for the corpus: 2026-12-07,
     that rule may make a request wait on another lane's), on a clock where every request takes its
     demand's prefill and its decode, and a request issued when that start is before W + M; the main
@@ -598,9 +601,8 @@ def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
     k is the corpus's session k) as recorded, so the abstract, the generator, and the corpus are judged on the same
     sessions."""
     P = dict(POINT, **case)
-    if P['history_s']:
-        raise ValueError('point: H > 0 is not modelled')
-    W, HWM = P['warmup_s'], P['warmup_s'] + P['measured_s']
+    H = P['history_s']                              # the walk's clock starts at -H: W and HWM on it, H + W and H + W + M
+    W, HWM = H + P['warmup_s'], H + P['warmup_s'] + P['measured_s']
     ARR = max(1, (P['sessions_copy'] * HWM + P['life_s'] // 2) // P['life_s'])
     unit = P['g1_token_bytes'] * BL if P['g1_token_bytes'] > 0 else P['chunk_bytes'] // P['per']
     win = -(-P['g1_window_bytes'] // unit)
@@ -654,7 +656,7 @@ def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
             push(r['dstart'], 'ready', i)
     slotq, g1q, pfq = collections.deque(), collections.deque(), collections.deque()
     free, busy = P['slots'], [False]
-    out = dict(form=('point' if corpus is None else 'point.corpus' + ('.' + half if half else '')) + ('.match' if match else ''), seed=seed, sessions=ARR, window=[W, HWM], issued=0, requests=0, recompute_tokens=0,
+    out = dict(form=('point' if corpus is None else 'point.corpus' + ('.' + half if half else '')) + ('.match' if match else ''), seed=seed, sessions=ARR, window=[W - H, HWM - H], issued=0, requests=0, recompute_tokens=0,
                g2_no_room=0, g3_loads=0, g3_stores=0)
 
     def fire(i, now):
@@ -715,7 +717,7 @@ def point(D, seed, corpus=None, detail=False, half=None, match=False, **case):
             j = pfq.popleft()
             push(now + R[j]['pf'], 'ft', j)
     if detail:
-        per = [[r['s'], r['seen'][1], r['seen'][0], (r['tok'] - r['kept']) / ct, r['t3'], r['seen'][2]]
+        per = [[r['s'], r['seen'][1], r['seen'][0], (r['tok'] - r['kept']) / ct, r['t3'], r['seen'][2] - H]
                for r in R if 'seen' in r]
         out.update(prompt_chunks=sum(x[2] for x in per), new_chunks=sum(x[3] for x in per), per=per)
     return out

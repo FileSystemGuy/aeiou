@@ -105,7 +105,18 @@ threats to validity, is [`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md); each use c
   other half over 24 seeds, outside both ways (each request's loads W1 15.2 and 18.6 %, requests +33.6
   and −23.2 %), and the corpus's two halves are as far apart (requests +28.0 %, loads W1 11.7 %, D
   0.067): 393 sessions do not split into halves alike, so the claim is that the generator reproduces
-  these 393 sessions, not that it carries to others. Those that follow are of
+  these 393 sessions, not that it carries to others. **Since 2026-12-28** (a main agent's waits in two
+  modes, `DESIGN_REVIEW.md` §3.100, "Item 74: a main agent's waits in two modes"; its growth by its
+  request's index and a sub-agent's opening from its sibling's, "Item 74: the generator's stores bias,
+  found", built on `item74-two-mode-wip`), the case's verdict rewritten, seeds 1 to 12: both links hold
+  on every measure, the abstract against the generator requests +0.8 %, loaded +1.6 %, stored +0.3 %,
+  each request's loads W1 1.3 % and D 0.017; the generator against the corpus requests +3.3 %, loaded
+  +1.9 % and stored +4.4 %, each request's loads W1 6.8 % and D 0.044, its stores W1 5.9 % and D 0.019.
+  At the 6 h steady state (brief item 97 (b), off by default, 24 seeds) the second link holds (stored
+  +5.5 %, bootstrap −2.0 % to +9.1 %; before these changes +22.4 %, outside) and the first fails on
+  G3's stores alone, +8.3 % against 7 %, as it did before them; a full positional match of the
+  generator's draws to the abstract's, which would judge the first link on equal demand, is proposed
+  ("Item 74: the build judged"). Those that follow are of
   the generator it replaced (
   `kit/agentx.py sessions`, `kit/sessions.fit.json`); since 2026-12-04 its timing too, each main
   agent's gap labelled a human's or a tool's by a classifier on the gap alone trained on the
@@ -190,12 +201,16 @@ agentx-tiered cases (40)~~ since item 83 (e) (2026-12-05) ~~`3df0395e37792767` f
 since the main agent's shared prefix and prefix breaks (2026-12-08, brief item 74)
 ~~`bbf9a96992e9aa6e` for `agentx-scout-b200` (120 sessions a copy) and `f8066dfa8c321d9d` for both
 agentx-tiered cases (40)~~ since sessions are drawn as whole corpus trees (2026-12-21, brief item
-74) `d8336d06cccfc123` for `agentx-scout-b200` (145 sessions a copy) and `25982de704b94efa` for
-both agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
+74) ~~`d8336d06cccfc123` for `agentx-scout-b200` (145 sessions a copy) and `25982de704b94efa` for
+both agentx-tiered cases (40)~~ since a main agent's waits come in two modes, its growth falls by its
+request's index, and a sub-agent opens with its sibling's prompt (2026-12-28, brief item 74)
+`41548fa4cd662015` for `agentx-scout-b200` (145 sessions a copy) and `decd46145c71ad8d` for both
+agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, ~~`read_share`, `metadata`, and `skew`
-moving~~ `read_share` moving in Scout's, and `read_share`, `metadata`, `reread`, and `skew` in both
-agentx-tiered cases' (2026-12-21). How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
+moving~~ ~~`read_share` moving in Scout's~~ `read_share` and `skew` moving in Scout's (2026-12-28), and
+`read_share`, `metadata`, `reread`, and `skew` in both agentx-tiered cases' (2026-12-21, again
+2026-12-28). How much an `aeiou run`'s ops vary from run to run on one system has not been measured.
 
 **Comparability.** Demand-level: every system under test is asked the same demand (`aeiou run
 --expect-demand`), `aeiou run` needs `--results PREFIX` and writes each lane's clocks and the

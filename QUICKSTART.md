@@ -132,19 +132,20 @@ reasons and the other limits.
 
 **What a run is.** A run is a load point on a demand clock: 1,800 s of warm-up then 1,800 s
 measured, so about an hour, plus a few minutes of planning before the start gate. Per engine,
-at seed 1, the plan is about 65 million ops: 13 million whole-file reads (73 TiB, about 20 GiB/s
-averaged over the hour), 1.9 million files written (11 TiB), 18 million `stat`s, and a million
+at seed 1, the plan is about 73 million ops: 15 million whole-file reads (84 TiB, about 24 GiB/s
+averaged over the hour), 1.8 million files written (10 TiB), 21 million `stat`s, and a million
 `unlink`s. That is the plan on ideal storage. Which tier holds a chunk follows the run (the
 order of the cache events is the run's), so on real storage the loads, stores, and unlinks
 change with its timing; the demand (the sessions, their arrival, their prompts) never changes.
-Planning one engine took 155 s and 0.55 GB on 20 threads, and four engines took 250 s and
+Planning one engine took 121 s and 0.57 GB on 20 threads, and four engines took 156 s and
 2.1 GB.
 
 The case passes when the 95 % upper bound of the p99 time to first token over the measured
 window's requests is at most 4.0 s, a placeholder until the WG sets the threshold. On ideal
 storage that bound is under 2.0 s, the compute's share of the SLA. A run whose host fell behind
 its own schedule (lateness p99 above 0.2 s) is invalid. One engine's p99 is noisy: on ideal
-storage, 2 of 12 seeds miss 4.0 s at one replica, and none at four or more. So run at least
+storage, 2 of 12 seeds miss 4.0 s at one replica, and none at four or more (measured before
+the session generator's changes of 2026-12-28, to be measured again). So run at least
 `--replicas 4`, as the WG's draft rules propose (`WGRulesToDo.md` item 52, not in force).
 
 ```
@@ -159,12 +160,12 @@ aeiou datagen --case $C --replicas 4 --root /mnt/sut/aeiou-kv
 
 # 3. the run: about an hour; the report in /mnt/results/scout-<UTC time>/
 aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
-    --expect-demand 35a1121bcf9c662b --results /mnt/results/scout
+    --expect-demand b03f7cd0f93bf87c --results /mnt/results/scout
 ```
 
 - `--expect-demand` refuses a run whose demand differs from the published one. The value is
   the `demand` line of step 1's dry run, and it depends on `--replicas` and `--seed`:
-  `d8336d06cccfc123` at one replica and seed 1, `35a1121bcf9c662b` at four.
+  `41548fa4cd662015` at one replica and seed 1, `b03f7cd0f93bf87c` at four.
 - The run's report gives the time to first token's p50, p90, p99, and the p99's bound, judged
   against the SLA. It also gives what the storage added to each request past its demand, the
   host's lateness share, the recompute time (prompts whose KV the storage could not give back

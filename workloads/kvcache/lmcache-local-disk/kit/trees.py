@@ -11,25 +11,27 @@ its own, and never an event:
 
   main, subs[]     `requests`; `first`, the first prompt's blocks, and `kept`, those of its kind's shared prefix;
                    `units`, its irregular steps in their order, a unit the steps a return ends; `growth`, the mean new
-                   blocks of a plain step; `wait` and `reply`, [mean, deviation, least, greatest] of their logs less the
+                   blocks of a plain step (a main agent's with its bands' mean over its requests divided out); `wait` and `reply`, [mean, deviation, least, greatest] of their logs less the
                    opening's (a main agent's `wait` its tool waits'); `helpers`, how many groups of them
   main             `second`, its second request's unit, where a framework's side call gives way to the conversation;
                    `wait0` and `reply0`, its first wait and reply, apart from the rest; `turns`, the positions (of the
                    request each comes before, from 1) of its human waits, those from HUMAN_S on, and `human`, their
                    [mean, deviation, least, greatest] as `wait` (2026-12-21: a main agent's waits in two modes)
   subs[]           `context`, the first prompt's blocks of the main agent's prompts before it; `at`, the main request it
-                   follows, `delay` seconds after its end; `join`, the main request that waits for it, or null
+                   follows, `delay` seconds after its end; `join`, the main request that waits for it, or null; `open`,
+                   the blocks past what it keeps its first prompt shares with the sub-agent's before it (2026-12-28)
   shared           the sub-agents' shared prefix, in blocks
 
-and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; `growth_tenths`, the main agent's plain steps
-by the tenth of its requests they fall in, over all of theirs; `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
+and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
+by the tenth of its requests they fall in, over all of theirs;~~ `growth_edges` and `growth_bands`, a main agent's plain
+steps' growth by their request's index (each band's first, from 0) against their node's (2026-12-28); `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
 `shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each, and a main
 agent's human waits apart (`human`); and `opening`, the mean log by position (`pos_edges`) against the node's own, of
 each mode.
 
 A step is `[kind, lag, share, new]`: `e` goes on from the prompt `lag` requests back, whole; `a` cuts it to `share` of
 its blocks; `s` starts over from `share` blocks, a count, of the shared prefix. `e` at lag 1 is a plain step, its
-growth drawn from `growth` and the shape; a run of them in a unit is written as its length, and those
+growth drawn from `growth` and the shape, a main agent's times its request's band; a run of them in a unit is written as its length, and those
 outside the units are what is left of `requests`.
 
 `generate` is the reference generator the KV abstracts are held to: one tree, drawn uniformly, whole, its events drawn.
@@ -52,6 +54,7 @@ PER = 4                                          # blocks a chunk, the shared pr
 HELPER = 1000000                                 # a helper's group ids begin here; a sub-agent's are below
 LONGEST = 10                                     # a helper's most requests
 POS = (1, 2, 3, 6, 11, 21, 41, 81)               # the opening's positions, each band's first request
+GROWTH = (0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000)   # a main agent's growth's bands: each one's first request index, from 0
 ENOUGH = 6                                       # the fewest values a node's own spread is taken from
 HUMAN_S = 10 ** 1.5                              # `gaps.py`'s boundary: a main agent's wait from here on is a human's
 SHARES, POOL = 101, 300
@@ -78,6 +81,11 @@ def held(ch, *sets):
 
 def band(k):
     return bisect.bisect_right(POS, k) - 1
+
+
+def growth_band(i, edges=GROWTH):
+    """The band of a main agent's request index `i` (from 0) its growth is fitted and drawn by."""
+    return bisect.bisect_right(edges, i) - 1
 
 
 def log_wait(x):
@@ -281,6 +289,12 @@ def tree(requests, main_prefix):
         for j, _ in q_(n)["after"]:
             if j in last:
                 nodes[last[j]]["join"] = i
+    before = None                                # the sub-agent before it in the tree: what its first prompt repeats past what it keeps
+    for g in subs:
+        x, h = nodes[g], q_(by[g][0])["hash_ids"]
+        keep = min(max(x["context"], x["kept"]), x["first"])
+        x["open"] = max(0, agentx.common(before, h) - keep) if before is not None else 0
+        before = h
     for h, g in sorted(parent.items()):
         first, v = q_(by[h][0]), by[g]
         a, d = first["after"][0]
@@ -386,17 +400,28 @@ def traits(trees):
     return opening, {c: {k: table(c, k) for k in ("wait", "reply", "growth", "human")} for c in CLASSES}
 
 
-def growth_tenths(trees):
-    """The main agents' plain steps by the tenth of the requests, each tenth's mean over all of theirs (1 for none)."""
-    by = [[] for _ in range(10)]
+def growth_bands(trees):
+    """The main agents' plain steps by the band of their request's index (`GROWTH`), each band's sum over their
+    nodes' means there, a ratio estimator (brief item 74, 2026-12-28; ~~by the tenth of the requests~~): the corpus
+    adds most in a session's first ten or so requests, whatever its length. The first prompt's band, and a band with
+    none, 1."""
+    num, den = [0.0] * len(GROWTH), [0.0] * len(GROWTH)
     for t in trees:
         m = t["main"]
-        for i, s in enumerate((s for u in m["units"] for s in u), 1):
-            if tuple(s[:2]) == PLAIN:
-                by[i * 10 // m["requests"]].append(s[3])
-    every_ = [x for v in by for x in v]
-    mean = statistics.mean(every_) if every_ else 0
-    return [round(statistics.mean(v) / mean, 3) if v and mean else 1.0 for v in by]
+        plain = [(i, s[3]) for i, s in enumerate((s for u in m["units"] for s in u), 1) if tuple(s[:2]) == PLAIN]
+        if not plain:
+            continue
+        mean = statistics.mean(v for _, v in plain)
+        for i, v in plain:
+            num[growth_band(i)] += v
+            den[growth_band(i)] += mean
+    return [1.0 if b == 0 or not den[b] else round(num[b] / den[b], 3) for b in range(len(GROWTH))]
+
+
+def band_mean(bands, requests, edges=GROWTH):
+    """The bands' mean over a main agent's requests 1 to `requests` - 1, where its plain steps may fall; 1 for none."""
+    v = [bands[growth_band(i, edges)] for i in range(1, requests)]
+    return statistics.mean(v) if v and statistics.mean(v) > 0 else 1.0
 
 
 def pools(trees):
@@ -437,10 +462,14 @@ def fit(path, half=None, jobs=1):
     else:
         trees = list(map(_tree, work))
     longest = max((x.pop("longest") for _, x, _ in every(trees)), default=0)
-    tenths = growth_tenths(trees)
+    bands = growth_bands(trees)
     opening, shapes = traits(trees)
+    for t in trees:                              # a main agent's growth with its bands' mean over its requests taken out
+        m = t["main"]
+        if m["growth"] is not None:
+            m["growth"] = round(m["growth"] / band_mean(bands, m["requests"]), 3)
     return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": prefix,
-            "longest": longest, "growth_tenths": tenths, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}
+            "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}
 
 
 AGAIN = 0.2                                      # the deviation of the log of what a tree gives once: a delay, a first wait
@@ -501,7 +530,7 @@ def generate(f, seed, tree=None):
                 q = sent[max(0, i - lag)]
                 if kind == "e":
                     if new is None:
-                        new = round(x["growth"] * r.choice(f["shapes"][c]["growth"]) * (f["growth_tenths"][i * 10 // x["requests"]] if c == "main" else 1)) if x["growth"] is not None else 1
+                        new = round(x["growth"] * r.choice(f["shapes"][c]["growth"]) * (f["growth_bands"][growth_band(i, f["growth_edges"])] if c == "main" else 1)) if x["growth"] is not None else 1
                     kept = max(1, min(len(q), f["longest"] - 1)) if q else 0
                     new = max(1, new)
                 else:
@@ -551,7 +580,7 @@ def generate(f, seed, tree=None):
             waited = helpers(x, c, i, last)
             each(i, last, p[0])
         return last
-    sent, done = [], {}                          # the main agent's prompts; each sub-agent's last request
+    sent, done, opened = [], {}, []              # the main agent's prompts; each sub-agent's last request; their first prompts
 
     def spawn(i, last, prompt):
         sent.append(prompt)
@@ -560,7 +589,10 @@ def generate(f, seed, tree=None):
                 continue
             own = max(sent, key=len) if b["context"] > b["kept"] else sp
             kept = min(max(b["context"], b["kept"]), len(own), b["first"])
-            first = own[:kept] + fresh(b["first"] - kept)
+            # its sibling's opening (brief item 74, 2026-12-28): the sub-agent before it, to its kept plus `open`
+            to = min(kept + b.get("open", 0), len(opened[-1]), b["first"]) if opened else 0
+            first = opened[-1][:to] + fresh(b["first"] - to) if to > kept else own[:kept] + fresh(b["first"] - kept)
+            opened.append(first)
             done[g] = node(b, "sub", g, first, kept, sp, (last, b["delay"] * math.exp(r.gauss(0, AGAIN))))
     m = t["main"]
     kept = min(m["kept"], len(pre))

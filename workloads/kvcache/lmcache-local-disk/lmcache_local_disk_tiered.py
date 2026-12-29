@@ -103,8 +103,9 @@ PLAIN, EXTEND, CUT, OVER = range(4)             # a step: a run of plain ones, `
 # a node's row. A main agent's BRANCH holds its first wait and reply, a sub-agent's or a helper's its branch's
 REQUESTS, FIRST, KEPT, UNITS, PLACES, LEFT, GROWTH, WAIT, REPLY, HELPERS, HUMAN, TURNS, BRANCH = 0, 1, 2, 3, 4, 5, 6, 7, 11, 15, 16, 20, 21
 WAIT0, REPLY0 = BRANCH, BRANCH + 2
-CONTEXT, AT, DELAY, JOIN, TOGETHER = range(BRANCH, BRANCH + 5)
-ROW, STEP = BRANCH + 5, 4
+CONTEXT, AT, DELAY, JOIN, TOGETHER, SIB = range(BRANCH, BRANCH + 6)   # SIB: `open`, its sibling's opening
+ROW, STEP = BRANCH + 6, 4
+OPENS = LANES - 1                               # a session's timeline group of its sub-agents' first prompts, past its agents' own
 LOW, HIGH = 10_000, 14_000                      # the logs `exp_` takes, in thousandths: -LOW to HIGH
 AGAIN = 200                                     # `trees.AGAIN`: the deviation of the log of what a tree gives once
 MOST = {"wait": 12_000, "reply": 11_000}        # `trees.MOST`: the greatest log drawn
@@ -138,11 +139,11 @@ def _library():
     for t in FIT["trees"]:
         trees.extend([len(nodes) // ROW, len(t["subs"]), t["shared"]])
         top = t["main"]
-        node(top, [top["second"]] if top["second"] else [], [m(top["wait0"]), -1, m(top["reply0"]), 0, 0])
+        node(top, [top["second"]] if top["second"] else [], [m(top["wait0"]), -1, m(top["reply0"]), 0, 0, 0])
         at = [b["at"] for b in t["subs"]]
         assert at == sorted(at)
         for i, b in enumerate(t["subs"]):
-            node(b, [], [b["context"], b["at"], m(b["delay"]), int(b["join"] is not None), at[i:].count(b["at"])])
+            node(b, [], [b["context"], b["at"], m(b["delay"]), int(b["join"] is not None), at[i:].count(b["at"]), b["open"]])
     nodes.extend([0] * AT + [-1] + [0] * (ROW - AT - 1))                 # the last tree's sub-agents end here
     for c in ("main", "sub"):
         pool_n.append(len(FIT["helpers"][c]))
@@ -150,7 +151,7 @@ def _library():
             assert len(g) < TURN
             pool.extend([len(nodes) // ROW, len(g)])
             for h in g:
-                node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0])
+                node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0, 0])
     return dict(trees=trees, tree_nodes=nodes, steps=steps, pool=pool, pool_n=pool_n, turns=turns)
 
 
@@ -248,7 +249,8 @@ def shape(name, doc, g4):
             "prompt's blocks and those kept; its irregular steps' place in steps, the places they may take, and their units; a plain step's "
             "blocks; a wait's and a reply's log, mean, deviation, least, greatest; helper groups; a main agent's human waits as its waits, and "
             "where its turns start in turns; then a main agent's first wait and reply, or "
-            "a branch's context, the request it follows, its delay, whether it is waited for, and how many follow it with it; × 1000 "
+            "a branch's context, the request it follows, its delay, whether it is waited for, how many follow it with it, and the blocks "
+            "its first prompt repeats past what it keeps of the sub-agent's before it; × 1000 "
             "but the counts" % ROW)
     w.param("steps", LIB["steps"], doc="[load, fitted] the irregular steps, 4 each: a kind (0 a run of plain steps, 1 an extension, 2 a cut, "
             "3 a start over; plus 4 when its unit goes on), how many requests back (or the run's length), the share kept × 1000 (or blocks), new blocks")
@@ -262,7 +264,9 @@ def shape(name, doc, g4):
     w.param("shape_n", SHAPE_N, unit="count", doc="[load, fitted] how many values that table has")
     w.param("opening", OPENING, doc="[load, fitted] a class's mean log at a request's position against its node's, wait, reply, and human wait, × 1000")
     w.param("pos_edges", FIT["pos_edges"], unit="count", doc="[load, fitted] the positions, from 1, the opening is fitted by")
-    w.param("tenths", [round(x * MS) for x in FIT["growth_tenths"]], doc="[load, fitted] the main agent's growth by tenth of its session, × 1000")
+    # ~~the main agent's growth by tenth of its session~~ (2026-12-28, brief item 74): by its request's index
+    w.param("growth_edges", FIT["growth_edges"], unit="count", doc="[load, fitted] the request indices, from 0, a main agent's growth's bands start at")
+    w.param("growth_bands", [round(x * MS) for x in FIT["growth_bands"]], doc="[load, fitted] a main agent's growth in each band against its node's, × 1000")
     w.param("cap", FIT["longest"] * BL, unit="tokens", doc="[load, fitted] the longest prompt")
     w.param("mb", FIT["main_prefix"], unit="count", doc="[load, fitted] the main agent's shared prefix in blocks")
     w.param("exp_tenths", EXP_TENTHS, doc="e^x × 10^6 at each tenth from -10, an arithmetic table")
@@ -385,7 +389,7 @@ def shape(name, doc, g4):
         share = c.let(N("share"), when(kind == PLAIN, 0, P.steps[entry * STEP + 2]))
         grown = at_(row, GROWTH) * shaped(c, N("grow_u"), who, "growth")
         if who == "main":
-            grown = grown * P.tenths[i * 10 // n] // MS
+            grown = grown * P.growth_bands[lookup(i, from_=P.growth_edges) - 1] // MS
         new = c.let(N("add"), when(kind == PLAIN, (grown + MS * MS // 2) // (MS * MS), P.steps[entry * STEP + 3]))
         c.let(N("entry"), entry + when(read, 1, 0))
         back = c.let(N("back"), max_(0, i - lag))
@@ -840,16 +844,35 @@ def shape(name, doc, g4):
                     mine = sess.index * LANES
                     tl = tl_all.group(mine)                                     # the main agent's own prompts
 
+                    tlo = tl_all.group(mine + OPENS)                            # its sub-agents' first prompts, by their number
+
+                    def opens(first_row, count):
+                        """The first prompts of the sub-agents request i sets off, built in the main agent's lane in
+                        tree order and published in the session's group `OPENS` (brief item 74, 2026-12-28): one lane
+                        publishes them, in its own order, so a sub-agent's prompt never follows the run. Each is cut
+                        from the main agent's longest so far when it has its context, else from the sub-agents'
+                        shared prefix; one with `open` takes the sub-agent's before it to its kept plus `open`."""
+                        with sess.loop("so", count) as k:
+                            r = sess.let("so_row", first_row + k)
+                            ctx, kp = at_(r, CONTEXT), at_(r, KEPT)
+                            ln = sess.let("so_fl", at_(r, FIRST))
+                            has = sess.let("so_has", ctx > kp)
+                            keep = sess.let("so_fkp", min_(ln, min_(max_(ctx, kp), when(has, sess.ref("m_bl"), spl))))
+                            no = sess.let("so_no", r - row - 1)                 # its place among the session's sub-agents
+                            to = sess.let("so_to", when(no > 0, min_(min_(keep + at_(r, SIB), tlo.entry(no - 1, "len")), ln), 0))
+                            base = when(to > keep, tlo.entry(no - 1, "seq"), when(has, tl.entry(sess.ref("m_bi"), "seq"), shared(1, spl)))
+                            cut = max_(to, keep)
+                            sq = sess.let("so_fsq", cat(prefix(base, cut), fresh(ln - cut)))
+                            sess.publish(tlo, len=ln, seq=sq, kept=keep)
+
                     def sub(b, t, r):
-                        """A sub-agent: its first prompt cut from the main agent's longest so far when it has its
-                        context, else from the sub-agents' shared prefix."""
+                        """A sub-agent: its first prompt as `opens` built it."""
                         later(b, t, r)
-                        ctx, kp = at_(r, CONTEXT), at_(r, KEPT)
                         n2 = b.let(t + "n", at_(r, REQUESTS))
-                        ln = b.let(t + "fl", at_(r, FIRST))
-                        has = b.let(t + "has", ctx > kp)
-                        keep = b.let(t + "fkp", min_(ln, min_(max_(ctx, kp), when(has, sess.ref("m_bl"), spl))))
-                        sq = b.let(t + "fsq", cat(prefix(when(has, tl.entry(sess.ref("m_bi"), "seq"), shared(1, spl)), keep), fresh(ln - keep)))
+                        no = r - row - 1
+                        ln = b.let(t + "fl", tlo.entry(no, "len"))
+                        keep = b.let(t + "fkp", tlo.entry(no, "kept"))
+                        sq = b.let(t + "fsq", tlo.entry(no, "seq"))
                         agent = mine + (r - row) * NODE
                         with b.loop(t + "i", n2) as j:
                             its = helpers(b, t, "sub", r, j, agent, tl_all)
@@ -864,6 +887,7 @@ def shape(name, doc, g4):
 
                         def then():
                             sets()
+                            opens(nxt, subs)
                             branches(sess, "", "s", subs, nxt, sub)
                         sent(sess, "m_", "main", tl, row, i, (f0, f0s, fk), (P.mb, shared(0, P.mb)), then, human=True)
                     sess.demand(tree=tree)                                    # the session's tree, last for the same reason

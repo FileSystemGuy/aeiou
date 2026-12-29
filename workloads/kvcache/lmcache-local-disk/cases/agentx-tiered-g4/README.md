@@ -12,12 +12,14 @@ expert parallel", 2026-12-05).
 
 ## Characteristics
 
-At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-21, sessions drawn as whole
-corpus trees, brief item 74; the same sessions as `agentx-tiered`, its load point and saturated
-engine): 1,606,676 ops, 720,228 `stat` (every lookup and store stats each tier), 246,222 `open`
-and as many `close`, 135,170 whole-file reads of 32 MiB from the two tiers together (4.1 TiB; the
-split between G3 and G4 is not in the shape), 111,052 files written and renamed into place,
-55,526 to each tier (3.4 TiB), 36,729 `unlink`s, one `mkdir`. 0.61 of the bytes read, 5.1 metadata calls a data call, nearly every read a re-read of a file this
+At seed 1 and one replica ([`shape.json`](shape.json), measured ~~2026-12-21, sessions drawn as whole
+corpus trees~~ 2026-12-28, a main agent's waits in two modes, its growth by its request's index, and a
+sub-agent's opening from its sibling's, brief item 74; the same sessions as `agentx-tiered`, its load
+point and saturated engine): ~~1,606,676~~ 1,790,217 ops, ~~720,228~~ 748,398 `stat` (every lookup
+and store stats each tier), ~~246,222~~ 292,734 `open` and as many `close`, ~~135,170~~ 170,404
+whole-file reads of 32 MiB from the two tiers together (~~4.1~~ 5.2 TiB; the split between G3 and G4
+is not in the shape), ~~111,052~~ 122,330 files written and renamed into place, ~~55,526~~ 61,165 to
+each tier (~~3.4~~ 3.7 TiB), ~~36,729~~ 41,286 `unlink`s, one `mkdir`. 0.61 of the bytes read, 5.1 metadata calls a data call, nearly every read a re-read of a file this
 run wrote, the reads skewed. G3 (960 GB) is small enough to evict within the run and G4 (7.68 TB)
 serves what it dropped; both sizes are this project's, not the WG's.
 [`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these parameters, and the case's row
@@ -42,10 +44,11 @@ at W + M), where the capture has 7 or 8, and ~~12.8~~ 2.2 chunks read for each f
 either, where it has 0.86 (other sizes and sessions), follow from rules read from the source (the
 lookup's, the load's).
 
-**Reproducibility.** Demand ~~`625f8b5e2e2c5331`~~ ~~`82bf35b206736a5d`~~ `25982de704b94efa` at seed 1 and one replica,
+**Reproducibility.** Demand ~~`625f8b5e2e2c5331`~~ ~~`82bf35b206736a5d`~~ ~~`25982de704b94efa`~~ `decd46145c71ad8d` (2026-12-28) at seed 1 and one replica,
 the same as `agentx-tiered`'s; plan fingerprint ~~`df6515830331f288` (`DESIGN_REVIEW.md` §3.100,
 "Item 87: the group statement")~~ ~~`5448473a5c6b0be4` (2026-12-04, stage 4 of brief item 83 (i))~~
-`c81610ac628d908c` (2026-12-21, brief item 74's session trees); across seeds `stable = false`,
+~~`c81610ac628d908c` (2026-12-21, brief item 74's session trees)~~ `77a3dd1a2059d566` (2026-12-28, its
+two-mode waits, growth by index, and openings); across seeds `stable = false`,
 `read_share`, `metadata`, `reread`, and `skew` moving.
 
 **Comparability.** Demand-level, as the mechanism's; a run places G4 with `--endpoint kv4=DIR`,

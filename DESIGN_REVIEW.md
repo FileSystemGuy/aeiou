@@ -19259,3 +19259,168 @@ measured against its full walk. Test first: `test_kv_history_starts_at_a_steady_
 (both abstracts: the demand and the judged requests unmoved; inert at H_c 0; on G3 no history
 read in the cache-only stretch; less written when H_c is shorter). Next, step C: the case sets
 H_eq, H_c, and h, and is calibrated on them.
+
+**Item 74: the generator's stores bias, found; a main agent's growth by position and a sub-agent's
+opening from its sibling, decided (2026-12-27 and 12-28; the user's "Let's do option 1", then "yes,
+run the session-age comparison", "yes, run the link-2 verdict then cross-group reuse", and "Yes,
+start step 1 in the repo with position bands, beginning with the design notes, and include
+sub-agent openings").** *The finding.* The verdict on B at the 6 h steady state (12 seeds, B's
+abstract against `heldout.py point`'s full walk) ~~holds link 1 but~~ fails link 1 on G3's stores alone
+(+7.2 % ± 18.3 % against a band of 7 %, first misread as holding; corrected 2026-12-28) and fails link 2 on G3's stores:
++18.4 %, bootstrap [+8.5, +26.6], and each request's stores W1 17 % (bands 7 % and 10 %). On 24
+seeds, +22.4 % [+13.7, +26.0], W1 19.6 %; requests +2.4 % and loads +3.7 % hold. All measurements
+below are in scratch (`/tmp/claude-1000/s/690251795918/scratchpad/c74/`), pooled over 24 seeds
+(or 12 where said), every side on the same sessions (`--match`).
+
+*What it is not.* (1) Not timing: the demand-clock lags between a chunk's uses match. (2) Not the
+cliff of a small G3: the corpus's stores against G3's size, ×0.5 to ×2 of the case's 7.68 TB
+(12 seeds), are 4.70, 2.19, 1.29, 1.00, 0.82, 0.68, 0.58, 0.50 (×0.5, 0.75, 0.9, 1, 1.1, 1.25,
+1.5, 2), steep below the case's size and flattening above ×1.25; the generator's excess over the
+corpus is 13 to 18 % at every size from ×0.9 to ×2, and recompute's grows (+49 % at ×2).
+(3) Not G2: at ×1.5 to ×4 of G2, `g2_no_room` vanishes and the excess stays (stores +19 %,
+recompute +13 to +16 %); the generator's doubled `g2_no_room` is its heavier prompt-size tail
+(p90 1,560 chunks against 1,467), a consequence, not the cause. (4) Not a few huge sessions: the
+corpus is heavy-tailed (its top 5 % of sessions hold a third of its distinct blocks), but in the
+judged window the top 1 % carry 2 % of the stores and a seed's stores do not follow how many it
+drew (r 0.12); a seed's ±25 % is the draw of which ~120 trees arrive when (r 0.79 in-sample).
+So the excess is in the demand, not in the caches.
+
+*What it is.* (1) **Where a main agent's growth falls.** Over whole trees the generator's main
+agents send the corpus's new blocks (−1.5 %; by tree size 0.98 to 1.00, the 20 largest −4.4 %),
+but `growth_tenths` places a node's growth by the tenth of its session, and the corpus's falls by
+the request's index: large in its first ten or so requests, then less. By index (0 the first),
+the generator against the corpus: 0.94 (1), 0.62 (2), 0.86 (3–4), 0.92 (5–9), 1.02 (10–19),
+1.13 (20–49), 1.08 (50–99), 0.98 (100–199), 0.94 (200–499), 0.92 (500–999), 0.90 (1,000 on); by
+tenths of each session, within ±10 % with no trend, so the fit was right in its own terms. A
+session is issued only for its first 7 h, mostly its first 200 or so requests, so the overshoot
+at 20–99 dominates: in the judged window the main agents' new blocks are +6 %, and since what is
+added early stays in every later prompt, the prompts are 4 % longer, and stores, loads, and G2's
+pressure follow. (2) **Content another group sent.** The generator draws everything past a
+request's `kept` fresh, while the corpus sends 13 % of its new chunks a second time past `kept`
+(244 k chunks at seed 1): a sub-agent's later requests extending the main agent's prompts
+(116 k, the main agent's conversation going on under a sub-agent's label, `kit/trees.py`'s
+`rows_of` keeps the trace's labels), a helper's first prompt repeating an earlier helper's (77 k),
+and a sub-agent's first prompt repeating an earlier sibling's (44 k). Of a sub-agent's first
+prompts' new blocks past `kept`, 55 % repeat its latest earlier sibling's, 23 % the session's first
+sub-agent's, 60 % the best of all; of a helper's, 20 %, almost never the latest's.
+
+*What the prototypes gave* (24 seeds, generator ÷ corpus; continuity against the corpus regrouped):
+
+| | old | growth bands | + sub-agent and helper openings | continuity | continuity + bands + openings |
+|---|---|---|---|---|---|
+| prompt chunks | 1.042 | 0.984 | 0.984 | 1.031 | 0.973 |
+| G3 stores | 1.224 | 1.027 | 1.009 | 1.210 | 0.955 |
+| G3 loads | 1.037 | 0.970 | 0.964 | 1.016 | 0.957 |
+| recompute | 1.275 | 0.938 | 0.936 | 1.283 | 0.881 |
+| link 2 | outside | holds (stores [−4.8, +5.9], W1 5.4 %) | holds ([−6.3, +4.1], W1 4.8 %) | outside | holds, low ([−11.6, −2.4]) |
+
+The growth bands: each band's growth from the corpus's main agents' requests from index 2 on
+against their node's mean, a ratio estimator, each node's factors renormalized over its positions
+so its total stays. The openings: a sub-agent's first prompt the latest sibling's to its `kept`
+plus a share of its new blocks drawn from the corpus by size, a helper's the prefix of a random
+earlier helper's. Continuity (`c74/cont/cont.py`): a request joins the group whose idle latest
+prompt it extends by 90 % and beats its own label's by 64 blocks, in the fit and the corpus alike.
+
+*Decided.* (a) **A main agent's plain step grows by its request's index**, `growth_edges` (from 0:
+0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1,000) and `growth_bands`, each band's mean of the
+corpus's plain steps there against their node's `growth`, a ratio estimator (the first two bands
+1: the first prompt and the second request's own unit), in place of `growth_tenths`; a node's
+`growth` is its plain steps' mean with its bands' mean over its positions 2 to n − 1 divided out,
+so a tree's total holds. (b) **A sub-agent's first prompt repeats its previous sibling's** (the
+sub-agent before it in the tree, the order they start in) up to its `kept` plus `open` blocks,
+`open` the corpus's own (its first prompt's common prefix with that sibling's, less its `kept`,
+at least 0), a value of the tree taken whole, as the rest of a tree is, not drawn; in the abstract
+the session's main lane builds each sub-agent's first prompt when it sets the sub-agent off, in
+tree order, and publishes it in a group of the session's own, which the sub-agent reads by its
+number: one lane publishes, in its own order, so the demand does not follow the run (the main
+agent's entries, which a sub-agent's context is read from, are kept the same way). The tree row
+gains `open`, the contract nothing.
+
+*Not decided, and why.* A helper's opening needs the helper's type (the same tool's system
+prompt), which the corpus does not name; a random earlier helper recovers 38 % of it. Continuity
+grouping rests on behaviour of the framework inferred from block ids, and on top of the rest it
+undershoots. Both stay threats (`BENCHMARK_DESIGN.md` §11). Two questions for the user and the WG
+came out of it: (1) **sessions outlive the window**: the corpus's sessions last 2.8 h at the median
+and 47 h at p90 (largest idle gap p75 8 h), so 52 % of its new blocks come after a session's
+seventh hour, which no run issues (arrivals over [−6 h, +1 h]); the traffic of a session resumed
+after a long idle is absent from both the generator and the corpus runs; (2) **G3's and G2's sizes**
+are the WG's, and the case sits just above the knee of the corpus's curve.
+
+*Lessons.* A prototype that drew from the generator's own random stream reshuffled every draw of
+the session after it: pooled requests moved 3 % and stores 5 %, which a variant's own effect is
+then lost in; each addition takes a stream of its own. A causal test on 6 seeds (the corpus with
+its cross-group reuse removed, stores 1.06) was luck; on 24 seeds 1.125.
+
+*Order*, each checked before the next: (A) the fit and `trees.generate`, red then green; (B) both
+abstracts, and link 1 on matched sessions; (C) the verdict, links 1 and 2, at the steady state on
+24 seeds, every shape measured again and shown to the user before any push; (D) the READMEs'
+Fidelity, the design files, and the full check.
+
+**Item 74: the build judged, link 1's stores, and a full positional match proposed (2026-12-28;
+the user's "run that check on the abstract and generator" and "let the lane run finish, then
+record the full positional match").** *The verdict on the build* (both changes above in the fit,
+`trees.generate`, and both abstracts; B at the 6 h steady state, 24 seeds a side, `--match`;
+scratch `c74/v2/`): link 2 holds on every measure, G3's stores +5.5 %, bootstrap [−2.0, +9.1]
+(band 7 %), each request's stores W1 4.2 %, loads −1.0 %, requests +2.4 %. Link 1 fails on G3's
+stores alone, +8.3 % ± 10.6 % against 7 %; its loads +0.7 %, requests −0.5 %, each request's loads
+W1 2.3 %. It failed before the build as well (+7.2 % on 12 seeds); the build's seeds 1 to 12 alone
+give +5.4 %, inside. Seed by seed the abstract stores 8.1 % more than the generator (a paired
+log-ratio, t 2.0, bootstrap [+0.5, +16.6]) and makes 3 % fewer new chunks.
+
+*What `--match` matches.* Each session's arrival and its tree, drawn by the runner's keys
+(`heldout.abstract_sessions`), and nothing inside the session: the generator draws its waits,
+fresh blocks, and lengths from Python's `random.Random`, the abstract from its positional keys,
+each deterministic and neither the other's stream. So a session judged on one side may end before
+the window on the other (about 40 of 170 in the window are on one side only), requests a seed
+differ by −22 % to +30 %, and no request can be compared with its counterpart.
+
+*The lane check* (scratch `c74/lane/`: `heldout.py` copied with each judged request's group and its
+index in the group, 12 seeds, every run equal to the verdict's): the abstract's judged requests
+against the generator's by lane, new chunks a request, a session bootstrap. The main agent's first
+prompt is equal (45.03 both); by growth band, 2 to 199, 1.19, 1.20, 0.84, 0.84, 0.99, 1.14, 1.19;
+a sub-agent's first prompt 1.10 [0.83, 1.41], its later ones 0.94, helpers 0.95. Every interval
+holds 1 but band 10 to 19's ([0.72, 0.99], one of thirteen). So no difference of content is found,
+and none of 15 to 20 % in one band can be ruled out: independent draws give intervals ±20 to 50 %
+wide on 12 seeds.
+
+*Proposed, not decided: a full positional match.* The generator, in a second mode, draws every value
+the abstract draws by the runner's keys: the same site (the `let` or `array` the value is bound
+to, `sites: "binding"`), the same loop indices, and the runner's own distribution algorithms, as
+`abstract_sessions` does for two sites now. Both sides then hold the same demand request by
+request, and link 1 becomes exact: a difference of demand is reported at the first unequal request
+(its prompt, `kept`, and demand-clock start), and the engine model alone is judged on equal demand.
+*Its drawbacks.* (1) Blind spots shared: the runner's samplers ported bit for bit, so a sampler's
+bias is on both sides; and the generator, to draw the same values, draws the same quantities at
+the same sites, mirroring the abstract's structure rather than the model's meaning, so a misreading
+of the model built into that structure is copied rather than caught. (2) The generator stops being
+a sandbox: a prototype (this week's bands and openings, each an hour in Python) first decides its
+sites as the abstract would, and what the abstract states awkwardly (the openings' group, because
+the demand never follows the run) is modelled the awkward way, which hides the distance between
+the ideal model and what the contract can state, today a difference link 1 shows. (3) A tax: every
+change of the abstract's draws, a rename of a binding among them, is made twice; a mismatch fails
+every request, loudly. (4) Floating point: a draw through `ln` or `exp` is bit-equal only on one
+libm, and one ulp may move a rounded block count and the session after it; goldens hold it, as
+`schema/glob-cases.json` holds the glob. (5) The bands: link 1's noise falls sharply, so 2 sd and
+7 % are set again and the verdicts before and after are not compared; the cache's cliff still
+amplifies small differences of the engine model's timing. (6) Speed: a key's hash a draw against
+`random.Random`'s step, slower by an unmeasured factor (2 to 5 guessed). (7) Link 2 is unchanged:
+the corpus is not drawn. *Recommended: both modes.* The free generator, independent draws, for
+design and as the check of diversity, judged statistically now and then; the matched one for an
+exact link 1. The samplers' risk (1) is what remains, met by goldens of the runner's samplers.
+~~Awaiting the user's decision;~~ **Held for the future** (the user, the same day: with nearly every
+fidelity problem fixed the full match is not needed now; it is taken up again if fidelity is lost);
+link 1's stores, meanwhile, stand as found.
+
+*The case at its default start, and the shapes* (the user's "go on to the shapes and the full
+check", the same day). The case's verdict at H 0, 145 sessions a copy, seeds 1 to 12
+(`point.verdict.json` rewritten; it was of 2026-12-21, before this branch's two-mode waits): both
+links hold on every measure, the first requests +0.8 %, loads +1.6 %, stores +0.3 %, each request's
+loads W1 1.3 %; the second requests +3.3 %, loads +1.9 %, stores +4.4 % (bootstrap [−3.9, +10.9]),
+loads W1 6.8 % and D 0.044, stores W1 5.9 %. The three KV shapes measured again (`aeiou-catalog
+write`): Scout's ops +7 % on the shape of 2026-12-21 (reads +0.5 % and writes −1.2 % on this
+branch's last), its floor's p99 at seed 1 0.82 s (bound 0.86 s, +16 % on the branch's last), its
+skew 0.098, `uniform` at the boundary 0.1 where it was `skewed`; the tiered cases' reads −3.8 % and
+−1.9 %. Demand at seed 1 `41548fa4cd662015` (Scout; `b03f7cd0f93bf87c` at four replicas) and
+`decd46145c71ad8d` (both tiered cases). `sessions_copy` stands at 145, calibrated on 2026-12-21's
+demand: its ladder is to be measured again, 48 seeds pooled, before the branch is merged; the
+READMEs and `QUICKSTART.md` say so where they quote it.

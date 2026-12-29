@@ -931,6 +931,29 @@ def test_heldout_point_counts_a_load_point_s_tiers_in_the_judged_window(monkeypa
     assert r.returncode == 2 and "--params" in r.stderr
 
 
+def test_heldout_point_walks_a_history_before_time_zero(monkeypatch, session_fit):
+    """`heldout.point` with H (brief item 97 (b), 2026-12-27): as the KV abstract, ARR = sessions_copy × (H + W + M)
+    ÷ life_s sessions arrive over [-H, W + M], every request of the history walked in full (the reference the
+    steady-state start is judged against, not that start's cache-only stretch), and the window and each judged
+    request's time on the demand clock, [W, W + M). So a history H before a warm-up W is a warm-up H + W with no
+    history, its clock H later: the same counts, the window and the times moved by H."""
+    ho = _kit(monkeypatch, "heldout")
+    fit = json.loads(session_fit[1].read_text())
+    base = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000,
+                prefill_b_ns=1000, prefill_c_fs=0, decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4,
+                g1_window_bytes=0, chunk_bytes=1, g2_bytes=8, g3_bytes=1 << 20)
+    cold = ho.point(fit, 1, detail=True, **base)
+    warm = ho.point(fit, 1, detail=True, **dict(base, history_s=1800))       # the same rate, over a span three times as long
+    assert warm["window"] == cold["window"] == [300, 900]
+    assert warm["sessions"] == 3 * cold["sessions"] == 36 and warm["requests"] > 0
+    assert all(300 <= x[5] < 900 for x in warm["per"]) and len(warm["per"]) == warm["requests"]
+    long = ho.point(fit, 1, detail=True, **dict(base, warmup_s=2100))
+    assert long["window"] == [2100, 2700] and long["sessions"] == warm["sessions"]
+    assert {**long, "window": None, "per": None} == {**warm, "window": None, "per": None}
+    assert [x[:5] + [x[5] - 1800] for x in long["per"]] == warm["per"]
+    assert warm != cold
+
+
 def test_heldout_lanes_reads_a_corpus_session_as_the_abstract_s_lanes(monkeypatch):
     """`heldout.lanes` (brief item 74, step 3): a corpus session in the abstract's terms. The corpus
     records each request's agent but not what it waited for, so the waits are inferred as the fit

@@ -163,12 +163,14 @@ closer one. That detours are tools' own requests is a guess: the corpus has no t
 - `trees`: the trees.
 - `tree_nodes`: a row a node. It holds the node's requests, first prompt, irregular steps, a plain
   step's growth, its waits' and replies' log mean, deviation, and bounds, its helper groups, and
-  as a branch: its context, the request it follows, its delay, and whether it is waited for.
+  as a branch: its context, the request it follows, its delay, whether it is waited for, and
+  `open` (built 2026-12-28 on `item74-two-mode-wip`), the blocks its first prompt repeats of its previous sibling's (4.6).
 - `steps`: the irregular steps.
 - `pool` and `pool_n`: the helper groups.
 - `shapes`, `shape_at`, `shape_n`: each class's standardized shape of waits, replies, and growth.
 - `opening` and `pos_edges`: the mean by a request's position.
-- `tenths`: the main agent's growth by tenth of its session.
+- ~~`tenths`: the main agent's growth by tenth of its session.~~ `growth_edges` and `growth_bands`
+  (built 2026-12-28): the main agent's growth by its request's index (4.5).
 - `cap`: the longest prompt.
 - `human_ms`: the boundary between the two modes, 4.3.
 
@@ -194,6 +196,34 @@ load from storage, or into a recompute.
 of the demand, the same on every system under test. A request is judged when its demand-clock
 start lies in the judged window [W, W + M], so every system is judged on the same requests,
 whatever its speed. The pairing in §7 depends on this.
+
+**4.5 Where a main agent's growth falls** (decided and built 2026-12-28 on `item74-two-mode-wip`, not yet merged). A main agent's
+plain step adds new blocks drawn from its node's mean growth and the class's shape, times a factor
+for where the step falls. ~~The factor was the session's tenth (`growth_tenths`).~~ The factor is
+the request's index, in bands (from 0: 0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1,000), each
+band's growth in the corpus against its node's mean; a node's mean is stored with its bands' mean
+over its positions divided out, so each tree keeps its total.
+
+**Why.** The corpus's main agents add most in their first ten or so requests, whatever the
+session's length, then less. By tenths a long session had its opening ramp stretched over hundreds
+of requests and a short one compressed: against the corpus, the generator sent 6 to 38 % too
+little at requests 1 to 9, 8 to 13 % too much at 20 to 99, and 6 to 10 % too little from 200 on,
+while each tree's total was right. A run issues a session's first hours only, mostly its first
+200 or so requests, so the overshoot dominated the judged window: new blocks +6 %, and, since
+what a main agent adds stays in every later prompt, prompts +4 % and G3's stores +22 %, outside
+the 7 % band. By index, in scratch: stores +2.7 %, bootstrap [−4.8, +5.9] (`DESIGN_REVIEW.md`
+§3.100, "Item 74: the generator's stores bias, found"). Built with 4.6, at the 6 h steady state on
+24 seeds: stores +5.5 %, bootstrap [−2.0, +9.1], each request's stores W1 4.2 % ("Item 74: the
+build judged").
+
+**4.6 A sub-agent's first prompt repeats its sibling's** (decided and built 2026-12-28 on
+`item74-two-mode-wip`, not yet merged).
+In the corpus, 55 % of the new blocks of a sub-agent's first prompt past what it keeps are its
+previous sibling's: sub-agents of one kind are given the same opening, and siblings form chains.
+The tree carries each sub-agent's own count (`open`), and its first prompt is its previous
+sibling's to its `kept` plus `open` blocks, the rest new. Those blocks are already in a cache when
+it starts, a hit across agents that a storage system sees. The abstract builds each sub-agent's
+first prompt in the session's main lane, in tree order, so its content never follows the run.
 
 ## 5. The system model
 
@@ -549,6 +579,16 @@ looser than a test of the means, and the generator differs from the corpus by D 
 - **One corpus.** 393 sessions of one agent (Claude Code), whose prompts were sized by Claude's
   tokenizer and context, are served here by another model (Scout, in the use case). Generalising to other agents or
   users is not claimed (4.1). More corpora are sought (`README.md`, "please send us yours").
+- **Content another agent sent, in part.** The corpus sends 13 % of its new chunks a second time
+  past what a request keeps of its own group. The sub-agents' openings (4.6) are modelled. Not
+  modelled: a helper repeating an earlier helper of its kind (the corpus names no kind), and a
+  sub-agent's later requests that extend the main agent's prompts (the main conversation going on
+  under a sub-agent's label, inferred from block ids). The second is the largest share; regrouping
+  requests by which prompt they extend undershot in scratch, so the trace's labels are kept.
+- **Sessions outlive the window.** Half the corpus's sessions last over 2.8 h and a tenth over
+  47 h, with idle gaps of hours; 52 % of the corpus's new blocks come after a session's seventh
+  hour, which a run never issues. A session resumed after a long idle, its context long gone from
+  every tier, is absent from the demand (6.4's steady state, below, has the same root).
 - **The human label is inferred** by a classifier that is right 89 % of the time [2].
 - **The compute constants** are each case's, and interim until measured (§3, §9). Every zero
   point and the calibration depend on them.

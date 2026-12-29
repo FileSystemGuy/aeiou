@@ -1893,7 +1893,26 @@ numbers; the order is this note's.
     106 s at 7,200 s, the giant prefills an hour flat), likely because `life_s` is E[min(L,
     1,800 s)] whatever M is; 8 replicas at seed 1 behave as 8 seeds (2.26 s). **Next:** measure
     E[min(L, M)] for M 3,600 and 7,200 s and decide whether `life_s` follows M; calibrate on 48
-    seeds pooled; then (C)'s catalog write, moved shapes shown, and (D).
+    seeds pooled; then (C)'s catalog write, moved shapes shown, and (D). **The stores bias, found, and
+    two changes decided 2026-12-28** (`DESIGN_REVIEW.md` §3.100, "Item 74: the generator's stores
+    bias, found"): on the steady-state start link 2 fails on G3's stores (+22.4 % over 24 seeds),
+    not from the caches (flat over G3 ×0.9 to ×2 and G2 ×1 to ×4) but from the demand: (a) a main
+    agent's growth placed by the tenth of its session instead of its request's index, (b) content
+    another agent sent. Decided: growth by index bands (`growth_edges`, `growth_bands`), and a
+    sub-agent's first prompt its previous sibling's to `kept` plus the corpus's own `open`; in
+    scratch both together hold link 2 (stores +0.9 %, W1 4.8 %). Building: (A) fit and generator,
+    (B) abstracts and link 1, (C) the verdict at the steady state and the shapes, (D) READMEs and
+    check. Left as threats: helper openings, the main conversation under a sub-agent's label, and
+    sessions outliving the window (52 % of new blocks after a session's seventh hour).
+    **Built and judged 2026-12-28** (`DESIGN_REVIEW.md` §3.100, "Item 74: the build judged"): link 2
+    holds (stores +5.5 %, bootstrap [−2.0, +9.1]); link 1 fails on stores alone (+8.3 % against 7 %),
+    as it did before the build, and a check by lane finds no difference of content at its power.
+    **Proposed, not decided: a full positional match**, the generator drawing every value by the
+    runner's keys in a second mode, so link 1 judges equal demand request by request; its
+    drawbacks (shared blind spots, the generator no longer a sandbox, every draw kept twice,
+    floating point, the bands set again) in the note; both modes recommended.
+    **Held for the future** (the user, 2026-12-28): not needed while fidelity holds; taken up again
+    if it is lost.
 
 75. **A cache construct, a stack of tiers (decided by the user 2026-11-10, `DESIGN_REVIEW.md`
     §3.99 note "The generator in the abstract, a shared tier, and events between runners"; not
