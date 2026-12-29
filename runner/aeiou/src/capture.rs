@@ -1031,14 +1031,18 @@ fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
 //            command may be forked by then and held before its `exec`: it is let go unrun.
 //   RUNNING  the command's to take: passed on to it, unless a terminal sent it, which the whole
 //            foreground process group got. The tool goes on until the command ends.
-//   WRITING  the command and what it left have ended: the record is written whatever comes.
+//   WRITING  the command and what it left have ended: the record is written whatever comes, but a
+//            SIGQUIT, which ends the tool at once.
 //
 // The record's `interrupted` is the first signal that asks for an end (`ENDS`). A sender that
 // signals the tool and the command both (a scheduler signalling every process of a step) has the
 // command take it twice: the tool cannot know it was sent both.
 
 /// The signals that ask the capture to end.
-const ENDS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
+const ENDS: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM];
+/// Those with a meaning of the command's own (a scheduler's warning before its time limit, a
+/// checkpoint asked for), which would end the tool uncaught: passed on, and they interrupt nothing.
+const PASSED: [libc::c_int; 2] = [libc::SIGUSR1, libc::SIGUSR2];
 
 /// The signals caught and not yet acted on, by bit `signo - 1`: those a process sent, and those the
 /// kernel did (a terminal's).
@@ -1097,6 +1101,14 @@ fn children_of(pid: i32) -> Vec<i32> {
         }
     }
     out
+}
+
+/// strace's command: its child once it has `exec`ed, since before that it is strace itself, which
+/// a signal would end before the command could take it.
+fn tracee_of(strace: i32) -> Vec<i32> {
+    let exe = |p: i32| std::fs::read_link(format!("/proc/{p}/exe")).ok();
+    let own = exe(strace);
+    children_of(strace).into_iter().filter(|&k| own.is_none() || exe(k) != own).collect()
 }
 
 /// The command forked and held before its `exec` until `release` (the write end of a pipe the
@@ -1504,7 +1516,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
 
     let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
     let command_rec = json!({"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": unsafe { libc::getuid() }, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0});
-    for s in ENDS {
+    for s in ENDS.into_iter().chain(PASSED) {
         catch(s);
     }
     // the directory this capture's from here, its record saying what a killed one leaves
@@ -1769,13 +1781,13 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             // a terminal's signal reached the command's process group already; one sent to
             // this process alone (kill, a launcher, a scheduler's time limit) is passed on
             if !terminal {
-                let mut kids = if ebpf { vec![pid] } else { children_of(pid) };
+                let mut kids = if ebpf { vec![pid] } else { tracee_of(pid) };
                 for _ in 0..100 {
                     if !kids.is_empty() {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(10));
-                    kids = children_of(pid);
+                    kids = tracee_of(pid);
                 }
                 for k in kids {
                     unsafe { libc::kill(k, sig) };
@@ -1785,6 +1797,10 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         if r <= 0 {
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+    // WRITING
+    if !crate::signals::at_start().ignored(libc::SIGQUIT) {
+        unsafe { libc::signal(libc::SIGQUIT, libc::SIG_DFL) };
     }
     let status = status.expect("the command's status");
     ended.status = Some(status);

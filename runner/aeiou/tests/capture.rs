@@ -389,6 +389,33 @@ fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Every signal that would end the tool is caught and passed on to the command, whose own
+/// handler decides (RC2 review, C11): a dropped session's SIGHUP, SIGQUIT, and the SIGUSR1 and
+/// SIGUSR2 a scheduler sends for a checkpoint, which interrupt nothing.
+pub fn the_signals_sent_to_the_tool_reach_the_command(exe: &Path, source: &str) {
+    let d = tmp(&format!("sigs-{source}"));
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    for (signo, name, ends) in [(libc::SIGHUP, "HUP", true), (libc::SIGQUIT, "QUIT", true), (libc::SIGUSR1, "USR1", false), (libc::SIGUSR2, "USR2", false)] {
+        let (out, ready, got) = (d.join(name), d.join(format!("ready-{name}")), d.join(format!("got-{name}")));
+        let script = format!("trap 'echo x >> {}; exit 7' {name}; touch {}; i=0; while [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done", s(&got), s(&ready));
+        let child = start(exe, source, &root, &out, &[], &["sh", "-c", &script]);
+        wait_for("the command never started", 60, || ready.exists());
+        unsafe { libc::kill(child.id() as i32, signo) };
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(7), "{name}: {:?} {}", o.status, text(&o).1);
+        assert_eq!(std::fs::read_to_string(&got).unwrap(), "x\n", "{name}");
+        let rec = record(&out);
+        assert_eq!(rec["exit"], serde_json::json!({"status": 7}), "{name}");
+        assert_eq!(rec["interrupted"], if ends { serde_json::json!(format!("SIG{name}")) } else { Value::Null }, "{name}");
+    }
+}
+
+#[test]
+fn every_signal_sent_to_the_tool_reaches_the_command() {
+    the_signals_sent_to_the_tool_reach_the_command(Path::new(bin()), "strace");
+}
+
 /// A signal before the command starts (here, while an anchor waits on an endpoint that never
 /// answers) ends the tool: nothing is started, and the directory can be given again (RC2
 /// review, C12).
@@ -400,7 +427,7 @@ pub fn a_signal_before_the_start_starts_nothing(exe: &Path, source: &str) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/bucket", l.local_addr().unwrap());
     let (out, ran) = (d.join("cap"), d.join("ran"));
-    for signo in [libc::SIGINT, libc::SIGTERM] {
+    for signo in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         let child = start(exe, source, &root, &out, &["--requests", "none", "--endpoint", &url], &["touch", s(&ran)]);
         // the anchor's connection: the checks are done, the command not started; its
         // time limit is 10 s, and unloading the probes on a busy host takes some

@@ -925,3 +925,13 @@ from the tag. A fix that moves a published number is not here until the user has
   and the signal then sent to it.
 - **Fix:** Every wait before the start ends at a signal, and the command is not run.
 - **Evidence:** 10.5 s under strace and 10.8 s under eBPF before, about 1.2 s after.
+
+## 83. SIGHUP, SIGQUIT, SIGUSR1, and SIGUSR2 killed the capture and left the command
+
+- **Where:** `runner/aeiou/src/capture.rs`.
+- **Found by:** The same review; a closed terminal is a SIGHUP.
+- **Defect:** Only SIGINT and SIGTERM were caught, so the others ended the tool with no record
+  while the command ran on.
+- **Fix:** All are passed to the command, and the record is written.
+- **Evidence:** The tool died of signal 1 with no record before; the test passes under both
+  sources after.

@@ -368,6 +368,11 @@ fn a_command_that_cannot_be_executed_says_why() {
 }
 
 #[test]
+fn every_signal_sent_to_the_tool_reaches_the_command() {
+    crate::capture::the_signals_sent_to_the_tool_reach_the_command(&privileged(), "ebpf");
+}
+
+#[test]
 fn a_signal_before_the_command_starts_starts_nothing() {
     crate::capture::a_signal_before_the_start_starts_nothing(&privileged(), "ebpf");
 }

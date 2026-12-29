@@ -380,8 +380,11 @@ command, the tool ends by the same signal once the record is written, as strace 
 command starts with the signals ignored and blocked that the tool was started with, as it
 would without the tool (since 2026-12-29: before, it started with `SIGPIPE` ignored under
 eBPF). A
-`SIGINT` or `SIGTERM` sent to the tool alone (by `kill`, **aeiou-launch**(1), a scheduler's
-time limit) is passed to the command, and the record says the capture was interrupted; a
+`SIGHUP`, `SIGINT`, `SIGQUIT`, or `SIGTERM` sent to the tool alone (by `kill`,
+**aeiou-launch**(1), a scheduler's time limit) is passed to the command, and the record says the
+capture was interrupted; a `SIGUSR1` or `SIGUSR2` is passed to it too, and interrupts nothing
+(since 2026-12-29 `SIGHUP`, `SIGQUIT`, and these two, which ended the tool and lost the
+capture). A sender that signals the tool and the command both has the command take it twice. A
 terminal's Ctrl-C already reaches the command's process group. One that comes before the
 command is started (at the checks' end, the barrier, an anchor) ends the tool, and nothing is
 run (since 2026-12-29: the command was started first, and then sent it). Messages go to standard error,
