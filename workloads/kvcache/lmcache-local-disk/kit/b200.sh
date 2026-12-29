@@ -10,7 +10,7 @@
 #   sh b200.sh stop         end the engine this script started (by its recorded process ids)
 #   sh b200.sh plan         what `all` would run, nothing run (DRY=1)
 #
-# Settings, from the environment or from the file B200_ENV (default ./b200.env), shell assignments:
+# Settings, from the environment, else from the file B200_ENV (default ./b200.env), shell assignments, else the default:
 #   G3_DIR    a directory on the node's local NVMe, G3 (required); the script writes only under G3_DIR/aeiou-b200-*
 #   G4_DIR    a directory on the shared file system, G4 (required); the script writes only under G4_DIR/aeiou-b200-*
 #   OUT       the results, on a local disk outside G3_DIR and G4_DIR (default $HOME/aeiou-b200); traces need ~50 GB an hour
@@ -33,7 +33,15 @@
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
-[ -f "$ENVF" ] && { set -a; . "$ENVF"; set +a; }    # exported: HF_HOME and HF_TOKEN are vLLM's to read
+case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name on PATH
+# the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
+SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS CORPUS_URL HOSTS RESULTS_SHARED
+    VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S POLL_S ROOM_S DRY"
+if [ -f "$ENVF" ]; then
+    for v in $SETTINGS; do eval "[ -z \"\${$v+x}\" ] || given_$v=\$$v"; done
+    set -a; . "$ENVF"; set +a
+    for v in $SETTINGS; do eval "[ -z \"\${given_$v+x}\" ] || $v=\$given_$v"; done
+fi
 AEIOU=${AEIOU:-$(cd "$KIT/../../../.." && pwd)}
 BIN=$AEIOU/bin
 PY=${PY:-python3}

@@ -63,3 +63,14 @@ from the tag. A fix that moves a published number is not here until the user has
   the results are packed.
 - **Evidence:** `test_what_b200_env_sets_reaches_vllm_and_a_token_is_in_no_result` fails with
   the old script and passes with the new.
+
+## 5. `b200.env` overrode the environment, so the documented short try wrote into the real `OUT`
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, the reading of the settings.
+- **Found by:** the same review, B200.md's short try typed as written.
+- **Defect:** The file was read over whatever the caller had set, so `OUT=... sh b200.sh` used
+  the file's `OUT`; toy phases marked done there made the real `all` skip them.
+- **Fix:** The environment wins over the file, which wins over the defaults; `B200_ENV` may be a
+  bare name.
+- **Evidence:** `test_the_environment_wins_over_b200_env_and_the_file_over_the_defaults` fails
+  with the old script and passes with the new.

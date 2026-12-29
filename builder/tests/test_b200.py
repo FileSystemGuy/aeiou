@@ -529,6 +529,19 @@ def test_what_b200_env_sets_reaches_vllm_and_a_token_is_in_no_result(node):
     assert "hf_Secret" not in subprocess.run(["tar", "xzOf", str(tar)], capture_output=True, text=True).stdout
 
 
+def test_the_environment_wins_over_b200_env_and_the_file_over_the_defaults(node):
+    """B200.md's short try gives another OUT on the command line, with the real one in b200.env."""
+    tmp, env = node
+    (tmp / "b200.env").write_text("OUT='%s/real'\nCORPUS=0\nSEEDS='3 4'\nLOAD_ARGS=--file\nPATH=%s/more:$PATH\n" % (tmp, tmp))
+    env.pop("B200_ENV")
+    env.update(OUT=str(tmp / "a try"), SEEDS="1", LOAD_ARGS="--set 'x'=1")
+    r = _sh(env, "status", cwd=tmp)
+    assert (tmp / "a try").is_dir() and not (tmp / "real").exists(), r.stderr
+    r = _sh(dict(env, B200_ENV="b200.env"), "plan", cwd=tmp)
+    assert "floor-1:" in r.stderr and "floor-3:" not in r.stderr and "corpus" not in r.stderr
+    assert "--set 'x'=1" in r.stderr and "--file" not in r.stderr
+
+
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
     """The release workflow's file filter ships `b200.sh`, its recipe, the fit it reads, and every module of the kit
     that `b200_load.py` and `read_agentx.py` import, transitively, so the kit runs from the unpacked tarball."""
