@@ -842,11 +842,16 @@ fn two(cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(boo
 
 /// `two`, rank 1 started `ms` milliseconds after rank 0.
 fn two_after(ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
+    ranks_after(2, ms, cmd, args, extra)
+}
+
+/// `n` ranks, all but the first started `ms` milliseconds after it.
+fn ranks_after(n: i64, ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut kids = Vec::new();
-    for rank in 0..2i64 {
+    for rank in 0..n {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg(cmd).args(args).args(extra(rank)).args(["--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).env_remove("AEIOU_CONFIG");
+        c.arg(cmd).args(args).args(extra(rank)).args(["--ranks", &n.to_string(), "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).env_remove("AEIOU_CONFIG");
         kids.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
         if rank == 0 {
             std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -1087,6 +1092,30 @@ fn a_directory_the_history_left_empty_is_made() {
     let res = crate::common::results("state", "emptydir");
     ok(&aeiou(&[&["run"], &args[..], &["--results", res.prefix().to_str().unwrap()]].concat()));
     assert!(std::fs::read_dir(root.join("kv/7")).unwrap().count() > 0);
+}
+
+/// Three hosts of which two share a root are refused, all of them, with nothing written and no probe
+/// left; and so are two whose dataset is refused (RC2 review: rank 0 alone failed, once every file
+/// was written).
+#[test]
+fn a_root_only_some_hosts_share_is_refused_on_every_host() {
+    let dir = common_tmp("somehosts");
+    let mut d = doc();
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "3"];
+    let own = format!("kv={}", dir.join("own/kv").display());
+    let got = ranks_after(3, 150, "datagen", &args, &|rank| if rank == 2 { vec!["--endpoint".into(), own.clone()] } else { vec![] });
+    assert!(got.iter().all(|(ok, out)| !ok && out.contains("1 of the 2 other hosts see it")), "{got:?}");
+    assert!(!root.exists() && !dir.join("own").exists(), "{:?}", snapshot(&root));
+    d["datasets"] = json!({"d": {"pattern": "ds/{id}.bin", "count": 4, "layout": "whole", "access": "map", "size": 8192, "seed": 5}});
+    std::fs::write(&ast, d.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("ds")).unwrap();
+    std::fs::write(root.join("ds/stray"), b"x").unwrap();
+    let got = two("datagen", &args, &|_| vec![]);
+    assert!(got.iter().all(|(ok, out)| !ok && out.contains("is not empty")), "{got:?}");
+    assert!(!root.join("kv").exists());
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host

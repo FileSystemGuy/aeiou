@@ -762,3 +762,14 @@ from the tag. A fix that moves a published number is not here until the user has
   already in the store.
 - **Fix:** They are counted and recorded.
 - **Evidence:** `files_written` 1 for a bucket of 8 before, 8 after, on MinIO.
+
+## 68. Rank 0 could fail a state after every other host had been told all was well
+
+- **Where:** `runner/aeiou/src/state.rs`, `Probes`; `datagen.rs`.
+- **Found by:** Review of the verdict's order.
+- **Defect:** A root only some hosts share was refused by rank 0 alone, after every file was
+  written and the others had ended well.
+- **Fix:** The hosts decide it together before the gate, and rank 0 writes the manifests before
+  the verdict.
+- **Evidence:** Ranks 1 and 2 exited 0 before; all three refuse, with nothing written, after.
+  Sharing that leaves rank 0 out is still not seen.

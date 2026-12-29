@@ -1501,18 +1501,8 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             writeln!(out, "dataset {}: {mine} at {}  id {}  (manifest by rank 0)", r.name, r.root.display(), r.id)?;
         }
     }
-    // the state: every host made its share in the datagen; rank 0 writes the manifests of the
-    // roots it shares with the others, and of its own
-    if let Some(st) = &opts.state {
-        let parts = st.out.lock().unwrap().clone();
-        if rank == 0 {
-            let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.compress };
-            for line in aeiou::state::finish(&loaded, &cfg, &place, ranks, st.rotate, &parts)? {
-                writeln!(out, "{line}")?;
-            }
-        } else {
-            writeln!(out, "state: this host's share made (fill {}); rank 0 writes the manifests of the roots it shares", parts.get(&rank).and_then(|p| p["fill"]["id"].as_str()).unwrap_or("?"))?;
-        }
+    for line in opts.state.iter().flat_map(|st| st.out.lock().unwrap().clone()) {
+        writeln!(out, "{line}")?;
     }
     Ok(())
 }

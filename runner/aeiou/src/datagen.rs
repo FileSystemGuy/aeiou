@@ -114,12 +114,11 @@ pub struct DatagenOpts {
     pub state: Option<StateWork>,
 }
 
-/// A state made inside the datagen: the run's rotation, and what came of it, each host's part by
-/// rank (rank 0's, all of them).
+/// A state made inside the datagen: the run's rotation, and the lines that say what came of it.
 #[derive(Debug, Clone, Default)]
 pub struct StateWork {
     pub rotate: i64,
-    pub out: Arc<Mutex<BTreeMap<i64, Value>>>,
+    pub out: Arc<Mutex<Vec<String>>>,
 }
 
 impl DatagenOpts {
@@ -2172,9 +2171,6 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     }
                 }
             }
-            if let Some(st) = &opts.state {
-                *st.out.lock().unwrap() = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
-            }
             Ok(())
         })();
         over.store(true, Ordering::Relaxed);
@@ -2378,6 +2374,17 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             },
             format: p.container.as_ref().map(|c| format!("{}, {}", c.format["class"].as_str().unwrap_or("?"), c.format["writer"].as_str().unwrap_or("?"))),
         });
+    }
+    // the state's manifests, of the roots rank 0 shares with the others and of its own, before the
+    // verdict: a failure here is every rank's
+    if let (Some(st), true, None) = (&opts.state, wrote_manifest, &manifest_error) {
+        let parts: BTreeMap<i64, Value> = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
+        match crate::state::finish(loaded, cfg, &place, ranks, st.rotate, &parts) {
+            Ok(lines) => *st.out.lock().unwrap() = lines,
+            Err(e) => manifest_error = Some(format!("{e:#}")),
+        }
+    } else if let Some(st) = opts.state.as_ref().filter(|_| !wrote_manifest) {
+        st.out.lock().unwrap().push("state: this host's share made; rank 0 writes the manifests of the roots it shares".into());
     }
     if let Some(h) = hosts {
         if let Some(server) = h.server {
