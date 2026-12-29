@@ -7,9 +7,11 @@
 //! documents' numbers (`aeiou::compare`, §3.89 stage 4); and the capture that starts the
 //! application under a trace and keeps the record beside it (`aeiou::capture`, §3.96).
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -255,7 +257,9 @@ fn cause(e: &std::io::Error) -> String {
 /// The trace, `-` for stdin spooled to a file: an export and an object log are read twice.
 struct Input {
     path: PathBuf,
-    spooled: bool,
+    /// Standard input's copy, a file whose name is gone, so that nothing of it is left however
+    /// the tool ends.
+    spool: Option<Arc<File>>,
     /// A capture set's directory, read as one capture (G23).
     set: Option<capset::Set>,
 }
@@ -263,21 +267,23 @@ struct Input {
 impl Input {
     fn open(name: &str) -> Result<Input> {
         if capset::is_set(std::path::Path::new(name)) {
-            return Ok(Input { path: PathBuf::from(name), spooled: false, set: Some(capset::Set::open(std::path::Path::new(name))?) });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: Some(capset::Set::open(std::path::Path::new(name))?) });
         }
         if name != "-" {
             File::open(name).map_err(|e| anyhow!("{name}: {}", cause(&e)))?;
-            return Ok(Input { path: PathBuf::from(name), spooled: false, set: None });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: None });
         }
-        let path = std::env::temp_dir().join(format!("aeiou-trace-stdin-{}", std::process::id()));
-        let mut f = File::create(&path).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))?;
-        std::io::copy(&mut std::io::stdin().lock(), &mut f)?;
-        Ok(Input { path, spooled: true, set: None })
+        let mut f = nameless()?;
+        std::io::copy(&mut std::io::stdin().lock(), &mut f).map_err(|e| anyhow!("standard input, copied to {}: {}", std::env::temp_dir().display(), cause(&e)))?;
+        Ok(Input { path: PathBuf::from(name), spool: Some(Arc::new(f)), set: None })
     }
 
     fn reader(&self) -> std::io::Result<Box<dyn BufRead>> {
         if let Some(set) = &self.set {
             return set.reader();
+        }
+        if let Some(f) = &self.spool {
+            return Ok(Box::new(BufReader::with_capacity(1 << 20, Spooled { f: f.clone(), at: 0 })));
         }
         Ok(Box::new(BufReader::with_capacity(1 << 20, File::open(&self.path)?)))
     }
@@ -298,11 +304,34 @@ impl Input {
     }
 }
 
-impl Drop for Input {
-    fn drop(&mut self) {
-        if self.spooled {
-            let _ = std::fs::remove_file(&self.path);
+/// A new file in the temporary directory, its name removed as soon as it is open.
+fn nameless() -> Result<File> {
+    let mut n = 0;
+    loop {
+        let path = std::env::temp_dir().join(format!("aeiou-trace-stdin-{}-{n}", std::process::id()));
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(f) => {
+                std::fs::remove_file(&path).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))?;
+                return Ok(f);
+            }
+            // one a killed process of this pid left
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(anyhow!("{}: {}", path.display(), cause(&e))),
         }
+    }
+}
+
+/// One reading of the spooled trace from its start, by its descriptor.
+struct Spooled {
+    f: Arc<File>,
+    at: u64,
+}
+
+impl Read for Spooled {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.f.read_at(buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
     }
 }
 

@@ -283,3 +283,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A dashed UUID in either case, and 16 or more uppercase hex digits, are one field.
 - **Evidence:** `a_uuid_is_one_hex_field_and_uppercase_hex_is_hex` gave sixteen fields before;
   200 names are one template and one site after.
+
+## 23. A trace read from a pipe could be left whole in the temporary directory
+
+- **Where:** `runner/aeiou/src/bin/aeiou_trace.rs`, `Input`.
+- **Found by:** Review of the tool's temporary files; `aeiou-trace ... | head`.
+- **Defect:** The copy of standard input was removed at a normal end only, so a reader that went
+  away, or a signal, left a trace of any size, and its paths, in the temporary directory.
+- **Fix:** The copy's name is removed as soon as the file is open.
+- **Evidence:** `nothing_of_a_piped_trace_is_left_when_its_reader_goes` found the copy before
+  and nothing after.

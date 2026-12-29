@@ -105,6 +105,21 @@ fn metrics_print_the_document_or_write_it_and_say_so() {
     assert_eq!(doc["trace"], "-");
 }
 
+/// Standard input is kept in a file with no name, so nothing is left of it however the tool
+/// ends (RC2, 2026-12-29): a reader that went away ended it by an exit that ran no destructor,
+/// and a copy of the whole trace stayed in the temporary directory.
+#[test]
+fn nothing_of_a_piped_trace_is_left_when_its_reader_goes() {
+    let d = tmp("spool");
+    let mut child = Command::new(bin()).args(["metrics", "-", "--root", "/d"]).env("TMPDIR", d.join("")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    child.stdin.take().unwrap().write_all(npz_strace(&["a.bin", "b.bin"]).as_bytes()).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(141), "{}", text(&o).1);
+    let left: Vec<_> = std::fs::read_dir(&*d).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[test]
 fn export_writes_the_file_and_its_sha256_and_reads_back_as_the_strace() {
     let f = fixture("export-0070bb6a.in");
