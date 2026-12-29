@@ -313,3 +313,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** An error, exit 1, that names the prefix and lists the metrics.
 - **Evidence:** `an_only_that_names_no_row_is_refused` fails before and passes after. The test
   golden cli-76e2813f, which held the exit 0, is corrected.
+
+## 26. `compare` described a capture's requests as a dry run's
+
+- **Where:** `runner/aeiou/src/compare.rs`, `describe`.
+- **Found by:** The same review.
+- **Defect:** The heading of an object log read "aeiou-requests of None seed None gpus None".
+- **Fix:** It is described as the request log it is.
+- **Evidence:** `an_object_log_is_described_as_one` fails before and passes after.

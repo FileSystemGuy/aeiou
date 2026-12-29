@@ -872,6 +872,7 @@ pub fn describe(doc: &Value) -> String {
         src @ ("strace" | "ebpf") => format!("{src} {}of {roots} (order: completion; {} instance(s), {} thread(s))", if src == "ebpf" { "capture " } else { "" }, g("instances"), g("contexts")),
         "trace" => format!("trace file {} of {roots} (order: completion; {} instance(s), {} lane(s))", g("trace"), g("instances"), g("contexts")),
         src @ ("minio-audit" | "s3-access") => format!("{src} log of {roots} (order: completion; {} client(s))", g("contexts")),
+        src @ "aeiou-requests" => format!("{src} log of {roots} (order: completion; {} client thread(s))", g("contexts")),
         src => format!("{src} of {} seed {} gpus {} (order: {})", g("abstract"), g("seed"), g("gpus"), g("order")),
     }
 }
@@ -1120,5 +1121,9 @@ mod tests {
         // the Python described it as a dry run's, `minio-audit of None seed None gpus None`
         let d = json!({"aeiou_metrics": 2, "source": "minio-audit", "roots": ["bucket/p"], "contexts": 3});
         assert_eq!(describe(&d), "minio-audit log of bucket/p (order: completion; 3 client(s))");
+        // a capture's requests.jsonl, a lane per client thread (RC2, 2026-12-29: `aeiou-requests of
+        // None seed None gpus None`)
+        let d = json!({"aeiou_metrics": 2, "source": "aeiou-requests", "roots": ["bucket/p"], "contexts": 3});
+        assert_eq!(describe(&d), "aeiou-requests log of bucket/p (order: completion; 3 client thread(s))");
     }
 }
