@@ -301,3 +301,16 @@ fn the_creates_are_the_paths_not_seen_to_exist_before() {
     }
     assert_eq!(creates("renamed", &[r#"rename("/d/a", "/d/b") = 0"#, make]), json!(["b"]));
 }
+
+const HEAD: &str = r#"{"aeiou_requests":1}"#;
+
+fn request(at: f64, method: &str, target: &str) -> String {
+    json!({"start": at, "end": at + 0.1, "pid": 1, "tid": 1, "via": "socket", "method": method, "target": target, "request": {"host": "h:9000"}, "status": 200, "response": {}}).to_string()
+}
+
+#[test]
+fn a_query_s_parameter_with_no_value_hides_none_after_it() {
+    let (h, l) = exported("query", "b", &format!("{HEAD}\n{}\n", request(1.0, "GET", "/b?list-type=2&fetch-owner&prefix=p%2F&delimiter=%2F")));
+    assert_eq!((l[0]["op"].as_str(), l[0]["path"].as_str()), (Some("open"), Some("p")), "{l:?}");
+    assert!(h["notes"].get("list_recursive").is_none(), "{h}");
+}

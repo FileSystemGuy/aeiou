@@ -419,7 +419,8 @@ fn unquote(s: &str, plus: bool) -> String {
 /// The first value of `key` in a query string, blank values dropped (`parse_qs`).
 fn query_value(q: &str, key: &str) -> Option<String> {
     for part in q.split('&') {
-        let (k, v) = part.split_once('=')?;
+        // a parameter with no value (`fetch-owner`) is none of these, and hides none after it
+        let Some((k, v)) = part.split_once('=') else { continue };
         if unquote(k, true) == key && !v.is_empty() {
             return Some(unquote(v, true));
         }
@@ -875,6 +876,8 @@ mod tests {
         assert_eq!(query_value("list-type=2&prefix=d%2Fe&x=", "prefix"), Some("d/e".into()));
         assert_eq!(query_value("prefix=", "prefix"), None);
         assert_eq!(query_value("", "prefix"), None);
+        assert_eq!(query_value("fetch-owner&prefix=p&x", "prefix"), Some("p".into()));
+        assert_eq!(query_value("prefix&x=1", "prefix"), None);
     }
 
     fn lib(method: &str, target: &str, status: Option<i64>, request: Value, response: Value) -> Value {

@@ -503,3 +503,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The request goes at the file's known end, those of one submission one after another.
 - **Evidence:** Each interface's test fails before and passes after. The golden export-6586f993
   held a POSIX AIO append at 999999, now at 0.
+
+## 43. A query parameter with no value hid the prefix of an object listing after it
+
+- **Where:** `runner/aeiou/src/objectlog.rs`, `query_value`.
+- **Found by:** Review of the request lines.
+- **Defect:** The search ended at the first part with no `=`, so
+  `?list-type=2&fetch-owner&prefix=p/` was a listing of the whole bucket.
+- **Fix:** Such a part is passed over.
+- **Evidence:** A unit case and a listing exported at its prefix fail before and pass after.
