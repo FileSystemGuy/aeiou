@@ -439,3 +439,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** A group of three had D 0, 0, 0 before and 130, 0, 0 after. Without a log the
   report is byte for byte the same; `--instances` holds the same lines, some of one instant in
   another order.
+
+## 37. An integer `div` or `ceil_div` by a negative divisor was neither the floor nor the ceiling
+
+- **Where:** `runner/aeiou/src/eval.rs`, `floor_div`; `vm.rs`; `case.rs`;
+  `builder/aeiou/describe.py`.
+- **Found by:** Review of the arithmetic, integers against floats.
+- **Defect:** Both used Euclid's division, the floor for a positive divisor alone; a case's
+  constraint had the same `div`, and the describer another `mod`.
+- **Fix:** One floor division for all; `mod` stays Euclid's, in the describer too.
+- **Evidence:** 7 div -2 was -3 before and is -4 after, as over floats; three tests fail before
+  and pass after. A positive divisor gives what it gave, and no committed fingerprint moves.

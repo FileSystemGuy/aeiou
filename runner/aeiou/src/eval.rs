@@ -428,6 +428,14 @@ pub enum Value<'a> {
     Seq(Arc<crate::seq::Seq>),
 }
 
+/// `div` of two integers: the floor of their quotient, whatever their signs (Euclid's, which it
+/// was until the RC2 review, is the floor for a positive divisor alone, and the same operator over
+/// floats was the floor always). `None` for a zero divisor and past 2^63-1.
+pub fn floor_div(x: i64, y: i64) -> Option<i64> {
+    let q = x.checked_div(y)?;
+    Some(if x % y != 0 && (x < 0) != (y < 0) { q - 1 } else { q })
+}
+
 /// A resolved handle: what a `consume`, `pick`, `file`, `dir`, or `object` names.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HVal {

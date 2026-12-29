@@ -2497,9 +2497,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             ExprNode::Add(a) => self.arith(a, |x, y| x.checked_add(y), |x, y| x + y, "add")?,
             ExprNode::Sub(a) => self.arith(a, |x, y| x.checked_sub(y), |x, y| x - y, "sub")?,
             ExprNode::Mul(a) => self.arith(a, |x, y| x.checked_mul(y), |x, y| x * y, "mul")?,
-            ExprNode::Div(a) => self.arith(a, |x, y| if y == 0 { None } else { x.checked_div_euclid(y) }, |x, y| (x / y).floor(), "div")?,
+            ExprNode::Div(a) => self.arith(a, |x, y| floor_div(x, y), |x, y| (x / y).floor(), "div")?,
             ExprNode::Mod(a) => self.arith(a, |x, y| if y == 0 { None } else { x.checked_rem_euclid(y) }, |x, y| x.rem_euclid(y), "mod")?,
-            ExprNode::CeilDiv(a) => self.arith(a, |x, y| if y == 0 { None } else { x.checked_neg().and_then(|n| n.checked_div_euclid(y)).and_then(i64::checked_neg) }, |x, y| (x / y).ceil(), "ceil_div")?,
+            ExprNode::CeilDiv(a) => self.arith(a, |x, y| x.checked_neg().and_then(|n| floor_div(n, y)).and_then(i64::checked_neg), |x, y| (x / y).ceil(), "ceil_div")?,
             ExprNode::Min(a) => self.arith(a, |x, y| Some(x.min(y)), f64::min, "min")?,
             ExprNode::Max(a) => self.arith(a, |x, y| Some(x.max(y)), f64::max, "max")?,
             ExprNode::Neg(x) => match self.expr(x)? {

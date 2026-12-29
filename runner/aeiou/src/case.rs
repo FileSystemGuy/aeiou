@@ -653,7 +653,7 @@ pub fn eval(e: &Value, get: &dyn Fn(&str) -> Option<Num>) -> Result<Num> {
                 "mul" => two(i64::checked_mul, |x, y| x * y)?,
                 "div" => {
                     nonzero("div")?;
-                    two(|x, y| x.checked_div_euclid(y), |x, y| (x / y).floor())?
+                    two(crate::eval::floor_div, |x, y| (x / y).floor())?
                 }
                 "mod" => {
                     nonzero("mod")?;
@@ -1081,5 +1081,16 @@ mod tests {
         check_span_names(&lock, &spans).unwrap();
         let e = check_span_names(&lock, &BTreeSet::from(["store".to_string()])).unwrap_err().to_string();
         assert!(e.contains("constraint `result.group.load.p99_s <= 2`: the abstract measures no group `load` (its measured groups: store)"), "{e}");
+    }
+
+    /// RC2 review: a constraint's `div` is the abstract's: the floor, for a negative divisor too.
+    #[test]
+    fn a_constraints_div_is_the_floor() {
+        for (x, y, want) in [(7, 2, 3), (7, -2, -4), (-7, 2, -4), (-7, -2, 3), (8, -2, -4)] {
+            for e in [json!({"div": [x, y]}), json!({"div": [x, y as f64]})] {
+                assert_eq!(eval(&e, &|_| None).unwrap().f(), want as f64, "{e}");
+            }
+        }
+        assert!(eval(&json!({"div": [i64::MIN, -1]}), &|_| None).is_err());
     }
 }

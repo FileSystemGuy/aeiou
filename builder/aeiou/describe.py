@@ -248,7 +248,7 @@ class Describer:
         if k in ("div", "mod", "ceil_div") and y == 0:
             return 0                                    # as the runner and datagen evaluate it
         return {"add": lambda: x + y, "sub": lambda: x - y, "mul": lambda: x * y,
-                "div": lambda: x // y if whole else math.floor(x / y), "mod": lambda: x % y,
+                "div": lambda: x // y if whole else math.floor(x / y), "mod": lambda: x % abs(y),      # Euclid's, as the runner's
                 "ceil_div": lambda: -(-x // y) if whole else math.ceil(x / y),
                 "min": lambda: min(x, y), "max": lambda: max(x, y)}[k]()
 

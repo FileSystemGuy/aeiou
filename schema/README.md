@@ -171,7 +171,8 @@ backend*), `params`, `datasets`, `namespaces`, `actors`, `provenance`.
 | `mkdir {dir, mode, expect}`, `rmdir {dir, expect}`, `rename {from, to, expect}` | |
 | `readdir {dir, repeat: until_end, expect}` | `getdents64` until exhausted. |
 
-**Expressions** (scalar, positional, integer arithmetic with floor `div`):
+**Expressions** (scalar, positional, integer arithmetic with floor `div`, ceiling `ceil_div`,
+whatever the signs, and Euclidean `mod`, never negative):
 literals (`null` is `none`); `param`, `index`, `ref`, `at {ref, index}`, `actor: id|count`,
 `draw dist`; `elem {array, index}`, `len`, `sum` over parameter arrays; `run {array, from}` and
 `below {array, bound}` of an array a `holds` or a `set` bound (contract 0.28: its leading run from

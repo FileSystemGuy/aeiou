@@ -215,3 +215,11 @@ def test_hooks_emits_and_the_clock_are_described():
                             "- A sync, or the command the run binds to `sync`."]
     assert d.gist(b) == "a sync, once a host; a drop of the client's caches, once for the run; a sync"
     assert d.sym({"word": {}}) == "word"
+
+
+def test_integer_division_is_worked_out_as_the_runner_works_it_out():
+    """`div` the floor, `ceil_div` the ceiling, and `mod` Euclid's, never negative, whatever the
+    signs (RC2 review: `mod` by a negative divisor was Python's, 7 mod -2 printed as -1)."""
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
+    for x, y, floor, ceil, mod in ((7, 2, 3, 4, 1), (7, -2, -4, -3, 1), (-7, 2, -4, -3, 1), (-7, -2, 3, 4, 1), (8, -2, -4, -4, 0)):
+        assert [d.const({k: [x, y]}) for k in ("div", "ceil_div", "mod")] == [floor, ceil, mod], (x, y)

@@ -1793,3 +1793,17 @@ fn a_chain_first_read_far_from_its_start_is_evaluated_whatever_its_length() {
     assert_eq!((fp, ops), (dry_fingerprint(wide(serde_json::json!({"index": "i"}))).0, 1500));
     assert_eq!(go(model, opts(&root, BackendKind::Uring)).stats.fingerprint, fp);
 }
+
+/// RC2 review: over integers `div` and `ceil_div` were Euclid's, which is no floor and no ceiling
+/// for a negative divisor, and gave another value than the same operator over floats.
+#[test]
+fn an_integer_div_is_the_floor_and_ceil_div_the_ceiling_whatever_the_signs() {
+    for (x, y, floor, ceil) in [(7, 2, 3, 4), (7, -2, -4, -3), (-7, 2, -4, -3), (-7, -2, 3, 4), (8, -2, -4, -4), (-8, -2, 4, 4), (0, -2, 0, 0)] {
+        for (op, want) in [("div", floor), ("ceil_div", ceil)] {
+            let fp = |e: serde_json::Value| dry_fingerprint(chain_model(serde_json::json!([chain_stat(e)])));
+            for y in [serde_json::json!(y), serde_json::json!(y as f64)] {
+                assert_eq!(fp(serde_json::json!({op: [x, y]})), fp(serde_json::json!(want)), "{op} of {x} and {y}, not {want}");
+            }
+        }
+    }
+}
