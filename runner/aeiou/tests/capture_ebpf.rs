@@ -343,6 +343,11 @@ fn the_command_status_and_a_missing_program() {
 }
 
 #[test]
+fn the_command_starts_with_the_signals_it_would_have() {
+    crate::capture::the_command_starts_with_the_callers_signals(&privileged(), "ebpf");
+}
+
+#[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");
     let root = t.join("data");

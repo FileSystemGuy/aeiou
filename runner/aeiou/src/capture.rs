@@ -987,7 +987,12 @@ extern "C" fn on_signal(signo: libc::c_int, info: *mut libc::siginfo_t, _: *mut 
     SIGNO.store(signo, Ordering::SeqCst);
 }
 
+/// `signo` caught, unless the tool was started with it ignored (`nohup`, a shell's background
+/// job): it stays so for the tool and the command.
 fn catch(signo: libc::c_int) {
+    if crate::signals::at_start().ignored(signo) {
+        return;
+    }
     let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
     sa.sa_sigaction = on_signal as *const () as usize;
     sa.sa_flags = libc::SA_SIGINFO;
@@ -1015,7 +1020,9 @@ fn children_of(pid: i32) -> Vec<i32> {
 
 /// The command forked and held before its `exec` until `release` (the write end of a pipe the
 /// child reads) is written to: its pid, as this process sees it, and `release`. Everything the
-/// child needs is made before the fork, so it calls only `read`, `execve`, and `_exit`.
+/// child needs is made before the fork, so it calls only async-signal-safe functions: the
+/// signals put back as the tool was started with them (`signals.rs`), `read`, `execve`, and
+/// `_exit`.
 fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32, i32)> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -1043,11 +1050,15 @@ fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         bail!("pipe2: {}", std::io::Error::last_os_error());
     }
+    let start = crate::signals::at_start();
+    // no handler of the tool's takes a signal in the child
+    let blocked = crate::signals::Blocked::all();
     let pid = unsafe { libc::fork() };
     if pid < 0 {
         bail!("fork: {}", std::io::Error::last_os_error());
     }
     if pid == 0 {
+        start.restore();
         unsafe {
             let mut b = 0u8;
             let r = loop {
@@ -1063,6 +1074,7 @@ fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32
             libc::_exit(127);
         }
     }
+    drop(blocked);
     unsafe { libc::close(fds[0]) };
     Ok((pid, fds[1]))
 }
@@ -1394,7 +1406,18 @@ pub fn run(o: Opts) -> Result<i32> {
             (pid, None, Some(reader))
         }
         None => {
-            let child = std::process::Command::new(&line[0]).args(&line[1..]).spawn().with_context(|| "strace".to_string())?;
+            use std::os::unix::process::CommandExt;
+            let mut cmd = std::process::Command::new(&line[0]);
+            cmd.args(&line[1..]);
+            let signals = crate::signals::at_start();
+            // after what Command does to the signals itself
+            unsafe {
+                cmd.pre_exec(move || {
+                    signals.restore();
+                    Ok(())
+                })
+            };
+            let child = cmd.spawn().with_context(|| "strace".to_string())?;
             (child.id() as i32, Some(child), None)
         }
     };

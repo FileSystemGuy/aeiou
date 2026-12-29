@@ -115,3 +115,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Io500 comes first in round 1 whatever the order given; later rounds rotate as before.
 - **Evidence:** `test_contest_runs_io500_first_in_round_1_however_the_arms_are_given` fails with
   the old script and passes with the new.
+
+## 10. Under eBPF a captured command started with SIGPIPE ignored
+
+- **Where:** `runner/aeiou/src/capture.rs`, `spawn_held`.
+- **Found by:** review of the capture tool; the command's `SigIgn` read under each source.
+- **Defect:** Rust's runtime ignores SIGPIPE, and an ignored signal survives an exec; `Command`
+  restores it, this fork and exec did not, so the application under study behaved otherwise than
+  without the tool.
+- **Fix:** The child starts with the signals the tool's own caller had.
+- **Evidence:** `grep SigIgn /proc/self/status` under `--source ebpf`: `0000000000001000` with
+  the old binary, `0000000000000000` with the new. The runner's suite on the merged fixes: 893
+  passed.

@@ -96,6 +96,8 @@ aeiou/src/
   emit.rs      `aeiou dry-run --emit-trace`: the op stream as a trace file (§13)
   capture.rs   `aeiou-trace capture`: the command under strace, the record, the checks, several
                nodes over the coordinator (`DESIGN_REVIEW.md` §3.96)
+  signals.rs   the signals ignored and blocked when the process started, read before Rust's runtime
+               ignores `SIGPIPE`, and put back in the captured command (2026-12-29)
   capset.rs    a capture set read as one capture: the nodes' traces merged on rank 0's clock,
                their pids numbered by rank (`IO500_REGISTER.md` G23, 2026-12-17)
   requests.rs  the capture's library: its log made and read into `requests.jsonl`, the processes

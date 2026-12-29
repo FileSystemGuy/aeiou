@@ -75,6 +75,7 @@ pub mod requests;
 pub mod rng;
 pub mod run;
 pub mod seq;
+pub mod signals;
 pub mod state;
 pub mod sites;
 pub mod strace;

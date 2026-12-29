@@ -341,6 +341,39 @@ fn a_signal_sent_to_the_tool_reaches_the_command_and_the_record_says_so() {
     assert_eq!(rec["exit"], serde_json::json!({"status": 7}));
 }
 
+/// The command starts with the signal dispositions and the mask of whoever ran the tool, not the
+/// tool's own (RC2 review, C4): Rust's runtime ignores SIGPIPE, `std::process::Command` puts it to
+/// its default whatever it was, and what is ignored or blocked survives `exec`.
+pub fn the_command_starts_with_the_callers_signals(exe: &Path, source: &str) {
+    let d = tmp(&format!("signals-{source}"));
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let grep = ["grep", "-E", "^Sig(Blk|Ign|Cgt)", "/proc/self/status"];
+    // SIGPIPE, SIGINT, SIGHUP, and SIGUSR1; SIGTERM blocked
+    for (tag, before) in [("plain", ""), ("ignored", "signal.signal(signal.SIGPIPE, signal.SIG_IGN); signal.signal(signal.SIGINT, signal.SIG_IGN); signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGUSR1, signal.SIG_IGN); signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])")] {
+        // as a shell starts a program: python's own changes undone first
+        let start = format!("import os, signal, sys\nfor n in (signal.SIGPIPE, signal.SIGINT, signal.SIGXFSZ): signal.signal(n, signal.SIG_DFL)\n{before}\nos.execvp(sys.argv[1], sys.argv[1:])");
+        let run = |args: &[&str]| {
+            let o = Command::new("python3").args(["-c", &start]).args(args).output().unwrap();
+            assert!(o.status.success(), "{}", text(&o).1);
+            text(&o).0
+        };
+        let want = run(&grep);
+        assert_eq!(want.lines().count(), 3, "{want}");
+        let out = d.join(tag);
+        let mut args = vec![s(exe), "capture", "--source", source, "--root", s(&root), "-o", s(&out), "--accept", "fault-around"];
+        args.extend(WAIVE);
+        args.push("--");
+        args.extend(grep);
+        assert_eq!(run(&args), want, "{source}, {tag}");
+    }
+}
+
+#[test]
+fn the_command_starts_with_the_signals_it_would_have() {
+    the_command_starts_with_the_callers_signals(Path::new(bin()), "strace");
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }

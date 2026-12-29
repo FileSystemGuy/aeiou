@@ -365,7 +365,10 @@ pass over a socket), or eBPF (below); `--source auto` takes eBPF where this bina
 its probes and strace elsewhere, and says why. The command
 is always started, never attached to (no `-p`), as the invoking user in their environment;
 the tool never prompts. It exits with the command's status, and when a signal ended the
-command, the tool ends by the same signal once the record is written, as strace does. A
+command, the tool ends by the same signal once the record is written, as strace does. The
+command starts with the signals ignored and blocked that the tool was started with, as it
+would without the tool (since 2026-12-29: before, it started with `SIGPIPE` ignored under
+eBPF). A
 `SIGINT` or `SIGTERM` sent to the tool alone (by `kill`, **aeiou-launch**(1), a scheduler's
 time limit) is passed to the command, and the record says the capture was interrupted; a
 terminal's Ctrl-C already reaches the command's process group. Messages go to standard error,
