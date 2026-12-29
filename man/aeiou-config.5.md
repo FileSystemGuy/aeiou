@@ -47,9 +47,10 @@ warning, then an empty line. There is no flag to print the configuration: the bl
 ```
 options (cli > env > config > default)
   abstract = workloads/input-pipeline/map/file-per-sample/file_per_sample.ast.json  [cli]
+  …
   param = samples=4000 steps=50                                             [cli]
   params-file = none                                                        [default]
-  gpus = 8                                                                  [cli]
+  replicas = 8                                                              [cli]
   seed = 1                                                                  [cli]
   posix = io_uring                                                          [cli]
   cache = the abstract's                                                    [default]

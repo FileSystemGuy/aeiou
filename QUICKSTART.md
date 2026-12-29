@@ -20,6 +20,7 @@ A clone of the repository is for changing aeiou, not for running it: its README'
 | `bin/aeiou-trace` | The trace side, for the owner of a real application's trace: the capture that starts the application under a trace and records how (`CAPTURE.md`), its metrics, the digest a fit is made from (with its questions and the application records built in), the `trace` node's file, and the comparison of the application's digest with an abstract's (`aeiou dry-run --emit-trace`). No Python. |
 | `bin/aeiou-header` | Made by `aeiou datagen`, never by you: the header of an HDF5 file, from libhdf5 (one file carrying Python, numpy, h5py). It must stay beside `bin/aeiou`; only the host of rank 0 runs it, so client hosts need `aeiou` alone. |
 | `bin/aeiou-launch` | One `aeiou run`, `aeiou datagen`, `aeiou-datagen`, or `aeiou-trace capture` rank per host over ssh. A POSIX shell script. |
+| `lib/libaeiou_capture.so` | The library `aeiou-trace capture` preloads into the application to record its object-store requests (`CAPTURE.md`). It is found beside `bin/`, so keep the two together. |
 | `share/man/` | The manual pages as roff: `man -l share/man/man1/aeiou.1`, or `MANPATH=$PWD/share/man man aeiou`. |
 | `man/` | The same pages as Markdown. |
 | `workloads/` | The committed abstracts (`*.ast.json`), the only thing the runner executes, one directory per I/O mechanism under its category (`input-pipeline/map/file-per-sample/`, `kvcache/lmcache-local-disk/`, …), each with its README and catalog record (`mechanism.toml`), its cases (`cases/<case>/params.json`: a parameter set describing one workload, with its records, its description in prose (`DESCRIPTION.md`), measured `shape.json`, and, where fitted, the parameters fitted to its captures), and, for some, test-sized parameter files in `params/`; the catalog, `CATALOG.md`, and its vocabulary, `attributes.toml`. The authoring scripts, capture kits, and trace metrics stay in the repository, except two kits: IO500's contest package (`benchmarks/io500/kit/`) and the KV kit (`kvcache/lmcache-local-disk/kit/`, whose `B200.md` is the recipe for running Scout on vLLM with LMCache on a B200 node under the case's load, traced). |
@@ -41,7 +42,8 @@ aeiou datagen $W/file_per_sample.ast.json --root /mnt/sut/aeiou \
     --params-file $W/params/smoke.params.json
 
 # 3. run it: 2 emulated GPUs, 50 steps, its report and text in a directory of its own,
-#    /mnt/results/smoke-<UTC time>/ (on storage other than the one under test)
+#    /mnt/results/smoke-<UTC time>/ (on storage other than the one under test; /mnt/results
+#    itself must exist: aeiou makes only the run's directory in it)
 aeiou run $W/file_per_sample.ast.json --root /mnt/sut/aeiou --replicas 2 --seed 1 \
     --params-file $W/params/smoke.params.json --results /mnt/results/smoke
 

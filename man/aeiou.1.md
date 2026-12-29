@@ -1177,7 +1177,8 @@ The fingerprint and totals of eight instances of a training workload at seed 1:
 aeiou dry-run --case jpeg-50m --replicas 8 --seed 1
 ```
 
-One instance's stream, the first fifty operations of its second step:
+One instance's stream, the first fifty operations of its second step. A dry run needs no dataset and writes
+nothing; this case's own is 19.8 GiB, which a dry run's `dataset` lines say before any **datagen**:
 
 ```
 aeiou dry-run --case chat-64-slots --case-run lmcache_shared_fs --replicas 1 \
@@ -1185,7 +1186,7 @@ aeiou dry-run --case chat-64-slots --case-run lmcache_shared_fs --replicas 1 \
 ```
 
 Generate a small corpus, then run against it under the abstract's own backend, holding the
-run to the dry run's fingerprint:
+run to the dry run's fingerprint (`/mnt/results` must exist, on storage other than the one under test):
 
 ```
 aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000

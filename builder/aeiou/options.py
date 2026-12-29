@@ -26,14 +26,17 @@ from .usage import UsageError
 
 ENV_PREFIX = "AEIOU_"
 ENV_CONFIG = "AEIOU_CONFIG"
-RESERVED_ENV = (ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH")
-SUBCOMMANDS = ("check", "dry-run", "datagen", "run")
+# these three are options.rs's own lists, held to them by tests/test_options.py
+RESERVED_ENV = (ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH", "AEIOU_COORD_HEARTBEAT_MS", "AEIOU_KEEP_TEST_DIRS")
+SUBCOMMANDS = ("check", "dry-run", "datagen", "run", "cases")
 # every option name of every subcommand of the runner (options.rs ALL_OPTIONS), so an AEIOU_*
 # for another subcommand's option is left alone and anything else warns
-ALL_OPTIONS = frozenset("""files abstract param params-file gpus seed posix cache s3 root endpoint threads buffer-mib write-compress time-scale
-iowq-max-workers sqpoll sqpoll-shared defer-taskrun coop-taskrun aio-depth mmap-mode mmap-consume object-threads object-part-mib rank ranks coordinator
-rank-rotate subset expect-fingerprint expect-dataset-id max-gap require-cold drop-caches clean-namespaces ignore-limits ignore-space report-json
-report-takes dedupe compress dataset gpu steps limit metrics metrics-block metrics-json writers config""".split())
+ALL_OPTIONS = frozenset("""files abstract param params-file case case-file case-run workloads expect-case-sha expect-workload-id replicas seed posix cache s3 root endpoint
+threads buffer-mib write-compress time-scale iowq-max-workers sqpoll sqpoll-shared defer-taskrun coop-taskrun aio-depth mmap-mode mmap-consume
+object-threads object-part-mib rank ranks coordinator rank-rotate subset expect-fingerprint expect-dataset-id max-gap require-cold drop-caches
+clean-namespaces ignore-limits ignore-space on-certain-failure lag-ceiling stale-window hook series expect-demand results report-takes dedupe compress
+dataset gpu steps limit metrics metrics-block metrics-json emit-trace order instances instance-let st-blksize writers progress-secs resume grow shrink
+settle config name where json""".split())
 
 FIXED_RULE = ("nothing the fingerprint, a dataset id, or a safety check depends on may come from the environment or the "
               "config file")
@@ -166,7 +169,7 @@ class ConfigFile:
         for k, v in self.tables.items():
             if k not in SUBCOMMANDS:
                 raise UsageError(f"config {path}: `{k}` at the top level; options live in a subcommand's table "
-                                 f"([run], [dry-run], [datagen], [check]), spelled as the long flags")
+                                 f"([run], [dry-run], [datagen], [check], [cases]), spelled as the long flags")
             if not isinstance(v, dict):
                 raise UsageError(f"config {path}: [{k}] must be a table")
             for n in v:
@@ -262,7 +265,7 @@ class Layers:
             for k in self.config.table(self.sub):
                 if k not in self.keys_used:
                     if k in ALL_OPTIONS:
-                        raise UsageError(f"config {self.config.path}: [{self.sub}] {k}: not an option of `aeiou {self.sub}` (or the command line's alone)")
+                        raise UsageError(f"config {self.config.path}: [{self.sub}] {k}: not an option of `aeiou-{self.sub}` (or the command line's alone)")
                     raise UsageError(f"config {self.config.path}: [{self.sub}] {k}: unknown option (keys are spelled as the long flags)")
         for k in sorted(self.env):
             if k in RESERVED_ENV or k in self.env_used:

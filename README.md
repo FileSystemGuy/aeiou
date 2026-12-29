@@ -364,7 +364,7 @@ and the builder's wheel, one for x86_64 Linux and one for aarch64) needs no Rust
 bin/aeiou cases                                                     # the use cases, and how to run each
 bin/aeiou dry-run --case jpeg-50m --replicas 8 --seed 1
 bin/aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
-bin/aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 --param samples=4000 --param steps=50 --results /mnt/results/jpeg-50m
+bin/aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 --param samples=4000 --param steps=50 --results /mnt/results/jpeg-50m   # /mnt/results must exist, on other storage
 ```
 
 ### Building from source

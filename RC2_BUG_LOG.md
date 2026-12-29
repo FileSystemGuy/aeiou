@@ -450,3 +450,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** One floor division for all; `mod` stays Euclid's, in the describer too.
 - **Evidence:** 7 div -2 was -3 before and is -4 after, as over floats; three tests fail before
   and pass after. A positive divisor gives what it gave, and no committed fingerprint moves.
+
+## 38. The Python tools' option lists, the config page, and QUICKSTART had fallen behind the runner
+
+- **Where:** `builder/aeiou/options.py`; `man/aeiou-config.5.md`, `man/aeiou.1.md`;
+  `QUICKSTART.md`; `README.md`.
+- **Found by:** Review of the pages against the tools.
+- **Defect:** The Python list of the config file's tables lacked `cases`, so `aeiou-datagen`
+  refused a shared config file with that table and warned on the runner's own variables; the
+  config page still had `gpus`; QUICKSTART's table lacked the capture library.
+- **Fix:** Brought up to date, and tests hold them to the runner's.
+- **Evidence:** The list's test and the page's fail before; 136 tests pass after.

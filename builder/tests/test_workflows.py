@@ -116,3 +116,13 @@ def test_no_workflow_loses_a_failure_in_its_shell():
             assert not [ln for ln in lines if ln.startswith("! ")], (p.name, name)
             if any(re.search(r"[^|]\|[^|]", ln) for ln in lines):
                 assert "pipefail" in shell(text), (p.name, name)
+
+
+def test_quickstart_s_table_names_all_the_tarball_holds():
+    """Every directory and binary the assemble step makes has its row in QUICKSTART.md's table."""
+    script = steps(RELEASE.read_text(encoding="utf-8"))["Assemble the tarball"]
+    table = (ROOT / "QUICKSTART.md").read_text(encoding="utf-8").split("## What is in the tarball", 1)[1].split("\n## ", 1)[0]
+    dirs = set(re.findall(r'"\$d/([a-z]+)', script))
+    assert {"bin", "lib", "share", "man", "wheel"} <= dirs, dirs
+    held = dirs | {pathlib.PurePath(f).name for f in re.findall(r"runner/target/release/(\S+)", script)}
+    assert not [h for h in sorted(held) if not re.search(rf"`(?:[a-z]+/)?{re.escape(h)}[/`]", table)], (held, table)

@@ -68,7 +68,7 @@ def test_fixed_refusals_unknown_keys_and_warnings(tmp_path):
         l.finish()
     cfg.write_text("[datagen]\nbuffer-mib = 3\n")
     l = options.Layers("datagen", cfg, env={})
-    with pytest.raises(BuildError, match="not an option of `aeiou datagen`"):
+    with pytest.raises(BuildError, match="not an option of `aeiou-datagen`"):
         l.finish()
     cfg.write_text("[datagen]\nwriters = 'three'\n")
     l = options.Layers("datagen", cfg, env={})
@@ -88,6 +88,44 @@ def test_fixed_refusals_unknown_keys_and_warnings(tmp_path):
     l = options.Layers("run", None, env={"AEIOU_NO_REQUIRE_COLD": "1"})
     with pytest.raises(BuildError, match="AEIOU_REQUIRE_COLD=true or false"):
         l.finish()
+
+
+def test_the_lists_are_the_runners(tmp_path):
+    """The subcommands, the option names, and the reserved variables are options.rs's (whose own test holds
+    them to the command line's definitions), so one config file and one environment serve both writers: a
+    file with a `[cases]` table was refused, and a runner's own variable was called no option."""
+    rs = (ROOT / "runner" / "aeiou" / "src" / "options.rs").read_text(encoding="utf-8")
+
+    def names(const):
+        body = re.search(rf"pub const {const}: &\[&str\] = &\[(.*?)\];", rs, re.S)[1]
+        return [n.replace("ENV_CONFIG", "AEIOU_CONFIG").strip('"') for n in re.findall(r'"[^"]+"|ENV_CONFIG', body)]
+    assert list(options.SUBCOMMANDS) == names("SUBCOMMANDS")
+    assert options.ALL_OPTIONS == set(names("ALL_OPTIONS"))
+    assert list(options.RESERVED_ENV) == names("RESERVED_ENV")
+    cfg = tmp_path / "o.toml"
+    cfg.write_text('[cases]\nwhere = "domain=ai"\n[datagen]\nwriters = 3\n')
+    l = options.Layers("datagen", cfg, env={"AEIOU_RESULTS": "/x", "AEIOU_COORD_HEARTBEAT_MS": "5", "AEIOU_GPUS": "8"})
+    assert l.layered("writers", None, int) == 3
+    l.finish()
+    assert l.warnings == ["AEIOU_GPUS is set and is no option of any subcommand; ignored"]
+    # an option of `aeiou datagen` that this tool lacks is not called unknown, nor denied to the runner's
+    cfg.write_text("[datagen]\nprogress-secs = 3\n")
+    with pytest.raises(BuildError, match=r"progress-secs: not an option of `aeiou-datagen`"):
+        options.Layers("datagen", cfg, env={}).finish()
+
+
+def test_every_table_the_config_page_and_the_refusal_name(tmp_path):
+    """The refusal of a top-level key lists every table there is, and aeiou-config(5)'s sample block names
+    only options there are."""
+    cfg = tmp_path / "o.toml"
+    cfg.write_text("writers = 3\n")
+    with pytest.raises(BuildError) as e:
+        options.Layers("datagen", cfg, env={})
+    assert set(re.findall(r"\[([a-z-]+)\]", str(e.value))) == set(options.SUBCOMMANDS), e.value
+    page = (ROOT / "man" / "aeiou-config.5.md").read_text(encoding="utf-8")
+    block = page.split("options (cli > env > config > default)\n", 1)[1].split("```", 1)[0]
+    shown = re.findall(r"^  ([a-z0-9-]+) = ", block, re.M)
+    assert len(shown) > 8 and set(shown) <= options.ALL_OPTIONS, set(shown) - options.ALL_OPTIONS
 
 
 def test_the_block_is_the_runners(tmp_path, capsys):
