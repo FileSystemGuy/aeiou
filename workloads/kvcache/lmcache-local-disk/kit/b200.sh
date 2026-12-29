@@ -247,6 +247,7 @@ check() {
     else fail "nvidia-smi is not on PATH"; fi
     [ $bad = 0 ] || return 1
     mkdir -p "$OUT/check"
+    rm -rf "$OUT/check/DONE" "$OUT/check/cap"       # an earlier check's: a capture directory is new or empty
     {
         echo "host $HOST"; uname -a; date -u
         "$PY" -c 'import vllm, lmcache, aeiou; print("vllm", vllm.__version__); print("lmcache", getattr(lmcache, "__version__", "?")); print("aeiou", getattr(aeiou, "__version__", "?"))'
@@ -262,16 +263,14 @@ check() {
     [ "$out_gb" -ge 500 ] || say "check: warning: OUT has $out_gb GB free; the traces take about 50 GB an hour of engine"
     mkdir -p "$G3"
     x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/check/DONE"
     say "check: passed; the node's facts in $OUT/check/node.txt"
 }
 
 all() {
     [ -f "$OUT/started" ] || date +%s > "$OUT/started"
     if [ "$DRY" = 1 ]; then say "plan: the checks are left out (sh b200.sh check runs them)"
-    elif [ ! -f "$OUT/check/DONE" ]; then
-        check || die "the checks failed: nothing started"
-        date -u > "$OUT/check/DONE"
-    fi
+    else check || die "the checks failed: nothing started"; fi
     [ "$CORPUS" = 1 ] && phase corpus 0.2 ph_corpus
     phase compute 1.0 ph_compute
     first=${SEEDS%% *}

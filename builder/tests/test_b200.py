@@ -234,16 +234,85 @@ class H(http.server.BaseHTTPRequestHandler):
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 '''
-FAKE_TRACE = r'''#!/bin/sh
-# a stand-in for aeiou-trace: `capture ... -o DIR ... -- COMMAND` makes DIR/trace.txt and runs COMMAND; `metrics ... -o FILE` writes {}
-what=$1; shift
-out=""
-while [ $# -gt 0 ]; do
-    case "$1" in -o) out=$2; shift 2 ;; --) shift; break ;; *) shift ;; esac
-done
-echo "$what $out" >> "$(dirname "$0")/calls"
-if [ "$what" = capture ]; then mkdir -p "$out"; echo trace > "$out/trace.txt"; exec "$@"; fi
-echo '{}' > "$out"
+FAKE_TRACE = r'''#!PYTHON
+# a stand-in for aeiou-trace, as strict as it is: `capture` refuses a directory that is not empty, a missing --root,
+# an OUT under one, and a second capture on the host; it stays the command's parent, passes a TERM on to it alone, and
+# ends once every process it left has ended, `$FAKE_CONVERT_S` seconds later; `metrics` needs the trace
+import ctypes, os, signal, sys, time
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("aeiou-trace 0.0.0"); sys.exit(0)
+command = []
+if "--" in args:
+    command = args[args.index("--") + 1:]; args = args[:args.index("--")]
+what, out = args[0], args[args.index("-o") + 1]
+roots = [args[i + 1] for i, a in enumerate(args) if a == "--root"]
+here = os.path.dirname(os.path.abspath(__file__))
+def refuse(why):
+    print("aeiou-trace %s: %s" % (what, why), file=sys.stderr); sys.exit(1)
+if what == "metrics":
+    if not os.path.isfile(args[-1]):
+        refuse("%s: No such file or directory" % args[-1])
+    open(os.path.join(here, "calls"), "a").write("%s %s\n" % (what, out))
+    open(out, "w").write("{}\n"); sys.exit(0)
+if os.path.isdir(out) and os.listdir(out):
+    refuse("%s: is not empty: a capture directory is new or empty" % out)
+for r in roots:
+    if not os.path.isdir(r):
+        refuse("root: %s: not a directory" % r)
+    if (out + "/").startswith(r + "/"):
+        refuse("output-outside-roots: %s is under --root %s" % (out, r))
+held = os.path.join(here, "capturing")
+if os.path.exists(held) and os.path.isdir("/proc/" + open(held).read()):
+    refuse("alone: another capture runs on this host (pid %s)" % open(held).read())
+open(held, "w").write(str(os.getpid()))
+open(os.path.join(here, "calls"), "a").write("%s %s\n" % (what, out))
+os.makedirs(out, exist_ok=True)
+open(os.path.join(out, "syscalls.bin"), "w").write("raw\n")
+ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)                                 # PR_SET_CHILD_SUBREAPER
+pid = os.fork()
+if not pid:
+    os.execvp(command[0], command)
+signal.signal(signal.SIGTERM, lambda n, f: os.kill(pid, n))
+status = 0
+while True:
+    try:
+        p, st = os.wait()
+    except ChildProcessError:
+        break
+    if p == pid:
+        status = st
+with open(os.path.join(out, "trace.txt"), "w") as f:
+    end = time.time() + float(os.environ.get("FAKE_CONVERT_S", "0"))
+    while time.time() < end:
+        f.write("a line\n"); f.flush(); time.sleep(0.1)
+    f.write("trace\n")
+open(os.path.join(out, "capture.json"), "w").write("{}\n")
+os.unlink(held)
+sys.exit(os.waitstatus_to_exitcode(status) % 256)
+'''
+FAKE_LMCACHE = r'''#!PYTHON
+# a stand-in for `lmcache server`: a chunk's file under each adapter's base_path, as the real one leaves them
+import json, os, signal, sys
+print("lmcache " + " ".join(sys.argv[1:]), flush=True)
+for i, a in enumerate(sys.argv):
+    if a == "--l2-adapter":
+        d = json.loads(sys.argv[i + 1])["base_path"]
+        os.makedirs(d, exist_ok=True); open(os.path.join(d, "chunk"), "w").write("x")
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+while True:
+    signal.pause()
+'''
+FAKE_AEIOU = r'''#!/bin/sh
+# a stand-in for aeiou: `datagen` and `run` leave files under --root; `run`'s results directory is $results-<time>/
+[ "$1" = --version ] && { echo "aeiou 0.0.0"; exit 0; }
+echo "$*" >> "$(dirname "$0")/calls"
+what=$1; root=; results=
+while [ $# -gt 0 ]; do case "$1" in --root) root=$2; shift 2 ;; --results) results=$2; shift 2 ;; *) shift ;; esac; done
+[ "$what" = dry-run ] && echo "demand 5b3806ddaa4308e9"
+[ -n "$root" ] && { echo x > "$root/$what.kv" || exit 1; }
+[ -n "$results" ] && { mkdir -p "$results-20260101T000000Z" && echo '{}' > "$results-20260101T000000Z/report.json"; }
+exit "${FAKE_AEIOU_RC:-0}"
 '''
 
 
@@ -256,22 +325,26 @@ def _free_port():
 
 @pytest.fixture
 def node(tmp_path):
-    """A node of stand-ins: `vllm`, `lmcache`, and the release's `aeiou-trace`, and the settings b200.sh reads."""
-    bin_ = tmp_path / "path"
-    bin_.mkdir()
-    (bin_ / "vllm").write_text(FAKE_VLLM.replace("PYTHON", sys.executable))
-    (bin_ / "lmcache").write_text("#!/bin/sh\necho \"lmcache $*\"\nexec sleep 100000\n")
-    rel = tmp_path / "aeiou"
-    (rel / "bin").mkdir(parents=True)
-    (rel / "bin" / "aeiou-trace").write_text(FAKE_TRACE)
+    """A node of stand-ins: `vllm`, `lmcache`, root, eight B200s, and the release's tools, and the settings b200.sh reads."""
+    bin_, rel, mods = tmp_path / "path", tmp_path / "aeiou", tmp_path / "mods"
+    for d in (bin_, rel / "bin", mods, tmp_path / "g3", tmp_path / "g4"):
+        d.mkdir(parents=True)
     (rel / "workloads").symlink_to(ROOT / "workloads")
-    for f in (bin_ / "vllm", bin_ / "lmcache", rel / "bin" / "aeiou-trace"):
+    for f, text in ((bin_ / "vllm", FAKE_VLLM), (bin_ / "lmcache", FAKE_LMCACHE),
+                    (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
+                    (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
+                    (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
+                    (rel / "bin" / "aeiou-launch", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')):
+        f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
-    for d in ("g3", "g4"):
-        (tmp_path / d).mkdir()
+    (mods / "vllm.py").write_text('__version__ = "0.30.0"\n')
+    (mods / "lmcache.py").write_text('__version__ = "0.5.5"\n')
     env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), AEIOU=str(rel), OUT=str(tmp_path / "out"), PY=sys.executable,
-               PYTHONPATH=str(ROOT / "builder"), G3_DIR=str(tmp_path / "g3"), G4_DIR=str(tmp_path / "g4"), PORT=str(_free_port()),
-               SPORT=str(_free_port()), PROM=str(_free_port()), POLL_S="1", READY_S="60", B200_ENV=str(tmp_path / "none.env"))
+               PYTHONPATH="%s:%s" % (ROOT / "builder", mods), G3_DIR=str(tmp_path / "g3"), G4_DIR=str(tmp_path / "g4"), PORT=str(_free_port()),
+               SPORT=str(_free_port()), PROM=str(_free_port()), POLL_S="1", READY_S="60", B200_ENV=str(tmp_path / "none.env"),
+               COMPUTE_ARGS="--lengths 64,128,256 --contexts 128 --news 64 --batches 1,2 --repeats 1 --vocab 5000",
+               LOAD_ARGS="--set warmup_s=1 --set measured_s=2 --set sessions_copy=1 --drain-s 5 --metrics-every 0 --vocab 5000")
+    env.pop("HF_TOKEN", None)
     return tmp_path, env
 
 
@@ -329,6 +402,8 @@ def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
 def test_the_check_names_every_problem_and_starts_nothing(node):
     tmp, env = node
     env.update(G3_DIR=str(tmp / "missing"), OUT=str(tmp / "g4" / "out"))
+    for f in (tmp / "path" / "id", tmp / "aeiou" / "bin" / "aeiou", tmp / "aeiou" / "bin" / "aeiou-launch"):
+        f.unlink()
     r = _sh(env, "all")
     assert r.returncode == 1 and "nothing started" in r.stderr
     for why in ("G3_DIR is not a directory", "OUT is under", "aeiou not found", "aeiou-launch not found"):
@@ -341,8 +416,6 @@ def test_the_check_names_every_problem_and_starts_nothing(node):
 
 def test_compute_and_a_floor_start_the_engine_measure_and_stop_it(node):
     tmp, env = node
-    env.update(COMPUTE_ARGS="--lengths 64,128,256 --contexts 128 --news 64 --batches 1,2 --repeats 1 --vocab 5000",
-               LOAD_ARGS="--set warmup_s=1 --set measured_s=2 --set sessions_copy=1 --drain-s 5 --metrics-every 0 --vocab 5000")
     r = _sh(env, "compute")
     out = tmp / "out"
     assert "compute: done" in r.stderr, r.stderr + (out / "compute" / "phase.log").read_text()
@@ -367,6 +440,18 @@ def test_compute_and_a_floor_start_the_engine_measure_and_stop_it(node):
     r = _sh(env, "pack")
     packed = sorted(p.name for p in (out / "pack").iterdir())
     assert any(p.startswith("b200-traces-") for p in packed) and any(p.startswith("SHA256SUMS-") for p in packed)
+
+
+def test_a_check_and_then_all_runs_every_phase(node):
+    """B200.md's order, `check` and then `all`: the checks taken again capture into a directory of their own."""
+    tmp, env = node
+    env.update(CORPUS="0", SEEDS="1")
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "check: passed" in r.stderr, r.stderr
+    r = _sh(env, "all")
+    assert r.returncode == 0, r.stderr
+    for name in ("check", "compute", "floor-1", "floor-g4-1", "suite"):
+        assert (tmp / "out" / name / "DONE").exists(), r.stderr
 
 
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
