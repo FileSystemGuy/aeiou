@@ -18,7 +18,8 @@
 //! (from its order log; without it, every path the ideal plan names, with a warning). A path in
 //! R is made T's (written, or unlinked); any other is written when T has it and C has it
 //! otherwise, unlinked when C has it and T does not, and only given T's times when both have it
-//! at one size and seed. No tree walk, ever (§3.94 item 2).
+//! at one size and seed. On a root several hosts share, "T" in "unlinked" is every host's table and R
+//! every host's run (`agree`). No tree walk, ever (§3.94 item 2).
 //!
 //! **The manifest** `.aeiou-state.json` at each root records the plan's identity (the
 //! abstract's hash, the resolved parameters, the seed, the replicas, the content's compression),
@@ -472,132 +473,201 @@ fn shared_roots(roots: &[String], docs: &BTreeMap<i64, Value>) -> Result<Vec<boo
         .collect()
 }
 
+/// How many names' hashes the hosts tell each other in one round, all together: 16 bytes each in
+/// the message, so a round's stays about 16 MiB whatever the state's size.
+const NAMES_A_ROUND: u64 = 1 << 20;
+
+fn put_names(names: impl Iterator<Item = u64>) -> Value {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for n in names {
+        let _ = write!(s, "{n:016x}");
+    }
+    json!(s)
+}
+
+fn take_names(v: &Value) -> Result<Vec<u64>> {
+    let s = v.as_str().unwrap_or_default();
+    s.as_bytes().chunks(16).map(|c| Ok(u64::from_str_radix(std::str::from_utf8(c)?, 16)?)).collect()
+}
+
+/// On the roots the hosts share (`in_shared`), agree on what goes: of `gone`, the paths this host
+/// would unlink (its believed files and those its run named, less its own table), it keeps what
+/// another host's table holds; and a path of its own table that another host's run named joins
+/// `named`, so it is written, not believed. What the hosts exchange is the names each would
+/// unlink, by hash (`gate::name_of`), a part of the hash space at a time (`NAMES_A_ROUND`), never a
+/// table. A hash two names share (one pair in 2^64) keeps a file nothing reads or writes one again;
+/// it never unlinks a file a host wants. `None` when the datagen is stopping.
+fn agree(talk: &dyn Talk, watch: &Watch, ranks: i64, rank: i64, in_shared: &dyn Fn(&str) -> bool, want: &Table, named: &mut HashSet<String>, gone: &mut Vec<String>, a_round: u64) -> Result<Option<()>> {
+    let name = crate::gate::name_of;
+    let n = gone.iter().filter(|p| in_shared(p)).count();
+    let Some(docs) = round(talk, watch, ranks, json!({"gone": n}))? else { return Ok(None) };
+    let total: u64 = docs.values().map(|d| d["gone"].as_u64().unwrap_or(0)).sum();
+    let parts = total.div_ceil(a_round);
+    for part in 0..parts {
+        let here = |p: &str| in_shared(p) && name(p) % parts == part;
+        let of = |dirty: bool| put_names(gone.iter().filter(|p| here(p) && named.contains(*p) == dirty).map(|p| name(p)));
+        let Some(docs) = round(talk, watch, ranks, json!({"named": of(true), "clean": of(false)}))? else { return Ok(None) };
+        let (mut dirty, mut any) = (HashSet::new(), HashSet::new());
+        for (_, d) in docs.iter().filter(|(r, _)| **r != rank) {
+            dirty.extend(take_names(&d["named"])?);
+            any.extend(take_names(&d["clean"])?);
+        }
+        let mut keep = Vec::new();
+        for p in want.files.keys().filter(|p| here(p)) {
+            let h = name(p);
+            if dirty.contains(&h) {
+                named.insert(p.clone());
+                keep.push(h);
+            } else if any.contains(&h) {
+                keep.push(h);
+            }
+        }
+        let Some(docs) = round(talk, watch, ranks, json!({"keep": put_names(keep.into_iter())}))? else { return Ok(None) };
+        let mut kept = HashSet::new();
+        for (_, d) in docs.iter().filter(|(r, _)| **r != rank) {
+            kept.extend(take_names(&d["keep"])?);
+        }
+        gone.retain(|p| !(here(p) && kept.contains(&name(p))));
+    }
+    Ok(Some(()))
+}
+
 enum Act<'t> {
     Write(&'t str, &'t Ent),
     Times(&'t str, &'t Ent),
-    Unlink(String),
+    Unlink(&'t str),
 }
 
-/// Bring each root of `roots` to `want` from what it is believed to hold (`have`, except the
-/// paths `named`): the module's rule. The writes go oldest first on `writers` threads, each
-/// file's times set right after it is written.
-fn converge(place: &Place<'_>, roots: &[String], want: &Table, have: &Table, named: &HashSet<String>, base: i128) -> Result<BTreeMap<String, Done>> {
-    let mut acts: Vec<Act<'_>> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    for (p, w) in &want.files {
-        seen.insert(p);
-        let same = !named.contains(p.as_str()) && have.files.get(p).is_some_and(|h| h.size == w.size && h.seed == w.seed);
-        acts.push(if same { Act::Times(p, w) } else { Act::Write(p, w) });
+/// The changes to a host's share of the roots, in the module's order: `unlink`, `prune`, `write`.
+struct Work<'a> {
+    place: &'a Place<'a>,
+    roots: &'a [String],
+    base: i128,
+    mode: crate::datagen::Mode,
+    done: Mutex<BTreeMap<String, Done>>,
+    /// The paths unlinked that turned out to be directories (a run's `mkdir`): `prune` removes them.
+    made: Mutex<Vec<String>>,
+}
+
+impl<'a> Work<'a> {
+    fn new(place: &'a Place<'a>, roots: &'a [String], base: i128) -> Work<'a> {
+        let done = Mutex::new(roots.iter().map(|r| (r.clone(), Done::default())).collect());
+        Work { place, roots, base, mode: crate::datagen::Mode::new(), done, made: Default::default() }
     }
-    for p in have.files.keys().chain(named.iter()) {
-        if !seen.contains(p.as_str()) && !want.files.contains_key(p) {
-            seen.insert(p);
-            acts.push(Act::Unlink(p.clone()));
-        }
-    }
-    // oldest first, so a system that tiers or caches by age sees the files come in that order
-    acts.sort_by_key(|a| match a {
-        Act::Unlink(_) => i64::MIN,
-        Act::Write(_, e) | Act::Times(_, e) => e.mtime,
-    });
-    let done: Mutex<BTreeMap<String, Done>> = Mutex::new(roots.iter().map(|r| (r.clone(), Done::default())).collect());
-    let next = AtomicUsize::new(0);
-    let mode = crate::datagen::Mode::new();
-    let err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
-    // the paths named that are directories (a run's `mkdir`): removed below, once their files are
-    let made: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..place.writers.max(1) {
-            s.spawn(|| {
-                let mut w = crate::datagen::WholeWriter::new(place.compress);
-                loop {
-                    if err.lock().unwrap().is_some() {
-                        return;
-                    }
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(a) = acts.get(i) else { return };
-                    let r = (|| -> Result<(String, Done)> {
-                        let mut d = Done::default();
-                        let p = match a {
-                            Act::Write(p, e) => {
-                                let full = place.endpoints.path(place.root, p);
-                                let seed = crate::payload::object_seed(e.seed, p);
-                                w.write(&full, &mode, e.size.max(0) as u64, &|b| crate::payload::block_seed(seed, 0, b))?;
-                                set_times(&full, base, e.atime, e.mtime)?;
-                                d.written = 1;
-                                d.bytes = e.size.max(0) as u64;
-                                *p
-                            }
-                            Act::Times(p, e) => {
-                                let full = place.endpoints.path(place.root, p);
-                                // believed there, and gone (a run whose log ended before it removed it): written
-                                if full.exists() {
-                                    set_times(&full, base, e.atime, e.mtime)?;
-                                    d.retimed = 1;
-                                } else {
-                                    let seed = crate::payload::object_seed(e.seed, p);
-                                    w.write(&full, &mode, e.size.max(0) as u64, &|b| crate::payload::block_seed(seed, 0, b))?;
-                                    set_times(&full, base, e.atime, e.mtime)?;
-                                    d.written = 1;
-                                    d.bytes = e.size.max(0) as u64;
-                                }
-                                *p
-                            }
-                            Act::Unlink(p) => {
-                                let full = place.endpoints.path(place.root, p);
-                                match std::fs::remove_file(&full) {
-                                    Ok(()) => d.unlinked = 1,
-                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                                    Err(e) if e.kind() == std::io::ErrorKind::IsADirectory && !have.files.contains_key(p) => made.lock().unwrap().push(p.clone()),
-                                    Err(e) => return Err(e).with_context(|| format!("unlinking {}", full.display())),
-                                }
-                                p.as_str()
-                            }
-                        };
-                        Ok((root_of(roots, p).unwrap_or_default().to_string(), d))
-                    })();
-                    match r {
-                        Ok((root, d)) => {
-                            let mut g = done.lock().unwrap();
-                            let t = g.entry(root).or_default();
-                            t.written += d.written;
-                            t.bytes += d.bytes;
-                            t.unlinked += d.unlinked;
-                            t.retimed += d.retimed;
-                        }
-                        Err(e) => {
-                            err.lock().unwrap().get_or_insert(e);
+
+    /// Do `acts` in their order on the place's writers. `have`: what the roots are believed to hold.
+    fn each(&self, acts: &[Act<'_>], have: &Table) -> Result<()> {
+        let next = AtomicUsize::new(0);
+        let err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+        std::thread::scope(|s| {
+            for _ in 0..self.place.writers.max(1) {
+                s.spawn(|| {
+                    let mut w = crate::datagen::WholeWriter::new(self.place.compress);
+                    loop {
+                        if err.lock().unwrap().is_some() {
                             return;
                         }
+                        let Some(a) = acts.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                        match self.act(a, &mut w, have) {
+                            Ok((root, d)) => {
+                                let mut g = self.done.lock().unwrap();
+                                let t = g.entry(root).or_default();
+                                t.written += d.written;
+                                t.bytes += d.bytes;
+                                t.unlinked += d.unlinked;
+                                t.retimed += d.retimed;
+                            }
+                            Err(e) => {
+                                err.lock().unwrap().get_or_insert(e);
+                                return;
+                            }
+                        }
                     }
+                });
+            }
+        });
+        err.into_inner().unwrap().map_or(Ok(()), Err)
+    }
+
+    fn act(&self, a: &Act<'_>, w: &mut crate::datagen::WholeWriter, have: &Table) -> Result<(String, Done)> {
+        let mut d = Done::default();
+        let p = match *a {
+            Act::Write(p, e) | Act::Times(p, e) => {
+                let full = self.place.endpoints.path(self.place.root, p);
+                // believed there, and gone (a run whose log ended before it removed it): written
+                if matches!(a, Act::Times(..)) && full.exists() {
+                    d.retimed = 1;
+                } else {
+                    let seed = crate::payload::object_seed(e.seed, p);
+                    w.write(&full, &self.mode, e.size.max(0) as u64, &|b| crate::payload::block_seed(seed, 0, b))?;
+                    d.written = 1;
+                    d.bytes = e.size.max(0) as u64;
                 }
-            });
-        }
-    });
-    if let Some(e) = err.into_inner().unwrap() {
-        return Err(e);
+                set_times(&full, self.base, e.atime, e.mtime)?;
+                p
+            }
+            Act::Unlink(p) => {
+                let full = self.place.endpoints.path(self.place.root, p);
+                match std::fs::remove_file(&full) {
+                    Ok(()) => d.unlinked = 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::IsADirectory && !have.files.contains_key(p) => self.made.lock().unwrap().push(p.to_string()),
+                    Err(e) => return Err(e).with_context(|| format!("unlinking {}", full.display())),
+                }
+                p
+            }
+        };
+        Ok((root_of(self.roots, p).unwrap_or_default().to_string(), d))
     }
-    // directories the history left and the run did not: the plan's ones keep their times, the
-    // rest go when empty (a stray directory is read by nothing, but costs a lookup)
-    let made = made.into_inner().unwrap();
-    let mut stray: Vec<&String> = have.dirs.keys().chain(made.iter()).collect();
-    // deepest first, so a directory is empty when its turn comes
-    stray.sort_by_key(|d| std::cmp::Reverse(d.matches('/').count()));
-    for d in stray {
-        if !want.dirs.contains_key(d) && !want.files.keys().any(|f| f.starts_with(&format!("{d}/"))) && roots.iter().all(|r| r != d) {
-            let _ = std::fs::remove_dir(place.endpoints.path(place.root, d));
+
+    fn unlink(&self, gone: &[String], have: &Table) -> Result<()> {
+        self.each(&gone.iter().map(|p| Act::Unlink(p)).collect::<Vec<_>>(), have)
+    }
+
+    /// Directories the history before left, or a run made, and `want` does not hold go when empty
+    /// (a stray directory is read by nothing, but costs a lookup). On a shared root another host
+    /// may want one of them: it makes it again as it writes, after this.
+    fn prune(&self, want: &Table, have: &Table) {
+        let made = self.made.lock().unwrap();
+        let mut stray: Vec<&String> = have.dirs.keys().chain(made.iter()).collect();
+        // deepest first, so a directory is empty when its turn comes
+        stray.sort_by_key(|d| std::cmp::Reverse(d.matches('/').count()));
+        for d in stray {
+            if !want.dirs.contains_key(d) && self.roots.iter().all(|r| r != d) {
+                let _ = std::fs::remove_dir(self.place.endpoints.path(self.place.root, d));
+            }
         }
     }
-    let mut dirs: Vec<(&String, &i64)> = want.dirs.iter().collect();
-    // deepest first, so a parent's time is set after its children change it
-    dirs.sort_by_key(|(d, _)| std::cmp::Reverse(d.matches('/').count()));
-    for (d, t) in dirs {
-        let full = place.endpoints.path(place.root, d);
-        if full.is_dir() {
-            set_times(&full, base, *t, *t)?;
+
+    /// Each file of `want`: only given its times when `have` holds it alike and no run `named` it,
+    /// else written; oldest first, so a system that tiers or caches by age sees the files come in
+    /// that order, each file's times set right after it. Then the directories' times.
+    fn write(&self, want: &Table, have: &Table, named: &HashSet<String>) -> Result<()> {
+        let mut acts: Vec<Act<'_>> = want
+            .files
+            .iter()
+            .map(|(p, w)| match have.files.get(p) {
+                Some(h) if h.size == w.size && h.seed == w.seed && !named.contains(p) => Act::Times(p, w),
+                _ => Act::Write(p, w),
+            })
+            .collect();
+        acts.sort_by_key(|a| match a {
+            Act::Write(_, e) | Act::Times(_, e) => e.mtime,
+            Act::Unlink(_) => i64::MIN,
+        });
+        self.each(&acts, have)?;
+        let mut dirs: Vec<(&String, &i64)> = want.dirs.iter().collect();
+        // deepest first, so a parent's time is set after its children change it
+        dirs.sort_by_key(|(d, _)| std::cmp::Reverse(d.matches('/').count()));
+        for (d, t) in dirs {
+            let full = self.place.endpoints.path(self.place.root, d);
+            if full.is_dir() {
+                set_times(&full, self.base, *t, *t)?;
+            }
         }
+        Ok(())
     }
-    Ok(done.into_inner().unwrap())
 }
 
 /// What `aeiou datagen` did to the state roots, a line each.
@@ -809,10 +879,27 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
             begin(dir, base(r, *shared), f)?;
         }
     }
+    let mut gone: Vec<String> = have.files.keys().chain(named.iter().filter(|p| !have.files.contains_key(*p))).filter(|p| !want.files.contains_key(*p)).cloned().collect();
+    // (the first round of either says every manifest is there)
+    if shared.contains(&true) {
+        let in_shared = |p: &str| roots.iter().zip(&shared).any(|(r, s)| *s && root_of(&roots, p) == Some(r.as_str()));
+        if agree(talk, watch, ranks, rank, &in_shared, &want, &mut named, &mut gone, NAMES_A_ROUND)?.is_none() {
+            return Ok(Value::Null);
+        }
+    } else if round(talk, watch, ranks, json!({}))?.is_none() {
+        return Ok(Value::Null);
+    }
+    let work = Work::new(place, &roots, start);
+    work.unlink(&gone, &have)?;
     if round(talk, watch, ranks, json!({}))?.is_none() {
         return Ok(Value::Null);
     }
-    let done = converge(place, &roots, &want, &have, &named, start)?;
+    work.prune(&want, &have);
+    if round(talk, watch, ranks, json!({}))?.is_none() {
+        return Ok(Value::Null);
+    }
+    work.write(&want, &have, &named)?;
+    let done = work.done.into_inner().unwrap();
     let end = unix_ns();
     let mut parts = Vec::new();
     for ((r, dir, _), shared) in found.iter().zip(&shared) {
@@ -1003,4 +1090,65 @@ pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<
         marked.push(x);
     }
     Ok(marked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    /// Hosts that are threads: each puts its document, waits, and takes a copy of all.
+    struct Threads<'a> {
+        rank: i64,
+        docs: &'a Mutex<BTreeMap<i64, Value>>,
+        at: &'a Barrier,
+    }
+
+    impl Talk for Threads<'_> {
+        fn round(&self, mine: Value) -> Result<BTreeMap<i64, Value>> {
+            self.docs.lock().unwrap().insert(self.rank, mine);
+            self.at.wait();
+            let all = self.docs.lock().unwrap().clone();
+            self.at.wait();
+            Ok(all)
+        }
+    }
+
+    /// What three hosts of a shared root agree goes and is dirty, the names told all at once or
+    /// two at a time: a path goes only when no host's table holds it, and one another host's run
+    /// named is dirty for the host whose it is; a private root's paths stay out of it.
+    #[test]
+    fn hosts_unlink_only_what_none_of_them_wants() {
+        let paths = |v: &[&str]| v.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let table = |v: &[&str]| Table { files: v.iter().map(|p| (p.to_string(), Ent { size: 1, mtime: -1, atime: -1, seed: 0 })).collect(), dirs: HashMap::new() };
+        // by host: its table, what its run named, what it would unlink
+        let hosts = [
+            (table(&["s/a", "s/b", "p/x"]), paths(&["s/c", "s/d", "s/z", "p/y"]), paths(&["s/c", "s/d", "s/z", "s/e", "p/y"])),
+            (table(&["s/c", "s/e"]), paths(&["s/z"]), paths(&["s/a", "s/z", "s/w", "p/x"])),
+            (table(&["s/d", "p/y"]), paths(&[]), paths(&["s/q"])),
+        ];
+        for a_round in [2, 1 << 20] {
+            let (docs, at) = (Mutex::new(BTreeMap::new()), Barrier::new(3));
+            let got: Vec<(Vec<String>, Vec<String>)> = std::thread::scope(|s| {
+                let kids: Vec<_> = (0i64..)
+                    .zip(&hosts)
+                    .map(|(rank, (want, named, gone))| {
+                        let talk = Threads { rank, docs: &docs, at: &at };
+                        s.spawn(move || {
+                            let (mut named, mut gone): (HashSet<String>, _) = (named.iter().cloned().collect(), gone.clone());
+                            agree(&talk, &Watch::default(), 3, rank, &|p| p.starts_with("s/"), want, &mut named, &mut gone, a_round).unwrap().unwrap();
+                            let mut named: Vec<String> = named.into_iter().filter(|p| want.files.contains_key(p)).collect();
+                            named.sort();
+                            (gone, named)
+                        })
+                    })
+                    .collect();
+                kids.into_iter().map(|k| k.join().unwrap()).collect()
+            });
+            assert_eq!(got[0], (paths(&["s/z", "p/y"]), paths(&[])), "{a_round}");
+            // s/c was only named by host 0's run, s/e only believed there: the one is dirty
+            assert_eq!(got[1], (paths(&["s/z", "s/w", "p/x"]), paths(&["s/c"])), "{a_round}");
+            assert_eq!(got[2], (paths(&["s/q"]), paths(&["s/d"])), "{a_round}");
+        }
+    }
 }

@@ -48,7 +48,21 @@ pub struct Plan {
 
 /// The toy at `replicas`, seed 1, with `params` given.
 pub fn plan(replicas: i64, params: &[(&str, &str)]) -> Plan {
-    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc().to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
+    plan_of(&doc(), replicas, params)
+}
+
+/// The toy whose steps first look up the key the next instance wrote at that step, whose file is in
+/// that instance's table: the shape of a shared tier's lookups.
+fn looking() -> Value {
+    let mut d = doc();
+    let step = d.pointer_mut("/actors/gpu/body/0/timeline/body/0/parallel/body/0/loop/body").unwrap().as_array_mut().unwrap();
+    let key = json!({"add": [{"mul": [{"mod": [{"add": [{"actor": "id"}, 1]}, {"actor": "count"}]}, 1000]}, {"add": [{"mul": [{"index": "s"}, 100]}, {"mod": [{"index": "i"}, 5]}]}]});
+    step.insert(1, json!({"stat": {"file": {"object": {"namespace": "kv", "fields": {"key": key}}}, "expect": ["ENOENT"]}}));
+    d
+}
+
+fn plan_of(doc: &Value, replicas: i64, params: &[(&str, &str)]) -> Plan {
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
     let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 }));
     let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
     let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
@@ -780,6 +794,44 @@ fn two_hosts_share_a_root() {
     let got = two("datagen", &dg.iter().map(String::as_str).collect::<Vec<_>>(), &|_| vec![]);
     all_ok(&got);
     holds(&root, &table(&p));
+}
+
+/// Two hosts reset a shared root whose files each other's run looked up: no host unlinks what is in
+/// the other's table (RC2 review: a reset left 9 to 11 of 12 files, exit 0, manifest `complete`).
+#[test]
+fn a_shared_root_s_reset_keeps_the_other_host_s_files() {
+    let dir = common_tmp("look");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, looking().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let res = crate::common::results("state", "look");
+    let prefix = res.prefix();
+    let dg = [a, "--root", root.to_str().unwrap(), "--replicas", "4", "--param", "unit=1000000"];
+    let run = [&dg[..], &["--results", prefix.to_str().unwrap()]].concat();
+    let t = table(&plan_of(&looking(), 4, &[("unit", "1000000")]));
+    all_ok(&two("datagen", &dg, &|_| vec![]));
+    for _ in 0..4 {
+        holds(&root, &t);
+        all_ok(&two("run", &run, &|_| vec![]));
+        all_ok(&two("datagen", &dg, &|_| vec![]));
+    }
+    holds(&root, &t);
+}
+
+/// Two hosts move a shared root to a plan of other `--replicas`, where instances change hosts: the
+/// old host does not unlink what the new one makes (RC2 review: 9 of 12 moves lost files).
+#[test]
+fn a_shared_root_moves_to_other_replicas() {
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let root = common_tmp("rereplicated");
+    for n in [6, 3, 5, 2, 6, 3, 6, 3, 6, 3] {
+        let p = plan(n, &[]);
+        let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+        let seen = (0..2).map(|_| state::inspect_roots(p.loaded, &place).unwrap()).collect();
+        hosts(&p, &root, 2, seen).unwrap();
+        holds(&root, &table(&p));
+        assert_eq!(manifest(&root)["files"], 3 * n);
+    }
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host

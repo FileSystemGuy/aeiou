@@ -651,3 +651,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** With the old binary killed roots were accepted wrong or could not be finished;
   after, 524 comparisons with a fresh fill in 160 kill rounds, on one host and two, are all
   good.
+
+## 57. Resetting or moving a state several hosts share deleted files another host's state needs
+
+- **Where:** `runner/aeiou/src/state.rs`, `agree` and `Work`.
+- **Found by:** Review of the unlinks by host, then two hosts on one root.
+- **Defect:** Each host unlinked every path its own table lacks, and on a shared root such a
+  path may be another host's.
+- **Fix:** The hosts tell each other, by hash and in bounded rounds, what they would unlink;
+  what one of them wants stays, and every unlink is done before the first write.
+- **Evidence:** 23 of 30 resets and 13 of 30 moves lost files before; 60 of 60 and 40 of 40 good
+  after.
