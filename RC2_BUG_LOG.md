@@ -743,3 +743,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A dataset whole there under the same id is kept, and said to be, when datagen makes a
   state too.
 - **Evidence:** "ds is not empty" before; 30 of 30 after.
+
+## 66. Datagen did not make a directory the state's history made and left empty
+
+- **Where:** `runner/aeiou/src/state.rs`, `Work::write`.
+- **Found by:** Review of the directories.
+- **Defect:** Only the directories of its files were made, so a run's first file in another
+  failed with ENOENT.
+- **Fix:** Every directory of the table is made, its time set last.
+- **Evidence:** `a_directory_the_history_left_empty_is_made` fails before and passes after, a
+  run too.

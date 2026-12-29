@@ -1058,6 +1058,37 @@ fn a_state_is_reset_beside_a_dataset() {
     assert!(root.join("kv").join(state::DIRTY).exists());
 }
 
+/// A directory the history made and put nothing in is there at time zero (RC2 review: datagen made
+/// none, and the run's first file in it failed, `ENOENT`).
+#[test]
+fn a_directory_the_history_left_empty_is_made() {
+    let mut d = doc();
+    d["namespaces"]["kv"]["pattern"] = json!("kv/{dir}/{key}");
+    d["namespaces"]["kv"]["fields"] = json!({"dir": "int", "key": "int"});
+    d["namespaces"]["kvd"] = json!({"pattern": "kv/{dir}", "fields": {"dir": "int"}, "size": 0, "seed": 9, "state": true});
+    // the files' steps begin past zero, the `mkdir` before it
+    let step = d.pointer_mut("/actors/gpu/body/0/timeline/body/0/parallel/body/0/loop/body").unwrap();
+    let mut files = step.as_array().unwrap().clone();
+    let compute = files.remove(0);
+    let mkdir = json!({"mkdir": {"dir": {"object": {"namespace": "kvd", "fields": {"dir": 7}}}, "expect": ["EEXIST"]}});
+    *step = json!([compute,
+        {"cond": {"if": {"eq": [{"index": "i"}, 0]}, "then": [mkdir], "else": []}},
+        {"cond": {"if": {"gt": [{"index": "i"}, {"div": [{"param": "hist"}, 100]}]}, "then": files, "else": []}}]);
+    let text = d.to_string().replace("{\"namespace\":\"kv\",\"fields\":{", "{\"namespace\":\"kv\",\"fields\":{\"dir\":7,").replace("\"fields\":{\"key\":", "\"fields\":{\"dir\":7,\"key\":");
+    let d: Value = serde_json::from_str(&text).unwrap();
+    let dir = common_tmp("emptydir");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "width=1", "--param", "unit=1000000"];
+    ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(root.join("kv/7").is_dir());
+    assert_eq!(std::fs::read_dir(root.join("kv/7")).unwrap().count(), 0);
+    let res = crate::common::results("state", "emptydir");
+    ok(&aeiou(&[&["run"], &args[..], &["--results", res.prefix().to_str().unwrap()]].concat()));
+    assert!(std::fs::read_dir(root.join("kv/7")).unwrap().count() > 0);
+}
+
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
 /// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
 /// read another host's root is refused, and so is one over roots of two fills.

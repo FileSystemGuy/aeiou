@@ -644,7 +644,7 @@ impl<'a> Work<'a> {
 
     /// Each file of `want`: only given its times when `have` holds it alike and no run `named` it,
     /// else written; oldest first, so a system that tiers or caches by age sees the files come in
-    /// that order, each file's times set right after it. Then the directories' times.
+    /// that order, each file's times set right after it. The directories first, their times last.
     fn write(&self, want: &Table, have: &Table, named: &HashSet<String>) -> Result<()> {
         let mut acts: Vec<Act<'_>> = want
             .files
@@ -658,6 +658,11 @@ impl<'a> Work<'a> {
             Act::Write(_, e) | Act::Times(_, e) => e.mtime,
             Act::Unlink(_) => i64::MIN,
         });
+        // every directory, the ones the history left empty too
+        for d in want.dirs.keys() {
+            let full = self.place.endpoints.path(self.place.root, d);
+            std::fs::create_dir_all(&full).with_context(|| format!("creating {}", full.display()))?;
+        }
         self.each(&acts, have)?;
         if self.mode.halted() {
             return Ok(());
@@ -666,10 +671,7 @@ impl<'a> Work<'a> {
         // deepest first, so a parent's time is set after its children change it
         dirs.sort_by_key(|(d, _)| std::cmp::Reverse(d.matches('/').count()));
         for (d, t) in dirs {
-            let full = self.place.endpoints.path(self.place.root, d);
-            if full.is_dir() {
-                set_times(&full, self.base, *t, *t)?;
-            }
+            set_times(&self.place.endpoints.path(self.place.root, d), self.base, *t, *t)?;
         }
         Ok(())
     }
