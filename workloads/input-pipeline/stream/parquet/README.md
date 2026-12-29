@@ -14,12 +14,16 @@ aeiou datagen --case imagenet-rows --root /mnt/sut/aeiou [--param samples=N]
 aeiou run --case imagenet-rows --root /mnt/sut/aeiou --replicas 1 [--param k=v]…
 ```
 
+An `N` that leaves a short row group at the end of the last shard is refused before anything is
+written (`PROJECT_BRIEF.md` §6 item 31): give a multiple of `samples_per_file`, itself a multiple
+of the 64 rows of a group.
+
 ## Characteristics
 
 - **Files.** Shards `train/shard-{id:05}.parquet` of `samples_per_file` rows, two columns (the
   sample as `binary`, a label as `int64`), row groups of 64 rows, each column chunk one PLAIN
   uncompressed page; sample sizes lognormal(median `sample_median`, sigma 0.45). In
-  `imagenet-rows`, 1,252 shards of about 122 MiB, 149 GiB. Read-only; nothing is written.
+  `imagenet-rows`, 1,251 shards of about 122 MiB, 149 GiB. Read-only; nothing is written.
 - **Calls per shard.** open, two fstats, a 64 KiB read of the footer at EOF − 64 KiB, then per
   coalesced range of adjacent row groups (at most 32 MiB) a `posix_fadvise(WILLNEED)` and one
   `pread`; close. Large sequential reads: in `imagenet-rows` about four of 28 MiB a shard after

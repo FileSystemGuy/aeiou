@@ -9,8 +9,10 @@ replaces it (`PROJECT_BRIEF.md` §6 item 36).
 
 ## Characteristics
 
-- 1,281,167 samples (ImageNet-1k's training count) of median 110 KiB as rows, 1,024 to a
-  shard: 1,252 shards of about 122 MiB, 149 GiB in one directory; batch 256, 4 shards
+- 1,281,024 samples (ImageNet-1k's training count, 1,281,167, less the 143 that would leave a
+  short last shard: `aeiou datagen` refuses a Parquet file that ends in a short row group,
+  `PROJECT_BRIEF.md` §6 item 31, and until 2026-12-29 this case was such a corpus) of median 110
+  KiB as rows, 1,024 to a shard: 1,251 shards of about 122 MiB, 149 GiB in one directory; batch 256, 4 shards
   interleaved each 1 ahead, 500 steps of 105 ms, no decode compute.
 - 1,681 ops a GPU (`shape.json`, measured by dry run at 1 replica): 125 shards, each open, two
   fstats, a 64 KiB footer read, then about four `WILLNEED` fadvises and preads of 28 MiB (528 of

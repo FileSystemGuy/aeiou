@@ -335,7 +335,9 @@ UNTRACED = {
     "hdf5_map": (WORKLOADS / "input-pipeline/map/hdf5", "rgb256-rows",
                  {"batch": 32, "workers": 8, "prefetch": 2, "steps": 500, "step_time": 105_000_000,
                   "samples_per_file": 512, "samples": 1_000_000}),
-    "parquet_stream": (WORKLOADS / "input-pipeline/stream/parquet", "imagenet-rows", STREAM_DEFAULTS),
+    "parquet_stream": (WORKLOADS / "input-pipeline/stream/parquet", "imagenet-rows",
+                       # but its samples, whole shards since 2026-12-29: the old count's short last one is refused (brief item 31)
+                       {**STREAM_DEFAULTS, "samples": 1_281_024}),
     "tfrecord_stream": (WORKLOADS / "input-pipeline/stream/tfrecord", "imagenet-records", STREAM_DEFAULTS),
 }
 

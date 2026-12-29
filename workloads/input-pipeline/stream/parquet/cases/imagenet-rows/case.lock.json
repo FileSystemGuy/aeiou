@@ -13,7 +13,7 @@
         "pp": {"default": 1},
         "prefetch": {"default": 1},
         "sample_median": {"default": 112640},
-        "samples": {"default": 1281167},
+        "samples": {"default": 1281024},
         "samples_per_file": {"default": 1024},
         "step_time": {"default": 105000000},
         "steps": {"default": 500},
@@ -41,6 +41,6 @@
   "provenance": {
     "tool": "aeiou-params lock",
     "case": "input-pipeline/stream/parquet/cases/imagenet-rows/case.toml",
-    "fragments": [{"path": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json", "sha256": "32d1de4274c1420bfaaf2a61429b58fe0633b66a10a258bbe6b66629e420ea3b"}]
+    "fragments": [{"path": "input-pipeline/stream/parquet/cases/imagenet-rows/params.json", "sha256": "a5522e21cb815d4b106aae6dac3a0e855b06d404028a39edd3d032bb520f76ba"}]
   }
 }

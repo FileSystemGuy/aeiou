@@ -687,7 +687,8 @@ numbers; the order is this note's.
     is one varint byte, not two), so `aeiou-datagen` refuses such a file at its layout check,
     in the old writer and the streaming one alike. Today `samples_per_file` must be a
     multiple of `rows_per_group` and `count` must leave no short last file; the committed
-    abstracts comply. The fix is a choice: the builder refuses those sizes at build time, or
+    abstracts comply (and since 2026-12-29 the committed cases: `parquet/imagenet-rows` did not,
+    and `test_formats.py` now holds every container case to it). The fix is a choice: the builder refuses those sizes at build time, or
     the layout gives a short last group its own header size (the runner's offset formula
     changes, and so does every Parquet dataset id).
 32. **Retire `aeiou-datagen` (backlog, decided by the user 2026-10-14, low on the list).** `aeiou

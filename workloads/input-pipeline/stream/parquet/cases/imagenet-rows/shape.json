@@ -6,7 +6,7 @@
       "ast": "parquet_stream",
       "ast_sha256": "f3beeb20cbb00c00fb12ddf3864a515c17088b524cb66ca5966842525966359f",
       "params": "case.lock.json",
-      "params_sha256": "dd43ce004ef7243eaa7f5515191c314c0f6bd1fcb664760ccc0216691880f84b",
+      "params_sha256": "75935384b6711820f4b813adffb9c4cd50d164ceef4a5f29e547102e846f6b6a",
       "replicas": 1,
       "seeds": [
         1,
@@ -30,13 +30,13 @@
       "bytes_written": 0,
       "datasets": [
         {
-          "bytes": 159724993133,
+          "bytes": 159706702760,
           "directories": 1,
-          "files": 1252,
+          "files": 1251,
           "inventory_bytes": 0,
-          "mean_file": 127575873,
+          "mean_file": 127663231,
           "name": "shards",
-          "samples": 1281167
+          "samples": 1281024
         }
       ],
       "attributes": {

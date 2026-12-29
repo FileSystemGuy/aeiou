@@ -1604,3 +1604,17 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** Two of 2,857 profiles were corrupt, 100,000 and 200,000 bytes long as the two
   tests' limits, before; the report is whole after: Rust 95.2 % of regions and 96.1 % of lines,
   Python 98 %.
+
+## 154. The case `parquet/imagenet-rows` was a corpus no datagen could write
+
+- **Where:** `workloads/input-pipeline/stream/parquet/cases/imagenet-rows/`.
+- **Found by:** Review of the Python tools, the case's own printed `aeiou datagen` command.
+- **Defect:** 1,281,167 samples at 1,024 a shard left a last shard of 143 rows whose third row
+  group is short, and `aeiou datagen` refuses such a Parquet file, so the case could never be
+  run.
+- **Fix:** 1,281,024 samples, 1,251 whole shards. This moves published numbers, accepted by the
+  user on 2026-12-29: files 1,252 to 1,251, bytes 159,724,993,133 to 159,706,702,760, lock
+  dd43ce00 to 75935384, workload id e6a9fe75 to 2463e91c, and the dataset id. The plan's ops and
+  fingerprint do not move.
+- **Evidence:** A new test in test_formats.py frames every committed container case's whole
+  corpus by its writer: fails on the old case, passes on the new.

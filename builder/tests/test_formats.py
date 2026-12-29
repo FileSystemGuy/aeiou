@@ -935,3 +935,31 @@ def test_rust_round_is_rusts_round_then_saturating_cast():
     for x, want in cases:
         got = rust_round(x)
         assert got == want and type(got) is int, (x, got, want)
+
+
+CONTAINER_LOCKS = sorted(p for p in WORKLOADS.rglob("case.lock.json")
+                         if any(d.get("format") for r in json.loads(p.read_text())["runs"]
+                                for d in emit.load(WORKLOADS / r["abstract"]).get("datasets", {}).values()))
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="runner binary not built")
+@pytest.mark.parametrize("path", CONTAINER_LOCKS, ids=lambda p: f"{p.parents[2].name}/{p.parent.name}")
+def test_every_committed_container_case_can_be_written(tmp_path, path):
+    """Every file of the case's corpus framed by its format's writer, and none written: `aeiou datagen` checks
+    the geometry of all of them before it looks at the root, whose datasets here are not empty, which it
+    refuses next. `parquet/imagenet-rows` was a corpus no datagen could write (its last shard ended in a
+    short row group, PROJECT_BRIEF.md §6 item 31)."""
+    runs = json.loads(path.read_text())["runs"]
+    for run in runs:
+        which = ["--case-run", run["name"]] if len(runs) > 1 else []
+        ast = emit.load(WORKLOADS / run["abstract"])
+        root = tmp_path / run["name"]
+        for d in ast.get("datasets", {}).values():
+            kept = root / d["pattern"].split("/")[0]
+            kept.mkdir(parents=True, exist_ok=True)
+            (kept / "kept").write_text("")
+        before = sorted(root.rglob("*"))
+        r = subprocess.run([RUNNER, "datagen", "--workloads", WORKLOADS, "--case-file", path, *which, "--root", root, "--ignore-space"],
+                           capture_output=True, text=True, timeout=300, env={k: v for k, v in os.environ.items() if not k.startswith("AEIOU_")})
+        assert r.returncode == 1 and "is not empty (1 entries)" in r.stderr, r.stderr
+        assert sorted(root.rglob("*")) == before
