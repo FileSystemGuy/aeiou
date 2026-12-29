@@ -154,7 +154,7 @@ impl std::error::Error for Stopped {}
 
 /// A write left because the datagen is stopping; not a failure.
 #[derive(Debug)]
-struct Halted;
+pub(crate) struct Halted;
 
 impl std::fmt::Display for Halted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -402,7 +402,7 @@ impl Mode {
     pub fn direct(&self) -> bool {
         self.direct.load(Ordering::Relaxed)
     }
-    fn halted(&self) -> bool {
+    pub(crate) fn halted(&self) -> bool {
         self.halt.load(Ordering::Relaxed)
     }
     fn note(&self, s: String) {
@@ -2206,9 +2206,17 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 None => p.root.display().to_string(),
             }).collect();
             let at = if roots.len() == 1 { roots[0].clone() } else { "ROOT".to_string() };
-            msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus, `--settle {at}` keeps what it reached");
+            if !roots.is_empty() {
+                msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus, `--settle {at}` keeps what it reached");
+            }
             if roots.len() > 1 {
                 msg += &format!(" (ROOT each of {})", roots.join(", "));
+            }
+            if opts.state.is_some() {
+                msg += "; the state is not finished: the same `aeiou datagen` again makes it";
+                if !roots.is_empty() {
+                    msg += ", once the corpus is complete";
+                }
             }
             if let Some(server) = hosts.and_then(|h| h.server) {
                 server.finish(false, 0, Some("stopped".into()));

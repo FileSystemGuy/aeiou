@@ -551,12 +551,13 @@ struct Work<'a> {
 }
 
 impl<'a> Work<'a> {
-    fn new(place: &'a Place<'a>, roots: &'a [String], base: i128) -> Work<'a> {
+    fn new(place: &'a Place<'a>, roots: &'a [String], base: i128, watch: &Watch) -> Work<'a> {
         let done = Mutex::new(roots.iter().map(|r| (r.clone(), Done::default())).collect());
-        Work { place, roots, base, mode: crate::datagen::Mode::new(), done, made: Default::default() }
+        Work { place, roots, base, mode: crate::datagen::Mode::sharing(&watch.halt), done, made: Default::default() }
     }
 
-    /// Do `acts` in their order on the place's writers. `have`: what the roots are believed to hold.
+    /// Do `acts` in their order on the place's writers, or as many as were begun when the datagen
+    /// stopped, a file in hand left there. `have`: what the roots are believed to hold.
     fn each(&self, acts: &[Act<'_>], have: &Table) -> Result<()> {
         let next = AtomicUsize::new(0);
         let err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
@@ -565,7 +566,7 @@ impl<'a> Work<'a> {
                 s.spawn(|| {
                     let mut w = crate::datagen::WholeWriter::new(self.place.compress);
                     loop {
-                        if err.lock().unwrap().is_some() {
+                        if self.mode.halted() || err.lock().unwrap().is_some() {
                             return;
                         }
                         let Some(a) = acts.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
@@ -578,6 +579,7 @@ impl<'a> Work<'a> {
                                 t.unlinked += d.unlinked;
                                 t.retimed += d.retimed;
                             }
+                            Err(e) if e.is::<crate::datagen::Halted>() => return,
                             Err(e) => {
                                 err.lock().unwrap().get_or_insert(e);
                                 return;
@@ -657,6 +659,9 @@ impl<'a> Work<'a> {
             Act::Unlink(_) => i64::MIN,
         });
         self.each(&acts, have)?;
+        if self.mode.halted() {
+            return Ok(());
+        }
         let mut dirs: Vec<(&String, &i64)> = want.dirs.iter().collect();
         // deepest first, so a parent's time is set after its children change it
         dirs.sort_by_key(|(d, _)| std::cmp::Reverse(d.matches('/').count()));
@@ -916,7 +921,7 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
     } else if round(talk, watch, ranks, json!({}))?.is_none() {
         return Ok(Value::Null);
     }
-    let work = Work::new(place, &roots, start);
+    let work = Work::new(place, &roots, start, watch);
     work.unlink(&gone, &have)?;
     if round(talk, watch, ranks, json!({}))?.is_none() {
         return Ok(Value::Null);
@@ -926,6 +931,9 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
         return Ok(Value::Null);
     }
     work.write(&want, &have, &named)?;
+    if watch.halt.load(Ordering::Relaxed) {
+        return Ok(Value::Null);
+    }
     let done = work.done.into_inner().unwrap();
     let end = unix_ns();
     let mut parts = Vec::new();

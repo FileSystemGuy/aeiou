@@ -1585,7 +1585,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   is in no host's table, and one any host's run named is dirty for the host whose it is: before
   anything changes the hosts tell each other, by hash, the names each would unlink (its old
   table's and its run's, less its own table's), at most 2^20 names, about 16 MiB, a round, and
-  every unlink is done on every host before the first write. *The marker* `.aeiou-state.dirty`, written by `aeiou
+  every unlink is done on every host before the first write. Ctrl-C or `SIGTERM`
+  stops a state's making at the files in hand, its manifest left `writing`, and the same command
+  finishes it. *The marker* `.aeiou-state.dirty`, written by `aeiou
   run` at its gate before the first op (rank 0), names the run's directory, which holds its order
   log: a user keeps that directory until the state is reset (`QUICKSTART.md`). *The run's check*
   (`state::check`): a root with a complete manifest of this plan and no marker; one empty when the

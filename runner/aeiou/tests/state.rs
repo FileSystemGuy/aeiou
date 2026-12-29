@@ -316,6 +316,32 @@ fn a_killed_datagen_is_finished_by_the_next() {
     }
 }
 
+/// SIGTERM stops a state's fill at the file in hand, saying how it is finished, and the same command
+/// finishes it (RC2 review: all of it was written first, and then left with no manifest).
+#[test]
+fn a_stopped_datagen_leaves_the_state_for_the_next() {
+    let dir = common_tmp("stopped");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    // three files of 40 MiB and more, one writer
+    let args = ["datagen", a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "width=1", "--param", "bias=10000", "--writers", "1"];
+    let p = plan(1, &[("width", "1"), ("bias", "10000")]);
+    let mut kid = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    while !table(&p).files.keys().any(|n| root.join(n).metadata().is_ok_and(|m| m.len() > 0)) {
+        assert!(kid.try_wait().unwrap().is_none(), "the datagen ended before it was stopped");
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    assert_eq!(unsafe { libc::kill(kid.id() as i32, libc::SIGTERM) }, 0);
+    let o = kid.wait_with_output().unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(143), "{out}");
+    assert!(snapshot_sizes(&root).len() < 3, "every file was written after the signal: {:?}", snapshot_sizes(&root));
+    assert!(out.contains("the same `aeiou datagen` again makes it") && !out.contains("--resume"), "{out}");
+    ok(&aeiou(&args));
+    holds(&root, &table(&p));
+}
+
 /// A marker the root's manifest says was dealt with is void: the datagen that reset the state ended
 /// between its manifest and the marker's removal (RC2 review).
 #[test]

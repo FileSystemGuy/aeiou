@@ -671,3 +671,14 @@ from the tag. A fix that moves a published number is not here until the user has
   run, so the old plan's files stayed under a complete manifest.
 - **Fix:** They come from a walk of the manifest's own plan, and only when a root needs them.
 - **Evidence:** 10 files under a manifest of 6 before; 6 after, as a fresh fill.
+
+## 59. Ctrl-C and SIGTERM did not stop a state's fill, and the finished fill was thrown away
+
+- **Where:** `runner/aeiou/src/state.rs`, `Work::each`; `datagen.rs`.
+- **Found by:** Review of datagen's signals.
+- **Defect:** The state's writers had a halt nothing set, so every file was written, no manifest
+  left, and the message spoke of --resume, which does not know a state.
+- **Fix:** They share the datagen's halt on every host, and the message says the same command
+  finishes it.
+- **Evidence:** All three files were written after the signal before; fewer than three after,
+  exit 143, and the next datagen finishes it.
