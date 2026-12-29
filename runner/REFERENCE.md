@@ -2752,7 +2752,8 @@ Lines: a header, then one op per line in the order the calls returned.
   naming them, and go on (2026-11-02, `DESIGN_REVIEW.md` §3.92; until then the calls on such a
   descriptor were left out of the export silently).
 - **`creates`** lists the paths the trace brings into being under the root (an open with
-  `CREAT` of a path not seen before, a `mkdir`, a `rename` destination).
+  `CREAT` of a path no call before showed to exist, a `mkdir`, a `rename` destination). Until
+  2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
 
 **Loading.** `aeiou load` reads the node's `file` relative to the document's directory and
 refuses it before the gate when its sha256 is not the node's. Open ids must be ordinal; a

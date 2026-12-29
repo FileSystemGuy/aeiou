@@ -483,3 +483,13 @@ from the tag. A fix that moves a published number is not here until the user has
   end, and a file's second name had none.
 - **Fix:** The size is the file's, whatever its names.
 - **Evidence:** The model's traces of unlinks, renames, and links: wrong before, 0 of 150 after.
+
+## 41. A path a failed open had asked for was left out of the export's `creates`
+
+- **Where:** `runner/aeiou/src/export.rs`; `strace.rs`.
+- **Found by:** Review of what the replay is told the run makes.
+- **Defect:** Any open, one that failed with ENOENT included, marked the path as there before,
+  so a file an application probed for and then made was not in `creates`.
+- **Fix:** Only a call that shows the path to exist marks it.
+- **Evidence:** The test of three failures that say nothing and six calls that do fails before
+  and passes after.

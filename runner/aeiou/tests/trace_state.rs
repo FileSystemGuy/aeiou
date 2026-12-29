@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn tool(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aeiou-trace")).args(args).output().unwrap()
@@ -225,4 +225,27 @@ fn an_append_goes_to_its_file_s_end_whatever_its_name_has_become() {
     ]));
     assert!(h["notes"].get("append_to_unknown_size").is_none(), "{h}");
     assert_eq!(writes(&l), [0, 100, 110, 5]);
+}
+
+#[test]
+fn the_creates_are_the_paths_not_seen_to_exist_before() {
+    let creates = |tag: &str, calls: &[&str]| exported(tag, "/d", &strace(calls)).0["creates"].clone();
+    let make = r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT, 0644) = 3</d/a>"#;
+    for (tag, failed) in [
+        ("enoent", r#"openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = -1 ENOENT (No such file or directory)"#),
+        ("emfile", r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT, 0644) = -1 EMFILE (Too many open files)"#),
+        ("stat", r#"access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#),
+    ] {
+        assert_eq!(creates(tag, &[failed, make]), json!(["a"]), "{tag}");
+    }
+    for (tag, there) in [
+        ("opened", r#"openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = 4</d/a>"#),
+        ("eexist", r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)"#),
+        ("accessed", r#"access("/d/a", F_OK) = 0"#),
+        ("unlinked", r#"unlink("/d/a") = 0"#),
+        ("truncated", r#"truncate("/d/a", 0) = 0"#),
+    ] {
+        assert_eq!(creates(tag, &[there, make]), json!([]), "{tag}");
+    }
+    assert_eq!(creates("renamed", &[r#"rename("/d/a", "/d/b") = 0"#, make]), json!(["b"]));
 }

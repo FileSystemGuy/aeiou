@@ -404,7 +404,6 @@ impl Exporter {
 
     /// The first pass's bookkeeping of a line: the creates, in the order the lines come.
     fn learn(&mut self, e: &Event) {
-        let failed = !e.ret.is_null() && !e.ret.is_number();
         let ok = e.ret.is_null();
         match e.op {
             "open" => {
@@ -413,17 +412,22 @@ impl Exporter {
                     self.created.insert(p.clone());
                     self.creates.push(p.clone());
                 }
-                self.seen.insert(p);
+                // an open that failed shows a path was there only by some errors
+                if ok || matches!(e.ret.as_str(), Some("EEXIST" | "EISDIR" | "ETXTBSY")) {
+                    self.seen.insert(p);
+                }
             }
             "mkdir" if ok => self.create(e.path.clone().unwrap_or_default()),
-            "rename" if ok => self.create(e.to.clone().unwrap_or_default()),
-            "stat" if ok => {
+            "rename" if ok => {
+                self.seen.insert(e.path.clone().unwrap_or_default());
+                self.create(e.to.clone().unwrap_or_default());
+            }
+            "stat" | "access" | "unlink" | "truncate" if ok => {
                 self.seen.insert(e.path.clone().unwrap_or_default());
             }
             "read" | "write" if e.offset.is_none() && e.at.is_some() => self.opens[e.fd.unwrap()].sequential += 1,
             _ => {}
         }
-        let _ = failed;
     }
 
     fn create(&mut self, p: String) {
