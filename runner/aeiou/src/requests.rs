@@ -14,7 +14,8 @@
 //! `socket`), `fd`, `peer` (from the `connect` that made the socket), `method`, `target`,
 //! `request` (the kept headers, names in lower case), `status`, `response`, and `truncated`
 //! when either head was cut short. Responses are paired with requests in order on each
-//! connection, as HTTP/1.1 answers them.
+//! connection, as HTTP/1.1 answers them; an informational one (`100 Continue`) is no request's
+//! answer and is passed over (`informational`).
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -101,6 +102,13 @@ pub fn execs(trace: &Path) -> Result<Vec<(u32, String)>> {
         Ok(())
     })?;
     Ok(out)
+}
+
+/// Whether a status is of an informational response, which the request's own answer follows
+/// (`100 Continue` to a PUT sent with `Expect: 100-continue`, `103 Early Hints`); 101 is a last
+/// answer, the connection another protocol's after it.
+pub fn informational(status: i64) -> bool {
+    (100..200).contains(&status) && status != 101
 }
 
 /// A head's text split: its first line, and its headers by lower-cased name (repeats joined
@@ -218,15 +226,19 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     }));
                     waiting.entry(key).or_default().push_back(reqs.len() - 1);
                 } else {
+                    let mut parts = first.splitn(3, ' ');
+                    let _version = parts.next();
+                    let status = parts.next().and_then(|s| s.parse::<u16>().ok());
+                    if status.is_some_and(|s| informational(s.into())) {
+                        continue;
+                    }
                     let Some(i) = waiting.get_mut(&key).and_then(VecDeque::pop_front) else {
                         unpaired += 1;
                         continue;
                     };
                     let q = &mut reqs[i];
                     q["end"] = json!(seconds(at.time_ns));
-                    let mut parts = first.splitn(3, ' ');
-                    let _version = parts.next();
-                    q["status"] = json!(parts.next().and_then(|s| s.parse::<u16>().ok()));
+                    q["status"] = json!(status);
                     q["reason"] = json!(parts.next().unwrap_or(""));
                     q["response"] = Value::Object(headers);
                     if truncated {
@@ -476,6 +488,35 @@ mod tests {
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
         assert_eq!((q["peer"].as_str(), q["truncated"].as_bool()), (Some("unix"), Some(true)), "{q}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_informational_response_answers_no_request() {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-1xx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        let head = |ns: u64, dir: u8, cut: bool, text: &[u8]| l.append(rec::HEAD, &[&rec::Stamp { time_ns: ns, pid: 5, tid: 6 }.bytes(), &rec::head(3, rec::VIA_SOCKET, dir, cut, 3), text]);
+        head(1_000_000_000, rec::SENT, false, b"PUT /b/k HTTP/1.1\nexpect: 100-continue\n");
+        head(2_000_000_000, rec::RECEIVED, true, b"HTTP/1.1 100 Continue\n");
+        head(3_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 200 OK\nETag: e\n");
+        // 101 is a request's last answer: the connection is another protocol's after it
+        head(4_000_000_000, rec::SENT, false, b"GET /b/k HTTP/1.1\n");
+        head(5_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 101 Switching Protocols\n");
+        // the client gave up waiting: no answer was seen
+        head(6_000_000_000, rec::SENT, false, b"PUT /b/j HTTP/1.1\n");
+        head(7_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 100 Continue\n");
+        let r = convert(&log, &d.join(FILE), &[]).unwrap();
+        assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64()), (Some(3), Some(2), Some(0)), "{r}");
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!((q[0]["status"].as_u64(), q[0]["reason"].as_str(), q[0]["end"].as_f64(), q[0]["response"]["etag"].as_str(), q[0]["truncated"].as_bool()), (Some(200), Some("OK"), Some(3.0), Some("e"), Some(false)), "{}", q[0]);
+        assert_eq!(q[1]["status"], 101, "{}", q[1]);
+        assert!(q[2]["status"].is_null(), "{}", q[2]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -512,8 +512,9 @@ describe the request, each by its whole name (`Host`, `Range`, `Content-Length`,
 source, the decoded length, the date, the store's request ids, the version, and a few more):
 never `Authorization`, a session token, an encryption key, a cookie, user metadata, or a header
 the library does not know. After the command, the tool pairs each
-response with its request, in order on each connection as HTTP/1.1 answers them, and writes
-`requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
+response with its request, in order on each connection as HTTP/1.1 answers them (an
+informational response, the `100 Continue` a PUT sent with `Expect: 100-continue` waits for,
+passed over for the answer after it), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
 Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or a static or
 setuid binary: every process the trace saw begin that the library did not is named
 (`requests.processes.not_reached`, a warning), and one that connected and showed no head is

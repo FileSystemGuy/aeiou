@@ -310,3 +310,53 @@ fn a_binary_without_its_library_fails_the_requests_check_unless_it_is_waived() {
     assert_eq!(r["source"], "none", "{r}");
     assert!(r["why"].as_str().unwrap().contains("waived"), "{r}");
 }
+
+/// A PUT sent with `Expect: 100-continue` is answered by the response after the `100 Continue`,
+/// whether the two arrive apart (`/apart/`) or in one read (`/together/`).
+#[test]
+fn a_put_that_waits_for_100_continue_is_answered_by_its_final_response() {
+    let d = tmp("expect");
+    let data = d.join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(d.join("obj"), vec![7u8; 100]).unwrap();
+    let script = r#"import socket
+s = socket.create_server(('127.0.0.1', 0))
+print(s.getsockname()[1], flush=True)
+first = b'HTTP/1.1 100 Continue\r\n\r\n'
+last = b'HTTP/1.1 200 OK\r\nETag: "e"\r\nContent-Length: 0\r\n\r\n'
+while True:
+    c, _ = s.accept()
+    b = b''
+    while b'\r\n\r\n' not in b:
+        b += c.recv(65536)
+    if b'/together/' in b:
+        c.sendall(first + last)
+    else:
+        c.sendall(first)
+        n = 0
+        while n < 100:
+            n += len(c.recv(65536)) or 100
+        c.sendall(last)
+    while c.recv(65536):
+        pass
+    c.close()
+"#;
+    let mut child = Command::new("python3").args(["-c", script]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("python3");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let srv = Server { port: line.trim().parse().expect("the server's port"), child };
+    let out = d.join("cap");
+    let put = |k: &str| format!("curl -s -H 'Expect: 100-continue' -T {} http://127.0.0.1:{}/b/{k}/x", s(&d.join("obj")), srv.port);
+    let script = format!("{} && {}", put("apart"), put("together"));
+    let mut args = vec!["--root", s(&data), "--requests", "shim", "-o", s(&out)];
+    args.extend(WAIVE);
+    args.extend(["--", "sh", "-c", &script]);
+    let o = capture(&args);
+    assert!(o.status.success(), "{}", err(&o));
+    let (_, reqs) = requests(&out);
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+    for q in &reqs {
+        assert_eq!((q["method"].as_str(), q["request"]["expect"].as_str(), q["status"].as_u64(), q["response"]["etag"].as_str()), (Some("PUT"), Some("100-continue"), Some(200), Some("\"e\"")), "{q}");
+    }
+    assert_eq!(record(&out)["requests"]["responses_unpaired"], 0);
+}

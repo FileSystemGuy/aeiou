@@ -73,6 +73,18 @@ pub fn starts_head(dir: u8, data: &[u8]) -> bool {
     }
 }
 
+/// Where the bytes after the informational response `data` begins (`HTTP/1.1 100 Continue`, a
+/// 103) start: a server's final response can arrive in the same read. `None` for a final
+/// response, a 101 among them (no other follows it), and for a head whose end is not here.
+pub fn after_informational(data: &[u8]) -> Option<usize> {
+    let code = data.strip_prefix(b"HTTP/1.")?.get(1..)?.strip_prefix(b" 1")?;
+    let informational = code.len() > 2 && code[..2].iter().all(u8::is_ascii_digit) && !code[2].is_ascii_digit() && &code[..2] != b"01";
+    if !informational {
+        return None;
+    }
+    data[..data.len().min(LOOK)].windows(4).position(|w| w == b"\r\n\r\n").map(|e| e + 4)
+}
+
 struct Out<'a> {
     buf: &'a mut [u8],
     len: usize,
@@ -240,16 +252,21 @@ mod hooks {
     #[link_section = ".init_array"]
     static INIT: extern "C" fn() = init;
 
-    /// Record the head `data` begins, if it begins one, as of `at` (now when `None`).
-    fn see(via: u8, dir: u8, fd: c_int, conn: u64, data: &[u8], at: Option<Stamp>) {
+    /// Record the head `data` begins, if it begins one, as of `at` (now when `None`), and after
+    /// an informational response the head that follows it in the same bytes.
+    fn see(via: u8, dir: u8, fd: c_int, conn: u64, mut data: &[u8], at: Option<Stamp>) {
         let Some(log) = log() else { return };
         if !starts_head(dir, data) {
             return;
         }
         let at = at.unwrap_or_else(stamp);
-        let mut out = [0u8; KEPT];
-        let (n, cut) = filter_head(dir, data, &mut out);
-        log.append(rec::HEAD, &[&at.bytes(), &rec::head(fd, via, dir, cut, conn), &out[..n]]);
+        while starts_head(dir, data) {
+            let mut out = [0u8; KEPT];
+            let (n, cut) = filter_head(dir, data, &mut out);
+            log.append(rec::HEAD, &[&at.bytes(), &rec::head(fd, via, dir, cut, conn), &out[..n]]);
+            let Some(next) = after_informational(data) else { return };
+            data = &data[next..];
+        }
     }
 
     /// The first `LOOK` bytes of `total` bytes spread over `iov`, when they begin a head.
@@ -710,6 +727,19 @@ Range: bytes=0-99\r\n\
     fn a_redirect_to_a_presigned_url_keeps_where_and_not_what_signs_it() {
         let resp = b"HTTP/1.1 302 Found\r\nLocation: https://u:pw@cdn.example/x?X-Amz-Expires=60&X-Amz-Credential=AKIAX&X-Amz-Signature=beef\r\nContent-Length: 0\r\n\r\n";
         assert_eq!(kept(RECEIVED, resp).0, "HTTP/1.1 302 Found\nLocation: https://u:REDACTED@cdn.example/x?X-Amz-Expires=60&X-Amz-Credential=REDACTED&X-Amz-Signature=REDACTED\nContent-Length: 0\n");
+    }
+
+    #[test]
+    fn an_informational_response_is_stepped_over_to_the_head_after_it() {
+        let both = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nETag: \"e\"\r\n\r\n";
+        let n = after_informational(both).unwrap();
+        assert!(starts_head(RECEIVED, &both[n..]));
+        assert_eq!(kept(RECEIVED, &both[n..]).0, "HTTP/1.1 200 OK\nETag: \"e\"\n");
+        // one with headers of its own; and what is no 1xx, or has no end here, is not stepped over
+        assert_eq!(after_informational(b"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n"), Some(37));
+        for last in [&b"HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 "[..], b"HTTP/1.1 101 Switching Protocols\r\n\r\n", b"HTTP/1.1 100 Continue\r\n", b"HTTP/1.1 1000\r\n\r\n", b"HTTP/1."] {
+            assert_eq!(after_informational(last), None, "{last:?}");
+        }
     }
 
     #[test]

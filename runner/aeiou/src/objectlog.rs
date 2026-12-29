@@ -274,7 +274,8 @@ fn range_total(c: &str) -> Option<i64> {
 fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let method = doc["method"].as_str().ok_or_else(|| anyhow!("line {no}: no method"))?;
     let target = doc["target"].as_str().ok_or_else(|| anyhow!("line {no}: no target"))?;
-    let Some(status) = doc["status"].as_i64() else { return Ok(None) };
+    // a capture before 2026-12-29 took a `100 Continue` for the answer, which it then lacks
+    let Some(status) = doc["status"].as_i64().filter(|s| !crate::requests::informational(*s)) else { return Ok(None) };
     let req = |k: &str| doc["request"].get(k).and_then(Value::as_str);
     let resp = |k: &str| doc["response"].get(k).and_then(Value::as_str);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -913,6 +914,9 @@ mod tests {
         assert_eq!(library_request(&lib("HEAD", "/b/k", Some(200), h.clone(), json!({"content-length": "4"})), 2).unwrap().unwrap().tx, 0);
         // never answered: left out, and the pass notes it
         assert!(library_request(&lib("GET", "/b/k", None, h.clone(), Value::Null), 2).unwrap().is_none());
+        // nor answered by the 100 Continue a capture before 2026-12-29 took for the answer
+        assert!(library_request(&lib("PUT", "/b/k", Some(100), h.clone(), json!({})), 2).unwrap().is_none());
+        assert_eq!(library_request(&lib("GET", "/b/k", Some(101), h.clone(), json!({})), 2).unwrap().unwrap().status, 101);
         assert!(library_request(&json!({"target": "/"}), 3).unwrap_err().to_string().contains("line 3: no method"));
         assert!(library_request(&json!({"method": "GET"}), 3).unwrap_err().to_string().contains("line 3: no target"));
         assert_eq!(range_total("bytes 0-1/*"), None);

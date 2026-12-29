@@ -178,3 +178,18 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `ssl.SSLEOFError` before and `b'ok'` after, in both import orders and with
   OpenSSL 3.0.13 and 3.5.4; the new test fails on the old library and passes. The aarch64
   entries were compiled and linked, not run. The runner's suite on the merged fixes: 893 passed.
+
+## 15. A PUT sent with `Expect: 100-continue` was recorded as failed with status 100
+
+- **Where:** `runner/aeiou/src/requests.rs`, `convert`; `runner/capture-shim/src/lib.rs`, `see`;
+  `objectlog.rs`, `library_request`.
+- **Found by:** review of the request pairing, then a real capture.
+- **Defect:** The first response head was paired with the waiting request, a `100 Continue`
+  included, so the 200 after it matched nothing and the export wrote the PUT as an open failed
+  with EIO, its bytes lost.
+- **Fix:** An informational response answers no request; when both arrive in one read the
+  library records both; an older capture's 100 counts as unanswered.
+- **Evidence:** The review's capture exported the PUT as `"ret":"EIO"` with the old binary;
+  curl's PUTs, the two responses apart and in one read, are now recorded with status 200
+  (`a_put_that_waits_for_100_continue_is_answered_by_its_final_response`). The runner's suite on
+  the merged fixes: 893 passed.
