@@ -681,16 +681,27 @@ fn model_of_plan<'a>(loaded: &'a crate::Loaded, plan: &Value) -> Result<&'a Mode
     if plan["ast_sha256"].as_str() != Some(loaded.sha256.as_str()) {
         bail!("made for another abstract (sha256 {}); this one is {}: empty the root, or run datagen with the abstract it names", plan["ast_sha256"], loaded.sha256);
     }
-    // the run's scale is the runner's own (`--replicas`), not a parameter given
-    let overrides = plan["params"]
+    // as a parameter file gives them, since `--param` refuses the ones a person may not set; the
+    // run's scale is the runner's own (`--replicas`), not a parameter given
+    let values: BTreeMap<String, Value> = plan["params"]
         .as_object()
-        .map(|o| o.iter().filter(|(k, _)| !matches!(k.as_str(), "replicas" | "gpus")).map(|(k, v)| (k.clone(), v.to_string())).collect())
+        .map(|o| o.iter().filter(|(k, _)| !matches!(k.as_str(), "replicas" | "gpus")).map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
+    let set = crate::eval::ParamSet {
+        path: MANIFEST.into(),
+        sha256: String::new(),
+        abstract_name: loaded.ast.name.clone(),
+        ast_sha256: None,
+        doc: None,
+        states: values.keys().map(|k| (k.clone(), crate::eval::State::Default)).collect(),
+        values,
+        keep: Default::default(),
+    };
     let cfg = Box::leak(Box::new(Config {
         seed: plan["seed"].as_u64().ok_or_else(|| anyhow!("its manifest has no seed"))?,
         replicas: plan["replicas"].as_i64().ok_or_else(|| anyhow!("its manifest has no replicas"))?,
-        overrides,
-        sets: vec![],
+        overrides: vec![],
+        sets: vec![set],
         st_blksize: Default::default(),
         hosts: plan["hosts"].as_i64().unwrap_or(1),
     }));
@@ -816,9 +827,18 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
         None => inspect_roots(loaded, place)?,
     };
     let found: Vec<(&String, PathBuf, Found)> = roots.iter().zip(seen).map(|(r, f)| (r, place.endpoints.path(place.root, r), f)).collect();
-    let ideal_named = loaded.ast.actors.values().all(|a| !crate::ast::body_has_run_order(&a.body));
-    let mut plan_named = HashSet::new();
-    let want = canonical(model, &roots, ranks, rank, rotate, Some(&mut plan_named))?;
+    // a run of an abstract with no timeline of run order names what its plan names
+    let planned = loaded.ast.actors.values().all(|a| !crate::ast::body_has_run_order(&a.body));
+    // the names of the plan of each run that left a root dirty, where no log of it is read: by the
+    // plan that run ran, which need not be this one (its names walked with its table when it is)
+    let mut ran_names: HashMap<String, HashSet<String>> = HashMap::new();
+    let unlogged = |dirty: &Value| planned || marked_run(dirty).1.is_none();
+    let here = found.iter().any(|(_, _, f)| matches!(f, Found::Manifest { m, dirty: Some(d) } if unlogged(d) && state_of_run(m)["plan"] == ident));
+    let mut names = HashSet::new();
+    let want = canonical(model, &roots, ranks, rank, rotate, here.then_some(&mut names))?;
+    if here {
+        ran_names.insert(ident.to_string(), names);
+    }
     // each root's belief and its named paths
     let mut olds: HashMap<String, Table> = HashMap::new();
     let mut have = Table::default();
@@ -853,9 +873,16 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
         }
         if let Some(dirty) = dirty {
             let (run, order) = marked_run(dirty);
-            let paths = match (ideal_named, &order) {
-                (true, _) => plan_named.clone(),
-                (false, Some(o)) => named_by_run(model_of_plan(loaded, &state_of_run(m)["plan"])?, &roots, ranks, rank, rotate, o)?,
+            let ran = &state_of_run(m)["plan"];
+            let key = ran.to_string();
+            if unlogged(dirty) && !ran_names.contains_key(&key) {
+                let mut names = HashSet::new();
+                canonical(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, Some(&mut names))?;
+                ran_names.insert(key.clone(), names);
+            }
+            let paths = match (planned, &order) {
+                (true, _) => ran_names[&key].clone(),
+                (false, Some(o)) => named_by_run(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, o)?,
                 (false, None) => {
                     writeln!(
                         log,
@@ -863,7 +890,7 @@ pub fn host_part(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place:
                         dir.display(),
                         run.map(|r| r.join("order").display().to_string()).unwrap_or_else(|| "a directory the marker does not name".into())
                     )?;
-                    plan_named.iter().chain(olds[&state_of_run(m)["plan"].to_string()].files.keys()).cloned().collect()
+                    ran_names[&key].iter().chain(olds[&key].files.keys()).cloned().collect()
                 }
             };
             named.extend(paths.into_iter().filter(|p| root_of(&roots, p) == Some(r.as_str())));

@@ -681,6 +681,32 @@ fn a_reset_of_a_planned_timeline_needs_no_log() {
     holds(&root, &table(&p));
 }
 
+/// A dirty root moved to another plan loses what the run of the old plan made: its names are that
+/// plan's, not the one datagen is going to, with the order following the plan or, the log gone, the
+/// run (RC2 review: a file the old run made was left, the manifest `complete`).
+#[test]
+fn a_dirty_state_moved_to_another_plan_is_rid_of_the_old_run() {
+    for order in ["plan", "run"] {
+        let mut d = doc();
+        d["actors"]["gpu"]["body"][0]["timeline"]["order"] = json!(order);
+        // a value `--param` may not give is the manifest's to give all the same
+        d["params"]["fixed"] = json!({"default": 1, "cli": false});
+        let (old, new) = (plan_of(&d, 1, &[("bias", "2")]), plan_of(&d, 1, &[("width", "1"), ("bias", "2")]));
+        let root = common_tmp("dirtymove");
+        make(&old, &root);
+        // what a run of the old plan does: every file its walk from zero on names, made or rewritten
+        let mut names = HashSet::new();
+        state::canonical(old.model, &["kv".to_string()], 1, 0, 0, Some(&mut names)).unwrap();
+        assert!(names.iter().any(|n| !table(&old).files.contains_key(n) && !table(&new).files.contains_key(n)));
+        for n in &names {
+            std::fs::write(root.join(n), b"the run's").unwrap();
+        }
+        std::fs::write(root.join("kv").join(state::DIRTY), json!({"run": "/nowhere"}).to_string()).unwrap();
+        make(&new, &root);
+        holds(&root, &table(&new));
+    }
+}
+
 /// What datagen and the run's check say when the storage refuses them: a marker or a manifest that
 /// cannot be read, a root that is a file, a file it cannot write or remove; and nothing to do for an
 /// abstract with no state.

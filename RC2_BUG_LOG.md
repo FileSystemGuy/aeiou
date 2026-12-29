@@ -662,3 +662,12 @@ from the tag. A fix that moves a published number is not here until the user has
   what one of them wants stays, and every unlink is done before the first write.
 - **Evidence:** 23 of 30 resets and 13 of 30 moves lost files before; 60 of 60 and 40 of 40 good
   after.
+
+## 58. Resetting a dirty state to another plan missed the files the old plan's run made
+
+- **Where:** `runner/aeiou/src/state.rs`, `plan` and `ran_names`.
+- **Found by:** Review of a reset without an order log.
+- **Defect:** The names the run may have changed were taken from the plan gone to, not the one
+  run, so the old plan's files stayed under a complete manifest.
+- **Fix:** They come from a walk of the manifest's own plan, and only when a root needs them.
+- **Evidence:** 10 files under a manifest of 6 before; 6 after, as a fresh fill.
