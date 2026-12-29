@@ -122,8 +122,12 @@ start() { # MODE DIR TRACED
     "$@" > "$d/stack.log" 2>&1 &
     echo $! > "$d/stack.pid"
     waited=0
-    until curl -sf "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1; do
-        kill -0 "$(cat "$d/stack.pid")" 2>/dev/null || { say "the engine ended before it answered: $d/stack.log, $d/vllm.log"; return 1; }
+    while :; do
+        for p in stack server vllm; do              # the stack outlives one of its two processes, so each is looked at
+            [ ! -f "$d/$p.pid" ] || kill -0 "$(cat "$d/$p.pid")" 2>/dev/null || {
+                say "$p ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
+        done
+        curl -sf "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1 && break
         [ "$waited" -ge "$READY_S" ] && { say "the engine did not answer in $READY_S s"; stop_in "$d"; return 1; }
         sleep "${POLL_S:-10}"; waited=$((waited + ${POLL_S:-10}))
     done

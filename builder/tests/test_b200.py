@@ -542,6 +542,32 @@ def test_the_environment_wins_over_b200_env_and_the_file_over_the_defaults(node)
     assert "--set 'x'=1" in r.stderr and "--file" not in r.stderr
 
 
+def _left(tmp):
+    """The processes the stand-in node still runs: `vllm`, `lmcache`, the capture, the load."""
+    got = []
+    for p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            line = p.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if str(tmp) in line:
+            got.append(line)
+    return got
+
+
+@pytest.mark.parametrize("which", ["vllm", "lmcache"])
+def test_an_engine_that_dies_as_it_starts_is_noticed_at_once(node, which):
+    """vLLM's (or LMCache's server's) end at its start ends the phase, not READY_S, with the other process stopped."""
+    tmp, env = node
+    (tmp / "path" / which).write_text("#!/bin/sh\necho no GPU\nexit 1\n")
+    t0 = time.monotonic()
+    r = _sh(env, "floor-1")
+    assert time.monotonic() - t0 < 30
+    log = (tmp / "out" / "floor-1" / "phase.log").read_text()
+    assert "floor-1: FAILED" in r.stderr and "ended before the engine answered" in log, log
+    assert not _left(tmp) and not list((tmp / "out" / "floor-1").glob("*.pid"))
+
+
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
     """The release workflow's file filter ships `b200.sh`, its recipe, the fit it reads, and every module of the kit
     that `b200_load.py` and `read_agentx.py` import, transitively, so the kit runs from the unpacked tarball."""

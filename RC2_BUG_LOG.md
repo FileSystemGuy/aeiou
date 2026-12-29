@@ -74,3 +74,13 @@ from the tag. A fix that moves a published number is not here until the user has
   bare name.
 - **Evidence:** `test_the_environment_wins_over_b200_env_and_the_file_over_the_defaults` fails
   with the old script and passes with the new.
+
+## 6. vLLM dying at its start was noticed only after an hour, in every phase
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `start`.
+- **Found by:** the same review, a stand-in vLLM that exits at once.
+- **Defect:** `start` watched only the stack, which waits for both of its processes, so vLLM
+  gone with LMCache's server alive looked like an engine still loading, for `READY_S` (3,600 s).
+- **Fix:** Each recorded process is looked at, and the rest of the stack is stopped at once.
+- **Evidence:** `test_an_engine_that_dies_as_it_starts_is_noticed_at_once` (vLLM, LMCache) fails
+  with the old script and passes with the new.
