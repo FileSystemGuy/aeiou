@@ -21,3 +21,17 @@ from the tag. A fix that moves a published number is not here until the user has
   again. The stand-ins now refuse what the real tools refuse.
 - **Evidence:** `test_a_check_and_then_all_runs_every_phase` fails with the old script ("an eBPF
   capture of true failed", "nothing started") and passes with the new; test_b200.py: 16 passed.
+
+## 2. A failed or interrupted floor run of the B200 kit could never be retried
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `phase` and `start`;
+  `kit/b200_load.py`, `sample_metrics`.
+- **Found by:** the same review; a first try made to fail, then run again.
+- **Defect:** a retry reused the phase's directory, whose capture directory was not empty, so the
+  engine never started; B200.md promises a restart after an interruption, and one request error
+  marks a phase failed. The samples of `/metrics` were appended to the first try's.
+- **Fix:** an earlier try is moved whole to `OUT/PHASE.try-N` before the phase starts from nothing;
+  its raw trace is removed, with a line saying so, only when `OUT` lacks room for the traces still
+  to come. The samples' file starts anew. B200.md says so.
+- **Evidence:** `test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done` fails with the old
+  script (no `floor-1.try-1`) and passes with the new; test_b200.py: 17 passed.

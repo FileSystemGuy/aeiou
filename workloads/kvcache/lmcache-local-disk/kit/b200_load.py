@@ -249,7 +249,7 @@ class Load:
 
 def sample_metrics(urls, every, path, stop):
     """Every `every` seconds, each URL's text, its comment lines dropped, under a line naming the time and the URL."""
-    with open(path, 'a') as f:
+    with open(path, 'w') as f:
         t0 = time.monotonic()
         while not stop.wait(every):
             for u in urls:

@@ -164,6 +164,11 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     rows = [json.loads(x) for x in out.read_text().splitlines()]
     assert rc == 1 and rows[-1]["summary"]["errors"] == 1 and rows[2]["err"].startswith("HTTP 500")
     assert not (tmp_path / "run.jsonl.metrics").exists()
+    (tmp_path / "run.jsonl.metrics").write_text("an earlier run's\n")
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    load.sample_metrics([engine.url + "/metrics"], 0.1, str(tmp_path / "run.jsonl.metrics"), stop)
+    assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
 
 
 def test_a_run_refuses_a_history_and_a_dead_engine_is_an_error_a_request(load, monkeypatch, tmp_path):
@@ -316,6 +321,14 @@ exit "${FAKE_AEIOU_RC:-0}"
 '''
 
 
+FAKE_DF = r'''#!/bin/sh
+# df, the free space $FAKE_FREE_GB (GB of 10^9) wherever `df -P -B1000000000 DIR` asks
+[ "$1 $2" = "-P -B1000000000" ] || exec /usr/bin/df "$@"
+echo "Filesystem 1000000000-blocks Used Available Capacity Mounted on"
+echo "/dev/fake 99999 1 ${FAKE_FREE_GB:-20000} 1% /"
+'''
+
+
 def _free_port():
     import socket
     with socket.socket() as s:
@@ -333,7 +346,7 @@ def node(tmp_path):
     for f, text in ((bin_ / "vllm", FAKE_VLLM), (bin_ / "lmcache", FAKE_LMCACHE),
                     (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
                     (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
-                    (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
+                    (bin_ / "df", FAKE_DF), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
                     (rel / "bin" / "aeiou-launch", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')):
         f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
@@ -452,6 +465,24 @@ def test_a_check_and_then_all_runs_every_phase(node):
     assert r.returncode == 0, r.stderr
     for name in ("check", "compute", "floor-1", "floor-g4-1", "suite"):
         assert (tmp / "out" / name / "DONE").exists(), r.stderr
+
+
+def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
+    """A floor run that failed is tried again from nothing, its first try kept beside it under a number; its trace goes,
+    and the log says so, when OUT has no room for it and the traces still to come."""
+    tmp, env = node
+    out, bad = tmp / "out", dict(env, LOAD_ARGS="--set nonsense")
+    r = _sh(bad, "floor-1")
+    assert "floor-1: FAILED" in r.stderr and (out / "floor-1" / "cap" / "trace.txt").exists(), r.stderr
+    _sh(bad, "floor-1")
+    assert (out / "floor-1.try-1" / "cap" / "trace.txt").exists() and (out / "floor-1.try-1" / "FAILED").exists()
+    r = _sh(dict(env, FAKE_FREE_GB="100"), "floor-1")
+    assert "floor-1: done" in r.stderr, r.stderr + (out / "floor-1" / "phase.log").read_text()
+    assert (out / "floor-1.try-2" / "phase.log").exists() and not (out / "floor-1.try-2" / "cap" / "trace.txt").exists()
+    assert (out / "floor-1.try-2" / "cap" / "capture.json").exists() and "floor-1.try-2: its trace removed" in r.stderr
+    assert "nonsense" not in (out / "floor-1" / "phase.log").read_text()
+    s = _sh(env, "status").stderr
+    assert "floor-1            done" in s and "floor-1.try-1      an earlier try: FAILED (1)" in s
 
 
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
