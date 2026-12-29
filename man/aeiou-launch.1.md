@@ -24,9 +24,10 @@ to, so the first host must be reachable from the others under that name. Each ho
 is prefixed with its rank and host, a line at a time as it arrives, every line whole even when
 the output is a file or a pipe. The exit status is non-zero if any rank's is.
 
-The hosts are the command line's, then the file's (`-f`). A name may carry one bracket range
-as **pdsh**(1) writes it: `n[1-4]` is `n1` to `n4`, `n[01-10]` keeps the zero padding,
-`n[1,3,5-7]` lists and ranges, `n[1-4]-ib` a suffix. (The shell's own `n{1..4}` works too;
+The hosts are the command line's, then the file's (`-f`). A name may carry bracket ranges
+as **pdsh**(1) writes them: `n[1-4]` is `n1` to `n4`, `n[01-10]` keeps the zero padding,
+`n[1,3,5-7]` lists and ranges, `n[1-4]-ib` a suffix, and `r[1-2]n[1-4]` is `r1n1` to `r1n4`,
+then `r2n1` to `r2n4`. (The shell's own `n{1..4}` works too;
 it is expanded before this script runs.) Two hundred hosts are a short line or a file.
 
 A `datagen` on several hosts writes the corpus once, each host its slice (**aeiou**(1),

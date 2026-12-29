@@ -1733,8 +1733,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   `--ranks`, `--rank`, and `--coordinator HOST0:PORT` (port 7311 by default) appended,
   prefixes each host's output with its rank and host, and exits non-zero if any rank did.
   `AEIOU_RSH` replaces `ssh`. The hosts are the command line's then the file's (one or more
-  per line, `#` comments), and a name may carry one bracket range as `pdsh` writes it
-  (`n[1-4]`, `n[01-10]` zero-padded, `n[1,3,5-7]`, `n[1-4]-ib`), expanded in the script; the
+  per line, `#` comments), and a name may carry ~~one bracket range~~ bracket ranges as `pdsh` writes them
+  (`n[1-4]`, `n[01-10]` zero-padded, `n[1,3,5-7]`, `n[1-4]-ib`; since 2026-12-29, RC2, several,
+  `r[1-2]n[1-4]`, the first varying slowest), expanded in the script; the
   shell's own `n{1..4}` works too (2026-10-04, for the 50- and 200-host fleets of
   `DESIGN_REVIEW.md` §3.62). Since 2026-10-15 Ctrl-C (or `SIGTERM`) on the launcher reaches
   every rank's command: a command run over ssh without a tty gets no signal, and ssh started

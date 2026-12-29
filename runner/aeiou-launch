@@ -7,8 +7,8 @@
 #   aeiou-launch [-p PORT] [-f FILE] [HOST...] -- aeiou-trace capture -o DIR --root DIR [ARGS...] -- COMMAND...
 #
 # The hosts are the command line's, then the file's (one or more per line, `#` comments); a
-# name may carry one pdsh-style bracket range, `n[1-4]`, `n[01-10]` (zero-padded to the width
-# written), `n[1,3,5-7]`, `n[1-4]-ib` (the shell's own `n{1..4}` works too, expanded before this
+# name may carry pdsh-style bracket ranges, `n[1-4]`, `n[01-10]` (zero-padded to the width
+# written), `n[1,3,5-7]`, `n[1-4]-ib`, `r[1-2]n[1-4]` (the shell's own `n{1..4}` works too, expanded before this
 # script runs). The i-th host is rank i; HOST0:PORT (default 7311) is the coordinator address
 # rank 0 listens on and every rank connects to, so HOST0 must be reachable from the others
 # under that name. Each host's output is prefixed with its rank, a whole line at a time; the
@@ -39,7 +39,8 @@ $USAGE
 Arguments:
   [HOSTS]...  The hosts, one rank each, the command line's then the file's; the first is rank 0 and the
               coordinator (HOST0:PORT), so it must be reachable from the others under that name. A name may
-              carry one bracket range as pdsh writes it: n[1-4], n[01-10] (zero-padded), n[1,3,5-7], n[1-4]-ib
+              carry bracket ranges as pdsh writes them: n[1-4], n[01-10] (zero-padded), n[1,3,5-7], n[1-4]-ib,
+              r[1-2]n[1-4]
   <ARGS>...   After --: the \`aeiou run\`, \`aeiou datagen\`, \`aeiou-datagen\`, or \`aeiou-trace capture\` command
               line every host runs (--ranks, --rank, --coordinator are appended; after \`capture\` for a capture,
               before the traced command's own --)
@@ -57,43 +58,54 @@ EOT
     exit 0
 fi
 
-# append the hosts of one name to $hosts, one per line: `pre[spec]post` with spec a comma
-# list of n or lo-hi (in this shell, not a subshell, so a usage error exits the script)
+# append the hosts of one name to $hosts, one per line: every `[spec]` in it expanded, the first
+# varying slowest, with spec a comma list of n or lo-hi (in this shell, not a subshell, so a
+# usage error exits the script)
 expand_host() {
-    case $1 in
-    *\[*\]*) ;;
-    *) hosts="$hosts
-$1"; return ;;
-    esac
     name=$1
-    pre=${name%%\[*}
-    rest=${name#*\[}
-    spec=${rest%%\]*}
-    post=${rest#*\]}
-    oldifs=$IFS
-    IFS=,
-    set -- $spec
-    IFS=$oldifs
-    [ $# -gt 0 ] || usage_error "empty bracket range in host '$name'"
-    for item do
-        case $item in
-        *-*) lo=${item%%-*}; hi=${item#*-} ;;
-        *) lo=$item; hi=$item ;;
+    todo=$1
+    while :; do
+        case $todo in
+        *\[*\]*) ;;
+        *[][]*) usage_error "unbalanced bracket in host '$name'" ;;
+        *) break ;;
         esac
-        case "$lo$hi" in
-        "" | *[!0-9]*) usage_error "bad bracket range '$item' in host '$name': want N or LO-HI, digits only" ;;
-        esac
-        width=${#lo}
-        # decimal, whatever the leading zeros (the shell would read 08 as octal)
-        n=${lo#"${lo%%[!0]*}"}; n=${n:-0}
-        last=${hi#"${hi%%[!0]*}"}; last=${last:-0}
-        [ "$n" -le "$last" ] || usage_error "bad bracket range '$item' in host '$name': $lo is above $hi"
-        while [ "$n" -le "$last" ]; do
-            hosts="$hosts
+        done=
+        # the names differ only before this bracket, so each has one here
+        for h in $todo; do
+            pre=${h%%\[*}
+            rest=${h#*\[}
+            spec=${rest%%\]*}
+            post=${rest#*\]}
+            oldifs=$IFS
+            IFS=,
+            set -- $spec
+            IFS=$oldifs
+            [ $# -gt 0 ] || usage_error "empty bracket range in host '$name'"
+            for item do
+                case $item in
+                *-*) lo=${item%%-*}; hi=${item#*-} ;;
+                *) lo=$item; hi=$item ;;
+                esac
+                case "$lo$hi" in
+                "" | *[!0-9]*) usage_error "bad bracket range '$item' in host '$name': want N or LO-HI, digits only" ;;
+                esac
+                width=${#lo}
+                # decimal, whatever the leading zeros (the shell would read 08 as octal)
+                n=${lo#"${lo%%[!0]*}"}; n=${n:-0}
+                last=${hi#"${hi%%[!0]*}"}; last=${last:-0}
+                [ "$n" -le "$last" ] || usage_error "bad bracket range '$item' in host '$name': $lo is above $hi"
+                while [ "$n" -le "$last" ]; do
+                    done="$done
 $(printf "%s%0${width}d%s" "$pre" "$n" "$post")"
-            n=$((n + 1))
+                    n=$((n + 1))
+                done
+            done
         done
+        todo=$done
     done
+    hosts="$hosts
+$todo"
 }
 
 port=7311
@@ -105,6 +117,11 @@ while [ $# -gt 0 ]; do
     -p)
         [ $# -ge 2 ] || usage_error "a value is required for '-p <PORT>' but none was supplied"
         port=$2
+        case $port in
+        "" | *[!0-9]* | ??????*) bad=yes ;;
+        *) if [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; then bad=; else bad=yes; fi ;;
+        esac
+        [ -z "$bad" ] || usage_error "invalid value '$port' for '-p <PORT>': want a port, 1 to 65535"
         shift 2
         continue
         ;;

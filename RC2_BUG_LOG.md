@@ -556,3 +556,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `changes_of_names_past_a_frame_go_in_pieces` hung to its 60 s limit before and
   ends in 2.3 s after; two hosts with 24,000 files at the real limit both exit 0. Not run at the
   size of a many-node KV run.
+
+## 48. `aeiou-launch` expanded only a name's first bracket range and took any port
+
+- **Where:** `runner/aeiou-launch`.
+- **Found by:** Review of the script, run with a stand-in ssh.
+- **Defect:** `n[1-2]g[1-2]` kept its second range as text, a malformed range was launched on as
+  a name, and a port was not looked at.
+- **Fix:** Every range is expanded; a bad range or port is a usage error, exit 2.
+- **Evidence:** Two tests of test_launch.py fail before; all pass after.

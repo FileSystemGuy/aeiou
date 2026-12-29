@@ -50,6 +50,14 @@ def test_hosts_ranges_hostfile_and_the_appended_flags(tmp_path):
     )
 
 
+def test_every_bracket_range_of_a_name_is_expanded(tmp_path):
+    """RC2: only the first was, and `n[1-2][3-4]` was launched on hosts named `n1[3-4]` and `n2[3-4]`."""
+    code, lines, err = launch(tmp_path, "n[1-2][3-4]", "r[09-10]n[1,3]-ib", "--", "aeiou", "run", "x")
+    assert code == 0, err
+    expect = ["n13", "n14", "n23", "n24", "r09n1-ib", "r09n3-ib", "r10n1-ib", "r10n3-ib"]
+    assert lines == sorted(f"[{i} {h}] {h}  'aeiou' 'run' 'x' --ranks 8 --rank {i} --coordinator n13:7311" for i, h in enumerate(expect))
+
+
 def test_a_host_file_s_ranges_are_never_file_names(tmp_path):
     """`n[1-2]` in a host file is a bracket range even where a file `n1` exists: the launcher reads
     the file's words without pathname expansion (it took the range for a glob and launched on `n1`
@@ -133,6 +141,11 @@ def test_usage_errors_are_the_frame(tmp_path):
     assert frame("a", "-f") == "aeiou-launch: a value is required for '-f <FILE>' but none was supplied"
     assert frame("n[]", "--", "aeiou", "run", "x") == "aeiou-launch: empty bracket range in host 'n[]'"
     assert frame("n[1,,2]", "--", "aeiou", "run", "x") == "aeiou-launch: bad bracket range '' in host 'n[1,,2]': want N or LO-HI, digits only"
+    assert frame("n[1-2][3-x]", "--", "aeiou", "run", "x") == "aeiou-launch: bad bracket range '3-x' in host 'n[1-2][3-x]': want N or LO-HI, digits only"
+    for bad in ("n[1-2", "n1-2]", "n[1-2][3"):
+        assert frame(bad, "--", "aeiou", "run", "x") == f"aeiou-launch: unbalanced bracket in host '{bad}'"
+    for bad in ("abc", "", "0", "65536", "-1", "7311x", "99999999999999999999"):
+        assert frame("-p", bad, "n1", "--", "aeiou", "run", "x") == f"aeiou-launch: invalid value '{bad}' for '-p <PORT>': want a port, 1 to 65535"
     assert frame("n[1-2-3]", "--", "aeiou", "run", "x") == "aeiou-launch: bad bracket range '1-2-3' in host 'n[1-2-3]': want N or LO-HI, digits only"
     assert frame("--bogus", "a", "--", "aeiou", "run", "x") == "aeiou-launch: unexpected argument '--bogus' found"
 
