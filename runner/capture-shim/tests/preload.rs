@@ -186,3 +186,67 @@ pthread_t t; pthread_create(&t, 0, imports, 0); while (!started); go(); pthread_
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A libssl by its shape: an `SSL`'s second word is its own library's method table, and each
+/// function returns the library's `ID`, or minus it on another library's connection.
+const LIBSSL: &str = "#include <stdlib.h>\n#ifdef PAD\nint pad(int a) { volatile int x = a; x += a * 3; x ^= a; x += a * 5; x ^= a * 7; x += a * 9; return x; }\n#endif\n\
+static const int method[4] = {ID, ID, ID, ID}; struct ssl { long version; const int *method; long rest[8]; };\n\
+void *SSL_new(void *ctx) { struct ssl *s = calloc(1, sizeof *s); s->version = 0x303; s->method = method; return s; }\n\
+int SSL_get_fd(const void *s) { return -1; }\n\
+int SSL_write(void *s, const void *b, int n) { return s && ((struct ssl *)s)->method != method ? -ID : ID; }\n\
+int SSL_read(void *s, void *b, int n) { return SSL_write(s, b, n); }\n\
+int SSL_write_ex(void *s, const void *b, size_t n, size_t *w) { return SSL_write(s, b, 1); }\n\
+int SSL_read_ex(void *s, void *b, size_t n, size_t *g) { *g = 0; return SSL_write(s, b, 1); }\n";
+
+/// A caller of the libssl it is linked to: each function in turn, on its own connection, on
+/// none, and as a tail call (at `-O2`), whose return address is its caller's.
+const CALLER: &str = "#include <stddef.h>\nvoid *SSL_new(void *); int SSL_write(void *, const void *, int); int SSL_read(void *, void *, int); int SSL_write_ex(void *, const void *, size_t, size_t *); int SSL_read_ex(void *, void *, size_t, size_t *);\n\
+void *fresh(void) { return SSL_new(0); }\n\
+int tail(void *s) { return SSL_write(s, \"x\", 1); }\n\
+int all(void *s) { size_t g; char b[4]; int a = SSL_write(s, \"x\", 1), c = SSL_read(s, b, 1), d = SSL_write_ex(s, \"x\", 1, &g), e = SSL_read_ex(s, b, 1, &g); return a == c && c == d && d == e ? a : -1; }\n";
+
+/// Each caller of a process with two libssls reaches the one it would without the library: by
+/// its connection, by itself where there is none, through a tail call from an object linked to
+/// the other, and in a libssl loaded where one was unloaded.
+#[test]
+fn with_two_libssls_every_call_reaches_its_callers_own() {
+    let (dir, log) = place("two-ssl");
+    for (name, args) in [("libssla.so", vec!["-DID=111"]), ("libsslb.so", vec!["-DID=222"]), ("libsslc.so", vec!["-DID=333", "-DPAD"])] {
+        cc(&dir, name, LIBSSL, &[&SHARED[..], &args].concat());
+    }
+    for x in ["a", "b", "c"] {
+        cc(&dir, &format!("plug{x}.so"), CALLER, &["-shared", "-fPIC", "-L.", &format!("-l:libssl{x}.so"), "-Wl,-rpath,$ORIGIN"]);
+    }
+    // an object of the first's that calls into the second
+    let outer = "int SSL_write(void *, const void *, int); int own(void) { return SSL_write(0, \"x\", 1); } int over(int (*f)(void *), void *s) { int r = f(s); return r + 0 * own(); }";
+    cc(&dir, "outer.so", outer, &["-shared", "-fPIC", "-L.", "-l:libssla.so", "-Wl,-rpath,$ORIGIN"]);
+    let main = "#include <dlfcn.h>\n#include <stdio.h>\nstatic void *lib(const char *n) { void *h = dlopen(n, RTLD_NOW | RTLD_LOCAL); if (!h) puts(dlerror()); return h; }\n\
+int main(void) { void *a = lib(\"./pluga.so\"), *b = lib(\"./plugb.so\"), *o = lib(\"./outer.so\"), *s;\n\
+#define F(h, n) ((int (*)(void *))dlsym(h, n))\n#define NEW(h) (((void *(*)(void))dlsym(h, \"fresh\"))())\n\
+printf(\"own %d %d\\n\", F(a, \"all\")(NEW(a)), F(b, \"all\")(NEW(b)));\n\
+printf(\"none %d %d\\n\", F(a, \"all\")(0), F(b, \"all\")(0));\n\
+printf(\"tail %d\\n\", ((int (*)(void *, void *))dlsym(o, \"over\"))(dlsym(b, \"tail\"), NEW(b)));\n\
+for (int i = 0; i < 3; i++) { const char *n = i % 2 ? \"./plugb.so\" : \"./plugc.so\"; dlclose(b); b = lib(n); printf(\"again %d %d\\n\", F(b, \"all\")(NEW(b)), F(b, \"tail\")(NEW(b))); }\n\
+return 0; }";
+    let main = cc(&dir, "main", main, &["-ldl"]);
+    let run = |lib: Option<PathBuf>| {
+        let mut c = Command::new(&main);
+        c.current_dir(&dir).env("AEIOU_CAPTURE_LOG", &log);
+        if let Some(l) = lib {
+            c.env("LD_PRELOAD", l);
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let want = "own 111 222\nnone 111 222\ntail 222\nagain 333 333\nagain 222 222\nagain 333 333\n";
+    assert_eq!(run(None), want, "without the library");
+    assert_eq!(run(Some(library())), want);
+    // the user's own preloaded hook of it, after this library, is still called
+    let hook = cc(&dir, "hook.so", "int SSL_write(void *s, const void *b, int n) { return 7; }", &SHARED);
+    let both = format!("{}:{}", library().display(), hook.display());
+    let plain = run(Some(hook));
+    assert!(plain.starts_with("own 7 7\nnone 7 7\ntail 7\n"), "{plain}");
+    assert_eq!(run(Some(both.into())), plain);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

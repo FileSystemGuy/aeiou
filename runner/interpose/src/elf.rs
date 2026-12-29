@@ -5,26 +5,63 @@
 //! lock is taken after it, so a `dlopen` from its callback deadlocks with one elsewhere.
 //!
 //! Nothing here allocates or panics.
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void, CStr};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 const DT_NULL: i64 = 0;
+const DT_NEEDED: i64 = 1;
 const DT_HASH: i64 = 4;
 const DT_STRTAB: i64 = 5;
 const DT_SYMTAB: i64 = 6;
+const DT_SONAME: i64 = 14;
 const DT_GNU_HASH: i64 = 0x6fff_fef5;
 
-/// A loaded object: where it is, and its dynamic section.
+/// A loaded object: where it is, the path it was loaded from, its dynamic section, and its
+/// program headers (none in one `_dl_find_object` found).
 #[derive(Clone, Copy)]
 pub struct Object {
     base: usize,
+    name: *const c_char,
     dynamic: *const [u64; 2],
+    headers: (*const libc::Elf64_Phdr, usize),
+}
+
+/// The last component of a path, or of nothing.
+unsafe fn file<'a>(p: *const c_char) -> &'a [u8] {
+    if p.is_null() {
+        return &[];
+    }
+    CStr::from_ptr(p).to_bytes().rsplit(|&c| c == b'/').next().unwrap_or(&[])
 }
 
 impl Object {
     unsafe fn of(info: &libc::dl_phdr_info) -> Option<Object> {
         let base = info.dlpi_addr as usize;
         let d = (0..info.dlpi_phnum as usize).map(|i| &*info.dlpi_phdr.add(i)).find(|p| p.p_type == libc::PT_DYNAMIC)?;
-        Some(Object { base, dynamic: (base + d.p_vaddr as usize) as *const [u64; 2] })
+        Some(Object { base, name: info.dlpi_name, dynamic: (base + d.p_vaddr as usize) as *const [u64; 2], headers: (info.dlpi_phdr, info.dlpi_phnum as usize) })
+    }
+
+    unsafe fn contains(&self, addr: usize) -> bool {
+        (0..self.headers.1).map(|i| &*self.headers.0.add(i)).any(|p| p.p_type == libc::PT_LOAD && addr.wrapping_sub(self.base + p.p_vaddr as usize) < p.p_memsz as usize)
+    }
+
+    /// Whether this object names `o` among the libraries it needs.
+    unsafe fn needs(&self, o: &Object) -> bool {
+        let [strings, soname] = o.entries([DT_STRTAB, DT_SONAME]);
+        let soname: &[u8] = if soname != 0 { file((o.at(strings) + soname) as *const c_char) } else { &[] };
+        let [strings] = self.entries([DT_STRTAB]);
+        let mut d = self.dynamic;
+        while (*d)[0] as i64 != DT_NULL {
+            if (*d)[0] as i64 == DT_NEEDED {
+                let n = file((self.at(strings) + (*d)[1] as usize) as *const c_char);
+                if n == soname || n == file(o.name) {
+                    return true;
+                }
+            }
+            d = d.add(1);
+        }
+        false
     }
 
     /// The values of the dynamic entries `tags`, 0 for one it lacks. glibc relocates an entry
@@ -124,6 +161,101 @@ pub fn each<F: FnMut(&Object) -> bool>(mut f: F) {
     unsafe { libc::dl_iterate_phdr(Some(one::<F>), &mut f as *mut F as *mut c_void) };
 }
 
+/// glibc's `_dl_find_object` (2.35 and later): the object an address is in, found with no lock.
+static FIND: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Look for `_dl_find_object`; once, at the library's start (`dlsym` waits for the load lock).
+pub fn prepare() {
+    FIND.store(unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_dl_find_object".as_ptr()) }, Ordering::Relaxed);
+}
+
+/// What `f` makes of the object one of `words` points into, the first of them it makes
+/// something of. Takes no lock where glibc has `_dl_find_object`, and keeps nothing there, so
+/// an object unloaded and another loaded in its place are never confused.
+pub fn pointed_into<T>(words: &[usize], f: impl Fn(&Object) -> Option<T>) -> Option<T> {
+    let find = FIND.load(Ordering::Relaxed);
+    if find.is_null() {
+        return walked(words, f);
+    }
+    let find: unsafe extern "C" fn(*const c_void, *mut usize) -> c_int = unsafe { std::mem::transmute(find) };
+    words.iter().filter(|w| **w >= 1 << 16).find_map(|w| {
+        // struct dl_find_object: flags, start, end, the link map, and more, 96 bytes; a link
+        // map's public part: the base, the name, the dynamic section
+        let mut o = [0usize; 32];
+        unsafe {
+            if find(*w as *const c_void, o.as_mut_ptr()) != 0 || o[3] == 0 {
+                return None;
+            }
+            let map = &*(o[3] as *const [usize; 3]);
+            f(&Object { base: map[0], name: map[1] as *const c_char, dynamic: map[2] as *const [u64; 2], headers: (std::ptr::null(), 0) })
+        }
+    })
+}
+
+/// `pointed_into` on an older glibc: the walk, whose lock a `fork` in another thread can leave
+/// held in the child, so each thread keeps its last answer. An object loaded where that one
+/// was, a pointer into it equal to the old one's, would be taken for it.
+fn walked<T>(words: &[usize], f: impl Fn(&Object) -> Option<T>) -> Option<T> {
+    thread_local! {
+        static LAST: Cell<Option<(usize, Object)>> = const { Cell::new(None) };
+    }
+    if let Some((w, o)) = LAST.with(Cell::get) {
+        if words.contains(&w) {
+            return f(&o);
+        }
+    }
+    let mut got = None;
+    each(|o| {
+        if let Some(w) = words.iter().find(|w| unsafe { o.contains(**w) }) {
+            got = f(o);
+            if got.is_some() {
+                LAST.with(|l| l.set(Some((*w, *o))));
+            }
+        }
+        got.is_some()
+    });
+    got
+}
+
+/// The `name` that code at `caller` reaches where several loaded objects define it: its own
+/// object's, else a library's it needs, else the only one; else the first, and `false`: a
+/// guess. The object `own` is in is passed over; a `caller` in it is a tail call of the function
+/// it called itself, at `called`, which stands for it.
+pub fn for_caller(name: &CStr, caller: usize, called: usize, own: usize) -> Option<(*mut c_void, Object, bool)> {
+    let (mut sure, mut first, mut count) = (None, None, 0);
+    // the outer walk holds the lock, so no object found by one inner walk is gone in the next
+    each(|_| {
+        let at = |addr: usize| {
+            let mut found = None;
+            each(|o| {
+                if unsafe { o.contains(addr) } {
+                    found = Some(*o);
+                }
+                found.is_some()
+            });
+            found
+        };
+        let from = match at(caller) {
+            Some(o) if unsafe { o.contains(own) } => at(called),
+            o => o,
+        };
+        each(|o| unsafe {
+            if o.contains(own) {
+                return false;
+            }
+            let Some(p) = o.defines(name) else { return false };
+            count += 1;
+            first = first.or(Some((p, *o)));
+            if from.is_some_and(|c| c.dynamic == o.dynamic || c.needs(o)) {
+                sure = Some((p, *o));
+            }
+            sure.is_some()
+        });
+        true
+    });
+    sure.map(|(p, o)| (p, o, true)).or(first.map(|(p, o)| (p, o, count == 1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +271,34 @@ mod tests {
             });
             assert_eq!(got, want, "{name:?}");
         }
+    }
+
+    #[test]
+    fn an_address_s_object_is_found_with_and_without_glibc_s_lookup() {
+        let libc_s = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"getppid".as_ptr()) };
+        let own = an_address_s_object_is_found_with_and_without_glibc_s_lookup as *const () as usize;
+        let find = |words: &[usize]| pointed_into(words, |o| unsafe { o.defines(c"getppid") });
+        // the walk (asked twice, the second from what it kept), then `_dl_find_object`
+        for _ in 0..2 {
+            for _ in 0..2 {
+                assert_eq!(find(&[0, 771, own, libc_s as usize + 1]), Some(libc_s));
+            }
+            assert_eq!(find(&[0, 771, own, &libc_s as *const _ as usize]), None);
+            prepare();
+        }
+    }
+
+    #[test]
+    fn a_caller_reaches_what_its_object_needs() {
+        let libc_s = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"getppid".as_ptr()) };
+        let own = a_caller_reaches_what_its_object_needs as *const () as usize;
+        // this binary needs libc; an address in no object has the only definition there is
+        for (caller, called, own) in [(own, 0, 0), (0, 0, 0), (libc_s as usize, 0, 0), (0, 0, own), (own, libc_s as usize, own)] {
+            let (p, o, sure) = for_caller(c"getppid", caller, called, own).unwrap();
+            assert_eq!((p, sure), (libc_s, true));
+            assert_eq!(unsafe { o.defines(c"getppid") }, Some(libc_s));
+        }
+        assert!(for_caller(c"getppid", own, 0, libc_s as usize).is_none());
+        assert!(for_caller(c"aeiou_no_such_symbol", own, 0, 0).is_none());
     }
 }

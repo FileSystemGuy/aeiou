@@ -9457,7 +9457,7 @@ anchors over `https`~~ *changed in the building:* `reqwest` is asynchronous and 
 runtime, which the invariant keeps to the object engine (`CLAUDE.md`), so the anchors use
 `rustls`, the TLS `reqwest` itself uses, blocking over a `std` socket, under the same feature
 `object`. Built: `runner/interpose/` (`aeiou-interpose`: `next`, the real symbol
-past `RTLD_LOCAL`; `Guard`, the per-thread reentrancy guard; `log`, the appending log; and
+(since 2026-12-29 `elf` past `RTLD_LOCAL`); `Guard`, the per-thread reentrancy guard; `log`, the appending log; and
 `capture`, the library's records, one definition for writer and reader) and
 `runner/capture-shim/` (`libaeiou_capture.so`, its hooks `connect`, `close`, `write`, `send`,
 `sendto`, `writev`, `sendmsg`, `read`, `__read_chk`, `recv`, `__recv_chk`, `recvfrom`,
@@ -9483,6 +9483,13 @@ Choices made in the building, each the simpler of two:
   thread's `dlopen` (an import, while CPython has let go of its lock). libc's functions are now
   found at the library's start, and libssl's in the loaded objects' own symbol tables
   (`runner/interpose/src/elf.rs`), which waits for no load lock.
+- *Which libssl an SSL call is for* (2026-12-29). A process may hold several (a wheel bundles
+  its own), and one pointer per function sent one library's connections to another. The
+  connection decides: within its first four words an `SSL` points at its library's method table
+  (seen in OpenSSL 1.1.1k, 3.0.13, and 3.5.4), and glibc's `_dl_find_object` (2.35; a walk before
+  it) names the object without a lock. A return address alone would be wrong after a tail call,
+  so it is the second choice, for a call with no such connection; a guess is passed on and not
+  recorded. An SSL call costs about 0.06 µs more for it, a socket's call nothing.
 - *What the trace shows of the library.* Each process's start: `openat`, `fstat`, `mmap`, and
   `close` of `requests.bin`, and the dynamic loader's open of the library, all outside every
   `--root`, so no reader counts them and the readers need no filter. The program's name

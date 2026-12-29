@@ -165,3 +165,16 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** The stress program: 5 hangs in 19 runs before (0 in 100 without the library), 0
   in 100 after; the new test hung on the old library at its first run and passes. The runner's
   suite on the merged fixes: 893 passed.
+
+## 14. With two libssls in a process, the capture's library sent one's calls to the other
+
+- **Where:** `runner/capture-shim/src/lib.rs`, `real!` for the `SSL_*` functions;
+  `runner/interpose/src/elf.rs`.
+- **Found by:** the same review; opencv's wheel bundles its own libssl.
+- **Defect:** One cached pointer a function, the first libssl loaded, served every caller: with
+  `cv2` imported before `ssl`, the application's HTTPS request failed.
+- **Fix:** Each call goes to the library its own SSL object belongs to, else to the caller's own
+  dependency; a call whose target is a guess is passed on and not recorded.
+- **Evidence:** `ssl.SSLEOFError` before and `b'ok'` after, in both import orders and with
+  OpenSSL 3.0.13 and 3.5.4; the new test fails on the old library and passes. The aarch64
+  entries were compiled and linked, not run. The runner's suite on the merged fixes: 893 passed.

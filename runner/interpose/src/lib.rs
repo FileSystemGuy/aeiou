@@ -2,10 +2,10 @@
 //! brief items 54 and 55): one crate, a library per use, so the capture's library, which only
 //! observes, holds no code that changes what the application sees.
 //!
-//! - `next`: the real definition of a symbol this library also defines, found past a library
-//!   loaded `RTLD_LOCAL` (CPython loads `_ssl` and its `libssl` so, and `dlsym(RTLD_NEXT)`
-//!   returns NULL for them).
-//! - `elf`: the loaded objects' own symbol tables, read without the dynamic linker's load lock.
+//! - `next`: the real definition of a libc function this library also defines.
+//! - `elf`: the loaded objects' own symbol tables, read without the dynamic linker's load lock:
+//!   a definition in a library loaded `RTLD_LOCAL` (CPython loads `_ssl` and its `libssl` so,
+//!   and `dlsym(RTLD_NEXT)` returns NULL for them), and, of several, the one a call was for.
 //! - `Guard`: a thread's way into a hook once; a call the hook itself makes (a `write` inside
 //!   `SSL_write`, an `open` of the hook's own) passes straight through.
 //! - `log`: an appending log in a file every process of the application maps, written with no
@@ -21,21 +21,16 @@ pub mod elf;
 pub mod log;
 pub mod secret;
 
-/// The definition of `name` that a call would reach without this library: the next in the
-/// lookup order, else the first loaded object's but `own` (this library's, by its address).
-/// `dlsym` waits for the dynamic linker's load lock, which a `dlopen` holds while it runs
-/// constructors: ask at the library's start, not in the middle of an application's call.
+/// The next definition of `name` in the lookup order after this library's, null when there is
+/// none but `own` (its address here). It waits for the dynamic linker's load lock, which a
+/// `dlopen` holds while it runs constructors: ask at the library's start, not in the middle of
+/// an application's call. One loaded `RTLD_LOCAL` it does not see (`elf`).
 pub fn next(name: &CStr, own: *const c_void) -> *mut c_void {
     let s = unsafe { libc::dlsym(libc::RTLD_NEXT, name.as_ptr()) };
-    if !s.is_null() && s as *const c_void != own {
-        return s;
+    if s as *const c_void == own {
+        return std::ptr::null_mut();
     }
-    let mut hit = std::ptr::null_mut();
-    elf::each(|o| {
-        hit = unsafe { o.defines(name) }.filter(|p| *p as *const c_void != own).unwrap_or(std::ptr::null_mut());
-        !hit.is_null()
-    });
-    hit
+    s
 }
 
 thread_local! {
@@ -80,8 +75,7 @@ mod tests {
         let f: extern "C" fn() -> libc::pid_t = unsafe { std::mem::transmute(w) };
         assert_eq!(f(), unsafe { libc::getppid() });
         assert!(next(c"aeiou_no_such_symbol", own).is_null());
-        // asked past libc's own definition: the walk of the loaded objects skips it, and no
-        // other object defines it
+        // asked past libc's own definition: none
         assert!(next(c"getppid", w).is_null());
     }
 }

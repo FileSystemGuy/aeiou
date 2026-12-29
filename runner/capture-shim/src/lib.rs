@@ -147,10 +147,11 @@ mod hooks {
     use super::*;
     use aeiou_interpose::capture::{self as rec, Stamp};
     use aeiou_interpose::log::Log;
+    use aeiou_interpose::elf::{self, Object};
     use aeiou_interpose::{next, Guard};
     use libc::{c_char, c_int, iovec, msghdr, size_t, sockaddr, socklen_t, ssize_t};
     use std::cell::Cell;
-    use std::ffi::c_void;
+    use std::ffi::{c_void, CStr};
     use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
     static LOG: AtomicPtr<Log> = AtomicPtr::new(std::ptr::null_mut());
@@ -160,6 +161,8 @@ mod hooks {
         /// The socket an SSL call of this thread wrote or read under it: an SSL connection's
         /// descriptor where `SSL_get_fd` has none (curl's own BIO).
         static UNDER: Cell<c_int> = const { Cell::new(-1) };
+        /// The function of a libssl's an SSL hook of this thread is in.
+        static CALLED: Cell<usize> = const { Cell::new(0) };
     }
 
     /// The descriptors a `connect` made sockets of, one bit each, up to `MAX_FD`.
@@ -200,7 +203,7 @@ mod hooks {
     fn process(how: u32) {
         let Some(log) = log() else { return };
         let exe = unsafe { libc::getauxval(libc::AT_EXECFN) } as *const c_char;
-        let exe = if exe.is_null() { &[][..] } else { unsafe { std::ffi::CStr::from_ptr(exe) }.to_bytes() };
+        let exe = if exe.is_null() { &[][..] } else { unsafe { CStr::from_ptr(exe) }.to_bytes() };
         log.append(rec::PROCESS, &[&stamp().bytes(), &rec::process(unsafe { libc::getppid() } as u32, how), exe]);
     }
 
@@ -213,7 +216,9 @@ mod hooks {
     /// At load: map the log the capture named, and say this process has the library.
     extern "C" fn init() {
         let Some(_g) = Guard::enter() else { return };
+        elf::prepare();
         resolve();
+        ssl_over();
         let path = unsafe { libc::getenv(c"AEIOU_CAPTURE_LOG".as_ptr()) };
         if path.is_null() {
             return;
@@ -316,25 +321,18 @@ mod hooks {
     hooked!(connect close write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
 
     fn find(at: &AtomicPtr<c_void>, name: &str, own: *const c_void) -> *mut c_void {
-        let p = std::ffi::CStr::from_bytes_with_nul(name.as_bytes()).map_or(std::ptr::null_mut(), |n| next(n, own));
+        let p = CStr::from_bytes_with_nul(name.as_bytes()).map_or(std::ptr::null_mut(), |n| next(n, own));
         at.store(p, Ordering::Relaxed);
         p
     }
 
-    /// The real definition of a hooked function: from `at::NAME`, or a static of its own.
+    /// The real definition of a hooked function of libc's, from `at::NAME`.
     macro_rules! real {
-        ($name:ident, fn($($t:ty),*) -> $r:ty) => {
-            real!(at::$name, $name, fn($($t),*) -> $r)
-        };
-        (ssl $name:ident, fn($($t:ty),*) -> $r:ty) => {{
-            static P: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-            real!(P, $name, fn($($t),*) -> $r)
-        }};
-        ($at:expr, $name:ident, fn($($t:ty),*) -> $r:ty) => {{
-            let mut p = $at.load(Ordering::Relaxed);
+        ($name:ident, fn($($t:ty),*) -> $r:ty) => {{
+            let mut p = at::$name.load(Ordering::Relaxed);
             if p.is_null() {
                 // before this library's start: another's constructor called
-                p = find(&$at, concat!(stringify!($name), "\0"), $name as *const c_void);
+                p = find(&at::$name, concat!(stringify!($name), "\0"), $name as *const c_void);
             }
             if p.is_null() {
                 None
@@ -529,31 +527,76 @@ mod hooks {
 
     // ------------------------------------------------ a shared libssl
 
-    /// The descriptor of an SSL connection, -1 when it has none (or libssl has no `SSL_get_fd`).
-    fn ssl_fd(ssl: *mut c_void) -> c_int {
-        // not hooked: this stand-in only names the function `real!` looks past
-        #[allow(non_snake_case)]
-        unsafe extern "C" fn SSL_get_fd(_: *mut c_void) -> c_int {
-            -1
+    /// The SSL functions hooked, in the order `ssl_real` numbers them.
+    const SSL: [&CStr; 4] = [c"SSL_write", c"SSL_write_ex", c"SSL_read", c"SSL_read_ex"];
+
+    /// Another preloaded library's hooks of them, which every call passes through first.
+    static OVER: [AtomicPtr<c_void>; 4] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 4];
+
+    /// Find `OVER`, at this library's start: a definition after this one in an object that is
+    /// no libssl itself.
+    fn ssl_over() {
+        for (name, over) in SSL.iter().zip(&OVER) {
+            let p = next(name, std::ptr::null());
+            if !p.is_null() && elf::pointed_into(&[p as usize], |o| Some(unsafe { o.defines(c"SSL_new") }.is_none())) == Some(true) {
+                over.store(p, Ordering::Relaxed);
+            }
         }
-        match real!(ssl SSL_get_fd, fn(*mut c_void) -> c_int) {
-            Some(f) => unsafe { f(ssl) },
+    }
+
+    /// Where an SSL call goes, the libssl it is in, and whether that is certain.
+    struct Real {
+        f: *mut c_void,
+        of: Option<Object>,
+        sure: bool,
+    }
+
+    /// The function `SSL[which]` a call on `ssl` from `caller` is for. A process may hold
+    /// several libssls (a wheel bundles its own), each its callers' alone, and a connection
+    /// given to another's is broken. The connection says whose it is: an `SSL` has its
+    /// library's method table within its first four words (OpenSSL 1.0 to 3.5, LibreSSL,
+    /// BoringSSL), whoever calls and however: a return address is another object's after a tail
+    /// call. Where it does not say (no connection, another library), the caller's own.
+    unsafe fn ssl_real(which: usize, ssl: *mut c_void, caller: usize) -> Option<Real> {
+        let words = if ssl.is_null() || ssl as usize % 8 != 0 { [0; 4] } else { *(ssl as *const [usize; 4]) };
+        let mut r = elf::pointed_into(&words, |o| o.defines(SSL[which]).map(|f| Real { f, of: Some(*o), sure: true }));
+        let over = OVER[which].load(Ordering::Relaxed);
+        if !over.is_null() {
+            return Some(Real { f: over, of: r.and_then(|r| r.of), sure: true });
+        }
+        if r.is_none() {
+            r = elf::for_caller(SSL[which], caller, CALLED.with(Cell::get), ssl_over as *const () as usize).map(|(f, o, sure)| Real { f, of: Some(o), sure });
+        }
+        r
+    }
+
+    /// The descriptor of an SSL connection, -1 when it has none (or its libssl no `SSL_get_fd`).
+    unsafe fn ssl_fd(of: &Real, ssl: *mut c_void) -> c_int {
+        match of.of.and_then(|o| o.defines(c"SSL_get_fd")) {
+            Some(f) => std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> c_int>(f)(ssl),
             None => -1,
         }
     }
 
     /// An SSL call: held in the guard across the real call, so the ciphertext its socket calls
     /// carry is not looked at and the socket under it is learned; the head recorded after it,
-    /// stamped as of its start (a request's) or its end (a response's).
-    unsafe fn ssl_call(ssl: *mut c_void, dir: u8, call: impl FnOnce() -> (c_int, *const c_void, usize)) -> c_int {
-        let Some(g) = Guard::enter() else { return call().0 };
+    /// stamped as of its start (a request's) or its end (a response's). One whose library is a
+    /// guess is only passed on.
+    unsafe fn ssl_call(of: &Real, ssl: *mut c_void, dir: u8, call: impl FnOnce() -> (c_int, *const c_void, usize)) -> c_int {
+        let outer = CALLED.with(|c| c.replace(of.f as usize));
+        let call = || {
+            let r = call();
+            CALLED.with(|c| c.set(outer));
+            r
+        };
+        let Some(g) = of.sure.then(Guard::enter).flatten() else { return call().0 };
         UNDER.with(|u| u.set(-1));
         let before = stamp();
         let (r, buf, n) = call();
-        if r > 0 && log().is_some() {
+        if r > 0 && log().is_some() && starts_head(dir, bytes(buf, n)) {
             let e = errno();
             let fd = match UNDER.with(Cell::get) {
-                -1 => ssl_fd(ssl),
+                -1 => ssl_fd(of, ssl),
                 fd => fd,
             };
             see(rec::VIA_SSL, dir, fd, ssl as u64, bytes(buf, n), (dir == rec::SENT).then_some(before));
@@ -563,35 +606,54 @@ mod hooks {
         r
     }
 
-    #[no_mangle]
-    #[allow(non_snake_case)]
-    pub unsafe extern "C" fn SSL_write(ssl: *mut c_void, buf: *const c_void, n: c_int) -> c_int {
-        let f = real!(ssl SSL_write, fn(*mut c_void, *const c_void, c_int) -> c_int).unwrap();
-        ssl_call(ssl, rec::SENT, || (f(ssl, buf, n), buf, n.max(0) as usize))
+    /// An SSL hook: the exported function adds its return address, which only an instruction
+    /// at its first can read, as one argument more and goes on in `$hook`, which returns to the
+    /// caller. The registers named are where the calling convention puts that argument.
+    macro_rules! ssl_hook {
+        ($name:ident => $hook:ident($($a:ident: $t:ty),*), $x86:literal, $arm:literal) => {
+            #[no_mangle]
+            #[allow(non_snake_case)]
+            #[unsafe(naked)]
+            pub unsafe extern "C" fn $name($($a: $t),*) -> c_int {
+                #[cfg(target_arch = "x86_64")]
+                std::arch::naked_asm!(concat!("mov ", $x86, ", [rsp]"), "jmp {}", sym $hook);
+                #[cfg(target_arch = "aarch64")]
+                std::arch::naked_asm!(concat!("mov ", $arm, ", x30"), "b {}", sym $hook);
+            }
+        };
+    }
+    ssl_hook!(SSL_write => ssl_write(ssl: *mut c_void, buf: *const c_void, n: c_int), "rcx", "x3");
+    ssl_hook!(SSL_write_ex => ssl_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t), "r8", "x4");
+    ssl_hook!(SSL_read => ssl_read(ssl: *mut c_void, buf: *mut c_void, n: c_int), "rcx", "x3");
+    ssl_hook!(SSL_read_ex => ssl_read_ex(ssl: *mut c_void, buf: *mut c_void, n: size_t, got: *mut size_t), "r8", "x4");
+
+    // where no loaded object has the function (a caller that tests a weak reference, defined
+    // now by this library), the call fails as libssl's own does
+    unsafe extern "C" fn ssl_write(ssl: *mut c_void, buf: *const c_void, n: c_int, caller: usize) -> c_int {
+        let Some(of) = ssl_real(0, ssl, caller) else { return -1 };
+        let f: unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> c_int = std::mem::transmute(of.f);
+        ssl_call(&of, ssl, rec::SENT, || (f(ssl, buf, n), buf, n.max(0) as usize))
     }
 
-    #[no_mangle]
-    #[allow(non_snake_case)]
-    pub unsafe extern "C" fn SSL_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t) -> c_int {
-        let f = real!(ssl SSL_write_ex, fn(*mut c_void, *const c_void, size_t, *mut size_t) -> c_int).unwrap();
-        ssl_call(ssl, rec::SENT, || (f(ssl, buf, n, written), buf, n))
+    unsafe extern "C" fn ssl_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t, caller: usize) -> c_int {
+        let Some(of) = ssl_real(1, ssl, caller) else { return 0 };
+        let f: unsafe extern "C" fn(*mut c_void, *const c_void, size_t, *mut size_t) -> c_int = std::mem::transmute(of.f);
+        ssl_call(&of, ssl, rec::SENT, || (f(ssl, buf, n, written), buf, n))
     }
 
-    #[no_mangle]
-    #[allow(non_snake_case)]
-    pub unsafe extern "C" fn SSL_read(ssl: *mut c_void, buf: *mut c_void, n: c_int) -> c_int {
-        let f = real!(ssl SSL_read, fn(*mut c_void, *mut c_void, c_int) -> c_int).unwrap();
-        ssl_call(ssl, rec::RECEIVED, || {
+    unsafe extern "C" fn ssl_read(ssl: *mut c_void, buf: *mut c_void, n: c_int, caller: usize) -> c_int {
+        let Some(of) = ssl_real(2, ssl, caller) else { return -1 };
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, c_int) -> c_int = std::mem::transmute(of.f);
+        ssl_call(&of, ssl, rec::RECEIVED, || {
             let r = f(ssl, buf, n);
             (r, buf, r.max(0) as usize)
         })
     }
 
-    #[no_mangle]
-    #[allow(non_snake_case)]
-    pub unsafe extern "C" fn SSL_read_ex(ssl: *mut c_void, buf: *mut c_void, n: size_t, got: *mut size_t) -> c_int {
-        let f = real!(ssl SSL_read_ex, fn(*mut c_void, *mut c_void, size_t, *mut size_t) -> c_int).unwrap();
-        ssl_call(ssl, rec::RECEIVED, || {
+    unsafe extern "C" fn ssl_read_ex(ssl: *mut c_void, buf: *mut c_void, n: size_t, got: *mut size_t, caller: usize) -> c_int {
+        let Some(of) = ssl_real(3, ssl, caller) else { return 0 };
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, size_t, *mut size_t) -> c_int = std::mem::transmute(of.f);
+        ssl_call(&of, ssl, rec::RECEIVED, || {
             let r = f(ssl, buf, n, got);
             (r, buf, if r > 0 && !got.is_null() { *got } else { 0 })
         })
