@@ -347,6 +347,26 @@ fn the_command_starts_with_the_signals_it_would_have() {
     crate::capture::the_command_starts_with_the_callers_signals(&privileged(), "ebpf");
 }
 
+/// A command the kernel cannot execute: the reason on standard error, as strace gives one
+/// (RC2 review, C17).
+#[test]
+fn a_command_that_cannot_be_executed_says_why() {
+    let exe = privileged();
+    let t = tmp("noexec");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    let script = t.join("no-interpreter");
+    std::fs::write(&script, "echo hello\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (tag, prog, why) in [("a", "./nope-aeiou", "No such file or directory"), ("b", s(&script), "Exec format error"), ("c", s(&root), "Permission denied")] {
+        let o = capture(&exe, &["--source", "ebpf", "--root", s(&root), "-o", s(&t.join(tag)), "--", prog]);
+        assert_eq!(o.status.code(), Some(127), "{}", text(&o));
+        assert!(text(&o).contains(&format!("aeiou-trace capture: {prog}: cannot be executed: {why}\n")), "{}", text(&o));
+        assert_eq!(record(&t.join(tag))["exit"]["status"], 127);
+    }
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

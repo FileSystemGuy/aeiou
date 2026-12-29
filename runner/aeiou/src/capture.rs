@@ -1021,7 +1021,8 @@ fn children_of(pid: i32) -> Vec<i32> {
 /// The command forked and held before its `exec` until `release` (the write end of a pipe the
 /// child reads) is written to: its pid, as this process sees it, and `release`. Everything the
 /// child needs is made before the fork, so it calls only async-signal-safe functions: the
-/// signals put back as the tool was started with them (`signals.rs`), `read`, `execve`, and
+/// signals put back as the tool was started with them (`signals.rs`), `read`, `execve`, and,
+/// where that fails, `write` of the reason to standard error (as a shell and strace give one) and
 /// `_exit`.
 fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32, i32)> {
     use std::ffi::CString;
@@ -1046,6 +1047,8 @@ fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32
     argv_p.push(std::ptr::null());
     let mut envp_p: Vec<*const libc::c_char> = envp.iter().map(|a| a.as_ptr()).collect();
     envp_p.push(std::ptr::null());
+    // by errno (Linux's, 1 to 133)
+    let refused: Vec<String> = (0..134).map(|e| format!("aeiou-trace capture: {}: cannot be executed: {}\n", command[0], crate::ebpf_text::errno_message(e))).collect();
     let mut fds = [0i32; 2];
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         bail!("pipe2: {}", std::io::Error::last_os_error());
@@ -1071,6 +1074,9 @@ fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32
                 libc::_exit(1);
             }
             libc::execve(prog.as_ptr(), argv_p.as_ptr(), envp_p.as_ptr());
+            if let Some(m) = refused.get(*libc::__errno_location() as usize) {
+                libc::write(2, m.as_ptr() as *const libc::c_void, m.len());
+            }
             libc::_exit(127);
         }
     }

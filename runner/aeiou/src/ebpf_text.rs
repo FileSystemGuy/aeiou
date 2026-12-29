@@ -1748,7 +1748,7 @@ impl<W: Write> Text<W> {
         }
         if (-4095..0).contains(&ret) {
             let e = (-ret) as i32;
-            return format!("-1 {} ({})", errno_name(e), std::io::Error::from_raw_os_error(e).to_string().split(" (os error").next().unwrap_or(""));
+            return errno_text(e);
         }
         match c.name {
             "mmap" | "mremap" => format!("{ret:#x}"),
@@ -1829,7 +1829,12 @@ fn nr_of(name: &str) -> Option<u32> {
 
 /// A failed request's result as strace prints a call's: `-1 EIO (Input/output error)`.
 fn errno_text(e: i32) -> String {
-    format!("-1 {} ({})", errno_name(e), std::io::Error::from_raw_os_error(e).to_string().split(" (os error").next().unwrap_or(""))
+    format!("-1 {} ({})", errno_name(e), errno_message(e))
+}
+
+/// An errno's text, `strerror`'s.
+pub fn errno_message(e: i32) -> String {
+    std::io::Error::from_raw_os_error(e).to_string().split(" (os error").next().unwrap_or("").to_string()
 }
 
 fn blob(blobs: &[(u8, u8, Vec<u8>)], arg: u8) -> Option<&[u8]> {

@@ -127,3 +127,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `grep SigIgn /proc/self/status` under `--source ebpf`: `0000000000001000` with
   the old binary, `0000000000000000` with the new. The runner's suite on the merged fixes: 893
   passed.
+
+## 11. Under eBPF a command the kernel could not execute ended 127 without a word
+
+- **Where:** `runner/aeiou/src/capture.rs`, `spawn_held`.
+- **Found by:** the same review.
+- **Defect:** The child called `_exit(127)` and nothing gave the reason.
+- **Fix:** The reason is printed.
+- **Evidence:** A script with no `#!`: 127 and silence with the old binary; "cannot be executed:
+  Exec format error" with the new. The runner's suite on the merged fixes: 893 passed.
