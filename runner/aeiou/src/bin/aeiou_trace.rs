@@ -230,7 +230,7 @@ struct CompareArgs {
     /// A metrics document of B's abstract at the same parameters and another seed (repeatable): a row's tolerance is raised by its largest distance between B and these; implies --judge
     #[arg(long = "self", value_name = "FILE")]
     selfs: Vec<String>,
-    /// Only the rows whose metric starts with PREFIX (repeatable)
+    /// Only the rows whose metric starts with PREFIX (repeatable); one that starts none is an error
     #[arg(long, value_name = "PREFIX")]
     only: Vec<String>,
     /// Pair A's template A with B's template B, written as the digests write them, when neither their text nor their shape pairs them (repeatable)

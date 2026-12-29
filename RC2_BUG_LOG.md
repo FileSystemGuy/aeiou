@@ -303,3 +303,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Such a row is not judged, and says why.
 - **Evidence:** `depth_is_not_judged_against_a_document_that_cannot_have_it` read OUTSIDE
   before; it passes after, in both orders.
+
+## 25. `compare --only` with a name no metric has passed
+
+- **Where:** `runner/aeiou/src/compare.rs`, `run`.
+- **Found by:** Review of `compare`'s exit codes.
+- **Defect:** A misspelt metric selected no row, and nothing compared was exit 0: a check that
+  could not fail.
+- **Fix:** An error, exit 1, that names the prefix and lists the metrics.
+- **Evidence:** `an_only_that_names_no_row_is_refused` fails before and passes after. The test
+  golden cli-76e2813f, which held the exit 0, is corrected.

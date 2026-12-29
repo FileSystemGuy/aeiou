@@ -794,7 +794,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   dry run's. Implies `--judge`.
 - **--only** *PREFIX*
 
-  Only the rows whose metric name starts with *PREFIX*. Repeatable.
+  Only the rows whose metric name starts with *PREFIX*. Repeatable. One that starts none is
+  an error that lists the names.
 - **--pair** *A*`=`*B*
 
   Pair *A*'s template *A* with *B*'s template *B*, written as the digests write them

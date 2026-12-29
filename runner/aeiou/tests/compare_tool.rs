@@ -387,6 +387,23 @@ fn depth_is_not_judged_against_a_document_that_cannot_have_it() {
     assert_eq!(code, 0, "{out}");
 }
 
+/// An `--only` that names no row is refused with the names there are (RC2, 2026-12-29):
+/// `request-size` for `request size` compared nothing and passed.
+#[test]
+fn an_only_that_names_no_row_is_refused() {
+    let d = crate::common::tmpdir("compare-tool", "compare-only");
+    let (p, q) = (names("s", 12), names("s", 12));
+    let a = digest(&d, "a", &reads(100, &p, false), &[]);
+    let b = digest(&d, "b", &reads(100, &q, true), &[]);
+    for extra in [vec!["--max-distance", "0.05"], vec!["--judge"], vec!["--json"]] {
+        let (code, _, err) = compare(&a, &b, &[&extra[..], &["--only", "ops", "--only", "request-size"]].concat());
+        assert_eq!(code, 1, "{extra:?}: {err}");
+        assert!(err.starts_with("aeiou-trace compare: --only request-size: no such metric in these documents; they have: ") && err.contains("request size, read (p50 / p90 / p99)"), "{err}");
+    }
+    let (_, out, _) = compare(&a, &b, &["--only", "request size"]);
+    assert!(out.contains("request size, read") && !out.contains("mix:"), "{out}");
+}
+
 /// The digest of a writer: per path, an open (`O_TRUNC` when `trunc`), a 64 KiB write, `extra`
 /// calls on it, and a close, then the same again, a millisecond apart.
 fn writer_digest(dir: &Path, name: &str, trunc: bool, extra: &[&str]) -> String {

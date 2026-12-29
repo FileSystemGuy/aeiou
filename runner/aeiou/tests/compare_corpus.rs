@@ -14,7 +14,9 @@
 //! depth) is summed over the values in order, where the Python summed over a set in its hash
 //! order, so the two can differ in the last bit (distances are held to 1e-12, every string
 //! exactly). And since digests are compared too, a document that is neither kind is refused
-//! naming both (two goldens' messages were changed so, 2026-11-01).
+//! naming both (two goldens' messages were changed so, 2026-11-01). And an `--only` that names no
+//! row is refused with the names there are, where it compared nothing and passed (`cli-76e2813f`
+//! changed so, 2026-12-29).
 use std::path::PathBuf;
 use std::process::Command;
 

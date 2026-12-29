@@ -936,6 +936,9 @@ pub fn run(o: &Opts, out: &mut String) -> Result<i32> {
         (false, true) => Some("structure: not compared, A is a metrics document (numbers only)\n"),
     };
     let mut rows = rows(a, b)?;
+    if let Some(p) = o.only.iter().find(|p| !rows.iter().any(|r| r.metric.starts_with(p.as_str()))) {
+        return Err(anyhow!("--only {p}: no such metric in these documents; they have: {}", rows.iter().map(|r| r.metric.as_str()).collect::<Vec<_>>().join("; ")));
+    }
     if !o.only.is_empty() {
         rows.retain(|r| o.only.iter().any(|p| r.metric.starts_with(p.as_str())));
     }
