@@ -36,6 +36,9 @@
 //! prints its path (2026-12-29, RC2 review; two cases of one strace, an `lseek` and a `close`
 //! after the rename the only difference: where the path was not printed, the file's old name
 //! was taken for its own).
+//! And a POSIX AIO append exported at the end of the file, where its metrics have it, not at the
+//! offset the call names (the same day; one case, the offset and `append_positions_resolved` the
+//! only difference).
 //! Added by the port, not the Python's: an eBPF capture's `io_uring` records (2026-11-04, brief
 //! item 54 phase 4, `DESIGN_REVIEW.md` §3.98; three cases, each checked by hand against its
 //! input): every record form written out (an open, reads and writes in one enter, a registered

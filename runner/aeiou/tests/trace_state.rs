@@ -228,6 +228,58 @@ fn an_append_goes_to_its_file_s_end_whatever_its_name_has_become() {
 }
 
 #[test]
+fn an_append_by_io_submit_io_uring_or_posix_aio_goes_to_the_end() {
+    let cb = |n: u32, rw: &str, len: u32| format!("{{aio_data=0x{n}, {rw}aio_lio_opcode=IOCB_CMD_PWRITE, aio_fildes=3</d/log>, aio_buf=\"\"..., aio_nbytes={len}, aio_offset=0}}");
+    let (_, l) = exported("libaio", "/d", &strace(&[
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        &format!("io_submit(0x7f, 2, [{}, {}]) = 2", cb(1, "", 10), cb(2, "", 20)),
+        // collected the other way round, the second short
+        "io_getevents(0x7f, 2, 2, [{data=0x2, obj=0x5, res=15, res2=0}, {data=0x1, obj=0x6, res=10, res2=0}], NULL) = 2",
+        r#"write(3</d/log>, ""..., 1) = 1"#,
+    ]));
+    assert_eq!(writes(&l), [0, 100, 110, 125]);
+    let (_, l) = exported("libaio-rwf", "/d", &strace(&[
+        r#"openat(AT_FDCWD</d>, "/d/log", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/log>"#,
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        &format!("io_submit(0x7f, 2, [{}, {}]) = 2", cb(1, "aio_rw_flags=RWF_DSYNC|RWF_APPEND, ", 10), cb(2, "", 20)),
+        "io_getevents(0x7f, 2, 2, [{data=0x1, obj=0x5, res=10, res2=0}, {data=0x2, obj=0x6, res=20, res2=0}], NULL) = 2",
+    ]));
+    assert_eq!(writes(&l), [0, 100, 0]);
+
+    let sqe = |id: u32, off: i64, more: &str| format!("aeiou_uring_sqe(ring=5, id={id}, op=IORING_OP_WRITE, fd=3</d/log>, off={off}, len=10{more}, user_data=0x0) = 0");
+    let cqe = |id: u32| format!("aeiou_uring_cqe(ring=5, id={id}, user_data=0x0, flags=0) = 10");
+    let (_, l) = exported("io_uring", "/d", &strace(&[
+        "0 --- aeiou: trace format 1, records aeiou_uring_sqe aeiou_uring_cqe ---",
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        &sqe(1, 0, ""),
+        &sqe(2, 7, ""),
+        "io_uring_enter(5, 2, 2, IORING_ENTER_GETEVENTS, NULL, 8) = 2",
+        &cqe(2),
+        &cqe(1),
+        // at the file's position: the end too
+        &sqe(3, -1, ""),
+        "io_uring_enter(5, 1, 1, IORING_ENTER_GETEVENTS, NULL, 8) = 1",
+        &cqe(3),
+        r#"write(3</d/log>, ""..., 1) = 1"#,
+    ]));
+    assert_eq!(writes(&l), [0, 100, 110, 120, 130]);
+
+    let (_, l) = exported("posix-aio", "/d", &strace(&[
+        "0 --- aeiou: trace format 1, records aeiou_aio_write aeiou_aio_serve aeiou_aio_return ---",
+        "clone3({flags=CLONE_VM|CLONE_FILES, exit_signal=0}, 88) = 2",
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        "aeiou_aio_write(id=1, aiocb=0xa100, fd=3</d/log>, off=9999, len=10, notify=SIGEV_NONE) = 0",
+        "2 aeiou_aio_serve(id=1) = 0",
+        "2 pwrite64(3</d/log>, 0x1, 10, 9999) = 10",
+        "aeiou_aio_return(id=1) = 10",
+    ]));
+    assert_eq!(writes(&l), [0, 100]);
+}
+
+#[test]
 fn the_creates_are_the_paths_not_seen_to_exist_before() {
     let creates = |tag: &str, calls: &[&str]| exported(tag, "/d", &strace(calls)).0["creates"].clone();
     let make = r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT, 0644) = 3</d/a>"#;

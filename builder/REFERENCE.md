@@ -812,7 +812,11 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   file through a `rename` and a hard link, and stays with the opens that hold it after an
   `unlink`, a new file under the name having its own (2026-12-29, RC2 review: it was kept by
   path, so a rotated log's appends went to the wrong file's end). An `O_APPEND` write to a file whose size the trace cannot know has an unknown
-  base (`append_to_unknown_size`, per open; counted from 0).
+  base (`append_to_unknown_size`, per open; counted from 0). So do the appends of an
+  `io_submit` and of `io_uring`, one after another in the order they were submitted, and a
+  POSIX AIO request's where the file ended when it was served; the offset such a request names
+  is ignored, as the kernel ignores it (2026-12-29, RC2 review: it was taken at its word).
+  Where the size is not known the request counts at the offset it names.
 - **Order.** The order in which calls returned (the order of the trace's lines). A trace
   has a real order; the dry run has the round-robin of §10. Only reuse distance depends on it.
 - **Instance.** The whole trace is one instance; `--instance-root PID` (repeatable) makes

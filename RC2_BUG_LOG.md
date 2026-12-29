@@ -493,3 +493,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Only a call that shows the path to exist marks it.
 - **Evidence:** The test of three failures that say nothing and six calls that do fails before
   and passes after.
+
+## 42. An append by io_submit, io_uring, or POSIX AIO was placed at the offset its request named
+
+- **Where:** `runner/aeiou/src/strace.rs`; `export.rs`.
+- **Found by:** Review of O_APPEND by interface.
+- **Defect:** The kernel ignores a request's offset on such an open, and only the write calls
+  did here.
+- **Fix:** The request goes at the file's known end, those of one submission one after another.
+- **Evidence:** Each interface's test fails before and passes after. The golden export-6586f993
+  held a POSIX AIO append at 999999, now at 0.

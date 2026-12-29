@@ -628,6 +628,8 @@ struct Iocb {
     path: Option<String>,
     nbytes: i64,
     offset: i64,
+    /// `RWF_APPEND` among its `aio_rw_flags`.
+    append: bool,
 }
 
 impl Iocb {
@@ -670,13 +672,14 @@ fn iocbs(s: &str) -> Vec<Iocb> {
 
 fn iocb(e: &str) -> Option<Iocb> {
     let body = e.strip_prefix('{')?.strip_suffix('}')?;
-    let (mut data, mut op, mut fd, mut path, mut nbytes, mut offset, mut iov) = (None, None, None, None, 0, 0, None);
+    let (mut data, mut op, mut fd, mut path, mut nbytes, mut offset, mut iov, mut append) = (None, None, None, None, 0, 0, None, false);
     for f in split_args(body) {
         let (k, v) = f.split_once('=')?;
         match k {
             "aio_data" => data = Some(v.to_string()),
             "aio_lio_opcode" => op = Some(v.strip_prefix("IOCB_CMD_").unwrap_or(v).to_string()),
             "aio_fildes" => (fd, path) = fd_arg(v),
+            "aio_rw_flags" => append = rwf_append(Some(v)),
             "aio_nbytes" => nbytes = v.parse().ok()?,
             "aio_offset" => offset = v.parse().ok()?,
             "aio_buf" if v.starts_with('[') => iov = Some(iov_lens(v)),
@@ -684,7 +687,7 @@ fn iocb(e: &str) -> Option<Iocb> {
         }
     }
     let (data, op, fd) = (data.filter(|d| !d.is_empty())?, op.filter(|o| !o.is_empty())?, fd?);
-    Some(Iocb { data, op, fd, path, nbytes: iov.unwrap_or(nbytes), offset })
+    Some(Iocb { data, op, fd, path, nbytes: iov.unwrap_or(nbytes), offset, append })
 }
 
 /// `{data=X, obj=Y, res=N` of every event an `io_getevents` returned.
@@ -734,6 +737,20 @@ type NameRef = Rc<RefCell<Name>>;
 /// A file's size where the trace made it known (created, truncated since), kept as its writes
 /// extend it: an append's base.
 type Size = Rc<Cell<Option<i64>>>;
+
+/// An asynchronous append of `len` bytes issued: where it goes, the end of a file whose size is
+/// known, which the next one issued finds after it. `None` when the size is not known.
+fn append_at(size: &Option<Size>, len: i64) -> Option<i64> {
+    let s = size.as_ref()?;
+    let end = s.get()?;
+    s.set(Some(end + len.max(0)));
+    Some(end)
+}
+
+/// Whether a request's flags say it appends, as `O_APPEND` does for every write of an open.
+fn rwf_append(flags: Option<&str>) -> bool {
+    flags.is_some_and(|f| f.split('|').any(|x| x.trim() == "RWF_APPEND"))
+}
 
 /// A write of `n` bytes at `off` done: the file of a known size reaches at least its end.
 fn grown(size: &Option<Size>, off: i64, n: i64) {
@@ -904,7 +921,25 @@ struct Waiting {
     size: Option<Size>,
     off: i64,
     nbytes: i64,
+    /// Placed at the file's end when it was issued (`append_at`).
+    appended: bool,
     member: Option<(usize, usize)>,
+}
+
+impl Waiting {
+    /// Its result: a write of `n` bytes done, one that appended fewer than it asked for giving
+    /// back the rest of the end it was issued, unless another append took it from there.
+    fn wrote(&self, n: i64) {
+        if self.kind != W {
+            return;
+        }
+        if let (true, Some(s)) = (self.appended, &self.size) {
+            if s.get() == Some(self.off + self.nbytes.max(0)) {
+                return s.set(Some(self.off + n.max(0)));
+            }
+        }
+        grown(&self.size, self.off, n);
+    }
 }
 
 /// An `io_uring` request between its `aeiou_uring_sqe` and its last `aeiou_uring_cqe`: its
@@ -1779,7 +1814,11 @@ impl Tracer {
                         cur = Some(f.clone());
                     }
                 }
-                data = Some(Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off, nbytes, member: None });
+                // an append goes to the end whatever its offset, and at the position moves that there
+                let append = !read && (rwf_append(args.get("rw_flags").map(String::as_str)) || f.as_ref().is_some_and(|f| f.borrow().append));
+                let end = if append { append_at(&size, nbytes) } else { None };
+                off = end.unwrap_or(off);
+                data = Some(Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off, nbytes, appended: end.is_some(), member: None });
                 self.uring_batch.entry(tid).or_default().push(key.clone());
             }
         }
@@ -1836,11 +1875,14 @@ impl Tracer {
             when.1 = when.1.or(u.issued);
             when.2 = u.issued;
             let (fd, path) = self.uring_file(&u.args);
-            let (off, nbytes) = (w.off, w.nbytes);
+            let (off, nbytes, appended) = (w.off, w.nbytes, w.appended);
             let f = self.file(tid, fd, path.as_deref()).or_else(|| path.map(|p| new_file(Some(self.name(&p)), 0, false)));
             if let Ok(Some(oid)) = self.oid_or_note(f.as_ref(), kind, when) {
                 mem.push((kind, oid, off, nbytes));
                 at.push(k.clone());
+                if appended {
+                    self.export.as_mut().unwrap().note("append_positions_resolved", 1);
+                }
             }
         }
         if mem.is_empty() {
@@ -1872,9 +1914,7 @@ impl Tracer {
             // a request of no length the probe saw (vectored, or a buffer the kernel picks) is its result's
             let len = if w.nbytes < 0 || (w.nbytes == 0 && n > 0) { n } else { w.nbytes };
             self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, len, n)?;
-            if w.kind == W {
-                grown(&w.size, w.off, n);
-            }
+            w.wrote(n);
             if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                 ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
             }
@@ -1884,6 +1924,9 @@ impl Tracer {
                 }
                 let (kind, off, issued) = (if w.kind == R { "read" } else { "write" }, w.off, u.issued);
                 if let Some(oid) = self.oid_or_note(Some(&f), kind, (u.tid, issued, done))? {
+                    if w.appended {
+                        self.export.as_mut().unwrap().appended(oid);
+                    }
                     self.export.as_mut().unwrap().data((u.tid, issued, done), kind, oid, off, len, false, ret, err);
                 }
             }
@@ -1956,9 +1999,7 @@ impl Tracer {
         }
         let n = ret.max(0);
         self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, n)?;
-        if w.kind == W {
-            grown(&w.size, w.off, n);
-        }
+        w.wrote(n);
         if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
             ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
         }
@@ -2014,7 +2055,7 @@ impl Tracer {
                 let held = f.as_ref().and_then(|f| f.borrow().file);
                 req.append = !read && f.as_ref().is_some_and(|f| f.borrow().append);
                 let size = f.as_ref().and_then(|f| f.borrow().size());
-                let w = Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off: int("off"), nbytes: int("len"), member: None };
+                let w = Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off: int("off"), nbytes: int("len"), appended: false, member: None };
                 if let Some(Ok(Some(oid))) = self.export.is_some().then(|| self.oid_or_note(f.as_ref(), if read { "read" } else { "write" }, (tid, issued, issued))) {
                     mem.push((if read { "read" } else { "write" }, oid, w.off, w.nbytes));
                     at.push(id.clone());
@@ -2062,13 +2103,17 @@ impl Tracer {
         self.paio_uncollected.insert(id.to_string());
         if let Some(w) = p.data {
             let n = ret.max(0);
-            let off = w.size.as_ref().filter(|_| p.append).and_then(|s| s.get()).unwrap_or(w.off);
+            let end = w.size.as_ref().filter(|_| p.append).and_then(|s| s.get());
+            let off = end.unwrap_or(w.off);
             self.data(w.kind, w.inst, w.tid, &w.path, w.file, off, w.nbytes, n)?;
             if w.kind == W {
                 grown(&w.size, off, n);
             }
             if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                 ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
+                if end.is_some() {
+                    ex.member_at(m, off);
+                }
             }
         }
         if let Some((name, fd)) = p.sync {
@@ -2405,11 +2450,11 @@ impl Tracer {
             let mut positioned = off_tok.is_some_and(|t| digits_only(t.strip_prefix('-').unwrap_or(t)) && t.parse::<i64>().is_ok_and(|v| v >= 0));
             let p = self.under(path.as_deref());
             // `pwritev2`'s `RWF_APPEND` appends as `O_APPEND` does, for this call only
-            let rwf_append = name == "pwritev2" && a.get(4).is_some_and(|fl| fl.split('|').any(|x| x.trim() == "RWF_APPEND"));
-            let append = kind == W && (rwf_append || f.as_ref().is_some_and(|f| f.borrow().append));
+            let append_flag = name == "pwritev2" && rwf_append(a.get(4).map(String::as_str));
+            let append = kind == W && (append_flag || f.as_ref().is_some_and(|f| f.borrow().append));
             let size = f.as_ref().and_then(|f| f.borrow().size());
             let base = size.as_ref().filter(|_| append).and_then(|s| s.get());
-            if let (true, None, Some(_), Some(_)) = (rwf_append, base, &p, inst) {
+            if let (true, None, Some(_), Some(_)) = (append_flag, base, &p, inst) {
                 self.note("append_to_unknown_size", 1);
             }
             let offset;
@@ -2442,8 +2487,7 @@ impl Tracer {
                 if let (Some(oid), true) = (self.oid_or_note(f.as_ref(), KINDS[kind], when)?, offset >= 0) {
                     let ex = self.export.as_mut().unwrap();
                     if base.is_some() {
-                        ex.pin(oid);
-                        ex.note("append_positions_resolved", 1);
+                        ex.appended(oid);
                     }
                     ex.data(when, KINDS[kind], oid, offset, length, positioned, ret, err);
                 }
@@ -2496,7 +2540,7 @@ impl Tracer {
             }
             // the kernel takes the first `ret` requests of the array and none past them
             let taken = ret.max(0) as usize;
-            let mut got: Vec<(usize, String, usize, Rc<str>, Option<u64>, Option<Size>, i64, i64)> = Vec::new();
+            let mut got: Vec<(usize, String, usize, Rc<str>, Option<u64>, Option<Size>, i64, i64, bool)> = Vec::new();
             for (k, cb) in cbs.iter().take(taken).enumerate() {
                 let path = cb.path.clone().filter(|p| !p.is_empty());
                 let f = self.file(tid, Some(cb.fd), path.as_deref());
@@ -2508,7 +2552,10 @@ impl Tracer {
                 };
                 let held = f.as_ref().and_then(|f| f.borrow().file);
                 let size = f.as_ref().and_then(|f| f.borrow().size());
-                got.push((k, cb.data.clone(), if read { R } else { W }, run_path(&f, &p), held, size, cb.offset, cb.nbytes));
+                // the call places its appends itself, one after another, at the end each finds
+                let append = !read && (cb.append || f.as_ref().is_some_and(|f| f.borrow().append));
+                let end = if append && inst.is_some() { append_at(&size, cb.nbytes) } else { None };
+                got.push((k, cb.data.clone(), if read { R } else { W }, run_path(&f, &p), held, size, end.unwrap_or(cb.offset), cb.nbytes, end.is_some()));
             }
             let Some(inst) = inst else { return Ok(()) };
             if got.is_empty() || ret <= 0 {
@@ -2535,7 +2582,7 @@ impl Tracer {
             let mut members: Option<Vec<(usize, usize)>> = None;
             if self.export.is_some() {
                 let mut mem = Vec::new();
-                for cb in cbs.iter().take(taken) {
+                for (k, cb) in cbs.iter().take(taken).enumerate() {
                     let path = cb.path.clone().filter(|p| !p.is_empty());
                     let f = self.file(tid, Some(cb.fd), path.as_deref());
                     if let Some(f) = f {
@@ -2543,7 +2590,11 @@ impl Tracer {
                         if let (Some(read), Some(_)) = (cb.reads(), self.under(fp.as_deref())) {
                             let kind = if read { "read" } else { "write" };
                             if let Some(oid) = self.oid_or_note(Some(&f), kind, when)? {
-                                mem.push((kind, oid, cb.offset, cb.nbytes));
+                                let placed = got.iter().find(|g| g.0 == k);
+                                mem.push((kind, oid, placed.map_or(cb.offset, |g| g.6), cb.nbytes));
+                                if placed.is_some_and(|g| g.8) {
+                                    self.export.as_mut().unwrap().note("append_positions_resolved", 1);
+                                }
                             }
                         }
                     }
@@ -2556,16 +2607,16 @@ impl Tracer {
                 // counted at its completion (`aeiou_aio_complete`), once its `aeiou_aio_issue`
                 // numbers it; a request of the thread's call before that none numbered was lost
                 let mut take = HashMap::new();
-                for (j, (k, _, kind, p, file, size, off, nbytes)) in got.into_iter().enumerate() {
+                for (j, (k, _, kind, p, file, size, off, nbytes, appended)) in got.into_iter().enumerate() {
                     let member = members.as_ref().and_then(|m| m.get(j).copied());
-                    take.insert(k, Waiting { kind, inst, tid, path: p, file, size, off, nbytes, member });
+                    take.insert(k, Waiting { kind, inst, tid, path: p, file, size, off, nbytes, appended, member });
                 }
                 if let Some((_, old)) = self.aio_members.insert(tid, (ctx, take)) {
                     self.assume_complete(old.into_values().collect())?;
                 }
                 return Ok(());
             }
-            for (j, (_, data, kind, p, file, size, off, nbytes)) in got.into_iter().enumerate() {
+            for (j, (_, data, kind, p, file, size, off, nbytes, appended)) in got.into_iter().enumerate() {
                 // counted when its result is reaped (`io_getevents`), with the bytes it moved
                 let member = members.as_ref().and_then(|m| m.get(j).copied());
                 let seq = &mut self.aio_seq;
@@ -2576,7 +2627,7 @@ impl Tracer {
                         (*seq, Vec::new())
                     })
                     .1
-                    .push(Waiting { kind, inst, tid, path: p, file, size, off, nbytes, member });
+                    .push(Waiting { kind, inst, tid, path: p, file, size, off, nbytes, appended, member });
             }
             return Ok(());
         }
@@ -2606,9 +2657,7 @@ impl Tracer {
                     self.aio.remove(&key);
                 }
                 self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, res.max(0))?;
-                if w.kind == W {
-                    grown(&w.size, w.off, res);
-                }
+                w.wrote(res);
                 if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                     ex.member_ret(m, if res >= 0 { json!(res) } else { json!(errno_name(-res)) });
                 }

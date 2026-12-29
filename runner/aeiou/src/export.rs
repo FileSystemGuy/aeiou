@@ -207,6 +207,8 @@ pub struct Plan {
     t0: Option<f64>,
     positioned: Vec<bool>,
     rets: HashMap<(usize, usize), Value>,
+    /// Where a member that appends went, when its line did not know (`member_at`).
+    ats: HashMap<(usize, usize), i64>,
     /// The members the trace shows were never done (`member_dropped`).
     dropped: HashSet<(usize, usize)>,
     /// A synthesized open's access mode, by open id.
@@ -226,6 +228,7 @@ pub struct Exporter {
     creates: Vec<String>,
     created: HashSet<String>,
     rets: HashMap<(usize, usize), Value>,
+    ats: HashMap<(usize, usize), i64>,
     dropped: HashSet<(usize, usize)>,
     /// Each `submit`'s members, by its line's index: one whose every member is dropped is no line.
     submits: HashMap<usize, usize>,
@@ -266,6 +269,7 @@ impl Exporter {
             creates: Vec::new(),
             created: HashSet::new(),
             rets: HashMap::new(),
+            ats: HashMap::new(),
             dropped: HashSet::new(),
             submits: HashMap::new(),
             queue: Vec::new(),
@@ -312,6 +316,12 @@ impl Exporter {
         if self.first_pass() {
             self.opens[oid].pinned = true;
         }
+    }
+
+    /// An append on `oid` written where the file ended, its open's other calls placed too.
+    pub fn appended(&mut self, oid: usize) {
+        self.pin(oid);
+        self.note("append_positions_resolved", 1);
     }
 
     /// The earliest start so far (the final one in the second pass).
@@ -386,6 +396,9 @@ impl Exporter {
                     for (j, m) in ops.iter_mut().enumerate() {
                         if let Some(r) = plan.rets.get(&(index, j)) {
                             m.ret = r.clone();
+                        }
+                        if let Some(at) = plan.ats.get(&(index, j)) {
+                            m.offset = *at;
                         }
                     }
                     let mut j = 0;
@@ -540,6 +553,14 @@ impl Exporter {
         }
     }
 
+    /// Where an append went that only its service told (a POSIX AIO request's).
+    pub fn member_at(&mut self, member: (usize, usize), at: i64) {
+        if self.first_pass() {
+            self.ats.insert(member, at);
+            self.note("append_positions_resolved", 1);
+        }
+    }
+
     /// A member the trace shows was never done (a POSIX AIO request refused, canceled, or never
     /// served): left out of its line, and a line left with none left out.
     pub fn member_dropped(&mut self, member: (usize, usize)) {
@@ -687,7 +708,7 @@ impl Exporter {
             notes.entry(k.clone()).or_insert(json!(v));
         }
         let synth = self.opens.iter().enumerate().filter(|(_, o)| o.synth).map(|(i, o)| (i, match (o.reads, o.writes) { (_, false) => "RDONLY", (false, true) => "WRONLY", (true, true) => "RDWR" })).collect();
-        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), dropped: self.dropped.clone(), synth };
+        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth };
         let header = json!({
             "aeiou_trace": TRACE_FORMAT,
             "source": source,
