@@ -140,36 +140,39 @@ pub fn strace_line() -> Vec<String> {
     ["strace", "-f", "--seccomp-bpf", "-ttt", "-T", "-yy", "-v", "-e", "verbose=!execve,execveat", "-s", "0", "-e", TRACE_SET].iter().map(|s| s.to_string()).collect()
 }
 
-/// The words of an option or a variable whose value is taken for a secret (case ignored).
-const SECRET_WORDS: [&str; 10] = ["password", "passwd", "secret", "token", "key", "credential", "auth", "signature", "session", "cookie"];
 pub const REDACTED: &str = "<redacted>";
 
 /// `name` an option's or a variable's name (`--NAME`, `NAME`; letters, digits, `_.-`), not a
-/// script's text, holding a word of `SECRET_WORDS`.
+/// script's text, holding a word of `aeiou_interpose::secret::WORDS`.
 fn secret_name(name: &str) -> bool {
     let bare = name.trim_start_matches('-');
     if name.len() - bare.len() > 2 || bare.is_empty() || !bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
         return false;
     }
-    let n = bare.to_ascii_lowercase();
-    SECRET_WORDS.iter().any(|w| n.contains(w))
+    aeiou_interpose::secret::secret_word(bare.as_bytes())
 }
 
-/// `u` with the password of its user part (`scheme://user:password@host`) replaced.
+/// `u`, a URL or a text with URLs in it (a script's), with each one's password
+/// (`scheme://user:password@host`) and what signs it (a presigned URL's `X-Amz-Signature`, a
+/// SAS's `sig`) replaced. In a text, one with a space, a URL ends at a space or a quote.
 pub fn scrub_url(u: &str) -> String {
-    let Some(s) = u.find("://") else { return u.to_string() };
-    let rest = &u[s + 3..];
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let Some(at) = rest[..host_end].rfind('@') else { return u.to_string() };
-    let Some(colon) = rest[..at].find(':') else { return u.to_string() };
-    format!("{}{REDACTED}{}", &u[..s + 3 + colon + 1], &rest[at..])
+    let text = u.contains(char::is_whitespace);
+    let ends = |c: char| text && (c.is_whitespace() || "\"'`".contains(c));
+    let mut out = Vec::with_capacity(u.len());
+    for piece in u.split_inclusive(ends) {
+        let url = piece.trim_end_matches(ends);
+        aeiou_interpose::secret::url(url.as_bytes(), REDACTED.as_bytes(), &mut |p| out.extend_from_slice(p));
+        out.extend_from_slice(&piece.as_bytes()[url.len()..]);
+    }
+    // pieces are cut at ASCII bytes, so this is the text's own UTF-8
+    String::from_utf8(out).unwrap_or_else(|_| REDACTED.to_string())
 }
 
 /// The command line as a record keeps it (brief item 62): the value of a `NAME=value`, a
-/// `--NAME=value`, or the argument after a `--NAME` (unless itself an option) whose name holds
-/// a word of `SECRET_WORDS`, and a URL's password, replaced by `<redacted>`; and the indices
-/// replaced. By name and pattern alone: a secret passed by position is not found
-/// (`--argv none`).
+/// `--NAME=value`, a header's `NAME: value`, or the argument after a `--NAME` (unless itself an
+/// option) whose name holds a word of `aeiou_interpose::secret::WORDS`, and a URL's password and
+/// signature (`scrub_url`), replaced by `<redacted>`; and the indices replaced. By name and
+/// pattern alone: a secret passed by position is not found (`--argv none`).
 pub fn scrub_argv(argv: &[String]) -> (Vec<String>, Vec<usize>) {
     let mut out = Vec::with_capacity(argv.len());
     let mut at = Vec::new();
@@ -180,8 +183,9 @@ pub fn scrub_argv(argv: &[String]) -> (Vec<String>, Vec<usize>) {
         } else if value_next && !a.starts_with('-') {
             REDACTED.to_string()
         } else {
-            match a.split_once('=') {
-                Some((name, _)) if secret_name(name) => format!("{name}={REDACTED}"),
+            match (a.split_once('='), a.split_once(": ")) {
+                (Some((name, _)), _) if secret_name(name) => format!("{name}={REDACTED}"),
+                (_, Some((name, _))) if secret_name(name) => format!("{name}: {REDACTED}"),
                 _ => scrub_url(a),
             }
         };
@@ -2009,5 +2013,13 @@ mod tests {
         assert_eq!((got.as_slice(), at.as_slice()), (["--token=x".to_string(), "http://user@h/".into(), "http://h:9000/b".into(), script.into(), "---key=x".into()].as_slice(), [].as_slice()));
         assert_eq!(scrub_url("http://a:b@h:9000/p"), "http://a:<redacted>@h:9000/p");
         assert_eq!(scrub_url("s3://bucket/pre"), "s3://bucket/pre");
+        // a presigned URL, alone, as an option's value, and in a script's text; a header
+        let signed = "https://b.example/k?partNumber=1&X-Amz-Credential=AKIA&X-Amz-Signature=beef";
+        let clean = "https://b.example/k?partNumber=1&X-Amz-Credential=<redacted>&X-Amz-Signature=<redacted>";
+        let argv = ["curl".to_string(), signed.into(), format!("--url={signed}"), format!("curl -o x '{signed}' && curl \"http://u:p@h/é?sig=z\""), "Authorization: Bearer t".into(), "Range: bytes=0-9".into()];
+        let (got, at) = scrub_argv(&argv);
+        assert_eq!(got, ["curl".to_string(), clean.into(), format!("--url={clean}"), format!("curl -o x '{clean}' && curl \"http://u:<redacted>@h/é?sig=<redacted>\""), "Authorization: <redacted>".into(), "Range: bytes=0-9".into()]);
+        assert_eq!(at, [1, 2, 3, 4]);
+        assert_eq!(scrub_url("http://u:p'w@h/"), "http://u:<redacted>@h/");
     }
 }

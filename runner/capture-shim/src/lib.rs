@@ -11,9 +11,9 @@
 //! Records go into the mapped log (`aeiou_interpose::log`); a descriptor is known for a socket
 //! by the `connect` that made it one (never an `fstat`), the thread id is asked once per thread
 //! (`gettid`, outside every traced class), the time read through the vDSO. A head's text keeps
-//! the request line, with a presigned URL's signature and credential redacted, and only the
-//! headers that describe the request (`KEEP`, and `x-amz-` ones but the secret ones): never
-//! `Authorization`, a session token, a customer's encryption key, a cookie, or user metadata.
+//! the request line, with what signs a presigned URL redacted, and only the headers that
+//! describe the request (`KEEP`, by whole name), a redirect's `Location` redacted the same way:
+//! never `Authorization`, a session token, a customer's encryption key, a cookie, or user metadata.
 /// The most of a buffer looked at for a head.
 pub const LOOK: usize = 8192;
 /// The most of a head's text kept.
@@ -21,8 +21,11 @@ pub const KEPT: usize = 2048;
 
 const METHODS: [&[u8]; 7] = [b"GET ", b"PUT ", b"HEAD ", b"POST ", b"DELETE ", b"OPTIONS ", b"PATCH "];
 
-/// The headers kept, besides `x-amz-` ones.
-const KEEP: [&str; 18] = [
+/// The headers kept, by their whole names: one a store or an SDK invents is dropped until it is
+/// known to hold no secret (a rule on the prefix `x-amz-` kept `x-amz-s3session-token`). Those
+/// `objectlog.rs` reads (`host`, the ranges and lengths, `x-amz-copy-source`), and those that
+/// say what a request was or find it in the store's log.
+const KEEP: [&str; 29] = [
     "host",
     "range",
     "content-length",
@@ -41,24 +44,24 @@ const KEEP: [&str; 18] = [
     "connection",
     "location",
     "retry-after",
+    "x-amz-bucket-region",
+    "x-amz-copy-source",
+    "x-amz-copy-source-range",
+    "x-amz-date",
+    "x-amz-decoded-content-length",
+    "x-amz-delete-marker",
+    "x-amz-id-2",
+    "x-amz-mp-parts-count",
+    "x-amz-request-id",
+    "x-amz-storage-class",
+    "x-amz-version-id",
 ];
 
-/// The query parameters of a presigned URL that are secrets, redacted.
-const SECRET_PARAMS: [&str; 8] = ["x-amz-signature", "x-amz-credential", "x-amz-security-token", "signature", "awsaccesskeyid", "x-goog-signature", "x-goog-credential", "sig"];
+/// The kept headers whose value is a URL, or a part of one, with a query of its own.
+const URLS: [&str; 2] = ["location", "x-amz-copy-source"];
 
-fn keep(name: &[u8]) -> bool {
-    let Ok(n) = std::str::from_utf8(name) else { return false };
-    let n = n.trim();
-    if KEEP.iter().any(|k| k.eq_ignore_ascii_case(n)) {
-        return true;
-    }
-    let lower = |s: &str, p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
-    lower(n, "x-amz-")
-        && !lower(n, "x-amz-meta-")
-        && !lower(n, "x-amz-security-token")
-        && !lower(n, "x-amz-content-sha256")
-        && !lower(n, "x-amz-server-side-encryption-customer-key")
-        && !lower(n, "x-amz-copy-source-server-side-encryption-customer-key")
+fn named(name: &[u8], list: &[&str]) -> bool {
+    list.iter().any(|k| name.trim_ascii().eq_ignore_ascii_case(k.as_bytes()))
 }
 
 /// Whether `data` begins a head: a request line when sent, a status line when received.
@@ -90,25 +93,24 @@ impl Out<'_> {
     }
 }
 
-/// The request line with a presigned URL's secrets redacted.
-fn request_line(line: &[u8], out: &mut Out) {
-    let Some(q) = line.iter().position(|&c| c == b'?') else { return out.put(&[line, b"\n"]) };
-    // the query ends at the space before the version
-    let end = line[q..].iter().position(|&c| c == b' ').map_or(line.len(), |i| q + i);
-    out.put(&[&line[..=q]]);
-    for (i, param) in line[q + 1..end].split(|&c| c == b'&').enumerate() {
-        if i > 0 {
-            out.put(&[b"&"]);
-        }
-        let name = param.split(|&c| c == b'=').next().unwrap_or(b"");
-        let secret = std::str::from_utf8(name).is_ok_and(|n| SECRET_PARAMS.iter().any(|s| s.eq_ignore_ascii_case(n)));
-        if secret {
-            out.put(&[name, b"=REDACTED"]);
-        } else {
-            out.put(&[param]);
-        }
+/// A line of `before`, the URL `u` with a presigned one's secrets redacted
+/// (`aeiou_interpose::secret`), and `after`: whole, or, when it does not fit, not at all.
+fn line_with(before: &[u8], u: &[u8], after: &[u8], out: &mut Out) {
+    let at = out.len;
+    out.put(&[before]);
+    aeiou_interpose::secret::url(u, b"REDACTED", &mut |p| out.put(&[p]));
+    out.put(&[after, b"\n"]);
+    if out.full {
+        out.len = at;
     }
-    out.put(&[&line[end..], b"\n"]);
+}
+
+/// The request line, its target redacted.
+fn request_line(line: &[u8], out: &mut Out) {
+    let start = line.iter().position(|&c| c == b' ').map_or(0, |i| i + 1);
+    // the target ends at the space before the version
+    let end = line[start..].iter().position(|&c| c == b' ').map_or(line.len(), |i| start + i);
+    line_with(&line[..start], &line[start..end], &line[end..], out);
 }
 
 /// The kept text of the head `data` begins (`starts_head`), one line each, `\n`-ended, into
@@ -130,7 +132,9 @@ pub fn filter_head(dir: u8, data: &[u8], out: &mut [u8]) -> (usize, bool) {
                 o.put(&[line, b"\n"]);
             }
         } else if let Some(colon) = line.iter().position(|&c| c == b':') {
-            if keep(&line[..colon]) {
+            if named(&line[..colon], &URLS) {
+                line_with(&line[..=colon], &line[colon + 1..], b"", &mut o);
+            } else if named(&line[..colon], &KEEP) {
                 o.put(&[line, b"\n"]);
             }
         }
@@ -577,13 +581,18 @@ mod tests {
 
     #[test]
     fn a_request_keeps_its_line_and_the_headers_that_describe_it_and_never_a_secret() {
-        let req = b"GET /bucket/a/b.bin?partNumber=2&X-Amz-Credential=AKIA%2F1&X-Amz-Signature=abc HTTP/1.1\r\n\
+        let req = b"GET /bucket/a/b.bin?partNumber=2&X-Amz-Credential=AKIA%2F1&X-Amz-S3session-Token=inquery&X-Amz-Signature=abc HTTP/1.1\r\n\
 Host: 127.0.0.1:9000\r\n\
 Authorization: AWS4-HMAC-SHA256 Credential=AKIA/x, Signature=deadbeef\r\n\
 X-Amz-Security-Token: tok\r\n\
 x-amz-content-sha256: UNSIGNED-PAYLOAD\r\n\
 x-amz-date: 20261103T000000Z\r\n\
 X-Amz-Meta-Owner: someone\r\n\
+x-amz-s3session-token: express\r\n\
+x-amz-sso_bearer_token: bearer\r\n\
+x-amz-copy-source: /b/j?X-Amz-S3session-Token=copied\r\n\
+x-goog-encryption-key: goog\r\n\
+x-ms-copy-source: https://h/k?sig=sas\r\n\
 x-amz-server-side-encryption-customer-key: c2VjcmV0\r\n\
 x-amz-server-side-encryption-customer-key-MD5: bWQ1\r\n\
 Cookie: s=1\r\n\
@@ -592,8 +601,8 @@ Range: bytes=0-99\r\n\
         assert!(starts_head(SENT, req));
         let (text, cut) = kept(SENT, req);
         assert!(!cut);
-        assert_eq!(text, "GET /bucket/a/b.bin?partNumber=2&X-Amz-Credential=REDACTED&X-Amz-Signature=REDACTED HTTP/1.1\nHost: 127.0.0.1:9000\nx-amz-date: 20261103T000000Z\nRange: bytes=0-99\n");
-        for secret in ["AKIA", "deadbeef", "tok", "UNSIGNED", "someone", "c2VjcmV0", "bWQ1", "s=1", "abc"] {
+        assert_eq!(text, "GET /bucket/a/b.bin?partNumber=2&X-Amz-Credential=REDACTED&X-Amz-S3session-Token=REDACTED&X-Amz-Signature=REDACTED HTTP/1.1\nHost: 127.0.0.1:9000\nx-amz-date: 20261103T000000Z\nx-amz-copy-source: /b/j?X-Amz-S3session-Token=REDACTED\nRange: bytes=0-99\n");
+        for secret in ["AKIA", "deadbeef", "tok", "UNSIGNED", "someone", "c2VjcmV0", "bWQ1", "s=1", "abc", "express", "bearer", "copied", "inquery", "goog", "sas"] {
             assert!(!text.contains(secret), "{secret} in {text}");
         }
     }
@@ -603,6 +612,12 @@ Range: bytes=0-99\r\n\
         let resp = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/4096\r\nContent-Length: 100\r\nETag: \"e\"\r\nx-amz-request-id: R1\r\nSet-Cookie: k=v\r\nServer: MinIO\r\n\r\n";
         assert!(starts_head(RECEIVED, resp) && !starts_head(SENT, resp));
         assert_eq!(kept(RECEIVED, resp), ("HTTP/1.1 206 Partial Content\nContent-Range: bytes 0-99/4096\nContent-Length: 100\nETag: \"e\"\nx-amz-request-id: R1\n".into(), false));
+    }
+
+    #[test]
+    fn a_redirect_to_a_presigned_url_keeps_where_and_not_what_signs_it() {
+        let resp = b"HTTP/1.1 302 Found\r\nLocation: https://u:pw@cdn.example/x?X-Amz-Expires=60&X-Amz-Credential=AKIAX&X-Amz-Signature=beef\r\nContent-Length: 0\r\n\r\n";
+        assert_eq!(kept(RECEIVED, resp).0, "HTTP/1.1 302 Found\nLocation: https://u:REDACTED@cdn.example/x?X-Amz-Expires=60&X-Amz-Credential=REDACTED&X-Amz-Signature=REDACTED\nContent-Length: 0\n");
     }
 
     #[test]
@@ -618,6 +633,6 @@ Range: bytes=0-99\r\n\
         // a query without a version, and an empty parameter
         assert_eq!(kept(SENT, b"GET /b?&sig=1\r\n\r\n").0, "GET /b?&sig=REDACTED\n");
         assert!(!starts_head(SENT, b"GETX /") && !starts_head(RECEIVED, b"HTTP/2 200"));
-        assert!(!keep(&[0xff]) && keep(b" content-length ") && !keep(b"x-amz-meta-a"));
+        assert!(!named(&[0xff], &KEEP) && named(b" Content-Length ", &KEEP) && !named(b"x-amz-meta-a", &KEEP));
     }
 }

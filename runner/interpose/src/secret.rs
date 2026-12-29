@@ -1,0 +1,120 @@
+//! What a capture never keeps of a URL: a password in its user part, and the values of the
+//! query parameters that sign it or let its holder in. One definition for the library, which
+//! records request lines and `Location` headers, and `aeiou-trace capture`, which records the
+//! command line. Nothing here allocates: the library calls it inside the application.
+
+/// The words of a name (an option's, a variable's, a parameter's) whose value is taken for a
+/// secret, case ignored.
+pub const WORDS: [&str; 10] = ["password", "passwd", "secret", "token", "key", "credential", "auth", "signature", "session", "cookie"];
+
+/// Parameters that are secrets by their whole name: an Azure SAS's `sig`, and usual short ones.
+const EXACT: [&str; 5] = ["sig", "pass", "pwd", "code", "hmac"];
+
+/// Of the parameters under a signer's own prefix, the ones that sign nothing.
+const SIGNERS: [&str; 2] = ["x-amz-", "x-goog-"];
+const OPEN: [&str; 4] = ["algorithm", "date", "expires", "signedheaders"];
+
+/// A listing's parameters, which a word would take.
+const LISTING: [&str; 2] = ["max-keys", "key-marker"];
+
+/// The words that make a parameter's value a URL of its own with a secret in it.
+const NESTED: [&str; 7] = ["password", "secret", "token", "credential", "signature", "sig=", "sig%3d"];
+
+fn is(a: &[u8], b: &str) -> bool {
+    a.eq_ignore_ascii_case(b.as_bytes())
+}
+
+fn holds(a: &[u8], b: &str) -> bool {
+    a.windows(b.len()).any(|w| is(w, b))
+}
+
+/// Whether `name` holds a word of `WORDS`.
+pub fn secret_word(name: &[u8]) -> bool {
+    WORDS.iter().any(|w| holds(name, w))
+}
+
+fn secret_param(name: &[u8], value: &[u8]) -> bool {
+    // a second `?` or a `#` begins the name again
+    let last = name.iter().rposition(|c| b"?#".contains(c)).map_or(name, |i| &name[i + 1..]);
+    if LISTING.iter().any(|l| is(name, l)) {
+        return false;
+    }
+    if let Some(p) = SIGNERS.iter().find(|p| last.len() >= p.len() && is(&last[..p.len()], p)) {
+        return !OPEN.iter().any(|o| is(&last[p.len()..], o));
+    }
+    // a name written with escapes cannot be judged
+    name.contains(&b'%')
+        || secret_word(name)
+        || EXACT.iter().any(|e| is(last, e))
+        || ((value.contains(&b'=') || holds(value, "%3d") || holds(value, "%253d")) && NESTED.iter().any(|w| holds(value, w)))
+}
+
+/// `u` into `put`, the password of every `scheme://user:password@host` in it as `with`.
+fn passwords(mut u: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
+    while let Some(s) = u.windows(3).position(|w| w == b"://") {
+        let (scheme, rest) = u.split_at(s + 3);
+        put(scheme);
+        let end = rest.iter().position(|c| b"/?#".contains(c)).unwrap_or(rest.len());
+        u = rest;
+        if let Some(at) = rest[..end].iter().rposition(|&c| c == b'@') {
+            if let Some(colon) = rest[..at].iter().position(|&c| c == b':') {
+                put(&rest[..=colon]);
+                put(with);
+                u = &rest[at..];
+            }
+        }
+    }
+    put(u);
+}
+
+/// `u`, a URL or a request's target, into `put` piece by piece, each secret's value as `with`.
+pub fn url(u: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
+    let Some(q) = u.iter().position(|c| b"?#".contains(c)) else { return passwords(u, with, put) };
+    passwords(&u[..q], with, put);
+    put(&u[q..=q]);
+    for (i, param) in u[q + 1..].split(|&c| c == b'&').enumerate() {
+        if i > 0 {
+            put(b"&");
+        }
+        match param.iter().position(|&c| c == b'=') {
+            Some(e) if secret_param(&param[..e], &param[e + 1..]) => {
+                put(&param[..=e]);
+                put(with);
+            }
+            _ => passwords(param, with, put),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(u: &str) -> String {
+        let mut out = Vec::new();
+        url(u.as_bytes(), b"R", &mut |p| out.extend_from_slice(p));
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_signed_url_keeps_its_object_and_loses_what_signs_it() {
+        for (u, want) in [
+            ("/b/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=A%2F1&X-Amz-Date=20261229T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=ab", "/b/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=R&X-Amz-Date=20261229T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=R"),
+            ("/b/k?X-Amz-S3session-Token=t&x-amz-security-token=t&X-Goog-Signature=t&X-Amz-Later=t", "/b/k?X-Amz-S3session-Token=R&x-amz-security-token=R&X-Goog-Signature=R&X-Amz-Later=R"),
+            ("https://acct.example/c/b?sv=2024&sp=r&sig=a%3D", "https://acct.example/c/b?sv=2024&sp=r&sig=R"),
+            ("https://cdn.example/x?Expires=1&Signature=a&Key-Pair-Id=K", "https://cdn.example/x?Expires=1&Signature=R&Key-Pair-Id=R"),
+            ("/b?list-type=2&max-keys=1000&prefix=tokens/&key-marker=a&partNumber=2&uploadId=u", "/b?list-type=2&max-keys=1000&prefix=tokens/&key-marker=a&partNumber=2&uploadId=u"),
+            ("/b/k?X%2DAmz%2DSignature=a&uploads", "/b/k?X%2DAmz%2DSignature=R&uploads"),
+            ("/login?next=https%3A%2F%2Fh%2Fk%3FX-Amz-Signature%3Dabc&a=1", "/login?next=R&a=1"),
+            ("/login?next=/k?sig=abc", "/login?next=R"),
+            ("https://h/cb#access_token=a&x=1", "https://h/cb#access_token=R&x=1"),
+            ("https://u:p@h/x?proxy=http://v:q@h2/", "https://u:R@h/x?proxy=http://v:R@h2/"),
+            ("http://u:p@a:1,http://u:p@b:2", "http://u:R@a:1,http://u:R@b:2"),
+            ("http://user@h:80/a", "http://user@h:80/a"),
+            ("/plain", "/plain"),
+            ("/b?&sig", "/b?&sig"),
+        ] {
+            assert_eq!(of(u), want);
+        }
+    }
+}

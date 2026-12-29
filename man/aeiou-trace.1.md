@@ -398,9 +398,10 @@ line above), `requests.jsonl` no header that carries one (Object requests, below
 `capture.json` the command line with the value of every option or variable named as a secret
 (an option `password=X`, or `token` followed by `X`, written with its dashes, or
 `AWS_SECRET_ACCESS_KEY=X`; a name holding password, passwd,
-secret, token, key, credential, auth, signature, session, or cookie) and the password of
-every URL (`scheme://user:password@host`, in `--endpoint` too) replaced by `<redacted>`, the
-places listed; a secret passed by position is not recognized, and `--argv none` keeps the
+secret, token, key, credential, auth, signature, session, or cookie), of a header
+(`Authorization: X`), and the password of every URL (`scheme://user:password@host`, in
+`--endpoint` too) and what signs a presigned one (`X-Amz-Signature`, `X-Amz-Credential`, a
+SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed; a secret passed by position is not recognized, and `--argv none` keeps the
 program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`. It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted
 once by an administrator on a node-local copy of `aeiou-trace` (`setcap
@@ -505,10 +506,12 @@ request costs no system call the trace would show; what the trace shows of it is
 process's start: `openat`, `fstat`, `mmap`, and `close` of `requests.bin` (named to it by
 `AEIOU_CAPTURE_LOG`), and the dynamic loader's open of the library, outside every `--root`, so
 no reader counts them. A head keeps its request line, with a presigned URL's signature,
-credential, and token redacted, and only the headers that describe the request (`Host`,
-`Range`, `Content-Length`, `Content-Range`, `Content-Type`, `ETag`, the conditionals, and
-the `x-amz-` ones but the session token, the payload hash, a customer's encryption key, and
-user metadata): never `Authorization` or a cookie. After the command, the tool pairs each
+credential, and token redacted, as in a redirect's `Location`, and only the headers that
+describe the request, each by its whole name (`Host`, `Range`, `Content-Length`,
+`Content-Range`, `Content-Type`, `ETag`, the conditionals, and of the `x-amz-` ones the copy's
+source, the decoded length, the date, the store's request ids, the version, and a few more):
+never `Authorization`, a session token, an encryption key, a cookie, user metadata, or a header
+the library does not know. After the command, the tool pairs each
 response with its request, in order on each connection as HTTP/1.1 answers them, and writes
 `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
 Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or a static or

@@ -9658,7 +9658,10 @@ part.
   `NAME=value`, a `--NAME=value`, or the argument after a `--NAME` (unless itself an option)
   whose name (letters, digits, `_.-`, at most two dashes, so a script's text is never taken
   for one) holds password, passwd, secret, token, key, credential, auth, signature, session,
-  or cookie, and the password of any URL (`scheme://user:password@host`, in `--endpoint` too);
+  or cookie, and the password of any URL (`scheme://user:password@host`, in `--endpoint` too)
+  (2026-12-29: and what signs a presigned URL, and a header's `NAME: value`; the library's
+  allowlist is by whole names, no longer the prefix `x-amz-`, which had kept S3 Express's
+  session token, and a redirect's `Location` is redacted; `runner/interpose/src/secret.rs`);
   `command.redacted` lists the places. Pattern matching misses a secret passed by position, so
   `--argv none` keeps the program's name alone; `recorded` is the default, since the arguments
   say what the job was.

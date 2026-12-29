@@ -136,3 +136,19 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The reason is printed.
 - **Evidence:** A script with no `#!`: 127 and silence with the old binary; "cannot be executed:
   Exec format error" with the new. The runner's suite on the merged fixes: 893 passed.
+
+## 12. A capture kept credentials: S3 Express and SSO tokens, and presigned URLs
+
+- **Where:** `runner/capture-shim/src/lib.rs` (`KEEP`, `keep`, `SECRET_PARAMS`),
+  `runner/aeiou/src/capture.rs` (`scrub_url`, `scrub_argv`), `requests.rs`.
+- **Found by:** review of the library against the man page's promise never to keep a session
+  token.
+- **Defect:** Every `x-amz-` header but a few named ones was kept, so `x-amz-s3session-token`
+  and `x-amz-sso_bearer_token` reached requests.bin and requests.jsonl, as did a redirect's
+  `Location` with its signature; the recorded command line lost only a URL's password.
+- **Fix:** Headers are kept by whole name alone, and one redaction of a URL
+  (`runner/interpose/src/secret.rs`) serves the request line, `Location`, the copy source, the
+  command line, the endpoints, and the anchors.
+- **Evidence:** The review's script found SECRETSESSION, SECRETSSO, SECRETQ, and a signature in
+  the log before, none after; the library's header tests fail on the old source and pass. The
+  runner's suite on the merged fixes: 893 passed.

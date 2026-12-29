@@ -11,11 +11,13 @@
 //!   system call (a `write` would be in the application's trace), read after the run.
 //! - `capture`: the capture library's records in that log, the one definition its writer and
 //!   `aeiou-trace capture`, its reader, share.
+//! - `secret`: what a capture never keeps of a URL, shared by the same two.
 use std::cell::Cell;
 use std::ffi::{c_void, CStr};
 
 pub mod capture;
 pub mod log;
+pub mod secret;
 
 /// The definition of `name` that a call would reach without this library: the next in the
 /// lookup order, else any loaded object's but `own` (this library's, by its address).

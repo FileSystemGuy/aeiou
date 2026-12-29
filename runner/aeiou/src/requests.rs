@@ -407,8 +407,8 @@ pub fn anchor(url: &str, name: &str) -> Value {
     let r = if tls { https_head(&host, port, &target) } else { connect(&host, port).and_then(|s| head(s, &host, port, 80, &target)) };
     let received = crate::run::unix_now();
     match r {
-        Ok(status) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": target, "sent": sent, "received": received, "status": status}),
-        Err(e) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": target, "sent": sent, "error": e}),
+        Ok(status) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": crate::capture::scrub_url(&target), "sent": sent, "received": received, "status": status}),
+        Err(e) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": crate::capture::scrub_url(&target), "sent": sent, "error": e}),
     }
 }
 

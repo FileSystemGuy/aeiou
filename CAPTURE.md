@@ -194,7 +194,8 @@ No file of a capture holds a secret of yours (**aeiou-trace**(1), capture, No se
 capture): `trace.txt` has no `execve` argument list or environment and none of the bytes the
 application read, wrote, or sent; `capture.json` has the command line with the value of every
 option or variable named as a secret (`--password=...`, `--token ...`,
-`AWS_SECRET_ACCESS_KEY=...`) and every URL's password replaced by `<redacted>`. A secret your
+`AWS_SECRET_ACCESS_KEY=...`), every URL's password, and a presigned URL's signature replaced
+by `<redacted>`. A secret your
 command takes by position is not recognized: capture with `--argv none`, and the record keeps
 the program's name alone. Look at `capture.json` before you send it. A trace you took by hand
 with another line may print all of these, and `aeiou-trace metrics` and `digest` warn when it
