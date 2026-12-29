@@ -193,3 +193,15 @@ from the tag. A fix that moves a published number is not here until the user has
   curl's PUTs, the two responses apart and in one read, are now recorded with status 200
   (`a_put_that_waits_for_100_continue_is_answered_by_its_final_response`). The runner's suite on
   the merged fixes: 893 passed.
+
+## 16. A failed open was counted as an open and a touch, and flipped the digest's verdicts
+
+- **Where:** `runner/aeiou/src/digest.rs`, the `open` event, `retire`, `finish`.
+- **Found by:** review of the digest; 64 files read once, each open first refused with EMFILE.
+- **Defect:** An open's error was not read: 128 touches of 64 files, `selection: choose` with
+  `consume` refuted, and 64 opens left open.
+- **Fix:** A failed open is a call on its path, counted in the ops and in nothing else. The test
+  golden digest-6ec72e2c, which held a refused request as an open left open, is corrected.
+- **Evidence:** On that trace the old binary says `choose; consume refuted`, `opens_not_closed:
+  64`; the new says 64 touches, one pass, `undecided`, and no note. The runner's suite on the
+  merged fixes: 893 passed.

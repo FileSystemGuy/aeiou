@@ -242,8 +242,8 @@ hex field, `{a:x32}`), with how many values each field took and their range, and
 template the op mix, bytes, request sizes, and how each open moved through its file
 (`whole`, one sequential run from offset 0; `sequential`, one run from elsewhere;
 `positioned`, more than one run). **Lanes and phases**: a lane is a traced task; a unit is
-the calls on one open from `open` to `close` (a path call or an `io_submit` is a unit of
-one op); a unit's motif is its op sequence with repeats collapsed (`read+`, `(lseek
+the calls on one open from `open` to `close` (a path call, an open that failed, or an
+`io_submit` is a unit of one op, and a failed open touches nothing: no site counts it); a unit's motif is its op sequence with repeats collapsed (`read+`, `(lseek
 read)+`); a phase is a run of units of one motif on one template, with the repeat counts
 and the think time between units. **Space**: per template, only where something happened,
 what its calls did to the space its files hold, a load of the filesystem's own (taking a

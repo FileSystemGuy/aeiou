@@ -768,6 +768,11 @@ impl Ev {
     fn ret(&self) -> Option<i64> {
         self.ret.as_ref().and_then(Value::as_i64)
     }
+
+    /// Whether the call failed: its `ret` is then an error's name.
+    fn failed(&self) -> bool {
+        self.ret.as_ref().is_some_and(Value::is_string)
+    }
 }
 
 impl Digester {
@@ -899,6 +904,15 @@ impl Digester {
         (k, out)
     }
 
+    /// A call on a path, a unit of one op.
+    fn path_op(&mut self, lane: i64, op: &str, t: i64, dur: i64, tpl: usize) {
+        self.by_id[tpl].count(op, t, self.now.1);
+        let slot = self.slot(lane);
+        let id = self.op_id(op);
+        let (key, groups) = self.fold(&[id]);
+        self.place(lane, slot, Unit { first: t, last: t + dur, template: tpl as i64, key, groups, ops: 1, bytes: [0, 0] });
+    }
+
     fn place(&mut self, lane: i64, slot: usize, u: Unit) {
         self.lanes.get_mut(&lane).unwrap()[slot] = Some(u);
     }
@@ -958,9 +972,14 @@ impl Digester {
         self.ops += 1;
         *self.lane_ops.entry(lane).or_insert(0) += 1;
         match op {
+            // it opened nothing: a call on its path, never a touch of a set nor an open to close
+            "open" if e.failed() => {
+                let (tpl, _) = self.template(e.path.as_deref().unwrap_or(""));
+                self.path_op(lane, op, t, dur, tpl);
+            }
             "open" => {
                 let path = e.path.as_deref().unwrap_or("");
-                let truncating = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "TRUNC")) && e.ret.as_ref().map_or(true, |r| !r.is_string());
+                let truncating = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "TRUNC"));
                 let unseen = truncating && !self.known(path);
                 let (tpl, p) = self.template(path);
                 if truncating {
@@ -1052,11 +1071,7 @@ impl Digester {
                 // a path op: a unit of one op
                 let path = e.path.as_deref().unwrap_or("");
                 let (tpl, p) = self.template(path);
-                self.by_id[tpl].count(op, t, self.now.1);
-                let slot = self.slot(lane);
-                let id = self.op_id(op);
-                let (key, groups) = self.fold(&[id]);
-                self.place(lane, slot, Unit { first: t, last: t + dur, template: tpl as i64, key, groups, ops: 1, bytes: [0, 0] });
+                self.path_op(lane, op, t, dur, tpl);
                 if op == "unlink" && e.ret.as_ref().map_or(true, |r| r.as_i64() == Some(0)) {
                     self.by_id[tpl].removes.push((t, p));
                     self.by_id[tpl].space.written.remove(&p);
@@ -3240,6 +3255,10 @@ mod tests {
     }
 
     fn sites_of_calls(calls: &[(u32, String)]) -> Vec<Value> {
+        doc_of_calls(calls)["sites"].as_array().unwrap().clone()
+    }
+
+    fn doc_of_calls(calls: &[(u32, String)]) -> Value {
         let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
         for (pid, c) in calls {
             text += &format!("{pid} {t:.6} {c} <0.000010>\n");
@@ -3248,8 +3267,34 @@ mod tests {
         let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
         let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
         let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
-        let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
-        doc["sites"].as_array().unwrap().clone()
+        an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null)
+    }
+
+    /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted
+    /// among the ops, a unit of its own, never an open left open nor a touch of the set. 64
+    /// files read once each in order, each open first refused with EMFILE, read as 128 touches
+    /// drawn with replacement.
+    #[test]
+    fn a_failed_open_touches_nothing() {
+        let trace = |failing: bool| {
+            let mut calls = vec![];
+            for i in 0..64 {
+                if failing {
+                    calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s{i:04}.bin\", O_RDONLY) = -1 EMFILE (Too many open files)")));
+                }
+                calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s{i:04}.bin\", O_RDONLY) = 3</d/s{i:04}.bin>")));
+                calls.push((100, format!("read(3</d/s{i:04}.bin>, \"\"..., 4096) = 4096")));
+                calls.push((100, format!("close(3</d/s{i:04}.bin>) = 0")));
+            }
+            doc_of_calls(&calls)
+        };
+        let (good, bad) = (trace(false), trace(true));
+        assert_eq!(bad["sites"], good["sites"]);
+        assert_eq!(bad["sites"][0]["touches"], 64);
+        assert!(bad["notes"].get("opens_not_closed").is_none(), "{}", bad["notes"]);
+        let t = &bad["templates"][0];
+        assert_eq!((t["opens"].as_i64(), t["ops"]["open"].as_i64(), t["offsets"].clone()), (Some(64), Some(128), good["templates"][0]["offsets"].clone()), "{t}");
+        assert_eq!(bad["ops"], 256);
     }
 
     fn open_w(path: &str, fd: u32, flags: &str) -> String {

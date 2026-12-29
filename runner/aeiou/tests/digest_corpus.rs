@@ -25,7 +25,9 @@
 //! each changed in one site's `order` alone: `digest-079a10b1` (one lane reading `s/0.npz` to
 //! `s/11.npz` in order, `other` as text sorts them, now `sequential`), `digest-2897ac13`
 //! (`idx/7.lst` then `12`, ascending now), `digest-27c0168b` and `digest-4b81fde5` (two lanes,
-//! no pair across them), the last three `undecided` as before. One thing the
+//! no pair across them), the last three `undecided` as before. And `digest-6ec72e2c` again
+//! (2026-12-29): its request the store refused, an open that failed, is no longer an open left
+//! open (the note `opens_not_closed` gone, its template's `opens` 4, not 5). One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back
 //! does not keep; the comparison sorts both reports' op lists so.

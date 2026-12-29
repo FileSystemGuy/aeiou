@@ -196,7 +196,6 @@
    "list_recursive": 1,
    "multipart_not_completed": 1,
    "multipart_without_start": 1,
-   "opens_not_closed": 1,
    "requests_not_exported:CopyObject": 1,
    "requests_not_exported:GetBucketLocation": 1,
    "requests_outside_root": 2,
@@ -514,11 +513,10 @@
     ],
     "id": 0,
     "offsets": {
-     "none": 1,
      "sequential": 1,
      "whole": 3
     },
-    "opens": 5,
+    "opens": 4,
     "ops": {
      "close": 4,
      "open": 5,

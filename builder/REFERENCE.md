@@ -1065,7 +1065,8 @@ size the trace shows (set by a truncate, moved by every write and allocation aft
 through a `rename`, a directory's to every file under it, S-26), beside `truncates_of_unknown_size`, never guessed, so the filesystem's deferred work of taking files apart and
 reclaiming their space is in the summary, and an open that truncates (it reads nothing) is told
 from one that does not. `lanes`: per traced task its `phases`, runs of units
-(the calls on one open, or one path call, or one `io_submit`) of one motif on one template,
+(the calls on one open, or one path call, or one `io_submit`, or, since 2026-12-29, one open
+that failed, which counts in the template's `ops` and never in its `opens` or a site's touches) of one motif on one template,
 the motif the op sequence with repeating cycles collapsed (`read+`, `(lseek read)+`), with
 repeat counts, bytes, and think time. `sites`: every template opened at least twice, with
 three verdicts, each either decided or `undecided` with `settles`, the evidence that would
