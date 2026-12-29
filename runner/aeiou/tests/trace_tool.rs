@@ -209,6 +209,69 @@ fn object_logs_take_one_bucket_root() {
     assert!(text(&o).1.contains("no request under --root no-such-bucket"), "{}", text(&o).1);
 }
 
+/// `--exclude` keeps a path out whatever the input is (RC2, 2026-12-29): on an exported file and
+/// an object log it was read and ignored, the names it was to keep back in the output. And
+/// `metrics` refuses for a file what `digest` does: another root, the options of an strace alone.
+#[test]
+fn exclude_and_the_refusals_hold_for_every_input() {
+    let d = tmp("exclude");
+    let entry = |ms: u32, api: &str, object: &str| {
+        format!(
+            r#"{{"version": "1", "time": "2026-10-29T12:00:00.{ms:03}000000Z", "trigger": "incoming", "api": {{"name": "{api}", "bucket": "b", "object": "{object}", "statusCode": 200, "rx": 0, "tx": 100, "timeToResponseInNS": "1000000"}}, "remotehost": "10.0.0.5:1"}}"#
+        )
+    };
+    let log = d.join("audit.log");
+    std::fs::write(&log, [entry(10, "GetObject", "p/x"), entry(20, "GetObject", "p/secret/a"), entry(30, "NewMultipartUpload", "p/secret/m"), entry(40, "CompleteMultipartUpload", "p/secret/m"), entry(50, "HeadObject", "p/x")].join("\n") + "\n").unwrap();
+    let (all, some) = (d.join("all.jsonl"), d.join("some.jsonl"));
+    let exclude = ["--exclude", "p/secret/*"];
+    let run = |args: &[&str]| {
+        let o = tool(args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o).1);
+        text(&o).0
+    };
+    run(&["export", s(&log), "--root", "b", "-o", s(&all)]);
+    run(&["export", s(&log), "--root", "b", exclude[0], exclude[1], "-o", s(&some)]);
+    assert!(std::fs::read_to_string(&all).unwrap().contains("p/secret/m"));
+    let kept = std::fs::read_to_string(&some).unwrap();
+    assert!(!kept.contains("secret") && kept.lines().count() == 5, "{kept}");
+    // the log and the exported file, digested and measured under the option: the same calls
+    let no_trace = |t: &str| {
+        let mut v: Value = serde_json::from_str(t).unwrap();
+        for k in ["trace", "trace_sha256", "source", "notes", "metrics"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        v
+    };
+    let want = run(&["digest", s(&some), "--no-questions"]);
+    for input in [vec!["digest", s(&log), "--root", "b", "--no-questions"], vec!["digest", s(&all), "--root", "b", "--no-questions"]] {
+        let got = run(&[&input[..], &exclude[..]].concat());
+        assert!(!got.contains("secret"), "{got}");
+        assert_eq!(no_trace(&got), no_trace(&want), "{input:?}");
+    }
+    let total = |t: &str| serde_json::from_str::<Value>(t).unwrap()["total"].clone();
+    let want = total(&run(&["metrics", s(&some)]));
+    for input in [vec!["metrics", s(&log), "--root", "b"], vec!["metrics", s(&all)]] {
+        assert_eq!(total(&run(&[&input[..], &exclude[..]].concat())), want, "{input:?}");
+    }
+    for cmd in ["metrics", "digest"] {
+        let o = tool(&[cmd, s(&all), "--exclude", "*"]);
+        assert_eq!((o.status.code(), text(&o).1), (Some(1), format!("aeiou-trace {cmd}: {}: a trace file with no call in it that --exclude leaves\n", s(&all))));
+    }
+
+    // an exported file is of one root, and the process tree and the rounds' ends an strace's
+    let o = tool(&["metrics", s(&all), "--root", "b", "--root", "/nowhere"]);
+    assert_eq!((o.status.code(), text(&o).1), (Some(1), format!("aeiou-trace metrics: {}: an exported trace file carries its root (b); --root /nowhere is not it\n", s(&all))));
+    for (input, root) in [(&all, None), (&log, Some("b"))] {
+        for opt in [["--instance-root", "7"], ["--chain-gap-us", "10"]] {
+            let mut args = vec!["metrics", s(input), opt[0], opt[1]];
+            args.extend(root.iter().flat_map(|r| ["--root", r]));
+            let o = tool(&args);
+            assert_eq!(o.status.code(), Some(2), "{args:?}");
+            assert!(text(&o).1.starts_with(&format!("aeiou-trace metrics: {}: only an strace", opt[0])), "{}", text(&o).1);
+        }
+    }
+}
+
 /// What an object request answered is what its export says (`FS_API_SWEEP.md` S-16): a GET
 /// answered 304 Not Modified looked at the object and read none of it, a `stat` that succeeded,
 /// not EIO; a CompleteMultipartUpload or AbortMultipartUpload that failed is a close that

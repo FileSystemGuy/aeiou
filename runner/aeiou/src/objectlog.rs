@@ -549,7 +549,7 @@ impl Parts {
 
 /// One pass over the log: every request through the exporter; the requests read and the
 /// log's own notes.
-fn pass(open: &Opener, root: &str, format: &str, ex: &mut Exporter, parts: &mut Parts, mut drain: impl FnMut(&mut Exporter) -> Result<()>) -> Result<(u64, BTreeMap<String, u64>)> {
+fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Exporter, parts: &mut Parts, mut drain: impl FnMut(&mut Exporter) -> Result<()>) -> Result<(u64, BTreeMap<String, u64>)> {
     let mut notes: BTreeMap<String, u64> = BTreeMap::new();
     let mut note = |k: &str| *notes.entry(k.to_string()).or_insert(0) += 1;
     let mut hosts: HashMap<String, i64> = HashMap::new();
@@ -616,6 +616,11 @@ fn pass(open: &Opener, root: &str, format: &str, ex: &mut Exporter, parts: &mut 
             (a, b) => a.or(b),
         };
         let full = if r.key.is_empty() { r.bucket.clone() } else { format!("{}/{}", r.bucket, r.key) };
+        // `--exclude`, on the object or the directory listed, as an strace's paths
+        let out = |full: &str| under(full, root) && crate::exclude::matches(full.get(root.len() + 1..).unwrap_or(""), exclude);
+        if !r.key.is_empty() && out(&full) {
+            return drain(ex);
+        }
         let err = if (200..300).contains(&r.status) { None } else { Some(errno(r.status)) };
         let op = r.op.as_str();
         if r.status == 304 && (GET.contains(&op) || HEAD.contains(&op)) {
@@ -649,6 +654,9 @@ fn pass(open: &Opener, root: &str, format: &str, ex: &mut Exporter, parts: &mut 
             };
             if !under(&path, root) {
                 note("requests_outside_root");
+                return drain(ex);
+            }
+            if out(&path) {
                 return drain(ex);
             }
             if dir.len() < prefix.len() {
@@ -769,10 +777,10 @@ fn check(root: &str, format: &str) -> Result<String> {
 }
 
 /// The first pass: the plan of the second and the header.
-fn plan(open: &Opener, root: &str, format: &str) -> Result<(export::Plan, Value, Parts)> {
+fn plan(open: &Opener, root: &str, exclude: &[String], format: &str) -> Result<(export::Plan, Value, Parts)> {
     let mut ex = Exporter::new(root);
     let mut parts = Parts::default();
-    let (n, notes) = pass(open, root, format, &mut ex, &mut parts, |_| Ok(()))?;
+    let (n, notes) = pass(open, root, exclude, format, &mut ex, &mut parts, |_| Ok(()))?;
     parts.fixed = true;
     let (plan, mut header) = ex.finish(root, format, &BTreeMap::new());
     header["requests"] = json!(n);
@@ -793,9 +801,9 @@ fn plan(open: &Opener, root: &str, format: &str) -> Result<(export::Plan, Value,
 }
 
 /// Export an object log under `root` = `BUCKET[/PREFIX]`.
-pub fn export(open: &Opener, root: &str, format: &str, out: &mut dyn Write) -> Result<Summary> {
+pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, out: &mut dyn Write) -> Result<Summary> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, format)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format)?;
     let lines = header["lines"].as_u64().unwrap_or(0) as usize;
     let seen = Seen { lines: header["requests"].as_u64().unwrap_or(0), calls: header["requests"].as_u64().unwrap_or(0) };
     if lines == 0 {
@@ -803,7 +811,7 @@ pub fn export(open: &Opener, root: &str, format: &str, out: &mut dyn Write) -> R
     }
     let sha256 = export::write_file(out, &header, |write| {
         let mut ex = Exporter::emitting(&root, plan);
-        pass(open, &root, format, &mut ex, &mut parts, |ex| {
+        pass(open, &root, exclude, format, &mut ex, &mut parts, |ex| {
             let q = std::mem::take(&mut ex.queue);
             if q.is_empty() { Ok(()) } else { write(q) }
         })
@@ -813,13 +821,13 @@ pub fn export(open: &Opener, root: &str, format: &str, out: &mut dyn Write) -> R
 }
 
 /// The `aeiou_metrics: 2` document of an object log, and the requests it read.
-pub fn metrics(open: &Opener, root: &str, format: &str, block: Option<u64>) -> Result<(Value, u64)> {
+pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, block: Option<u64>) -> Result<(Value, u64)> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, format)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format)?;
     let mut fm = export::FileMetrics::new(block);
     let mut ex = Exporter::emitting(&root, plan);
     let mut buf = Vec::new();
-    pass(open, &root, format, &mut ex, &mut parts, |ex| {
+    pass(open, &root, exclude, format, &mut ex, &mut parts, |ex| {
         let q: Vec<Event> = std::mem::take(&mut ex.queue);
         for e in q {
             buf.clear();
@@ -934,14 +942,14 @@ mod tests {
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         assert_eq!(source_of(text.lines().next().unwrap()), Some("aeiou-requests"));
         let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
-        let (doc, requests) = metrics(&open, "bench", "aeiou-requests", None).unwrap();
+        let (doc, requests) = metrics(&open, "bench", &[], "aeiou-requests", None).unwrap();
         assert_eq!(requests, 3);
         assert_eq!((doc["total"]["bytes_read"].as_u64(), doc["total"]["bytes_written"].as_u64()), (Some(100), Some(5)), "{}", doc["total"]);
         assert_eq!(doc["notes"]["requests_unanswered"], 1, "{}", doc["notes"]);
         assert_eq!(doc["notes"]["requests_outside_root"], 1, "{}", doc["notes"]);
         assert!(doc["notes"]["end_is_response_head"].is_string());
         let mut out = Vec::new();
-        let s = export(&open, "bench", "aeiou-requests", &mut out).unwrap();
+        let s = export(&open, "bench", &[], "aeiou-requests", &mut out).unwrap();
         assert_eq!(s.header["lanes"], 2, "{}", s.header);
     }
 

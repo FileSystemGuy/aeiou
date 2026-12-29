@@ -2635,16 +2635,14 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         }
     }
     if first.starts_with("{\"aeiou_trace\"") {
-        strace::for_each_line(open()?, |line| r.line(line))?;
+        strace::for_each_line(crate::exclude::excluding(open()?, exclude), |line| r.line(line))?;
         let header = r.header.clone().unwrap_or(json!({}));
         let hroot = header.get("root").and_then(Value::as_str).unwrap_or("").to_string();
         if let Some(root) = root {
-            if strace::abspath(root) != hroot {
-                bail!("an exported trace file carries its root ({hroot}); --root {root} is not it");
-            }
+            its_root(&hroot, root)?;
         }
         if r.d.ops == 0 {
-            bail!("a trace file with no call in it");
+            bail!("{}", no_call(exclude));
         }
         // an exported file is a trace's, except the one a dry run emits (`emit.rs`), which stays
         // the dry run's: `aeiou-trace compare` judges it as the abstract's side
@@ -2663,7 +2661,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         }
         let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip };
         let summary = if let Some(kind) = objectlog::source_of(first) {
-            let s = objectlog::export(open, root, kind, &mut sink)?;
+            let s = objectlog::export(open, root, exclude, kind, &mut sink)?;
             if s.lines == 0 {
                 bail!("no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0));
             }
@@ -2706,6 +2704,20 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
     let parts = d.by_id.iter().map(|t| parts_of(t, early)).collect();
     let names = d.by_id.iter().map(Template::name).collect();
     Ok(Analysis { header, source, root: root_out, runner_lanes, d, parts, names, metrics })
+}
+
+/// Refuse a `--root` that is not the one an exported trace file carries: a directory, or, for an
+/// object log's export, a bucket and prefix.
+pub fn its_root(carried: &str, root: &str) -> Result<()> {
+    if strace::abspath(root) != carried && root.trim_matches('/') != carried {
+        bail!("an exported trace file carries its root ({carried}); --root {root} is not it");
+    }
+    Ok(())
+}
+
+/// Why an exported trace file gave no call.
+pub fn no_call(exclude: &[String]) -> &'static str {
+    if exclude.is_empty() { "a trace file with no call in it" } else { "a trace file with no call in it that --exclude leaves" }
 }
 
 /// The first of the options only an strace can answer, as the command line names it.

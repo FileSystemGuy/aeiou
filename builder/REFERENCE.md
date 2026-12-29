@@ -784,7 +784,10 @@ and no call's bytes, so no password, token, or key in them reaches the trace; no
 uses them. A trace that prints them is noted (`execve_arguments_printed`,
 `buffer_contents_printed`, `trace_may_hold_secrets`), and `metrics` and `digest` warn.
 
-- **Which calls count.** Calls on paths under `--root`, less `--exclude` (a glob on the
+- **Which calls count.** (*Since 2026-12-29* `--exclude` holds for every input, an exported
+  file and an object log too, by `runner/aeiou/src/exclude.rs`, and `metrics` refuses for them
+  another root than the file's and the options of an strace alone, as `digest` does.)
+  Calls on paths under `--root`, less `--exclude` (a glob on the
   part below the root). Library loading, `/proc`, pipes, and sockets are not the workload.
 - **Calls to ops.** `open`/`openat`/`creat` → `open`; `read`, `pread64`, `readv`, `preadv`
   → `read` and the same for `write`; `fstat`, and `statx`/`newfstatat` on a descriptor →

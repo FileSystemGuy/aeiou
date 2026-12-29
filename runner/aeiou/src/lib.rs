@@ -51,6 +51,7 @@ pub mod dryrun;
 pub mod ebpf;
 pub mod ebpf_text;
 pub mod eval;
+pub mod exclude;
 pub mod fasthash;
 pub mod exec;
 pub mod interview;

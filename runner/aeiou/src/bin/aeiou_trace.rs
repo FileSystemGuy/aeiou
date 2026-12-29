@@ -16,7 +16,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{json, Value};
 
 use aeiou::usage::{self, Missing, UsageError};
-use aeiou::{applications, capset, capture, compare, digest, export, interview, objectlog, strace};
+use aeiou::{applications, capset, capture, compare, digest, exclude, export, interview, objectlog, strace};
 
 const ABOUT: &str = "Locality metrics of a real application from an strace of it, the runner's trace file, the structural digest a fit is made from, the comparison of the application's with its abstract's (the digest of aeiou dry-run --emit-trace, or aeiou dry-run --metrics-json), and the capture of the trace with its record";
 const EXIT_PIPE: i32 = 141;
@@ -121,10 +121,10 @@ struct MetricsArgs {
     /// The block metrics too, reuse and popularity in blocks of BYTES, as captures taken before 2026-10-22 have them (the extent metrics are always there)
     #[arg(long, value_name = "BYTES")]
     metrics_block: Option<i64>,
-    /// The process tree under PID is one instance (repeatable; needs clone in the trace); default: the whole trace is one instance
+    /// The process tree under PID is one instance (repeatable; an strace's alone, and needs clone in it); default: the whole trace is one instance
     #[arg(long, value_name = "PID")]
     instance_root: Vec<i64>,
-    /// Report depth: consecutive io_submit rounds of a thread form a chain until more than US microseconds pass between a round's end and the next submit
+    /// Report depth: consecutive io_submit rounds of a thread form a chain until more than US microseconds pass between a round's end and the next submit (an strace's alone)
     #[arg(long, value_name = "US", value_parser = non_negative)]
     chain_gap_us: Option<f64>,
     /// Write the JSON document (aeiou_metrics: 2) to FILE instead of stdout
@@ -442,6 +442,18 @@ fn missing_object_root(kind: &str) -> anyhow::Error {
     m.check().unwrap_err()
 }
 
+/// Refuse an option only an strace can answer for an exported trace file or an object log, by
+/// the input's first line.
+fn refuse_strace_only(trace: &str, first: &str, mo: &digest::MetricsOpts) -> Result<()> {
+    let exported = first.starts_with("{\"aeiou_trace\"");
+    if exported || objectlog::source_of(first).is_some() {
+        if let Some(opt) = digest::strace_only(mo) {
+            return Err(usage::err(format!("{opt}: only an strace has the process tree and the rounds' ends it needs; {trace} is {}", if exported { "an exported trace file" } else { "an object-store request log" })));
+        }
+    }
+    Ok(())
+}
+
 fn metrics(a: MetricsArgs) -> Result<()> {
     let mut m = Missing::new();
     let trace = m.want(a.trace, "<TRACE>", "the strace output file, or - for stdin", None);
@@ -455,10 +467,15 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     let input = Input::open(&trace)?;
     let first = input.first_line()?;
     let opener = || input.reader();
+    refuse_strace_only(&trace, &first, &digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, ..Default::default() })?;
     let mut doc = if first.starts_with("{\"aeiou_trace\"") {
-        let d = export::metrics_of_file(input.reader()?, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+        let header: Value = serde_json::from_str(&first).unwrap_or(Value::Null);
+        for (carried, root) in header["root"].as_str().iter().flat_map(|c| a.root.iter().map(move |r| (*c, r))) {
+            digest::its_root(carried, root).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+        }
+        let d = export::metrics_of_file(exclude::excluding(input.reader()?, &a.exclude), block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
-            return Err(anyhow!("{trace}: a trace file with no call in it"));
+            return Err(anyhow!("{trace}: {}", digest::no_call(&a.exclude)));
         }
         d
     } else if let Some(kind) = objectlog::source_of(&first) {
@@ -467,7 +484,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             1 => {}
             n => return Err(anyhow!("{trace}: an object log takes one --root BUCKET[/PREFIX], not {n}")),
         }
-        let (d, requests) = objectlog::metrics(&opener, &a.root[0], kind, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+        let (d, requests) = objectlog::metrics(&opener, &a.root[0], &a.exclude, kind, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
             return Err(anyhow!("{trace}: no request under --root {} ({requests} request(s) read)", a.root[0].trim_matches('/')));
         }
@@ -548,7 +565,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         let f = File::create(&tmp).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
         let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         let summary = if let Some(kind) = objectlog::source_of(&first) {
-            let s = objectlog::export(&opener, &root, kind, &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+            let s = objectlog::export(&opener, &root, &a.exclude, kind, &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
             if s.lines == 0 {
                 return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0)));
             }
@@ -673,11 +690,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     }
     let first = input.first_line()?;
     let exported = first.starts_with("{\"aeiou_trace\"");
-    if exported || objectlog::source_of(&first).is_some() {
-        if let Some(opt) = digest::strace_only(&mo) {
-            return Err(usage::err(format!("{opt}: only an strace has the process tree and the rounds' ends it needs; {trace} is {}", if exported { "an exported trace file" } else { "an object-store request log" })));
-        }
-    }
+    refuse_strace_only(&trace, &first, &mo)?;
     if !exported && a.root.is_none() {
         let mut m = Missing::new();
         m.need(false, "--root <DIR>", "digest only calls on paths under DIR", Some("needed for an strace; an exported trace file carries its root"));

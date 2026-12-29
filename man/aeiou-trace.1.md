@@ -707,10 +707,12 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - **--root** *DIR*
 
   Count only calls on paths under *DIR*. Repeatable. Required for an strace, not for an
-  exported trace file.
+  exported trace file, which carries its root: one that is not it is refused.
 - **--exclude** *GLOB*
 
-  Leave out paths whose part below the root matches *GLOB*. Repeatable; `*` crosses `/`.
+  Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an
+  strace, an exported trace file, or an object log (its keys below the prefix). Repeatable;
+  `*` crosses `/`.
 - **--cwd** *DIR*
 
   Resolve relative paths against *DIR* when the trace does not say (no `-y`).
@@ -721,13 +723,14 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - **--instance-root** *PID*
 
   The process tree under *PID* is one instance; what is under none is left out.
-  Repeatable; needs `clone` in the trace. Default: the whole trace is one instance.
+  Repeatable; needs `clone` in the trace. Default: the whole trace is one instance. An
+  strace's alone: refused for an exported file or an object log.
 - **--chain-gap-us** *US*
 
   Report depth: consecutive `io_submit` rounds of a thread form a chain until more than
   *US* microseconds pass between a round's end and the next submit. There is no default,
   because the think time that separates one search from the next is a property of the
-  application; without the flag no depth is reported.
+  application; without the flag no depth is reported. An strace's alone, as `--instance-root`.
 - **-o**, **--out** *FILE*
 
   Write the JSON document to *FILE* instead of stdout.
@@ -1131,7 +1134,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - **2**
 
   A usage error, in the frame every tool of the suite shares; a `--max-distance` or
-  `--chain-gap-us` that is negative or not a finite number is one, and so is a digest's
+  `--chain-gap-us` that is negative or not a finite number is one, and so is an
   `--instance-root` or `--chain-gap-us` for an input that is not an strace.
 - For `capture`
 

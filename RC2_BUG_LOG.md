@@ -260,3 +260,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** That trace said `choose` before and `consume`, epoch 64, overlap 2 after; 156
   true draws and 39 weighted sets still say `choose`; the exact chance was checked against a
   separate count.
+
+## 21. `aeiou-trace --exclude` was ignored on an exported trace file and an object log
+
+- **Where:** `runner/aeiou/src/bin/aeiou_trace.rs`, `digest.rs`, `objectlog.rs`; new
+  `exclude.rs`.
+- **Found by:** Review of the options by kind of input.
+- **Defect:** The option was accepted and only an strace's reader used it, so an excluded path
+  stayed in the export and the digest.
+- **Fix:** It holds for every input, and `metrics` refuses what does not apply to one, as
+  `digest` did.
+- **Evidence:** `exclude_and_the_refusals_hold_for_every_input` found `p/secret/a` in the export
+  before and passes after.
