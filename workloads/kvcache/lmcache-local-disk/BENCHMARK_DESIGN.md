@@ -537,6 +537,14 @@ The rules are the mechanism's; the values they give are each case's (its `BENCHM
     set over G3 beside `sessions_copy` (whose value depends on the history's convention), and
     keep headroom from the knee so that no seed falls off it. Below the knee the p99 is set by
     the giant prompts, not by how busy the engine is (busy 18 to 27 %).
+  - **[Decided 2026-12-28]** At the steady state the rule above is not used: its p99 is the giant
+    prompts', 4 to 6.5 s by seed well below the knee, so α·T = 2.0 s is met at no useful load.
+    `sessions_copy` is **0.85 of the knee** (the margin **[WG]**, 0.85 until it is set), the knee
+    N_knee the lowest rate at which the pooled floor's p50 more than doubles over its value at low
+    load, and no seed of 48 past its own knee. The floor's p99, requests a second, and the working
+    set over G3 are reported beside it. A case switches to the steady state with the paired gates
+    (7.3): under the absolute SLA ideal storage would fail it. Until then a case keeps the rule
+    above at H = 0, over 48 seeds pooled.
 - **The compute constants** (a, b, c, and decode) define the workload: they set how long a
   request computes between its I/Os, and where storage breaks even with recompute.
   - The break-even bandwidth scales with them. Under the interim constants it is 33.5 GB/s a node

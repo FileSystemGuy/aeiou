@@ -2715,6 +2715,52 @@ numbers; the order is this note's.
     the reread of G3's and G4's files in order of their last read after a fill or a reset; (h) SSD
     preconditioning, a rule for the WG (`WGRulesToDo.md` item 54; relates to item 89). Measured
     before deciding: stratified sessions an engine. Relates to items 74, 89, 90.
+    **Decided 2026-12-28** (`DESIGN_REVIEW.md` §3.100, "Item 74's step C: calibration at the steady
+    state by its knee"): at B, `sessions_copy` is 0.85 of the knee (the floor's p50 doubling), not
+    the p99 rule, which B's giant prompts break; the case stays at H = 0 for the merge and switches
+    to B with (a). A load point's cost to a submitter, estimated: about 1¼ h today, 2 to 3½ h with B
+    (the history walks and G3's fill), so (f) matters for the tuning cycle.
+    **Calibrated 2026-12-29 at H = 0** (`DESIGN_REVIEW.md` §3.100, "Item 74's time-zero calibration
+    over 48 seeds"): `sessions_copy` 175 by today's rule over 48 seeds pooled (bound 1.771 s; 180
+    over), the verdict at 175 both links holding. Found: a run of four engines on ideal storage
+    misses T = 4.0 s about one time in ten (90.6 %, 91.1 % at 145), set by a few cold prefills of
+    over 600,000 tokens, not the load; for the WG's run size and (a), not decided.
+
+98. **Notes to our future selves: how to analyse a new KV trace (raised by the user 2026-12-28,
+    "I'd like to not have to relearn any of these lessons ... when we get new traces"; queued, to be
+    talked through after item 74's branch is merged and pushed; not started).** What brief items
+    71, 74, 83 (e), 90, and 97 taught about the KV workload, written as guidelines and a list of
+    techniques to apply to another KV trace, or to a different kind of trace: for example the
+    bimodal waits (a tool's seconds against a person's minutes, and the classifier between them),
+    the classes of session (main agent, sub-agents, helpers) and the session taken whole as a tree,
+    the sources of variability (a few giant sessions, halves of a corpus unlike each other, seeds
+    too few, a patch that reshuffles a random stream), position effects (growth by request index,
+    a first prompt and its sibling's), content repeated across agents, sessions that outlive the
+    window, the cache cliff that amplifies a small difference of demand, matched sides, the
+    links of a verdict and what each can show, and the order of checks that found each cause.
+    The form (a document in the repo, a kit's README, a checklist) is part of the discussion.
+    Relates to items 74, 96, 97.
+
+99. **Recipes for runs on B200 machines: traces of vLLM with LMCache, and the tool suite tried
+    (raised by the user 2026-12-28; queued after item 98, to be talked through when it reaches the
+    top; not started).** The user may be able to have runs done on machines with B200 GPUs by
+    another person. Wanted: recipes for that person to capture traces with `aeiou-launch` running
+    several `aeiou-trace` captures of vLLM and LMCache, so that the KV cases
+    (`agentx-scout-b200` first) can be validated against a real engine (the compute constants,
+    today a roofline; G1 under vLLM; LMCache's calls on G3; the floor), and to exercise aeiou and
+    its tools on the way. To be discussed: what to capture and in which order, what the person
+    needs installed and allowed (eBPF, strace), how results come back, what each capture validates,
+    and what is tested of the suite. Relates to items 74, 85, 90.
+
+100. **A flaky eBPF test under load (found 2026-12-29 in the coverage run for items 74 and 97;
+    not started).** `capture_ebpf::libaio_completions_are_traced_and_read_as_the_calls_they_do`
+    failed once in an instrumented build (`cargo llvm-cov nextest`, about twenty tests at once):
+    the libaio capture's metrics carried `aio_results_assumed_complete: 1` beside
+    `aio_completed_in_submit: 16`, so one completion of a libaio request was not tied to its
+    issue. It passed three times alone and in the reruns of the whole suite. To find: whether a
+    completion record reaches the reader after its `io_getevents` under load (a reorder in the
+    ring buffer, or a probe lost) or the test's assumption is too strict; until then a failure
+    of this one test alone under load is not taken as a regression.
 
 ## 7. Environment
 

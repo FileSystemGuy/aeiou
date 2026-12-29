@@ -19424,3 +19424,60 @@ skew 0.098, `uniform` at the boundary 0.1 where it was `skewed`; the tiered case
 `decd46145c71ad8d` (both tiered cases). `sessions_copy` stands at 145, calibrated on 2026-12-21's
 demand: its ladder is to be measured again, 48 seeds pooled, before the branch is merged; the
 READMEs and `QUICKSTART.md` say so where they quote it.
+
+**Item 74's step C: calibration at the steady state by its knee, and the merge at time zero first
+(2026-12-28; the user's "stop the ladder and bring me the steady-state proposal" and "Approve the
+knee margin at 0.85, merge at time zero first").** *What was found.* Step C was begun as a ladder
+at time zero; brief item 97 (b) and §9 ask for it on B, the steady-state start, and that ladder was
+stopped. Two problems with B were found in the proposal. (1) The rule does not survive B: the
+largest `sessions_copy` whose pooled floor's p99 bound is at most α × T = 2.0 s. At B the p99 is set
+by the giant cold prompts, 4 to 6.5 s by seed well below the knee, rising slowly to about 8 s and
+breaking within about 10 % of the rate, where recompute feeds on itself (p50 0.06 s to 3.3 s); 2.0 s
+is met at no useful load. (2) The case's SLA is still the absolute `result.group.ttft.p99_c95_s <=
+4.0`, and the paired gates that replace it (item 97 (a)) are not built: at B, ideal storage itself
+would fail it on many seeds.
+
+*Decided.* (a) **At B, `sessions_copy` is 0.85 of the knee**, N_knee the lowest rate at which the
+pooled floor's p50 more than doubles over its value at low load, checked a seed at a time (none of
+48 seeds past its own knee); the floor's p99, requests a second, and the working set over G3 are
+reported beside it, not judged. The margin is the WG's to set; 0.85 stands until then. (b) **The
+branch is merged with the case at time zero**, its calibration by today's rule checked on 48 seeds
+pooled; B's calibration is a step of its own, recorded in the case's design file, and the case
+switches to B with the paired gates. *Open:* `life_s` under B (§6.1's E[min(L, H + W)], or
+`sessions_copy` meaning arrivals, the rate reported); T_G3 at the calibrated point, and h with it.
+
+*The cost to a submitter, estimated in the same discussion* (run 1 h at either start: W and M
+1,800 s each). Today a load point is about 1¼ h: planning 121 s at one engine and 156 s at four
+(measured), G3 empty at the start, about 1.3 M files an engine unlinked before the next. With B,
+about 2 to 3½ h: the 6 h history walked by datagen, the run's start, and the dry run after it (7 to
+18 min a seed on one engine, its scaling over engines not measured); G3 written full, about
+7.68 TB and 1.3 M files an engine (four engines 31 TB, about 25 min at 20 GB/s); the proposed reread
+as much again; and, since G3 turns over in about 15 minutes, a near-full rewrite between runs. A
+search of 4 to 6 engine counts is then 1 to 2 days a configuration against about a working day.
+Item 97 (f), a session's age drawn directly, removes most of the walk; datagen's fill rate is the
+rest. Not measured: the gate after the run, the walk over several engines, datagen's fill at B.
+
+**Item 74's time-zero calibration over 48 seeds: Scout at 175 (2026-12-29, brief items 74 and
+90).** As decided above, the case stays at H = 0 for the merge, its `sessions_copy` checked by the
+rule it has (the largest whose floor's pooled p99 bound is under α × T = 2.0 s) over 48 seeds in
+place of 12. The ladder, each seed a dry run of the lock at one replica, `--param sessions_copy`:
+130 0.710 s, 145 1.076 s, 160 1.453 s, 175 1.771 s, 180 2.074 s, 185 2.449 s, 190 2.510 s (210
+2.824 s over 22 seeds). **`sessions_copy` 175**, up from 145: the twelve seeds that gave 145 on
+2026-12-21 were of an older demand (before the two-mode waits, growth by index, and openings) and,
+as the shares show, lucky. The verdict at 175 (seeds 1 to 12, `point.verdict.json` rewritten):
+both links hold on every measure (link 1 stores +1.5 %, loads W1 1.2 %; link 2 stores +4.4 %,
+loads +2.0 %, loads W1 5.8 % and D 0.024, stores W1 5.4 %). Moved: demand `5b3806ddaa4308e9`
+at seed 1 and one replica (`35a14d9b17515cea` at four), plan `ae2ed30a18e8ffd7`, 91,216,161 ops
+(+24 %), 103.5 TiB read and 13.4 TiB written, the shape's twelve-seed floor p99 1.23 s (bound
+1.30 s); planning 165 s and 0.6 GB at one engine, 219 s and 2.1 GB at four (measured with
+another job running).
+
+*Found: a run of four on ideal storage misses T about one time in ten.* By the pooled bound of
+each run's seeds against 4.0 s: at 175, 37 of 48 one-engine runs meet it, 90.6 % of runs of four,
+94.7 % of runs of six (20,000 combinations sampled for each); at 145, 41 of 48, 91.1 %, and
+93.7 %. The twelve-seed shares quoted before (483 of 495 runs of four) do not hold on 48 seeds,
+and the share of runs of four barely moves between 145 and 175: it is set by a few seeds whose
+trees bring in a cold prefill of over 600,000 tokens, holding the engine about 5 s, not by the
+load. The WG's minimum run size (WGRulesToDo item 52) and the SLA's form are where this belongs;
+the paired gates of brief item 97 (a), judging the run against its own floor, remove it. Not
+decided here.

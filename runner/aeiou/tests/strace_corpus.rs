@@ -98,28 +98,39 @@ fn split(out: &[u8], summary: &export::Summary) -> Value {
     serde_json::json!({"header": header, "events": lines.collect::<Vec<_>>()})
 }
 
-/// `want` is the Python's: a document, or `{"error": message}`.
-fn check(name: &str, what: &str, got: anyhow::Result<Value>, want: &Value) {
+/// `want` is the Python's: a document, or `{"error": message}`; `Err` says what differs.
+fn check(name: &str, what: &str, got: anyhow::Result<Value>, want: &Value) -> Result<(), String> {
     match (got, want.get("error").and_then(Value::as_str)) {
+        (Ok(g), None) if &g == want => Ok(()),
         (Ok(g), None) => {
-            if &g != want {
-                let (gs, ws) = (serde_json::to_string_pretty(&g).unwrap(), serde_json::to_string_pretty(want).unwrap());
-                let at = gs.lines().zip(ws.lines()).position(|(a, b)| a != b).unwrap_or(0);
-                panic!("{name} {what}: differs from the golden at line {at}:\n  got  {}\n  want {}", gs.lines().nth(at).unwrap_or(""), ws.lines().nth(at).unwrap_or(""));
-            }
+            let (gs, ws) = (serde_json::to_string_pretty(&g).unwrap(), serde_json::to_string_pretty(want).unwrap());
+            let at = gs.lines().zip(ws.lines()).position(|(a, b)| a != b).unwrap_or(0);
+            Err(format!("{name} {what}: differs from the golden at line {at}:\n  got  {}\n  want {}", gs.lines().nth(at).unwrap_or(""), ws.lines().nth(at).unwrap_or("")))
         }
         (Err(e), Some(w)) => {
             // the JSON decoders word their messages differently; the line number is the contract
-            let (g, w) = (format!("{e:#}"), w.to_string());
-            if w.contains("Expecting") || w.contains("column") {
-                assert_eq!(g.split(':').next(), w.split(':').next(), "{name} {what}");
-            } else {
-                assert_eq!(g, w, "{name} {what}");
-            }
+            let g = format!("{e:#}");
+            let same = if w.contains("Expecting") || w.contains("column") { g.split(':').next() == w.split(':').next() } else { g == w };
+            if same { Ok(()) } else { Err(format!("{name} {what}: refused with {g:?}, the golden with {w:?}")) }
         }
-        (Ok(_), Some(w)) => panic!("{name} {what}: the golden refused it ({w}), the port did not"),
-        (Err(e), None) => panic!("{name} {what}: {e:#}"),
+        (Ok(_), Some(w)) => Err(format!("{name} {what}: the golden refused it ({w}), the port did not")),
+        (Err(e), None) => Err(format!("{name} {what}: {e:#}")),
     }
+}
+
+#[test]
+fn the_harness_says_where_and_how_the_port_differs_from_a_golden() {
+    let refused = || -> anyhow::Result<Value> { Err(anyhow::anyhow!("line 3: bad")) };
+    let doc = serde_json::json!({"a": 1, "b": 2});
+    assert_eq!(check("n", "w", Ok(doc.clone()), &doc), Ok(()));
+    assert_eq!(check("n", "w", Ok(doc.clone()), &serde_json::json!({"a": 1, "b": 3})),
+               Err("n w: differs from the golden at line 2:\n  got    \"b\": 2\n  want   \"b\": 3".into()));
+    assert_eq!(check("n", "w", refused(), &serde_json::json!({"error": "line 3: bad"})), Ok(()));
+    assert_eq!(check("n", "w", refused(), &serde_json::json!({"error": "line 3: column 1"})), Ok(()));
+    assert_eq!(check("n", "w", refused(), &serde_json::json!({"error": "line 4: bad"})),
+               Err("n w: refused with \"line 3: bad\", the golden with \"line 4: bad\"".into()));
+    assert_eq!(check("n", "w", Ok(doc.clone()), &serde_json::json!({"error": "no"})), Err("n w: the golden refused it (no), the port did not".into()));
+    assert_eq!(check("n", "w", refused(), &doc), Err("n w: line 3: bad".into()));
 }
 
 #[test]
@@ -139,21 +150,21 @@ fn every_golden_case_is_reproduced() {
                     chain_gap_us: args["chain_gap_us"].as_f64(),
                     block: args["block"].as_u64(),
                 };
-                check(name, "metrics", strace::metrics(text.as_bytes(), &o).map(|(d, _)| d), &want["metrics"]);
+                check(name, "metrics", strace::metrics(text.as_bytes(), &o).map(|(d, _)| d), &want["metrics"]).unwrap();
                 if let Some(w) = want.get("export") {
                     let mut out = Vec::new();
                     let got = export::strace(&opener, &o.roots[0], &o.exclude, o.cwd.as_deref(), &mut out).map(|s| split(&out, &s));
-                    check(name, "export", got, w);
+                    check(name, "export", got, w).unwrap();
                 }
             }
-            "metrics_file" => check(name, "metrics", export::metrics_of_file(text.as_bytes(), args["block"].as_u64()), &want["metrics"]),
+            "metrics_file" => check(name, "metrics", export::metrics_of_file(text.as_bytes(), args["block"].as_u64()), &want["metrics"]).unwrap(),
             "objectlog" => {
                 let (root, format) = (args["root"].as_str().unwrap(), args["format"].as_str().unwrap());
                 let mut out = Vec::new();
                 let got = objectlog::export(&opener, root, format, &mut out).map(|s| split(&out, &s));
-                check(name, "export", got, &want["export"]);
+                check(name, "export", got, &want["export"]).unwrap();
                 if let Some(w) = want.get("metrics") {
-                    check(name, "metrics", objectlog::metrics(&opener, root, format, None).map(|(d, _)| d), w);
+                    check(name, "metrics", objectlog::metrics(&opener, root, format, None).map(|(d, _)| d), w).unwrap();
                 }
             }
             k => panic!("{name}: kind {k}"),

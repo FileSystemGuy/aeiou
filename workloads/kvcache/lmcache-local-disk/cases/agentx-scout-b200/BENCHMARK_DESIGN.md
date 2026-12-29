@@ -22,13 +22,21 @@ mechanism file's.
 
 ## 2. Calibration
 
-- `sessions_copy` is 145 (2026-12-21, seeds 1 to 12 pooled, sessions as whole corpus trees,
-  H = 0), giving about 5.0 judged requests a second an engine. That point was calibrated on a young
+- `sessions_copy` is ~~145 (2026-12-21, seeds 1 to 12 pooled, sessions as whole corpus trees,
+  H = 0), giving about 5.0 judged requests a second an engine~~ 175 (2026-12-29, seeds 1 to 48
+  pooled, H = 0, the floor's p99 bound 1.771 s against 2.0 s, 180 over at 2.074 s), giving about
+  5.6 judged requests a second an engine (6.3 at seed 1). On ideal storage a run of four engines
+  meets T about nine times in ten (90.6 %), the same at 145 (91.1 %): the twelve seeds that gave
+  145 were lucky (the case's `README.md`). That point was calibrated on a young
   population; the mechanism's §9 explains why it must be redone on the steady-state start.
   **[Under study]** In a 6-hour steady population the floor's p99 is 4 to 6.5 s by seed at an
   equivalent `sessions_copy` of 232 (2.2 to 3.2 judged requests a second, a working set of 1.0 to
   1.1 times G3), and the knee lies between 326 and 358. These are search points, not the
   calibration, which is item 74's step C over at least 8 seeds.
+  **[Decided 2026-12-28]** At the steady state the case is calibrated at 0.85 of the knee (the
+  mechanism's §9), as its own step after this branch is merged; the case switches to it with the
+  paired gates. Until then it stays at H = 0, `sessions_copy` checked by today's rule over 48 seeds
+  pooled (done 2026-12-29: 175, above).
 - G3's turnover at that load: 790 to 1,500 s (median about 1,060 s), so h = max(W, 2 × T_G3) is
   about 2,100 to 3,000 s. It is to be measured at the calibrated point and recorded here.
 - The break-even bandwidth with recompute, under the interim constants: 33.5 GB/s a node at the
@@ -36,11 +44,16 @@ mechanism file's.
 
 ## 3. Fidelity
 
-The verdict at 145, seeds 1 to 12 (2026-12-21, before the two-mode waits; to be rerun on the
-steady-state start): both links hold on every measure.
-- Link 1, the abstract against the generator: loads W1 2.6 % and D 0.012.
-- Link 2, the generator against the corpus: loads W1 8.6 % and D 0.038; requests +3.6 %; loaded
-  +0.4 %; stored +6.0 % against a band of 7 %.
+The verdict at 175, seeds 1 to 12, H = 0 (2026-12-29, the two-mode waits, growth by index, and
+openings): both links hold on every measure. Link 1: requests −0.6 %, stores +1.5 %, loads W1
+1.2 % and D 0.011. Link 2: requests +2.6 %, loads +2.0 %, stores +4.4 %, loads W1 5.8 % and D
+0.024, stores W1 5.4 % and D 0.021.
+
+~~The verdict at 145, seeds 1 to 12 (2026-12-21, before the two-mode waits; to be rerun on the
+steady-state start): both links hold on every measure.~~
+- ~~Link 1, the abstract against the generator: loads W1 2.6 % and D 0.012.~~
+- ~~Link 2, the generator against the corpus: loads W1 8.6 % and D 0.038; requests +3.6 %; loaded
+  +0.4 %; stored +6.0 % against a band of 7 %.~~
 
 On the steady-state start (2026-12-27, B against a full walk, a 6-hour population at 440 arrivals
 a copy, the two-mode waits; scratch): ~~link 1 holds, though its stores are~~ link 1 fails on stores alone,

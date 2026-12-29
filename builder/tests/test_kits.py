@@ -6,6 +6,7 @@ import collections
 import http.server
 import importlib
 import importlib.util
+import io
 import itertools
 import json
 import math
@@ -13,11 +14,14 @@ import os
 import pathlib
 import random
 import re
+import runpy
 import shutil
 import struct
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
 
 import pytest
 
@@ -2154,6 +2158,77 @@ def test_two_servers_merge_joins_the_servers_calls_on_their_directories_into_one
     assert counts[("d4", "1", "A", "stat", "ENOENT")] == 1 and counts[("d4", "2", "B", "openat:r", "ok")] == 1
     assert counts[("d4", "2", "B", "unlink", "ENOENT")] == 1 and counts[("d3b", "2", "B", "stat", "ENOENT")] == 1
     assert sum(counts.values()) == 10
+
+
+def _two_servers_fake(monkeypatch, ts):
+    """`two_servers`'s engines faked: each request answered with its usage, every sleep at once, the clock fixed;
+    returns the list each request appends to, (engine's port, prompt's tag, the prompt's words)."""
+    sent = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def urlopen(req, timeout):
+        body = json.loads(req.data)
+        assert req.full_url.endswith("/v1/completions") and timeout == 600 and body["max_tokens"] == 1
+        sent.append((req.full_url.split(":")[2][:4], body["prompt"]))
+        return Answer(json.dumps({"usage": {"prompt_tokens": 2450, "prompt_tokens_details": {"cached_tokens": 2304}}}).encode())
+    monkeypatch.setattr(ts.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ts.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ts.time, "time", lambda: 100.0)
+    return sent
+
+
+def test_two_servers_scenarios_send_each_step_s_prompts_to_its_engines(monkeypatch, capsys):
+    """`two_servers.py scenario 1|2`: each step's line, then its prompts sent to the engine it names (8000 A,
+    8001 B), a prompt the same for a tag in every run, `both` to the two engines at once, the fillers by
+    their own tags; each answer printed with its note, its prompt tokens, and those cached."""
+    ts = _kit(monkeypatch, "two_servers")
+    assert ts.prompt("P1") == ts.prompt("P1") != ts.prompt("P2") and len(ts.prompt("P1").split()) == 500
+    tags = {ts.prompt(t): t for t in ["P1", "P2"] + ["F%s%d" % (w, i) for w in "AB" for i in range(12)]}
+    for run, steps, fills in ((1, 8, {"8000": 8, "8001": 10}), (2, 8, {"8001": 10, "8000": 12})):
+        sent = _two_servers_fake(monkeypatch, ts)
+        ts.scenario(run)
+        out = capsys.readouterr().out.splitlines()
+        assert [l.split(" ", 2)[2] for l in out if " STEP " in l][-1] == "end"
+        assert sum(" STEP " in l for l in out) == steps + 1
+        got = [(port, tags[p]) for port, p in sent]
+        assert got[:1] == [("8000", "P1")] and sorted(got[1:3]) == [("8000", "P2"), ("8001", "P2")] and got[3] == ("8001", "P1")
+        for port, n in fills.items():
+            assert [t for q, t in got if q == port and t.startswith("F")] == ["F%s%d" % ("A" if port == "8000" else "B", i) for i in range(n)]
+        assert got[-1] == (("8000", "P1") if run == 1 else ("8000", "P2"))
+        assert "100.000 store P1 -> 8000 prompt 2450 cached 2304 0.00s" in out
+        assert sum(" both P2 -> " in l for l in out) == 2 and sum(" fill " in l for l in out) == sum(fills.values())
+
+
+def test_two_servers_command_line_runs_a_scenario_or_a_merge_or_says_its_usage(monkeypatch, tmp_path, capsys):
+    """`two_servers.py`: `scenario 1|2` runs that scenario, `merge DIR NAME...` prints its counts a line each,
+    and anything else exits with its usage."""
+    ts = _kit(monkeypatch, "two_servers")
+    path = str(KV / "two_servers.py")
+    sent = _two_servers_fake(monkeypatch, ts)
+    monkeypatch.setattr(urllib.request, "urlopen", ts.urllib.request.urlopen)
+    monkeypatch.setattr(time, "sleep", ts.time.sleep)
+    monkeypatch.setattr(time, "time", ts.time.time)
+    monkeypatch.setattr(sys, "argv", [path, "scenario", "2"])
+    runpy.run_path(path, run_name="__main__")
+    assert len(sent) == 1 + 2 + 1 + 10 + 1 + 12 + 1 + 1
+    capsys.readouterr()
+    for d in ("cap-a", "cap-b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "trace.txt").write_text(f'7 10.1 stat("/x/d4/{d}.data", 0x7) = -1 ENOENT (No such file or directory) <0.1>\n')
+    (tmp_path / "scenario.log").write_text("10.000 STEP 1 P1 to A\n")
+    monkeypatch.setattr(sys, "argv", [path, "merge", str(tmp_path), "d4"])
+    runpy.run_path(path, run_name="__main__")
+    assert capsys.readouterr().out.splitlines() == ["d4 1 A stat ENOENT 1", "d4 1 B stat ENOENT 1"]
+    for argv in ([path], [path, "scenario", "3"], [path, "merge", str(tmp_path)]):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit, match="usage: two_servers.py scenario 1[|]2 [|] merge DIR NAME"):
+            runpy.run_path(path, run_name="__main__")
 
 
 # --- cc_timing.py: an agentic coding tool's own transcripts, timings only ------------------------

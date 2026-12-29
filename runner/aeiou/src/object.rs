@@ -1327,6 +1327,38 @@ mod imp {
         }
 
         #[test]
+        fn a_store_error_is_the_errno_the_run_expects_and_a_416_is_found_by_its_type() {
+            let g = |e| Box::<dyn std::error::Error + Send + Sync>::from(e);
+            let cases = [
+                (object_store::Error::NotFound { path: "k".into(), source: g("gone") }, libc::ENOENT),
+                (object_store::Error::AlreadyExists { path: "k".into(), source: g("there") }, libc::EEXIST),
+                (object_store::Error::PermissionDenied { path: "k".into(), source: g("no") }, libc::EACCES),
+                (object_store::Error::Unauthenticated { path: "k".into(), source: g("who") }, libc::EACCES),
+                (object_store::Error::NotSupported { source: g("no") }, libc::EOPNOTSUPP),
+                (object_store::Error::NotImplemented { operation: "put".into(), implementer: "S3".into() }, libc::EOPNOTSUPP),
+                (object_store::Error::Generic { store: "S3", source: g("down") }, libc::EIO),
+            ];
+            for (e, want) in cases {
+                let got = io_err("s3://b/k", e);
+                assert_eq!(super::super::errno_of(&got), Some(want), "{got}");
+                assert!(got.to_string().starts_with("s3://b/k: "), "{got}");
+            }
+            let e = object_store::Error::Generic { store: "S3", source: Box::new(RangeNotSatisfiable) };
+            assert!(not_satisfiable(&e) && e.to_string().contains("416 Range Not Satisfiable"), "{e}");
+            assert!(!not_satisfiable(&object_store::Error::Generic { store: "S3", source: g("416 in a message") }));
+        }
+
+        #[test]
+        fn a_store_is_an_s3_uri_with_a_bucket_and_refuses_an_object_over_5_tib_before_sending() {
+            assert!(Store::open("gs://b").err().unwrap().to_string().contains("`s3://BUCKET[/PREFIX]` only"));
+            assert!(Store::open("s3:///p").err().unwrap().to_string().contains("no bucket"));
+            let store = Store::open("s3://b/p").unwrap();
+            let e = store.put_parts("k", super::super::MAX_OBJECT + 1, 5 << 20, &mut |_, _| panic!("no bytes made")).unwrap_err();
+            assert_eq!(e.downcast_ref::<io::Error>().and_then(super::super::errno_of), Some(libc::EFBIG), "{e}");
+            assert!(e.to_string().contains("over S3's largest object"), "{e}");
+        }
+
+        #[test]
         fn a_request_has_no_deadline_but_its_connect_and_its_retries_are_pinned() {
             use object_store::ClientConfigKey as C;
             let o = super::client_options();

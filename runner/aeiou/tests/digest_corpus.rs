@@ -57,9 +57,42 @@ fn strs(v: &Value) -> Vec<String> {
 }
 
 fn first_difference(g: &Value, w: &Value) -> String {
-    let (gs, ws) = (serde_json::to_string_pretty(g).unwrap(), serde_json::to_string_pretty(w).unwrap());
-    let at = gs.lines().zip(ws.lines()).position(|(a, b)| a != b).unwrap_or(0);
-    format!("at line {at}:\n  got  {}\n  want {}", gs.lines().nth(at).unwrap_or(""), ws.lines().nth(at).unwrap_or(""))
+    first_line_differing(&serde_json::to_string_pretty(g).unwrap(), &serde_json::to_string_pretty(w).unwrap())
+}
+
+/// Where two texts first differ, for a failure's message.
+fn first_line_differing(g: &str, w: &str) -> String {
+    let at = g.lines().zip(w.lines()).position(|(a, b)| a != b).unwrap_or(0);
+    format!("at line {at}:\n  got  {}\n  want {}", g.lines().nth(at).unwrap_or(""), w.lines().nth(at).unwrap_or(""))
+}
+
+/// The port's answer against the golden's: `Ok(Some(value))` when both made one, `Ok(None)`
+/// when both refused alike (the JSON decoders word their messages differently, so for theirs
+/// the line number is the contract), and `Err` with what differs otherwise.
+fn against_golden<T>(name: &str, got: anyhow::Result<T>, refused: Option<&str>) -> Result<Option<T>, String> {
+    match (got, refused) {
+        (Ok(v), None) => Ok(Some(v)),
+        (Err(e), Some(w)) => {
+            let g = format!("{e:#}");
+            let same = if w.contains("Expecting") { g.split(':').next() == w.split(':').next() } else { g == w };
+            if same { Ok(None) } else { Err(format!("{name}: refused with {g:?}, the golden with {w:?}")) }
+        }
+        (Ok(_), Some(w)) => Err(format!("{name}: the golden refused it ({w}), the port did not")),
+        (Err(e), None) => Err(format!("{name}: {e:#}")),
+    }
+}
+
+#[test]
+fn the_harness_says_where_and_how_the_port_differs_from_a_golden() {
+    let refused = || -> anyhow::Result<i32> { Err(anyhow::anyhow!("line 3: bad")) };
+    assert_eq!(against_golden("n", Ok(1), None), Ok(Some(1)));
+    assert_eq!(against_golden("n", refused(), Some("line 3: bad")), Ok(None));
+    assert_eq!(against_golden("n", refused(), Some("line 3: Expecting value")), Ok(None));
+    assert_eq!(against_golden("n", refused(), Some("line 4: bad")), Err("n: refused with \"line 3: bad\", the golden with \"line 4: bad\"".into()));
+    assert_eq!(against_golden("n", Ok(1), Some("no")), Err("n: the golden refused it (no), the port did not".into()));
+    assert_eq!(against_golden("n", refused(), None), Err("n: line 3: bad".into()));
+    assert_eq!(first_difference(&json!({"a": 1, "b": 2}), &json!({"a": 1, "b": 3})), "at line 2:\n  got    \"b\": 2\n  want   \"b\": 3");
+    assert_eq!(first_line_differing("x\n", "x\n"), "at line 0:\n  got  x\n  want x");
 }
 
 /// A set's lanes set aside (G24, 2026-12-17): its order a lane's, with its step, its lanes, and
@@ -109,21 +142,7 @@ fn every_golden_digest_is_reproduced() {
         let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
         let opener = || -> std::io::Result<Box<dyn BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
         let got = digest::analyze(&opener, &first, args["root"].as_str(), &strs(&args["exclude"]), args["cwd"].as_str(), &Default::default());
-        let an = match (got, want.get("error").and_then(Value::as_str)) {
-            (Ok(an), None) => an,
-            (Err(e), Some(w)) => {
-                // the JSON decoders word their messages differently; the line number is the contract
-                let g = format!("{e:#}");
-                if w.contains("Expecting") {
-                    assert_eq!(g.split(':').next(), w.split(':').next(), "{name}");
-                } else {
-                    assert_eq!(g, w, "{name}");
-                }
-                continue;
-            }
-            (Ok(_), Some(w)) => panic!("{name}: the golden refused it ({w}), the port did not"),
-            (Err(e), None) => panic!("{name}: {e:#}"),
-        };
+        let Some(an) = against_golden(name, got, want.get("error").and_then(Value::as_str)).unwrap() else { continue };
         let d = &want["document"];
         let o = digest::Opts {
             epochs: d.get("epochs").and_then(Value::as_i64).unwrap_or(1),
@@ -163,10 +182,7 @@ fn every_golden_report_is_reproduced() {
     for (name, want) in &cases {
         let got = digest::render(&want["doc"]);
         let (g, w) = (ops_by_name(&got), ops_by_name(want["want"].as_str().unwrap()));
-        if g != w {
-            let at = g.lines().zip(w.lines()).position(|(a, b)| a != b).unwrap_or(0);
-            panic!("{name}: the report differs at line {at}:\n  got  {}\n  want {}", g.lines().nth(at).unwrap_or(""), w.lines().nth(at).unwrap_or(""));
-        }
+        assert!(g == w, "{name}: the report differs {}", first_line_differing(&g, &w));
     }
 }
 

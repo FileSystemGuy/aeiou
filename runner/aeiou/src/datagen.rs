@@ -2357,6 +2357,29 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
 mod tests {
     use super::*;
 
+    /// A stop is not a failure, and the writers leave the file in hand at once when it comes:
+    /// a range, and an `array` dataset's slots, write nothing more.
+    #[test]
+    fn a_stopped_datagen_writes_nothing_more_and_says_it_stopped() {
+        assert_eq!(Halted.to_string(), "stopped");
+        assert!(Mode::default().direct() && !Mode::default().halted());
+        let buf = Aligned::new();
+        assert!(buf.len() == BLOCK as usize && buf.iter().all(|b| *b == 0));
+        let path = std::env::temp_dir().join(format!("aeiou-datagen-stopped-{}", std::process::id()));
+        let f = File::create(&path).unwrap();
+        let mode = Mode::sharing(&Arc::new(AtomicBool::new(true)));
+        let (mut filler, mut buf) = (Filler::new(1), Aligned::new());
+        let e = write_range(&f, false, &mode, &|_| 1, 0, 0, 100, &mut filler, &mut buf, &path).unwrap_err();
+        assert!(e.is::<Halted>(), "{e:#}");
+        let meta = DsMeta::Array { name: "a", file: "a.bin".into(), count: 2, slot: 64, size: crate::eval::RDist::Uniform { lo: 64, hi: 64 }, seed: 1, rank_key: 0 };
+        assert_eq!(write_slots(&f, false, &mode, &meta, 0, 2, &|_| 1, 0, 128, &mut filler, &mut buf, &path).unwrap(), 0);
+        assert_eq!(write_slots(&f, false, &mode, &meta, 64, 0, &|_| 1, 0, 128, &mut filler, &mut buf, &path).unwrap(), 0);
+        let e = write_slots(&f, false, &mode, &meta, 64, 2, &|_| 1, 0, 128, &mut filler, &mut buf, &path).unwrap_err();
+        assert!(e.is::<Halted>(), "{e:#}");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     /// The live check against a manifest noted `ago` seconds back (negative: ahead of this
     /// clock) by a datagen with 30 s windows, or by one that stopped.
     #[test]

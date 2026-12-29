@@ -204,7 +204,7 @@ agentx-tiered cases (40)~~ since sessions are drawn as whole corpus trees (2026-
 74) ~~`d8336d06cccfc123` for `agentx-scout-b200` (145 sessions a copy) and `25982de704b94efa` for
 both agentx-tiered cases (40)~~ since a main agent's waits come in two modes, its growth falls by its
 request's index, and a sub-agent opens with its sibling's prompt (2026-12-28, brief item 74)
-`41548fa4cd662015` for `agentx-scout-b200` (145 sessions a copy) and `decd46145c71ad8d` for both
+~~`41548fa4cd662015`~~ `5b3806ddaa4308e9` for `agentx-scout-b200` (~~145~~ 175 sessions a copy, by 48 seeds pooled, 2026-12-29) and `decd46145c71ad8d` for both
 agentx-tiered cases (40) at seed 1 and one replica. The ops follow the run; the plan a
 dry run gives with no log (what storage that answers at once would be asked) repeats exactly.
 Across seeds every case's `shape.json` has `stable = false`, ~~`read_share`, `metadata`, and `skew`

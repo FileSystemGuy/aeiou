@@ -96,7 +96,10 @@ fn fault_around_lock() -> std::fs::File {
 /// grant is (password-less in CI; locally after `sudo -v` in a terminal); what it wrote under
 /// `own` is given back to the user after. Its test holds `fault_around_lock`.
 fn capture_as_root(args: &[&str], own: &Path) -> Output {
-    let o = Command::new("sudo").args(["-n", bin(), "capture"]).args(WAIVE).args(args).output().unwrap();
+    // under `cargo llvm-cov` the profile's path goes through sudo's reset environment, so the
+    // code only root runs is measured too; elsewhere `env` adds nothing
+    let profile: Vec<String> = std::env::var("LLVM_PROFILE_FILE").into_iter().map(|p| format!("LLVM_PROFILE_FILE={p}")).collect();
+    let o = Command::new("sudo").args(["-n", "env"]).args(&profile).args([bin(), "capture"]).args(WAIVE).args(args).output().unwrap();
     assert!(!text(&o).contains("sudo: a password is required"), "the POSIX AIO tests capture as root: run `sudo -v` in a terminal first, or leave the eBPF tests out with AEIOU_WITHOUT=ebpf");
     let id = |f: &str| String::from_utf8(Command::new("id").arg(f).output().unwrap().stdout).unwrap().trim().to_string();
     let c = Command::new("sudo").args(["-n", "chown", "-R", &format!("{}:{}", id("-u"), id("-g"))]).arg(own).output().unwrap();
