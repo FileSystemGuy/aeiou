@@ -483,6 +483,18 @@ fn a_name_with_an_escaped_byte_before_a_digit_reads_as_under_strace() {
     assert!(all.contains("loss<0.5>12.bin"), "{all}");
 }
 
+/// A descriptor closed by `close_range` and used again by a pipe is not its old file (RC2 review,
+/// C9), in this process or in a thread whose table `unshare` made its own.
+#[test]
+fn a_descriptor_used_again_by_a_pipe_is_not_its_old_file() {
+    let [strace, ebpf] = both_sources(
+        "pipes",
+        &["big"],
+        "import os, socket, sys\nfor pair in (os.pipe, lambda: [x.detach() for x in socket.socketpair()]):\n    fd = os.open(sys.argv[1] + '/big', os.O_RDONLY)\n    os.read(fd, 10)\n    os.closerange(fd, fd + 50)\n    r, w = pair()\n    assert r == fd\n    os.write(w, b'x' * 100); os.read(r, 100); os.close(r); os.close(w)\n",
+    );
+    assert_eq!(ebpf, strace);
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

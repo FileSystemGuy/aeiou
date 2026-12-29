@@ -874,3 +874,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Three digits where a digit follows, as strace prints.
 - **Evidence:** `a_name_with_an_escaped_byte_before_a_digit_reads_as_under_strace` fails before
   and passes after.
+
+## 78. A descriptor closed by `close_range` and used again by a pipe kept its old file's path under eBPF
+
+- **Where:** `runner/aeiou/src/ebpf_text.rs`, `convert`; `runner/capture-ebpf/src/main.rs`.
+- **Found by:** Review of the calls that change the descriptor table.
+- **Defect:** `close_range`, `pipe`, `socketpair`, and `unshare` were not followed, so reads of
+  a pipe were counted as reads of the file that had its number.
+- **Fix:** They are followed, and a descriptor that is no file prints its kind.
+- **Evidence:** A read of a pipe was printed as one of `data/big` before and as `<pipe:[?]>`
+  after, as strace has it.

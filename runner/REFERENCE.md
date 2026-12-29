@@ -106,6 +106,7 @@ aeiou/src/
                attached, the calls traced (`syscalls/*.tsv`, strace 6.8's set and what each
                argument is), the kernel's BTF read for its offsets, the capabilities given up,
                the reader copying the ring buffer to `syscalls.bin`, the loss record
+               (`close_range` and `unshare` are followed too, for the descriptor tables, and not printed, 2026-12-29)
   ebpf_text.rs the eBPF source's records as strace's text: time order, unfinished and resumed
                calls, the descriptor tables, the loss marks
   bin/aeiou_trace.rs  the `aeiou-trace` binary (`DESIGN_REVIEW.md` §3.89)

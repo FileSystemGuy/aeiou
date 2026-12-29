@@ -55,7 +55,18 @@ pub struct Call {
     pub nr: u32,
     pub name: &'static str,
     pub kinds: &'static str,
+    /// Traced for the descriptor tables alone (`TABLE_ONLY`): its line is not printed.
+    pub quiet: bool,
 }
+
+/// The calls that change a descriptor table and that strace's line (`capture.rs` `TRACE_SET`)
+/// does not trace, the same number on both architectures or each its own: followed, so a
+/// descriptor used again is not its old file, and not printed, so the trace holds the calls
+/// strace's would (2026-12-29).
+#[cfg(target_arch = "x86_64")]
+const TABLE_ONLY: [(u32, &str); 2] = [(436, "close_range"), (272, "unshare")];
+#[cfg(target_arch = "aarch64")]
+const TABLE_ONLY: [(u32, &str); 2] = [(436, "close_range"), (97, "unshare")];
 
 /// The calls of this architecture's table, by number.
 pub fn calls() -> &'static [Option<Call>] {
@@ -66,7 +77,10 @@ pub fn calls() -> &'static [Option<Call>] {
             let mut f = line.split('\t');
             let (Some(nr), Some(name), Some(kinds)) = (f.next(), f.next(), f.next()) else { panic!("syscalls/{ARCH}.tsv: {line}") };
             let nr: u32 = nr.parse().expect("a call's number");
-            v[nr as usize] = Some(Call { nr, name, kinds: if kinds == "-" { "" } else { kinds } });
+            v[nr as usize] = Some(Call { nr, name, kinds: if kinds == "-" { "" } else { kinds }, quiet: false });
+        }
+        for (nr, name) in TABLE_ONLY {
+            v[nr as usize].get_or_insert(Call { nr, name, kinds: "", quiet: true });
         }
         v
     })
@@ -88,6 +102,8 @@ pub fn spec(c: &Call) -> u32 {
         "clone3" => CLONE_ARGS << 8,
         "openat2" => HOW << 8,
         "io_getevents" | "io_pgetevents" => IO_EVENTS << 16,
+        "pipe" | "pipe2" => FDS_0 << 16,
+        "socketpair" => FDS_3 << 16,
         _ => 0,
     };
     s | special
@@ -1087,6 +1103,9 @@ mod tests {
         assert_eq!(entry_special(spec(&by("pwritev2"))), IOV);
         assert_eq!(exit_special(spec(&by("io_getevents"))), IO_EVENTS);
         assert_eq!(spec(&by("sync")), TRACED);
+        assert_eq!((exit_special(spec(&by("pipe2"))), exit_special(spec(&by("socketpair")))), (FDS_0, FDS_3));
+        // followed for the descriptor tables, not among strace's
+        assert_eq!(c.iter().flatten().filter(|x| x.quiet).map(|x| x.name).collect::<std::collections::BTreeSet<_>>(), ["close_range", "unshare"].into());
         // every argument count is the table's
         assert!(c.iter().flatten().all(|x| x.kinds.chars().all(|k| "dDnpsiuxomKwcCFaUfrvAIPMbeH_".contains(k))));
     }

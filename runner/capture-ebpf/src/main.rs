@@ -483,6 +483,11 @@ pub fn sys_exit(ctx: RawTracePointContext) -> i32 {
         // no string before it
         off = put_array(buf, size_of::<Exit>(), 3, reg(regs, regs::EXIT[3]), ret as u64, IO_EVENT_SIZE, MAX_EVENTS);
     }
+    let pair = exit_special(spec);
+    if (pair == FDS_0 || pair == FDS_3) && ret == 0 {
+        let arg = if pair == FDS_0 { 0 } else { 3 };
+        off = put_array(buf, size_of::<Exit>(), arg, reg(regs, regs::EXIT[arg as usize]), 2, 4, 2);
+    }
     emit(buf, off);
     0
 }

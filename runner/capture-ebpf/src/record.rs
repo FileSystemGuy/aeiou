@@ -284,6 +284,10 @@ pub const HOW: u32 = 4;
 /// At exit: the return value's count of `struct io_event`s at argument 3 (`io_getevents`,
 /// `io_pgetevents`).
 pub const IO_EVENTS: u32 = 5;
+/// At exit: the two descriptors a call made, at argument 0 (`pipe`, `pipe2`) or argument 3
+/// (`socketpair`).
+pub const FDS_0: u32 = 6;
+pub const FDS_3: u32 = 7;
 /// The most descriptors a `URING_CALL` of `io_uring_register` copies (`IORING_REGISTER_FILES`,
 /// `_FILES2`, `_FILES_UPDATE`, `_FILES_UPDATE2`): the structure argument 2 points to, when the
 /// opcode has one, then the descriptors, as blobs of arguments 2 and 3.

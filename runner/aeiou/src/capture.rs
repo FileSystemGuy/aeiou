@@ -127,7 +127,7 @@ pub const NOT_SEEN_PAIO: [&str; 2] = [
 pub const NOT_SEEN_EBPF: [&str; 4] = [
     "the lengths of vectored AIO requests (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV): their iovec arrays are not copied, the requests are left out of trace.txt and counted (conversion.vectored_aio_left_out)",
     "execve's arguments and environment: not copied (the path is), so no secret in them reaches the trace",
-    "the descriptors a recvmsg receives (SCM_RIGHTS), and those pipe, pipe2, and socketpair return: calls on them show no path",
+    "the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path, and which pipe or socket a descriptor is, whose calls show its kind alone",
     "the paths of descriptors as the kernel named them: they are resolved from the recorded opens, their directories' symbolic links as they are when the capture is converted",
 ];
 
@@ -1283,7 +1283,7 @@ pub fn run(o: Opts) -> Result<i32> {
         first_touch = Some(seen);
     }
     let mut line: Vec<String> = if ebpf {
-        let n = crate::ebpf::calls().iter().flatten().count();
+        let n = crate::ebpf::calls().iter().flatten().filter(|c| !c.quiet).count();
         vec![format!("raw_tracepoint:sys_enter,sys_exit ({n} calls: {TRACE_SET}), raw_tracepoint:sched_process_fork,sched_process_exit; ring buffer {}", crate::ebpf::human(o.buffer))]
     } else {
         strace_line()

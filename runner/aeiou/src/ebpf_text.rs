@@ -152,7 +152,7 @@ impl Rec {
     }
 }
 
-/// A descriptor: the path it names (`None` for a socket, a pipe, or what the trace does not
+/// A descriptor: the path it names, or its kind (`PIPE`; `None` for what the trace does not
 /// show), and whether an `exec` closes it.
 #[derive(Debug, Clone)]
 struct Fd {
@@ -226,6 +226,13 @@ struct PaioCall {
     args: [u64; 6],
     blobs: Vec<(u8, u8, Vec<u8>)>,
 }
+
+/// What a descriptor that names no file is printed as, its kind as the kernel names it and not
+/// which (`-yy` prints its inode, `pipe:[7]`): with nothing there a reader takes the number for
+/// the file it last named.
+const PIPE: &str = "pipe:[?]";
+const SOCKET: &str = "socket:[?]";
+const ANON_INODE: &str = "anon_inode:[?]";
 
 type Files = Rc<RefCell<HashMap<i64, Fd>>>;
 type Cwd = Rc<RefCell<String>>;
@@ -792,7 +799,7 @@ impl<W: Write> Text<W> {
         if self.silent(h.tid) && (c.name == "execve" || c.name == "execveat") {
             self.execd = true;
         }
-        let silent = self.silent(h.tid);
+        let silent = self.silent(h.tid) || c.quiet;
         self.stats.paths_not_copied += blobs.iter().filter(|b| b.1 == STR_FAULT).count() as u64;
         let mut line = String::new();
         let mut serves = None;
@@ -810,6 +817,10 @@ impl<W: Write> Text<W> {
             let task = self.task(h.tid);
             task.files.borrow_mut().remove(&(args[0] as i32 as i64));
         }
+        if c.name == "close_range" {
+            // as close: at its start
+            self.close_range(h.tid, args[0] as u32, args[1] as u32, args[2] as u32);
+        }
         if let Some(old) = self.pending.insert(h.tid, Pending { nr, ts: h.ts, args, blobs, unfinished: false, serves, silent, line }) {
             // an entry whose exit was lost
             if !old.silent {
@@ -818,6 +829,42 @@ impl<W: Write> Text<W> {
             self.stats.aio_completions_unmatched += self.issued.remove(&h.tid).map_or(0, |v| v.iter().filter(|i| i.1.is_some()).count() as u64);
         }
         Ok(())
+    }
+
+    /// `close_range(first, last, flags)`: the descriptors gone, or marked to close on `exec`, in
+    /// the table the thread shares or, with `CLOSE_RANGE_UNSHARE`, its own from here. One the
+    /// kernel refuses (a range backwards, a flag it does not know) does nothing.
+    fn close_range(&mut self, tid: u32, first: u32, last: u32, flags: u32) {
+        const UNSHARE: u32 = 2;
+        const CLOEXEC: u32 = 4;
+        if first > last || flags & !(UNSHARE | CLOEXEC) != 0 {
+            return;
+        }
+        if flags & UNSHARE != 0 {
+            self.unshare(tid, libc::CLONE_FILES as u64);
+        }
+        let task = self.task(tid);
+        let range = first as i64..=last as i64;
+        if flags & CLOEXEC != 0 {
+            task.files.borrow_mut().iter_mut().filter(|(d, _)| range.contains(d)).for_each(|(_, f)| f.cloexec = true);
+        } else {
+            task.files.borrow_mut().retain(|d, _| !range.contains(d));
+        }
+    }
+
+    /// The thread's descriptors (`CLONE_FILES`) and its working directory (`CLONE_FS`, which a new
+    /// mount or user namespace takes too) its own from here, copies of those it shared.
+    fn unshare(&mut self, tid: u32, flags: u64) {
+        let mut task = self.task(tid);
+        if flags & libc::CLONE_FILES as u64 != 0 {
+            let own = task.files.borrow().clone();
+            task.files = Rc::new(RefCell::new(own));
+        }
+        if flags & (libc::CLONE_FS | libc::CLONE_NEWNS | libc::CLONE_NEWUSER) as u64 != 0 {
+            let own = task.cwd.borrow().clone();
+            task.cwd = Rc::new(RefCell::new(own));
+        }
+        self.tasks.insert(tid, task);
     }
 
     fn exit(&mut self, h: Head, nr: u32, ret: i64, xblobs: Vec<(u8, u8, Vec<u8>)>) -> Result<()> {
@@ -849,7 +896,7 @@ impl<W: Write> Text<W> {
                 self.stats.posix_aio_served += 1;
             }
         }
-        let ret_path = self.apply(h.pid, h.tid, &c, &p, ret, &task);
+        let ret_path = self.apply(h.pid, h.tid, &c, &p, ret, &task, &xblobs);
         if !p.silent {
             self.stats.array_elements_not_copied += elements_not_copied(&c, &p, ret, &xblobs);
             let (_, tail) = self.args(&c, &p.args, &p.blobs, &task, Some((ret, &xblobs)));
@@ -1663,7 +1710,8 @@ impl<W: Write> Text<W> {
     }
 
     /// The state a call's return changes; the path of the descriptor it returned.
-    fn apply(&mut self, pid: u32, tid: u32, c: &Call, p: &Pending, ret: i64, task: &Task) -> Option<String> {
+    #[allow(clippy::too_many_arguments)]
+    fn apply(&mut self, pid: u32, tid: u32, c: &Call, p: &Pending, ret: i64, task: &Task, xblobs: &[(u8, u8, Vec<u8>)]) -> Option<String> {
         if ret < 0 {
             return None;
         }
@@ -1698,6 +1746,33 @@ impl<W: Write> Text<W> {
                     if let Some(f) = task.files.borrow_mut().get_mut(&(a[0] as i32 as i64)) {
                         f.cloexec = a[2] & libc::FD_CLOEXEC as u64 != 0;
                     }
+                }
+                None
+            }
+            "ioctl" => {
+                // FIOCLEX, FIONCLEX: fcntl's F_SETFD by another name
+                if matches!(a[1] as u32, 0x5451 | 0x5450) {
+                    if let Some(f) = task.files.borrow_mut().get_mut(&(a[0] as i32 as i64)) {
+                        f.cloexec = a[1] as u32 == 0x5451;
+                    }
+                }
+                None
+            }
+            "unshare" => {
+                self.unshare(tid, a[0]);
+                None
+            }
+            "pipe" | "pipe2" | "socketpair" => {
+                // two descriptors that name no path, whatever their numbers named before
+                let (arg, flags) = match c.name {
+                    "socketpair" => (3, a[1]),
+                    "pipe2" => (0, a[1]),
+                    _ => (0, 0),
+                };
+                for d in blob(xblobs, arg).unwrap_or(&[]).chunks_exact(4) {
+                    // SOCK_CLOEXEC is O_CLOEXEC
+                    let kind = if c.name == "socketpair" { SOCKET } else { PIPE };
+                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0 });
                 }
                 None
             }
@@ -1742,10 +1817,11 @@ impl<W: Write> Text<W> {
                 task.maps.borrow_mut().remap(a[0], a[1], ret as u64, a[2]);
                 None
             }
-            "socket" | "socketpair" | "pipe" | "pipe2" | "eventfd" | "eventfd2" | "epoll_create" | "epoll_create1" | "accept" | "accept4" | "memfd_create" | "timerfd_create" | "signalfd" | "signalfd4" | "inotify_init" | "inotify_init1" | "io_uring_setup" | "userfaultfd" | "perf_event_open" | "fanotify_init" | "pidfd_open" | "pidfd_getfd" | "bpf" | "memfd_secret" | "fsopen" | "fsmount" | "fspick" | "open_tree" | "landlock_create_ruleset" | "mq_open" => {
-                // a descriptor that names no path (the pairs' second is not seen)
-                if !matches!(c.name, "socketpair" | "pipe" | "pipe2" | "bpf") {
-                    task.files.borrow_mut().insert(ret, Fd { path: None, cloexec: false });
+            "socket" | "eventfd" | "eventfd2" | "epoll_create" | "epoll_create1" | "accept" | "accept4" | "memfd_create" | "timerfd_create" | "signalfd" | "signalfd4" | "inotify_init" | "inotify_init1" | "io_uring_setup" | "userfaultfd" | "perf_event_open" | "fanotify_init" | "pidfd_open" | "pidfd_getfd" | "bpf" | "memfd_secret" | "fsopen" | "fsmount" | "fspick" | "open_tree" | "landlock_create_ruleset" | "mq_open" => {
+                // a descriptor that names no path
+                if c.name != "bpf" {
+                    let kind = if matches!(c.name, "socket" | "accept" | "accept4") { SOCKET } else { ANON_INODE };
+                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: false });
                 }
                 None
             }
@@ -2254,6 +2330,43 @@ mod tests {
         pad(b);
     }
 
+    /// What changes a descriptor table without a line of its own, or makes two descriptors at once:
+    /// a number used again names no old file (RC2 review, C9).
+    #[test]
+    fn a_descriptor_used_again_is_not_its_old_file() {
+        let start = [enter(1, 10, 10, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/x")]), exit(2, 10, 10, "execve", 0, &[])];
+        let fds = |a: i32, b: i32| [a.to_le_bytes(), b.to_le_bytes()].concat();
+        let read = |ts: u64, tid: u32, fd: u64| [enter(ts, 10, tid, "read", [fd, 1, 9, 0, 0, 0], &[]), exit(ts + 1, 10, tid, "read", 9, &[])];
+        let run = |more: Vec<Vec<u8>>| {
+            let r: Vec<Vec<u8>> = start.iter().cloned().chain(more).collect();
+            text(&r)
+        };
+        // 5 is /w/held; what reads of it, or of its number, show after each call
+        let shows = |t: &str| t.lines().filter(|l| l.contains("read(")).map(|l| l[l.find('(').unwrap() + 1..l.find(',').unwrap()].to_string()).collect::<Vec<_>>();
+        let (t, s) = run([vec![enter(3, 10, 10, "close_range", [3, 9, 0, 0, 0, 0], &[]), exit(4, 10, 10, "close_range", 0, &[]), enter(5, 10, 10, "pipe2", [1, 0, 0, 0, 0, 0], &[]), exit(6, 10, 10, "pipe2", 0, &[(0, BYTES, &fds(5, 6))])], read(7, 10, 5).to_vec()].concat());
+        assert_eq!(shows(&t), ["5<pipe:[?]>"], "{t}");
+        assert!(!t.contains("close_range") && t.contains("pipe2("), "{t}");
+        assert_eq!((s.calls, s.descriptors_unresolved, s.entries_without_exit, s.exits_without_entry), (3, 0, 0, 0));
+        // over an open number too (dup2's kernel would close it; a table the trace did not follow)
+        let (t, _) = run([vec![enter(3, 10, 10, "socketpair", [1, 1, 0, 1, 0, 0], &[]), exit(4, 10, 10, "socketpair", 0, &[(3, BYTES, &fds(5, 7))])], read(5, 10, 5).to_vec()].concat());
+        assert_eq!(shows(&t), ["5<socket:[?]>"], "{t}");
+        // refused: nothing closed; marked: closed by the exec
+        let (t, _) = run([vec![enter(3, 10, 10, "close_range", [9, 3, 0, 0, 0, 0], &[]), exit(4, 10, 10, "close_range", -22, &[])], read(5, 10, 5).to_vec()].concat());
+        assert_eq!(shows(&t), ["5</w/held>"], "{t}");
+        for (name, args) in [("close_range", [3, u32::MAX as u64, 4, 0, 0, 0]), ("ioctl", [5, 0x5451, 0, 0, 0, 0])] {
+            let (t, s) = run([vec![enter(3, 10, 10, name, args, &[]), exit(4, 10, 10, name, 0, &[])], read(5, 10, 5).to_vec(), vec![enter(7, 10, 10, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/y")]), exit(8, 10, 10, "execve", 0, &[])], read(9, 10, 5).to_vec()].concat());
+            assert_eq!(shows(&t), ["5</w/held>", "5"], "{name}: {t}");
+            assert_eq!(s.descriptors_unresolved, 1);
+        }
+        // a thread whose table is its own from its unshare, or from its close_range: what it closes
+        // the other keeps
+        let thread = [enter(3, 10, 10, "clone", [(libc::CLONE_VM | libc::CLONE_FILES | libc::CLONE_FS | libc::CLONE_THREAD | libc::CLONE_SIGHAND) as u64, 1, 0, 0, 0, 0], &[]), other(FORK, 4, 10, 10, 11, 1, 0), exit(5, 10, 10, "clone", 11, &[])];
+        for own in [vec![enter(6, 10, 11, "unshare", [libc::CLONE_FILES as u64, 0, 0, 0, 0, 0], &[]), exit(7, 10, 11, "unshare", 0, &[]), enter(8, 10, 11, "close", [5, 0, 0, 0, 0, 0], &[]), exit(9, 10, 11, "close", 0, &[])], vec![enter(8, 10, 11, "close_range", [5, 5, 2, 0, 0, 0], &[]), exit(9, 10, 11, "close_range", 0, &[])]] {
+            let (t, _) = run([thread.to_vec(), own, read(10, 10, 5).to_vec(), read(12, 11, 5).to_vec()].concat());
+            assert_eq!(shows(&t), ["5</w/held>", "5"], "{t}");
+        }
+    }
+
     /// Every byte printed before every kind of next one reads back, in a string and in a
     /// descriptor's path, and as strace 6.8 prints it (RC2 review, C8).
     #[test]
@@ -2710,7 +2823,7 @@ mod tests {
         let lines: Vec<&str> = t.lines().collect();
         assert!(lines[0].starts_with("0 1001.000000 --- aeiou: trace format 1, records aeiou_uring_sqe aeiou_uring_cqe ---"), "{t}");
         for want in [
-            "10 1001.000020 io_uring_enter(4, 2, 0, NULL, NULL, 8 <unfinished ...>",
+            "10 1001.000020 io_uring_enter(4<anon_inode:[?]>, 2, 0, NULL, NULL, 8 <unfinished ...>",
             r#"10 1001.000021 aeiou_uring_sqe(ring=4, id=1, op=IORING_OP_OPENAT, dirfd=AT_FDCWD</w>, path="d/a", flags=O_RDWR|O_CREAT, mode=0644, user_data=0x1) = 0"#,
             "10 1001.000022 aeiou_uring_cqe(ring=4, id=1, user_data=0x1, flags=0) = 7</w/d/a>",
             "10 1001.000023 aeiou_uring_sqe(ring=4, id=1, op=IORING_OP_READ, fd=7</w/d/a>, off=4096, len=131072, user_data=0x7) = 0",
