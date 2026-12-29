@@ -449,6 +449,40 @@ fn a_killed_capture_s_directory_says_what_it_is() {
     assert!(killed.contains("did not finish") && killed.contains("give another -o") && killed.contains("remove the directory"), "{killed}");
 }
 
+/// strace writes its trace with no way to say it could not but its own standard error: a trace
+/// it could not write whole is not `complete` (RC2 review, C14). A file size limit stands for a
+/// full disk.
+#[test]
+fn a_trace_strace_could_not_write_is_not_complete() {
+    let d = tmp("strace-full");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let out = d.join("cap");
+    let limited = "import os, resource, signal, sys\nsignal.signal(signal.SIGXFSZ, signal.SIG_IGN)\nresource.setrlimit(resource.RLIMIT_FSIZE, (100000, 100000))\nos.execv(sys.argv[1], sys.argv[1:])";
+    let job = format!("import os\nfor i in range(3000): os.stat({:?})", s(&root));
+    let o = Command::new("python3").args(["-c", limited, bin(), "capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "python3", "-c", &job]).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    let rec = record(&out);
+    assert_eq!(rec["complete"], false, "{}", rec["losses"]);
+    let why = rec["incomplete_because"][0].as_str().unwrap();
+    assert!(why.contains("trace.txt") && why.contains("strace"), "{why}");
+    assert!(text(&o).1.contains("THE TRACE IS INCOMPLETE"), "{}", &text(&o).1[text(&o).1.len() - 600..]);
+}
+
+/// A strace that ended before its tracees did is no whole trace either.
+#[test]
+fn a_killed_strace_s_trace_is_not_complete() {
+    let d = tmp("strace-killed");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let out = d.join("cap");
+    let o = start(Path::new(bin()), "strace", &root, &out, &[], &["sh", "-c", "kill -KILL $PPID; sleep 1"]).wait_with_output().unwrap();
+    assert!(!o.status.success());
+    let rec = record(&out);
+    assert_eq!(rec["complete"], false, "{}", text(&o).1);
+    assert!(rec["incomplete_because"][0].as_str().unwrap().contains("strace ended before"), "{}", rec["incomplete_because"]);
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }

@@ -1080,7 +1080,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `buffer`, `suggested_buffer` when any was lost, and `untraced_processes`, children the full
   tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
   not be read); `complete`, false when any event was lost, any process untraced, any
-  element of a call's array not copied, or any request left out, `incomplete_because` saying which;
+  element of a call's array not copied, or any request left out, and under strace when it wrote
+  anything to its own standard error (all it says of a trace it could not write) or its trace
+  does not end with the last process's end, `incomplete_because` saying which;
   while the capture runs, and when it was killed, the record has `in_progress` (`pid`,
   `started_ticks`, `host`, `began`), `complete` false, and what was known at the start alone
   (since 2026-12-29);

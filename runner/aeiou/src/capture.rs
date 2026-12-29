@@ -978,8 +978,49 @@ fn sha256_file(p: &Path) -> Result<(u64, String)> {
 
 fn write_json(path: &Path, v: &Value) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(v)? + "\n").with_context(|| tmp.display().to_string())?;
-    std::fs::rename(&tmp, path).with_context(|| path.display().to_string())
+    let r = std::fs::write(&tmp, serde_json::to_string_pretty(v)? + "\n").with_context(|| tmp.display().to_string());
+    let r = r.and_then(|_| std::fs::rename(&tmp, path).with_context(|| path.display().to_string()));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// The bytes strace has written beyond its trace: messages on its standard error, the only word
+/// it gives of a trace it could not write (its exit status is the command's). What its thread
+/// wrote in all is read before the trace's size, so a trace written whole is never less.
+fn strace_wrote_besides(pid: i32, trace: &Path) -> Option<u64> {
+    let io = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/io")).ok()?;
+    let wrote: u64 = io.lines().find_map(|l| l.strip_prefix("wchar: "))?.trim().parse().ok()?;
+    Some(wrote.saturating_sub(std::fs::metadata(trace).map_or(0, |m| m.len())))
+}
+
+/// Whether strace's trace ends as strace ends one: a process's end (`+++ exited with 0 +++`),
+/// the last tracee's, since strace waits for them all.
+fn ends_whole(trace: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(trace) else { return false };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let mut tail = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(512))).is_err() || f.read_to_end(&mut tail).is_err() {
+        return false;
+    }
+    let Some(body) = tail.strip_suffix(b" +++\n") else { return false };
+    let line = &body[body.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)..];
+    line.windows(5).any(|w| w == b" +++ ")
+}
+
+/// Why a trace strace wrote is not whole (`incomplete_because`): what it wrote besides
+/// (`strace_wrote_besides`, the most seen while it ran), and how the trace ends.
+fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
+    let mut why = vec![];
+    if besides > 0 {
+        why.push(format!("strace wrote {besides} byte(s) to its standard error: a write of trace.txt that failed (a full disk: \"strace: ... No space left on device\", above), which loses calls, or a warning"));
+    }
+    if !ends_whole(trace) {
+        why.push("strace ended before the processes it traced (killed), or could not write the end of trace.txt".to_string());
+    }
+    why
 }
 
 /// The signal the tool was sent, for the waiting loop (0 when none), and whether the kernel
@@ -1296,10 +1337,47 @@ fn say(msg: &str) {
     }
 }
 
+/// What `run` ends the tool with, whatever became of the capture: the command's wait status once
+/// it has ended, and whether its record was written.
+#[derive(Default)]
+struct End {
+    status: Option<i32>,
+    recorded: bool,
+}
+
 /// Run the capture: the checks, then (unless `--check`) the command under the source. The
 /// command's exit status (or the signal that ended it, raised again here once the record is
-/// written, as strace does) is the tool's.
+/// written and everything the capture changed is put back, as strace does) is the tool's, also
+/// where the record could not be written.
 pub fn run(o: Opts) -> Result<i32> {
+    let record = o.out.join("capture.json");
+    let mut end = End::default();
+    let r = capture(o, &mut end);
+    match (r, end.status) {
+        (Ok(()), None) => Ok(0),
+        (Ok(()), Some(status)) => Ok(end_as(status)),
+        (Err(e), Some(status)) if !end.recorded => {
+            say(&format!("THE CAPTURE'S RECORD COULD NOT BE WRITTEN: {e:#}; {} says in_progress and complete: false, and what was traced is kept beside it", record.display()));
+            Ok(end_as(status))
+        }
+        (Err(e), _) => Err(e),
+    }
+}
+
+/// The tool's end as the command's: its exit status, or its signal raised here.
+fn end_as(status: i32) -> i32 {
+    if libc::WIFSIGNALED(status) {
+        let sig = libc::WTERMSIG(status);
+        unsafe {
+            libc::signal(sig, libc::SIG_DFL);
+            libc::raise(sig);
+        }
+        return 128 + sig;
+    }
+    libc::WEXITSTATUS(status)
+}
+
+fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let host = hostname();
     if o.out.exists() && std::fs::read_dir(&o.out).map(|mut d| d.next().is_some()).unwrap_or(true) {
         bail!("{}", taken(&o.out));
@@ -1381,7 +1459,7 @@ pub fn run(o: Opts) -> Result<i32> {
         if let Some(j) = joined {
             finish(&j, &o, json!({"rank": o.rank, "host": host, "check": true}), None)?;
         }
-        return Ok(0);
+        return Ok(());
     }
 
     let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
@@ -1585,7 +1663,11 @@ pub fn run(o: Opts) -> Result<i32> {
     };
     let mut interrupted: Option<String> = None;
     let mut status = None;
+    let mut besides = 0;
     loop {
+        if !ebpf {
+            besides = strace_wrote_besides(pid, &trace).map_or(besides, |b| b.max(besides));
+        }
         let mut st = 0;
         // under eBPF every descendant, as strace -f waits for every tracee; the command's own
         // status is the one kept
@@ -1632,6 +1714,7 @@ pub fn run(o: Opts) -> Result<i32> {
         }
     }
     let status = status.expect("the command's status");
+    ended.status = Some(status);
     // the check taken again before fault_around_bytes is put back: the setting is the host's, and
     // another capture as root ending, or an administrator, may have changed it under this one
     let first_touch_at_end = (first_touch == Some(true)).then(|| first_touch_faults(&out).unwrap_or(false));
@@ -1733,7 +1816,10 @@ pub fn run(o: Opts) -> Result<i32> {
             .chain(if ebpf { NOT_SEEN_EBPF.iter() } else { [].iter() })
             .map(|n| if library.is_some() && n.starts_with("object-store requests") { crate::requests::NOT_SEEN } else { n }).collect::<Vec<_>>();
     // why the trace is not whole, if it is not
-    let because: Vec<String> = ebpf_rec.as_ref().map(|(l, _, s, _)| crate::ebpf::incomplete_because(l, &s.json())).unwrap_or_default();
+    let because: Vec<String> = match &ebpf_rec {
+        Some((l, _, s, _)) => crate::ebpf::incomplete_because(l, &s.json()),
+        None => strace_incomplete(besides, &trace),
+    };
     let aio_rec = aio.as_ref().map(|a| json!({"traced": a["traced"], "why": a.get("why"), "completions_at": a["layout"].get("complete")}));
     let mut rec = json!({
         "aeiou_capture": 1,
@@ -1759,7 +1845,7 @@ pub fn run(o: Opts) -> Result<i32> {
         "cache_drop": cache_drop,
         "losses": match &ebpf_rec {
             Some((l, _, _, _)) => l.clone(),
-            None => json!({"events": 0, "note": "strace loses no call: it stops the traced thread instead, and the application is slower"}),
+            None => json!({"events": 0, "note": "strace loses no call it can write: it stops the traced thread instead, and the application is slower"}),
         },
         "complete": because.is_empty(),
         "processes_traced_at_end": ebpf_rec.as_ref().map(|(_, _, _, n)| n),
@@ -1792,13 +1878,15 @@ pub fn run(o: Opts) -> Result<i32> {
     rec["aio"] = json!(aio_rec);
     rec["posix_aio"] = json!(paio.as_ref().map(|a| json!({"traced": a["traced"], "why": a.get("why"), "libraries": a["layout"].get("libraries")})));
     write_json(&out.join("capture.json"), &rec)?;
+    ended.recorded = true;
     for c in &changes {
         say(&format!("changed during the capture: {}", c.as_str().unwrap_or("")));
     }
-    if let Some((l, _, _, _)) = &ebpf_rec {
-        if !because.is_empty() {
-            say(&crate::ebpf::loss_box(l, &because));
-        }
+    if !because.is_empty() {
+        say(&match &ebpf_rec {
+            Some((l, _, _, _)) => crate::ebpf::loss_box(l, &because),
+            None => crate::ebpf::incomplete_box(&because, &[], &["-o on a disk with room for the trace, and strace left to end by itself".to_string()]),
+        });
     }
     say(&format!("written: {}", out.display()));
 
@@ -1823,16 +1911,7 @@ pub fn run(o: Opts) -> Result<i32> {
         finish(j, &o, summary, Some(&out))?;
     }
 
-    if libc::WIFSIGNALED(status) {
-        // as strace does: the command's signal ends this process too
-        let sig = libc::WTERMSIG(status);
-        unsafe {
-            libc::signal(sig, libc::SIG_DFL);
-            libc::raise(sig);
-        }
-        return Ok(128 + sig);
-    }
-    Ok(libc::WEXITSTATUS(status))
+    Ok(())
 }
 
 /// `--convert DIR`: the capture's `trace.txt` written again from its `syscalls.bin`, and its
@@ -1992,6 +2071,28 @@ mod tests {
         assert_eq!(comparable_options(&a), comparable_options(&b));
         let c = json!({"options": "rw,relatime", "super_options": "rw,vers=3"});
         assert_ne!(comparable_options(&a), comparable_options(&c));
+    }
+
+    /// How strace ends a trace, and how a cut one ends (RC2 review, C14).
+    #[test]
+    fn a_trace_strace_did_not_end_is_said_so() {
+        let t = std::env::temp_dir().join(format!("aeiou-ends-{}", std::process::id()));
+        for (body, whole) in [
+            ("7 1.5 exit_group(0) = ?\n7 1.6 +++ exited with 0 +++\n", true),
+            ("7 1.6 +++ killed by SIGKILL (core dumped) +++\n", true),
+            ("7 1.5 exit_group(0) = ?\n7 1.6 +++ exited wi", false),
+            ("7 1.6 +++ exited with 0 +++\n8 1.7 read(3, ", false),
+            ("7 1.5 close(3) = 0\n", false),
+            ("", false),
+        ] {
+            std::fs::write(&t, body).unwrap();
+            assert_eq!(ends_whole(&t), whole, "{body}");
+        }
+        std::fs::write(&t, "7 1.6 +++ exited with 0 +++\n").unwrap();
+        assert!(strace_incomplete(0, &t).is_empty());
+        assert!(strace_incomplete(9, &t)[0].contains("strace wrote 9 byte(s)"));
+        std::fs::remove_file(&t).unwrap();
+        assert_eq!(strace_incomplete(0, &t).len(), 1);
     }
 
     #[test]

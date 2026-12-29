@@ -894,3 +894,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Capture.json is made first, exclusively; a directory taken is refused, saying whether
   its capture runs, was killed, or is another host's.
 - **Evidence:** Three tests fail before and pass after.
+
+## 80. A trace strace could not write was recorded as complete
+
+- **Where:** `runner/aeiou/src/capture.rs`, the record under strace.
+- **Found by:** Review of what a full disk does.
+- **Defect:** Strace's failed writes were not looked at, so a trace cut by a full disk had
+  `complete: true`.
+- **Fix:** What strace wrote is compared with the file's size, and a trace that does not end at
+  a process's end is incomplete; the command's status is kept.
+- **Evidence:** `complete` was true before and false after. Any warning of strace's own on
+  standard error also makes a capture incomplete.
