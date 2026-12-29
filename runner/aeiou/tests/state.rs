@@ -380,6 +380,25 @@ fn a_state_is_flushed_before_its_manifest_says_so() {
     assert!(marked.len() == 1 && flushed.iter().any(|f| marked[0] < *f && *f < first[0]), "{t:#?}");
 }
 
+/// `aeiou datagen` flushes the places it wrote, not one an output namespace or a state is to have
+/// and that does not exist yet (RC2 review: the whole corpus was written, and then it failed with
+/// `opening newout: No such file or directory`).
+#[test]
+fn datagen_does_not_open_a_place_it_wrote_nothing_in() {
+    let dir = common_tmp("places");
+    let mut d = doc();
+    d["datasets"] = json!({"d": {"pattern": "ds/{id}.bin", "count": 4, "layout": "whole", "access": "map", "size": 8192, "seed": 5}});
+    d["namespaces"]["out"] = json!({"pattern": "out/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1});
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let place = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (out, kv) = (format!("out={}", place("newout")), format!("kv={}", place("newkv/a")));
+    ok(&aeiou(&["datagen", ast.to_str().unwrap(), "--root", &place("root"), "--replicas", "1", "--endpoint", &out, "--endpoint", &kv, "--progress-secs", "0.001"]));
+    let m: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("root/ds/.aeiou-dataset.json")).unwrap()).unwrap();
+    assert_eq!(m["state"], "complete");
+    assert!(!dir.join("newout").exists() && dir.join("newkv/a").join(state::MANIFEST).exists());
+}
+
 /// A marker the root's manifest says was dealt with is void: the datagen that reset the state ended
 /// between its manifest and the marker's removal (RC2 review).
 #[test]

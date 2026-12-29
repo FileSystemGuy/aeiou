@@ -692,3 +692,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Each host flushes them once its share is written, before any manifest says complete.
 - **Evidence:** Strace shows no syncfs between the last write and the manifest before, and one
   after. A power loss was not tried.
+
+## 61. Datagen wrote a whole corpus and then failed on an endpoint that did not exist yet
+
+- **Where:** `runner/aeiou/src/datagen.rs`, `flush`.
+- **Found by:** Review of the flush.
+- **Defect:** It opened every placed directory, an output namespace's among them, though datagen
+  makes only the datasets'.
+- **Fix:** It flushes the directories it wrote.
+- **Evidence:** `datagen_does_not_open_a_place_it_wrote_nothing_in` exits 1 after writing the
+  corpus before, and passes after.

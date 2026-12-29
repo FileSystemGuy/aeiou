@@ -1438,16 +1438,13 @@ fn progress_doc(plans: &[Plan<'_, '_>], tcp: Option<&Tcp>) -> Value {
     json!({"datasets": plans.iter().map(|p| (p.name.to_string(), p.note(tcp))).collect::<serde_json::Map<_, _>>()})
 }
 
-/// Flush what this rank has written: what `O_DIRECT` left to the page cache, and the metadata.
-fn flush(opts: &DatagenOpts) -> Result<()> {
-    // --root holds nothing when every dataset is an object, and may not exist
-    if opts.root.exists() {
-        syncfs(&opts.root)?;
-    }
-    for p in opts.endpoints.placed() {
-        if p.store.is_none() {
-            syncfs(&p.dir)?;
-        }
+/// Flush what this rank has written of the datasets: what `O_DIRECT` left to the page cache, and the
+/// metadata. Their directories alone, each made before the gate: `--root`, or a place a name this
+/// datagen writes nothing of was given, may not exist (a state's roots are flushed where they are
+/// made, `state.rs`).
+fn flush(plans: &[Plan<'_, '_>]) -> Result<()> {
+    for p in plans.iter().filter(|p| p.object.is_none()) {
+        syncfs(&p.root)?;
     }
     Ok(())
 }
@@ -1492,7 +1489,7 @@ impl Ticker<'_, '_, '_> {
         let rank = self.opts.rank;
         let remote = self.hosts.filter(|_| rank != 0).map(|h| h.tcp);
         let mine = progress_doc(self.plans, remote);
-        flush(self.opts)?;
+        flush(self.plans)?;
         let mut docs = BTreeMap::new();
         if let Some(h) = self.hosts {
             h.tcp.progress(&mine)?;
@@ -2135,7 +2132,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
                 written.push(w?);
             }
-            flush(opts)?;
+            flush(plans)?;
             // this host's share of the state at time zero, after its datasets (contract 0.38)
             // (every host, stopping or not: they meet in its rounds)
             let state = match &opts.state {
