@@ -7,6 +7,7 @@ import importlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import threading
@@ -322,8 +323,9 @@ exit "${FAKE_AEIOU_RC:-0}"
 
 
 FAKE_DF = r'''#!/bin/sh
-# df, the free space $FAKE_FREE_GB (GB of 10^9) wherever `df -P -B1000000000 DIR` asks
+# df, the free space `df -P -B1000000000 DIR` asks for: $FAKE_FREE_GB (GB of 10^9), or $FAKE_FREE_G3, _G4 under those
 [ "$1 $2" = "-P -B1000000000" ] || exec /usr/bin/df "$@"
+case "$3" in */g3*) FAKE_FREE_GB=${FAKE_FREE_G3:-$FAKE_FREE_GB} ;; */g4*) FAKE_FREE_GB=${FAKE_FREE_G4:-$FAKE_FREE_GB} ;; esac
 echo "Filesystem 1000000000-blocks Used Available Capacity Mounted on"
 echo "/dev/fake 99999 1 ${FAKE_FREE_GB:-20000} 1% /"
 '''
@@ -465,6 +467,8 @@ def test_a_check_and_then_all_runs_every_phase(node):
     assert r.returncode == 0, r.stderr
     for name in ("check", "compute", "floor-1", "floor-g4-1", "suite"):
         assert (tmp / "out" / name / "DONE").exists(), r.stderr
+    # each phase's files on G3 and G4 are gone when it ends, or the suite's 6 TB would not fit beside a floor's
+    assert not list((tmp / "g3").glob("*/*")) and not list((tmp / "g4").glob("*/*"))
 
 
 def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
@@ -476,8 +480,9 @@ def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
     assert "floor-1: FAILED" in r.stderr and (out / "floor-1" / "cap" / "trace.txt").exists(), r.stderr
     _sh(bad, "floor-1")
     assert (out / "floor-1.try-1" / "cap" / "trace.txt").exists() and (out / "floor-1.try-1" / "FAILED").exists()
-    r = _sh(dict(env, FAKE_FREE_GB="100"), "floor-1")
+    r = _sh(dict(env, FAKE_FREE_GB="100", FAKE_FREE_G3="9000"), "floor-1")
     assert "floor-1: done" in r.stderr, r.stderr + (out / "floor-1" / "phase.log").read_text()
+    assert not list((tmp / "g3").glob("*/*"))           # emptied when it failed, too
     assert (out / "floor-1.try-2" / "phase.log").exists() and not (out / "floor-1.try-2" / "cap" / "trace.txt").exists()
     assert (out / "floor-1.try-2" / "cap" / "capture.json").exists() and "floor-1.try-2: its trace removed" in r.stderr
     assert "nonsense" not in (out / "floor-1" / "phase.log").read_text()
@@ -485,11 +490,32 @@ def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
     assert "floor-1            done" in s and "floor-1.try-1      an earlier try: FAILED (1)" in s
 
 
+def test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs(node):
+    """G3 and G4 need LMCache's capacity as far as it fills it, the suite the case's own G3, OUT the traces: `check`
+    fails on a tier too small and says what to set, and a phase without its room is skipped with the reason."""
+    tmp, env = node
+    env.update(CORPUS="0", SEEDS="1", ROOM_S="1")
+    shape = json.loads((CASE / "shape.json").read_text())["runs"][0]
+    live = shape["bytes_written"] - shape["counts"]["unlink"] * shape["attributes"]["run_length_write"]["value"]
+    g3 = json.loads(PARAMS[1].read_text())["params"]["g3_bytes"]["default"]
+    suite_gb = int(re.search(r"^SUITE_GB=(\d+)", SH.read_text(), re.M).group(1))
+    assert max(live, 0.8 * g3) < suite_gb * 10 ** 9 < g3        # LMCache's trigger, 0.8 of the capacity, and some over
+    r = _sh(dict(env, FAKE_FREE_G3="5000", FAKE_FREE_G4="100"), "check")
+    assert r.returncode == 1 and "G3_DIR has 5000 GB free" in r.stderr and "G4_DIR has 100 GB free" in r.stderr, r.stderr
+    small = dict(env, G3_GB="1000", G4_GB="50", FAKE_FREE_G3="5000", FAKE_FREE_G4="100")
+    r = _sh(small, "check")
+    assert r.returncode == 0 and "the suite needs %d GB" % suite_gb in r.stderr, r.stderr
+    r = _sh(small, "suite")
+    assert "suite: skipped" in r.stderr and "5000 GB free" in (tmp / "out" / "suite" / "SKIPPED").read_text()
+    r = _sh(dict(env, FAKE_FREE_GB="20", FAKE_FREE_G3="9000"), "floor-1")
+    assert "floor-1: skipped" in r.stderr and "OUT has 20 GB free" in r.stderr
+    assert not (tmp / "out" / "floor-1" / "vllm.log").exists()
+
+
 def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
     """The release workflow's file filter ships `b200.sh`, its recipe, the fit it reads, and every module of the kit
     that `b200_load.py` and `read_agentx.py` import, transitively, so the kit runs from the unpacked tarball."""
     import ast
-    import re
     m = re.search(r"git ls-files workloads \| grep -E '([^']+)'", (ROOT / ".github/workflows/release.yml").read_text())
     keep = re.compile(m.group(1))
     files = subprocess.run(["git", "ls-files", "workloads"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()

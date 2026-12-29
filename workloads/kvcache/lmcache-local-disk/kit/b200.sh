@@ -27,6 +27,7 @@
 #   VLLM_ARGS, SERVER_ARGS   more flags of `vllm serve` and of `lmcache server`
 #   COMPUTE_ARGS, LOAD_ARGS  more flags of `b200_load.py compute` and `run` (a short try: LOAD_ARGS="--set measured_s=300")
 #   PORT, SPORT, PROM        vLLM's port, LMCache's, LMCache's metrics' (defaults 8000, 5555, 9400)
+#   TRACE_GB  the room a floor run's trace needs on OUT, in GB (default 75: about 1.5 h of engine at 50 GB an hour)
 #   READY_S   seconds to wait for the engine to load (default 3600)
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -47,6 +48,7 @@ HOSTS=${HOSTS:-}; RESULTS_SHARED=${RESULTS_SHARED:-}
 VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
 PORT=${PORT:-8000}; SPORT=${SPORT:-5555}; PROM=${PROM:-9400}
 READY_S=${READY_S:-3600}
+TRACE_GB=${TRACE_GB:-75}
 DRY=${DRY:-0}
 CASE=$AEIOU/workloads/kvcache/lmcache-local-disk/cases/agentx-scout-b200
 C=lmcache-local-disk/agentx-scout-b200
@@ -54,18 +56,21 @@ PARAMS="$CASE/llama4-scout.params.json $CASE/b200x8.params.json"
 HOST=$(hostname -s 2>/dev/null || hostname)
 G3=$G3_DIR/aeiou-b200-g3
 G4=$G4_DIR/aeiou-b200-g4-$HOST
+S3=$G3_DIR/aeiou-b200-suite                         # the suite's, on G3 and across HOSTS on G4
+S4=$G4_DIR/aeiou-b200-suite-$HOST
 export LMCACHE_TRACK_USAGE=false DO_NOT_TRACK=1 VLLM_NO_USAGE_STATS=1 PYTHONHASHSEED=0
 
 say() { mkdir -p "$OUT"; printf '%s b200: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/b200.log" >&2; }
 x() { say "run: $*"; [ "$DRY" = 1 ] || "$@"; }
 die() { say "error: $*"; exit 1; }
 
-# a directory this script owns, emptied: only a path under G3_DIR or G4_DIR whose last part begins aeiou-b200-
-fresh() {
+# a directory this script owns, removed: only a path under G3_DIR or G4_DIR whose last part begins aeiou-b200-
+drop() {
     case "$1" in "$G3_DIR"/aeiou-b200-*|"$G4_DIR"/aeiou-b200-*) ;; *) die "refusing to empty $1" ;; esac
-    [ "$DRY" = 1 ] && { say "run: empty $1"; return 0; }
-    rm -rf "$1" && mkdir -p "$1"
+    [ "$DRY" = 1 ] && return 0
+    rm -rf "$1"
 }
+fresh() { drop "$1" || return 1; say "run: empty $1"; [ "$DRY" = 1 ] || mkdir -p "$1"; }   # and made anew
 
 # the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
 stack() { # MODE DIR
@@ -134,8 +139,37 @@ hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$
 
 free_gb() { df -P -B1000000000 "$1" | awk 'NR==2{print $4}'; }        # GB of 10^9 free where DIR is
 
+# What a phase needs, in GB of 10^9. LMCache's max_capacity_gb is in 2^30 bytes and it evicts from 0.8 of it, checked
+# each second while a floor stores about 4 GB a second: 0.83 of it. The suite's G3 is the case's own whatever G3_GB is:
+# 7.68 TB, so 6.4 (shape.json: 6.05 TB left at the end of the run)
+SUITE_GB=6400
+tier_gb() { awk -v g="$1" 'BEGIN{printf "%d", g * 1.073741824 * 0.83 + 1}'; }
+# DIR's room: what is free, and, when that is under GB, what this script's own directories there hold
+room() { # DIR GB OWN...
+    have=$(free_gb "$1"); need=$2; shift 2
+    if [ "${have:-0}" -lt "$need" ]; then
+        for o in "$@"; do [ -d "$o" ] && have=$((have + $(du -s -B1000000000 "$o" 2>/dev/null | awk '{print $1 + 0}'))); done
+    fi
+    echo "$have"
+}
+# why phase NAME has not the room it needs, or nothing
+lacks() { # NAME
+    [ "$DRY" = 1 ] && return 0
+    case "$1" in
+        floor-*) n=$(tier_gb "$G3_GB"); f=$(room "$G3_DIR" "$n" "$G3" "$S3")
+            [ "$f" -ge "$n" ] || echo "G3_DIR has $f GB free, $1 needs $n (or set G3_GB to at most $((f * 100 / 90)))" ;;
+        suite) f=$(room "$G3_DIR" "$SUITE_GB" "$G3" "$S3")
+            [ "$f" -ge "$SUITE_GB" ] || echo "G3_DIR has $f GB free, the suite needs $SUITE_GB GB, the case's G3 filled" ;;
+    esac
+    case "$1" in floor-g4-*) n=$(tier_gb "$G4_GB"); f=$(room "$G4_DIR" "$n" "$G4" "$S4")
+        [ "$f" -ge "$n" ] || echo "G4_DIR has $f GB free, $1 needs $n (or set G4_GB to at most $((f * 100 / 90)))" ;; esac
+    case "$1" in floor-*) f=$(free_gb "$OUT")
+        [ "$f" -ge "$TRACE_GB" ] || echo "OUT has $f GB free, a floor run's trace needs $TRACE_GB (TRACE_GB)" ;; esac
+}
+# this script's directories on G3 and G4 removed, before a phase and after it: no two phases' files fit side by side
+clear_tiers() { for g in "$G3" "$S3" "$G4" "$S4"; do [ ! -d "$g" ] || drop "$g" || return 1; done; }
+
 # the floor runs of `all`, by phase name, and the GB their traces still need on OUT
-TRACE_GB=75                                         # a floor run's trace: about 1.5 h of engine at 50 GB an hour
 floors() {
     echo "floor-${SEEDS%% *} floor-g4-${SEEDS%% *}"
     [ "$CORPUS" = 1 ] && echo "floor-corpus-${SEEDS%% *}"
@@ -165,11 +199,20 @@ phase() { # NAME HOURS FUNC ARGS...
         say "$name: skipped, $(cat "$d/SKIPPED")"; return 0
     fi
     aside "$d" || return 1
+    clear_tiers || return 1
+    n=0; while why=$(lacks "$name"); [ -n "$why" ] && [ $n -lt "${ROOM_S:-600}" ]; do
+        [ $n -gt 0 ] || say "$name: waiting up to ${ROOM_S:-600} s for room, a file system may free it late: $why"
+        sleep "${POLL_S:-10}"; n=$((n + ${POLL_S:-10}))
+    done
+    if [ -n "$why" ]; then
+        mkdir -p "$d"; echo "room: $why" > "$d/SKIPPED"; say "$name: skipped, $(cat "$d/SKIPPED")"; return 0
+    fi
     mkdir -p "$d"; rm -f "$d/FAILED" "$d/SKIPPED"
     say "$name: start (about $h h)"
     if [ "$DRY" = 1 ]; then log=/dev/stderr; else log=$d/phase.log; fi
     if ( "$@" "$d" ) >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"
     else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; fi
+    clear_tiers
     pack_results
 }
 
@@ -207,7 +250,7 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
 }
 
 ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and across HOSTS on G4 when given
-    d=$1; s=$G3_DIR/aeiou-b200-suite
+    d=$1; s=$S3
     x "$BIN/aeiou" dry-run --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 > "$d/dry-run.txt" || return 1
     fresh "$s" || return 1
     x "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas 1 --seed 1 --root "$s" || return 1
@@ -217,7 +260,11 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     if [ -n "$HOSTS" ] && [ -z "$RESULTS_SHARED" ]; then
         say "suite: HOSTS without RESULTS_SHARED: the run across nodes is left out"
     elif [ -n "$HOSTS" ]; then
-        n=$(echo $HOSTS | wc -w); s4=$G4_DIR/aeiou-b200-suite
+        n=$(echo $HOSTS | wc -w); s4=$S4
+        drop "$s"
+        if [ "$DRY" != 1 ] && [ "$(room "$G4_DIR" $((n * SUITE_GB)) "$G4" "$s4")" -lt $((n * SUITE_GB)) ]; then
+            say "suite: G4_DIR has not the $((n * SUITE_GB)) GB free the run across $n nodes needs: it is left out"; return $rc
+        fi
         fresh "$s4" || return 1
         # shellcheck disable=SC2086
         x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
@@ -269,6 +316,9 @@ check() {
         [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"
         nvidia-smi --query-gpu=name --format=csv,noheader | grep -q B200 || say "check: warning: the GPUs are not B200s: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
     else fail "nvidia-smi is not on PATH"; fi
+    if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
+        why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
+    fi
     [ $bad = 0 ] || return 1
     mkdir -p "$OUT/check"
     rm -rf "$OUT/check/DONE" "$OUT/check/cap"       # an earlier check's: a capture directory is new or empty
@@ -281,10 +331,9 @@ check() {
     } > "$OUT/check/node.txt" 2>&1
     grep -q '^vllm 0.30.0' "$OUT/check/node.txt" || say "check: warning: vLLM is not 0.30.0, the version the kit was written against"
     grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"
-    free_gb=$(df -P -BG "$G3_DIR" | awk 'NR==2{sub("G","",$4); print $4}')
-    [ "$free_gb" -ge "$G3_GB" ] || say "check: warning: G3_DIR has $free_gb GB free, less than G3_GB $G3_GB: LMCache will fill it first"
-    out_gb=$(df -P -BG "$OUT" | awk 'NR==2{sub("G","",$4); print $4}')
-    [ "$out_gb" -ge 500 ] || say "check: warning: OUT has $out_gb GB free; the traces take about 50 GB an hour of engine"
+    [ "$(free_gb "$OUT")" -ge "$(traces_need)" ] ||
+        say "check: warning: OUT has $(free_gb "$OUT") GB free, the traces still to come need about $(traces_need): the floor runs past it will be skipped"
+    why=$(lacks suite); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
     mkdir -p "$G3"
     x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
     date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/check/DONE"

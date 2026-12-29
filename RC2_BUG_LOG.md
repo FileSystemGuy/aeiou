@@ -35,3 +35,19 @@ from the tag. A fix that moves a published number is not here until the user has
   to come. The samples' file starts anew. B200.md says so.
 - **Evidence:** `test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done` fails with the old
   script (no `floor-1.try-1`) and passes with the new; test_b200.py: 17 passed.
+
+## 3. `b200.sh` left G3 full, so the suite had no room after the floors
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `fresh`, `phase`, `ph_suite`,
+  `check`; `B200.md`.
+- **Found by:** review of the kit, with the sizes of the case's shape.json.
+- **Defect:** Nothing emptied a phase's directory when it ended, and the next phase emptied only
+  its own: about 6 TB of a floor's chunks stood while the suite wrote 6 TB beside them, on a
+  disk B200.md said needs 7.68 TB.
+- **Fix:** The kit's own directories on G3 and G4 are removed before and after every phase,
+  failed ones too, once its metrics are made. What each phase needs is worked out; `check` fails
+  on a tier too small and says what to set, and a phase without its room is skipped with the
+  reason. B200.md's figures corrected.
+- **Evidence:** `test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs`
+  fails with the old script and passes with the new. The terabytes themselves were not written:
+  the free space is a stand-in `df`'s.
