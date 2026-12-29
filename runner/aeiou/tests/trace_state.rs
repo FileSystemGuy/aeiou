@@ -174,3 +174,55 @@ fn a_file_renamed_into_the_root_while_open_is_replayed_where_it_was_written() {
     no_open_missing(&h);
     assert_eq!(writes(&l), [0, 100]);
 }
+
+const LOG: &str = r#"openat(AT_FDCWD</d>, "/d/log", O_WRONLY|O_CREAT|O_TRUNC|O_APPEND, 0644)"#;
+
+#[test]
+fn an_append_goes_to_its_file_s_end_whatever_its_name_has_become() {
+    // a log rotated by unlink: the old file's end and the new one's
+    let (_, l) = exported("rotated", "/d", &strace(&[
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        r#"unlink("/d/log") = 0"#,
+        &format!("{LOG} = 4</d/log>"),
+        r#"write(3</d/log>(deleted), ""..., 50) = 50"#,
+        r#"write(4</d/log>, ""..., 50) = 50"#,
+        r#"write(3</d/log>(deleted), ""..., 50) = 50"#,
+    ]));
+    assert_eq!(writes(&l), [0, 100, 0, 150]);
+
+    // rotated by rename, over an older one still open, and the new one made as before
+    let (_, l) = exported("rotated-rename", "/d", &strace(&[
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        r#"rename("/d/log", "/d/log.1") = 0"#,
+        &format!("{LOG} = 4</d/log>"),
+        r#"write(4</d/log>, ""..., 7) = 7"#,
+        r#"write(3</d/log.1>, ""..., 50) = 50"#,
+        r#"rename("/d/log", "/d/log.1") = 0"#,
+        r#"write(3</d/log.1>(deleted), ""..., 50) = 50"#,
+        r#"write(4</d/log.1>, ""..., 50) = 50"#,
+        // appended through another open by its new name
+        r#"openat(AT_FDCWD</d>, "/d/log.1", O_WRONLY|O_APPEND) = 5</d/log.1>"#,
+        r#"write(5</d/log.1>, ""..., 5) = 5"#,
+        r#"write(4</d/log.1>, ""..., 5) = 5"#,
+    ]));
+    assert_eq!(writes(&l), [0, 0, 100, 150, 7, 57, 62]);
+
+    // one file under two names; a rename of one over the other does nothing
+    let (h, l) = exported("hard-link", "/d", &strace(&[
+        &format!("{LOG} = 3</d/log>"),
+        r#"write(3</d/log>, ""..., 100) = 100"#,
+        r#"link("/d/log", "/d/l2") = 0"#,
+        r#"linkat(AT_FDCWD</d>, "l2", AT_FDCWD</d>, "l3", 0) = 0"#,
+        r#"rename("/d/log", "/d/l2") = 0"#,
+        r#"unlink("/d/log") = 0"#,
+        r#"openat(AT_FDCWD</d>, "/d/l3", O_WRONLY|O_APPEND) = 4</d/l3>"#,
+        r#"write(4</d/l3>, ""..., 10) = 10"#,
+        r#"write(3</d/log>(deleted), ""..., 10) = 10"#,
+        r#"truncate("/d/l2", 5) = 0"#,
+        r#"write(3</d/log>(deleted), ""..., 10) = 10"#,
+    ]));
+    assert!(h["notes"].get("append_to_unknown_size").is_none(), "{h}");
+    assert_eq!(writes(&l), [0, 100, 110, 5]);
+}

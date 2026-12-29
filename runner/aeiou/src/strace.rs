@@ -25,7 +25,7 @@
 //! do; DESIGN_REVIEW.md §3.98) and page faults on a mapping. The trace is read once, in a stream; the state is per
 //! descriptor, per thread, and per path under the roots, never per call.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::rc::{Rc, Weak};
@@ -725,9 +725,22 @@ pub struct Name {
     was: Option<Rc<str>>,
     /// No longer in its directory: only the opens that hold it reach the file by it.
     gone: bool,
+    /// The size of its file: one for every name a hard link gave the file.
+    size: Size,
 }
 
 type NameRef = Rc<RefCell<Name>>;
+
+/// A file's size where the trace made it known (created, truncated since), kept as its writes
+/// extend it: an append's base.
+type Size = Rc<Cell<Option<i64>>>;
+
+/// A write of `n` bytes at `off` done: the file of a known size reaches at least its end.
+fn grown(size: &Option<Size>, off: i64, n: i64) {
+    if let (Some(s), true) = (size, n > 0 && off >= 0) {
+        s.set(s.get().map(|e| e.max(off + n)));
+    }
+}
 
 /// `path`, below `from`, as it is with `from` renamed `to`; `None` when it is not below it.
 fn moved(path: &str, from: &str, to: &str) -> Option<String> {
@@ -769,6 +782,10 @@ fn run_path(f: &Option<FileRef>, p: &str) -> Rc<str> {
 impl File {
     fn path(&self) -> Option<String> {
         self.name.as_ref().map(|n| n.borrow().path.to_string())
+    }
+
+    fn size(&self) -> Option<Size> {
+        self.name.as_ref().map(|n| n.borrow().size.clone())
     }
 
     /// Whether a descriptor printed as `path` is this file's: by its name, by the one before its
@@ -884,6 +901,7 @@ struct Waiting {
     tid: i64,
     path: Rc<str>,
     file: Option<u64>,
+    size: Option<Size>,
     off: i64,
     nbytes: i64,
     member: Option<(usize, usize)>,
@@ -944,8 +962,9 @@ pub struct Tracer {
     parent: HashMap<i64, i64>,
     instance_of: HashMap<i64, Option<i64>>,
     cwds: HashMap<i64, NameRef>,
-    /// The names in their directories, by path: those an open holds, the others dropped when
-    /// there are twice as many as at the last look (`name`).
+    /// The names in their directories, by path: those an open holds and those of a file whose
+    /// size is known or that has another name, the others dropped when there are twice as many
+    /// as at the last look (`name`).
     names: BTreeMap<Rc<str>, NameRef>,
     names_kept: usize,
     /// The names no longer in a directory that an open still holds: a rename of a directory
@@ -992,9 +1011,6 @@ pub struct Tracer {
     pub notes: BTreeMap<String, u64>,
     pub tids: std::collections::HashSet<i64>,
     under_cache: HashMap<String, Option<String>>,
-    /// The size of each file under the roots the trace made known (created, truncated, or
-    /// renamed into place since), kept as its writes extend it: an `O_APPEND` write's base.
-    extent: HashMap<String, i64>,
     /// The address ranges `mmap` returned for files under a root (start → length), so a call
     /// that names only an address can be told to be on one
     maps: BTreeMap<u64, u64>,
@@ -1046,7 +1062,6 @@ impl Tracer {
             notes: BTreeMap::new(),
             tids: Default::default(),
             under_cache: HashMap::new(),
-            extent: HashMap::new(),
             maps: BTreeMap::new(),
             ret_addr: None,
             seen: Seen::default(),
@@ -1224,11 +1239,11 @@ impl Tracer {
             return n.clone();
         }
         if self.names.len() >= 1024.max(2 * self.names_kept) {
-            self.names.retain(|_, n| Rc::strong_count(n) > 1);
+            self.names.retain(|_, n| Rc::strong_count(n) > 1 || n.borrow().size.get().is_some() || Rc::strong_count(&n.borrow().size) > 1);
             self.names_kept = self.names.len();
         }
         let k: Rc<str> = k.into();
-        let n = Rc::new(RefCell::new(Name { path: k.clone(), was: None, gone: false }));
+        let n = Rc::new(RefCell::new(Name { path: k.clone(), was: None, gone: false, size: Rc::new(Cell::new(None)) }));
         self.names.insert(k, n.clone());
         n
     }
@@ -1254,6 +1269,21 @@ impl Tracer {
         self.names.remove(path).into_iter().chain(below.iter().filter_map(|k| self.names.remove(k)).collect::<Vec<_>>()).collect()
     }
 
+    /// A hard link made: another name of `from`'s file.
+    fn link_name(&mut self, from: &str, to: &str) {
+        let size = self.name(from).borrow().size.clone();
+        self.unname(to);
+        self.name(to).borrow_mut().size = size;
+    }
+
+    /// Whether the two paths are two names of one file: a rename of one to the other does nothing.
+    fn one_file(&self, a: &str, b: &str) -> bool {
+        match (self.names.get(a), self.names.get(b)) {
+            (Some(a), Some(b)) => Rc::ptr_eq(&a.borrow().size, &b.borrow().size),
+            _ => false,
+        }
+    }
+
     /// A rename done: what `from` named, and all below it, is at `to`; what `to` named is gone,
     /// or, under `exchange`, at `from`.
     fn rename_names(&mut self, from: Option<String>, to: Option<String>, exchange: bool) {
@@ -1263,7 +1293,7 @@ impl Tracer {
             (_, Some(t)) => return self.unname(&t),
             _ => return,
         };
-        if from == to {
+        if from == to || self.one_file(&from, &to) {
             return;
         }
         let there = self.take_names(&to);
@@ -1626,6 +1656,17 @@ impl Tracer {
         }
         let name = &body[..i];
         if !handled(name) {
+            if let ("link" | "linkat", Some((k, r))) = (name, ret_split(body)) {
+                if ret_token(&body[r..]).is_some_and(|t| t.0 == "0") {
+                    let (d, p) = if name == "link" { (None, 0) } else { (Some(0), 1) };
+                    let a = split_args(&body[i + 1..k]);
+                    let at = |d: Option<usize>, p: usize| (d.and_then(|d| a.get(d)).cloned(), a.get(p).and_then(|x| c_string(x)).filter(|x| !x.is_empty()));
+                    let ((d, p), (e, q)) = (at(d, p), at(d.map(|d| d + 2), 2 * p + 1));
+                    if let (Some(from), Some(to)) = (self.resolved(tid, d.as_deref(), p), self.resolved(tid, e.as_deref(), q)) {
+                        self.link_name(&from, &to);
+                    }
+                }
+            }
             if let Some((k, r)) = ret_split(body).filter(|&(k, _)| may_name_a_path(name, &body[i..k])) {
                 let args = split_args(&body[i + 1..k]);
                 self.ret_addr = address(&body[r..]);
@@ -1726,6 +1767,7 @@ impl Tracer {
             let f = self.file(tid, fd, path.as_deref());
             let fp = path.or_else(|| f.as_ref().and_then(|f| f.borrow().path()));
             if let Some(p) = self.under(fp.as_deref()) {
+                let size = f.as_ref().and_then(|f| f.borrow().size());
                 let int = |k: &str| args.get(k).and_then(|v| int0(v));
                 let held = f.as_ref().and_then(|f| f.borrow().file);
                 // a vectored request's length is its result's (the probe copies no iovec)
@@ -1737,7 +1779,7 @@ impl Tracer {
                         cur = Some(f.clone());
                     }
                 }
-                data = Some(Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, off, nbytes, member: None });
+                data = Some(Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off, nbytes, member: None });
                 self.uring_batch.entry(tid).or_default().push(key.clone());
             }
         }
@@ -1830,10 +1872,8 @@ impl Tracer {
             // a request of no length the probe saw (vectored, or a buffer the kernel picks) is its result's
             let len = if w.nbytes < 0 || (w.nbytes == 0 && n > 0) { n } else { w.nbytes };
             self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, len, n)?;
-            if w.kind == W && n > 0 && w.off >= 0 {
-                if let Some(e) = self.extent.get_mut(&*w.path) {
-                    *e = (*e).max(w.off + n);
-                }
+            if w.kind == W {
+                grown(&w.size, w.off, n);
             }
             if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                 ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
@@ -1916,10 +1956,8 @@ impl Tracer {
         }
         let n = ret.max(0);
         self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, n)?;
-        if w.kind == W && n > 0 {
-            if let Some(e) = self.extent.get_mut(&*w.path) {
-                *e = (*e).max(w.off + n);
-            }
+        if w.kind == W {
+            grown(&w.size, w.off, n);
         }
         if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
             ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
@@ -1975,7 +2013,8 @@ impl Tracer {
                 let int = |key: &str| r.get(key).and_then(|v| int0(v)).unwrap_or(-1);
                 let held = f.as_ref().and_then(|f| f.borrow().file);
                 req.append = !read && f.as_ref().is_some_and(|f| f.borrow().append);
-                let w = Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, off: int("off"), nbytes: int("len"), member: None };
+                let size = f.as_ref().and_then(|f| f.borrow().size());
+                let w = Waiting { kind: if read { R } else { W }, inst, tid, path: run_path(&f, &p), file: held, size, off: int("off"), nbytes: int("len"), member: None };
                 if let Some(Ok(Some(oid))) = self.export.is_some().then(|| self.oid_or_note(f.as_ref(), if read { "read" } else { "write" }, (tid, issued, issued))) {
                     mem.push((if read { "read" } else { "write" }, oid, w.off, w.nbytes));
                     at.push(id.clone());
@@ -2023,12 +2062,10 @@ impl Tracer {
         self.paio_uncollected.insert(id.to_string());
         if let Some(w) = p.data {
             let n = ret.max(0);
-            let off = if p.append { self.extent.get(&*w.path).copied().unwrap_or(w.off) } else { w.off };
+            let off = w.size.as_ref().filter(|_| p.append).and_then(|s| s.get()).unwrap_or(w.off);
             self.data(w.kind, w.inst, w.tid, &w.path, w.file, off, w.nbytes, n)?;
-            if w.kind == W && n > 0 && off >= 0 {
-                if let Some(e) = self.extent.get_mut(&*w.path) {
-                    *e = (*e).max(off + n);
-                }
+            if w.kind == W {
+                grown(&w.size, off, n);
             }
             if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                 ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
@@ -2200,20 +2237,22 @@ impl Tracer {
             let p = self.under(path.as_deref());
             let mut f = None;
             if ret >= 0 {
-                if let Some(p) = &p {
-                    if flags.contains("O_TRUNC") || (flags.contains("O_CREAT") && flags.contains("O_EXCL")) {
-                        self.extent.insert(p.clone(), 0);
-                    }
-                    if flags.contains("O_APPEND") && !self.extent.contains_key(p) {
-                        self.note("append_to_unknown_size", 1);
-                    }
-                }
                 if let Some(at) = path.as_deref().filter(|_| flags.contains("O_CREAT") && flags.contains("O_EXCL")) {
                     // there was no file there, whatever the trace showed there before
                     self.unname(at);
                 }
                 let file = new_file(path.as_deref().map(|p| self.name(p)), 0, flags.contains("O_APPEND"));
                 file.borrow_mut().outside = p.is_none();
+                if let Some(size) = file.borrow().size() {
+                    // known from here on under a root; elsewhere kept where it is known already
+                    let empty = flags.contains("O_TRUNC") || (flags.contains("O_CREAT") && flags.contains("O_EXCL"));
+                    if empty && (p.is_some() || size.get().is_some()) {
+                        size.set(Some(0));
+                    }
+                    if p.is_some() && flags.contains("O_APPEND") && size.get().is_none() {
+                        self.note("append_to_unknown_size", 1);
+                    }
+                }
                 file.borrow_mut().opened = p.as_deref().map(Into::into);
                 if let (Some(p), Some(m)) = (&p, self.metrics.as_mut()) {
                     // what a path holds (FS_API_SWEEP.md S-18): the open holds the file its name is
@@ -2368,10 +2407,8 @@ impl Tracer {
             // `pwritev2`'s `RWF_APPEND` appends as `O_APPEND` does, for this call only
             let rwf_append = name == "pwritev2" && a.get(4).is_some_and(|fl| fl.split('|').any(|x| x.trim() == "RWF_APPEND"));
             let append = kind == W && (rwf_append || f.as_ref().is_some_and(|f| f.borrow().append));
-            let base = match (&p, &f) {
-                (Some(p), Some(_)) if append => self.extent.get(p).copied(),
-                _ => None,
-            };
+            let size = f.as_ref().and_then(|f| f.borrow().size());
+            let base = size.as_ref().filter(|_| append).and_then(|s| s.get());
             if let (true, None, Some(_), Some(_)) = (rwf_append, base, &p, inst) {
                 self.note("append_to_unknown_size", 1);
             }
@@ -2392,12 +2429,8 @@ impl Tracer {
                     f.borrow_mut().pos += ret;
                 }
             }
-            if kind == W && ret > 0 && offset >= 0 {
-                if let Some(p) = &p {
-                    if let Some(e) = self.extent.get_mut(p) {
-                        *e = (*e).max(offset + ret);
-                    }
-                }
+            if kind == W {
+                grown(&size, offset, ret);
             }
             if let (Some(inst), Some(p)) = (inst, &p) {
                 self.end_chain(tid);
@@ -2463,7 +2496,7 @@ impl Tracer {
             }
             // the kernel takes the first `ret` requests of the array and none past them
             let taken = ret.max(0) as usize;
-            let mut got: Vec<(usize, String, usize, Rc<str>, Option<u64>, i64, i64)> = Vec::new();
+            let mut got: Vec<(usize, String, usize, Rc<str>, Option<u64>, Option<Size>, i64, i64)> = Vec::new();
             for (k, cb) in cbs.iter().take(taken).enumerate() {
                 let path = cb.path.clone().filter(|p| !p.is_empty());
                 let f = self.file(tid, Some(cb.fd), path.as_deref());
@@ -2474,7 +2507,8 @@ impl Tracer {
                     continue;
                 };
                 let held = f.as_ref().and_then(|f| f.borrow().file);
-                got.push((k, cb.data.clone(), if read { R } else { W }, run_path(&f, &p), held, cb.offset, cb.nbytes));
+                let size = f.as_ref().and_then(|f| f.borrow().size());
+                got.push((k, cb.data.clone(), if read { R } else { W }, run_path(&f, &p), held, size, cb.offset, cb.nbytes));
             }
             let Some(inst) = inst else { return Ok(()) };
             if got.is_empty() || ret <= 0 {
@@ -2522,16 +2556,16 @@ impl Tracer {
                 // counted at its completion (`aeiou_aio_complete`), once its `aeiou_aio_issue`
                 // numbers it; a request of the thread's call before that none numbered was lost
                 let mut take = HashMap::new();
-                for (j, (k, _, kind, p, file, off, nbytes)) in got.into_iter().enumerate() {
+                for (j, (k, _, kind, p, file, size, off, nbytes)) in got.into_iter().enumerate() {
                     let member = members.as_ref().and_then(|m| m.get(j).copied());
-                    take.insert(k, Waiting { kind, inst, tid, path: p, file, off, nbytes, member });
+                    take.insert(k, Waiting { kind, inst, tid, path: p, file, size, off, nbytes, member });
                 }
                 if let Some((_, old)) = self.aio_members.insert(tid, (ctx, take)) {
                     self.assume_complete(old.into_values().collect())?;
                 }
                 return Ok(());
             }
-            for (j, (_, data, kind, p, file, off, nbytes)) in got.into_iter().enumerate() {
+            for (j, (_, data, kind, p, file, size, off, nbytes)) in got.into_iter().enumerate() {
                 // counted when its result is reaped (`io_getevents`), with the bytes it moved
                 let member = members.as_ref().and_then(|m| m.get(j).copied());
                 let seq = &mut self.aio_seq;
@@ -2542,7 +2576,7 @@ impl Tracer {
                         (*seq, Vec::new())
                     })
                     .1
-                    .push(Waiting { kind, inst, tid, path: p, file, off, nbytes, member });
+                    .push(Waiting { kind, inst, tid, path: p, file, size, off, nbytes, member });
             }
             return Ok(());
         }
@@ -2572,10 +2606,8 @@ impl Tracer {
                     self.aio.remove(&key);
                 }
                 self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, res.max(0))?;
-                if w.kind == W && res > 0 {
-                    if let Some(e) = self.extent.get_mut(&*w.path) {
-                        *e = (*e).max(w.off + res);
-                    }
+                if w.kind == W {
+                    grown(&w.size, w.off, res);
                 }
                 if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                     ex.member_ret(m, if res >= 0 { json!(res) } else { json!(errno_name(-res)) });
@@ -2603,8 +2635,8 @@ impl Tracer {
                     m.m.fallocated(held, o, l, mode);
                 }
             }
-            if let (0, Some(p)) = (ret, &p) {
-                if self.extent.contains_key(p) {
+            if let (0, Some(size)) = (ret, f.as_ref().and_then(|f| f.borrow().size())) {
+                if let Some(now) = size.get() {
                     let v = match name {
                         "ftruncate" => Some(a.get(1).and_then(|x| int0(x))),
                         // the size a mode leaves: a hole punched, a range kept, leaves it; a range
@@ -2612,20 +2644,14 @@ impl Tracer {
                         "fallocate" if a.get(1).is_some_and(|m| m.contains("COLLAPSE_RANGE") || m.contains("INSERT_RANGE")) => Some(None),
                         "fallocate" if a.get(1).is_some_and(|m| m == "0" || (m == "FALLOC_FL_ZERO_RANGE")) => {
                             Some(match (a.get(2).and_then(|x| int0(x)), a.get(3).and_then(|x| int0(x))) {
-                                (Some(o), Some(l)) => Some(self.extent[p].max(o + l)),
+                                (Some(o), Some(l)) => Some(now.max(o + l)),
                                 _ => None,
                             })
                         }
                         _ => None,
                     };
-                    match v {
-                        Some(Some(n)) => {
-                            self.extent.insert(p.clone(), n);
-                        }
-                        Some(None) => {
-                            self.extent.remove(p);
-                        }
-                        None => {}
+                    if let Some(v) = v {
+                        size.set(v);
                     }
                 }
             }
@@ -2676,8 +2702,15 @@ impl Tracer {
             // renameat2's flags (exchange, no-replace, whiteout): no rename of the trace file's
             // yet (FS_API_SWEEP.md S-27, S-40)
             let flags = (name == "renameat2").then(|| a.get(4).map(|f| f.trim()).filter(|f| *f != "0")).flatten();
-            if let (0, Some(p)) = (ret, &p) {
-                self.known_size(tid, name, kind, p, a, di, pi);
+            if let (0, "truncate", Some(at)) = (ret, kind, &path) {
+                // the size known from here on, as an open that truncates makes it
+                if p.is_some() || self.names.contains_key(name_key(at).as_str()) {
+                    let n = self.name(at);
+                    let size = n.borrow().size.clone();
+                    if p.is_some() || size.get().is_some() {
+                        size.set(a.get(pi + 1).and_then(|x| int0(x)));
+                    }
+                }
             }
             if kind == "rename" {
                 if !self.renamed.remove(&tid) && ret == 0 {
@@ -2739,47 +2772,6 @@ impl Tracer {
         let d = if di.is_some() { Some(a[j - 1].clone()) } else { None };
         let r = self.resolve(tid, d.as_deref(), c_string(&a[j]));
         self.under(r.as_deref())
-    }
-
-    /// What a successful path call does to the sizes the trace knows (`extent`).
-    #[allow(clippy::too_many_arguments)]
-    fn known_size(&mut self, tid: i64, name: &str, kind: &str, p: &str, a: &[String], di: Option<usize>, pi: usize) {
-        if kind == "unlink" {
-            self.extent.remove(p);
-        } else if name == "truncate" {
-            match a.get(pi + 1).and_then(|x| int0(x)) {
-                Some(n) => {
-                    self.extent.insert(p.to_string(), n);
-                }
-                None => {
-                    self.extent.remove(p);
-                }
-            }
-        } else if kind == "rename" {
-            let to = self.rename_target(tid, a, di, pi);
-            if let (true, Some(to)) = (name == "renameat2" && a.get(4).is_some_and(|f| f.contains("RENAME_EXCHANGE")), &to) {
-                // the two names trade files
-                let (x, y) = (self.extent.remove(p), self.extent.remove(to));
-                if let Some(y) = y {
-                    self.extent.insert(p.to_string(), y);
-                }
-                if let Some(x) = x {
-                    self.extent.insert(to.clone(), x);
-                }
-                return;
-            }
-            let size = self.extent.remove(p);
-            if let Some(to) = to {
-                match size {
-                    None => {
-                        self.extent.remove(&to);
-                    }
-                    Some(s) => {
-                        self.extent.insert(to, s);
-                    }
-                }
-            }
-        }
     }
 
     pub fn finish(&mut self) -> Result<()> {

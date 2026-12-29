@@ -474,3 +474,12 @@ from the tag. A fix that moves a published number is not here until the user has
   exchange, and in flight, and NFS's `.nfs` names.
 - **Evidence:** With renames in them nearly all of the 150 traces were wrong before and none is
   after. Not followed: a rename through a symlinked path or by io_uring.
+
+## 40. An append after an unlink, a rename over a file, or a hard link was placed at another file's end
+
+- **Where:** `runner/aeiou/src/strace.rs`, the known sizes.
+- **Found by:** The same model.
+- **Defect:** The size was kept by path, so a new file of an old name began at the old one's
+  end, and a file's second name had none.
+- **Fix:** The size is the file's, whatever its names.
+- **Evidence:** The model's traces of unlinks, renames, and links: wrong before, 0 of 150 after.

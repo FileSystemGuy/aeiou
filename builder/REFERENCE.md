@@ -808,8 +808,10 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   and renamed in gets a synthesized open, its calls exported positioned. An `O_APPEND` write goes to the end
   of the file wherever the trace knows the file's size: from an open that truncated or
   exclusively created it, or a `creat`, kept through `ftruncate`, `truncate`, `fallocate`,
-  every write that extends it, and a `rename`, and lost at an `unlink` (2026-10-14, RC1
-  review). An `O_APPEND` write to a file whose size the trace cannot know has an unknown
+  and every write that extends it. The size is the file's, not its name's: it goes with the
+  file through a `rename` and a hard link, and stays with the opens that hold it after an
+  `unlink`, a new file under the name having its own (2026-12-29, RC2 review: it was kept by
+  path, so a rotated log's appends went to the wrong file's end). An `O_APPEND` write to a file whose size the trace cannot know has an unknown
   base (`append_to_unknown_size`, per open; counted from 0).
 - **Order.** The order in which calls returned (the order of the trace's lines). A trace
   has a real order; the dry run has the round-robin of §10. Only reuse distance depends on it.

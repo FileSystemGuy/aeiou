@@ -102,7 +102,7 @@ open (a rename of it or of a directory above it, an unlink); a file renamed out 
 outside it from there on. An `O_APPEND` write, and a `pwritev2` with
 `RWF_APPEND`, goes to the end of the file, moving the position there only if the call names no
 offset (a `pwrite` never moves it), wherever the trace knows the file's size (from an open that truncated or created it, kept
-through every call that changes it); where it cannot, the write is counted from 0 and noted
+through every call that changes it, whatever names the file has or loses); where it cannot, the write is counted from 0 and noted
 (`append_to_unknown_size`). The requests of one `io_submit` are a fan-out,
 reaped by the matching `io_getevents`: its reads and writes, vectored ones by their iovecs'
 bytes, among the first as many as the call returned (the kernel takes no request past them);
