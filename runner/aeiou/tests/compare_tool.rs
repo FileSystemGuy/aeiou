@@ -336,6 +336,57 @@ fn the_runners_own_io_on_b_is_set_aside() {
     assert!(out.contains("template .aeiou-dataset.json: A only, DIFFERENT"), "{out}");
 }
 
+/// The depth is judged where both sides can have one (RC2, 2026-12-29): an strace read with
+/// `--chain-gap-us` against its own export, which holds no chains, was `OUTSIDE` on `depth`.
+/// A dry run's metrics, which always count it, are judged even when they have none.
+#[test]
+fn depth_is_not_judged_against_a_document_that_cannot_have_it() {
+    let d = crate::common::tmpdir("compare-tool", "compare-depth");
+    let mut t = 1_700_000_000.0f64;
+    let mut text_of = String::new();
+    let mut line = |c: String| {
+        t += 1e-5;
+        text_of.push_str(&format!("1 {t:.6} {c} <0.000001>\n"));
+    };
+    line("openat(AT_FDCWD</d>, \"/d/idx\", O_RDONLY) = 3</d/idx>".into());
+    for j in 0..40i64 {
+        line(format!("io_submit(0x7f, 1, [{{aio_data=0x1, aio_lio_opcode=IOCB_CMD_PREAD, aio_fildes=3</d/idx>, aio_buf=0x1, aio_nbytes=4096, aio_offset={}}}]) = 1", j * 8192));
+        line("io_getevents(0x7f, 1, 1, [{data=0x1, obj=0x5, res=4096, res2=0}], NULL) = 1".into());
+    }
+    let (trace, file) = (d.join("t.strace"), d.join("t.jsonl"));
+    std::fs::write(&trace, &text_of).unwrap();
+    let (a, b) = (d.join("a.json"), d.join("b.json"));
+    for args in [
+        vec!["digest", s(&trace), "--root", "/d", "--no-questions", "--chain-gap-us", "1000", "-o", s(&a)],
+        vec!["export", s(&trace), "--root", "/d", "-o", s(&file)],
+        vec!["digest", s(&file), "--no-questions", "-o", s(&b)],
+    ] {
+        let o = tool(&args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o).1);
+    }
+    for (x, y) in [(&a, &b), (&b, &a)] {
+        let (code, out, err) = compare(s(x), s(y), &["--judge"]);
+        let row = out.lines().find(|l| l.starts_with("depth ")).unwrap_or_else(|| panic!("no depth row: {out}"));
+        assert!(row.contains("not judged") && row.contains("an exported trace file has no depth"), "{row}");
+        assert_eq!(code, 0, "{out}{err}");
+    }
+    // a dry run's own metrics with no depth where the trace has one: outside
+    let mut dry = serde_json::from_str::<Value>(&std::fs::read_to_string(&a).unwrap()).unwrap()["metrics"].clone();
+    dry["source"] = json!("dry-run");
+    dry["total"]["depth"] = json!({});
+    dry.as_object_mut().unwrap().remove("chain_gap_us");
+    let dry_run = d.join("dry.json");
+    std::fs::write(&dry_run, dry.to_string()).unwrap();
+    let (code, out, _) = compare(s(&a), s(&dry_run), &["--judge"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("depth ") && l.contains("OUTSIDE")), "{out}");
+    // and the digest of a dry run's emitted trace, a file as any other
+    dry["chain_gap_us"] = Value::Null;
+    std::fs::write(&dry_run, dry.to_string()).unwrap();
+    let (code, out, _) = compare(s(&a), s(&dry_run), &["--judge"]);
+    assert_eq!(code, 0, "{out}");
+}
+
 /// The digest of a writer: per path, an open (`O_TRUNC` when `trunc`), a 64 KiB write, `extra`
 /// calls on it, and a close, then the same again, a millisecond apart.
 fn writer_digest(dir: &Path, name: &str, trunc: bool, extra: &[&str]) -> String {

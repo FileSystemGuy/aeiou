@@ -293,3 +293,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The copy's name is removed as soon as the file is open.
 - **Evidence:** `nothing_of_a_piped_trace_is_left_when_its_reader_goes` found the copy before
   and nothing after.
+
+## 24. `compare` judged the queue depth of a document that cannot have one
+
+- **Where:** `runner/aeiou/src/compare.rs`, `judge`.
+- **Found by:** Review of `compare` over every pair of kinds.
+- **Defect:** An object log's or an exported trace's missing depth was judged as a difference,
+  OUTSIDE its tolerance.
+- **Fix:** Such a row is not judged, and says why.
+- **Evidence:** `depth_is_not_judged_against_a_document_that_cannot_have_it` read OUTSIDE
+  before; it passes after, in both orders.

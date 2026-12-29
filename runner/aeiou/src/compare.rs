@@ -297,6 +297,19 @@ fn entries<'s>(spec: Option<&'s Value>, key: &str) -> Vec<(&'s str, &'s str)> {
     spec.and_then(|s| s.get(key)).and_then(Value::as_array).map(|l| l.iter().map(|e| (e["metric"].as_str().unwrap_or(""), e["reason"].as_str().unwrap_or(""))).collect()).unwrap_or_default()
 }
 
+/// Why a document has no depth to give: a trace's `chain_gap_us` is null where none was given,
+/// and always for an exported file (a dry run's emitted one too) or an object log, whose lines
+/// say nothing of when a round ended. A dry run's own metrics have no such key, and a depth.
+fn depthless(d: &Value) -> Option<&'static str> {
+    let source = d.get("source").and_then(Value::as_str).unwrap_or("dry-run");
+    let none = d.get("chain_gap_us").map_or(source != "dry-run", Value::is_null);
+    none.then_some(match source {
+        "strace" | "ebpf" => "the trace was read without --chain-gap-us",
+        "trace" | "dry-run" => "an exported trace file has no depth",
+        _ => "an object-store request log has no depth",
+    })
+}
+
 /// The rows judged, and the entries of the tolerance file that matched no row or recorded as
 /// outside a row that is not. `allowed` is the class tolerance plus the largest distance of
 /// that row between `b` and each of `selfs` (the same abstract at other seeds: what the
@@ -318,7 +331,7 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
             *e = e.max(r.distance.unwrap_or(0.0));
         }
     }
-    let no_depth = docs.iter().any(|d| matches!(d.get("source").and_then(Value::as_str), Some("strace" | "ebpf")) && d.get("chain_gap_us").map_or(true, Value::is_null));
+    let no_depth = docs.iter().find_map(|d| depthless(d));
     let (unseen, outside) = (entries(spec, "unseen"), entries(spec, "outside"));
     let mut used: HashSet<(&str, usize)> = HashSet::new();
     let mut listed = |key: &'static str, list: &[(&str, &str)], name: &str| -> Option<String> {
@@ -358,8 +371,8 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
                 continue;
             }
         }
-        if name == "depth" && no_depth {
-            out.push(judged(None, "not judged", "the trace was read without --chain-gap-us".into()));
+        if let Some(why) = no_depth.filter(|_| name == "depth") {
+            out.push(judged(None, "not judged", why.into()));
             continue;
         }
         let why = listed("outside", &outside, name);

@@ -226,7 +226,8 @@ distance), or the total-variation distance of two exact distributions (fan-out, 
 allowed distance is the tolerance of its class plus the row's largest distance between *B*
 and each `--self` document, the same abstract at another seed, so an abstract is not asked
 to be nearer the trace than it is to itself. Rows with nothing on either side, popularity
-rows over fewer than 10 units, and `depth` without `--chain-gap-us` are not judged. The
+rows over fewer than 10 units, and `depth` where a side cannot have it (an strace read
+without `--chain-gap-us`, an exported trace file, an object log) are not judged. The
 class tolerances built in are the repository's defaults: 0.05 for `mix`, `ops`,
 `request size`, and `popularity`; 0.10 for `run length`, `reuse`, `reuse distance`,
 `fan-out`, and `depth`. A tolerance file replaces them.

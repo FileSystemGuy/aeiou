@@ -868,7 +868,8 @@ verdict, and the comparison exits 0 only when at least one row was judged and no
 
 - **Not judged:** a row with nothing on either side; a popularity row whose top fraction
   is fewer than 10 units on either side (the top 10 % of 16 files says nothing); `depth`
-  when the trace was read without `--chain-gap-us`.
+  when the trace was read without `--chain-gap-us`, or a side is an exported trace file or an
+  object log, which cannot have it (2026-12-29).
 - **The tolerance file** (`--tolerances FILE`, `aeiou_tolerances: 1`), kept beside a kit's
   trace document as `<trace>.tolerances.json`: `tolerances` replaces class values;
   `unseen` lists rows the trace cannot show (a prefix of the row's name and the reason;
