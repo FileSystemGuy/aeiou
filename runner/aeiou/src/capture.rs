@@ -1587,6 +1587,8 @@ pub fn run(o: Opts) -> Result<i32> {
             .chain(faults_lines.iter())
             .chain(if ebpf { NOT_SEEN_EBPF.iter() } else { [].iter() })
             .map(|n| if library.is_some() && n.starts_with("object-store requests") { crate::requests::NOT_SEEN } else { n }).collect::<Vec<_>>();
+    // why the trace is not whole, if it is not
+    let because: Vec<String> = ebpf_rec.as_ref().map(|(l, _, s, _)| crate::ebpf::incomplete_because(l, &s.json())).unwrap_or_default();
     let aio_rec = aio.as_ref().map(|a| json!({"traced": a["traced"], "why": a.get("why"), "completions_at": a["layout"].get("complete")}));
     let mut rec = json!({
         "aeiou_capture": 1,
@@ -1614,7 +1616,7 @@ pub fn run(o: Opts) -> Result<i32> {
             Some((l, _, _, _)) => l.clone(),
             None => json!({"events": 0, "note": "strace loses no call: it stops the traced thread instead, and the application is slower"}),
         },
-        "complete": ebpf_rec.as_ref().is_none_or(|(l, _, _, _)| !crate::ebpf::incomplete(l)),
+        "complete": because.is_empty(),
         "processes_traced_at_end": ebpf_rec.as_ref().map(|(_, _, _, n)| n),
         "paths_not_copied": ebpf_rec.as_ref().map_or(0, |(_, _, s, _)| s.paths_not_copied),
         "reader": ebpf_rec.as_ref().map(|(_, r, _, _)| json!({"records": r.records, "bytes": r.bytes, "seconds": r.seconds, "peak_records_per_s": r.peak_records_per_s, "peak_bytes_per_s": r.peak_bytes_per_s, "file": crate::ebpf::FILE})),
@@ -1638,6 +1640,9 @@ pub fn run(o: Opts) -> Result<i32> {
         "changes_at_end": changes,
         "trace": {"file": "trace.txt", "bytes": bytes, "sha256": sha},
     });
+    if !because.is_empty() {
+        rec["incomplete_because"] = json!(because);
+    }
     // apart: one key more and the macro passes its recursion limit
     rec["aio"] = json!(aio_rec);
     rec["posix_aio"] = json!(paio.as_ref().map(|a| json!({"traced": a["traced"], "why": a.get("why"), "libraries": a["layout"].get("libraries")})));
@@ -1646,8 +1651,8 @@ pub fn run(o: Opts) -> Result<i32> {
         say(&format!("changed during the capture: {}", c.as_str().unwrap_or("")));
     }
     if let Some((l, _, _, _)) = &ebpf_rec {
-        if crate::ebpf::incomplete(l) {
-            say(&crate::ebpf::loss_box(l));
+        if !because.is_empty() {
+            say(&crate::ebpf::loss_box(l, &because));
         }
     }
     say(&format!("written: {}", out.display()));

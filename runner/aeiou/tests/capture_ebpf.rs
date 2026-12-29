@@ -367,6 +367,66 @@ fn a_command_that_cannot_be_executed_says_why() {
     }
 }
 
+/// libaio by its system calls, and vectored reads: `N` reads of a page in one `io_submit`, their
+/// results in one `io_getevents`, then a `readv` of 200 parts.
+const AIO: &str = r#"
+import ctypes, os, platform, struct, sys
+path, n = sys.argv[1], int(sys.argv[2])
+arm = platform.machine() == "aarch64"
+SETUP, SUBMIT, GETEVENTS = (0, 2, 4) if arm else (206, 209, 208)
+c = ctypes.CDLL(None, use_errno=True)
+fd = os.open(path, os.O_RDONLY)
+ctx = ctypes.c_ulong(0)
+assert c.syscall(SETUP, ctypes.c_long(n), ctypes.byref(ctx)) == 0, ctypes.get_errno()
+buf = ctypes.create_string_buffer(4096)
+cbs = ctypes.create_string_buffer(64 * n)
+for i in range(n):
+    struct.pack_into("<QIIHhIQQqQII", cbs, 64 * i, i, 0, 0, 0, 0, fd, ctypes.addressof(buf), 4096, 4096 * (i % 64), 0, 0, 0)
+ptrs = (ctypes.c_void_p * n)(*[ctypes.addressof(cbs) + 64 * i for i in range(n)])
+assert c.syscall(SUBMIT, ctx, ctypes.c_long(n), ptrs) == n, ctypes.get_errno()
+ev = ctypes.create_string_buffer(32 * n)
+assert c.syscall(GETEVENTS, ctx, ctypes.c_long(n), ctypes.c_long(n), ev, None) == n
+assert os.readv(fd, [bytearray(10) for _ in range(200)]) == 2000
+"#;
+
+/// An `io_submit` of any length is traced whole, and one past what the probes can copy is said
+/// so: the trace is not `complete` (RC2 review, C6).
+#[test]
+fn an_io_submit_is_traced_whole_or_not_complete() {
+    let exe = privileged();
+    let t = tmp("aio-long");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("big"), vec![7u8; 64 * 4096]).unwrap();
+    let prog = t.join("aio.py");
+    std::fs::write(&prog, AIO).unwrap();
+    let run = |source: &str, n: u64| {
+        let out = t.join(format!("{source}-{n}"));
+        let o = capture(if source == "ebpf" { &exe } else { Path::new(bin()) }, &["--source", source, "--root", s(&root), "-o", s(&out), "--", "python3", s(&prog), s(&root.join("big")), &n.to_string()]);
+        assert!(o.status.success(), "{source} {n}: {}", text(&o));
+        let m = metrics(&out, &root);
+        (record(&out), m, text(&o))
+    };
+    // one chunk, one past the entry's own 32, two chunks, several
+    for n in [32u64, 64, 300, 1000] {
+        let (_, sm, _) = run("strace", n);
+        let (rec, em, _) = run("ebpf", n);
+        assert_eq!(rec["complete"], true, "{n}: {} {}", rec["losses"], rec["conversion"]);
+        for k in ["bytes_read", "counts", "request_size", "popularity_bytes"] {
+            assert_eq!(em["total"][k], sm["total"][k], "{n}: {k}");
+        }
+        assert_eq!(em["total"]["counts"]["read"], n + 1, "{n}: {em:#}");
+        assert!(em["notes"].as_object().unwrap().keys().all(|k| !k.contains("truncated")), "{n}: {}", em["notes"]);
+    }
+    let (rec, em, said) = run("ebpf", 9000);
+    assert_eq!(rec["complete"], false, "{}", rec["conversion"]);
+    let read = em["total"]["counts"]["read"].as_u64().unwrap();
+    let lost = rec["conversion"]["array_elements_not_copied"].as_u64().unwrap();
+    assert!(read > 7000 && lost > 0, "{read} read, {lost} not copied");
+    assert_eq!(em["notes"]["aio_requests_truncated"], 9001 - read, "{}", em["notes"]);
+    assert!(said.contains("THE TRACE IS INCOMPLETE") && rec["incomplete_because"][0].as_str().unwrap().contains("not copied"), "{said}");
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

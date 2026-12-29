@@ -837,3 +837,18 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** 3 files on one host where the state is 6 before; one, two, three, and five
   instances on one to three hosts agree with an independent merge after. No committed number
   moves: every committed case has a history of 0 s.
+
+## 75. An array longer than 32 was cut under eBPF, and the capture still said complete
+
+- **Where:** `runner/capture-ebpf/src/main.rs`, `record.rs`; `ebpf.rs`, `incomplete_because`;
+  `ebpf_text.rs`.
+- **Found by:** Review of the probes' fixed limits, then libaio calls of more than 32 requests.
+- **Defect:** `io_submit`, `io_getevents`, and vectored calls were copied to 32 entries; the
+  rest were counted in a corner of capture.json and `complete` stayed true, so an application at
+  a depth over 32 lost requests silently.
+- **Fix:** `io_submit` is copied in chunks by a tail-called program, to 7,920 requests; vectors
+  to 1,024 parts; `io_getevents` to 1,000. Whatever is still cut makes the capture incomplete,
+  with the reason in `incomplete_because`.
+- **Evidence:** `an_io_submit_is_traced_whole_or_not_complete` fails before and passes after on
+  the running kernel (6.18). POSIX AIO's lists still copy 32 and now say so; their probes need
+  root and were not run.

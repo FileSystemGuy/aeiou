@@ -16,7 +16,7 @@ use aya_ebpf::{
         bpf_probe_read_kernel, generated as gen,
     },
     macros::{fentry, fexit, map, raw_tracepoint, uprobe, uretprobe},
-    maps::{Array, HashMap, LruHashMap, PerCpuArray, RingBuf},
+    maps::{Array, HashMap, LruHashMap, PerCpuArray, ProgramArray, RingBuf},
     programs::{FEntryContext, FExitContext, ProbeContext, RawTracePointContext, RetProbeContext},
 };
 use core::mem::size_of;
@@ -51,8 +51,14 @@ static AIO_REQS: LruHashMap<u64, u8> = LruHashMap::with_max_entries(65536, 0);
 static FAULTS: HashMap<u32, FaultStart> = HashMap::with_max_entries(65536, 0);
 #[map]
 static LOSSES: PerCpuArray<Loss> = PerCpuArray::with_max_entries(1, 0);
-/// Twice the largest record, so a blob at any offset below `SCRATCH` fits without a check the
-/// verifier cannot follow.
+/// `iocb_chunk`, which `sys_enter` goes on to for an `io_submit` and itself for the requests a
+/// record cannot hold, and the place in its array of the next request to copy.
+#[map]
+static CHUNKS: ProgramArray = ProgramArray::with_max_entries(1, 0);
+#[map]
+static CHUNK_AT: PerCpuArray<u32> = PerCpuArray::with_max_entries(1, 0);
+/// Twice `SCRATCH`, so a blob of up to `SCRATCH` bytes at any offset below it fits without a check
+/// the verifier cannot follow.
 #[map]
 static BUF: PerCpuArray<[u8; 2 * SCRATCH]> = PerCpuArray::with_max_entries(1, 0);
 
@@ -186,14 +192,27 @@ fn put_bytes(buf: *mut u8, off: usize, arg: u8, src: u64, len: usize, max: usize
     off + size_of::<Blob>() + pad8(len)
 }
 
-/// The `struct iocb`s `io_submit` names: up to `MAX_ELEMS`, one after another in one blob.
+/// An array of `count` elements of `size` bytes at `src`, at most `most`, as one blob at `off`, a
+/// constant: up to the buffer's end, past what `put_bytes` can hold at an offset not known.
 #[inline(always)]
-fn put_iocbs(buf: *mut u8, off: usize, nr: u64, list: u64) -> usize {
-    let off = off & (SCRATCH - 1);
-    let nr = if nr > MAX_ELEMS as u64 { MAX_ELEMS } else { nr as usize };
+fn put_array(buf: *mut u8, off: usize, arg: u8, src: u64, count: u64, size: usize, most: usize) -> usize {
+    let count = if count > most as u64 { most } else { count as usize };
+    let data = unsafe { buf.add(off + size_of::<Blob>()) };
+    let len = count * size;
+    let r = unsafe { gen::bpf_probe_read_user(data as *mut _, len as u32, src as *const _) };
+    let (what, len) = if r == 0 { (BYTES, len) } else { (BYTES_FAULT, 0) };
+    unsafe { *(buf.add(off) as *mut Blob) = Blob { arg, what, len: len as u16, pad: 0 } };
+    off + size_of::<Blob>() + len
+}
+
+/// The `struct iocb`s `io_submit` names, `nr` at `list` and at most `most`, one after another in
+/// one blob: its length, less than `nr`'s where one could not be read.
+#[inline(always)]
+fn put_iocbs(buf: *mut u8, off: usize, nr: u64, list: u64, most: usize) -> usize {
+    let nr = if nr > most as u64 { most } else { nr as usize };
     let data = unsafe { buf.add(off + size_of::<Blob>()) };
     let mut got = 0usize;
-    for i in 0..MAX_ELEMS {
+    for i in 0..most {
         if i >= nr {
             break;
         }
@@ -208,7 +227,7 @@ fn put_iocbs(buf: *mut u8, off: usize, nr: u64, list: u64) -> usize {
     }
     let len = got * IOCB_SIZE;
     unsafe { *(buf.add(off) as *mut Blob) = Blob { arg: 2, what: BYTES, len: len as u16, pad: 0 } };
-    off + size_of::<Blob>() + len
+    len
 }
 
 /// `io_uring_register`'s files: for the opcodes taking a structure, the structure (a blob of
@@ -274,7 +293,7 @@ fn put_ring(buf: *mut u8, off: usize, fd: u64) -> usize {
 fn emit(buf: *mut u8, len: usize) {
     let Some(loss) = LOSSES.get_ptr_mut(0) else { return };
     let loss = unsafe { &mut *loss };
-    let len = len & (SCRATCH - 1);
+    let len = len & (2 * SCRATCH - 1);
     unsafe { (*(buf as *mut Head)).len = len as u16 };
     let ts = unsafe { (*(buf as *const Head)).ts };
     let mut ok = true;
@@ -331,8 +350,17 @@ pub fn sys_enter(ctx: RawTracePointContext) -> i32 {
         }
     }
     match entry_special(spec) {
-        IOV => off = put_bytes(buf, off, 1, args[1], args[2] as usize * IOVEC_SIZE, MAX_ELEMS * IOVEC_SIZE),
-        IOCB => off = put_iocbs(buf, off, args[1], args[2]),
+        // neither has a string before its array
+        IOV => off = put_array(buf, size_of::<Enter>(), 1, args[1], args[2], IOVEC_SIZE, MAX_IOVS),
+        IOCB => {
+            if let Some(at) = CHUNK_AT.get_ptr_mut(0) {
+                unsafe {
+                    *at = 0;
+                    // returns only where it cannot go on: the entry then has no request
+                    CHUNKS.tail_call(&ctx, 0);
+                }
+            }
+        }
         CLONE_ARGS => off = put_bytes(buf, off, 0, args[0], args[1] as usize, CLONE_ARGS_SIZE),
         HOW => off = put_bytes(buf, off, 2, args[2], args[3] as usize, OPEN_HOW_SIZE),
         _ => {}
@@ -342,6 +370,44 @@ pub fn sys_enter(ctx: RawTracePointContext) -> i32 {
         let _ = RETRY.insert(&tid, &faulted, 0);
     }
     emit(buf, off);
+    0
+}
+
+/// The next `IOCB_CHUNK` requests of an `io_submit`, as an `IOCBS`, or the last of them in the
+/// call's `ENTER`: a program of its own, since a loop over them in `sys_enter` is more than the
+/// verifier takes, and run again for each chunk by a tail call, since a record holds no more.
+/// Loaded, never attached. Neither it nor `sys_enter` may have a function not inlined: a kernel
+/// before 5.10 (arm64, 6.0) refuses one beside a tail call.
+#[raw_tracepoint(tracepoint = "sys_enter")]
+pub fn iocb_chunk(ctx: RawTracePointContext) -> i32 {
+    let Some(at) = CHUNK_AT.get_ptr_mut(0) else { return 0 };
+    let Some(buf) = BUF.get_ptr_mut(0) else { return 0 };
+    let buf = buf as *mut u8;
+    let regs: *const u8 = ctx.arg(0);
+    let nr: i64 = ctx.arg(1);
+    let mut args = [0u64; 6];
+    for (i, a) in args.iter_mut().enumerate() {
+        *a = reg(regs, regs::ENTRY[i]);
+    }
+    let first = unsafe { *at };
+    let left = args[1] - first as u64;
+    unsafe { *(buf as *mut Enter) = Enter { head: head(ENTER), nr: nr as u32, pad: first, args } };
+    let len = put_iocbs(buf, size_of::<Enter>(), left, args[2] + 8 * first as u64, IOCB_CHUNK);
+    let more = left > IOCB_CHUNK as u64 && len == IOCB_CHUNK * IOCB_SIZE;
+    if more {
+        unsafe { (*(buf as *mut Head)).kind = IOCBS };
+    }
+    emit(buf, size_of::<Enter>() + size_of::<Blob>() + len);
+    if !more {
+        return 0;
+    }
+    unsafe {
+        *at = first + IOCB_CHUNK as u32;
+        CHUNKS.tail_call(&ctx, 0);
+        // as many as the kernel lets run: the call's entry, with no more of its requests
+        *(buf as *mut Enter) = Enter { head: head(ENTER), nr: nr as u32, pad: first + IOCB_CHUNK as u32, args };
+    }
+    emit(buf, size_of::<Enter>());
     0
 }
 
@@ -373,9 +439,9 @@ pub fn sys_exit(ctx: RawTracePointContext) -> i32 {
         }
     }
     if exit_special(spec) == IO_EVENTS && ret > 0 {
-        off = put_bytes(buf, off, 3, reg(regs, regs::EXIT[3]), ret as usize * IO_EVENT_SIZE, MAX_ELEMS * IO_EVENT_SIZE);
+        // no string before it
+        off = put_array(buf, size_of::<Exit>(), 3, reg(regs, regs::EXIT[3]), ret as u64, IO_EVENT_SIZE, MAX_EVENTS);
     }
-
     emit(buf, off);
     0
 }

@@ -3041,7 +3041,8 @@ TID TIME aeiou_aio_complete(ctx=0xC, id=N, data=0xD, in_submit=0|1) = RES
 - After an `io_submit`'s line, one `aeiou_aio_issue` for each request the call took (its first
   `ret`) that a completion will come for, stamped with the call's start: `ctx` the context,
   as the line prints it; `member` the request's place in the line's array (a vectored request,
-  which the line leaves out, has none; nor does one past the 32 the probe copies); `id` a
+  which the line leaves out, has none; nor does one past those the probe copied: 7,920 of one
+  call since 2026-12-29, 32 before); `id` a
   number the converter gives the request while it is in flight, from the pool `io_uring`'s
   requests take theirs from, paired with its completion by the kernel's request (never
   printed). Under `aio_complete_rw` only reads and writes wait for one; a poll never does.
@@ -3085,7 +3086,8 @@ TID TIME aeiou_aio_cancel(fd=F, aiocb=0xA|NULL, canceled=[N, ...]) = RET (AIO_CA
   from, held while the request is in flight; `aiocb` the application's `struct aiocb`, unique
   while its request is in flight; `notify` its `sigev_notify` (`SIGEV_NONE`, `SIGEV_SIGNAL`,
   `SIGEV_THREAD`, `SIGEV_THREAD_ID`). A `lio_listio`'s null and `LIO_NOP` entries are left out
-  of its list, `nent` the count it was given; its members past the 32nd are not copied.
+  of its list, `nent` the count it was given; its members past the 32nd are not copied (since
+  2026-12-29 counted, `conversion.array_elements_not_copied`, and the capture not `complete`).
   `aeiou_aio_refused` follows an issue glibc returned -1 for (it could not queue it).
 - `aeiou_aio_serve`, under the glibc helper thread `HID`, comes just before the line of its call
   that serves request `N`: a `pread64` or `pwrite64` of the request's descriptor, buffer,

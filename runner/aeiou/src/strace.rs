@@ -2980,7 +2980,8 @@ pub fn metrics_document(t: &Tracer, o: &Opts) -> Value {
         notes.insert("trace_may_hold_secrets".into(), json!(SECRETS));
     }
     if ["aio_requests_truncated", "aio_events_truncated", "iov_arrays_truncated"].iter().any(|k| notes.contains_key(*k)) {
-        notes.insert("arrays_truncated".into(), json!("trace again with strace -v: without it strace prints only the first 32 elements of an array"));
+        // a trace with a format is the eBPF source's, whose probes copy a bounded array
+        notes.insert("arrays_truncated".into(), json!(if t.format > 0 { "the eBPF capture did not copy an array whole (its capture.json says so: conversion.array_elements_not_copied): capture again with --source strace" } else { "trace again with strace -v: without it strace prints only the first 32 elements of an array" }));
     }
     if m.faults.is_some() {
         notes.insert(

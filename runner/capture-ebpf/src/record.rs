@@ -45,6 +45,12 @@ pub const PAIO_ENTER: u16 = 12;
 /// Its return (a uretprobe): `Exit`, `nr` the function, `ret` what it returned.
 pub const PAIO_EXIT: u16 = 13;
 
+/// Requests of an `io_submit` of more than `IOCB_CHUNK`, before the call's own `ENTER`: `Enter`,
+/// `pad` the place in the array of the first, and their `struct iocb`s (argument 2's blob).
+/// They follow one another on one thread; the `ENTER` ends them, with the last in its own blob
+/// and `pad` its first's place (2026-12-29).
+pub const IOCBS: u16 = 14;
+
 /// The POSIX AIO functions traced, by the number their records carry: glibc's names, each
 /// with its `*64` alias at the same address.
 pub const PAIO_READ: u32 = 0;
@@ -77,7 +83,8 @@ pub struct Head {
     pub tid: u32,
 }
 
-/// A call's entry: its number and six raw arguments, then its blobs.
+/// A call's entry: its number and six raw arguments, then its blobs (`pad` 0 but in an
+/// `io_submit`'s, `IOCBS`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Enter {
@@ -241,9 +248,17 @@ pub const BYTES_FAULT: u8 = 5;
 
 /// The longest string copied, `PATH_MAX`.
 pub const PATH_MAX: usize = 4096;
-/// The most array elements copied (`strace` prints 32).
+/// The most entries of a `lio_listio`'s or an `aio_suspend`'s list copied.
 pub const MAX_ELEMS: usize = 32;
-/// The scratch buffer a record is built in, per CPU: the largest record.
+/// The requests in one record of an `io_submit` (more: `IOCBS`); the kernel runs at most 33 programs one after another, so `33 * IOCB_CHUNK` are copied of one call.
+pub const IOCB_CHUNK: usize = 240;
+pub const MAX_IOCBS: usize = 33 * IOCB_CHUNK;
+/// The most `struct iovec`s copied: the kernel takes no more (`UIO_MAXIOV`).
+pub const MAX_IOVS: usize = 1024;
+/// The most `struct io_event`s copied of one `io_getevents`.
+pub const MAX_EVENTS: usize = 1000;
+/// Where a blob may begin in the scratch buffer a record is built in, per CPU, of twice this:
+/// the most a map's value for one CPU can be (32 KiB), and the largest record.
 pub const SCRATCH: usize = 16384;
 
 /// What the probe copies of a call, by its number (`SPECS`): bits 0 to 5, argument `i` is a

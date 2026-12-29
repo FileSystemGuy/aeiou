@@ -27,7 +27,9 @@ const AT_FDCWD: i64 = -100;
 /// One record, decoded.
 #[derive(Debug, Clone)]
 enum Rec {
-    Enter { h: Head, nr: u32, args: [u64; 6], blobs: Vec<(u8, u8, Vec<u8>)> },
+    Enter { h: Head, nr: u32, pad: u32, args: [u64; 6], blobs: Vec<(u8, u8, Vec<u8>)> },
+    /// Requests of an `io_submit` whose `Enter` follows, the first at `at` in its array.
+    Iocbs { h: Head, at: u32, blobs: Vec<(u8, u8, Vec<u8>)> },
     Exit { h: Head, nr: u32, ret: i64, blobs: Vec<(u8, u8, Vec<u8>)> },
     Gap { h: Head, lost: u64, first: u64, last: u64 },
     Gone { h: Head, code: i64 },
@@ -71,7 +73,7 @@ fn blobs_of(b: &[u8], mut at: usize) -> Result<Vec<(u8, u8, Vec<u8>)>> {
 fn decode(b: &[u8]) -> Result<Rec> {
     let h = head_of(b);
     let fixed = match h.kind {
-        ENTER | PAIO_ENTER => std::mem::size_of::<Enter>(),
+        ENTER | PAIO_ENTER | IOCBS => std::mem::size_of::<Enter>(),
         EXIT | GONE | FORK | PAIO_EXIT => std::mem::size_of::<Exit>(),
         GAP => std::mem::size_of::<Gap>(),
         URING_SQE => std::mem::size_of::<Sqe>(),
@@ -90,8 +92,9 @@ fn decode(b: &[u8]) -> Result<Rec> {
             for (i, a) in args.iter_mut().enumerate() {
                 *a = u64_at(b, 32 + 8 * i);
             }
-            Rec::Enter { h, nr: u32_at(b, 24), args, blobs: blobs_of(b, std::mem::size_of::<Enter>())? }
+            Rec::Enter { h, nr: u32_at(b, 24), pad: u32_at(b, 28), args, blobs: blobs_of(b, std::mem::size_of::<Enter>())? }
         }
+        IOCBS => Rec::Iocbs { h, at: u32_at(b, 28), blobs: blobs_of(b, std::mem::size_of::<Enter>())? },
         EXIT => Rec::Exit { h, nr: u32_at(b, 24), ret: u64_at(b, 32) as i64, blobs: blobs_of(b, std::mem::size_of::<Exit>())? },
         PAIO_ENTER => {
             let mut args = [0u64; 6];
@@ -144,7 +147,7 @@ pub const FAULT_AROUND_CHANGED: &str = "the capture's fault-around check passed 
 impl Rec {
     fn head(&self) -> &Head {
         match self {
-            Rec::Enter { h, .. } | Rec::Exit { h, .. } | Rec::Gap { h, .. } | Rec::Gone { h, .. } | Rec::Fork { h, .. } | Rec::Sqe { h, .. } | Rec::Cqe { h, .. } | Rec::UringCall { h, .. } | Rec::Fault { h, .. } | Rec::AioIssue { h, .. } | Rec::AioDone { h, .. } | Rec::PaioEnter { h, .. } | Rec::PaioExit { h, .. } => h,
+            Rec::Enter { h, .. } | Rec::Iocbs { h, .. } | Rec::Exit { h, .. } | Rec::Gap { h, .. } | Rec::Gone { h, .. } | Rec::Fork { h, .. } | Rec::Sqe { h, .. } | Rec::Cqe { h, .. } | Rec::UringCall { h, .. } | Rec::Fault { h, .. } | Rec::AioIssue { h, .. } | Rec::AioDone { h, .. } | Rec::PaioEnter { h, .. } | Rec::PaioExit { h, .. } => h,
         }
     }
 }
@@ -178,7 +181,7 @@ struct Req {
 }
 /// A libaio request in flight (`aios`, by the kernel's request): the number its records carry
 /// and the thread that submitted it; `quiet` for one `io_submit`'s line leaves out (vectored, or
-/// past the 32 requests the probe copies), so its completion is written as nothing.
+/// past the requests the probe copied), so its completion is written as nothing.
 struct AioReq {
     id: u64,
     tid: u32,
@@ -359,6 +362,9 @@ pub struct Stats {
     pub entries_without_exit: u64,
     pub descriptors_unresolved: u64,
     pub vectored_aio_left_out: u64,
+    /// Elements of the calls' arrays the kernel took and the probe did not copy: past what it
+    /// copies, or unreadable to it.
+    pub array_elements_not_copied: u64,
     pub uring_requests: u64,
     pub uring_completions_unmatched: u64,
     pub uring_in_flight_at_end: u64,
@@ -403,6 +409,7 @@ impl Stats {
             "entries_without_exit": self.entries_without_exit,
             "descriptors_unresolved": self.descriptors_unresolved,
             "vectored_aio_left_out": self.vectored_aio_left_out,
+            "array_elements_not_copied": self.array_elements_not_copied,
             "uring_requests": self.uring_requests,
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
@@ -559,6 +566,8 @@ struct Text<W: Write> {
     paio_reqs: HashMap<(u32, u64), PaioReq>,
     paio_calls: HashMap<u32, PaioCall>,
     paio_seq: u64,
+    /// The `struct iocb`s of an `io_submit` in records before its own, by thread.
+    iocb_chunks: HashMap<u32, Vec<u8>>,
 }
 
 impl<W: Write> Text<W> {
@@ -604,6 +613,7 @@ impl<W: Write> Text<W> {
             paio_reqs: HashMap::new(),
             paio_calls: HashMap::new(),
             paio_seq: 0,
+            iocb_chunks: HashMap::new(),
         }
     }
 
@@ -693,7 +703,29 @@ impl<W: Write> Text<W> {
                 }
                 Ok(())
             }
-            Rec::Enter { h, nr, args, blobs } => self.enter(h, nr, args, blobs),
+            Rec::Iocbs { h, at, blobs } => {
+                let kept = self.iocb_chunks.entry(h.tid).or_default();
+                if at == 0 {
+                    kept.clear();
+                }
+                // one lost between: what follows it has not its place
+                if at as usize * IOCB_SIZE == kept.len() {
+                    kept.extend_from_slice(blob(&blobs, 2).unwrap_or(&[]));
+                }
+                Ok(())
+            }
+            Rec::Enter { h, nr, pad, args, mut blobs } => {
+                if let Some(mut kept) = self.iocb_chunks.remove(&h.tid).filter(|_| pad > 0) {
+                    if pad as usize * IOCB_SIZE == kept.len() {
+                        kept.extend_from_slice(blob(&blobs, 2).unwrap_or(&[]));
+                    }
+                    blobs = vec![(2, BYTES, kept)];
+                } else if pad > 0 {
+                    // its first requests lost: none has its place
+                    blobs = vec![(2, BYTES, vec![])];
+                }
+                self.enter(h, nr, args, blobs)
+            }
             Rec::Exit { h, nr, ret, blobs } => self.exit(h, nr, ret, blobs),
             Rec::Gap { h, lost, first, last } => {
                 self.cut()?;
@@ -819,6 +851,7 @@ impl<W: Write> Text<W> {
         }
         let ret_path = self.apply(h.pid, h.tid, &c, &p, ret, &task);
         if !p.silent {
+            self.stats.array_elements_not_copied += elements_not_copied(&c, &p, ret, &xblobs);
             let (_, tail) = self.args(&c, &p.args, &p.blobs, &task, Some((ret, &xblobs)));
             let r = self.ret(&c, ret, ret_path);
             let dur = format!("<{:.6}>", (h.ts.saturating_sub(p.ts)) as f64 / 1e9);
@@ -842,8 +875,8 @@ impl<W: Write> Text<W> {
     /// The requests an `io_submit` took (its first `ret`; the kernel prepares them in its array's
     /// order, each an `AIO_ISSUE`), after its line: each one a completion will come for,
     /// numbered, as an `aeiou_aio_issue` stamped with the call's start and naming the request by
-    /// its place in the line's array (one the line leaves out, vectored or past the 32 the probe
-    /// copies, waited for in silence); then the completions posted before the call returned.
+    /// its place in the line's array (one the line leaves out, vectored or past those the probe
+    /// copied, waited for in silence); then the completions posted before the call returned.
     fn aio_issue(&mut self, tid: u32, p: &Pending, ret: i64) -> Result<()> {
         let Some(at) = self.aio.clone() else { return Ok(()) };
         let issued = self.issued.remove(&tid).unwrap_or_default();
@@ -964,6 +997,7 @@ impl<W: Write> Text<W> {
             PAIO_LIO_LISTIO => {
                 let ptrs = blob(&blobs, 1).unwrap_or(&[]).to_vec();
                 let cbs = blob(&blobs, AIOCB_LIST).unwrap_or(&[]).to_vec();
+                self.stats.array_elements_not_copied += (args[2] as i32 as i64 - (cbs.len() / AIOCB_SIZE) as i64).max(0) as u64;
                 let mut list = Vec::new();
                 for (i, p) in ptrs.chunks_exact(8).enumerate() {
                     let at = u64_at(p, 0);
@@ -985,6 +1019,7 @@ impl<W: Write> Text<W> {
                 self.cut()?;
                 self.w.write_all(format!("{} {when} aeiou_lio_listio(mode={mode}, list=[{}], nent={}) = 0\n", h.tid, list.join(", "), args[2] as i32).as_bytes())?;
             }
+            PAIO_SUSPEND => self.stats.array_elements_not_copied += (args[1] as i32 as i64 - (blob(&blobs, 0).map_or(0, |b| b.len()) / 8) as i64).max(0) as u64,
             _ => {}
         }
         self.paio_calls.insert(h.tid, PaioCall { func, ts: h.ts, args, blobs });
@@ -1286,6 +1321,13 @@ impl<W: Write> Text<W> {
             13 => (Some(0), fds(3)),
             _ => return,
         };
+        // the descriptors given, as the probe finds their count (`put_files`)
+        let given = match op {
+            13 => blob(blobs, 2).filter(|b| b.len() >= 4).map_or(0, |b| u32_at(b, 0) as u64),
+            14 => blob(blobs, 2).filter(|b| b.len() >= 28).map_or(0, |b| u32_at(b, 24) as u64),
+            _ => args[3] as u32 as u64,
+        };
+        self.stats.array_elements_not_copied += given.saturating_sub(list.len() as u64);
         let Some(offset) = offset else { return };
         let files = task.files.borrow();
         let r = self.rings.get_mut(&ring).unwrap();
@@ -1543,7 +1585,7 @@ impl<W: Write> Text<W> {
                 'I' => ioctl(v),
                 'P' => prot(v),
                 'M' => map_flags(v),
-                'b' => self.iocbs(blobs, task, v),
+                'b' => self.iocbs(blobs, task, v, a[1]),
                 'e' => match exit {
                     Some((ret, xb)) => events(xb, v, ret),
                     None => String::new(),
@@ -1581,7 +1623,7 @@ impl<W: Write> Text<W> {
         }
     }
 
-    fn iocbs(&mut self, blobs: &[(u8, u8, Vec<u8>)], task: &Task, v: u64) -> String {
+    fn iocbs(&mut self, blobs: &[(u8, u8, Vec<u8>)], task: &Task, v: u64, count: u64) -> String {
         if blob(blobs, 2).is_none() {
             return ptr(v);
         }
@@ -1613,6 +1655,9 @@ impl<W: Write> Text<W> {
                 _ => {}
             }
             out.push(s + "}");
+        }
+        if iocb_list(blobs).len() < count as usize {
+            out.push("...".into());
         }
         format!("[{}]", out.join(", "))
     }
@@ -1815,6 +1860,22 @@ fn proc_self(path: &str, pid: u32, tid: u32) -> String {
         }
     }
     path.to_string()
+}
+
+/// The elements of a returned call's array the kernel took and the probe did not copy:
+/// `io_submit`'s requests taken, a vectored call's segments, `io_getevents`' results.
+fn elements_not_copied(c: &Call, p: &Pending, ret: i64, xblobs: &[(u8, u8, Vec<u8>)]) -> u64 {
+    if ret < 0 {
+        return 0;
+    }
+    let spec = crate::ebpf::spec(c);
+    let copied = |b: &[(u8, u8, Vec<u8>)], arg: u8, size: usize| blob(b, arg).map_or(0, |b| b.len() / size) as u64;
+    match (entry_special(spec), exit_special(spec)) {
+        (IOCB, _) => (ret as u64).saturating_sub(copied(&p.blobs, 2, IOCB_SIZE)),
+        (IOV, _) => p.args[2].saturating_sub(copied(&p.blobs, 1, IOVEC_SIZE)),
+        (_, IO_EVENTS) => (ret as u64).saturating_sub(copied(xblobs, 3, IO_EVENT_SIZE)),
+        _ => 0,
+    }
 }
 
 /// `io_submit`'s requests as the probe copied them, each its `struct iocb`.
@@ -2184,6 +2245,64 @@ mod tests {
         b.extend_from_slice(&0u32.to_le_bytes());
         b.extend_from_slice(data);
         pad(b);
+    }
+
+    /// An `io_submit` of many requests: their records before the call's own join in its line, one
+    /// lost between cuts it, and what the kernel took of an array beyond what was copied is
+    /// counted (RC2 review, C6).
+    #[test]
+    fn an_io_submit_s_chunks_join_and_a_cut_one_is_counted() {
+        let cb = |i: u64| -> Vec<u8> {
+            let mut b = vec![0u8; IOCB_SIZE];
+            b[0..8].copy_from_slice(&i.to_le_bytes());
+            b[20..24].copy_from_slice(&5u32.to_le_bytes());
+            b[32..40].copy_from_slice(&512u64.to_le_bytes());
+            b[40..48].copy_from_slice(&(i * 512).to_le_bytes());
+            b
+        };
+        let cbs = |r: std::ops::Range<u64>| -> Vec<u8> { r.flat_map(cb).collect() };
+        let part = |ts: u64, kind: u16, at: u32, nr: u64, data: &[u8]| {
+            let mut b = enter(ts, 10, 10, "io_submit", [0xc, nr, 0x100, 0, 0, 0], &[(2, BYTES, data)]);
+            b[0..2].copy_from_slice(&kind.to_le_bytes());
+            b[28..32].copy_from_slice(&at.to_le_bytes());
+            b
+        };
+        let run = |calls: &[Vec<u8>], ret: i64| {
+            let mut r = vec![enter(1, 10, 10, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/x")]), exit(2, 10, 10, "execve", 0, &[])];
+            r.extend_from_slice(calls);
+            r.push(exit(100, 10, 10, "io_submit", ret, &[]));
+            let (t, s) = text(&r);
+            (t.lines().find(|l| l.contains("io_submit(")).unwrap().to_string(), s)
+        };
+        let whole = [part(10, IOCBS, 0, 5, &cbs(0..2)), part(11, IOCBS, 2, 5, &cbs(2..4)), part(12, ENTER, 4, 5, &cbs(4..5))];
+        let (l, s) = run(&whole, 5);
+        assert!((0..5).all(|i| l.contains(&format!("aio_data={i:#x}, ")) && l.contains(&format!("aio_offset={}}}", i * 512))) && l.ends_with("}]) = 5 <0.000000>") && !l.contains("..."), "{l}");
+        assert_eq!((s.calls, s.array_elements_not_copied), (2, 0));
+        // the last tail call refused: the entry has none of the rest
+        let (l, s) = run(&[whole[0].clone(), whole[1].clone(), part(12, ENTER, 4, 9, &[])], 9);
+        assert!(l.contains("aio_data=0x3") && l.contains("}, ...]) = 9"), "{l}");
+        assert_eq!(s.array_elements_not_copied, 5);
+        // the middle one lost: only the requests whose place is known
+        let (l, s) = run(&[whole[0].clone(), whole[2].clone()], 5);
+        assert!(l.contains("aio_data=0x1") && !l.contains("aio_data=0x4") && l.contains(", ...]) = 5"), "{l}");
+        assert_eq!(s.array_elements_not_copied, 3);
+        // the first lost
+        let (l, s) = run(&whole[1..], 5);
+        assert!(l.contains("[...]) = 5"), "{l}");
+        assert_eq!(s.array_elements_not_copied, 5);
+        // the kernel took fewer than it was given: what it did not take is not lost
+        let (_, s) = run(&[part(12, ENTER, 0, 9, &cbs(0..2))], 2);
+        assert_eq!(s.array_elements_not_copied, 0);
+        // a readv's segments and an io_getevents' results
+        let (_, s) = text(&[
+            enter(1, 10, 10, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/x")]),
+            exit(2, 10, 10, "execve", 0, &[]),
+            enter(3, 10, 10, "readv", [5, 0x100, 3, 0, 0, 0], &[(1, BYTES_FAULT, b"")]),
+            exit(4, 10, 10, "readv", 30, &[]),
+            enter(5, 10, 10, "io_getevents", [0xc, 1, 8, 0x100, 0, 0], &[]),
+            exit(6, 10, 10, "io_getevents", 2, &[(3, BYTES, &[0u8; IO_EVENT_SIZE])]),
+        ]);
+        assert_eq!(s.array_elements_not_copied, 4);
     }
 
     /// An entry: `blobs` are (argument, kind, bytes).

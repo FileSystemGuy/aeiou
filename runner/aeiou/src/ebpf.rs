@@ -611,6 +611,12 @@ pub fn load(buffer: u64) -> Result<(aya::Ebpf, Layouts)> {
         let p: &mut aya::programs::RawTracePoint = bpf.program_mut(name).expect("a program of the object").try_into()?;
         p.load().with_context(|| format!("the verifier, on the program {name}"))?;
     }
+    {
+        let p: &mut aya::programs::RawTracePoint = bpf.program_mut(IOCB_CHUNK_PROGRAM).expect("a program of the object").try_into()?;
+        p.load().with_context(|| format!("the verifier, on the program {IOCB_CHUNK_PROGRAM}"))?;
+        let fd = p.fd()?.try_clone()?;
+        aya::maps::ProgramArray::try_from(bpf.map_mut("CHUNKS").expect("CHUNKS"))?.set(0, &fd, 0)?;
+    }
     if layouts.faults.is_ok() {
         if let Err(why) = load_faults(&mut bpf) {
             layouts.faults = Err(why);
@@ -681,6 +687,10 @@ fn paio_program(function: &str, ret: bool) -> String {
 
 /// The faults' programs (`fault_layout`): an `fentry` and an `fexit` of `handle_mm_fault`.
 const FAULT_PROGRAMS: [&str; 2] = ["fault_entry", "fault_exit"];
+
+/// The program `sys_enter` goes on to for an `io_submit`, through the map
+/// `CHUNKS`: loaded, never attached.
+const IOCB_CHUNK_PROGRAM: &str = "iocb_chunk";
 
 const PROGRAMS: [&str; 4] = ["sys_enter", "sys_exit", "sched_process_fork", "sched_process_exit"];
 /// `io_uring`'s programs, loaded always; attached when the kernel has what they read
@@ -953,45 +963,57 @@ pub fn losses_record(losses: &[Loss], reading: &Reading, buffer: u64, windows: &
     })
 }
 
-/// Whether a capture's `losses` leave its trace incomplete: an event lost, or a process untraced.
-pub fn incomplete(rec: &Value) -> bool {
-    rec["events"].as_u64().unwrap_or(0) > 0 || rec["untraced_processes"].as_u64().unwrap_or(0) > 0 || rec["untraced_rings"].as_u64().unwrap_or(0) > 0
+/// Why a capture's `losses` and its `conversion` leave its trace incomplete (`capture.json`'s
+/// `incomplete_because`), empty where it is whole: an event lost, a process or a ring untraced,
+/// a call's array cut, a request left out.
+pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
+    let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+    let mut why = vec![];
+    let mut say = |n: u64, what: String| {
+        if n > 0 {
+            why.push(what);
+        }
+    };
+    let e = n(losses, "events");
+    say(e, format!("{e} event(s) lost, the ring buffer full"));
+    let u = n(losses, "untraced_processes");
+    say(u, format!("{u} process(es) of the command not traced: the probes' table of {TREE_PROCESSES} live processes was full"));
+    let r = n(losses, "untraced_rings");
+    say(r, format!("{r} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"));
+    let a = n(conversion, "array_elements_not_copied");
+    say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
+    let v = n(conversion, "vectored_aio_left_out");
+    say(v, format!("{v} vectored libaio request(s) (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV) left out: their iovec arrays are not copied"));
+    why
 }
 
-/// The loud box at the end of a capture that lost events: what was lost and what to do.
-pub fn loss_box(rec: &Value) -> String {
+/// The loud box at the end of an eBPF capture whose trace is not whole: why
+/// (`incomplete_because`), where the events were lost, and what to do.
+pub fn loss_box(rec: &Value, because: &[String]) -> String {
     let n = rec["events"].as_u64().unwrap_or(0);
-    let u = rec["untraced_processes"].as_u64().unwrap_or(0);
     let cpus: Vec<String> = rec["per_cpu"].as_array().map(|a| a.iter().map(|c| format!("cpu {} ({})", c["cpu"], c["events"])).collect()).unwrap_or_default();
-    let mut lines = vec![];
+    let mut detail = vec![];
+    let mut advice = vec![];
     if n > 0 {
-        lines.extend([
-            format!("THE TRACE IS INCOMPLETE: {n} event(s) lost, the ring buffer full"),
-            format!("on {}", cpus.join(", ")),
+        detail.extend([
+            format!("events lost on {}", cpus.join(", ")),
             format!("in {} window(s), marked in trace.txt; a call whose open fell in one has no path", rec["windows"].as_array().map_or(0, |a| a.len())),
         ]);
-    }
-    if u > 0 {
-        lines.extend([
-            if n > 0 { "and".to_string() } else { "THE TRACE IS INCOMPLETE:".to_string() },
-            format!("{u} process(es) of the command not traced: the probes' table of {TREE_PROCESSES} live processes was full"),
+        advice.extend([
+            format!("a larger buffer: --buffer {}", human(rec["suggested_buffer"].as_u64().unwrap_or(0))),
+            "-o on faster local storage, if the reader's write rate was the limit (capture.json reader)".to_string(),
         ]);
     }
-    let rings = rec["untraced_rings"].as_u64().unwrap_or(0);
-    if rings > 0 {
-        lines.extend([
-            if n > 0 || u > 0 { "and".to_string() } else { "THE TRACE IS INCOMPLETE:".to_string() },
-            format!("{rings} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"),
-        ]);
-    }
+    advice.push("--source strace, which loses nothing and slows the application".to_string());
+    incomplete_box(because, &detail, &advice)
+}
+
+/// A box of a trace's reasons for not being whole, more on them, and what to do, numbered.
+pub fn incomplete_box(because: &[String], detail: &[String], advice: &[String]) -> String {
+    let mut lines: Vec<String> = because.iter().enumerate().map(|(i, b)| if i == 0 { format!("THE TRACE IS INCOMPLETE: {b}") } else { format!("and {b}") }).collect();
+    lines.extend(detail.iter().cloned());
     lines.push("capture.json says complete: false. To capture it whole:".to_string());
-    if n > 0 {
-        lines.extend([
-            format!("  1. a larger buffer: --buffer {}", human(rec["suggested_buffer"].as_u64().unwrap_or(0))),
-            "  2. -o on faster local storage, if the reader's write rate was the limit (capture.json reader)".to_string(),
-        ]);
-    }
-    lines.push(format!("  {}. --source strace, which loses nothing and slows the application", if n > 0 { 3 } else { 1 }));
+    lines.extend(advice.iter().enumerate().map(|(i, a)| format!("  {}. {a}", i + 1)));
     let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let bar = "*".repeat(w + 4);
     let mut s = format!("{bar}\n");
@@ -1127,22 +1149,24 @@ mod tests {
         assert_eq!(rec["per_cpu"][0]["cpu"], 1);
         // 600 MiB/s for 2.5 s is 1.5 GiB: 2 GiB
         assert_eq!(rec["suggested_buffer"], 1u64 << 31);
-        let b = loss_box(&rec);
+        let none_converted = json!({});
+        let because = |l: &Value| incomplete_because(l, &none_converted);
+        let b = loss_box(&rec, &because(&rec));
         assert!(b.contains("THE TRACE IS INCOMPLETE: 7 event(s) lost") && b.contains("--buffer 2GiB") && b.contains("--source strace"), "{b}");
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));
         let none = losses_record(&[Loss::default()], &r, 256 << 20, &[]);
         assert_eq!(none["events"], 0);
         assert_eq!(none["untraced_processes"], 0);
         assert!(none["suggested_buffer"].is_null());
-        assert!(!incomplete(&none));
-        assert!(incomplete(&rec));
+        assert!(because(&none).is_empty());
+        assert_eq!(because(&rec).len(), 1);
 
         // a child the full tree could not hold: incomplete, and the box says so, with no event lost
         let full = losses_record(&[Loss { untraced: 2, ..Default::default() }, Loss { untraced: 1, ..Default::default() }], &r, 256 << 20, &[]);
         assert_eq!(full["events"], 0);
         assert_eq!(full["untraced_processes"], 3);
-        assert!(incomplete(&full));
-        let b = loss_box(&full);
+        assert_eq!(because(&full).len(), 1);
+        let b = loss_box(&full, &because(&full));
         assert!(b.contains("THE TRACE IS INCOMPLETE") && b.contains("3 process(es) of the command not traced"), "{b}");
         assert!(!b.contains("--buffer"), "a larger buffer does not help: {b}");
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));
@@ -1150,11 +1174,16 @@ mod tests {
         // a ring the full table of rings could not hold: its completions are not traced
         let rings = losses_record(&[Loss { rings: 1, ..Default::default() }], &r, 256 << 20, &[]);
         assert_eq!(rings["untraced_rings"], 1);
-        assert!(incomplete(&rings));
-        let b = loss_box(&rings);
+        assert_eq!(because(&rings).len(), 1);
+        let b = loss_box(&rings, &because(&rings));
         assert!(b.contains("1 io_uring ring(s) of the command whose completions were not traced"), "{b}");
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));
 
+        // what the conversion found cut or left out makes the trace incomplete with no event lost
+        let why = incomplete_because(&none, &json!({"array_elements_not_copied": 5, "vectored_aio_left_out": 2}));
+        assert_eq!(why.len(), 2);
+        let b = loss_box(&none, &why);
+        assert!(b.contains("THE TRACE IS INCOMPLETE: 5 element(s) of the calls' arrays not copied") && b.contains("and 2 vectored libaio request(s)") && !b.contains("--buffer"), "{b}");
     }
 
     #[test]
