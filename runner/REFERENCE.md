@@ -1525,7 +1525,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   what its manifest says it holds (of an unfinished one, its files' sizes), a shared root's summed
   by rank 0 over the hosts, a private one's checked by its host, in the same sums; the state is
   planned, its tables walked, before any dataset is written, so every refusal a host can make
-  comes first. Metadata and what a system saves by deduplicating or compressing are not counted,
+  comes first. Beside a state (the same day) a dataset whose root holds a `complete` manifest of
+  the id this datagen would write is kept, so a state is reset without its datasets being
+  written again; any other content is refused as ever. Metadata and what a system saves by deduplicating or compressing are not counted,
   hence `--ignore-space`. Every rank checks the roots are empty before the start gate
   (so no rank sees another's files), writes after it, `syncfs`es, and sends its counts
   (`Done`); rank 0 writes the manifests ~~once every rank has reported~~ (since 2026-10-12

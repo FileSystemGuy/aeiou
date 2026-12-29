@@ -1022,6 +1022,42 @@ fn a_state_that_does_not_fit_is_refused_before_a_byte() {
     assert_eq!(need(), e.size as u64);
 }
 
+/// An abstract with a dataset and a state: datagen after a run resets the state and keeps the
+/// dataset it finds whole, on one host and on two; another dataset there is refused (RC2 review:
+/// the reset the run advises was refused, "ds is not empty").
+#[test]
+fn a_state_is_reset_beside_a_dataset() {
+    let dir = common_tmp("beside");
+    let mut d = doc();
+    d["datasets"] = json!({"d": {"pattern": "ds/{id}.bin", "count": 4, "layout": "whole", "access": "map", "size": 8192, "seed": 5}});
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000"];
+    let t = table(&plan_of(&d, 2, &[("unit", "1000000")]));
+    let ds = root.join("ds/.aeiou-dataset.json");
+    ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    let (made, at) = (std::fs::read_to_string(&ds).unwrap(), ds.metadata().unwrap().modified().unwrap());
+    let res = crate::common::results("state", "beside");
+    let run = |hosts: bool| {
+        let args = [&args[..], &["--results", res.prefix().to_str().unwrap()]].concat();
+        if hosts { all_ok(&two("run", &args, &|_| vec![])) } else { drop(ok(&aeiou(&[&["run"], &args[..]].concat()))) }
+    };
+    run(false);
+    let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(out.contains("dataset d: already there at ") && !out.contains("space: dataset"), "{out}");
+    holds(&root, &t);
+    run(true);
+    all_ok(&two("datagen", &args, &|_| vec![]));
+    holds(&root, &t);
+    assert_eq!((std::fs::read_to_string(&ds).unwrap(), ds.metadata().unwrap().modified().unwrap()), (made, at));
+    // other bytes there: refused, the state not touched
+    run(false);
+    let o = aeiou(&[&["datagen"], &args[..], &["--compress", "2"]].concat());
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("is not empty"), "{o:?}");
+    assert!(root.join("kv").join(state::DIRTY).exists());
+}
+
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
 /// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
 /// read another host's root is refused, and so is one over roots of two fills.

@@ -1629,14 +1629,14 @@ pub const SPACE_WARN: f64 = 0.9;
 
 /// The capacity check before a datagen writes anything (`DESIGN_REVIEW.md` §3.74 item 4):
 /// the bytes still to write for each dataset (its projection, `project.rs`, less what a
-/// resumed or resized manifest says is already there; rank 0's to check), and for each state root
+/// resumed or resized manifest says is already there, none of one `kept`; rank 0's to check), and for each state root
 /// of `state` (its name, directory, and bytes: `state::Planned::needs`), summed per file system of
 /// the directory roots, against what `statvfs` reports free to an unprivileged writer there.
 /// Refused above it unless `ignore`; a line of warning above `SPACE_WARN` of it, and for an
 /// object root, which has no free space to ask. File-system metadata, and what a system under
 /// test saves by deduplicating or compressing the payload, are not counted. Returns the
 /// lines to print.
-pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts, state: &[(String, PathBuf, u64)], ignore: bool) -> Result<Vec<String>> {
+pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts, kept: &[&str], state: &[(String, PathBuf, u64)], ignore: bool) -> Result<Vec<String>> {
     use crate::dryrun::human_bytes;
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut lines = Vec::new();
@@ -1652,7 +1652,7 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
         fs[i].2 += need;
         Ok(())
     };
-    for meta in model.datasets.iter().filter(|_| opts.rank == 0) {
+    for meta in model.datasets.iter().filter(|m| opts.rank == 0 && !kept.contains(&m.name())) {
         let name = meta.name();
         if !opts.datasets.is_empty() && !opts.datasets.iter().any(|d| d == name) {
             continue;
@@ -1751,6 +1751,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     // before the space, which asks the file system: a datagen refused anyway is never told
     // to free space first
     let mut checked = Vec::new();
+    let mut kept = Vec::new();
     for meta in model.datasets.iter() {
         let name = meta.name();
         if !opts.datasets.is_empty() && !opts.datasets.iter().any(|d| d == name) {
@@ -1780,6 +1781,29 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
             c.writer.check(meta, threads).with_context(|| format!("dataset `{name}`"))?;
         }
+        // the state is remade as often as a run changes it: beside one, this dataset already whole
+        // is kept, the id says it is the same
+        if opts.state.is_some() {
+            let there = match &object {
+                Some((store, rest)) => Manifest::read_object(store, rest),
+                None => Manifest::read(&root),
+            };
+            let mine = Manifest {
+                manifest_version: payload::MANIFEST_VERSION,
+                state: payload::STATE_COMPLETE.into(),
+                dataset: payload::resolved_dataset(&loaded.doc, name, cfg)?,
+                payload: spec.clone(),
+                format: container.as_ref().map(|c| c.format.clone()),
+                provenance: Value::Null,
+                progress: Value::Null,
+            };
+            if let Some(m) = there.ok().filter(|m| m.state == payload::STATE_COMPLETE && m.id() == mine.id()) {
+                let at = object.as_ref().map_or_else(|| root.display().to_string(), |(store, rest)| store.show(rest));
+                writeln!(log, "dataset {name}: already there at {at}, id {}: kept", m.id())?;
+                kept.push(name);
+                continue;
+            }
+        }
         checked.push((meta, name, container, root, object));
     }
     let halt = Arc::new(AtomicBool::new(false));
@@ -1792,7 +1816,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     };
     // the space, on rank 0 (the roots are the shared storage under test), and on a host with a
     // state root of its own: a refusal reaches every rank as the empty-root checks below do
-    for line in check_space(loaded, model, opts, planned.as_ref().map_or(&[], |p| &p.needs), opts.ignore_space)? {
+    for line in check_space(loaded, model, opts, &kept, planned.as_ref().map_or(&[], |p| &p.needs), opts.ignore_space)? {
         writeln!(log, "{line}")?;
     }
     // the plan: this rank's share of each; every rank checks the roots are empty before the

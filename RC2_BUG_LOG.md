@@ -734,3 +734,12 @@ from the tag. A fix that moves a published number is not here until the user has
   joins the same sums, under the same --ignore-space.
 - **Evidence:** The old binary began to write three files of 4 PB; the new refuses with 0 bytes
   written, 60 of 60 times.
+
+## 65. An abstract with a dataset and a state could never have its state reset
+
+- **Where:** `runner/aeiou/src/datagen.rs`, `kept`.
+- **Found by:** Review of the reset, which is datagen again.
+- **Defect:** Datagen refused the dataset's root as not empty.
+- **Fix:** A dataset whole there under the same id is kept, and said to be, when datagen makes a
+  state too.
+- **Evidence:** "ds is not empty" before; 30 of 30 after.
