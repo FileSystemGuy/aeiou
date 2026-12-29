@@ -661,9 +661,9 @@ pub struct Stats {
     /// Its timelines' tally (`vm::Tally`): recompute time and the caches' fill (P7 (h)).
     #[serde(default)]
     pub tally: crate::vm::Tally,
-    /// The changes of names a run-ordered timeline's ops made (`gate.rs`), every host's once
-    /// merged: what rank 0 gives every host to judge its answers by (brief item 84's stage 3).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The changes of names a run-ordered timeline's ops made (`gate.rs`), this host's: sent to
+    /// rank 0 in pieces before the report (`Tcp::report`), never in it.
+    #[serde(skip)]
     pub mutations: Vec<crate::gate::Mutation>,
     /// This host's files of answers, one an actor instance; never sent.
     #[serde(skip)]

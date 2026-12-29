@@ -146,3 +146,105 @@ fn an_answer_no_order_explains_makes_the_run_invalid() {
     let bad = run(&dir, &crate::common::results("gate", "bad"), &ast, 1, &["--stale-window", "-1"]);
     assert!(!bad[0].0 && bad[0].2.contains("--stale-window -1: a number of seconds, 0 or more"), "{}", bad[0].2);
 }
+
+/// Each of two instances makes and removes `files` files in a timeline of run order, `pad`
+/// characters in each name: two changes of names a file, and a measured group.
+fn many(files: i64, pad: usize) -> String {
+    let f = json!({"object": {"namespace": "kv", "fields": {"key": {"add": [{"mul": [{"actor": "id"}, 100_000_000]}, {"add": [{"mul": [{"index": "s"}, 1_000_000]}, {"index": "i"}]}]}}}});
+    let file = json!({"file": {"ref": "f"}});
+    let body = json!([{"parallel": {"index": "s", "width": 4, "body": [{"loop": {"index": "i", "to": files / 4, "body": [
+        {"let": {"name": "f", "value": f}}, {"group": {"name": "g", "measure": "one", "body": [{"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"close": file}, {"unlink": file}]}}]}}]}}]);
+    json!({"ast": "0.36", "name": "many", "params": {},
+        "namespaces": {"kv": {"pattern": format!("kv/{{key}}{}", "x".repeat(pad)), "fields": {"key": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"gpu": {"body": [{"timeline": {"name": "tl", "order": "run", "body": body}}]}}})
+    .to_string()
+}
+
+/// `aeiou run ARGS` over `dir`'s root on `ranks` processes, each given 60 s to end, with the
+/// environment `env`: each one's exit status, `None` for one that never ended, and its output.
+fn ranks_of(dir: &std::path::Path, res: &crate::common::Results, ranks: usize, env: &[(&str, String)], args: &[&str]) -> Vec<(Option<i32>, String)> {
+    let port = free_port();
+    let root = dir.join("root");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let out = |rank: usize| dir.join(format!("out-{rank}"));
+    let mut children: Vec<_> = (0..ranks).map(|rank| {
+        let f = std::fs::File::create(out(rank)).unwrap();
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg("run").args(args).args(["--replicas", "2", "--root"]).arg(&root).arg("--results").arg(res.prefix()).envs(env.iter().map(|(k, v)| (k, v)));
+        if ranks > 1 {
+            c.args(["--ranks", &ranks.to_string(), "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]);
+        }
+        c.stdout(f.try_clone().unwrap()).stderr(f).spawn().unwrap()
+    }).collect();
+    let t0 = std::time::Instant::now();
+    children.iter_mut().enumerate().map(|(rank, c)| {
+        let status = loop {
+            match c.try_wait().unwrap() {
+                Some(s) => break s.code(),
+                None if t0.elapsed() > std::time::Duration::from_secs(60) => {
+                    c.kill().unwrap();
+                    c.wait().unwrap();
+                    break None;
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
+        (status, std::fs::read_to_string(out(rank)).unwrap())
+    }).collect()
+}
+
+/// Two ranks of `many` with the coordinator's largest frame set to `max_frame`.
+fn run_many(tag: &str, files: i64, max_frame: usize, extra: &[&str]) -> Vec<(Option<i32>, String)> {
+    let dir = crate::common::tmpdir("gate", tag);
+    let ast = dir.join("many.ast.json");
+    std::fs::write(&ast, many(files, 200)).unwrap();
+    let res = crate::common::results("gate", tag);
+    ranks_of(&dir, &res, 2, &[("AEIOU_COORD_MAX_FRAME", max_frame.to_string())], &[&[ast.to_str().unwrap()], extra].concat())
+}
+
+/// The changes of names of a large run are more than one frame holds: they go in pieces, and
+/// the run is judged (RC2: rank 0 sent every host all of them in one frame, which each refused
+/// without reading, and rank 0 waited for ever to write the rest of it).
+#[test]
+fn changes_of_names_past_a_frame_go_in_pieces() {
+    for (rank, (status, out)) in run_many("pieces", 8000, 8 << 20, &["--lag-ceiling", "1000"]).iter().enumerate() {
+        assert_eq!(*status, Some(0), "rank {rank}: {out}");
+        assert!(out.contains(if rank == 0 { "answers judged 16000: 16000 legal" } else { "answers judged 8000: 8000 legal" }), "rank {rank}: {out}");
+    }
+}
+
+/// A message larger than one may be is never sent: the host whose it is says so, and every
+/// host ends with that reason.
+#[test]
+fn a_message_past_the_largest_is_refused_with_its_size() {
+    for (rank, (status, out)) in run_many("oversize", 1000, 12 << 10, &[]).iter().enumerate() {
+        assert_eq!(*status, Some(1), "rank {rank}: {out}");
+        assert!(out.contains("`Report` message is ") && out.contains("bytes, more than the 12288 a message may be"), "rank {rank}: {out}");
+    }
+}
+
+/// An illegal answer is printed with its name's path even when only another host changed it:
+/// rank 1 (the ranks rotated) makes `kv/1`, someone outside the run removes it, and rank 0,
+/// whose answer finds it gone, has the path of it from rank 1.
+#[test]
+fn an_illegal_answer_of_another_hosts_name_is_printed_with_its_path() {
+    let dir = crate::common::tmpdir("gate", "named");
+    let ast = dir.join("gate.ast.json");
+    std::fs::write(&ast, doc(2_000_000_000)).unwrap();
+    let res = crate::common::results("gate", "named");
+    let children = spawn(&dir, &res, &ast, 2, &["--rank-rotate", "1", "--stale-window", "0", "--no-drop-caches"]);
+    let (t0, made) = (std::time::Instant::now(), dir.join("root/kv/1"));
+    while !std::fs::metadata(&made).is_ok_and(|m| m.len() == 1) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "kv/1 never made");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    std::fs::remove_file(&made).unwrap();
+    let r = wait(children);
+    let lines: Vec<&str> = r[0].1.lines().filter(|l| l.starts_with("  illegal: ")).collect();
+    assert_eq!(lines.len(), 2, "{}\n{}", r[0].1, r[0].2);
+    for rank in 0..2 {
+        assert!(lines.iter().any(|l| l.starts_with("  illegal: stat `kv/1` answered absent at ") && l.contains(&format!(" on rank {rank}: it surely existed from "))), "{lines:?}");
+    }
+}

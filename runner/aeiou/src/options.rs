@@ -33,7 +33,7 @@ pub const ENV_CONFIG: &str = "AEIOU_CONFIG";
 /// of the family and the launcher use, the coordinator's test hook (`coord::timing`), and the
 /// tests' `AEIOU_KEEP_TEST_DIRS` (`tests/common`), which a spawned runner inherits. Any
 /// other unrecognized `AEIOU_*` is reported as a warning in the options block.
-pub const RESERVED_ENV: &[&str] = &[ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH", "AEIOU_COORD_HEARTBEAT_MS", "AEIOU_KEEP_TEST_DIRS"];
+pub const RESERVED_ENV: &[&str] = &[ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH", "AEIOU_COORD_HEARTBEAT_MS", "AEIOU_COORD_MAX_FRAME", "AEIOU_KEEP_TEST_DIRS"];
 /// The subcommands a config file may have a table for.
 pub const SUBCOMMANDS: &[&str] = &["check", "dry-run", "datagen", "run", "cases"];
 /// Every option name of every subcommand (the long flag, or the positional's name), so an

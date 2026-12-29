@@ -431,12 +431,20 @@ each is a recorded decision and the golden tests pin them.
   path's XXH3-64, the interval, the op, the answer) in `TEMPLATE.ACTOR.answers` (a first line
   `aeiou-answers 1 TEMPLATE ACTOR`) in the run's `order/` directory; and the changes of names, an
   `open` with `O_CREAT` done, a `rename` done (its source removed, its target made), an `unlink`,
-  a `mkdir`, and a `rmdir` done, kept with the path and sent with the host's report
-  (`Stats::mutations`). Rank 0 measures each host's clock against its own before the gate and
+  a `mkdir`, and a `rmdir` done, kept with the path ~~and sent with the host's report~~
+  (`Stats::mutations`) and sent before the host's report, each a `gate::Change` (the path's
+  hash, the interval, the rank, made or removed), at most 16384 to a `Changes` message (about 1 MiB;
+  2026-12-29, RC2: they were in the report and then all in one `Judge`, and a run whose changes
+  passed 256 MiB hung). Rank 0 measures each host's clock against its own before the gate and
   after the run (`Server::clocks`, `capture::CLOCK_ROUNDS` rounds): the offset the first, the
   bound the larger half round trip plus the drift between (`gate::Clocks::from_rounds`). It
-  sends every host `Judge` (every host's changes, the clocks, `--stale-window`, the start);
-  each host judges its own files (`gate::Book::judge_files`) and answers `Done` with its
+  sends every host every host's changes, in the pieces they came in, then `Judge` (the clocks,
+  `--stale-window`, the start). Rank 0 holds 32 bytes a change of every host from the reports
+  to the judging (a host of 8 replicas of `agentx-tiered-g4`, some 2.3 million, 73 MB), and at
+  most 4 MiB waiting on each connection; each host keeps only the changes of the names its own
+  answers are of. An illegal answer is printed with its path: this host's, or, for a name another
+  host changed, asked of the hosts with `Names` and answered with `Named`.
+  Each host judges its own files (`gate::Book::judge_files`) and answers `Done` with its
   `gate::Verdict`; rank 0 sums them. A run on one host judges by its own changes with no clocks.
   The rule, on rank 0's clock, every comparison widened by the two hosts' bounds (none between
   two ops of one host): "present" is legal when a create can have come before the answer's end
@@ -1660,7 +1668,14 @@ building it is `DESIGN_REVIEW.md` §3.25.
   sends anything else, or sends nothing for 30 s first (a port probe, a launcher's readiness
   check) is dropped with a line on rank 0's stderr, and the server accepts until every rank
   has said `Hello` or the connect window ends (2026-10-14: every connection counted, so a
-  probe failed the run and closed the port on the real hosts).
+  probe failed the run and closed the port on the real hosts). *Sending never blocks
+  (2026-12-29, RC2):* what a socket does not take at once waits, in order, for a thread that
+  lives until it is gone, so a host that reads slowly or not at all holds up neither the thread
+  that sends to it nor the server's lock. A message still arriving counts as hearing from the
+  peer, so a slow one is not dead; one that takes no byte of what waits for it for 30 s has
+  stalled, and the run fails naming it (`rank 1 (HOST): took none of the N bytes sent to it for
+  30s`). A message is at most 256 MiB (`AEIOU_COORD_MAX_FRAME`, bytes, lowers it for the tests):
+  the sender refuses a larger one with its size, and that is the run's failure on every host.
 - **Configuration check.** `Hello` carries ~~a SHA-256 over~~ the run's identity document
   (the abstract's hash, seed, G, the resolved parameters, the dataset ids, the backend, the
   mmap mode, the rotation, the time scale, the write compression, `--drop-caches`), compared
@@ -1702,8 +1717,8 @@ building it is `DESIGN_REVIEW.md` §3.25.
   as the fingerprint is), and sends the verdict (`Result`) to every
   host, which exits with it. For an abstract whose timeline follows the run, before the verdict,
   the gate after the run (§2, "The gate after the run"): rank 0 measures the hosts' clocks
-  before the gate opens and again now, sends every host `Judge` (every host's changes of names,
-  the clocks, the stale window), each host judges its own answers and sends `Done` with its
+  before the gate opens and again now, sends every host `Changes` (every host's changes of names,
+  in pieces) and `Judge` (the clocks, the stale window), each host judges its own answers and sends `Done` with its
   verdict, and rank 0 sums them; a host waiting for `Judge` that hears `Result` first goes on to
   rank 0's verdict. A host's own fingerprint line is its partial sum; the "all
   hosts" line is the fingerprint.
@@ -3180,7 +3195,7 @@ given, and the usage lines of `run` and `datagen` show it as required. The check
 the run (`--max-gap` exceeded, `--require-cold` refusing a warm host, the limits that
 `--ignore-limits` would start over) name the flag only; its source is in the block printed
 above them. An `AEIOU_*` that is no option of any subcommand warns (`AEIOU_CONFIG`, `AEIOU_SCHEMA_DIR`,
-`AEIOU_RUNNER`, `AEIOU_RSH`, the coordinator's test hook `AEIOU_COORD_HEARTBEAT_MS` (§6), and the Rust tests' `AEIOU_KEEP_TEST_DIRS` (keep each test's scratch directory, which is otherwise removed when the test ends or panics) are the family's own and do not); one that is another
+`AEIOU_RUNNER`, `AEIOU_RSH`, the coordinator's test hooks `AEIOU_COORD_HEARTBEAT_MS` and `AEIOU_COORD_MAX_FRAME` (§6), and the Rust tests' `AEIOU_KEEP_TEST_DIRS` (keep each test's scratch directory, which is otherwise removed when the test ends or panics) are the family's own and do not); one that is another
 subcommand's option is left alone. `aeiou check` prints the block too (its files and the
 config file), so CI's diff of its output against `schema/check.py` skips past the first
 empty line. `aeiou-datagen` resolves `--root`, `--endpoint`, `--writers`, `--rank`, `--ranks`, and `--coordinator` through the same layers

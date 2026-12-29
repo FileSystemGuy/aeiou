@@ -542,3 +542,17 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A step back of more than 12 hours is midnight.
 - **Evidence:** The test fails before and passes after. A real step back of over 12 hours reads
   as midnight too, and a quiet day cannot be seen.
+
+## 47. A run of several hosts hung when its changes of names passed one message
+
+- **Where:** `runner/aeiou/src/coord.rs`, `Wire`, `frame`, `Server::judge`; `gate.rs`; `run.rs`.
+- **Found by:** Review of the coordinator's messages against the sizes a KV run makes.
+- **Defect:** Rank 0 sent every host all the changes in one message; past 256 MiB each host
+  refused it unread, and rank 0, writing under the server's lock with no timeout, waited for
+  ever.
+- **Fix:** The changes go in pieces of at most 16,384; sending never blocks, and a host that
+  takes nothing for 30 s is named and given up; a message past the limit is refused by its
+  sender with its size.
+- **Evidence:** `changes_of_names_past_a_frame_go_in_pieces` hung to its 60 s limit before and
+  ends in 2.3 s after; two hosts with 24,000 files at the real limit both exit 0. Not run at the
+  size of a many-node KV run.

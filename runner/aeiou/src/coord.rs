@@ -15,10 +15,10 @@
 //! (`Arrive`), the server releases every host once each host with participants has arrived
 //! (`Release`), and a host whose last participant left tells the server so (`Leave`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Read, Write};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Read;
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::clock::wall_s as unix_now;
+use crate::gate::Change;
 use crate::run::Report;
 
 pub trait Coordinator: Send + Sync {
@@ -183,6 +184,13 @@ const DEAD_AFTER: Duration = Duration::from_secs(30);
 const READ_TICK: Duration = Duration::from_secs(1);
 const MAX_FRAME: usize = 256 << 20;
 
+/// The largest frame either side sends or takes: `MAX_FRAME`, or what the test hook
+/// `AEIOU_COORD_MAX_FRAME` (bytes, read once) says. Not an option; never set in a run.
+fn max_frame() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("AEIOU_COORD_MAX_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_FRAME).min(MAX_FRAME))
+}
+
 /// The test hook: `AEIOU_COORD_HEARTBEAT_MS`, read once, scales the three times above
 /// together (heartbeat N ms, dead after 6N, read tick N/5), so a test of a silent or a
 /// one-way peer runs in a second instead of half a minute. Not an option; never set in a run.
@@ -236,6 +244,10 @@ enum Msg {
         sent: f64,
     },
     Report(Box<Report>),
+    /// Client → server, before `Report`: some of the changes of names the host's ops made
+    /// (`gate.rs`), at most `changes_a_frame` in one; server → all, before `Judge`: the same,
+    /// every host's.
+    Changes(Vec<Change>),
     /// Client → server: this host's part of a `datagen` is written (its counts and host); the
     /// reduction of a datagen, which has no report.
     Done(Value),
@@ -253,9 +265,14 @@ enum Msg {
     /// sends its `Done`.
     Halt,
     /// Server → all after the reduction of a run with a timeline whose order follows the run
-    /// (brief item 84's stage 3, `gate.rs`): every host's changes of names and the clocks, for
-    /// each host to judge its own answers by; each answers with `Done`, its verdict.
+    /// (brief item 84's stage 3, `gate.rs`), once every host's `Changes` are sent: the clocks
+    /// and the window, for each host to judge its own answers by; each answers with `Done`,
+    /// its verdict.
     Judge(Value),
+    /// Server → the other hosts, when the verdicts name an illegal answer's name by its hash
+    /// alone: its path, from whichever host changed it; each answers with `Named`.
+    Names(Vec<u64>),
+    Named(BTreeMap<u64, String>),
     /// Server → all after the reduction: the verdict rank 0 reached on the merged report.
     Result { ok: bool, fingerprint: u64, error: Option<String> },
     Stop { reason: String },
@@ -268,60 +285,208 @@ enum Msg {
     ClockReply { seq: u64, t: f64 },
 }
 
-/// A connection's sending half: the socket, and when this side last sent on it (what the
-/// heartbeat is timed from).
+/// The most bytes `put_bulk` leaves waiting on one connection: what bounds a side's memory
+/// while a peer takes many pieces slowly.
+const WAITING: usize = 4 << 20;
+
+/// The changes of names one `Changes` carries at most: about 1 MiB of JSON (one is 77 bytes
+/// at most), and always inside a frame.
+fn changes_a_frame() -> usize {
+    (max_frame() / 128).clamp(1, 16384)
+}
+
+/// A connection's sending half. Sending never blocks (RC2): what the socket does not take at
+/// once waits here, in order, for a thread that lives until it is gone (`drain`), so a peer
+/// that reads slowly or not at all never holds up the thread that sends to it, nor the server's
+/// lock, which that thread may hold. A peer that takes no byte of what waits for `DEAD_AFTER`
+/// has stalled, and the connection is closed; one that takes some, however slowly, has not.
 struct Wire {
     s: TcpStream,
+    m: Mutex<Waiting>,
+    cv: Condvar,
+}
+
+struct Waiting {
+    /// When this side last sent on it (what the heartbeat is timed from).
     sent: Instant,
+    frames: VecDeque<Vec<u8>>,
+    /// Bytes of the first of `frames` already sent, and the bytes of all still to send.
+    at: usize,
+    bytes: usize,
+    /// Why nothing more can be sent, and whether that is a stall found here.
+    broken: Option<String>,
+    stalled: bool,
+}
+
+/// Write what `s` takes of `f` without waiting.
+fn push(s: &TcpStream, f: &[u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < f.len() {
+        let k = unsafe { libc::send(s.as_raw_fd(), f[n..].as_ptr() as *const libc::c_void, f.len() - n, libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL) };
+        if k >= 0 {
+            n += k as usize;
+            continue;
+        }
+        let e = std::io::Error::last_os_error();
+        match e.kind() {
+            std::io::ErrorKind::Interrupted => {}
+            std::io::ErrorKind::WouldBlock => break,
+            _ => return Err(e),
+        }
+    }
+    Ok(n)
 }
 
 impl Wire {
     fn new(s: TcpStream) -> Wire {
-        Wire { s, sent: Instant::now() }
+        Wire { s, m: Mutex::new(Waiting { sent: Instant::now(), frames: VecDeque::new(), at: 0, bytes: 0, broken: None, stalled: false }), cv: Condvar::new() }
+    }
+
+    fn put(self: &Arc<Wire>, f: &[u8]) -> Result<()> {
+        let mut w = self.m.lock().unwrap();
+        if let Some(e) = &w.broken {
+            bail!("{e}");
+        }
+        let n = if w.bytes == 0 { push(&self.s, f).inspect_err(|e| w.broken = Some(e.to_string()))? } else { 0 };
+        if n > 0 {
+            w.sent = Instant::now();
+        }
+        if n < f.len() {
+            let idle = w.bytes == 0;
+            w.frames.push_back(f[n..].to_vec());
+            w.bytes += f.len() - n;
+            if idle {
+                let me = self.clone();
+                std::thread::Builder::new().name("coord-drain".into()).spawn(move || me.drain()).context("a coordinator connection's sending thread")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `put` once no more than `WAITING` bytes wait: for a thread with many pieces to send,
+    /// holding no lock. It ends when the peer has stalled, at the latest.
+    fn put_bulk(self: &Arc<Wire>, f: &[u8]) -> Result<()> {
+        self.until(WAITING, None);
+        self.put(f)
+    }
+
+    /// Wait until at most `bytes` wait to be sent, nothing more can be, or `deadline` passes.
+    fn until(&self, bytes: usize, deadline: Option<Instant>) {
+        let mut w = self.m.lock().unwrap();
+        while w.bytes > bytes && w.broken.is_none() && deadline.is_none_or(|d| Instant::now() < d) {
+            w = self.cv.wait_timeout(w, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    /// Send what waits, as the socket takes it.
+    fn drain(&self) {
+        let (_, dead_after, tick) = timing();
+        let mut last = Instant::now();
+        loop {
+            let mut p = libc::pollfd { fd: self.s.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+            unsafe { libc::poll(&mut p, 1, tick.as_millis().max(1) as libc::c_int) };
+            let mut g = self.m.lock().unwrap();
+            let w = &mut *g;
+            while let Some(f) = w.frames.front() {
+                match push(&self.s, &f[w.at..]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        last = Instant::now();
+                        w.sent = last;
+                        w.bytes -= n;
+                        w.at += n;
+                        if w.at == f.len() {
+                            w.frames.pop_front();
+                            w.at = 0;
+                        }
+                    }
+                    Err(e) => {
+                        w.broken = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+            if w.broken.is_none() && w.bytes > 0 && last.elapsed() > dead_after {
+                w.broken = Some(format!("took none of the {} bytes sent to it for {dead_after:?}", w.bytes));
+                w.stalled = true;
+                let _ = self.s.shutdown(std::net::Shutdown::Both);
+            }
+            if w.broken.is_some() {
+                w.frames.clear();
+                w.bytes = 0;
+            }
+            self.cv.notify_all();
+            if w.bytes == 0 {
+                return;
+            }
+        }
+    }
+
+    /// The stall this side closed the connection for: what its reader, which only sees the
+    /// close, says in its place.
+    fn stall(&self) -> Option<String> {
+        let w = self.m.lock().unwrap();
+        w.broken.clone().filter(|_| w.stalled)
     }
 }
 
-fn send(w: &Mutex<Wire>, m: &Msg) -> Result<()> {
-    send_frame(w, &frame(m)?)
+/// How long a side about to end waits for its last words to be taken by the socket.
+const LAST_WORDS: Duration = Duration::from_secs(10);
+
+fn send(w: &Arc<Wire>, m: &Msg) -> Result<()> {
+    w.put(&frame(m)?)
+}
+
+/// `Msg::Report` of a report not owned.
+#[derive(Serialize)]
+enum ReportRef<'a> {
+    Report(&'a Report),
 }
 
 /// A message's frame, length and body in one buffer, so it goes out in one `write` (one
-/// segment under `TCP_NODELAY`) and a broadcast encodes it once.
-fn frame(m: &Msg) -> Result<Vec<u8>> {
+/// segment under `TCP_NODELAY`) and a broadcast encodes it once. One larger than the peer
+/// takes is refused here, where it can be said why, and never sent (RC2).
+fn frame(m: &impl Serialize) -> Result<Vec<u8>> {
     let mut f = vec![0u8; 4];
     serde_json::to_writer(&mut f, m)?;
-    let n = (f.len() - 4) as u32;
-    f[..4].copy_from_slice(&n.to_be_bytes());
+    let n = f.len() - 4;
+    if n > max_frame() {
+        let kind = String::from_utf8_lossy(&f[4..64.min(f.len())]).split('"').nth(1).unwrap_or("?").to_string();
+        bail!("coordinator: this host's `{kind}` message is {n} bytes, more than the {} a message may be", max_frame());
+    }
+    f[..4].copy_from_slice(&(n as u32).to_be_bytes());
     Ok(f)
 }
 
-fn send_frame(w: &Mutex<Wire>, f: &[u8]) -> Result<()> {
-    let mut w = w.lock().unwrap();
-    w.s.write_all(f)?;
-    w.sent = Instant::now();
-    Ok(())
+/// What a read of the socket came to: bytes, or none for a tick (`timing().2`).
+enum Tick {
+    Bytes,
+    Quiet,
 }
 
-/// Fill `buf` from the socket, calling `idle` on every read timeout (it sends a heartbeat when
-/// one is due or declares the peer dead).
-fn read_full(s: &mut TcpStream, buf: &mut [u8], idle: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+/// Fill `buf` from the socket, calling `tick` on every read (it counts the peer alive) and
+/// every read timeout (it declares a silent one dead); either sends a heartbeat when one is due.
+fn read_full(s: &mut TcpStream, buf: &mut [u8], tick: &mut dyn FnMut(Tick) -> Result<()>) -> Result<()> {
     let mut filled = 0;
     while filled < buf.len() {
         match s.read(&mut buf[filled..]) {
             Ok(0) => bail!("connection closed"),
-            Ok(n) => filled += n,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => idle()?,
+            Ok(n) => {
+                filled += n;
+                tick(Tick::Bytes)?;
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => tick(Tick::Quiet)?,
             Err(e) => return Err(e.into()),
         }
     }
     Ok(())
 }
 
-fn recv(s: &mut TcpStream, idle: &mut dyn FnMut() -> Result<()>) -> Result<Msg> {
+fn recv(s: &mut TcpStream, idle: &mut dyn FnMut(Tick) -> Result<()>) -> Result<Msg> {
     let mut hdr = [0u8; 4];
     read_full(s, &mut hdr, idle)?;
     let len = u32::from_be_bytes(hdr) as usize;
-    if len > MAX_FRAME {
+    if len > max_frame() {
         bail!("frame of {len} bytes");
     }
     let mut body = vec![0u8; len];
@@ -330,38 +495,41 @@ fn recv(s: &mut TcpStream, idle: &mut dyn FnMut() -> Result<()>) -> Result<Msg> 
 }
 
 /// The liveness of a reader thread's connection: heartbeat the peer whenever this side has
-/// sent nothing for `HEARTBEAT` (checked on every read timeout and after every message read,
-/// so a side that only receives still beats), give up on it after `DEAD_AFTER` of hearing
-/// nothing.
+/// sent nothing for `HEARTBEAT` (checked on every read and read timeout, so a side that only
+/// receives still beats), give up on it after `DEAD_AFTER` of hearing nothing, not a byte of a
+/// message still arriving.
 struct Liveness {
     last: Instant,
-    writer: Arc<Mutex<Wire>>,
+    writer: Arc<Wire>,
     peer: String,
 }
 
 impl Liveness {
-    fn idle(&mut self) -> Result<()> {
+    fn tick(&mut self, t: Tick) -> Result<()> {
+        if matches!(t, Tick::Bytes) {
+            return self.seen();
+        }
         let dead_after = timing().1;
         if self.last.elapsed() > dead_after {
             bail!("{}: no message for {:?}", self.peer, dead_after);
         }
         self.beat()
     }
-    /// A message arrived.
+    /// Something arrived.
     fn seen(&mut self) -> Result<()> {
         self.last = Instant::now();
         self.beat()
     }
     /// Send a heartbeat if this side has been quiet for `HEARTBEAT`.
     fn beat(&self) -> Result<()> {
-        let mut w = self.writer.lock().unwrap();
-        if w.sent.elapsed() < timing().0 {
-            return Ok(());
+        {
+            // what waits to be sent is a beat already, or the peer has stalled, which `drain` says
+            let w = self.writer.m.lock().unwrap();
+            if w.sent.elapsed() < timing().0 || w.bytes > 0 {
+                return Ok(());
+            }
         }
-        let f = frame(&Msg::Heartbeat)?;
-        w.s.write_all(&f).with_context(|| format!("{}: heartbeat", self.peer))?;
-        w.sent = Instant::now();
-        Ok(())
+        send(&self.writer, &Msg::Heartbeat).with_context(|| format!("{}: heartbeat", self.peer))
     }
 }
 
@@ -398,6 +566,10 @@ struct Events {
     started: Option<(f64, Vec<String>, Value)>,
     result: Option<(bool, u64, Option<String>)>,
     judge: Option<Value>,
+    /// The `Changes` received and not yet taken by `judge_wait`.
+    changes: Vec<Vec<Change>>,
+    /// The hashes rank 0 asked the paths of.
+    names: Option<Vec<u64>>,
 }
 
 struct ClientState {
@@ -405,7 +577,7 @@ struct ClientState {
     cv: Condvar,
     events: Mutex<Events>,
     ecv: Condvar,
-    writer: Arc<Mutex<Wire>>,
+    writer: Arc<Wire>,
     aborted: Arc<AtomicBool>,
     reason: Mutex<Option<String>>,
     efds: Eventfds,
@@ -438,8 +610,8 @@ impl ClientState {
 
     /// `send`, but a send the server's going away broke reports why it went, once the reader
     /// has read it (the `Stop` before the close).
-    fn tell(&self, m: &Msg) -> Result<()> {
-        send(&self.writer, m).map_err(|e| {
+    fn tell(&self, m: &impl Serialize) -> Result<()> {
+        self.writer.put_bulk(&frame(m)?).map_err(|e| {
             let until = Instant::now() + Duration::from_secs(2);
             while !self.aborted.load(Ordering::Relaxed) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
@@ -449,10 +621,10 @@ impl ClientState {
     }
 
     /// Wait until `done` holds or the run was aborted.
-    fn wait_event<T>(&self, mut done: impl FnMut(&Events) -> Option<T>) -> Result<T> {
+    fn wait_event<T>(&self, mut done: impl FnMut(&mut Events) -> Option<T>) -> Result<T> {
         let mut ev = self.events.lock().unwrap();
         loop {
-            if let Some(t) = done(&ev) {
+            if let Some(t) = done(&mut ev) {
                 return Ok(t);
             }
             if self.aborted.load(Ordering::Relaxed) {
@@ -493,7 +665,7 @@ impl Tcp {
             }
         };
         configure(&stream)?;
-        let writer = Arc::new(Mutex::new(Wire::new(stream.try_clone()?)));
+        let writer = Arc::new(Wire::new(stream.try_clone()?));
         let bars = participants
             .iter()
             .map(|(s, n)| (s.clone(), TBar { expected: *n, arrived: 0, generation: 0, departure_releases: 0, left: false }))
@@ -522,7 +694,7 @@ impl Tcp {
                 .name("coord-client".into())
                 .spawn(move || {
                     if let Err(e) = client_loop(&st, &mut stream, &mut live) {
-                        st.fail(format!("{e:#}"));
+                        st.fail(st.writer.stall().map_or_else(|| format!("{e:#}"), |s| format!("{}: {s}", live.peer)));
                     }
                 })
                 .expect("spawn coordinator client thread")
@@ -543,9 +715,13 @@ impl Tcp {
         self.st.wait_event(|e| e.started.clone())
     }
 
-    /// Send this host's report for the reduction.
+    /// Send this host's report for the reduction, the changes of names its ops made first, in
+    /// pieces (`Stats::mutations` is not in the report itself).
     pub fn report(&self, r: &Report) -> Result<()> {
-        self.st.tell(&Msg::Report(Box::new(r.clone())))
+        for piece in r.stats.mutations.chunks(changes_a_frame()) {
+            self.st.tell(&Msg::Changes(piece.iter().map(|m| m.change()).collect()))?;
+        }
+        self.st.tell(&ReportRef::Report(r))
     }
 
     /// Send rank 0 what this host has finished so far (a datagen's progress).
@@ -558,15 +734,38 @@ impl Tcp {
         self.st.tell(&Msg::Done(doc.clone()))
     }
 
-    /// Wait for what rank 0 gives every host to judge its answers by (`Server::judge`); `None`
-    /// when rank 0's verdict came first (it failed before the judging), which `result` gives.
-    pub fn judge_wait(&self) -> Result<Option<Value>> {
-        self.st.wait_event(|e| e.judge.clone().map(Some).or_else(|| e.result.as_ref().map(|_| None)))
+    /// Wait for what rank 0 gives every host to judge its answers by (`Server::judge`), giving
+    /// `keep` each piece of every host's changes of names as it comes; `None` when rank 0's
+    /// verdict came first (it failed before the judging), which `result` gives.
+    pub fn judge_wait(&self, mut keep: impl FnMut(Vec<Change>)) -> Result<Option<Value>> {
+        loop {
+            let (pieces, end) = self.st.wait_event(|e| {
+                let end = e.judge.clone().map(Some).or_else(|| e.result.as_ref().map(|_| None));
+                (end.is_some() || !e.changes.is_empty()).then(|| (std::mem::take(&mut e.changes), end))
+            })?;
+            pieces.into_iter().for_each(&mut keep);
+            if let Some(v) = end {
+                return Ok(v);
+            }
+        }
     }
 
     /// Wait for rank 0's verdict on the merged report: `(ok, fingerprint, error)`.
     pub fn result(&self) -> Result<(bool, u64, Option<String>)> {
-        self.st.wait_event(|e| e.result.clone())
+        self.result_naming(|_| BTreeMap::new())
+    }
+
+    /// `result`, answering rank 0 meanwhile when it asks the paths of names (`Server::paths`).
+    pub fn result_naming(&self, paths: impl Fn(&[u64]) -> BTreeMap<u64, String>) -> Result<(bool, u64, Option<String>)> {
+        loop {
+            let (names, end) = self.st.wait_event(|e| (e.names.is_some() || e.result.is_some()).then(|| (e.names.take(), e.result.clone())))?;
+            if let Some(r) = end {
+                return Ok(r);
+            }
+            if let Some(n) = names {
+                self.st.tell(&Msg::Named(paths(&n)))?;
+            }
+        }
     }
 
     /// Ask rank 0 for the next run of `dataset`; the ticket names the answer.
@@ -610,11 +809,7 @@ impl Tcp {
 
 fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) -> Result<()> {
     loop {
-        let m = {
-            let mut idle = || live.idle();
-            recv(stream, &mut idle)?
-        };
-        live.seen()?;
+        let m = recv(stream, &mut |t| live.tick(t))?;
         match m {
             Msg::Welcome { doc } => {
                 st.events.lock().unwrap().welcome = Some(doc);
@@ -648,6 +843,14 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
             }
             Msg::Halt => {
                 st.halted.store(true, Ordering::Relaxed);
+                st.ecv.notify_all();
+            }
+            Msg::Changes(c) => {
+                st.events.lock().unwrap().changes.push(c);
+                st.ecv.notify_all();
+            }
+            Msg::Names(n) => {
+                st.events.lock().unwrap().names = Some(n);
                 st.ecv.notify_all();
             }
             Msg::Judge(v) => {
@@ -738,8 +941,10 @@ impl Coordinator for Tcp {
         v
     }
 
+    /// The process may end next, so the reason is waited for until the socket has it.
     fn stop(&self, reason: &str) {
         let _ = send(&self.st.writer, &Msg::Stop { reason: reason.to_string() });
+        self.st.writer.until(0, Some(Instant::now() + LAST_WORDS));
     }
 
     fn abort_reason(&self) -> Option<String> {
@@ -763,7 +968,7 @@ struct SBar {
 
 #[derive(Default)]
 struct SState {
-    conns: BTreeMap<i64, Arc<Mutex<Wire>>>,
+    conns: BTreeMap<i64, Arc<Wire>>,
     /// The first host's identity (its rank, the canonical hash, the document).
     identity: Option<(i64, String, Value)>,
     /// The ranks whose `Hello` was accepted: what the accept loop counts (a connection that
@@ -783,6 +988,12 @@ struct SState {
     welcome: Option<Value>,
     bars: BTreeMap<String, SBar>,
     reports: BTreeMap<i64, Report>,
+    /// Every host's changes of names, in the pieces they came in (32 bytes a change), until
+    /// `Server::judge` has sent them on.
+    changes: VecDeque<Vec<Change>>,
+    /// The hosts' answers to `Names`, and how many have answered.
+    named: BTreeMap<u64, String>,
+    named_by: i64,
     /// Each host's `Done` document, by rank.
     done: BTreeMap<i64, Value>,
     /// Each host's latest `Progress` document, by rank.
@@ -793,7 +1004,7 @@ struct SState {
     closed: usize,
     closed_ranks: HashSet<i64>,
     /// A datagen's claims not yet answered: rank, dataset, ticket.
-    claims: std::collections::VecDeque<(i64, String, u64)>,
+    claims: VecDeque<(i64, String, u64)>,
     /// Some host sent `Halt`: a datagen is stopping, and a host going away is no failure.
     halted: bool,
     /// Each rank's last `ClockReply`: its round, its clock, and this side's when it arrived.
@@ -813,10 +1024,16 @@ struct ServerState {
 }
 
 impl ServerState {
-    fn broadcast(&self, s: &SState, m: &Msg) {
-        let Ok(f) = frame(m) else { return };
-        for w in s.conns.values() {
-            let _ = send_frame(w, &f);
+    /// Send every host `m`. One that cannot be sent fails the run: a `Start` never sent would
+    /// leave every host at the gate.
+    fn broadcast(&self, s: &mut SState, m: &Msg) {
+        match frame(m) {
+            Ok(f) => {
+                for w in s.conns.values() {
+                    let _ = w.put(&f);
+                }
+            }
+            Err(e) => self.fail(s, format!("{e:#}")),
         }
     }
 
@@ -953,8 +1170,11 @@ impl Server {
             }
             if s.reports.len() as i64 == self.st.ranks {
                 let reports: Vec<Report> = std::mem::take(&mut s.reports).into_values().collect();
+                let departures = self.departure_releases_locked(&s);
+                // no connection waits for the merge
+                drop(s);
                 let mut merged = Report::merge_all(reports);
-                for (scope, n) in self.departure_releases_locked(&s) {
+                for (scope, n) in departures {
                     match merged.departure_releases.iter_mut().find(|(k, _)| *k == scope) {
                         Some(e) => e.1 += n,
                         None => merged.departure_releases.push((scope, n)),
@@ -1079,11 +1299,49 @@ impl Server {
         s.bars.iter().filter(|(_, b)| b.departure_releases > 0).map(|(k, b)| (k.clone(), b.departure_releases)).collect()
     }
 
-    /// Give every host `v` to judge its answers by (brief item 84's stage 3); each answers with
-    /// its `Done`, which `gathered` waits for.
-    pub fn judge(&self, v: Value) {
-        let s = self.st.m.lock().unwrap();
-        self.st.broadcast(&s, &Msg::Judge(v));
+    /// Give every host the changes of names every host sent with its report, in pieces, each
+    /// let go once sent, and then `v` to judge its answers by (brief item 84's stage 3); each
+    /// answers with its `Done`, which `gathered` waits for. The state's lock is held for none of
+    /// the sending, so every connection is read and beats meanwhile.
+    pub fn judge(&self, v: Value) -> Result<()> {
+        let conns: Vec<(String, Arc<Wire>)> = {
+            let s = self.st.m.lock().unwrap();
+            s.conns.iter().map(|(r, w)| (format!("rank {r} ({})", s.hosts[r]), w.clone())).collect()
+        };
+        let mut last = Some(Msg::Judge(v));
+        loop {
+            let piece = {
+                let mut s = self.st.m.lock().unwrap();
+                if let Some(f) = &s.failed {
+                    bail!("{f}");
+                }
+                s.changes.pop_front().map(Msg::Changes)
+            };
+            let Some(m) = piece.or_else(|| last.take()) else { return Ok(()) };
+            let f = frame(&m)?;
+            for (who, w) in &conns {
+                w.put_bulk(&f).map_err(|e| anyhow!("{}", self.st.m.lock().unwrap().failed.clone().unwrap_or_else(|| format!("{who}: {e:#}"))))?;
+            }
+        }
+    }
+
+    /// The paths of `names` (hashes) that hosts other than rank 0 changed: each is asked, and
+    /// answers from `Tcp::result_naming`.
+    pub fn paths(&self, names: Vec<u64>) -> Result<BTreeMap<u64, String>> {
+        let f = frame(&Msg::Names(names))?;
+        let mut s = self.st.m.lock().unwrap();
+        for (_, w) in s.conns.iter().filter(|(r, _)| **r != 0) {
+            let _ = w.put(&f);
+        }
+        loop {
+            if let Some(f) = &s.failed {
+                bail!("{f}");
+            }
+            if s.named_by == self.st.ranks - 1 {
+                return Ok(std::mem::take(&mut s.named));
+            }
+            s = self.st.cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
+        }
     }
 
     /// Rank 0's verdict on the merged report, sent to every host; the last message. Waits
@@ -1092,7 +1350,7 @@ impl Server {
     pub fn finish(&self, ok: bool, fingerprint: u64, error: Option<String>) {
         let mut s = self.st.m.lock().unwrap();
         s.finished = true;
-        self.st.broadcast(&s, &Msg::Result { ok, fingerprint, error });
+        self.st.broadcast(&mut s, &Msg::Result { ok, fingerprint, error });
         let deadline = Instant::now() + Duration::from_secs(5);
         while (s.closed as i64) < self.st.ranks - 1 && Instant::now() < deadline {
             s = self.st.cv.wait_timeout(s, Duration::from_millis(20)).unwrap().0;
@@ -1111,16 +1369,17 @@ impl Server {
 /// inside a connection thread's turn under the state lock, which may still owe the same
 /// `Stop` to the other hosts (a refused host's own, then the broadcast, in rank order).
 /// Taking the lock once here, as the server goes out of scope, lets that turn finish, so no
-/// host hears its socket close in place of the reason (2026-10-14). Bounded, should a peer
-/// that stopped reading hold a send.
+/// host hears its socket close in place of the reason (2026-10-14); then what still waits on a
+/// connection is given `LAST_WORDS` to be taken.
 impl Drop for Server {
     fn drop(&mut self) {
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
-            match self.st.m.try_lock() {
-                Ok(_) | Err(std::sync::TryLockError::Poisoned(_)) => return,
-                Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
-            }
+        let conns: Vec<Arc<Wire>> = match self.st.m.lock() {
+            Ok(s) => s.conns.values().cloned().collect(),
+            Err(_) => return,
+        };
+        let until = Instant::now() + LAST_WORDS;
+        for w in conns {
+            w.until(0, Some(until));
         }
     }
 }
@@ -1167,7 +1426,7 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
 fn read_hello(stream: &mut TcpStream) -> Result<Msg> {
     configure(stream)?;
     let (start, dead_after) = (Instant::now(), timing().1);
-    let mut idle = || if start.elapsed() > dead_after { Err(anyhow!("no Hello within {dead_after:?}")) } else { Ok(()) };
+    let mut idle = |_| if start.elapsed() > dead_after { Err(anyhow!("no Hello within {dead_after:?}")) } else { Ok(()) };
     let m = recv(stream, &mut idle)?;
     if !matches!(m, Msg::Hello { .. }) {
         bail!("expected Hello, got {m:?}");
@@ -1187,7 +1446,7 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
         }
     };
     let writer = match stream.try_clone() {
-        Ok(w) => Arc::new(Mutex::new(Wire::new(w))),
+        Ok(w) => Arc::new(Wire::new(w)),
         Err(e) => {
             let mut s = st.m.lock().unwrap();
             st.fail(&mut s, format!("coordinator: {peer}: {e}"));
@@ -1202,7 +1461,7 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
     if let Err(e) = r {
         // a stopping datagen's host may go away; its last note stands
         if !s.finished && !s.halted {
-            st.fail(&mut s, format!("{who}: {e:#}"));
+            st.fail(&mut s, format!("{who}: {}", writer.stall().unwrap_or_else(|| format!("{e:#}"))));
         }
     }
     s.closed += 1;
@@ -1239,7 +1498,7 @@ fn identity_differences(mine: &Value, theirs: &Value, r0: i64) -> Vec<String> {
     out
 }
 
-fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc<Mutex<Wire>>, live: &mut Liveness, who: &mut String, rank_out: &mut Option<i64>) -> Result<()> {
+fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc<Wire>, live: &mut Liveness, who: &mut String, rank_out: &mut Option<i64>) -> Result<()> {
     let rank = {
         live.seen()?;
         let Msg::Hello { rank, ranks, host, identity, layers, participants, facts } = hello else { bail!("expected Hello") };
@@ -1294,11 +1553,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         rank
     };
     loop {
-        let m = {
-            let mut idle = || live.idle();
-            recv(stream, &mut idle)?
-        };
-        live.seen()?;
+        let m = recv(stream, &mut |t| live.tick(t))?;
         let mut s = st.m.lock().unwrap();
         if s.failed.is_some() {
             return Ok(());
@@ -1322,7 +1577,8 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
                     let t0 = unix_now();
                     s.started = Some(t0);
                     let hosts: Vec<String> = s.hosts.values().cloned().collect();
-                    st.broadcast(&s, &Msg::Start { t0, hosts, share: s.share.clone(), offsets: s.offsets.clone() });
+                    let start = Msg::Start { t0, hosts, share: s.share.clone(), offsets: s.offsets.clone() };
+                    st.broadcast(&mut s, &start);
                 }
             }
             Msg::Arrive { scope } => {
@@ -1340,6 +1596,12 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
                 s.reports.insert(rank, *r);
                 st.cv.notify_all();
             }
+            Msg::Changes(c) => s.changes.push_back(c),
+            Msg::Named(n) => {
+                s.named.extend(n);
+                s.named_by += 1;
+                st.cv.notify_all();
+            }
             Msg::Done(d) => {
                 s.done.insert(rank, d);
                 st.cv.notify_all();
@@ -1354,7 +1616,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
             Msg::Halt => {
                 if !s.halted {
                     s.halted = true;
-                    st.broadcast(&s, &Msg::Halt);
+                    st.broadcast(&mut s, &Msg::Halt);
                 }
                 st.cv.notify_all();
             }

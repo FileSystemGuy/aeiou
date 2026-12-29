@@ -507,6 +507,145 @@ fn run_ranks_mixed(root: &PathBuf) -> Vec<(bool, String, String)> {
     }).collect()
 }
 
+// ---------------------------------------------------------------- slow and stalled hosts
+
+/// Run test `name` in a process of its own with the coordinator's times scaled down
+/// (heartbeat 50 ms, dead after 300 ms), which are read once a process: true in that process,
+/// where the test goes on.
+fn with_short_times(name: &str) -> bool {
+    const HOOK: &str = "AEIOU_COORD_HEARTBEAT_MS";
+    if std::env::var_os(HOOK).is_some() {
+        return true;
+    }
+    let o = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(HOOK, "50").output().unwrap();
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success() && text.contains("1 passed"), "{text}\n{}", String::from_utf8_lossy(&o.stderr));
+    false
+}
+
+fn put(s: &mut std::net::TcpStream, m: &str) {
+    use std::io::Write;
+    s.write_all(&[&(m.len() as u32).to_be_bytes()[..], m.as_bytes()].concat()).unwrap();
+}
+
+/// A thread that beats on `s` every 50 ms until its socket closes, but while the lock given is held.
+fn beats(s: &std::net::TcpStream) -> Arc<std::sync::Mutex<()>> {
+    use std::io::Write;
+    let mut s = s.try_clone().unwrap();
+    let held = Arc::new(std::sync::Mutex::new(()));
+    let lock = held.clone();
+    std::thread::spawn(move || loop {
+        {
+            let _g = lock.lock().unwrap();
+            if s.write_all(b"\x00\x00\x00\x0b\"Heartbeat\"").is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    });
+    held
+}
+
+/// `n` pieces of about 1 MB of changes of names from a host, as `Tcp::report` sends them.
+fn changes(s: &mut std::net::TcpStream, n: usize) {
+    let piece = serde_json::json!({"Changes": vec![(u64::MAX, i64::MIN, i64::MIN, 0, false); 14_000]}).to_string();
+    for _ in 0..n {
+        put(s, &piece);
+    }
+}
+
+/// Every message up to the first that contains `last`, read `a_read` bytes at a time with
+/// `pause` between: how many `Changes` came, and that last message.
+fn read_until(mut s: std::net::TcpStream, last: &str, a_read: usize, pause: std::time::Duration) -> (usize, String) {
+    use std::io::Read;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+    let mut n = 0;
+    loop {
+        let mut hdr = [0u8; 4];
+        s.read_exact(&mut hdr).unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(hdr) as usize];
+        for part in body.chunks_mut(a_read) {
+            s.read_exact(part).unwrap();
+            std::thread::sleep(if part.len() == a_read { pause } else { Default::default() });
+        }
+        let head = String::from_utf8_lossy(&body[..body.len().min(400)]).into_owned();
+        if head.contains(last) {
+            return (n, head);
+        }
+        n += head.starts_with("{\"Changes\"") as usize;
+    }
+}
+
+/// A host that says it is there but takes nothing of what rank 0 sends has stalled: rank 0
+/// goes on answering the others meanwhile, gives it up after the dead time with that reason,
+/// and tells them (RC2: rank 0 held its lock while it wrote to such a host, for ever).
+#[test]
+fn a_host_that_takes_nothing_does_not_hold_rank_0() {
+    if !with_short_times("coord::a_host_that_takes_nothing_does_not_hold_rank_0") {
+        return;
+    }
+    let server = Arc::new(Server::start("127.0.0.1:0", 2).unwrap());
+    let mut r0 = raw_host(&server, 0, 2, "cfg", true);
+    let stalled = raw_host(&server, 1, 2, "cfg", true);
+    beats(&stalled);
+    let healthy = r0.try_clone().unwrap();
+    changes(&mut r0, 24);
+    beats(&r0);
+    let reader = std::thread::spawn(move || read_until(healthy, "\"Stop\"", 1 << 20, Default::default()));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let (s, t0) = (server.clone(), std::time::Instant::now());
+    let judge = std::thread::spawn(move || s.judge(serde_json::json!({})).map_err(|e| format!("{e:#}")));
+    while !judge.is_finished() {
+        let t = std::time::Instant::now();
+        server.halted();
+        assert!(t.elapsed() < std::time::Duration::from_secs(2), "the state's lock was held {:?}", t.elapsed());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "rank 0 still waits to write");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let e = judge.join().unwrap().unwrap_err();
+    assert!(e.contains("rank 1 (raw1): took none of the ") && e.contains("bytes sent to it for 300ms"), "{e}");
+    let (_, stop) = reader.join().unwrap();
+    assert!(stop.contains("rank 1 (raw1): took none of the "), "{stop}");
+}
+
+/// A host that takes what it is sent slowly, and one whose own long message arrives slowly,
+/// each for several times the dead time, are alive: every piece and the last word arrive.
+#[test]
+fn a_slow_host_is_not_a_dead_one() {
+    if !with_short_times("coord::a_slow_host_is_not_a_dead_one") {
+        return;
+    }
+    use std::io::Write;
+    let server = Server::start("127.0.0.1:0", 2).unwrap();
+    let mut r0 = raw_host(&server, 0, 2, "cfg", true);
+    let mut slow = raw_host(&server, 1, 2, "cfg", true);
+    let held = beats(&r0);
+    // a `Done` a byte at a time, a second long, with no heartbeat in the middle of it
+    let done = b"\x00\x00\x00\x15{\"Done\":{\"n\":123456}}";
+    for b in &done[..done.len() - 1] {
+        slow.write_all(&[*b]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    slow.write_all(&done[done.len() - 1..]).unwrap();
+    beats(&slow);
+    {
+        let _g = held.lock().unwrap();
+        changes(&mut r0, 24);
+        put(&mut r0, "{\"Done\":{}}");
+    }
+    assert_eq!(server.gathered().unwrap()[&1]["n"], 123456);
+    let t = std::time::Instant::now();
+    let fast = std::thread::spawn(move || read_until(r0, "\"Judge\"", 1 << 20, Default::default()));
+    let slow = std::thread::spawn(move || read_until(slow, "\"Judge\"", 256 << 10, std::time::Duration::from_millis(20)));
+    server.judge(serde_json::json!({"clocks": 7})).unwrap();
+    for h in [fast, slow] {
+        let (n, judge) = h.join().unwrap();
+        assert_eq!(n, 24);
+        assert!(judge.contains("\"clocks\":7"), "{judge}");
+    }
+    assert!(t.elapsed() > std::time::Duration::from_millis(900), "slow for less than the dead time: {:?}", t.elapsed());
+}
+
 // ---------------------------------------------------------------- datagen on several hosts
 
 fn dopts(root: &PathBuf, rank: i64, ranks: i64) -> DatagenOpts {

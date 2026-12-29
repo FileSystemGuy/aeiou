@@ -27,7 +27,7 @@ from .usage import UsageError
 ENV_PREFIX = "AEIOU_"
 ENV_CONFIG = "AEIOU_CONFIG"
 # these three are options.rs's own lists, held to them by tests/test_options.py
-RESERVED_ENV = (ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH", "AEIOU_COORD_HEARTBEAT_MS", "AEIOU_KEEP_TEST_DIRS")
+RESERVED_ENV = (ENV_CONFIG, "AEIOU_SCHEMA_DIR", "AEIOU_RUNNER", "AEIOU_RSH", "AEIOU_COORD_HEARTBEAT_MS", "AEIOU_COORD_MAX_FRAME", "AEIOU_KEEP_TEST_DIRS")
 SUBCOMMANDS = ("check", "dry-run", "datagen", "run", "cases")
 # every option name of every subcommand of the runner (options.rs ALL_OPTIONS), so an AEIOU_*
 # for another subcommand's option is left alone and anything else warns

@@ -10,9 +10,11 @@
 //! done), with the wall-clock
 //! interval from the op's dispatch to its completion, which holds the op's true interval. The
 //! answers stay on the host, a file an actor instance beside its order log; the changes go to
-//! rank 0 with the host's report, and rank 0 gives every host all of them with each host's
-//! clock offset against its own and the bound on it. Each host then judges its own answers, and
-//! rank 0 sums the verdicts.
+//! rank 0 before the host's report, in pieces and with each name as its hash (`Change`), and
+//! rank 0 gives every host all of them, in the same pieces, with each host's clock offset
+//! against its own and the bound on it. Each host keeps the changes of the names its answers
+//! ask of and judges its own answers, and rank 0 sums the verdicts. The paths stay with the
+//! host that made the changes; rank 0 asks for those of the illegal answers it prints.
 //!
 //! An answer is legal when some order of the calls explains it, every interval widened by the
 //! bound on the two hosts' clocks (none between two ops of one host): "present" is illegal when
@@ -23,7 +25,7 @@
 //! counted and reported (a client's attribute cache errs both ways), and stale by more, or
 //! answering a state the name was never in, makes the run invalid.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,17 +96,51 @@ impl Answer {
     }
 }
 
-/// A change of a name: made to exist (`creates`) or removed, between `issued` and `done` on
-/// rank `rank`'s clock.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A change of a name as the hosts exchange it and judge by it: 32 bytes held, and a JSON
+/// array of 77 bytes at most sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "(u64, i64, i64, i32, bool)", into = "(u64, i64, i64, i32, bool)")]
+pub struct Change {
+    pub name: u64,
+    pub issued: i64,
+    pub done: i64,
+    pub rank: i32,
+    pub creates: bool,
+}
+
+impl From<(u64, i64, i64, i32, bool)> for Change {
+    fn from((name, issued, done, rank, creates): (u64, i64, i64, i32, bool)) -> Change {
+        Change { name, issued, done, rank, creates }
+    }
+}
+
+impl From<Change> for (u64, i64, i64, i32, bool) {
+    fn from(c: Change) -> Self {
+        (c.name, c.issued, c.done, c.rank, c.creates)
+    }
+}
+
+/// A change of a name on the host whose op made it: made to exist (`creates`) or removed,
+/// between `issued` and `done` on rank `rank`'s clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mutation {
     pub name: u64,
     pub path: String,
     pub creates: bool,
     pub issued: i64,
     pub done: i64,
-    #[serde(default)]
     pub rank: i64,
+}
+
+impl Mutation {
+    pub fn change(&self) -> Change {
+        Change { name: self.name, issued: self.issued, done: self.done, rank: self.rank as i32, creates: self.creates }
+    }
+}
+
+/// The paths `mutations` know of the names `of` (a state's file alive at time zero has none).
+pub fn paths_of(mutations: &[Mutation], of: &[u64]) -> BTreeMap<u64, String> {
+    mutations.iter().filter(|m| of.contains(&m.name) && !m.path.is_empty()).map(|m| (m.name, m.path.clone())).collect()
 }
 
 /// Each rank's clock against rank 0's, in ns: its offset (its clock less rank 0's) and the
@@ -155,6 +191,9 @@ pub struct Verdict {
     pub stale_max_ns: i64,
     pub illegal: u64,
     pub examples: Vec<String>,
+    /// The name each of `examples` is of.
+    #[serde(default)]
+    pub names: Vec<u64>,
 }
 
 /// The illegal answers a verdict names, at most.
@@ -166,7 +205,23 @@ impl Verdict {
         self.stale += o.stale;
         self.stale_max_ns = self.stale_max_ns.max(o.stale_max_ns);
         self.illegal += o.illegal;
-        self.examples.extend(o.examples.iter().take(EXAMPLES.saturating_sub(self.examples.len())).cloned());
+        let room = EXAMPLES.saturating_sub(self.examples.len());
+        self.examples.extend(o.examples.iter().take(room).cloned());
+        self.names.extend(o.names.iter().take(room));
+    }
+
+    /// The names of the examples whose path is not yet given.
+    pub fn unnamed(&self) -> Vec<u64> {
+        self.names.iter().zip(&self.examples).filter(|(n, e)| e.contains(&hashed(**n))).map(|(n, _)| *n).collect()
+    }
+
+    /// Give the examples the paths of their names.
+    pub fn name(&mut self, paths: &BTreeMap<u64, String>) {
+        for (n, e) in self.names.iter().zip(&mut self.examples) {
+            if let Some(p) = paths.get(n) {
+                *e = e.replacen(&hashed(*n), &format!("`{p}`"), 1);
+            }
+        }
     }
 
     /// The line the run prints.
@@ -183,9 +238,14 @@ impl Verdict {
     }
 }
 
+/// How an example names a name whose path is not known here.
+fn hashed(name: u64) -> String {
+    format!("name {name:016x}")
+}
+
 /// Every host's changes of names, on rank 0's clock, by name, each name's in order of issue.
 pub struct Book {
-    by_name: HashMap<u64, Vec<Mutation>>,
+    changes: Vec<Change>,
     clocks: Clocks,
     window_ns: i64,
     origin: i64,
@@ -193,18 +253,21 @@ pub struct Book {
 
 impl Book {
     /// `origin`: the run's start on rank 0's clock (ns), which the examples' times count from.
-    pub fn new(mutations: Vec<Mutation>, clocks: Clocks, window_ns: i64, origin: i64) -> Book {
-        let mut by_name: HashMap<u64, Vec<Mutation>> = HashMap::new();
-        for mut m in mutations {
-            let o = clocks.offset(m.rank);
+    pub fn new(mut changes: Vec<Change>, clocks: Clocks, window_ns: i64, origin: i64) -> Book {
+        for m in &mut changes {
+            let o = clocks.offset(m.rank as i64);
             m.issued -= o;
             m.done -= o;
-            by_name.entry(m.name).or_default().push(m);
         }
-        for v in by_name.values_mut() {
-            v.sort_by_key(|m| (m.issued, m.done));
-        }
-        Book { by_name, clocks, window_ns, origin }
+        changes.sort_unstable();
+        Book { changes, clocks, window_ns, origin }
+    }
+
+    /// The changes of `name`.
+    fn of(&self, name: u64) -> &[Change] {
+        let a = self.changes.partition_point(|c| c.name < name);
+        let n = self.changes[a..].iter().take_while(|c| c.name == name).count();
+        &self.changes[a..a + n]
     }
 
     /// Judge answer `a` of rank `rank` (its times on that rank's clock) into `v`.
@@ -212,15 +275,14 @@ impl Book {
         let o = self.clocks.offset(rank);
         let (ai, ad) = (a.issued - o, a.done - o);
         v.judged += 1;
-        let none = Vec::new();
-        let muts = self.by_name.get(&a.name).unwrap_or(&none);
-        let b = |m: &Mutation| self.clocks.between(m.rank, rank);
-        let bb = |x: &Mutation, y: &Mutation| self.clocks.between(x.rank, y.rank);
+        let muts = self.of(a.name);
+        let b = |m: &Change| self.clocks.between(m.rank as i64, rank);
+        let bb = |x: &Change, y: &Change| self.clocks.between(x.rank as i64, y.rank as i64);
         // when the name was last possibly in the state answered, if not throughout; `None`, never
         let last: Option<Option<i64>> = if a.present {
             // a create that can precede the answer's end, not surely removed before its start
-            let creates: Vec<&Mutation> = muts.iter().filter(|c| c.creates && c.issued - b(c) < ad).collect();
-            let killed = |c: &Mutation| -> Option<i64> {
+            let creates: Vec<&Change> = muts.iter().filter(|c| c.creates && c.issued - b(c) < ad).collect();
+            let killed = |c: &Change| -> Option<i64> {
                 muts.iter().filter(|r| !r.creates && r.issued - bb(r, c) > c.done && r.done + b(r) < ai).map(|r| r.done + b(r)).min()
             };
             if creates.is_empty() {
@@ -250,7 +312,7 @@ impl Book {
             _ => {
                 v.illegal += 1;
                 if v.examples.len() < EXAMPLES {
-                    let path = muts.iter().find(|m| !m.path.is_empty()).map_or_else(|| format!("name {:016x}", a.name), |m| format!("`{}`", m.path));
+                    let path = hashed(a.name);
                     let why = match (a.present, stale) {
                         (true, None) => "no create of it can have come before".to_string(),
                         (false, _) => format!("it surely existed from {:.3} s", (last.unwrap_or(ai) - self.origin) as f64 / 1e9),
@@ -263,6 +325,7 @@ impl Book {
                         if a.present { "present" } else { "absent" },
                         (ai - self.origin) as f64 / 1e9
                     ));
+                    v.names.push(a.name);
                 }
             }
         }
@@ -271,24 +334,38 @@ impl Book {
     /// Judge every answer in the files of rank `rank`.
     pub fn judge_files(&self, rank: i64, files: &[PathBuf]) -> Result<Verdict> {
         let mut v = Verdict::default();
-        for f in files {
-            let mut r = BufReader::new(std::fs::File::open(f).with_context(|| format!("answers: {}", f.display()))?);
-            let mut head = String::new();
-            r.read_line(&mut head).with_context(|| format!("answers: {}", f.display()))?;
-            if !head.starts_with(MAGIC) {
-                bail!("answers: {}: not a file of answers ({MAGIC})", f.display());
-            }
-            let mut b = [0u8; REC];
-            loop {
-                match r.read_exact(&mut b) {
-                    Ok(()) => self.judge(rank, &Answer::from_bytes(&b), &mut v),
-                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                    Err(e) => return Err(e).with_context(|| format!("answers: {}", f.display())),
-                }
-            }
-        }
+        each_answer(files, |a| self.judge(rank, a, &mut v))?;
         Ok(v)
     }
+}
+
+/// The names the answers in `files` are of: whose changes, of every host's, judge them.
+pub fn names_asked(files: &[PathBuf]) -> Result<HashSet<u64>> {
+    let mut names = HashSet::new();
+    each_answer(files, |a| {
+        names.insert(a.name);
+    })?;
+    Ok(names)
+}
+
+fn each_answer(files: &[PathBuf], mut f: impl FnMut(&Answer)) -> Result<()> {
+    for file in files {
+        let mut r = BufReader::new(std::fs::File::open(file).with_context(|| format!("answers: {}", file.display()))?);
+        let mut head = String::new();
+        r.read_line(&mut head).with_context(|| format!("answers: {}", file.display()))?;
+        if !head.starts_with(MAGIC) {
+            bail!("answers: {}: not a file of answers ({MAGIC})", file.display());
+        }
+        let mut b = [0u8; REC];
+        loop {
+            match r.read_exact(&mut b) {
+                Ok(()) => f(&Answer::from_bytes(&b)),
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e).with_context(|| format!("answers: {}", file.display())),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An actor instance's answers file, in the order log's directory.
@@ -387,8 +464,8 @@ mod tests {
 
     const S: i64 = 1_000_000_000;
 
-    fn m(path: &str, creates: bool, issued: i64, done: i64, rank: i64) -> Mutation {
-        Mutation { name: name_of(path), path: path.into(), creates, issued, done, rank }
+    fn m(path: &str, creates: bool, issued: i64, done: i64, rank: i64) -> Change {
+        Mutation { name: name_of(path), path: path.into(), creates, issued, done, rank }.change()
     }
 
     fn ans(path: &str, present: bool, issued: i64, done: i64) -> Answer {
@@ -398,6 +475,9 @@ mod tests {
     fn judged(book: &Book, rank: i64, a: Answer) -> Verdict {
         let mut v = Verdict::default();
         book.judge(rank, &a, &mut v);
+        assert_eq!(v.names.len(), v.examples.len());
+        let known = Mutation { name: name_of("a"), path: "a".into(), creates: true, issued: 0, done: 0, rank: 0 };
+        v.name(&paths_of(&[known], &v.unnamed()));
         v
     }
 
@@ -467,10 +547,10 @@ mod tests {
     /// Verdicts sum, keeping the first examples; the line says each count.
     #[test]
     fn verdicts_sum_and_print() {
-        let mut a = Verdict { judged: 10, stale: 2, stale_max_ns: S, illegal: 1, examples: vec!["x".into(); 4] };
-        a.merge(&Verdict { judged: 5, stale: 1, stale_max_ns: 3 * S, illegal: 2, examples: vec!["y".into(), "z".into()] });
+        let mut a = Verdict { judged: 10, stale: 2, stale_max_ns: S, illegal: 1, examples: vec!["x".into(); 4], names: vec![7; 4] };
+        a.merge(&Verdict { judged: 5, stale: 1, stale_max_ns: 3 * S, illegal: 2, examples: vec!["y".into(), "z".into()], names: vec![8, 9] });
         assert_eq!((a.judged, a.stale, a.stale_max_ns, a.illegal, a.examples.len()), (15, 3, 3 * S, 3, 5));
-        assert_eq!(a.examples[4], "y");
+        assert_eq!((a.examples[4].as_str(), a.names[4], a.names.len()), ("y", 8, 5));
         assert_eq!(a.line(60 * S), "answers judged 15: 9 legal, 3 stale (most 3.000 s, window 60.000 s), 3 illegal");
     }
 
@@ -532,7 +612,10 @@ mod tests {
         assert_eq!(file, path(&dir, "node", 3));
         let kinds: Vec<(String, bool)> = r.mutations.iter().map(|m| (m.path.clone(), m.creates)).collect();
         assert_eq!(kinds, [("d/a.tmp".to_string(), true), ("d/a.tmp".into(), false), ("d/a".into(), true), ("d/a".into(), false), ("d/b".into(), true), ("d/b".into(), false)]);
-        let book = Book::new(r.mutations.clone(), Clocks::default(), 0, 0);
+        let changes: Vec<Change> = r.mutations.iter().map(Mutation::change).collect();
+        assert_eq!(serde_json::from_str::<Vec<Change>>(&serde_json::to_string(&changes).unwrap()).unwrap(), changes, "as they are sent");
+        assert_eq!(names_asked(&[file.clone()]).unwrap(), ["d/a", "d/a.tmp", "d/b"].map(name_of).into());
+        let book = Book::new(changes, Clocks::default(), 0, 0);
         let v = book.judge_files(0, &[file.clone()]).unwrap();
         // the stat, the rename's source, the stat, the open, both unlinks, the directory's stat:
         // seven, all legal

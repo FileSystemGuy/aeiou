@@ -151,8 +151,8 @@ dataset's manifest, so one file serves the datagen and the changes of what it wr
 
   The family's own, not options: the schema directory for the Python tools, the runner
   binary for the Python test suite, the remote shell for **aeiou-launch**(1). They draw no
-  warning; nor, from **aeiou**(1), do the test hooks `AEIOU_COORD_HEARTBEAT_MS` and
-  `AEIOU_KEEP_TEST_DIRS`.
+  warning; nor, from **aeiou**(1), do the test hooks `AEIOU_COORD_HEARTBEAT_MS`,
+  `AEIOU_COORD_MAX_FRAME`, and `AEIOU_KEEP_TEST_DIRS`.
 
 ## NEGATION
 

@@ -2563,8 +2563,10 @@ fn run_connected(
         (None, _) => {
             memory(out, doc, vec![run::host_facts()])?;
             if gated {
-                let book = aeiou::gate::Book::new(report.stats.mutations.clone(), aeiou::gate::Clocks::default(), opts.stale_window_ns, (started * 1e9) as i64);
-                let v = book.judge_files(a.rank, &report.stats.answer_files)?;
+                let changes = report.stats.mutations.iter().map(|m| m.change()).collect();
+                let book = aeiou::gate::Book::new(changes, aeiou::gate::Clocks::default(), opts.stale_window_ns, (started * 1e9) as i64);
+                let mut v = book.judge_files(a.rank, &report.stats.answer_files)?;
+                v.name(&aeiou::gate::paths_of(&report.stats.mutations, &v.unnamed()));
                 answers(out, doc, &v, &aeiou::gate::Clocks::default(), opts.stale_window_ns)?;
             }
             verdict(out, &report)?;
@@ -2574,12 +2576,11 @@ fn run_connected(
             t.report(&report)?;
             writeln!(out, "report sent to the coordinator; waiting for rank 0's verdict")?;
             out.flush()?;
-            if let Some(given) = if gated { t.judge_wait()? } else { None } {
-                let v = judge_here(given, a.rank, &report.stats.answer_files)?;
+            if let Some(v) = if gated { judge_here(t, a.rank, &report.stats.answer_files)? } else { None } {
                 writeln!(out, "this host's {}", v.line(opts.stale_window_ns))?;
                 t.done(&serde_json::to_value(&v)?)?;
             }
-            let (ok, fp, err) = t.result()?;
+            let (ok, fp, err) = t.result_naming(|names| aeiou::gate::paths_of(&report.stats.mutations, names))?;
             doc.fingerprint = Some(fp);
             doc.whole_run = true;
             writeln!(out, "--- all {} hosts: fingerprint {fp:016x}", a.ranks)?;
@@ -2614,13 +2615,27 @@ fn run_connected(
             let judged = match clocks_start.as_ref().filter(|_| gated) {
                 Some(start) => (|| -> Result<()> {
                     let clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
-                    s.judge(serde_json::json!({"mutations": merged.stats.mutations, "clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64}));
-                    let given = t.judge_wait()?.ok_or_else(|| anyhow!("the coordinator ended before the judging"))?;
-                    let mine = judge_here(given, a.rank, &report.stats.answer_files)?;
+                    let given = serde_json::json!({"clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64});
+                    // this host takes its pieces as they are sent, as every other does
+                    let mine = std::thread::scope(|x| -> Result<_> {
+                        let mine = x.spawn(|| judge_here(t, a.rank, &report.stats.answer_files));
+                        let sent = s.judge(given);
+                        if let Err(e) = &sent {
+                            // the thread above waits for what will not come
+                            s.stop(&format!("{e:#}"));
+                        }
+                        let mine = mine.join().map_err(|_| anyhow!("the judge of this host's answers panicked"))?;
+                        sent.and(mine)
+                    })?
+                    .ok_or_else(|| anyhow!("the coordinator ended before the judging"))?;
                     t.done(&serde_json::to_value(&mine)?)?;
                     let mut v = aeiou::gate::Verdict::default();
                     for (rank, d) in s.gathered()? {
                         v.merge(&serde_json::from_value(d).with_context(|| format!("rank {rank}'s verdict on its answers"))?);
+                    }
+                    v.name(&aeiou::gate::paths_of(&report.stats.mutations, &v.unnamed()));
+                    if !v.unnamed().is_empty() {
+                        v.name(&s.paths(v.unnamed())?);
                     }
                     answers(out, doc, &v, &clocks, opts.stale_window_ns)
                 })(),
@@ -2641,13 +2656,18 @@ fn run_connected(
     }
 }
 
-/// A host's verdict on its own answers, by what rank 0 gave every host (`Server::judge`).
-fn judge_here(given: serde_json::Value, rank: i64, files: &[PathBuf]) -> Result<aeiou::gate::Verdict> {
-    let mutations: Vec<aeiou::gate::Mutation> = serde_json::from_value(given["mutations"].clone()).context("the changes of names rank 0 gave")?;
+/// A host's verdict on its own answers, by what rank 0 gives every host (`Server::judge`), of
+/// which it keeps the changes of the names its answers are of; `None` when rank 0's verdict
+/// came first.
+fn judge_here(t: &Tcp, rank: i64, files: &[PathBuf]) -> Result<Option<aeiou::gate::Verdict>> {
+    let names = aeiou::gate::names_asked(files)?;
+    let mut changes = Vec::new();
+    let Some(given) = t.judge_wait(|piece| changes.extend(piece.into_iter().filter(|c| names.contains(&c.name))))? else { return Ok(None) };
+    drop(names);
     let clocks: aeiou::gate::Clocks = serde_json::from_value(given["clocks"].clone()).context("the clocks rank 0 gave")?;
     let window = given["window_ns"].as_i64().unwrap_or(0);
     let origin = given["origin"].as_i64().unwrap_or(0);
-    aeiou::gate::Book::new(mutations, clocks, window, origin).judge_files(rank, files)
+    aeiou::gate::Book::new(changes, clocks, window, origin).judge_files(rank, files).map(Some)
 }
 
 /// The gate's verdict on every host's answers, printed and in the report; an illegal answer
