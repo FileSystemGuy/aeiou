@@ -27,8 +27,9 @@ use serde_json::{json, Map, Value};
 pub const LIBRARY: &str = "libaeiou_capture.so";
 pub const LOG: &str = "requests.bin";
 pub const FILE: &str = "requests.jsonl";
-/// The log's size unless `--requests-buffer` says: sparse, so only what is recorded is written.
-pub const DEFAULT_BUFFER: u64 = 1 << 30;
+/// The log's size unless `--requests-buffer` says, all of it reserved before the command starts:
+/// about half a million requests.
+pub const DEFAULT_BUFFER: u64 = 256 << 20;
 
 /// What a capture under the library still cannot see of object requests.
 pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start)";
@@ -65,9 +66,10 @@ pub fn parse_size(s: &str) -> std::result::Result<u64, String> {
     Ok(v)
 }
 
-/// Make the log the library records into.
+/// Make the log the library records into, its blocks reserved: a disk that fills later never
+/// reaches the application through it.
 pub fn create_log(path: &Path, capacity: u64) -> Result<()> {
-    aeiou_interpose::log::create(path, capacity).with_context(|| path.display().to_string())
+    aeiou_interpose::log::create(path, capacity).with_context(|| format!("{}: the request log's {} (--requests-buffer) could not be reserved, so nothing was started", path.display(), crate::dryrun::human_bytes(capacity)))
 }
 
 /// The successful `execve`s of an strace's text (`-f`, so each line begins with its pid): each
@@ -151,14 +153,20 @@ fn seconds(ns: u64) -> f64 {
 /// return the record's account: the requests, the log's counts, and the processes the library
 /// reached against those the trace saw begin (`execs`).
 pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value> {
-    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(log).with_context(|| log.display().to_string())?;
+    let mut f = std::fs::File::open(log).with_context(|| log.display().to_string())?;
     let mut header = [0u8; aeiou_interpose::log::HEADER as usize];
     f.read_exact(&mut header).with_context(|| log.display().to_string())?;
     let n = |at: usize| u64::from_ne_bytes(header[at..at + 8].try_into().unwrap());
     let limit = n(24).min(n(16));
     let mut buf = header.to_vec();
     Read::by_ref(&mut f).take(limit.saturating_sub(aeiou_interpose::log::HEADER)).read_to_end(&mut buf)?;
-    f.set_len(buf.len() as u64)?;
+    drop(f);
+    // a new file in its place, never this one cut: a process the capture left running may have
+    // it mapped, and a store past a file's end is a SIGBUS. With no room for it, the log stays whole
+    let cut = log.with_extension("bin.tmp");
+    if std::fs::write(&cut, &buf).and_then(|()| std::fs::rename(&cut, log)).is_err() {
+        let _ = std::fs::remove_file(&cut);
+    }
 
     let mut records = Vec::new();
     let reading = aeiou_interpose::log::read(&buf, |k, p| records.push(rec::decode(k, p))).map_err(|e| anyhow!("{}: {e}", log.display()))?;
@@ -462,6 +470,23 @@ mod tests {
         assert_eq!(Value::Object(h), json!({"host": "h", "x-a": "1, 2"}));
         assert_eq!(peer_of(libc::AF_INET6 as u16, 80, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]).unwrap(), "[::1]:80");
         assert_eq!(peer_of(99, 80, &[0; 16]), None);
+    }
+
+    #[test]
+    fn a_process_still_running_after_the_capture_can_still_record() {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-running-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        l.append(99, &[b"during"]);
+        convert(&log, &d.join(FILE), &[]).unwrap();
+        assert_eq!(std::fs::metadata(&log).unwrap().len(), aeiou_interpose::log::HEADER + 16);
+        // a page past the end of the log as it was cut, still this process's to write
+        assert!(l.append(99, &[&[1; 8192]]));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

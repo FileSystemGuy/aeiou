@@ -1,6 +1,7 @@
 //! An appending log in a mapped file (`DESIGN_REVIEW.md` §3.96, phase 2 of brief item 54).
 //!
-//! The capture makes the file and sizes it (sparse) before the command starts; each process of
+//! The capture makes the file and reserves its blocks before the command starts, so no store
+//! into it can find the disk full, which would end the application (SIGBUS); each process of
 //! the application maps it once, shared, and appends records by reserving their space with an
 //! atomic add on the header's next offset, so a record costs no system call (a `write` would be
 //! a call of the application's in its trace), and the reservation holds across `fork`, the
@@ -12,7 +13,8 @@
 //! The header, 64 bytes: `AEIOULOG`, the version (u32), 4 bytes reserved, the capacity (the
 //! file's size), the next offset, the records dropped, their bytes; every number little-endian
 //! (the machine's: the file is read on the host that wrote it).
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -29,17 +31,47 @@ const DROPPED_BYTES_AT: usize = 40;
 /// The smallest log: the header and one page.
 pub const MIN_CAPACITY: u64 = 4096 + HEADER;
 
-/// Make the log at `path`, `capacity` bytes, sparse: nothing is written below the header until
-/// a record is.
+/// Make the log at `path`, `capacity` bytes, every block of it reserved; no file is left when
+/// they cannot be.
 pub fn create(path: &Path, capacity: u64) -> std::io::Result<()> {
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    made(f, capacity).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
+fn made(mut f: std::fs::File, capacity: u64) -> std::io::Result<()> {
+    let full = || std::io::Error::from_raw_os_error(libc::ENOSPC);
+    // asked first: a reservation that fails half way has filled the disk under everyone's feet
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatvfs(f.as_raw_fd(), &mut v) } == 0 && v.f_blocks > 0 && capacity > (v.f_bavail as u64).saturating_mul(v.f_frsize as u64) {
+        return Err(full());
+    }
+    let len = libc::off_t::try_from(capacity).map_err(|_| full())?;
+    while unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, len) } != 0 {
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EINTR) => continue,
+            // a file system without it (NFSv3, some of FUSE)
+            Some(libc::EOPNOTSUPP | libc::ENOSYS | libc::EINVAL | libc::ENODEV) => {
+                zeros(&f, capacity)?;
+                break;
+            }
+            _ => return Err(e),
+        }
+    }
     let mut h = [0u8; HEADER as usize];
     h[..8].copy_from_slice(&MAGIC);
     h[8..12].copy_from_slice(&VERSION.to_ne_bytes());
     h[CAPACITY_AT..CAPACITY_AT + 8].copy_from_slice(&capacity.to_ne_bytes());
     h[NEXT_AT..NEXT_AT + 8].copy_from_slice(&HEADER.to_ne_bytes());
-    f.write_all(&h)?;
-    f.set_len(capacity)
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&h)
+}
+
+/// The blocks reserved by writing them.
+fn zeros(mut f: &std::fs::File, capacity: u64) -> std::io::Result<()> {
+    std::io::copy(&mut std::io::repeat(0).take(capacity), &mut std::io::BufWriter::with_capacity(1 << 20, &mut f)).map(|_| ())
 }
 
 /// The log mapped into this process.
@@ -165,7 +197,6 @@ pub fn read(buf: &[u8], mut f: impl FnMut(u16, &[u8])) -> Result<Reading, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::AsRawFd;
 
     fn tmp(tag: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("aeiou-interpose-{tag}-{}", std::process::id()));
@@ -177,6 +208,29 @@ mod tests {
         let mut out = Vec::new();
         let r = read(&std::fs::read(path).unwrap(), |k, p| out.push((k, p.to_vec()))).unwrap();
         (out, r)
+    }
+
+    /// A store into a mapped page with no block behind it is a SIGBUS when the disk is full, in
+    /// the application: every block is there before it starts, by `fallocate` or without it.
+    #[test]
+    fn every_block_of_the_log_is_reserved_when_it_is_made_or_it_is_not_made() {
+        use std::os::unix::fs::MetadataExt;
+        let p = tmp("blocks");
+        let cap = 3 << 20;
+        create(&p, cap).unwrap();
+        let m = std::fs::metadata(&p).unwrap();
+        assert_eq!(m.len(), cap);
+        assert!(m.blocks() * 512 >= cap, "{} blocks of 512 for {cap} bytes", m.blocks());
+        std::fs::remove_file(&p).unwrap();
+        let f = std::fs::File::create(&p).unwrap();
+        zeros(&f, cap + 1).unwrap();
+        let m = f.metadata().unwrap();
+        assert!(m.len() == cap + 1 && m.blocks() * 512 >= cap, "{m:?}");
+        std::fs::remove_file(&p).unwrap();
+        for too_much in [1 << 52, u64::MAX] {
+            assert_eq!(create(&p, too_much).unwrap_err().raw_os_error(), Some(libc::ENOSPC));
+            assert!(!p.exists());
+        }
     }
 
     #[test]

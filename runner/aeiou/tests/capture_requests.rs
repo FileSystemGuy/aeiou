@@ -254,6 +254,27 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     assert_eq!(r["requests"], 1, "{r}");
 }
 
+/// The log's blocks are reserved before the command starts, so a full disk can never reach the
+/// application through its mapping (SIGBUS): the `space` check counts them, and with it waived
+/// the reservation itself refuses, nothing started and no log left.
+#[test]
+fn a_log_the_disk_cannot_hold_is_refused_before_the_command_starts() {
+    let d = tmp("space");
+    let (out, ran) = (d.join("cap"), d.join("ran"));
+    let mut args = vec!["--requests", "shim", "--endpoint", "s3://b", "--requests-buffer", "4000000GiB", "-o", s(&out)];
+    args.extend(WAIVE);
+    let run = |more: &[&str]| {
+        let o = capture(&[&args[..], more, &["--", "touch", s(&ran)]].concat());
+        assert!(!o.status.success() && !ran.exists(), "{}", err(&o));
+        err(&o)
+    };
+    let e = run(&[]);
+    assert!(e.contains("a check failed; nothing was started") && e.contains("(the request log's --requests-buffer in it)"), "{e}");
+    let e = run(&["--accept", "space"]);
+    assert!(e.contains("(--requests-buffer) could not be reserved, so nothing was started") && e.contains("No space left on device"), "{e}");
+    assert!(!out.join("requests.bin").exists());
+}
+
 #[test]
 fn requests_none_records_none_and_bad_values_are_usage_errors() {
     let d = tmp("none");

@@ -552,8 +552,8 @@ pub struct NodeInput<'a> {
     pub cold: bool,
     pub capture_id: Option<&'a str>,
     pub source: &'a Source,
-    /// The library asked for (`--requests shim`).
-    pub requests: bool,
+    /// The library asked for (`--requests shim`), its log's size.
+    pub requests: Option<u64>,
 }
 
 /// The source a capture traces with, and why it was chosen.
@@ -684,9 +684,11 @@ pub fn node_checks(i: &NodeInput<'_>) -> (Vec<Check>, Vec<Value>, usize) {
     } else {
         Check::new("output-outside-roots", false, format!("{} is under --root {}: the trace's own writes would be in the trace", out.display(), inside.join(", ")))
     });
+    // the request log is reserved whole at the start, and the trace grows beside it
+    let need = MIN_FREE.saturating_add(i.requests.unwrap_or(0));
     checks.push(match free_bytes(&out) {
-        Some(n) if n >= MIN_FREE => Check::new("space", true, format!("{} free", crate::dryrun::human_bytes(n))),
-        Some(n) => Check::new("space", false, format!("{} free under {}, less than {}", crate::dryrun::human_bytes(n), out.display(), crate::dryrun::human_bytes(MIN_FREE))),
+        Some(n) if n >= need => Check::new("space", true, format!("{} free", crate::dryrun::human_bytes(n))),
+        Some(n) => Check::new("space", false, format!("{} free under {}, less than {}{}", crate::dryrun::human_bytes(n), out.display(), crate::dryrun::human_bytes(need), if i.requests.is_some() { " (the request log's --requests-buffer in it)" } else { "" })),
         None => Check::new("space", false, format!("statvfs {}: failed", out.display())),
     });
 
@@ -706,7 +708,7 @@ pub fn node_checks(i: &NodeInput<'_>) -> (Vec<Check>, Vec<Value>, usize) {
     } else {
         Check::new("cold", false, "--cold drops the page cache, which needs root (/proc/sys/vm/drop_caches); run the capture as root, or drop the cache beforehand and waive cold")
     });
-    checks.push(if !i.requests {
+    checks.push(if i.requests.is_none() {
         Check::new("requests", true, "not asked: no library preloaded (--requests none)")
     } else {
         match crate::requests::library() {
@@ -1182,7 +1184,7 @@ pub fn run(o: Opts) -> Result<i32> {
     if o.out.exists() && std::fs::read_dir(&o.out).map(|mut d| d.next().is_some()).unwrap_or(true) {
         bail!("{}: is not empty: a capture directory is new or empty", o.out.display());
     }
-    let (mut checks, roots, on_host) = node_checks(&NodeInput { roots: &o.roots, out: &o.out, cold: o.cold, capture_id: o.capture_id.as_deref(), source: &o.source, requests: o.requests });
+    let (mut checks, roots, on_host) = node_checks(&NodeInput { roots: &o.roots, out: &o.out, cold: o.cold, capture_id: o.capture_id.as_deref(), source: &o.source, requests: o.requests.then_some(o.requests_buffer) });
     waive(&mut checks, &o.accept);
     if unsafe { libc::geteuid() } == 0 && !o.check_only {
         say("WARNING: running as root: the command runs as root too, which is another run of an application that runs as a user (the record says so)");
@@ -1973,7 +1975,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
         // strace's source needs no such check
         let src = strace_source("t");
-        let c = fault_around_check(&NodeInput { roots: &[], out: &d, cold: false, capture_id: None, source: &src, requests: false }, &d);
+        let c = fault_around_check(&NodeInput { roots: &[], out: &d, cold: false, capture_id: None, source: &src, requests: None }, &d);
         assert!(c.ok && c.detail.contains("traces no faults"), "{c:?}");
     }
 

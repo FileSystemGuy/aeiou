@@ -64,7 +64,7 @@ struct CaptureArgs {
     /// shim: preload the capture's library into the command, recording the heads of its HTTP requests and responses (a shared libssl's or libc's socket calls) into requests.jsonl; none: no library [default: shim with an --endpoint, else none]
     #[arg(long, value_name = "MODE", value_parser = ["shim", "none"])]
     requests: Option<String>,
-    /// The size of the library's log, sparse (KiB, MiB, GiB); a request and its response take about half a KiB [default: 1GiB]
+    /// The size of the library's log, reserved before the command starts (KiB, MiB, GiB); a request and its response take about half a KiB [default: 256MiB]
     #[arg(long, value_name = "SIZE")]
     requests_buffer: Option<String>,
     /// The eBPF source's ring buffer, a power of two from 64KiB to 2GiB: a full one loses events, and the capture says so and suggests a larger one [default: 256MiB]

@@ -501,7 +501,8 @@ client sends and of each response it gets, where it can see them in plaintext, t
 shared libssl (`SSL_write`, `SSL_read`, their `_ex` forms) or libc's calls on a socket a
 `connect` made (`send`, `write`, `recv`, `read`, their vector and fortified forms). It only
 observes: every call passes on unchanged. It records into a log in the capture directory
-(`requests.bin`, sized by `--requests-buffer`, sparse) that each process maps once, so a
+(`requests.bin`, sized by `--requests-buffer`, its blocks reserved before the command starts, so
+a disk that fills never reaches the application through it) that each process maps once, so a
 request costs no system call the trace would show; what the trace shows of it is each
 process's start: `openat`, `fstat`, `mmap`, and `close` of `requests.bin` (named to it by
 `AEIOU_CAPTURE_LOG`), and the dynamic loader's open of the library, outside every `--root`, so
@@ -542,7 +543,8 @@ name with `--accept`, nothing starts and the exit status is 1. Each node checks 
 - `output-local`: `-o` is not on a network or FUSE file system (a trace written to shared
   storage is load on it).
 - `output-outside-roots`: `-o` is under no `--root` (the trace's writes would be traced).
-- `space`: at least 1 GiB is free under `-o`.
+- `space`: at least 1 GiB is free under `-o`, and the request log's `--requests-buffer` with
+  `--requests shim`.
 - `alone`: no other capture runs on the host, but captures of the same `--capture-id`
   (every probe and tracer slows every traced call on the host).
 - `cold`: with `--cold`, the tool can drop the page cache (root).
@@ -910,8 +912,10 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   Default `shim` with an `--endpoint`, else `none`.
 - **--requests-buffer** *SIZE*
 
-  The size of the library's log, sparse, in bytes or with `KiB`, `MiB`, or `GiB` (at least
-  4160 bytes). A request and its response take about half a KiB. Default `1GiB`.
+  The size of the library's log, in bytes or with `KiB`, `MiB`, or `GiB` (at least 4160
+  bytes), all of it reserved on the disk before the command starts and cut to what was
+  recorded after it; nothing starts when it cannot be. A request and its response take about
+  half a KiB. Default `256MiB`, about half a million requests.
 - **--buffer** *SIZE*
 
   The eBPF source's ring buffer, a power of two from `64KiB` to `2GiB`, in bytes or with
@@ -1082,7 +1086,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   lower case), `status`, `reason`, `response`, `truncated`.
 - `DIR/requests.bin`
 
-  The library's log as it was written, cut to what was recorded, kept so that a converter's
+  The library's log as it was written, cut to what was recorded (whole where the disk has no
+  room for the shorter copy), kept so that a converter's
   bug is fixed by converting again, never by asking the owner for another capture.
 - `DIR/capture-set.json`
 

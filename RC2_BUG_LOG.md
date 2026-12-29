@@ -230,3 +230,18 @@ from the tag. A fix that moves a published number is not here until the user has
   for.
 - **Evidence:** A C program and Python's subprocess recorded requests 0 and 1 of four before,
   all four after; the new test fails on the old library and passes.
+
+## 19. A full disk under the request log ended the application with SIGBUS
+
+- **Where:** `runner/interpose/src/log.rs`, `create`; `runner/aeiou/src/requests.rs`,
+  `create_log` and `convert`.
+- **Found by:** Review of the mapped log, then a 3 MiB tmpfs.
+- **Defect:** The log was a sparse file mapped into the application: a page the disk had no
+  block for killed the application under study. `convert` also cut the log in place under any
+  process that still had it mapped.
+- **Fix:** Every block is reserved before the command starts, and a capture without the room is
+  refused with nothing started; `convert` renames a shorter copy over the log. The default
+  `--requests-buffer` is 256 MiB, 1 GiB before, since it is now really allocated.
+- **Evidence:** On the tmpfs the application died with 135 ("Bus error") before; after, the
+  capture is refused, and with `--requests-buffer 1MiB` it ends 0. The test of the cut died of
+  signal 7 before and passes.

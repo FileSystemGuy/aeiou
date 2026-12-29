@@ -9469,7 +9469,10 @@ the capture directory (`aeiou-trace(1)`, CAPTURE DIRECTORIES).
 
 Choices made in the building, each the simpler of two:
 
-- *The log.* A file in `-o`, sized by `--requests-buffer` (1 GiB by default, sparse), each
+- *The log.* A file in `-o`, sized by `--requests-buffer` (~~1 GiB by default, sparse~~ since
+  2026-12-29 256 MiB, its blocks reserved before the command starts, by `fallocate` or by
+  writing them: with the disk full, a store into a sparse one ended the application with
+  SIGBUS; and cut at the end by a new file in its place, for whoever still has it mapped), each
   record's space reserved by an atomic add on the header's next offset, its length stored
   with a pending bit at once and without it once the payload is in, so a record its process
   died writing is told from a whole one (`torn`); a record that does not fit is dropped and
