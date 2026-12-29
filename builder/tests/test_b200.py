@@ -145,7 +145,7 @@ def test_a_run_sends_each_request_when_its_waits_are_over_and_judges_the_window(
     assert reqs[1]["issue"] >= reqs[0]["end"] + 1.5 and all(r["err"] is None and r["ttft"] is not None for r in reqs)
     # the last answer ends the run: a request due past W + M is never sent, so its time is not waited for (2.5 s more)
     assert took < reqs[1]["end"] + 1.5
-    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0) and summ["ttft"]["n"] == 1
+    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0, unfinished_judged=0) and summ["ttft"]["n"] == 1
     p0, p1 = (b["prompt"] for _, b in engine.seen)
     assert p1[:100] == p0 and len(p0) == 100 and len(p1) == 150     # the shared blocks send the same tokens
     assert all(b["stream"] and b["ignore_eos"] and b["model"] == "m" for _, b in engine.seen)
@@ -205,6 +205,37 @@ def test_the_sessions_in_several_processes_send_the_same_requests_and_write_the_
             assert all(q["issue"] >= a[k[0], j]["end"] + d - 0.01 for j, d in waits[k])           # after what it waits for
             assert k not in b or [q[x] for x in ("g", "prompt", "out", "sent_prompt")] == [b[k][x] for x in ("g", "prompt", "out", "sent_prompt")]
     assert sum(((sent1 - sent3) + (sent3 - sent1)).values()) == len(set(one) ^ set(many))         # the same tokens
+
+
+def test_the_summary_counts_the_requests_without_a_time_and_calls_its_p99_a_lower_bound(load, tmp_path, capsys):
+    """The requests a run left unfinished, and those that failed before a token, are the slowest and are in no
+    percentile: said, by file and pooled, and the p99 then meets no SLA."""
+    row = dict(judged=True, err=None)
+    good = [json.dumps(dict(row, ttft=0.1 + i / 1e4)) for i in range(500)]
+    a, b, c = (tmp_path / n for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
+    a.write_text("\n".join(good + [json.dumps(dict(summary=dict(errors=0, unfinished=3, unfinished_judged=2)))]) + "\n")
+    b.write_text("\n".join(good + [json.dumps(dict(row, ttft=None, err="HTTP 500")), json.dumps(dict(summary=dict(errors=1, unfinished=0, unfinished_judged=0)))]) + "\n")
+    c.write_text("\n".join(good) + "\n")                                      # cut short: no summary line
+    assert load.main(["summary", str(a), str(b), str(c)]) == 0
+    r = capsys.readouterr()
+    got = json.loads(r.out)
+    assert [(f["errors"], f["unfinished"], f["judged_without_ttft"]) for f in got["files"]] == [(0, 3, 2), (1, 0, 1), (0, None, None)]
+    assert got["pooled"]["judged_without_ttft"] is None and got["pooled"]["p99_is_a_lower_bound"] is True
+    assert got["pooled"]["n"] == 1500 and got["pooled"]["meets_sla"] is None and got["pooled"]["within_floor"] is None
+    assert "a.jsonl: 2 judged requests" in r.err and "c.jsonl" in r.err
+    load.main(["summary", str(c)])
+    assert json.loads(capsys.readouterr().out)["pooled"]["p99_is_a_lower_bound"] is True
+
+
+def test_a_run_says_how_many_judged_requests_it_left_unfinished(load, engine, monkeypatch, tmp_path):
+    _session(monkeypatch, load)
+    engine.delay = lambda body: 6 if len(body["prompt"]) == 150 else 0
+    fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
+    fit.write_text(json.dumps({"trees": [0]}))
+    assert load.main(["run", "--params", str(_params(tmp_path)), "--seed", "1", "--fit", str(fit), "--url", engine.url, "--vocab", "5000",
+                      "--metrics-every", "0", "--drain-s", "0.5", "-o", str(out)]) == 1
+    summ = json.loads(out.read_text().splitlines()[-1])
+    assert (summ["summary"]["unfinished"], summ["summary"]["unfinished_judged"]) == (1, 1) and summ["ttft"]["p99_is_a_lower_bound"] is True
 
 
 def test_a_run_refuses_a_history_and_a_dead_engine_is_an_error_a_request(load, monkeypatch, tmp_path):

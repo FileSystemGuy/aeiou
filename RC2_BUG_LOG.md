@@ -1179,3 +1179,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It ended whatever now held an old process id.
 - **Fix:** A process id is kept with its start time, and both must match.
 - **Evidence:** An unrelated process was ended before; it lives after.
+
+## 108. `b200_load.py summary` left unfinished requests out of the p99 without a word
+
+- **Where:** `kit/b200_load.py`, `summary`.
+- **Found by:** Review of what the percentile is over.
+- **Defect:** A request with no first token had no row in it, so an overloaded engine looked
+  better.
+- **Fix:** They are counted and said beside the number.
+- **Evidence:** Two tests fail before and pass after.

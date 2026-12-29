@@ -37,7 +37,10 @@ a + b·n + c·n·(k + n/2) for n new tokens after k held, by least squares, and 
 the case's own values when `--params` is given.
 
 `summary`: each file's and the files' pooled judged time to first token, p50, p90, p99, and the p99's 95 % upper bound
-(`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share.
+(`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share. A judged request with no
+time, unfinished when the run ended or failed before its first token, is in no percentile: they are counted
+(`judged_without_ttft`; null for a run cut short, which has no summary line), and with any the p99 is a lower bound,
+said so, that may show the SLA missed but never met.
 
 `g1`: vLLM's KV cache as it started (its log's `GPU KV cache size`) against the case's G1 in tokens.
 """
@@ -117,8 +120,9 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0):
     return first, time.monotonic() - t0, usage, None if first is not None else 'no token streamed'
 
 
-def stats(values, sla=None, alpha=None):
-    """Count, p50, p90, p99, and the p99's 95 % upper bound of `values` (seconds), nearest rank, and against the SLA."""
+def stats(values, sla=None, alpha=None, missing=0):
+    """Count, p50, p90, p99, and the p99's 95 % upper bound of `values` (seconds), nearest rank, and against the SLA;
+    `missing` the judged requests that have no time (None: not known), with any of which nothing is met for certain."""
     v = sorted(values)
     out = dict(n=len(v))
     for p in (50, 90, 99):
@@ -129,6 +133,9 @@ def stats(values, sla=None, alpha=None):
         out['sla_s'], out['meets_sla'] = sla, out['p99_c95_s'] <= sla
         if alpha is not None:
             out['floor_s'], out['within_floor'] = alpha * sla, out['p99_c95_s'] <= alpha * sla
+    if missing != 0:
+        out['p99_is_a_lower_bound'] = True
+        out.update({k: None for k in ('meets_sla', 'within_floor') if out.get(k)})
     return out
 
 
@@ -159,6 +166,7 @@ class Load:
         self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
         self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
         self.inflight, self.fed, self.t0 = 0, False, None
+        self.judged = 0                             # of those in flight, the ones sent in the measured window
         self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0)
         self.wlock = threading.Lock()
 
@@ -217,6 +225,7 @@ class Load:
                         got=u.get('completion_tokens'), judged=self.W <= issue < self.HWM, err=err))
         with self.cv:
             self.inflight -= 1
+            self.judged -= self.W <= issue < self.HWM
             self.counts['errors'] += err is not None
             for j, d in r['succ']:
                 q = self.rec[j]
@@ -246,13 +255,15 @@ class Load:
                     continue
                 if self.heap and self.heap[0][0] <= self.now():
                     due, _, key = heapq.heappop(self.heap)
+                    issue = self.now()
                     self.inflight += 1
+                    self.judged += self.W <= issue < self.HWM
                     self.counts['issued'] += 1
-                    threading.Thread(target=self.send, args=(key, self.now()), daemon=True).start()
+                    threading.Thread(target=self.send, args=(key, issue), daemon=True).start()
                     continue
                 wait = 1.0 if not self.heap else min(1.0, self.heap[0][0] - self.now())
                 self.cv.wait(max(0.001, wait))
-            self.counts['unfinished'] = self.inflight
+            self.counts.update(unfinished=self.inflight, unfinished_judged=self.judged)
         return self.counts
 
 
@@ -276,7 +287,7 @@ def run_parts(load, procs, begun):
         theirs.close()
         got.append((p, end))
     begun()
-    counts = dict(load.counts, unfinished=0)
+    counts = dict(load.counts, unfinished=0, unfinished_judged=0)
     for p, end in got:
         try:
             for k, n in end.recv().items():
@@ -330,7 +341,8 @@ def run(a):
             counts = run_parts(load, procs, begun)
         stop.set()
     rows = [json.loads(line) for line in open(a.out)][1:]
-    summ = dict(summary=counts, ttft=stats([r['ttft'] for r in rows if r['judged'] and r['ttft'] is not None], a.sla, a.alpha))
+    judged = [r['ttft'] for r in rows if r['judged']]
+    summ = dict(summary=counts, ttft=stats([t for t in judged if t is not None], a.sla, a.alpha, judged.count(None) + counts['unfinished_judged']))
     with open(a.out, 'a') as out:
         out.write(json.dumps(summ) + '\n')
     print(json.dumps(summ))
@@ -338,14 +350,23 @@ def run(a):
 
 
 def summary(a):
-    pooled, per = [], []
+    pooled, per, missing = [], [], 0
     for path in a.rows:
         rows = [json.loads(line) for line in open(path)]
-        t = [r['ttft'] for r in rows if r.get('judged') and r.get('ttft') is not None]
+        judged = [r.get('ttft') for r in rows if r.get('judged')]
+        t = [x for x in judged if x is not None]
+        ended = next((r['summary'] for r in rows if 'summary' in r), {})
+        late = ended.get('unfinished_judged')               # None: the run was cut short, how many is not known
+        lost = None if late is None else late + judged.count(None)
+        missing = None if lost is None or missing is None else missing + lost
+        if lost != 0:
+            print('b200_load.py: %s: %s have no time to first token and are in no percentile: its p99 is a lower bound'
+                  % (path, 'cut short, so judged requests' if lost is None else '%d judged requests' % lost), file=sys.stderr)
         pooled += t
         head = rows[0] if rows and 'b200_load' in rows[0] else {}
-        per.append(dict(file=path, seed=head.get('seed'), errors=sum(1 for r in rows if r.get('err')), ttft=stats(t, a.sla, a.alpha)))
-    out = dict(files=per, pooled=stats(pooled, a.sla, a.alpha))
+        per.append(dict(file=path, seed=head.get('seed'), errors=sum(1 for r in rows if r.get('err')), unfinished=ended.get('unfinished'),
+                        judged_without_ttft=lost, ttft=stats(t, a.sla, a.alpha, lost)))
+    out = dict(files=per, pooled=dict(stats(pooled, a.sla, a.alpha, missing), judged_without_ttft=missing))
     print(json.dumps(out, indent=1))
     return 0
 
