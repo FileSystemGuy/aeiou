@@ -884,3 +884,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** They are followed, and a descriptor that is no file prints its kind.
 - **Evidence:** A read of a pipe was printed as one of `data/big` before and as `<pipe:[?]>`
   after, as strace has it.
+
+## 79. Two captures given one directory wrote one trace over the other
+
+- **Where:** `runner/aeiou/src/capture.rs`, `Claim`.
+- **Found by:** Review of the ranks' directories.
+- **Defect:** Nothing claimed the directory, so a second capture, or a second rank of one host,
+  wrote into the first's files.
+- **Fix:** Capture.json is made first, exclusively; a directory taken is refused, saying whether
+  its capture runs, was killed, or is another host's.
+- **Evidence:** Three tests fail before and pass after.

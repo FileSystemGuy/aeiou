@@ -149,7 +149,11 @@ read as one capture, every node's calls on rank 0's clock, each node's processes
 When your application has its own launcher (`mpirun`, `srun`), put the capture inside its
 line and give each node `--ranks`, `--rank`, and `--coordinator HOST:PORT` from the
 launcher's environment. Several captures on one node (one per `mpirun` rank) share a
-`--capture-id`; under Slurm it defaults to `$SLURM_JOB_ID`.
+`--capture-id`; under Slurm it defaults to `$SLURM_JOB_ID`. Give each its own directory with
+`%p` (`-o /local/cap-%h-%p`): two with one directory are refused before anything starts. A
+capture killed outright (`kill -9`, the node lost) leaves its directory with `capture.json`
+saying `in_progress`; under the eBPF source `aeiou-trace capture --convert DIR` then writes the
+trace of what it had recorded.
 
 ## Objects
 

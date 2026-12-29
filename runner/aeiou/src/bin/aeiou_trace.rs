@@ -366,6 +366,12 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
         return Err(usage::err(format!("{trace}: a capture directory's roots are all directories (its trace.txt) or all one bucket (its requests.jsonl)")));
     };
     let path = dir.join(file);
+    if file == "trace.txt" && !path.exists() && rec["in_progress"].is_object() && dir.join(aeiou::ebpf::FILE).exists() {
+        return Err(anyhow!("{trace}: the capture did not finish; aeiou-trace capture --convert {trace} writes the trace.txt of what it recorded"));
+    }
+    if file == "trace.txt" && rec["complete"] == false {
+        aeiou::eprintln_or_drop!("WARNING: {trace}: the trace is incomplete: {}", rec["incomplete_because"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")).unwrap_or_else(|| "events were lost (capture.json)".into()));
+    }
     if !path.exists() {
         return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" { "not a whole capture" } else { "captured without the library (--requests none)" }));
     }

@@ -998,7 +998,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   connects to it.
 - **-o**, **--out** *DIR*
 
-  The capture directory: new or empty (a directory with anything in it is refused), on a
+  The capture directory: new or empty (a directory with anything in it is refused, and of
+  captures started together with one `-o` one takes it and the others start nothing), on a
   node-local disk, outside every `--root`. `%h` expands to the host name, `%p` to the tool's
   pid, `%%` to `%`, so one line serves every node.
 
@@ -1080,6 +1081,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
   not be read); `complete`, false when any event was lost, any process untraced, any
   element of a call's array not copied, or any request left out, `incomplete_because` saying which;
+  while the capture runs, and when it was killed, the record has `in_progress` (`pid`,
+  `started_ticks`, `host`, `began`), `complete` false, and what was known at the start alone
+  (since 2026-12-29);
   under eBPF `processes_traced_at_end`, the processes still in the tree when the command has
   ended (0: every one has left it); `paths_not_copied`; under eBPF `reader` (`records`, `bytes`, `seconds`,
   `peak_records_per_s`, `peak_bytes_per_s`, `file`) and `conversion` (`records`, `calls`,

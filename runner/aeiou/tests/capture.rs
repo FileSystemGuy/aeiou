@@ -374,6 +374,81 @@ fn the_command_starts_with_the_signals_it_would_have() {
     the_command_starts_with_the_callers_signals(Path::new(bin()), "strace");
 }
 
+/// Starts the tool on a shell command, with `extra` options.
+fn start(exe: &Path, source: &str, root: &Path, out: &Path, extra: &[&str], command: &[&str]) -> std::process::Child {
+    let mut c = Command::new(exe);
+    c.args(["capture", "--source", source, "--root", s(root), "-o", s(out), "--accept", "fault-around"]).args(WAIVE).args(extra).arg("--").args(command);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+}
+
+fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Captures started together with one `-o`: one takes the directory, the others start nothing
+/// and say how each gets its own (RC2 review, C7).
+#[test]
+fn a_capture_directory_is_one_capture_s() {
+    let d = tmp("claim");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let out = d.join("cap");
+    let children: Vec<_> = (0..4).map(|i| start(Path::new(bin()), "strace", &root, &out, &["--capture-id", "x"], &["sh", "-c", &format!("echo {i} >> {}; sleep 1", s(&d.join("ran")))])).collect();
+    let outs: Vec<Output> = children.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    let won: Vec<usize> = (0..4).filter(|&i| outs[i].status.success()).collect();
+    assert_eq!(won.len(), 1, "{:#?}", outs.iter().map(|o| (o.status, text(o).1)).collect::<Vec<_>>());
+    assert_eq!(std::fs::read_to_string(d.join("ran")).unwrap(), format!("{}\n", won[0]), "a refused capture started its command");
+    let rec = record(&out);
+    assert!(rec["command"]["argv"][2].as_str().unwrap().starts_with(&format!("echo {} ", won[0])), "{}", rec["command"]);
+    assert_eq!(rec["trace"]["sha256"], sha256(&out.join("trace.txt")));
+    for o in outs.iter().filter(|o| !o.status.success()) {
+        assert_eq!(o.status.code(), Some(1), "{}", text(o).1);
+        assert!(text(o).1.contains("give each its own directory: %p"), "{}", text(o).1);
+    }
+}
+
+/// Two ranks of one host with one directory are refused at the checks, before any command.
+#[test]
+fn ranks_of_one_host_with_one_directory_start_nothing() {
+    let d = tmp("claim-ranks");
+    std::fs::create_dir(d.join("data")).unwrap();
+    let outs = ranks(&d, 2, |_| d.join("cap"), |r| format!("echo {r} >> {}", s(&d.join("ran"))));
+    for o in &outs {
+        assert_eq!(o.status.code(), Some(1), "{}", text(o).1);
+        assert!(text(o).1.contains("ranks 0 and 1") && text(o).1.contains("%p"), "{}", text(o).1);
+    }
+    assert!(!d.join("ran").exists() && !d.join("cap").exists());
+}
+
+/// A capture killed outright leaves its directory saying so: the next capture given it is told
+/// what it holds and what to do (RC2 review, C7).
+#[test]
+fn a_killed_capture_s_directory_says_what_it_is() {
+    let d = tmp("claim-killed");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let (out, ready) = (d.join("cap"), d.join("ready"));
+    let mut child = start(Path::new(bin()), "strace", &root, &out, &[], &["sh", "-c", &format!("touch {}; sleep 2", s(&ready))]);
+    wait_for("the command never started", 60, || ready.exists());
+    let again = || {
+        let o = start(Path::new(bin()), "strace", &root, &out, &[], &["true"]).wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o).1);
+        text(&o).1
+    };
+    let running = again();
+    assert!(running.contains(&format!("another capture (pid {}", child.id())) && running.contains("is writing it"), "{running}");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let rec = record(&out);
+    assert_eq!((&rec["complete"], &rec["in_progress"]["pid"]), (&serde_json::json!(false), &serde_json::json!(child.id())), "{rec:#}");
+    let killed = again();
+    assert!(killed.contains("did not finish") && killed.contains("give another -o") && killed.contains("remove the directory"), "{killed}");
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }

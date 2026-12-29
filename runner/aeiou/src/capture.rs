@@ -1147,6 +1147,125 @@ fn exit_of(status: i32) -> Value {
     }
 }
 
+/// `incomplete_because` of a record whose capture is under way, or was killed.
+const DID_NOT_FINISH: &str = "the capture did not finish: the tool was killed, or is still running (in_progress)";
+
+/// How several captures on one host each get a directory.
+const OWN_DIRECTORY: &str = "captures started together on one host, give each its own directory: %p in -o is its pid";
+
+/// The capture's directory taken by this capture alone, before anything is started: a
+/// `capture.json` made only if there is none, saying a capture is under way (`in_progress`) and
+/// not `complete`, which the record at the end replaces. Dropped before the command is started
+/// (`started`), it takes away what this capture made; a tool killed later leaves it, and the
+/// next capture given the directory is told what it holds (`taken`).
+struct Claim {
+    dir: PathBuf,
+    made: bool,
+    started: bool,
+}
+
+impl Claim {
+    fn take(dir: &Path, first: &Value) -> Result<Claim> {
+        let made = !dir.exists();
+        std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+        let path = dir.join("capture.json");
+        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!("{}", taken(dir)),
+            Err(e) => return Err(e).with_context(|| path.display().to_string()),
+        };
+        let claim = Claim { dir: dir.to_path_buf(), made, started: false };
+        f.write_all((serde_json::to_string_pretty(first)? + "\n").as_bytes()).with_context(|| path.display().to_string())?;
+        // something else put there since the check at the start
+        if std::fs::read_dir(dir)?.flatten().any(|e| e.file_name() != "capture.json") {
+            bail!("{}: is not empty: a capture directory is new or empty", dir.display());
+        }
+        Ok(claim)
+    }
+
+    /// The command exists: what the capture made stays, whatever becomes of it.
+    fn started(&mut self) {
+        self.started = true;
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if self.started {
+            return;
+        }
+        for f in [crate::requests::LOG, crate::ebpf::FILE, "capture.json"] {
+            let _ = std::fs::remove_file(self.dir.join(f));
+        }
+        if self.made {
+            // only if it is empty
+            let _ = std::fs::remove_dir(&self.dir);
+        }
+    }
+}
+
+/// When a process started, in the clock ticks after boot `/proc` counts (`None`: it is gone),
+/// which with its pid names it.
+fn started_at(pid: u64) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The `in_progress` of a capture's record from its start to its end: which process writes it.
+fn in_progress(host: &str) -> Value {
+    let pid = std::process::id();
+    json!({"pid": pid, "started_ticks": started_at(pid as u64), "host": host, "began": unix_now()})
+}
+
+/// Why a directory that is not empty is refused, and what to do: a capture is writing it, one
+/// that did not finish left it, or it holds something else.
+fn taken(dir: &Path) -> String {
+    let d = dir.display();
+    // another capture taking it now may not have written its record yet
+    let mut rec = Value::Null;
+    for _ in 0..50 {
+        match std::fs::read_to_string(dir.join("capture.json")) {
+            Ok(t) if t.trim().is_empty() => std::thread::sleep(Duration::from_millis(10)),
+            Ok(t) => {
+                rec = serde_json::from_str(&t).unwrap_or(Value::Null);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    let p = &rec["in_progress"];
+    let Some(pid) = p["pid"].as_u64() else {
+        return format!("{d}: is not empty: a capture directory is new or empty ({OWN_DIRECTORY})");
+    };
+    let here = p["host"].as_str() == Some(hostname().as_str());
+    if here && started_at(pid).is_some_and(|t| Some(t) == p["started_ticks"].as_u64()) {
+        return format!("{d}: another capture (pid {pid}) is writing it; {OWN_DIRECTORY}");
+    }
+    let whose = format!("pid {pid} on {}, begun at {}", p["host"].as_str().unwrap_or("?"), p["began"]);
+    let kept = if dir.join(crate::ebpf::FILE).exists() {
+        format!("its records as far as it wrote them are kept, and aeiou-trace capture --convert {d} writes their trace.txt")
+    } else {
+        "its trace.txt is what strace had written".to_string()
+    };
+    if here {
+        format!("{d}: the capture that wrote it ({whose}) did not finish: it was killed; {kept}. To capture again, give another -o, or remove the directory")
+    } else {
+        format!("{d}: a capture on another host ({whose}) is writing it, or did not finish; give another -o (%h is the host), or, if it was killed, remove the directory ({kept})")
+    }
+}
+
+/// Two ranks on one host given one directory, which only one of them can write.
+fn one_directory(nodes: &BTreeMap<i64, Value>) -> Option<String> {
+    let mut seen: BTreeMap<(&str, &str), i64> = BTreeMap::new();
+    for (r, n) in nodes {
+        let (Some(h), Some(d)) = (n["host"].as_str(), n["directory"].as_str()) else { continue };
+        if let Some(first) = seen.insert((h, d), *r) {
+            return Some(format!("ranks {first} and {r} on {h} have one capture directory, {d}; nothing was started on any rank: {OWN_DIRECTORY}"));
+        }
+    }
+    None
+}
+
 /// The barrier every rank's command waits at.
 const START: &str = "capture-start";
 
@@ -1164,6 +1283,7 @@ fn node_doc(o: &Opts, roots: &[Value], checks: &[Check]) -> Value {
         "source": {"name": o.source.name, "version": o.source.version, "requests": if o.requests { "shim" } else { "none" }},
         "roots": roots,
         "out": o.out,
+        "directory": lexical(&resolve_new(&o.out)),
         "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
     })
 }
@@ -1182,7 +1302,7 @@ fn say(msg: &str) {
 pub fn run(o: Opts) -> Result<i32> {
     let host = hostname();
     if o.out.exists() && std::fs::read_dir(&o.out).map(|mut d| d.next().is_some()).unwrap_or(true) {
-        bail!("{}: is not empty: a capture directory is new or empty", o.out.display());
+        bail!("{}", taken(&o.out));
     }
     let (mut checks, roots, on_host) = node_checks(&NodeInput { roots: &o.roots, out: &o.out, cold: o.cold, capture_id: o.capture_id.as_deref(), source: &o.source, requests: o.requests.then_some(o.requests_buffer) });
     waive(&mut checks, &o.accept);
@@ -1208,6 +1328,9 @@ pub fn run(o: Opts) -> Result<i32> {
             let verdict = (|| -> Result<Value> {
                 s.all_facts()?;
                 let nodes: BTreeMap<i64, Value> = s.hosts().into_iter().map(|(r, _, doc)| (r, doc)).collect();
+                if let Some(same) = one_directory(&nodes) {
+                    bail!("{same}");
+                }
                 let offsets = s.clocks(CLOCK_ROUNDS)?;
                 let mut all: Vec<Check> = nodes.values().flat_map(|n| n["checks"].as_array().cloned().unwrap_or_default()).map(|c| Check::of(&c)).collect();
                 let mut cross = cross_checks(&nodes, &offsets);
@@ -1261,7 +1384,29 @@ pub fn run(o: Opts) -> Result<i32> {
         return Ok(0);
     }
 
-    std::fs::create_dir_all(&o.out).with_context(|| o.out.display().to_string())?;
+    let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
+    let command_rec = json!({"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": unsafe { libc::getuid() }, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0});
+    // the directory this capture's from here, its record saying what a killed one leaves
+    let mut claim = Claim::take(
+        &o.out,
+        &json!({
+            "aeiou_capture": 1,
+            "tool": {"name": "aeiou-trace", "version": env!("CARGO_PKG_VERSION")},
+            "in_progress": in_progress(&host),
+            "complete": false,
+            "incomplete_because": [DID_NOT_FINISH],
+            "host": {"name": host},
+            "source": {"name": o.source.name, "version": o.source.version, "why": o.source.why},
+            "command": command_rec,
+            "capture_id": o.capture_id,
+            "rank": (o.ranks > 1).then_some(o.rank),
+            "ranks": (o.ranks > 1).then_some(o.ranks),
+            "roots": roots,
+            "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
+            "waivers": waivers,
+            "trace": {"file": "trace.txt"},
+        }),
+    )?;
     let out = std::fs::canonicalize(&o.out)?;
     let trace = out.join("trace.txt");
     let inherited = inherited_descriptors();
@@ -1414,6 +1559,7 @@ pub fn run(o: Opts) -> Result<i32> {
                 "posix_aio": paio,
             });
             let reader = p.read_into(&bin, &header, stop.clone())?;
+            claim.started();
             unsafe {
                 libc::write(release, b"x".as_ptr() as *const libc::c_void, 1);
                 libc::close(release);
@@ -1433,6 +1579,7 @@ pub fn run(o: Opts) -> Result<i32> {
                 })
             };
             let child = cmd.spawn().with_context(|| "strace".to_string())?;
+            claim.started();
             (child.id() as i32, Some(child), None)
         }
     };
@@ -1569,9 +1716,7 @@ pub fn run(o: Opts) -> Result<i32> {
     if let Some(off) = &offset {
         clock["offset_to_rank_0"] = off.clone();
     }
-    let uid = unsafe { libc::getuid() };
     let facts = crate::run::host_facts();
-    let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
     // the line as run, its command as the record keeps it
     if !ebpf {
         line.truncate(line.len() - o.command.len());
@@ -1595,7 +1740,7 @@ pub fn run(o: Opts) -> Result<i32> {
         "tool": {"name": "aeiou-trace", "version": env!("CARGO_PKG_VERSION")},
         "host": {"name": host, "kernel": facts["kernel"], "distribution": distribution(), "cpus": facts["cpus"], "cpus_online": facts["cpus_online"], "memory": facts["memory"], "cgroup_memory_max": facts["cgroup_memory_max"]},
         "source": {"name": o.source.name, "version": o.source.version, "why": o.source.why, "line": line, "privilege": privilege},
-        "command": {"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": uid, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0},
+        "command": command_rec,
         "environment": environment,
         "inherited_descriptors": inherited,
         "capture_id": o.capture_id,
@@ -1707,6 +1852,14 @@ pub fn convert_again(dir: &Path) -> Result<()> {
     let (bytes, sha) = sha256_file(&trace)?;
     rec["trace"] = json!({"file": "trace.txt", "bytes": bytes, "sha256": sha});
     rec["conversion"] = stats.json();
+    let mut because = if rec["in_progress"].is_object() { vec![DID_NOT_FINISH.to_string()] } else { vec![] };
+    because.extend(crate::ebpf::incomplete_because(&rec["losses"], &rec["conversion"]));
+    rec["complete"] = json!(because.is_empty());
+    if because.is_empty() {
+        rec.as_object_mut().expect("a record").remove("incomplete_because");
+    } else {
+        rec["incomplete_because"] = json!(because);
+    }
     rec["converted_again"] = json!({"by": format!("aeiou-trace {}", env!("CARGO_PKG_VERSION")), "at": unix_now()});
     write_json(&rec_path, &rec)?;
     say(&format!("written: {} ({} calls)", trace.display(), stats.calls));
