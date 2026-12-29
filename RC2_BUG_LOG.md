@@ -713,3 +713,13 @@ from the tag. A fix that moves a published number is not here until the user has
   does not open.
 - **Evidence:** The marker was there after a refused run before; after, none, and the next
   datagen writes 0 files.
+
+## 63. A host that started late was refused by the marker of its own run
+
+- **Where:** `runner/aeiou/src/main.rs`; the test in `tests/state.rs`.
+- **Found by:** Review of a run of two hosts from an empty state.
+- **Defect:** A host that checked an empty state root after rank 0 had marked it found an
+  unknown entry and refused, and rank 0 waited 120 s for it.
+- **Fix:** Rank 0 marks the root once every host has connected, which follows that host's own
+  check (the fix came with the entry before this one; this commit holds it with a test).
+- **Evidence:** Rank 1 refused before; 30 of 30 runs pass after.

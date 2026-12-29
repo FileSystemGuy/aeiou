@@ -2455,7 +2455,9 @@ fn run_connected(
     // the state: checked before connecting; marked dirty now, with the run's directory (rank 0 the
     // roots every host shares, each host its own): after every refusal this host makes alone, so a
     // run refused changes nothing, and before its `ready`, so before any op of any host. Should
-    // another host refuse, the gate does not open and the marker is taken back. The time between
+    // another host refuse, the gate does not open and the marker is taken back. Rank 0 has waited
+    // for every host's Hello by now (`wait_connected`), which follows that host's own check: no host
+    // finds the marker of the very run it is in. The time between
     // the fill and this run is the submitter's, and reported: what a system did to the state in
     // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
     let mut marked = Vec::new();

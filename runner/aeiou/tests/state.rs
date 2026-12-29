@@ -842,6 +842,11 @@ fn the_storage_s_refusals_are_named() {
 /// `aeiou CMD` on two ranks of this machine at once, rank r given `extra(r)` too; each rank's
 /// status and output.
 fn two(cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
+    two_after(150, cmd, args, extra)
+}
+
+/// `two`, rank 1 started `ms` milliseconds after rank 0.
+fn two_after(ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut kids = Vec::new();
     for rank in 0..2i64 {
@@ -849,7 +854,7 @@ fn two(cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(boo
         c.arg(cmd).args(args).args(extra(rank)).args(["--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).env_remove("AEIOU_CONFIG");
         kids.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
         if rank == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(ms));
         }
     }
     kids.into_iter().map(|k| {
@@ -968,6 +973,23 @@ fn a_run_refused_before_the_gate_leaves_the_state_clean() {
     let got = two("run", &args, &|rank| if rank == 0 { vec!["--results".into(), prefix.clone()] } else { vec![] });
     assert!(got.iter().all(|(ok, out)| !ok && out.contains("this host was not")), "{got:?}");
     assert!(!marker.exists());
+}
+
+/// A plan with no history starts from an empty root, and a host that comes to the root well after
+/// rank 0 finds it so: rank 0 marks it only once every host has checked (RC2 review: the late host
+/// was refused by the marker of its own run, "0 entries and no .aeiou-state.json").
+#[test]
+fn a_late_host_is_not_refused_by_its_own_run_s_marker() {
+    let dir = common_tmp("late");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let res = crate::common::results("state", "late");
+    let run = [ast.to_str().unwrap(), "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000", "--param", "hist=0", "--results", res.prefix().to_str().unwrap()].map(String::from);
+    let got = two_after(1500, "run", &s(&run), &|_| vec![]);
+    all_ok(&got);
+    assert!(root.join("kv").join(state::DIRTY).exists());
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
