@@ -137,11 +137,14 @@ def test_a_run_sends_each_request_when_its_waits_are_over_and_judges_the_window(
                     "--model", "m", "--vocab", "5000", "--metrics-every", "0.3", "--metrics-url", engine.url + "/nowhere-x",
                     "-o", str(out)])
     assert rc == 0
+    took = time.monotonic() - engine.seen[0][0]
     rows = [json.loads(x) for x in out.read_text().splitlines()]
     head, reqs, summ = rows[0], rows[1:-1], rows[-1]
     assert head["b200_load"] == 1 and head["sessions"] == 1 and head["window_s"] == [1, 3] and head["source"] == "fit"
     assert [(r["id"], r["judged"], r["sent_prompt"], r["got"]) for r in reqs] == [(0, False, 100, 2), (1, True, 150, 3)]
     assert reqs[1]["issue"] >= reqs[0]["end"] + 1.5 and all(r["err"] is None and r["ttft"] is not None for r in reqs)
+    # the last answer ends the run: a request due past W + M is never sent, so its time is not waited for (2.5 s more)
+    assert took < reqs[1]["end"] + 1.5
     assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0) and summ["ttft"]["n"] == 1
     p0, p1 = (b["prompt"] for _, b in engine.seen)
     assert p1[:100] == p0 and len(p0) == 100 and len(p1) == 150     # the shared blocks send the same tokens

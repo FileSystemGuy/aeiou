@@ -1163,3 +1163,11 @@ from the tag. A fix that moves a published number is not here until the user has
   writing the same rows.
 - **Evidence:** On a loaded laptop with 170 streams the median went from 0.135 s to 0.08 and
   0.10 s and the requests issued about doubled; the p99 was not shown to be better there.
+
+## 106. A B200 floor run idled up to 15 minutes after its last answer
+
+- **Where:** `kit/b200_load.py`.
+- **Found by:** Walking the kit phase by phase against stand-ins.
+- **Defect:** It waited for the end of its window with nothing left to send.
+- **Fix:** It ends when the last answer has come.
+- **Evidence:** 4.02 s for 3.01 s of work before; no wait after.

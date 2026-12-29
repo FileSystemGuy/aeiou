@@ -240,11 +240,12 @@ class Load:
                     break
                 if self.now() >= stop:
                     break
+                if self.heap and self.heap[0][0] >= self.HWM:           # the earliest is past the window: none is ever sent
+                    self.counts['not_sent'] += len(self.heap)
+                    self.heap.clear()
+                    continue
                 if self.heap and self.heap[0][0] <= self.now():
                     due, _, key = heapq.heappop(self.heap)
-                    if due >= self.HWM:
-                        self.counts['not_sent'] += 1
-                        continue
                     self.inflight += 1
                     self.counts['issued'] += 1
                     threading.Thread(target=self.send, args=(key, self.now()), daemon=True).start()
