@@ -2901,6 +2901,24 @@ def test_contest_takes_its_paths_relative_to_where_it_is_called(tmp_path, monkey
     assert (seen[1].aeiou, seen[1].make, seen[1].mpirun) == ("/opt/aeiou", "make", "mpirun")
 
 
+def test_contest_runs_io500_first_in_round_1_however_the_arms_are_given(tmp_path, monkeypatch):
+    """IO500's first round sizes the others, so --arms aeiou,io500 runs io500 first, then rotates."""
+    c = _contest()
+    (tmp_path / "x.ini").write_text("[global]\ndatadir = /data\n")
+    ran = []
+
+    def arm(args, name, hosts, rdir, cfg, extended, counts, datadir, binaries):
+        ran.append((name, counts))
+        return {"phases": {}, "formula": {}, "cpu_s": {"h": {"user": 1.0, "system": 1.0}}, "wall_s": 1.0}
+
+    monkeypatch.setattr(c, "preflight", lambda *a: None)
+    monkeypatch.setattr(c, "run_arm", arm)
+    monkeypatch.setattr(c.io500_counts, "counts", lambda d: ({"suite": {"n": 1}}, None))
+    assert c.main(["--io500", str(tmp_path), "--config", str(tmp_path / "x.ini"), "--aeiou", "/x", "--ranks-per-host", "1",
+                   "-o", str(tmp_path / "out"), "--arms", "aeiou,io500", "--rounds", "2"]) == 0
+    assert ran == [("io500", None), ("aeiou", {"n": 1}), ("aeiou", {"n": 1}), ("io500", {"n": 1})]
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):

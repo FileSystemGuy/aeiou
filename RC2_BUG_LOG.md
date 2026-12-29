@@ -106,3 +106,12 @@ from the tag. A fix that moves a published number is not here until the user has
   as `--io500` is.
 - **Evidence:** `test_contest_takes_its_paths_relative_to_where_it_is_called` fails with the old
   script and passes with the new.
+
+## 9. `contest.py --arms aeiou,io500` was a traceback
+
+- **Where:** `workloads/benchmarks/io500/kit/contest.py`, `main`.
+- **Found by:** the same review.
+- **Defect:** The aeiou arm ran before the IO500 round that gives its counts.
+- **Fix:** Io500 comes first in round 1 whatever the order given; later rounds rotate as before.
+- **Evidence:** `test_contest_runs_io500_first_in_round_1_however_the_arms_are_given` fails with
+  the old script and passes with the new.

@@ -456,7 +456,7 @@ def main(argv=None):
     ap.add_argument("--hosts", default=socket.gethostname(), help="the client hosts, comma-separated, the first running rank 0 [default: this host]")
     ap.add_argument("--rounds", type=int, default=3, help="rounds of every arm, each in a rotated order [default: 3]")
     ap.add_argument("--mode", choices=("standard", "extended"), default="standard", help="IO500's mode [default: standard]")
-    ap.add_argument("--arms", default=",".join(ARMS), help=f"the arms to run, comma-separated [default: {','.join(ARMS)}]")
+    ap.add_argument("--arms", default=",".join(ARMS), help=f"the arms to run, comma-separated, io500 first in round 1 however given [default: {','.join(ARMS)}]")
     ap.add_argument("--mpirun", default="mpirun", help="the MPI launcher [default: mpirun]")
     ap.add_argument("--mpi-args", default="", help="more arguments for the launcher, one string")
     ap.add_argument("--coordinator-port", type=int, default=7744, help="aeiou's coordinator port on the first host [default: 7744]")
@@ -467,6 +467,7 @@ def main(argv=None):
     bad = [x for x in arms if x not in ARMS]
     if bad or "io500" not in arms:
         ap.error(f"--arms: {', '.join(bad) or 'io500 missing'}: the arms are {', '.join(ARMS)}, io500 among them (it sizes the others)")
+    arms.sort(key=lambda x: x != "io500")         # round 1's first: its counts size the other arms
     if a.ranks_per_host < 1 or a.rounds < 1:
         ap.error("--ranks-per-host and --rounds are at least 1")
     # the arms run in IO500's directory: a path given relative to the caller's is made absolute (a bare name is PATH's)
