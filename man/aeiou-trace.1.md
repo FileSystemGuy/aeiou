@@ -237,8 +237,8 @@ Writes the digest document (`aeiou_digest: 2`) of a trace, the structural summar
 made from, without the trace leaving its owner: no raw path unless `--paths` asks, no data
 bytes ever. It reads the same calls `export` writes, through the same resolver, or an
 exported trace file. **Path templates**: every run of digits in a path under the root is a
-field (`train/{a:05}/sample_{b:09}.npz`; a run of 16 or more hex digits with a letter in it a
-hex field, `{a:x32}`), with how many values each field took and their range, and per
+field (`train/{a:05}/sample_{b:09}.npz`; a run of 16 or more hex digits of one case with a letter in it a
+hex field, `{a:x32}`, and so a UUID with its dashes, `{a:x36}`), with how many values each field took and their range, and per
 template the op mix, bytes, request sizes, and how each open moved through its file
 (`whole`, one sequential run from offset 0; `sequential`, one run from elsewhere;
 `positioned`, more than one run). **Lanes and phases**: a lane is a traced task; a unit is

@@ -9,7 +9,7 @@
 //! file, and reduces them to:
 //!
 //! - **path templates**: every run of digits in a path is a field (`train/{a:05}/sample_{b:09}.npz`),
-//!   a run of 16 or more hex digits with a letter in it a hex field (`{a:x32}`); per template, how
+//!   a run of 16 or more hex digits with a letter in it, or a dashed UUID, a hex field (`{a:x32}`); per template, how
 //!   many values each field took and their range, the op mix, bytes, request sizes, and how each
 //!   open moved through its file (`whole`, `sequential`, `positioned`). No raw path unless asked.
 //! - **lanes and phases**: a lane is a traced task; a unit is the calls on one open from `open` to
@@ -291,18 +291,33 @@ fn field_name(i: usize) -> String {
 
 const MARK: char = '\0';
 
+/// The length of a UUID as text, `8-4-4-4-12` hex digits.
+const UUID: usize = 36;
+
+fn is_uuid(b: &[u8]) -> bool {
+    b.len() >= UUID && b[..UUID].iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
 /// The template key of a path (fields marked) and its field values with their kinds (hex or
-/// not): a run of 16 or more hex digits, else a run of digits (`[0-9a-f]{16,}|[0-9]+`).
+/// not): a UUID with its dashes, in either case; a run of 16 or more hex digits, of one case (an
+/// uppercase one beside no other hex digit); else a run of digits
+/// (`[0-9a-f]{16,}|[0-9A-F]{16,}|[0-9]+`).
 pub fn split(path: &str) -> (String, Vec<(bool, &str)>) {
     let b = path.as_bytes();
     let hexd = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
     let (mut key, mut fields, mut i, mut from) = (String::with_capacity(path.len()), Vec::new(), 0, 0);
     while i < b.len() {
-        let mut j = i;
-        while j < b.len() && hexd(b[j]) {
-            j += 1;
-        }
-        let end = if j - i >= 16 {
+        let run = |is: &dyn Fn(u8) -> bool| i + b[i..].iter().take_while(|&&c| is(c)).count();
+        let j = run(&hexd);
+        // a UUID or an uppercase run is whole: no hex digit of either case before it or after
+        let whole = |end: usize| (i == 0 || !b[i - 1].is_ascii_hexdigit()) && b.get(end).is_none_or(|c| !c.is_ascii_hexdigit());
+        let up = run(&|c: u8| c.is_ascii_digit() || (b'A'..=b'F').contains(&c));
+        let uuid = is_uuid(&b[i..]) && whole(i + UUID);
+        let end = if uuid {
+            i + UUID
+        } else if up - i >= 16 && up > j && whole(up) {
+            up
+        } else if j - i >= 16 {
             j
         } else if b[i].is_ascii_digit() {
             let mut k = i;
@@ -317,7 +332,7 @@ pub fn split(path: &str) -> (String, Vec<(bool, &str)>) {
         let text = &path[i..end];
         key.push_str(&path[from..i]);
         key.push(MARK);
-        fields.push((text.len() >= 16 && !text.bytes().all(|c| c.is_ascii_digit()), text));
+        fields.push((uuid || text.len() >= 16 && !text.bytes().all(|c| c.is_ascii_digit()), text));
         i = end;
         from = end;
     }
@@ -3885,6 +3900,44 @@ mod tests {
         assert_eq!(split("1234567890123456").1, vec![(false, "1234567890123456")]);
         assert_eq!(split("ab12cd").0, "ab\0cd");
         assert_eq!(split("plain").1, vec![]);
+    }
+
+    /// A dashed UUID is one hex field, in either case, and so is a run of 16 or more uppercase
+    /// hex digits (RC2, 2026-12-29): split at its digits, each name was a template of its own,
+    /// its letters in the document, and no site. A word of both cases is no field.
+    #[test]
+    fn a_uuid_is_one_hex_field_and_uppercase_hex_is_hex() {
+        let u = "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b";
+        let up = u.to_uppercase();
+        for id in [u, up.as_str(), "12345678-1234-1234-1234-123456789012"] {
+            assert_eq!(split(&format!("d/{id}.bin")), ("d/\0.bin".to_string(), vec![(true, id)]));
+            assert_eq!(split(&format!("ckpt_{id}_7")), ("ckpt_\0_\0".to_string(), vec![(true, id), (false, "7")]));
+        }
+        let hash = "0123456789ABCDEF0123";
+        assert_eq!(split(&format!("kv/{hash}.pt")), ("kv/\0.pt".to_string(), vec![(true, hash)]));
+        // what is not one keeps its letters, a number in it a field as ever: a group too long or
+        // too short, 15 digits, a run of both cases
+        for (p, key) in [
+            ("a3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "a\0f\0a\0c\0e-\0b\0d-\0e\0f-\0a\0b-\0c\0d\0e\0f\0a\0b"),
+            ("3f2a9c0e-1b7d-4e6f-8a9b", "\0f\0a\0c\0e-\0b\0d-\0e\0f-\0a\0b"),
+            ("ABCDEFABCDEFABC", "ABCDEFABCDEFABC"),
+            ("DEADBEEFDEADBEEFdeadbeef", "DEADBEEFDEADBEEFdeadbeef"),
+            ("FeedFaceDeadBeefFeedFace", "FeedFaceDeadBeefFeedFace"),
+            ("New-Data-Set-Copy-abc", "New-Data-Set-Copy-abc"),
+        ] {
+            assert_eq!(split(p).0, key, "{p}");
+        }
+        // two hundred such names are one template and one site
+        for upper in [false, true] {
+            let mut reads = vec![];
+            for i in 0..200u64 {
+                let x = i.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let id = format!("{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}", x >> 32, (x >> 16) & 0xffff, x & 0xfff, (x >> 40) & 0xfff, x.rotate_left(21) >> 16);
+                reads.push((100, format!("{}.bin", if upper { id.to_uppercase() } else { id })));
+            }
+            let s = first_set(&reads);
+            assert_eq!((s["touches"].as_i64(), s["distinct"].as_i64()), (Some(200), Some(200)), "{s}");
+        }
     }
 
     #[test]

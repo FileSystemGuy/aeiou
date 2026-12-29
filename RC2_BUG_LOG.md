@@ -272,3 +272,14 @@ from the tag. A fix that moves a published number is not here until the user has
   `digest` did.
 - **Evidence:** `exclude_and_the_refusals_hold_for_every_input` found `p/secret/a` in the export
   before and passes after.
+
+## 22. A UUID in a path made a template of every file
+
+- **Where:** `runner/aeiou/src/digest.rs`, `split`.
+- **Found by:** Review of the path templates; 200 files named by UUID.
+- **Defect:** A UUID was cut into up to sixteen fields at its dashes and digits, by where its
+  letters fell, so files of one kind had many templates and sites; uppercase hex was not taken
+  for hex.
+- **Fix:** A dashed UUID in either case, and 16 or more uppercase hex digits, are one field.
+- **Evidence:** `a_uuid_is_one_hex_field_and_uppercase_hex_is_hex` gave sixteen fields before;
+  200 names are one template and one site after.

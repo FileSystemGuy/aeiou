@@ -1056,7 +1056,8 @@ aeiou-trace digest app.jsonl                     # an exported file carries its 
 ```
 
 `templates`: every run of digits in a path a field (`train/{a:05}/sample_{b:09}.npz`; sixteen
-or more hex digits with a letter, `{a:x32}`), with each field's value count and range, the
+or more hex digits with a letter, `{a:x32}`, and *since 2026-12-29* uppercase ones and a UUID
+with its dashes, `{a:x36}`), with each field's value count and range, the
 op mix, bytes, request sizes, and per open how it moved through its file (`whole`,
 `sequential`, `positioned`, `none`), and, since 2026-11-02 and only where something happened,
 its `space` (`DESIGN_REVIEW.md` §3.92): `truncating_opens` (opens with `TRUNC`) and of them
