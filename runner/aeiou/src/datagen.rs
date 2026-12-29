@@ -2295,7 +2295,11 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if let Some(st) = &settle {
             // the corpus kept at the count it reached: the settle's record, and the change it
             // ended marked settled
-            let this = json!({"state": base_m.state, "asked": st["asked"], "count": st["count"], "started": started, "finished": finished, "ranks": ranks, "hosts": host_parts, "direct": direct, "files_written": total_files, "bytes_written": total_bytes});
+            let mut this = json!({"state": base_m.state, "asked": st["asked"], "count": st["count"], "started": started, "finished": finished, "ranks": ranks, "hosts": host_parts, "direct": direct, "files_written": total_files, "bytes_written": total_bytes});
+            if found_files > 0 {
+                this["files_found"] = json!(found_files);
+                this["bytes_found"] = json!(found_bytes);
+            }
             match prov["settles"].as_array_mut() {
                 Some(a) => a.push(this),
                 None => prov["settles"] = json!([this]),
@@ -2305,8 +2309,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 last["finished"] = json!(finished);
             }
             prov["finished"] = json!(finished);
-            prov["files_written"] = json!(total_files + p.before.0);
-            prov["bytes_written"] = json!(total_bytes + p.before.1);
+            prov["files_written"] = json!(total_files + found_files + p.before.0);
+            prov["bytes_written"] = json!(total_bytes + found_bytes + p.before.1);
         } else if opts.resize.is_some() {
             // the change begun completes its record; the totals are what the corpus holds
             if let Some(last) = prov["resizes"].as_array_mut().and_then(|a| a.last_mut()) {

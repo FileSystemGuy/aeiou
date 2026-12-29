@@ -753,3 +753,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Every directory of the table is made, its time set last.
 - **Evidence:** `a_directory_the_history_left_empty_is_made` fails before and passes after, a
   run too.
+
+## 67. A settled bucket's totals left out the objects the settle found there
+
+- **Where:** `runner/aeiou/src/datagen.rs`, the settle.
+- **Found by:** Review of the manifest's sums.
+- **Defect:** What the settle wrote was added to what the manifest had, without the objects
+  already in the store.
+- **Fix:** They are counted and recorded.
+- **Evidence:** `files_written` 1 for a bucket of 8 before, 8 after, on MinIO.

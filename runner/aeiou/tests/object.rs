@@ -512,6 +512,37 @@ fn a_resumed_object_dataset_counts_the_objects_it_finds() {
     }
 }
 
+/// A settle of an object dataset counts the objects it finds as a resume does, so its totals are
+/// what the bucket holds (RC2 review: the ones found were in no total).
+#[test]
+fn a_settled_object_dataset_counts_the_objects_it_finds() {
+    let m = minio("a_settled_object_dataset_counts_the_objects_it_finds");
+    let dir = tmpdir("settle");
+    let ast = object_variant("npy_per_sample", &["train"], &dir);
+    let root = dir.join("root");
+    let mut a = vec!["datagen", ast.to_str().unwrap(), "--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/set"];
+    a.extend(["--param", "samples=10", "--param", "sample_mean=1000", "--param", "sample_sd=0"]);
+    a.extend(NPY_RUN);
+    ok(&aeiou(Some(&m), &a));
+    let get = || -> serde_json::Value { serde_json::from_slice(&curl(&m, "/bench/set/.aeiou-dataset.json", &[]).stdout).unwrap() };
+    let mut w = get();
+    let bytes = w["provenance"]["bytes_written"].as_u64().unwrap();
+    // a datagen killed before its first window, ids to 8 handed out, every object but one sent
+    w["state"] = "writing".into();
+    w["progress"] = serde_json::json!({"unfinished": [[0, 10]], "claimed": 8, "claimed_to": 10, "files_written": 0, "bytes_written": 0, "updated": 1.0, "progress_secs": 30.0});
+    let wfile = dir.join("writing.json");
+    std::fs::write(&wfile, serde_json::to_vec(&w).unwrap()).unwrap();
+    assert!(curl(&m, "/bench/set/.aeiou-dataset.json", &["-X", "PUT", "--data-binary", &format!("@{}", wfile.display())]).status.success());
+    let key = String::from_utf8(curl(&m, "/bench?list-type=2&prefix=set/", &[]).stdout).unwrap().split("<Key>").skip(1).map(|k| k.split('<').next().unwrap().to_string()).find(|k| k.contains("000000003")).unwrap();
+    assert!(curl(&m, &format!("/bench/{key}"), &["-X", "DELETE"]).status.success());
+    ok(&aeiou(Some(&m), &["datagen", "--settle", "s3://bench/set"]));
+    let after = get();
+    assert_eq!((after["state"].as_str(), after["dataset"]["count"].as_u64()), (Some("complete"), Some(8)), "{after}");
+    assert_eq!((after["provenance"]["files_written"].as_u64(), after["provenance"]["bytes_written"].as_u64()), (Some(8), Some(bytes / 10 * 8)), "{after}");
+    let s = &after["provenance"]["settles"][0];
+    assert_eq!((s["files_written"].as_u64(), s["files_found"].as_u64(), s["bytes_found"].as_u64()), (Some(1), Some(7), Some(bytes / 10 * 7)), "{after}");
+}
+
 /// An object's key is its name as the application writes it, byte for byte: `~ [ ] # %` are
 /// not percent-encoded, so the bucket holds the names the POSIX run's directory holds, and
 /// `--clean-namespaces` deletes the keys it lists, foreign and stale ones included, so the
