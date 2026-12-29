@@ -723,3 +723,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Rank 0 marks the root once every host has connected, which follows that host's own
   check (the fix came with the entry before this one; this commit holds it with a test).
 - **Evidence:** Rank 1 refused before; 30 of 30 runs pass after.
+
+## 64. The space check ignored the state, whose fill then ran out of space partway
+
+- **Where:** `runner/aeiou/src/state.rs`, `plan` and `Planned::needs`; `datagen.rs`,
+  `check_space`.
+- **Found by:** Review of the check.
+- **Defect:** It summed the datasets alone.
+- **Fix:** The state is planned before the gate, and what each root needs beyond what it holds
+  joins the same sums, under the same --ignore-space.
+- **Evidence:** The old binary began to write three files of 4 PB; the new refuses with 0 bytes
+  written, 60 of 60 times.

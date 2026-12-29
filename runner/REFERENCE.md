@@ -1521,7 +1521,11 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   (by `st_dev` of the root or its nearest existing ancestor) and refuses when a sum exceeds
   `f_bavail × f_frsize`; it prints a `space:` line per file system, warns above 90%
   (`SPACE_WARN`), and for an object root, which has no free space to ask, says it is not
-  checked. Metadata and what a system saves by deduplicating or compressing are not counted,
+  checked. A state root's need (RC2 review, 2026-12-29) is its files' bytes at time zero less
+  what its manifest says it holds (of an unfinished one, its files' sizes), a shared root's summed
+  by rank 0 over the hosts, a private one's checked by its host, in the same sums; the state is
+  planned, its tables walked, before any dataset is written, so every refusal a host can make
+  comes first. Metadata and what a system saves by deduplicating or compressing are not counted,
   hence `--ignore-space`. Every rank checks the roots are empty before the start gate
   (so no rank sees another's files), writes after it, `syncfs`es, and sends its counts
   (`Done`); rank 0 writes the manifests ~~once every rank has reported~~ (since 2026-10-12

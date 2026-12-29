@@ -159,22 +159,20 @@ fn datagen_refuses_a_root_it_cannot_know() {
     assert!(e.contains("cannot be known"), "{e}");
 }
 
-/// `ranks` hosts' shares of a state made at once in this process, over the coordinator, each with
-/// the roots as it saw them before the gate, and rank 0's end of it: each rank's error, or the
-/// lines rank 0 gives.
-fn hosts(p: &Plan, root: &Path, ranks: i64, seen: Vec<Vec<state::Found>>) -> Result<Vec<String>, Vec<String>> {
+/// `ranks` hosts' shares of a state planned and made at once in this process, their rounds in it,
+/// and rank 0's end of it: each rank's error, or the lines rank 0 gives.
+fn hosts(p: &Plan, root: &Path, ranks: i64) -> Result<Vec<String>, Vec<String>> {
     let endpoints = aeiou::endpoint::Endpoints::default();
     let place = Place { root, endpoints: &endpoints, writers: 2, compress: 1 };
-    let fill = state::new_fill(true);
-    state::place_probes(p.loaded, &place, &fill).unwrap();
     let talk = Together { ranks, m: Default::default(), cv: Default::default() };
     let (parts, errors) = (std::sync::Mutex::new(BTreeMap::new()), std::sync::Mutex::new(Vec::new()));
     std::thread::scope(|sc| {
-        for (rank, seen) in (0..ranks).zip(seen) {
-            let (talk, parts, errors, place, fill) = (&talk, &parts, &errors, &place, &fill);
+        for rank in 0..ranks {
+            let (talk, parts, errors, place) = (&talk, &parts, &errors, &place);
             sc.spawn(move || {
-                let at = At { talk, rank };
-                match state::host_part(p.loaded, p.cfg, p.model, place, ranks, rank, 0, fill, Some(seen), &at, &Default::default(), &mut std::io::sink()) {
+                let (at, watch) = (At { talk, rank }, state::Watch::default());
+                let part = state::plan(p.loaded, p.cfg, p.model, place, ranks, rank, 0, &at, &watch, &mut std::io::sink()).and_then(|x| x.unwrap().make(place, &at, &watch));
+                match part {
                     Ok(v) => drop(parts.lock().unwrap().insert(rank, v)),
                     Err(e) => {
                         errors.lock().unwrap().push(format!("{e:#}"));
@@ -189,7 +187,7 @@ fn hosts(p: &Plan, root: &Path, ranks: i64, seen: Vec<Vec<state::Found>>) -> Res
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(state::finish(p.loaded, p.cfg, &place, ranks, 0, &fill, &parts.into_inner().unwrap()).unwrap())
+    Ok(state::finish(p.loaded, p.cfg, &place, ranks, 0, &parts.into_inner().unwrap()).unwrap())
 }
 
 /// The rounds of hosts that are threads: the documents of the round being filled, those of the
@@ -235,10 +233,7 @@ impl state::Talk for At<'_> {
 fn a_shared_root_is_judged_as_it_was_before_the_gate() {
     let p = plan(2, &[]);
     let root = common_tmp("before-gate");
-    let endpoints = aeiou::endpoint::Endpoints::default();
-    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
-    let seen = (0..2).map(|_| state::inspect_roots(p.loaded, &place).unwrap()).collect();
-    let lines = hosts(&p, &root, 2, seen).unwrap();
+    let lines = hosts(&p, &root, 2).unwrap();
     assert!(lines[0].contains("shared by all 2 hosts"), "{lines:?}");
     assert_eq!(manifest(&root)["shared"], true);
     holds(&root, &table(&p));
@@ -936,13 +931,10 @@ fn a_shared_root_s_reset_keeps_the_other_host_s_files() {
 /// old host does not unlink what the new one makes (RC2 review: 9 of 12 moves lost files).
 #[test]
 fn a_shared_root_moves_to_other_replicas() {
-    let endpoints = aeiou::endpoint::Endpoints::default();
     let root = common_tmp("rereplicated");
     for n in [6, 3, 5, 2, 6, 3, 6, 3, 6, 3] {
         let p = plan(n, &[]);
-        let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
-        let seen = (0..2).map(|_| state::inspect_roots(p.loaded, &place).unwrap()).collect();
-        hosts(&p, &root, 2, seen).unwrap();
+        hosts(&p, &root, 2).unwrap();
         holds(&root, &table(&p));
         assert_eq!(manifest(&root)["files"], 3 * n);
     }
@@ -990,6 +982,44 @@ fn a_late_host_is_not_refused_by_its_own_run_s_marker() {
     let got = two_after(1500, "run", &s(&run), &|_| vec![]);
     all_ok(&got);
     assert!(root.join("kv").join(state::DIRTY).exists());
+}
+
+/// The space a state needs is checked with the datasets', before anything is written, and a refusal
+/// leaves nothing (RC2 review: a fill ran into `No space left on device`, its files left).
+#[test]
+fn a_state_that_does_not_fit_is_refused_before_a_byte() {
+    let dir = common_tmp("space");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    // three files of 4 PB each
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "bias=1000000000000"];
+    let o = aeiou(&[&["datagen"], &args[..]].concat());
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!o.status.success() && err.contains("space: state(s) `kv/`: ") && err.contains("the state does not fit (--ignore-space"), "{err}");
+    assert!(!root.exists());
+    // two hosts of one root (every rank refused, no probe left), and one with a root of its own there
+    let own = format!("kv={}", dir.join("own/kv").display());
+    for extra in [vec![], vec!["--endpoint".to_string(), own]] {
+        let got = two("datagen", &args, &|rank| if rank == 1 { extra.clone() } else { vec![] });
+        assert!(got.iter().all(|(ok, out)| !ok && out.contains("space: state(s)")), "{got:?}");
+        assert!(!root.exists() && !dir.join("own").exists());
+    }
+    // what is there is not asked for again: nothing for a reset, the rest for an unfinished fill
+    let (p, root) = (plan(1, &[("width", "1")]), common_tmp("needs"));
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let need = || state::plan(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &state::Alone, &state::Watch::default(), &mut std::io::sink()).unwrap().unwrap().needs[0].2;
+    let sizes: Vec<u64> = table(&p).files.values().map(|e| e.size as u64).collect();
+    assert_eq!(need(), sizes.iter().sum::<u64>());
+    make(&p, &root);
+    assert_eq!(need(), 0);
+    let mut m = manifest(&root);
+    m["status"] = json!("writing");
+    std::fs::write(root.join("kv").join(state::MANIFEST), m.to_string()).unwrap();
+    let (first, e) = table(&p).files.into_iter().next().unwrap();
+    std::fs::remove_file(root.join(first)).unwrap();
+    assert_eq!(need(), e.size as u64);
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host

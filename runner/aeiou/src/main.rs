@@ -1397,12 +1397,8 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     l.show_default("writers", format!("{writers} (all cores)"));
     // the state at time zero of the namespaces declared `state` (contract 0.38, brief item 59):
     // made, reset, or moved to this plan's after the datasets, unless `--dataset` names some
-    let state = (resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty()).then(|| aeiou::datagen::StateWork { fill: aeiou::state::new_fill(ranks > 1), rotate: 0, out: Default::default() });
+    let state = (resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty()).then(|| aeiou::datagen::StateWork::default());
     let opts = DatagenOpts { root, endpoints, writers, dedupe, compress, datasets: a.datasets.clone(), rank, ranks, progress, resume, resize, settle, sigint: true, ignore_space, state };
-    if let (Some(st), 0) = (&opts.state, rank) {
-        // rank 0's probe at each root, before the gate: each host learns which it shares
-        aeiou::state::place_probes(&loaded, &aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.compress }, &st.fill)?;
-    }
     let mut out = stdout();
     match &opts.resume {
         Some(m) if !m.progress["settle"].is_null() => {
@@ -1508,14 +1504,14 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     // the state: every host made its share in the datagen; rank 0 writes the manifests of the
     // roots it shares with the others, and of its own
     if let Some(st) = &opts.state {
-        let (fill, parts) = st.out.lock().unwrap().clone();
+        let parts = st.out.lock().unwrap().clone();
         if rank == 0 {
             let place = aeiou::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: 1, compress: opts.compress };
-            for line in aeiou::state::finish(&loaded, &cfg, &place, ranks, st.rotate, &fill, &parts)? {
+            for line in aeiou::state::finish(&loaded, &cfg, &place, ranks, st.rotate, &parts)? {
                 writeln!(out, "{line}")?;
             }
         } else {
-            writeln!(out, "state: this host's share made (fill {}); rank 0 writes the manifests of the roots it shares", fill["id"].as_str().unwrap_or("?"))?;
+            writeln!(out, "state: this host's share made (fill {}); rank 0 writes the manifests of the roots it shares", parts.get(&rank).and_then(|p| p["fill"]["id"].as_str()).unwrap_or("?"))?;
         }
     }
     Ok(())

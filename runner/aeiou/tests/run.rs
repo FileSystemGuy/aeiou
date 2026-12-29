@@ -832,7 +832,7 @@ fn a_corpus_larger_than_the_free_space_is_refused_before_anything_is_written() {
     assert!(e.contains("space: dataset(s) `big`: 976.56 PiB to write,") && e.contains("the corpus does not fit (--ignore-space writes anyway"), "{e}");
     assert!(!root.join("big").exists());
     // the check is the lines datagen prints, and --ignore-space keeps the line
-    let lines = aeiou::datagen::check_space(loaded, model, &opts, true).unwrap();
+    let lines = aeiou::datagen::check_space(loaded, model, &opts, &[], true).unwrap();
     assert!(lines.len() == 1 && lines[0].starts_with("space: IGNORED: dataset(s) `big`"), "{lines:?}");
 }
 

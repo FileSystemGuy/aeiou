@@ -108,20 +108,18 @@ pub struct DatagenOpts {
     pub sigint: bool,
     /// `--ignore-space`: write a corpus larger than the free space (`check_space`).
     pub ignore_space: bool,
-    /// The state at time zero (contract 0.38, `state.rs`), made on each host after its datasets
-    /// and before its part goes to rank 0; `None` when the abstract has none or this datagen
+    /// The state at time zero (contract 0.38, `state.rs`), planned on each host before the gate and
+    /// made after its datasets, before its part goes to rank 0; `None` when the abstract has none or this datagen
     /// writes only some datasets.
     pub state: Option<StateWork>,
 }
 
-/// A state made inside the datagen: rank 0's fill (`state::new_fill`), given every host at the
-/// gate, the run's rotation, and what came of it: the fill every host made, and each host's
-/// part by rank (rank 0's, all of them).
+/// A state made inside the datagen: the run's rotation, and what came of it, each host's part by
+/// rank (rank 0's, all of them).
 #[derive(Debug, Clone, Default)]
 pub struct StateWork {
-    pub fill: Value,
     pub rotate: i64,
-    pub out: Arc<Mutex<(Value, BTreeMap<i64, Value>)>>,
+    pub out: Arc<Mutex<BTreeMap<i64, Value>>>,
 }
 
 impl DatagenOpts {
@@ -1059,7 +1057,7 @@ fn objects_of(meta: &DsMeta<'_>, id: i64) -> Result<u64> {
 }
 
 /// Remove `dir` and each parent up to `top`, which this datagen created, while they are empty.
-fn unmake(dir: &Path, top: &Path) {
+pub(crate) fn unmake(dir: &Path, top: &Path) {
     for d in dir.ancestors().take_while(|d| d.starts_with(top)) {
         match std::fs::remove_dir(d) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => break,
@@ -1631,19 +1629,30 @@ pub const SPACE_WARN: f64 = 0.9;
 
 /// The capacity check before a datagen writes anything (`DESIGN_REVIEW.md` §3.74 item 4):
 /// the bytes still to write for each dataset (its projection, `project.rs`, less what a
-/// resumed or resized manifest says is already there), summed per file system of the
-/// directory roots, against what `statvfs` reports free to an unprivileged writer there.
+/// resumed or resized manifest says is already there; rank 0's to check), and for each state root
+/// of `state` (its name, directory, and bytes: `state::Planned::needs`), summed per file system of
+/// the directory roots, against what `statvfs` reports free to an unprivileged writer there.
 /// Refused above it unless `ignore`; a line of warning above `SPACE_WARN` of it, and for an
 /// object root, which has no free space to ask. File-system metadata, and what a system under
 /// test saves by deduplicating or compressing the payload, are not counted. Returns the
 /// lines to print.
-pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts, ignore: bool) -> Result<Vec<String>> {
+pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts, state: &[(String, PathBuf, u64)], ignore: bool) -> Result<Vec<String>> {
     use crate::dryrun::human_bytes;
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut lines = Vec::new();
-    // by file system: the roots on it, the bytes to write, its free bytes
-    let mut fs: Vec<(u64, Vec<String>, u64, u64)> = Vec::new();
-    for meta in model.datasets.iter() {
+    // by file system: the datasets and the states on it, the bytes to write, its free bytes
+    let mut fs: Vec<(u64, [Vec<String>; 2], u64, u64)> = Vec::new();
+    let mut add = |kind: usize, name: &str, root: &Path, need: u64| -> Result<()> {
+        let (dev, free) = free_space(root)?;
+        let i = fs.iter().position(|f| f.0 == dev).unwrap_or_else(|| {
+            fs.push((dev, Default::default(), 0, free));
+            fs.len() - 1
+        });
+        fs[i].1[kind].push(format!("`{name}`"));
+        fs[i].2 += need;
+        Ok(())
+    };
+    for meta in model.datasets.iter().filter(|_| opts.rank == 0) {
         let name = meta.name();
         if !opts.datasets.is_empty() && !opts.datasets.iter().any(|d| d == name) {
             continue;
@@ -1663,21 +1672,17 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
             lines.push(format!("space: dataset `{name}`: {} to write to {}; an object store reports no free space, not checked", human_bytes(need), store.show(&rest)));
             continue;
         }
-        let root = opts.endpoints.path(&opts.root, &rel);
-        let (dev, free) = free_space(&root)?;
-        match fs.iter_mut().find(|f| f.0 == dev) {
-            Some(f) => {
-                f.1.push(name.to_string());
-                f.2 += need;
-            }
-            None => fs.push((dev, vec![name.to_string()], need, free)),
-        }
+        add(0, name, &opts.endpoints.path(&opts.root, &rel), need)?;
+    }
+    for (name, dir, need) in state.iter().filter(|s| s.2 > 0) {
+        add(1, name, dir, *need)?;
     }
     for (_, names, need, free) in &fs {
-        let what = format!("dataset(s) {}: {} to write, {} free", names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "), human_bytes(*need), human_bytes(*free));
+        let named = names.iter().zip(["dataset(s)", "state(s)"]).filter(|(n, _)| !n.is_empty()).map(|(n, kind)| format!("{kind} {}", n.join(", "))).collect::<Vec<_>>().join(" and ");
+        let what = format!("{named}: {} to write, {} free", human_bytes(*need), human_bytes(*free));
         if need > free {
             if !ignore {
-                bail!("space: {what}: the corpus does not fit (--ignore-space writes anyway, for a system that stores less than it is sent)");
+                bail!("space: {what}: the {} does not fit (--ignore-space writes anyway, for a system that stores less than it is sent)", if names[0].is_empty() { "state" } else { "corpus" });
             }
             lines.push(format!("space: IGNORED: {what}"));
         } else if *need as f64 > SPACE_WARN * *free as f64 {
@@ -1777,19 +1782,24 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         }
         checked.push((meta, name, container, root, object));
     }
-    // the space, on rank 0 (the roots are the shared storage under test): a refusal there
-    // reaches every rank as the empty-root checks below do
-    if rank == 0 {
-        for line in check_space(loaded, model, opts, opts.ignore_space)? {
-            writeln!(log, "{line}")?;
-        }
+    let halt = Arc::new(AtomicBool::new(false));
+    // the state: its roots looked at, and this host's share of it planned, by every host together
+    let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
+    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt.clone() });
+    let planned = match &opts.state {
+        Some(st) => crate::state::plan(loaded, cfg, model, &place, ranks, rank, st.rotate, &talk, &watch, log)?,
+        None => None,
+    };
+    // the space, on rank 0 (the roots are the shared storage under test), and on a host with a
+    // state root of its own: a refusal reaches every rank as the empty-root checks below do
+    for line in check_space(loaded, model, opts, planned.as_ref().map_or(&[], |p| &p.needs), opts.ignore_space)? {
+        writeln!(log, "{line}")?;
     }
     // the plan: this rank's share of each; every rank checks the roots are empty before the
     // gate, so no rank sees another's files (rank 0's manifest, written before the gate,
     // aside); a resume, whose format writer was checked above, does not
     let mut plans = Vec::new();
     let mut array_index = 0usize;
-    let halt = Arc::new(AtomicBool::new(false));
     for (meta, name, container, root, object) in checked {
         let mut present = std::collections::HashSet::new();
         if let (Some((store, rest)), true) = (&object, resume.is_some() && opts.resize.is_none()) {
@@ -1945,15 +1955,6 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
             }
         }
-        // the state's fill goes with the headers, under a key no dataset's name can be
-        let share = match (&opts.state, share) {
-            (Some(st), v) => {
-                let mut m = v.as_object().cloned().unwrap_or_default();
-                m.insert(".state".into(), st.fill.clone());
-                Value::Object(m)
-            }
-            (None, v) => v,
-        };
         if let Some(server) = hosts.and_then(|h| h.server) {
             server.share(share);
         }
@@ -2014,13 +2015,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         manifests.push(m);
     }
 
-    // each state root as found, before the gate: after it, a root shared with another host
-    // holds that host's files and no manifest yet
-    let seen = match &opts.state {
-        Some(_) => Some(crate::state::inspect_roots(loaded, &crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress })?),
-        None => None,
-    };
-    let seen = Mutex::new(seen);
+    let planned = Mutex::new(planned);
     // the gate: no rank writes before every rank has checked; when it does not open, nothing
     // was written, and rank 0 takes back its manifests (never a resumed corpus's)
     if let Some(h) = hosts {
@@ -2048,11 +2043,6 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if rank != 0 {
             take_headers(&mut plans, &shared)?;
         }
-        if let Some(st) = &opts.state {
-            st.out.lock().unwrap().0 = shared[".state"].clone();
-        }
-    } else if let Some(st) = &opts.state {
-        st.out.lock().unwrap().0 = st.fill.clone();
     }
 
     // the writes, with a progress window beside them, a watch for Ctrl-C and for another host
@@ -2070,7 +2060,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut parts: BTreeMap<i64, Value> = BTreeMap::new();
     let mut written = Vec::new();
     let phase: Result<()> = std::thread::scope(|s| {
-        let (ticker, log_m, halt_all, halt, over, plans) = (&ticker, &log_m, &halt, &*halt, &over, &plans);
+        let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
         s.spawn(move || loop {
             match stopped.recv_timeout(opts.progress) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -2135,16 +2125,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             flush(plans)?;
             // this host's share of the state at time zero, after its datasets (contract 0.38)
             // (every host, stopping or not: they meet in its rounds)
-            let state = match &opts.state {
-                Some(st) => {
-                    let fill = st.out.lock().unwrap().0.clone();
-                    let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
-                    let mut said = Vec::new();
-                    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt_all.clone() });
-                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, seen.lock().unwrap().take(), &talk, &watch, &mut said);
-                    log_m.lock().unwrap().write_all(&said)?;
-                    part?
-                }
+            let state = match planned.lock().unwrap().take() {
+                Some(p) => p.make(&place, &talk, &watch)?,
                 None => Value::Null,
             };
             let mine = json!({
@@ -2167,7 +2149,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
             }
             if let Some(st) = &opts.state {
-                st.out.lock().unwrap().1 = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
+                *st.out.lock().unwrap() = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
             }
             Ok(())
         })();
