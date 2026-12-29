@@ -355,3 +355,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** Builder/tests/test_workflows.py runs the step's own shell over a stand-in
   tarball: two of its tests fail with the old workflow and pass with the new. The release
   workflow itself has not been run.
+
+## 30. The release's smoke test lost the failure of a tool at the head of a pipeline
+
+- **Where:** `.github/workflows/release.yml`; `dev.sh`, `fetch`, `check abstracts`, `cov`.
+- **Found by:** The same review: GitHub's shell has no `pipefail` when a workflow names none.
+- **Defect:** `aeiou datagen | grep`, `dry-run | tail`, and `--help | head` passed whatever the
+  tool's exit status. In dev.sh a download that did not unpack went on with whatever tool PATH
+  held, `check abstracts` passed over no parameter file, and `cov` hid a failed combine.
+- **Fix:** `bash` is named, with `pipefail`, for every step; a reader that stops early reads a
+  file; the three of dev.sh stop with the reason.
+- **Evidence:** Each tool of the smoke step made to fail: 8 tests fail with the old workflow, 3
+  of test_dev.py with the old dev.sh; all pass with the new.

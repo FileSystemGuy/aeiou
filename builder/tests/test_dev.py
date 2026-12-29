@@ -16,7 +16,7 @@ POINTER = "For more information, try 'dev.sh --help'."
 # what the script needs of the system, and nothing of uv's or cargo's (a distribution may put
 # rustup's cargo in /usr/bin, so the PATH is these alone)
 UTILITIES = ["sh", "dirname", "sed", "cat", "grep", "cut", "uname", "mkdir", "rm", "mv", "chmod", "tar", "gzip",
-             "sha256sum", "head", "find", "sort", "mktemp", "diff", "ln"]
+             "sha256sum", "head", "find", "sort", "mktemp", "diff", "ln", "ls"]
 
 
 def system(tmp_path):
@@ -143,3 +143,59 @@ def test_an_architecture_with_no_pinned_download_is_refused(tmp_path):
     assert (r.returncode, r.stdout) == (1, "")
     assert r.stderr == "dev.sh: minio: no download is pinned for riscv64, only x86_64 and aarch64\n"
     assert not (tmp_path / "cache").exists()
+
+
+def test_a_download_that_does_not_unpack_stops_the_job(tmp_path):
+    """Inside `x=$(fetch TOOL) || exit 1` the shell's `set -e` is off, so each step of `fetch` says its own
+    failure: a job that went on would take whatever tool of that name PATH holds, not the pin."""
+    fake(tmp_path, "curl", 'while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done; echo not-a-tarball > "$out"\n')
+    fake(tmp_path, "sha256sum", "exit 0\n")
+    for tool in ("rustup", "zstd", "bpf-linker"):
+        fake(tmp_path, tool, "exit 0\n")
+    ran = tmp_path / "ran"
+    d = fake(tmp_path, "cargo", f"echo cargo >> {ran}\n")
+    r = dev("check", "runner", path=f"{d}:{system(tmp_path)}", cache=tmp_path / "cache")
+    assert r.returncode == 1, r.stderr
+    assert "dev.sh: bpf-linker: the download does not unpack" in r.stderr, r.stderr
+    assert not ran.exists()
+
+
+def test_the_abstracts_job_fails_when_it_finds_no_parameter_file(tmp_path):
+    """The loop over the parameter files passes over none of them; a `find` that fails or finds nothing is not
+    a check that passed."""
+    root = tmp_path / "checkout"
+    (root / "builder" / ".venv" / "bin").mkdir(parents=True)
+    (root / "workloads").mkdir()
+    shutil.copy(DEV, root / "dev.sh")
+    for tool in ("python", "pytest", "aeiou-build", "aeiou-params"):
+        shutil.copy(fake(tmp_path, "ok", "exit 0\n") / "ok", root / "builder" / ".venv" / "bin" / tool)
+    d = fake(tmp_path, "uv", "exit 0\n")
+
+    def check():
+        return subprocess.run([str(root / "dev.sh"), "check", "abstracts"], capture_output=True, text=True,
+                              env={"PATH": f"{d}:{system(tmp_path)}", "HOME": str(tmp_path)})
+    r = check()
+    assert r.returncode == 1 and "dev.sh: no parameter file under workloads/" in r.stderr, (r.returncode, r.stderr)
+    (root / "workloads" / "a.params.json").write_text("{}")
+    r = check()
+    assert r.returncode == 0, r.stderr
+
+
+def test_cov_adds_what_was_measured_late_and_says_when_it_cannot(tmp_path):
+    """pytest-cov combines what its processes measured; a process that outlives it leaves a file more, which
+    is added to the session's (without `--append` it replaced them), and a failure to add it is one."""
+    text = DEV.read_text(encoding="utf-8")
+    line = next(ln.strip() for ln in text.splitlines() if "/coverage\" combine" in ln)
+    calls = tmp_path / "calls"
+    d = fake(tmp_path, "coverage", f'echo "$*" >> {calls}; exit 3\n')
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def run():
+        return subprocess.run(["sh", "-euc", line + "\necho went-on"], capture_output=True, text=True,
+                              env={"PATH": system(tmp_path), "PY": str(d), "out": str(out)})
+    assert run().stdout == "went-on\n" and not calls.exists()       # nothing left over: nothing to add
+    (out / ".coverage.host.1.x").write_text("")
+    r = run()
+    assert r.returncode == 3 and "went-on" not in r.stdout
+    assert "--append" in calls.read_text()

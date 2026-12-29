@@ -21,6 +21,12 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    # GitHub's `bash` is `bash -eo pipefail`, its shell when none is named `bash -e`, which loses the failure of every
+    # command of a pipeline but the last. So a reader that stops early (`head`, `grep -q`) reads a file, not a pipe.
+    shell: bash
+
 jobs:
   tarball:
     strategy:
@@ -60,7 +66,7 @@ jobs:
           # a dispatch has no tag, and takes the checkout's version
           case "$GITHUB_REF" in refs/tags/v*) ver=${GITHUB_REF_NAME#v} ;; *) ver=$cargo ;; esac
           echo "tag=$ver cargo=$cargo pyproject=$py"
-          [ "$ver" = "$cargo" ] && [ "$ver" = "$py" ] || { echo "version mismatch" >&2; exit 1; }
+          [ -n "$ver" ] && [ "$ver" = "$cargo" ] && [ "$ver" = "$py" ] || { echo "version mismatch" >&2; exit 1; }
           echo "VER=$ver" >> "$GITHUB_ENV"
           echo "DIST=aeiou-$ver-${{ matrix.arch }}-linux" >> "$GITHUB_ENV"
 
@@ -69,7 +75,8 @@ jobs:
         # aeiou's build.rs builds with the nightly its rust-toolchain.toml names and the bpf-linker dev.sh pins
         run: |
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' runner/capture-ebpf/rust-toolchain.toml)" --profile minimal --component rust-src
-          dirname "$(./dev.sh fetch bpf-linker)" >> "$GITHUB_PATH"
+          linker=$(./dev.sh fetch bpf-linker)       # on its own line: a failure inside an argument is lost
+          dirname "$linker" >> "$GITHUB_PATH"
 
       - name: Build the runner
         working-directory: runner
@@ -111,7 +118,8 @@ jobs:
           # pandoc, the pinned release for this architecture by checksum (not the image's)
           curl -sSfL -o /tmp/pandoc.tgz https://github.com/jgm/pandoc/releases/download/3.12.1/pandoc-3.12.1-${{ matrix.pandoc }}.tar.gz
           echo "${{ matrix.pandoc-sha256 }}  /tmp/pandoc.tgz" | sha256sum -c
-          tar xzf /tmp/pandoc.tgz -C /tmp && pandoc=/tmp/pandoc-3.12.1/bin/pandoc
+          tar xzf /tmp/pandoc.tgz -C /tmp
+          pandoc=/tmp/pandoc-3.12.1/bin/pandoc
           d="$DIST"
           mkdir -p "$d/bin" "$d/lib" "$d/share/man/man1" "$d/share/man/man5" "$d/share/man/man7" \
                    "$d/man" "$d/wheel"
@@ -136,13 +144,18 @@ jobs:
 
       - name: Smoke-test the tarball
         run: |
-          mkdir smoke && tar xzf "$DIST.tar.gz" -C smoke && cd "smoke/$DIST"
+          mkdir smoke
+          tar xzf "$DIST.tar.gz" -C smoke
+          cd "smoke/$DIST"
           bin/aeiou --version
           bin/aeiou-trace --version
           # all three built for this architecture (file(1) says x86-64 for x86_64)
           file bin/aeiou bin/aeiou-trace bin/aeiou-header lib/libaeiou_capture.so | tee /dev/stderr | grep -c "$(echo ${{ matrix.arch }} | tr _ -)" | grep -qx 4
-          # aeiou-trace capture finds its library in lib/ (the requests check)
-          bin/aeiou-trace capture --check --endpoint s3://bucket --accept alone --accept clock -o "$PWD/cap" 2>&1 | tee /dev/stderr | grep -Eq 'requests +ok .*/lib/libaeiou_capture.so'
+          # aeiou-trace capture finds its library in lib/ (the requests check, the only one judged: the exit
+          # status is every check's, the image's strace and clock among them)
+          bin/aeiou-trace capture --check --endpoint s3://bucket --accept alone --accept clock -o "$PWD/cap" > ../capture.txt 2>&1 || echo "aeiou-trace capture --check: exit $?"
+          cat ../capture.txt
+          grep -Eq 'requests +ok .*/lib/libaeiou_capture.so' ../capture.txt
           # the object engine is in (a build without it carries this refusal; an `if`, since a `!` command never
           # ends a step)
           if grep -aq 'built without the object engine' bin/aeiou; then echo "bin/aeiou has no object engine" >&2; exit 1; fi
@@ -154,14 +167,18 @@ jobs:
           bin/aeiou check $(find workloads -name '*.ast.json')
           bin/aeiou dry-run workloads/input-pipeline/map/file-per-sample/file_per_sample.ast.json --replicas 2 --seed 1 \
             --params-file workloads/input-pipeline/map/file-per-sample/params/smoke.params.json | tail -3
-          man -l share/man/man1/aeiou.1 | head -5
+          man -l share/man/man1/aeiou.1 > ../man.txt
+          head -5 ../man.txt
+          grep -q NAME ../man.txt
           # as QUICKSTART.md installs it
           uv venv -q --python "$(cat wheel/python-version)" --managed-python .venv
           uv pip install -q --python .venv/bin/python --require-hashes -r wheel/requirements.txt
           uv pip install -q --python .venv/bin/python --no-deps wheel/*.whl
-          .venv/bin/aeiou-build --help | head -2
+          .venv/bin/aeiou-build --help > ../build-help.txt
+          head -2 ../build-help.txt
           # IO500's contest package, Python's standard library alone, beside the suite it runs
-          .venv/bin/python -I workloads/benchmarks/io500/kit/contest.py --help | head -2
+          .venv/bin/python -I workloads/benchmarks/io500/kit/contest.py --help > ../contest-help.txt
+          head -2 ../contest-help.txt
           test -f workloads/benchmarks/io500/suite/suite.ast.json
 
       - uses: actions/upload-artifact@v7

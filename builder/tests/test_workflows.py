@@ -1,13 +1,15 @@
-"""The release workflow's smoke test fails on a binary without the object engine. No workflow can be run here,
+"""The release workflow's smoke test fails when a tool it runs fails. No workflow can be run here,
 so the step's own shell is taken out of `release.yml` and run as GitHub runs it (`bash -e`, or, where
 the workflow says `shell: bash`, `bash --noprofile --norc -eo pipefail`) over a tarball of stand-ins, each of
-which can be told to fail. Until 2026-12-29 the check that the object engine is in the binary, a `!` command, could not
-fail at all."""
+which can be told to fail. Until 2026-12-29 a tool's failure at the head of a pipeline was lost, and the
+check that the object engine is in the binary, a `!` command, could not fail at all."""
 import os
 import pathlib
 import re
 import subprocess
 import textwrap
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
@@ -84,9 +86,25 @@ def test_the_smoke_test_passes_over_tools_that_work(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+@pytest.mark.parametrize("call", CALLS, ids=lambda c: f"{c[0]} {c[1]}")
+def test_the_smoke_test_fails_when_a_tool_does(tmp_path, call):
+    r = smoke(tmp_path, fail=call)
+    if call == ("bin/aeiou-trace", "capture*"):
+        # its status is every check's of the image (strace, the clock); the step judges the library's alone
+        assert r.returncode == 0 and "exit 1" in r.stdout + r.stderr, r.stdout + r.stderr
+    else:
+        assert r.returncode != 0, r.stdout + r.stderr
+
+
 def test_the_smoke_test_fails_on_a_binary_without_the_object_engine(tmp_path):
     r = smoke(tmp_path, tail=f"# {REFUSAL}\n")
     assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_a_long_output_is_not_a_failure(tmp_path):
+    """Under pipefail a reader that stops early (`head`, `grep -q`) fails the tool writing to it."""
+    r = smoke(tmp_path, lines=20000)
+    assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
 
 
 def test_no_workflow_loses_a_failure_in_its_shell():
@@ -96,3 +114,5 @@ def test_no_workflow_loses_a_failure_in_its_shell():
             lines = [ln.strip() for ln in script.splitlines() if not ln.strip().startswith("#")]
             # `set -e` never ends a script for a command `!` inverts, nor for one before the last of an `&&` list
             assert not [ln for ln in lines if ln.startswith("! ")], (p.name, name)
+            if any(re.search(r"[^|]\|[^|]", ln) for ln in lines):
+                assert "pipefail" in shell(text), (p.name, name)

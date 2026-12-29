@@ -97,7 +97,8 @@ need() {
 
 # fetch TOOL: this architecture's pinned file, downloaded once into $CACHE/ARCH (a cache on a
 # home directory hosts of both kinds mount) and checked against its hash every time; a tarball's
-# one executable is unpacked beside it. Prints the executable's path.
+# one executable is unpacked beside it. Prints the executable's path. Its callers run it as
+# `x=$(fetch TOOL) || exit 1`, where the shell's `set -e` is off: every step says its own failure.
 fetch() {
     arch=$(uname -m)
     line=$(printf '%s' "$PINS" | grep "^$1 $arch ") ||
@@ -105,7 +106,7 @@ fetch() {
     url=$(echo "$line" | cut -d' ' -f3)
     sha=$(echo "$line" | cut -d' ' -f4)
     dir=$CACHE/$arch
-    mkdir -p "$dir"
+    mkdir -p "$dir" || die "$1: no cache directory"
     case $url in
     *.tar.gz) file=$dir/$1.tar.gz ;;
     *.tar.zst) file=$dir/$1.tar.zst ;;
@@ -124,19 +125,19 @@ fetch() {
             rm -f "$part"
             die "$1: the download's SHA-256 is not the pin's ($url)"
         fi
-        mv "$part" "$file"
+        mv "$part" "$file" || die "$1: the download could not be kept"
     fi
     case $file in
     *.tar.gz)
-        exe=$(tar tzf "$file" | head -n 1)
-        tar xzf "$file" -C "$dir" "$exe"
+        exe=$(tar tzf "$file") && exe=$(echo "$exe" | head -n 1) && [ -n "$exe" ] && tar xzf "$file" -C "$dir" "$exe" ||
+            die "$1: the download does not unpack ($file)"
         echo "$dir/$exe" ;;
     *.tar.zst)
-        exe=$(tar --zstd -tf "$file" | head -n 1)
-        tar --zstd -xf "$file" -C "$dir" "$exe"
+        exe=$(tar --zstd -tf "$file") && exe=$(echo "$exe" | head -n 1) && [ -n "$exe" ] && tar --zstd -xf "$file" -C "$dir" "$exe" ||
+            die "$1: the download does not unpack ($file)"
         echo "$dir/$exe" ;;
     *)
-        chmod +x "$file"
+        chmod +x "$file" || die "$1: $file cannot be made executable"
         echo "$file" ;;
     esac
 }
@@ -165,7 +166,9 @@ job_abstracts() {
     (cd "$ROOT/builder" && AEIOU_WITHOUT=runner,formats,object,strace,header,minio AEIOU_REQUIRE=py-formats .venv/bin/pytest -q -n auto)
     (cd "$ROOT/builder" && .venv/bin/aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*' | LC_ALL=C sort))
     # the parameter files fit their abstracts
-    (cd "$ROOT/builder" && for f in $(find ../workloads -name '*params.json' | LC_ALL=C sort); do
+    fits=$(cd "$ROOT/builder" && find ../workloads -name '*params.json' | LC_ALL=C sort)
+    [ -n "$fits" ] || die "no parameter file under workloads/"
+    (cd "$ROOT/builder" && for f in $fits; do
         a=$(.venv/bin/python -c 'import json, sys; print(json.load(open(sys.argv[1]))["abstract"])' "$f")
         .venv/bin/aeiou-params check "$(find ../workloads -name "$a.ast.json")" "$f" || exit 1
     done)
@@ -285,7 +288,8 @@ EOF
     (cd "$ROOT/builder" && AEIOU_REQUIRE=runner,formats,object,strace,header,minio,py-formats,py-s3 TEST_MINIO_BIN=$minio \
         AEIOU_RUNNER="$BIN" .venv/bin/pytest -q -n auto -rs -p no:cacheprovider --cov --cov-config="$out/rc" --cov-report=) \
         || { rm -rf "$out"; exit 1; }
-    "$PY/coverage" combine -q --rcfile="$out/rc" 2>/dev/null || true
+    # pytest-cov has combined its processes' files; one written after it is added to them
+    if ls "$out"/.coverage.* >/dev/null 2>&1; then "$PY/coverage" combine -q --append --rcfile="$out/rc"; fi
     "$PY/coverage" report --rcfile="$out/rc"
     rm -rf "$out"
 }
