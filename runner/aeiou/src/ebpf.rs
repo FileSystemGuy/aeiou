@@ -880,12 +880,14 @@ impl Probes {
 
     /// The reader, on a thread of its own, copying every record to `path` until `stop` is set
     /// and the buffer is empty.
-    pub fn read_into(&mut self, path: &Path, header: &Value, stop: Arc<AtomicBool>) -> Result<std::thread::JoinHandle<Result<Reading>>> {
+    pub fn read_into(&mut self, path: &Path, header: &Value, stop: Arc<AtomicBool>) -> Result<std::thread::JoinHandle<Reading>> {
         let rb = aya::maps::RingBuf::try_from(self.bpf.take_map("EVENTS").expect("EVENTS"))?;
-        let mut f = std::io::BufWriter::with_capacity(8 << 20, std::fs::File::create(path).with_context(|| path.display().to_string())?);
-        f.write_all(MAGIC)?;
-        f.write_all(serde_json::to_string(header)?.as_bytes())?;
-        f.write_all(b"\n")?;
+        let mut f = std::fs::File::create(path).with_context(|| path.display().to_string())?;
+        let mut head = MAGIC.to_vec();
+        head.extend_from_slice(serde_json::to_string(header)?.as_bytes());
+        head.push(b'\n');
+        f.write_all(&head).with_context(|| path.display().to_string())?;
+        let f = Records { f, at: head.len() as u64, buf: Vec::with_capacity(RECORDS_BUFFER), lost: NotWritten::default() };
         Ok(std::thread::Builder::new().name("aeiou-capture-reader".into()).spawn(move || read_loop(rb, f, stop))?)
     }
 
@@ -916,9 +918,98 @@ pub struct Reading {
     pub peak_records_per_s: u64,
     pub peak_bytes_per_s: u64,
     pub seconds: f64,
+    pub lost: NotWritten,
 }
 
-fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: std::io::BufWriter<std::fs::File>, stop: Arc<AtomicBool>) -> Result<Reading> {
+/// The records the reader read and could not write to `syscalls.bin` (a full disk): how many, the
+/// first's and the last's time, and why.
+#[derive(Debug, Default, Clone)]
+pub struct NotWritten {
+    pub records: u64,
+    pub first: u64,
+    pub last: u64,
+    pub why: Option<String>,
+}
+
+impl NotWritten {
+    fn add(&mut self, rec: &[u8]) {
+        let ts = rec.get(8..16).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        self.first = if self.records == 0 { ts } else { self.first.min(ts) };
+        self.last = self.last.max(ts);
+        self.records += 1;
+    }
+}
+
+const RECORDS_BUFFER: usize = 8 << 20;
+
+/// What is given back at the end of a `syscalls.bin` that could not be written on, so the losses'
+/// `GAP` records after the last whole one have room.
+const GAPS_ROOM: usize = 4096;
+
+/// `syscalls.bin` as the reader writes it: whole records only, whatever a write does. After one
+/// that fails, the rest are read, counted, and dropped: a reader that stopped would fill the
+/// ring buffer and say nothing until the command's end.
+struct Records {
+    f: std::fs::File,
+    /// The file's length, whole records.
+    at: u64,
+    buf: Vec<u8>,
+    lost: NotWritten,
+}
+
+impl Records {
+    fn put(&mut self, rec: &[u8]) {
+        if self.lost.why.is_some() {
+            return self.lost.add(rec);
+        }
+        self.buf.extend_from_slice(rec);
+        if self.buf.len() >= RECORDS_BUFFER {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        let mut done = 0;
+        while done < self.buf.len() {
+            match self.f.write(&self.buf[done..]) {
+                Ok(n) if n > 0 => done += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                r => {
+                    let e = r.err().unwrap_or_else(|| std::io::ErrorKind::WriteZero.into());
+                    self.failed(done, e);
+                    break;
+                }
+            }
+        }
+        if self.lost.why.is_none() {
+            self.at += self.buf.len() as u64;
+        }
+        self.buf.clear();
+    }
+
+    /// `done` bytes of the buffer written, and no more: the file cut after its last whole record
+    /// with room for the losses', the rest counted.
+    fn failed(&mut self, done: usize, e: std::io::Error) {
+        use std::io::{Seek, SeekFrom};
+        let len = |at: usize| u16::from_le_bytes([self.buf[at + 2], self.buf[at + 3]]) as usize;
+        let mut keep = 0;
+        while keep < self.buf.len() && keep + len(keep) <= done.saturating_sub(GAPS_ROOM) {
+            keep += len(keep);
+        }
+        let mut at = keep;
+        while at < self.buf.len() {
+            let n = len(at);
+            self.lost.add(&self.buf[at..at + n]);
+            at += n;
+        }
+        self.at += keep as u64;
+        let _ = self.f.set_len(self.at).and_then(|_| self.f.seek(SeekFrom::Start(self.at)));
+        crate::capture::say(&format!("WARNING: {FILE} cannot be written: {e}: the command runs on, and its calls from here are not in the trace"));
+        self.lost.why = Some(e.to_string());
+    }
+}
+
+fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: Records, stop: Arc<AtomicBool>) -> Reading {
     use std::os::fd::AsRawFd;
     let fd = rb.as_raw_fd();
     let start = Instant::now();
@@ -928,7 +1019,7 @@ fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: std::io::Buf
         let stopping = stop.load(Ordering::SeqCst);
         let mut got = false;
         while let Some(item) = rb.next() {
-            f.write_all(&item)?;
+            f.put(&item);
             r.records += 1;
             r.bytes += item.len() as u64;
             w_records += 1;
@@ -954,9 +1045,10 @@ fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: std::io::Buf
         r.peak_records_per_s = (w_records as f64 / s.max(1e-3)) as u64;
         r.peak_bytes_per_s = (w_bytes as f64 / s.max(1e-3)) as u64;
     }
-    f.flush()?;
+    f.flush();
+    r.lost = f.lost;
     r.seconds = start.elapsed().as_secs_f64();
-    Ok(r)
+    r
 }
 
 /// The `losses` of `capture.json` and the buffer to suggest: `lost` per CPU with its first and
@@ -977,6 +1069,8 @@ pub fn losses_record(losses: &[Loss], reading: &Reading, buffer: u64, windows: &
         "suggested_buffer": (total > 0).then_some(suggested),
         "untraced_processes": losses.iter().map(|l| l.untraced).sum::<u64>(),
         "untraced_rings": losses.iter().map(|l| l.rings).sum::<u64>(),
+        "not_written": reading.lost.records,
+        "not_written_why": reading.lost.why,
         "unidentified": losses.iter().map(|l| l.unidentified).sum::<u64>(),
     })
 }
@@ -994,12 +1088,19 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     };
     let e = n(losses, "events");
     say(e, format!("{e} event(s) lost, the ring buffer full"));
+    let w = n(losses, "not_written");
+    say(w, format!("{w} record(s) not written to {FILE}: {}", losses["not_written_why"].as_str().unwrap_or("?")));
     let u = n(losses, "untraced_processes");
     say(u, format!("{u} process(es) of the command not traced: the probes' table of {TREE_PROCESSES} live processes was full"));
     let r = n(losses, "untraced_rings");
     say(r, format!("{r} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"));
     let i = n(losses, "unidentified");
     say(i, format!("{i} record(s) of threads whose ids in the command's PID namespace could not be read, written as thread 0's"));
+    let b = n(conversion, "bytes_not_read");
+    say(b, format!("{b} byte(s) at the end of {FILE} not read: a record cut short, by a full disk or a killed capture"));
+    if let Some(e) = conversion["error"].as_str() {
+        say(1, format!("trace.txt could not be written: {e} (aeiou-trace capture --convert writes it from {FILE})"));
+    }
     let a = n(conversion, "array_elements_not_copied");
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
     let v = n(conversion, "vectored_aio_left_out");
@@ -1023,6 +1124,9 @@ pub fn loss_box(rec: &Value, because: &[String]) -> String {
             format!("a larger buffer: --buffer {}", human(rec["suggested_buffer"].as_u64().unwrap_or(0))),
             "-o on faster local storage, if the reader's write rate was the limit (capture.json reader)".to_string(),
         ]);
+    }
+    if rec["not_written"].as_u64().unwrap_or(0) > 0 {
+        advice.push(format!("-o on a disk with room for {FILE} and trace.txt"));
     }
     advice.push("--source strace, which loses nothing and slows the application".to_string());
     incomplete_box(because, &detail, &advice)
@@ -1210,6 +1314,47 @@ mod tests {
         assert_eq!(why.len(), 2);
         let b = loss_box(&none, &why);
         assert!(b.contains("THE TRACE IS INCOMPLETE: 5 element(s) of the calls' arrays not copied") && b.contains("and 2 vectored libaio request(s)") && !b.contains("--buffer"), "{b}");
+    }
+
+    /// `syscalls.bin` past a write that fails holds whole records, with room after them for the
+    /// losses', and every other record is counted (RC2 review, C15). A file open for reading alone
+    /// stands for the full disk.
+    #[test]
+    fn records_that_cannot_be_written_are_counted_and_the_file_ends_whole() {
+        let t = std::env::temp_dir().join(format!("aeiou-records-{}", std::process::id()));
+        let rec = |ts: u64, n: usize| {
+            let mut b = vec![0u8; n];
+            b[2..4].copy_from_slice(&(n as u16).to_le_bytes());
+            b[8..16].copy_from_slice(&ts.to_le_bytes());
+            b
+        };
+        std::fs::write(&t, b"head").unwrap();
+        let mut w = Records { f: std::fs::OpenOptions::new().append(true).open(&t).unwrap(), at: 4, buf: vec![], lost: NotWritten::default() };
+        w.put(&rec(1, 64));
+        w.flush();
+        assert_eq!((w.at, std::fs::metadata(&t).unwrap().len(), w.lost.records), (68, 68, 0));
+        // 9,000 bytes of 100 records of 96 taken, then none
+        for k in 0..100 {
+            w.put(&rec(10 + k, 96));
+        }
+        w.f.write_all(&w.buf[..9000].to_vec()).unwrap();
+        w.failed(9000, std::io::ErrorKind::StorageFull.into());
+        let kept = (9000 - GAPS_ROOM) / 96;
+        assert_eq!((w.at, std::fs::metadata(&t).unwrap().len()), (68 + 96 * kept as u64, 68 + 96 * kept as u64));
+        assert_eq!((w.lost.records, w.lost.first, w.lost.last), (100 - kept as u64, 10 + kept as u64, 109));
+        w.buf.clear();
+        w.put(&rec(200, 96));
+        assert_eq!((w.lost.records, w.lost.last, w.buf.len()), (101 - kept as u64, 200, 0));
+        w.f = std::fs::File::open(&t).unwrap();
+        w.lost = NotWritten::default();
+        w.put(&rec(300, 96));
+        w.flush();
+        assert_eq!((w.lost.records, w.lost.why.is_some()), (1, true));
+        std::fs::remove_file(&t).unwrap();
+        let l = losses_record(&[Loss::default()], &Reading { lost: w.lost, ..Default::default() }, 256 << 20, &[]);
+        let why = incomplete_because(&l, &json!({"bytes_not_read": 7, "error": "no room"}));
+        assert!(why[0].starts_with("1 record(s) not written to syscalls.bin: ") && why[1].starts_with("7 byte(s)") && why[2].contains("no room"), "{why:?}");
+        assert!(loss_box(&l, &why).contains("1. -o on a disk with room"));
     }
 
     #[test]

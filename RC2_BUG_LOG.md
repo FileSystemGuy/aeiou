@@ -905,3 +905,14 @@ from the tag. A fix that moves a published number is not here until the user has
   a process's end is incomplete; the command's status is kept.
 - **Evidence:** `complete` was true before and false after. Any warning of strace's own on
   standard error also makes a capture incomplete.
+
+## 81. A full disk under the eBPF records lost the capture and the command's status
+
+- **Where:** `runner/aeiou/src/ebpf.rs`, `read_loop`; `ebpf_text.rs`, `convert`.
+- **Found by:** The same review.
+- **Defect:** The first failed write ended the tool with no capture.json, and `--convert`
+  refused a records file cut short.
+- **Fix:** Whole records are kept, the rest counted (`losses.not_written`) with a warning at
+  once; `--convert` reads to the cut and counts it.
+- **Evidence:** "File too large (os error 27)" and no record before; the record, incomplete, and
+  the command's own status 5 after.

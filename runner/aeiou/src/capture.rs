@@ -1330,7 +1330,7 @@ fn node_doc(o: &Opts, roots: &[Value], checks: &[Check]) -> Value {
 }
 
 /// Print to standard error, prefixed.
-fn say(msg: &str) {
+pub(crate) fn say(msg: &str) {
     let mut e = std::io::stderr().lock();
     for l in msg.lines() {
         let _ = writeln!(e, "aeiou-trace capture: {l}");
@@ -1727,15 +1727,22 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let ebpf_rec = match (probes, reader) {
         (Some(p), Some(reader)) => {
             stop.store(true, Ordering::SeqCst);
-            let reading = reader.join().map_err(|_| anyhow!("the reader thread panicked"))??;
+            let reading = reader.join().map_err(|_| anyhow!("the reader thread panicked"))?;
             let losses = p.losses()?;
             let at_end = p.traced_at_end()?;
             drop(p);
-            let tail = crate::ebpf_text::trailing_gaps(&losses);
+            let mut tail = crate::ebpf_text::not_written_gap(&reading.lost);
+            tail.extend(crate::ebpf_text::trailing_gaps(&losses));
             if !tail.is_empty() {
-                std::fs::OpenOptions::new().append(true).open(&bin)?.write_all(&tail)?;
+                // the record says the losses where the file cannot
+                if let Err(e) = std::fs::OpenOptions::new().append(true).open(&bin).and_then(|mut f| f.write_all(&tail)) {
+                    say(&format!("WARNING: {}: the losses' marks could not be written: {e}: capture.json alone says what was lost", bin.display()));
+                }
             }
-            let stats = crate::ebpf_text::convert(&bin, &trace, first_touch_why)?;
+            let stats = crate::ebpf_text::convert(&bin, &trace, first_touch_why).unwrap_or_else(|e| {
+                say(&format!("WARNING: {}: {e:#}", trace.display()));
+                crate::ebpf_text::Stats { error: Some(format!("{e:#}")), ..Default::default() }
+            });
             let rec = crate::ebpf::losses_record(&losses, &reading, o.buffer, &stats.windows);
             Some((rec, reading, stats, at_end))
         }

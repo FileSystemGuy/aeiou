@@ -495,6 +495,70 @@ fn a_descriptor_used_again_by_a_pipe_is_not_its_old_file() {
     assert_eq!(ebpf, strace);
 }
 
+/// The reader's disk full (a file size limit stands for it): the command runs on and its status
+/// is kept, the record is written and says what was lost, and the records that were written are
+/// converted, now and by `--convert` (RC2 review, C15).
+#[test]
+fn a_full_disk_under_the_records_leaves_a_record_and_what_was_written() {
+    let exe = privileged();
+    let t = tmp("ebpf-full");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    let out = t.join("cap");
+    let limited = "import os, resource, signal, sys\nsignal.signal(signal.SIGXFSZ, signal.SIG_IGN)\nresource.setrlimit(resource.RLIMIT_FSIZE, (200000, 200000))\nos.execv(sys.argv[1], sys.argv[1:])";
+    let job = format!("import os, sys\nfor i in range(100000): os.stat({:?})\nsys.exit(5)", s(&root));
+    let o = Command::new("python3").args(["-c", limited, s(&exe), "capture"]).args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", &job]).output().unwrap();
+    assert_eq!(o.status.code(), Some(5), "{}", text(&o));
+    let rec = record(&out);
+    assert_eq!((&rec["complete"], &rec["exit"]["status"]), (&serde_json::json!(false), &serde_json::json!(5)));
+    assert!(rec["losses"]["not_written"].as_u64().unwrap() > 1000, "{}", rec["losses"]);
+    assert!(rec["incomplete_because"][0].as_str().unwrap().contains("syscalls.bin"), "{}", rec["incomplete_because"]);
+    assert!(text(&o).contains("THE TRACE IS INCOMPLETE"), "{}", text(&o));
+    let o = Command::new(bin()).args(["capture", "--convert", s(&out)]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let body = std::fs::read_to_string(out.join("trace.txt")).unwrap();
+    assert!(body.contains("execve(") && body.contains("stat"), "{body}");
+    assert_eq!(record(&out)["complete"], false, "converting again does not find what was lost");
+    let o = Command::new(bin()).args(["metrics", "--root", s(&root), s(&out)]).output().unwrap();
+    assert!(o.status.success() && text(&o).contains("trace_incomplete"), "{}", text(&o));
+}
+
+/// A capture killed outright: what its reader wrote is converted by `--convert`, a last record cut
+/// short left out, and the record says it did not finish.
+#[test]
+fn a_killed_capture_is_converted_as_far_as_it_went() {
+    let exe = privileged();
+    let t = tmp("ebpf-killed");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    let (out, ready) = (t.join("cap"), t.join("ready"));
+    // more than the reader's own buffer holds
+    let job = format!("import os, time\nfor i in range(150000): os.stat({:?})\nopen({:?}, 'w').close()\ntime.sleep(3)", s(&root), s(&ready));
+    let mut child = Command::new(&exe).arg("capture").args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", &job]).stderr(std::process::Stdio::null()).spawn().unwrap();
+    for _ in 0..3000 {
+        if ready.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ready.exists());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // cut in a record, as a full disk or a crash leaves it
+    let f = std::fs::OpenOptions::new().write(true).open(out.join("syscalls.bin")).unwrap();
+    let len = f.metadata().unwrap().len();
+    assert!(len > 1 << 20, "{len}");
+    f.set_len(len - 5).unwrap();
+    let o = Command::new(bin()).args(["capture", "--convert", s(&out)]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let rec = record(&out);
+    assert_eq!(rec["complete"], false);
+    assert!(rec["incomplete_because"].to_string().contains("did not finish"), "{}", rec["incomplete_because"]);
+    let o = Command::new(bin()).args(["metrics", "--root", s(&root), s(&out)]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

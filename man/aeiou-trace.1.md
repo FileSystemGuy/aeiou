@@ -495,7 +495,9 @@ probes' table of 65,536 live processes could not hold is not traced, and is coun
 the same way (`untraced_processes`; only `--source strace` helps), and so is an array longer
 than the probes copy (since 2026-12-29 the first 7,920 requests of an `io_submit`, 1,000 events
 of an `io_getevents`, every segment of a vectored call, and 32 entries of a `lio_listio` or
-`aio_suspend`; before, 32 of each) and a vectored libaio request. `capture.json`
+`aio_suspend`; before, 32 of each) and a vectored libaio request. A full disk under the
+records loses those it has no room for, said when it happens; the command runs on, its status
+kept, and what was written is converted (since 2026-12-29). `capture.json`
 says `complete: false`, and `trace.txt` has a line at each window, `--- aeiou: N event(s) lost
 on cpu C from T to T: the ring buffer was full ---`. The readers still read the trace and
 count those lines (`events_lost` in the notes of `metrics`, `export`, and `digest`, with
@@ -1079,7 +1081,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `per_cpu`, `windows`, each `cpu`, `events`, `first_ns` and `last_ns` on the monotonic clock,
   `buffer`, `suggested_buffer` when any was lost, and `untraced_processes`, children the full
   tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
-  not be read); `complete`, false when any event was lost, any process untraced, any
+  not be read, and `not_written`, records the reader had no room for, with `not_written_why`);
+  `complete`, false when any event was lost, any process untraced, any
   element of a call's array not copied, or any request left out, and under strace when it wrote
   anything to its own standard error (all it says of a trace it could not write) or its trace
   does not end with the last process's end, `incomplete_because` saying which;
@@ -1090,7 +1093,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   ended (0: every one has left it); `paths_not_copied`; under eBPF `reader` (`records`, `bytes`, `seconds`,
   `peak_records_per_s`, `peak_bytes_per_s`, `file`) and `conversion` (`records`, `calls`,
   `exits_without_entry`, `entries_without_exit`, `descriptors_unresolved`,
-  `vectored_aio_left_out`, `array_elements_not_copied`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
+  `vectored_aio_left_out`, `array_elements_not_copied`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);

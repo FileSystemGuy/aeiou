@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write, Seek};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -372,6 +372,8 @@ pub struct Stats {
     /// Elements of the calls' arrays the kernel took and the probe did not copy: past what it
     /// copies, or unreadable to it.
     pub array_elements_not_copied: u64,
+    /// The end of `syscalls.bin` past its last whole record.
+    pub bytes_not_read: u64,
     pub uring_requests: u64,
     pub uring_completions_unmatched: u64,
     pub uring_in_flight_at_end: u64,
@@ -404,6 +406,8 @@ pub struct Stats {
     pub posix_aio_never_collected: u64,
     pub posix_aio_in_flight_at_end: u64,
     pub posix_aio_libraries_not_traced: Vec<String>,
+    /// Why the conversion did not finish (a full disk), the rest then not its counts.
+    pub error: Option<String>,
 }
 
 impl Stats {
@@ -417,6 +421,7 @@ impl Stats {
             "descriptors_unresolved": self.descriptors_unresolved,
             "vectored_aio_left_out": self.vectored_aio_left_out,
             "array_elements_not_copied": self.array_elements_not_copied,
+            "bytes_not_read": self.bytes_not_read,
             "uring_requests": self.uring_requests,
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
@@ -438,6 +443,7 @@ impl Stats {
             "posix_aio_never_collected": self.posix_aio_never_collected,
             "posix_aio_in_flight_at_end": self.posix_aio_in_flight_at_end,
             "posix_aio_libraries_not_traced": self.posix_aio_libraries_not_traced,
+            "error": self.error,
         })
     }
 }
@@ -476,12 +482,19 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
     }
     let mut heap: BinaryHeap<Reverse<(u64, u64, Vec<u8>)>> = BinaryHeap::new();
     let mut seq = 0u64;
-    let mut head = [0u8; 24];
+    let mut read = 0u64;
+    // a record cut short ends a file whose writer was killed or had no room: what is before it is
+    // whole, and what is left is counted
+    let whole = |r: std::io::Result<()>| match r {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    };
+    let records = std::fs::metadata(bin)?.len() - r.stream_position()?;
     loop {
-        match r.read_exact(&mut head) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.into()),
+        let mut head = [0u8; 24];
+        if !whole(r.read_exact(&mut head))? {
+            break;
         }
         let h = head_of(&head);
         if (h.len as usize) < 24 {
@@ -489,7 +502,10 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
         }
         let mut b = head.to_vec();
         b.resize(h.len as usize, 0);
-        r.read_exact(&mut b[24..]).with_context(|| format!("{}: cut short in a record", bin.display()))?;
+        if !whole(r.read_exact(&mut b[24..]))? {
+            break;
+        }
+        read += b.len() as u64;
         let ts = if h.kind == GAP { u64_at(&b, 32) } else { h.ts };
         heap.push(Reverse((ts, seq, b)));
         seq += 1;
@@ -502,9 +518,22 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
         t.record(decode(&b)?)?;
     }
     t.end()?;
+    t.stats.bytes_not_read = records.saturating_sub(read);
     let mut w = t.w;
     w.flush()?;
     Ok(t.stats)
+}
+
+/// The CPU of a `GAP` for the records the reader could not write to `syscalls.bin`, any CPU's.
+const NOT_WRITTEN: u32 = u32::MAX;
+
+/// The records the reader could not write, as a `GAP` record to append to those it wrote.
+pub fn not_written_gap(lost: &crate::ebpf::NotWritten) -> Vec<u8> {
+    let mut b = trailing_gaps(&[Loss { pending: lost.records, first: lost.first, last: lost.last, ..Default::default() }]);
+    if !b.is_empty() {
+        b[4..8].copy_from_slice(&NOT_WRITTEN.to_le_bytes());
+    }
+    b
 }
 
 /// The losses no `GAP` record reported (after each CPU's last record), as `GAP` records to
@@ -736,6 +765,11 @@ impl<W: Write> Text<W> {
             Rec::Exit { h, nr, ret, blobs } => self.exit(h, nr, ret, blobs),
             Rec::Gap { h, lost, first, last } => {
                 self.cut()?;
+                if h.cpu == NOT_WRITTEN {
+                    let line = format!("{} {} --- aeiou: {lost} event(s) lost from {} to {}: syscalls.bin could not be written ---\n", h.tid, self.when(first), self.when(first), self.when(last));
+                    self.w.write_all(line.as_bytes())?;
+                    return Ok(());
+                }
                 self.stats.windows.push((h.cpu, lost, first, last));
                 let line = format!("{} {} --- aeiou: {lost} event(s) lost on cpu {} from {} to {}: the ring buffer was full ---\n", h.tid, self.when(first), h.cpu, self.when(first), self.when(last));
                 self.w.write_all(line.as_bytes())?;
@@ -3075,7 +3109,21 @@ mod tests {
         let mut cut = [MAGIC.as_slice(), hdr.as_bytes()].concat();
         cut.extend_from_slice(&enter(1, 10, 10, "read", [0; 6], &[])[..40]);
         std::fs::write(&bin, &cut).unwrap();
-        assert!(convert(&bin, &d.join("t"), None).unwrap_err().to_string().contains("cut short"));
+        // a record cut short, in its head or after it: what is before it converted, the rest counted
+        // (RC2 review, C15; a capture killed or on a full disk was refused whole)
+        assert_eq!(convert(&bin, &d.join("t"), None).unwrap().bytes_not_read, 40);
+        let whole = enter(1, 10, 10, "read", [0; 6], &[]);
+        for n in [3, 24, whole.len() - 1] {
+            std::fs::write(&bin, [MAGIC.as_slice(), hdr.as_bytes(), &whole, &whole[..n]].concat()).unwrap();
+            let s = convert(&bin, &d.join("t"), None).unwrap();
+            assert_eq!((s.records, s.bytes_not_read), (1, n as u64));
+        }
+        // the records the reader could not write, in the trace at their time, on no CPU
+        let lost = crate::ebpf::NotWritten { records: 5, first: 2_000_000_000, last: 3_000_000_000, why: Some("full".into()) };
+        std::fs::write(&bin, [MAGIC.as_slice(), hdr.as_bytes(), &whole, &not_written_gap(&lost)].concat()).unwrap();
+        let s = convert(&bin, &d.join("t"), None).unwrap();
+        assert!(s.windows.is_empty() && not_written_gap(&Default::default()).is_empty());
+        assert!(std::fs::read_to_string(d.join("t")).unwrap().contains("--- aeiou: 5 event(s) lost from "));
         let mut odd = [MAGIC.as_slice(), hdr.as_bytes()].concat();
         odd.extend_from_slice(&other(99, 1, 10, 10, 0, 0, 0));
         std::fs::write(&bin, &odd).unwrap();
