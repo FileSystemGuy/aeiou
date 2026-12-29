@@ -263,6 +263,10 @@ struct Scope<'a> {
     /// per level of `bindings`, whether it is the body of a `loop` (V31: a `prev` reads a
     /// `let` of one)
     loop_body: Vec<bool>,
+    /// per level of `bindings`, whether a sub-actor walks it and those inside it: the index of
+    /// a `parallel` or `loader`, and what a `timeline` holds (V31: it has not walked its
+    /// parent's loop)
+    forks: Vec<bool>,
     /// the `array`s in scope (V32), and a `store`'s `taken` (contract 0.19)
     arrays: HashSet<&'a str>,
     /// the arrays a `store`'s `taken` binds, which vary with what the tier holds (V6)
@@ -328,7 +332,7 @@ struct ActorState<'a> {
 
 impl<'a> Scope<'a> {
     fn new(fields: HashSet<&'a str>) -> Self {
-        Scope { bindings: vec![HashMap::new()], indices: Vec::new(), nonneg_indices: HashSet::new(), fields, forward: HashSet::new(), twice: HashSet::new(), varying: vec![HashSet::new()], kinds: vec![HashMap::new()], reads: vec![HashMap::new()], count_varies: None, loop_body: vec![false], arrays: HashSet::new(), taken: HashSet::new(), sets: HashSet::new(), here: HashSet::new(), unpositional: HashMap::new() }
+        Scope { bindings: vec![HashMap::new()], indices: Vec::new(), nonneg_indices: HashSet::new(), fields, forward: HashSet::new(), twice: HashSet::new(), varying: vec![HashSet::new()], kinds: vec![HashMap::new()], reads: vec![HashMap::new()], count_varies: None, loop_body: vec![false], forks: vec![false], arrays: HashSet::new(), taken: HashSet::new(), sets: HashSet::new(), here: HashSet::new(), unpositional: HashMap::new() }
     }
 
     fn child(&self) -> Self {
@@ -338,6 +342,7 @@ impl<'a> Scope<'a> {
         s.kinds.push(HashMap::new());
         s.reads.push(HashMap::new());
         s.loop_body.push(false);
+        s.forks.push(false);
         s.forward = HashSet::new();
         s.twice = HashSet::new();
         s
@@ -356,6 +361,12 @@ impl<'a> Scope<'a> {
             s.count_varies = count_varies;
         }
         s
+    }
+
+    /// This scope as a sub-actor's.
+    fn forked(mut self) -> Self {
+        *self.forks.last_mut().unwrap() = true;
+        self
     }
 
     fn bind(&mut self, name: &'a str, value: &'a ExprLike, varies: bool, kind: Option<&'static str>, reads: ReadOnly<'a>) {
@@ -1757,7 +1768,7 @@ impl<'a> Checker<'a> {
                 }
                 self.expr(width, &p(pp, &["width"]), scope, st, None);
                 self.int(width, &p(pp, &["width"]), scope);
-                let inner = scope.with_index(index, true, self.varies(width, scope).then(|| pp.clone()));
+                let inner = scope.with_index(index, true, self.varies(width, scope).then(|| pp.clone())).forked();
                 let outer = st.fork_opens.replace(Vec::new());
                 self.body(body, &p(pp, &["body"]), &inner, st);
                 st.fork_opens = outer;
@@ -1795,7 +1806,7 @@ impl<'a> Checker<'a> {
                 }
                 self.declared_outside_forks("loader", pp, st);
                 st.channels.insert(name);
-                let inner = scope.with_index(index, true, self.varies(batches, scope).then(|| pp.clone()));
+                let inner = scope.with_index(index, true, self.varies(batches, scope).then(|| pp.clone())).forked();
                 let outer = st.fork_opens.replace(Vec::new());
                 let outer_loader = st.loader.replace((name.as_str(), pp[..pp.len() - 2].to_vec()));
                 self.body(body, &p(pp, &["body"]), &inner, st);
@@ -2127,14 +2138,14 @@ impl<'a> Checker<'a> {
                 st.run_order = !order.is_plan();
                 // an eviction body sees what the timeline sees where it stands, and `victim`
                 for (b, bp) in on_evict {
-                    let mut inner = scope.child();
+                    let mut inner = scope.child().forked();
                     st.in_on_evict = true;
                     st.op_body = Some(("an `on_evict` body", "V35"));
                     self.body(b, &bp, &mut inner, st);
                     st.op_body = None;
                     st.in_on_evict = false;
                 }
-                self.body(body, &p(pp, &["body"]), scope, st);
+                self.body(body, &p(pp, &["body"]), &scope.child().forked(), st);
                 st.timeline = None;
                 st.run_order = false;
                 st.fed.clear();
@@ -3331,6 +3342,7 @@ impl<'a> Checker<'a> {
                 match level {
                     None => self.err(path, format!("prev: no `let` of `{name}` in scope (V31)")),
                     Some(l) if !scope.loop_body[l] => self.err(path, format!("prev: `{name}` is not bound directly in a loop's body, so it has no previous iteration (V31)")),
+                    Some(l) if scope.forks[l + 1..].contains(&true) => self.err(path, format!("prev: `{name}` is bound in a loop outside the `parallel`, `loader`, or `timeline` it is read in, whose sub-actors have not walked that loop; bind the `prev` with a `let` before the fork and read that (V31)")),
                     Some(_) => {}
                 }
                 if scope.unpositional.get(name.as_str()) == Some(&"V33") {

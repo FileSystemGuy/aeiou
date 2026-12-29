@@ -413,3 +413,15 @@ from the tag. A fix that moves a published number is not here until the user has
   bound in the loop too; both checkers refuse that direct form.
 - **Evidence:** `used` under `@` gave `d/9, d/3, d/3` before and is refused after; the refusals
   corpus fails before and passes. No committed abstract uses the form.
+
+## 35. A `prev` of a loop around a fork passed `check` and the dry run, and failed the run mid-way
+
+- **Where:** `runner/aeiou/src/validate.rs` and `schema/check.py`; `vm.rs`, `prev`;
+  `schema/README.md`, V31.
+- **Found by:** The same review.
+- **Defect:** Inside a `parallel` a `prev` of the loop around it has no value to read under a
+  run; nothing said so before the run was under way.
+- **Fix:** Both checkers and the walk refuse it, with one message that says to bind it before
+  the fork.
+- **Evidence:** `a_prev_of_a_loop_around_the_fork_is_refused_before_any_op` fails before and
+  passes after.

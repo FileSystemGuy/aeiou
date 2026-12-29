@@ -678,7 +678,12 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
 - **V31 `prev` reads a `let` of a loop's body** (added 2026-11-12, contract 0.15): its `ref`
   is a `let` in scope bound directly in the body of a `loop` (not in a `cond`, `choose`, or
   `phase` inside it), so each iteration binds it; and no `@` names a binding whose definition
-  reads `prev` (the runner refuses one reached through another binding when walked).
+  reads `prev` (the runner refuses one reached through another binding when walked). Since
+  2026-12-29 the checkers refuse a `prev` read inside a `parallel`, a `loader`, or a `timeline`
+  that stands between it and its `let`'s loop: a sub-actor has not walked its parent's loop. Read
+  the `prev` in a `let` before the fork. (Until then `check` and a dry run outside a timeline
+  passed it, and a run failed at the loop's second iteration.) A `submit`'s and an `answered`'s
+  body read it as the lane does where it submits them.
 - **V32 an `array` is computed once** (added 2026-11-12, contract 0.15): never inside a loop,
   which would compute it again each iteration where `@` could not reach it; never the name of
   a parameter, which `elem` and `len` also read.

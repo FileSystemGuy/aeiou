@@ -256,8 +256,9 @@ each is a recorded decision and the golden tests pin them.
   collected by `sites::annotate`) keeps its value in the iteration last evaluated and in the
   one before, by its loop's index, under the outer indices; `prev` returns the value at the
   index one step before the current one, `init` at the loop's `from`, and is refused when the
-  value is not there (a sub-actor's lane reading its parent's loop, which it has not walked)
-  or under an `x @ i` evaluation (V31). Two values a `let` a lane, whatever the loop's length.
+  value is not there, in a sub-actor reading its parent's loop, which it has not walked
+  (`parallel` or `loader`, in a timeline or, since 2026-12-29, in a dry run that walks the
+  sub-actors in the parent's place; both checkers refuse it too), or under an `x @ i` evaluation (V31). Two values a `let` a lane, whatever the loop's length.
 - **`array {name, count, index, value}`** (contract 0.15). Evaluated when walked: `value` once
   for each `index` in `0..count`, with a frame for `index` pushed, so its draws are keyed as a
   loop's; the values are held by the body's scope, and `elem` and `len` read them before a

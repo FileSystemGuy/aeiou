@@ -295,6 +295,8 @@ struct Frame<'a> {
     step: i64,
     iters: i64,
     loader: bool,
+    /// A `parallel`'s or a `loader`'s: what is walked under it is a sub-actor's.
+    fork: bool,
 }
 
 #[derive(Clone)]
@@ -2097,7 +2099,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     pub fn snapshot(&self) -> Snapshot<'m, 'a> {
         let pf = self.pending_fork.as_ref().expect("snapshot without a pending fork");
         let mut fr = self.frames.clone();
-        fr.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader });
+        fr.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader, fork: true });
         Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(self.lane_keys), pf.body)
     }
 
@@ -2112,7 +2114,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// parent's is restored after the last: what `snapshot`/`resume` give the drivers of `run`.
     pub fn inline_fork(&mut self) {
         let pf = self.pending_fork.take().expect("inline_fork without a pending fork");
-        self.frames.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader });
+        self.frames.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader, fork: true });
         self.depth = self.frames.len();
         let (open, written) = (self.open.clone(), self.written.clone());
         self.stack.push(Cont::Fork { body: pf.body, iters: pf.width, k: 0, open, written });
@@ -2124,7 +2126,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     fn push_loop(&mut self, index: &'a str, from: i64, step: i64, iters: i64, loader: bool, body: &'a [Node]) {
-        self.frames.push(Frame { name: index, idx: from, from, step, iters, loader });
+        self.frames.push(Frame { name: index, idx: from, from, step, iters, loader, fork: false });
         self.depth = self.frames.len();
         self.stack.push(Cont::Loop { body, from, step, iters, k: 0 });
     }
@@ -2649,7 +2651,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
             }
         }
-        self.frames.push(Frame { name: keys.index.as_str(), idx: from, from, step: 1, iters: n, loader: false });
+        self.frames.push(Frame { name: keys.index.as_str(), idx: from, from, step: 1, iters: n, loader: false, fork: false });
         self.depth = self.frames.len();
         let mut got = Vec::with_capacity(n as usize);
         let mut r = Ok(());
@@ -2738,6 +2740,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let depth = self.scopes[level].depth;
         if depth == 0 {
             return other(format!("prev: `{name}` is not bound in a loop's body (V31)"));
+        }
+        // a sub-actor has not walked its parent's loop, whether a thread or a lane of its own
+        // walks it or, in the dry run, this walk does in its place (RC2 review: that one read
+        // the parent's value, so a dry run passed what every run failed)
+        if self.frames[depth..].iter().any(|f| f.fork) {
+            return other(format!("prev: `{name}` is bound in a loop outside the `parallel`, `loader`, or `timeline` it is read in, whose sub-actors have not walked that loop; bind the `prev` with a `let` before the fork and read that (V31)"));
         }
         let f = self.frames[depth - 1];
         let before = f.idx.wrapping_sub(f.step);
@@ -3636,7 +3644,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let (index, workers, body) = (*index, *workers, *body);
                         let slot = AnswerSlot { value: v, planned: plan.as_ref().is_none_or(|p| p.binary_search(&v).is_ok()), ok: true, results: results.clone() };
                         *framed = true;
-                        self.frames.push(Frame { name: index, idx: v, from: v, step: 1, iters: 1, loader: false });
+                        self.frames.push(Frame { name: index, idx: v, from: v, step: 1, iters: 1, loader: false, fork: false });
                         self.depth = self.frames.len();
                         self.pending_answer = Some(slot);
                         return Ok(Some(Next::Submit(workers, true, body)));
@@ -4182,7 +4190,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if n < 0 {
                     return other(format!("array `{name}`: count {n}"));
                 }
-                self.frames.push(Frame { name: index, idx: 0, from: 0, step: 1, iters: n, loader: false });
+                self.frames.push(Frame { name: index, idx: 0, from: 0, step: 1, iters: n, loader: false, fork: false });
                 self.depth = self.frames.len();
                 let mut got = Vec::with_capacity(n as usize);
                 let mut r = Ok(());

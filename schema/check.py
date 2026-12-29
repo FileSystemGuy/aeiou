@@ -1773,7 +1773,7 @@ class Check:
         self.expr(a["width"], p + ["width"], scope)
         self.typed(a["width"], p + ["width"], scope)
         varies = self.varies(a["width"], scope)
-        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None))
+        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None).forked())
 
     # V26: a channel is the actor's, shared by its sub-actors, so one declared in a sub-actor
     # would be declared by each of them, and which declaration replaced which depends on timing
@@ -1818,7 +1818,7 @@ class Check:
         scope.channels.add(a["name"])
         varies = self.varies(a["batches"], scope)
         outer, self.loader = self.loader, (a["name"], p[:-2])
-        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None))
+        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None).forked())
         self.loader = outer
 
     # V6: the kinds that draw (keyed on the enclosing indices), and those fixed for an actor
@@ -2195,9 +2195,9 @@ class Check:
         # an eviction body sees what the timeline sees where it stands, and `victim`
         for b, bp in on_evict:
             self.in_on_evict, self.op_body = True, ("an `on_evict` body", "V35")
-            self.body(b, bp, scope.child())
+            self.body(b, bp, scope.child().forked())
             self.in_on_evict, self.op_body = False, None
-        self.body(a["body"], p + ["body"], scope)
+        self.body(a["body"], p + ["body"], scope.child().forked())
         self.timeline = None
         self.timeline_order = None
         self.fed = set()
@@ -2645,14 +2645,17 @@ class Check:
             self.expr(a["index"], p + ["index"], scope)
             self.typed(a["index"], p + ["index"], scope)
         elif k == "prev":
-            name, s = a["ref"], scope
+            name, s, forked = a["ref"], scope, False
             if name not in scope.forward:
                 while s is not None and name not in s.bindings:
+                    forked = forked or s.fork
                     s = s.parent
             if s is None:
                 self.err(p, f"prev: no `let` of `{name}` in scope (V31)")
             elif not s.loop_body:
                 self.err(p, f"prev: `{name}` is not bound directly in a loop's body, so it has no previous iteration (V31)")
+            elif forked:
+                self.err(p, f"prev: `{name}` is bound in a loop outside the `parallel`, `loader`, or `timeline` it is read in, whose sub-actors have not walked that loop; bind the `prev` with a `let` before the fork and read that (V31)")
             if scope.lookup_unpositional(name) == "V33":
                 self.err(p, f"prev: `{name}` is bound by a `store`, not a `let` (V31)")
             self.expr(a["init"], p + ["init"], scope)
@@ -3049,6 +3052,9 @@ class Scope:
         self.twice = set()
         self.fields = set(fields) | (parent.fields if parent else set())
         self.loop_body = False   # the body of a `loop` (V31)
+        # whether a sub-actor walks this scope and those inside it: the index of a `parallel` or
+        # `loader`, and what a `timeline` holds (V31: it has not walked its parent's loop)
+        self.fork = False
         self.arrays = set(parent.arrays) if parent else set()   # the `array`s in scope (V32)
         # the arrays a `store`'s `taken` binds, which vary with what the cache holds (V6)
         self.taken = set(parent.taken) if parent else set()
@@ -3075,6 +3081,11 @@ class Scope:
         else:
             s.nonneg_indices.discard(name)
         return s
+
+    def forked(self):
+        """This scope as a sub-actor's."""
+        self.fork = True
+        return self
 
     def bind(self, name, value, varies=False, kind=None, reads=(None, None)):
         self.bindings[name] = value

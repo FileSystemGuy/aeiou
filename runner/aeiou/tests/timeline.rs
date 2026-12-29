@@ -865,3 +865,32 @@ fn run_reads_each_tiers_hits_from_its_own_namespace() {
         assert!(!root.join("kv4").exists(), "{posix}");
     }
 }
+
+/// RC2 review: a sub-actor has not walked its parent's loop, so it has no previous iteration of it.
+/// Both checkers and a dry run outside a timeline passed a `prev` of one, which a run refused at
+/// the loop's second iteration, once the first's ops were issued. Now both checkers refuse it
+/// (`refusals.json`), and the dry run's walk, given it unchecked, refuses it too, in the first.
+#[test]
+fn a_prev_of_a_loop_around_the_fork_is_refused_before_any_op() {
+    let prev = json!({"prev": {"ref": "x", "init": 0}});
+    let forked = |id: Value| json!([{"loop": {"index": "i", "to": 3, "body": [
+        {"let": {"name": "x", "value": {"add": [prev, 10]}}},
+        {"let": {"name": "y", "value": prev}},
+        {"parallel": {"index": "j", "width": 2, "body": [stat(json!({"add": [id, {"index": "j"}]}))]}}]}}]);
+    let e = refused(forked(prev.clone()));
+    assert!(e.len() == 1 && e[0].contains("prev: `x` is bound in a loop outside the `parallel`") && e[0].contains("(V31)"), "{e:#?}");
+    let parsed = |id: Value| {
+        let ast = aeiou::ast::parse(&doc(json!({}), forked(id))).unwrap();
+        aeiou::sites::annotate(&ast);
+        ast
+    };
+    let ast = parsed(prev.clone());
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+    // `Params::new` judges the document by the rules; one with the same parameters, none, passes
+    let params = Params::new(&parsed(json!(0)), &cfg).unwrap();
+    let model = build_model(&ast, &cfg, &params).unwrap();
+    let e = format!("{:#}", run_actor(&model, "gpu", 0, 1, Rec::default()).err().expect("refused"));
+    assert!(e.contains("at [i=0, j=0]") && e.contains("prev: `x` is bound in a loop outside"), "{e}");
+    // bound before the fork, it is read as any value is
+    assert_eq!(walk(forked(json!({"ref": "y"}))), ["d/0", "d/1", "d/10", "d/11", "d/20", "d/21"]);
+}
