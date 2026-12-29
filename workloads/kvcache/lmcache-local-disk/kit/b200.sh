@@ -82,6 +82,16 @@ drop() {
 }
 fresh() { drop "$1" || return 1; say "run: empty $1"; [ "$DRY" = 1 ] || mkdir -p "$1"; }   # and made anew
 
+# A process this script started, kept in a file with the time it began (its 22nd field in /proc/PID/stat): a process id
+# is given again, to anyone, after its process has ended or the node restarted. `pid_in` prints it while it still runs
+born() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1 != "Z" {print $20}'; }
+note() { echo "$2 $(born "$2")" > "$1.new" && mv "$1.new" "$1"; }   # FILE PID; whole or not there
+pid_in() { # FILE
+    [ -f "$1" ] || return 1
+    p=; b=; read -r p b < "$1"
+    [ -n "$b" ] && [ "$(born "$p")" = "$b" ] && echo "$p"
+}
+
 # the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
 stack() { # MODE DIR
     mode=$1; d=$2
@@ -93,14 +103,14 @@ stack() { # MODE DIR
         # shellcheck disable=SC2086
         lmcache server --host localhost --port "$SPORT" --prometheus-port "$PROM" --chunk-size 256 \
             --l1-size-gb "$G2_GB" --eviction-policy LRU $l2 $SERVER_ARGS > "$d/server.log" 2>&1 &
-        echo $! > "$d/server.pid"
+        note "$d/server.pid" $!
         kv='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"$SPORT"'}}'
     fi
     # shellcheck disable=SC2086
     vllm serve "$MODEL" --port "$PORT" --tensor-parallel-size 8 --max-model-len 1000000 --max-num-seqs 1024 \
         --enable-prompt-tokens-details ${kv:+--kv-transfer-config "$kv"} $VLLM_ARGS > "$d/vllm.log" 2>&1 &
-    echo $! > "$d/vllm.pid"
-    trap 'kill $(cat "$d/vllm.pid") 2>/dev/null; [ -f "$d/server.pid" ] && kill $(cat "$d/server.pid") 2>/dev/null' TERM INT
+    note "$d/vllm.pid" $!
+    trap 'for f in vllm server; do q=$(pid_in "$d/$f.pid") && kill "$q" 2>/dev/null; done' TERM INT
     wait
 }
 
@@ -121,12 +131,12 @@ start() { # MODE DIR TRACED
     say "run: $* (in the background)"
     [ "$DRY" = 1 ] && return 0
     "$@" > "$d/stack.log" 2>&1 &
-    echo $! > "$d/stack.pid"
+    note "$d/stack.pid" $!
     waited=0
     while :; do
-        for p in stack server vllm; do              # the stack outlives one of its two processes, so each is looked at
-            [ ! -f "$d/$p.pid" ] || kill -0 "$(cat "$d/$p.pid")" 2>/dev/null || {
-                say "$p ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
+        for q in stack server vllm; do              # the stack outlives one of its two processes, so each is looked at
+            [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
+                say "$q ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
         done
         curl -sf "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1 && break
         [ "$waited" -ge "$READY_S" ] && { say "the engine did not answer in $READY_S s"; stop_in "$d"; return 1; }
@@ -138,15 +148,14 @@ start() { # MODE DIR TRACED
 stop_in() { # DIR: vLLM first, then the server, then the capture (or the stack) ends by itself
     d=$1
     [ "$DRY" = 1 ] && { say "run: stop the engine in $d"; return 0; }
-    for p in vllm server; do
-        [ -f "$d/$p.pid" ] || continue
-        pid=$(cat "$d/$p.pid"); kill "$pid" 2>/dev/null
-        n=0; while kill -0 "$pid" 2>/dev/null && [ $n -lt 180 ]; do sleep 1; n=$((n + 1)); done
-        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
-        rm -f "$d/$p.pid"
+    for q in vllm server; do
+        pid=$(pid_in "$d/$q.pid") && kill "$pid" 2>/dev/null
+        n=0; while pid_in "$d/$q.pid" > /dev/null && [ $n -lt 180 ]; do sleep 1; n=$((n + 1)); done
+        pid=$(pid_in "$d/$q.pid") && kill -9 "$pid" 2>/dev/null
+        rm -f "$d/$q.pid"
     done
-    [ -f "$d/stack.pid" ] && { pid=$(cat "$d/stack.pid"); n=0
-        while kill -0 "$pid" 2>/dev/null && [ $n -lt 600 ]; do sleep 1; n=$((n + 1)); done; rm -f "$d/stack.pid"; }
+    n=0; while pid_in "$d/stack.pid" > /dev/null && [ $n -lt 600 ]; do sleep 1; n=$((n + 1)); done
+    rm -f "$d/stack.pid"
 }
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }

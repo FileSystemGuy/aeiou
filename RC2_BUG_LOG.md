@@ -1171,3 +1171,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It waited for the end of its window with nothing left to send.
 - **Fix:** It ends when the last answer has come.
 - **Evidence:** 4.02 s for 3.01 s of work before; no wait after.
+
+## 107. `b200.sh stop` could kill a process that was not its own
+
+- **Where:** `kit/b200.sh`, `stop`.
+- **Found by:** Review of the pid files.
+- **Defect:** It ended whatever now held an old process id.
+- **Fix:** A process id is kept with its start time, and both must match.
+- **Evidence:** An unrelated process was ended before; it lives after.

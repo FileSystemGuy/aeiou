@@ -601,6 +601,24 @@ def _left(tmp):
     return got
 
 
+def test_stop_ends_no_process_but_its_own(node):
+    """A process id outlives its process and is given to another: `stop`, as root, looks at when the process began."""
+    tmp, env = node
+    d = tmp / "out" / "floor-1"
+    d.mkdir(parents=True)
+    other = subprocess.Popen(["sleep", "60"])
+    try:
+        for was in ("%d\n", "%d 1\n"):
+            for name in ("vllm", "server", "stack"):
+                (d / (name + ".pid")).write_text(was % other.pid)
+            r = _sh(env, "stop")
+            assert r.returncode == 0 and other.poll() is None, r.stderr
+            assert not list(d.glob("*.pid"))
+    finally:
+        other.kill()
+        other.wait()
+
+
 @pytest.mark.parametrize("which", ["vllm", "lmcache"])
 def test_an_engine_that_dies_as_it_starts_is_noticed_at_once(node, which):
     """vLLM's (or LMCache's server's) end at its start ends the phase, not READY_S, with the other process stopped."""
