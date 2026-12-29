@@ -774,6 +774,15 @@ impl Tcp {
         }
     }
 
+    /// The documents rank 0 gave every host in round `n` of a datagen's state (`datagen::Rounds`),
+    /// carried by the same message; an error when the run ended first.
+    pub fn round(&self, n: u64) -> Result<Value> {
+        self.st.wait_event(|e| match &e.judge {
+            Some(v) if v["round"] == n => Some(Ok(v["docs"].clone())),
+            _ => e.result.as_ref().map(|r| Err(anyhow!("{}", r.error.clone().unwrap_or_else(|| "the coordinator ended".into())))),
+        })?
+    }
+
     /// Wait for rank 0's verdict on the merged report: `(ok, fingerprint, error)`.
     pub fn result(&self) -> Result<(bool, u64, Option<String>)> {
         self.result_naming(|_| BTreeMap::new()).map(|e| (e.ok, e.fingerprint, e.error))

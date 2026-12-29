@@ -637,3 +637,17 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A thread adds its time as it ends.
 - **Evidence:** 4 zeros in 25 runs before, none in 40 after; printing the threads at both
   readings showed `coord-accept` gone.
+
+## 56. A state datagen that was killed left the old plan's manifest complete over half-moved files
+
+- **Where:** `runner/aeiou/src/state.rs`, `begin`, `settle`, `inspect`; `datagen.rs`, `Rounds`.
+- **Found by:** Review of the state's order of writes, then a script that kills it at random
+  instants.
+- **Defect:** Nothing was written at a root before its files changed, so a killed move left the
+  old manifest `complete`: a run accepted the root. A first fill killed left files and no
+  manifest, refused for good.
+- **Fix:** The manifest says `writing`, durably, before the first change, with the plan and the
+  states whose files may be there; a run refuses it and the next datagen finishes it.
+- **Evidence:** With the old binary killed roots were accepted wrong or could not be finished;
+  after, 524 comparisons with a fresh fill in 160 kill rounds, on one host and two, are all
+  good.

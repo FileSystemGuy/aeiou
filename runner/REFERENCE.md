@@ -1573,7 +1573,15 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   replicas, the content's compression), `fill` (`id`, drawn once a datagen; `start` and `end`,
   Unix seconds), `ranks`, `rank_rotate`, `hosts` (each rank's hostname and `/etc/machine-id`),
   `files`, `bytes`, `fingerprint` (an order-independent sum over path, size, and seed), and
-  `done` (written, unlinked, given times). *The marker* `.aeiou-state.dirty`, written by `aeiou
+  `done` (written, unlinked, given times). **Since 2026-12-29** (RC2 review) `status` is
+  `writing` from before the first change at the root, flushed to stable storage, until the end:
+  `held` then lists the states whose files may be there beside this plan's (each its `plan` and
+  the `ranks`, `rank_rotate`, `rank`, and `shared` it was made with; the first the one the last
+  run started from), `aeiou run` refuses the root, and the next datagen, of any plan, believes no
+  file of `plan` or `held`: a datagen killed, a first fill included, is finished by running it
+  again. A complete manifest's `reset` is the marker its datagen dealt with, void to both tools
+  from then on. The order every step is taken in, and what a kill at each leaves, is at the head
+  of `state.rs`. *The marker* `.aeiou-state.dirty`, written by `aeiou
   run` at its gate before the first op (rank 0), names the run's directory, which holds its order
   log: a user keeps that directory until the state is reset (`QUICKSTART.md`). *The run's check*
   (`state::check`): a root with a complete manifest of this plan and no marker; one empty when the

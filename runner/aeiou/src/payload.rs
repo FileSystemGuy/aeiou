@@ -497,7 +497,7 @@ impl Manifest {
 /// directory, so a manifest that says `complete` is there after a crash, as it was before
 /// (RC1 review, R68: the file system's ordering was all it had). A directory the file
 /// system cannot flush (EINVAL) is left to it.
-fn replace_durably(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace_durably(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(tmp).with_context(|| format!("writing {}", tmp.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).with_context(|| format!("writing {}", tmp.display()))?;

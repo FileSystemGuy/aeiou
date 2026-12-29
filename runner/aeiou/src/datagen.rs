@@ -170,6 +170,28 @@ pub struct Hosts<'a> {
     pub server: Option<&'a Server>,
 }
 
+/// The rounds in which the hosts make a state together (`state::Talk`): each host's document goes
+/// to rank 0 as a `Done`, and rank 0 gives every host all of them. The last `Done`, each host's part
+/// of the datagen, comes after them.
+struct Rounds<'a> {
+    hosts: Option<&'a Hosts<'a>>,
+    n: AtomicU64,
+}
+
+impl crate::state::Talk for Rounds<'_> {
+    fn round(&self, mine: Value) -> Result<BTreeMap<i64, Value>> {
+        let Some(h) = self.hosts else { return crate::state::Alone.round(mine) };
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        h.tcp.done(&mine)?;
+        if let Some(server) = h.server {
+            let docs = server.gathered()?;
+            server.judge(json!({"round": n, "docs": docs}))?;
+            return Ok(docs);
+        }
+        Ok(serde_json::from_value(h.tcp.round(n)?)?)
+    }
+}
+
 pub struct DatasetResult {
     pub name: String,
     pub root: PathBuf,
@@ -2051,7 +2073,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut parts: BTreeMap<i64, Value> = BTreeMap::new();
     let mut written = Vec::new();
     let phase: Result<()> = std::thread::scope(|s| {
-        let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
+        let (ticker, log_m, halt_all, halt, over, plans) = (&ticker, &log_m, &halt, &*halt, &over, &plans);
         s.spawn(move || loop {
             match stopped.recv_timeout(opts.progress) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -2115,16 +2137,18 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             }
             flush(opts)?;
             // this host's share of the state at time zero, after its datasets (contract 0.38)
+            // (every host, stopping or not: they meet in its rounds)
             let state = match &opts.state {
-                Some(st) if !halt.load(Ordering::Relaxed) => {
+                Some(st) => {
                     let fill = st.out.lock().unwrap().0.clone();
                     let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
                     let mut said = Vec::new();
-                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, seen.lock().unwrap().take(), &mut said)?;
+                    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt_all.clone() });
+                    let part = crate::state::host_part(loaded, cfg, model, &place, ranks, rank, st.rotate, &fill, seen.lock().unwrap().take(), &talk, &watch, &mut said);
                     log_m.lock().unwrap().write_all(&said)?;
-                    part
+                    part?
                 }
-                _ => Value::Null,
+                None => Value::Null,
             };
             let mine = json!({
                 "host": host,

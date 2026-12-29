@@ -16,11 +16,11 @@ const S: i64 = 1_000_000_000;
 
 /// The toy: parameters `width` (lanes an instance), `hist` and `meas` (seconds), one actor a
 /// replica; a step every 100 s writes `kv/{1000 actor + 100 s + i mod 5}`, of 4 KiB times
-/// 1 + key mod 3, and stores its key.
+/// `bias` + key mod 3 (`bias` 1 unless given), and stores its key.
 pub fn doc() -> Value {
     let key = json!({"add": [{"mul": [{"actor": "id"}, 1000]}, {"add": [{"mul": [{"index": "s"}, 100]}, {"mod": [{"index": "i"}, 5]}]}]});
     let f = json!({"object": {"namespace": "kv", "fields": {"key": {"ref": "k"}}}});
-    let len = json!({"mul": [4096, {"add": [1, {"mod": [{"ref": "k"}, 3]}]}]});
+    let len = json!({"mul": [4096, {"add": [{"param": "bias"}, {"mod": [{"ref": "k"}, 3]}]}]});
     let step = json!([
         {"compute": {"ns": {"mul": [100, {"param": "unit"}]}}},
         {"let": {"name": "k", "value": key}},
@@ -36,7 +36,7 @@ pub fn doc() -> Value {
     let window = json!({"history": {"mul": [{"param": "hist"}, {"param": "unit"}]}, "warmup": 0, "measured": {"mul": [{"param": "meas"}, {"param": "unit"}]}});
     let tl = json!({"name": "tl", "order": "run", "window": window, "caches": [cache], "body": lanes});
     let ns = json!({"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 7, "state": true}});
-    json!({"ast": "0.38", "name": "toy", "params": {"width": {"default": 2}, "hist": {"default": 1000}, "meas": {"default": 1000}, "unit": {"default": S}},
+    json!({"ast": "0.38", "name": "toy", "params": {"width": {"default": 2}, "hist": {"default": 1000}, "meas": {"default": 1000}, "unit": {"default": S}, "bias": {"default": 1}},
         "namespaces": ns, "actors": {"gpu": {"body": [{"timeline": tl}]}}})
 }
 
@@ -145,6 +145,74 @@ fn datagen_refuses_a_root_it_cannot_know() {
     assert!(e.contains("cannot be known"), "{e}");
 }
 
+/// `ranks` hosts' shares of a state made at once in this process, over the coordinator, each with
+/// the roots as it saw them before the gate, and rank 0's end of it: each rank's error, or the
+/// lines rank 0 gives.
+fn hosts(p: &Plan, root: &Path, ranks: i64, seen: Vec<Vec<state::Found>>) -> Result<Vec<String>, Vec<String>> {
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root, endpoints: &endpoints, writers: 2, compress: 1 };
+    let fill = state::new_fill(true);
+    state::place_probes(p.loaded, &place, &fill).unwrap();
+    let talk = Together { ranks, m: Default::default(), cv: Default::default() };
+    let (parts, errors) = (std::sync::Mutex::new(BTreeMap::new()), std::sync::Mutex::new(Vec::new()));
+    std::thread::scope(|sc| {
+        for (rank, seen) in (0..ranks).zip(seen) {
+            let (talk, parts, errors, place, fill) = (&talk, &parts, &errors, &place, &fill);
+            sc.spawn(move || {
+                let at = At { talk, rank };
+                match state::host_part(p.loaded, p.cfg, p.model, place, ranks, rank, 0, fill, Some(seen), &at, &Default::default(), &mut std::io::sink()) {
+                    Ok(v) => drop(parts.lock().unwrap().insert(rank, v)),
+                    Err(e) => {
+                        errors.lock().unwrap().push(format!("{e:#}"));
+                        talk.m.lock().unwrap().2 = true;
+                        talk.cv.notify_all();
+                    }
+                }
+            });
+        }
+    });
+    let errors = errors.into_inner().unwrap();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(state::finish(p.loaded, p.cfg, &place, ranks, 0, &fill, &parts.into_inner().unwrap()).unwrap())
+}
+
+/// The rounds of hosts that are threads: the documents of the round being filled, those of the
+/// last one with its number, and whether a host failed.
+struct Together {
+    ranks: i64,
+    m: std::sync::Mutex<(BTreeMap<i64, Value>, (u64, BTreeMap<i64, Value>), bool)>,
+    cv: std::sync::Condvar,
+}
+
+struct At<'a> {
+    talk: &'a Together,
+    rank: i64,
+}
+
+impl state::Talk for At<'_> {
+    fn round(&self, mine: Value) -> anyhow::Result<BTreeMap<i64, Value>> {
+        let t = self.talk;
+        let mut g = t.m.lock().unwrap();
+        let n = g.1 .0;
+        g.0.insert(self.rank, mine);
+        if g.0.len() as i64 == t.ranks {
+            let all = std::mem::take(&mut g.0);
+            g.1 = (n + 1, all.clone());
+            t.cv.notify_all();
+            return Ok(all);
+        }
+        while g.1 .0 == n && !g.2 {
+            g = t.cv.wait(g).unwrap();
+        }
+        if g.1 .0 == n {
+            anyhow::bail!("another host failed");
+        }
+        Ok(g.1 .1.clone())
+    }
+}
+
 /// Two hosts over one root: each looks at it before the start gate, and its share is written by
 /// what it saw then, so a host that comes to the root once the other has begun writing (its
 /// files there and no manifest yet) is not refused. Found by CI 2026-12-04, where rank 1 looked
@@ -155,19 +223,108 @@ fn a_shared_root_is_judged_as_it_was_before_the_gate() {
     let root = common_tmp("before-gate");
     let endpoints = aeiou::endpoint::Endpoints::default();
     let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
-    let fill = state::new_fill(true);
-    state::place_probes(p.loaded, &place, &fill).unwrap();
-    let seen = [state::inspect_roots(p.loaded, &place).unwrap(), state::inspect_roots(p.loaded, &place).unwrap()];
-    let [s0, s1] = seen;
-    let part0 = state::host_part(p.loaded, p.cfg, p.model, &place, 2, 0, 0, &fill, Some(s0), &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}"));
-    // looked at now, the root holds rank 0's files and no manifest
-    let late = format!("{:#}", state::host_part(p.loaded, p.cfg, p.model, &place, 2, 1, 0, &fill, None, &mut std::io::sink()).err().unwrap());
-    assert!(late.contains("cannot be known"), "{late}");
-    let part1 = state::host_part(p.loaded, p.cfg, p.model, &place, 2, 1, 0, &fill, Some(s1), &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}"));
-    let parts = BTreeMap::from([(0, part0), (1, part1)]);
-    let lines = state::finish(p.loaded, p.cfg, &place, 2, 0, &fill, &parts).unwrap();
+    let seen = (0..2).map(|_| state::inspect_roots(p.loaded, &place).unwrap()).collect();
+    let lines = hosts(&p, &root, 2, seen).unwrap();
     assert!(lines[0].contains("shared by all 2 hosts"), "{lines:?}");
     assert_eq!(manifest(&root)["shared"], true);
+    holds(&root, &table(&p));
+}
+
+/// A move to another plan that fails leaves a manifest no run accepts and no datagen believes: the
+/// run of the plan the root was complete for is refused, and a datagen of that plan (or of a third)
+/// makes every file again (RC2 review: the old plan's manifest stayed `complete` over files of the
+/// new one, and both took it).
+#[test]
+fn a_move_that_failed_is_not_the_plan_it_left() {
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let a = plan(1, &[("width", "1")]);
+    let b = plan(1, &[("width", "2"), ("bias", "3")]);
+    // `b` has a lane more: its last file cannot be written where a directory stands
+    let block = table(&b).files.into_iter().filter(|(p, _)| !table(&a).files.contains_key(p)).max_by_key(|(_, e)| e.mtime).unwrap().0;
+    for next in [&a, &b, &plan(1, &[("width", "1"), ("bias", "2")])] {
+        let root = common_tmp("moved");
+        make(&a, &root);
+        std::fs::create_dir(root.join(&block)).unwrap();
+        let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+        let e = state::make(b.loaded, b.cfg, b.model, &place, 1, 0, 0, &mut std::io::sink()).err().map(|e| format!("{e:#}")).unwrap();
+        assert!(e.contains(&block), "{e}");
+        assert_ne!(snapshot_sizes(&root), sizes(&table(&a)), "the move had begun");
+        let m = manifest(&root);
+        assert_eq!((&m["held"][0]["plan"]["params"]["width"], &m["plan"]["params"]["width"]), (&json!(1), &json!(2)), "{m}");
+        for p in [&a, &b] {
+            let e = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().map(|e| format!("{e:#}")).unwrap_or_default();
+            assert!(e.contains("did not finish"), "a half-moved root was accepted: {e:?}");
+        }
+        std::fs::remove_dir(root.join(&block)).unwrap();
+        make(next, &root);
+        holds(&root, &table(next));
+        state::check(next.loaded, next.cfg, next.model, &place, 1, 0, 0).unwrap();
+    }
+}
+
+fn sizes(t: &Table) -> BTreeMap<String, i64> {
+    t.files.iter().map(|(p, e)| (p.clone(), e.size)).collect()
+}
+
+/// The sizes of the files under `kv/` (a directory among them aside).
+fn snapshot_sizes(root: &Path) -> BTreeMap<String, i64> {
+    std::fs::read_dir(root.join("kv")).unwrap().flatten().filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with(".aeiou"))
+        .map(|e| (format!("kv/{}", e.file_name().to_string_lossy()), e.metadata().unwrap().len() as i64)).collect()
+}
+
+/// A datagen killed, in a first fill and in a move, leaves a root the next one finishes, of the
+/// same plan or of another (RC2 review: a first fill killed was refused as unknown for good).
+#[test]
+fn a_killed_datagen_is_finished_by_the_next() {
+    let dir = common_tmp("killed");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    // of 40 MiB a file at bias 10000, one writer
+    let args = |bias: &str| ["datagen", a, "--root", r, "--replicas", "1", "--param", "width=1", "--writers", "1", "--param"].iter().map(|s| s.to_string()).chain([format!("bias={bias}")]).collect::<Vec<_>>();
+    let p = |bias| plan(1, &[("width", "1"), ("bias", bias)]);
+    let names: Vec<String> = table(&p("1")).files.into_keys().collect();
+    for first in [true, false] {
+        let mut kid = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args("10000")).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::null()).spawn().unwrap();
+        while !names.iter().any(|n| root.join(n).metadata().is_ok_and(|m| m.len() > 20_000)) {
+            assert!(kid.try_wait().unwrap().is_none(), "the datagen ended before it was killed");
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        kid.kill().unwrap();
+        kid.wait().unwrap();
+        let m = manifest(&root);
+        assert_eq!((m["status"].as_str(), m["held"].as_array().map(Vec::len)), (Some("writing"), Some(if first { 0 } else { 1 })), "{m}");
+        let bias = if first { "1" } else { "2" };
+        let out = ok(&aeiou(&args(bias).iter().map(String::as_str).collect::<Vec<_>>()));
+        assert!(out.contains("did not finish"), "{out}");
+        holds(&root, &table(&p(bias)));
+    }
+}
+
+/// A marker the root's manifest says was dealt with is void: the datagen that reset the state ended
+/// between its manifest and the marker's removal (RC2 review).
+#[test]
+fn a_marker_already_reset_is_void() {
+    let p = plan(1, &[]);
+    let root = common_tmp("void");
+    make(&p, &root);
+    let marker = root.join("kv").join(state::DIRTY);
+    std::fs::write(&marker, json!({"run": "/nowhere", "at": 1.5}).to_string()).unwrap();
+    let old = std::fs::read(&marker).unwrap();
+    make(&p, &root);
+    assert!(!marker.exists());
+    std::fs::write(&marker, &old).unwrap();
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let ok = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
+    let lines = make(&p, &root);
+    assert!(lines[0].contains("0 written"), "{lines:?}");
+    // another run's is not
+    let ok2 = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
+    assert_eq!(ok.len(), ok2.len());
+    state::mark(&ok2, 0, None).unwrap();
+    assert!(state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).is_err());
 }
 
 /// A dirty root whose run left no order log is reset by every path the plan names and every
