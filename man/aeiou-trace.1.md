@@ -387,7 +387,11 @@ capture was interrupted; a `SIGUSR1` or `SIGUSR2` is passed to it too, and inter
 capture). A sender that signals the tool and the command both has the command take it twice. A
 terminal's Ctrl-C already reaches the command's process group. One that comes before the
 command is started (at the checks' end, the barrier, an anchor) ends the tool, and nothing is
-run (since 2026-12-29: the command was started first, and then sent it). Messages go to standard error,
+run (since 2026-12-29: the command was started first, and then sent it). Once the command has
+ended and processes it started run on, `SIGHUP`, `SIGINT`, `SIGQUIT`, or `SIGTERM` ends the
+capture (since 2026-12-29: it went on until they ended): under eBPF they run on untraced, and
+under strace, which cannot leave them, they are sent the signal, and `SIGKILL` at a second one.
+Messages go to standard error,
 prefixed, so the command's standard output stays its own.
 
 **The eBPF source** (`--source ebpf`, `DESIGN_REVIEW.md` §3.96 "Phase 3"). Probes this binary

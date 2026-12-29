@@ -449,6 +449,53 @@ fn a_signal_before_the_command_starts_starts_nothing() {
     a_signal_before_the_start_starts_nothing(Path::new(bin()), "strace");
 }
 
+/// Once the command has ended, a terminating signal ends a capture its left-behind processes
+/// keep going (RC2 review, C16); the command's own status is still the tool's.
+pub fn a_signal_ends_a_capture_of_processes_left_behind(exe: &Path, source: &str) {
+    let d = tmp(&format!("left-{source}"));
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    // `deaf`: the process left ignores SIGTERM, which only strace has to end (its tracees
+    // cannot outlive it)
+    for deaf in [false, true] {
+        let (out, pidfile) = (d.join(format!("cap-{deaf}")), d.join(format!("pid-{deaf}")));
+        let left = format!("{}echo $$ > {}; exec sleep 60 > /dev/null 2>&1", if deaf { "trap '' TERM; " } else { "" }, s(&pidfile));
+        let script = format!("setsid sh -c '{}' & while [ ! -s {} ]; do sleep 0.05; done; echo $$ > {}.cmd; exit 3", left.replace('\'', "'\\''"), s(&pidfile), s(&pidfile));
+        let mut child = start(exe, source, &root, &out, &[], &["sh", "-c", &script]);
+        let cmd = d.join(format!("pid-{deaf}.cmd"));
+        wait_for("the command never started", 60, || std::fs::read_to_string(&cmd).is_ok_and(|t| t.ends_with('\n')));
+        let pid = |p: &Path| std::fs::read_to_string(p).unwrap().trim().parse::<i32>().unwrap();
+        let (cmd, left) = (pid(&cmd), pid(&pidfile));
+        wait_for("the command did not end", 20, || !Path::new(&format!("/proc/{cmd}")).exists());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none(), "the tool waits for the processes left");
+        let t = Instant::now();
+        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        if deaf && source == "strace" {
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(child.try_wait().unwrap().is_none());
+            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        }
+        let o = child.wait_with_output().unwrap();
+        // the process left is not the capture's to end under eBPF
+        let alive = unsafe { libc::kill(left, 0) } == 0;
+        unsafe { libc::kill(left, libc::SIGKILL) };
+        assert!(t.elapsed() < Duration::from_secs(20), "it took {:?}", t.elapsed());
+        assert_eq!(o.status.code(), Some(3), "{:?} {}", o.status, text(&o).1);
+        let rec = record(&out);
+        assert_eq!((&rec["interrupted"], &rec["exit"]["status"]), (&serde_json::json!("SIGTERM"), &serde_json::json!(3)), "{}", text(&o).1);
+        assert_eq!(alive, source == "ebpf", "{}", text(&o).1);
+        if source == "ebpf" {
+            assert_eq!(rec["processes_traced_at_end"], 1);
+        }
+    }
+}
+
+#[test]
+fn a_signal_ends_a_capture_the_command_has_left() {
+    a_signal_ends_a_capture_of_processes_left_behind(Path::new(bin()), "strace");
+}
+
 /// Captures started together with one `-o`: one takes the directory, the others start nothing
 /// and say how each gets its own (RC2 review, C7).
 #[test]

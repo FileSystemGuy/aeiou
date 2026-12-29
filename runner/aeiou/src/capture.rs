@@ -1031,6 +1031,12 @@ fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
 //            command may be forked by then and held before its `exec`: it is let go unrun.
 //   RUNNING  the command's to take: passed on to it, unless a terminal sent it, which the whole
 //            foreground process group got. The tool goes on until the command ends.
+//   LEFT     the command has ended and processes it started run on (a daemon), the capture with
+//            them. A signal of `ENDS` ends it. Under eBPF the tool stops there and they run on,
+//            untraced (`processes_traced_at_end`). Under strace, which ends when its last tracee
+//            does, they are sent it, and SIGKILL at a second one, a terminal's only where the
+//            terminal did not. Any other signal has no one to go to: the command's pid is no
+//            longer its own.
 //   WRITING  the command and what it left have ended: the record is written whatever comes, but a
 //            SIGQUIT, which ends the tool at once.
 //
@@ -1087,7 +1093,23 @@ fn catch(signo: libc::c_int) {
     }
 }
 
-/// The processes whose parent is `pid`.
+/// The processes strace traces once its command has ended: those whose tracer it is and whose
+/// parent it is not (its own child is the command, or strace before the command's `exec`).
+fn left_to(strace: i32) -> Vec<i32> {
+    let mut out = Vec::new();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return out };
+    for e in dir.flatten() {
+        let Some(p) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        let Ok(status) = std::fs::read_to_string(e.path().join("status")) else { continue };
+        let of = |k: &str| status.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.trim().parse::<i32>().ok());
+        if of("TracerPid:") == Some(strace) && of("PPid:") != Some(strace) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The processes whose parent is `pid`, those that ended and wait to be reaped left out.
 fn children_of(pid: i32) -> Vec<i32> {
     let mut out = Vec::new();
     let Ok(dir) = std::fs::read_dir("/proc") else { return out };
@@ -1096,7 +1118,8 @@ fn children_of(pid: i32) -> Vec<i32> {
         let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
         // pid (comm) state ppid ...: comm may hold spaces and parentheses, so after the last ')'
         let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { continue };
-        if rest.split_whitespace().nth(1).and_then(|x| x.parse::<i32>().ok()) == Some(pid) {
+        let mut rest = rest.split_whitespace();
+        if rest.next() != Some("Z") && rest.next().and_then(|x| x.parse::<i32>().ok()) == Some(pid) {
             out.push(p);
         }
     }
@@ -1748,6 +1771,8 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let mut interrupted: Option<String> = None;
     let mut status = None;
     let mut besides = 0;
+    // LEFT, and a signal that ends the capture has come
+    let mut left = false;
     loop {
         if !ebpf {
             besides = strace_wrote_besides(pid, &trace).map_or(besides, |b| b.max(besides));
@@ -1778,21 +1803,41 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             if ENDS.contains(&sig) {
                 interrupted.get_or_insert_with(|| signal_name(sig));
             }
+            // LEFT, under eBPF
+            if ebpf && status.is_some() {
+                left |= ENDS.contains(&sig);
+                continue;
+            }
             // a terminal's signal reached the command's process group already; one sent to
             // this process alone (kill, a launcher, a scheduler's time limit) is passed on
-            if !terminal {
-                let mut kids = if ebpf { vec![pid] } else { tracee_of(pid) };
-                for _ in 0..100 {
-                    if !kids.is_empty() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                    kids = tracee_of(pid);
+            let mut kids = if ebpf { vec![pid] } else { tracee_of(pid) };
+            for _ in 0..100 {
+                if !kids.is_empty() {
+                    break;
                 }
+                let behind = left_to(pid);
+                if !behind.is_empty() {
+                    if ENDS.contains(&sig) {
+                        let to = if left { libc::SIGKILL } else { sig };
+                        let had_it = |k: i32| terminal && !left && unsafe { libc::getpgid(k) == libc::getpgrp() };
+                        for k in behind.into_iter().filter(|&k| !had_it(k)) {
+                            unsafe { libc::kill(k, to) };
+                        }
+                        left = true;
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                kids = tracee_of(pid);
+            }
+            if !terminal {
                 for k in kids {
                     unsafe { libc::kill(k, sig) };
                 }
             }
+        }
+        if ebpf && left {
+            break;
         }
         if r <= 0 {
             std::thread::sleep(Duration::from_millis(10));

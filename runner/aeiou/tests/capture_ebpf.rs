@@ -377,6 +377,11 @@ fn a_signal_before_the_command_starts_starts_nothing() {
     crate::capture::a_signal_before_the_start_starts_nothing(&privileged(), "ebpf");
 }
 
+#[test]
+fn a_signal_ends_a_capture_the_command_has_left() {
+    crate::capture::a_signal_ends_a_capture_of_processes_left_behind(&privileged(), "ebpf");
+}
+
 /// libaio by its system calls, and vectored reads: `N` reads of a page in one `io_submit`, their
 /// results in one `io_getevents`, then a `readv` of 200 parts.
 const AIO: &str = r#"

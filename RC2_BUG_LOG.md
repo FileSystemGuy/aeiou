@@ -935,3 +935,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** All are passed to the command, and the record is written.
 - **Evidence:** The tool died of signal 1 with no record before; the test passes under both
   sources after.
+
+## 84. A capture whose command had ended could not be stopped while a process it left ran on
+
+- **Where:** `runner/aeiou/src/capture.rs`.
+- **Found by:** The same review; a command that leaves a daemon.
+- **Defect:** The capture waited for every process, and a signal was sent only to the command,
+  already gone.
+- **Fix:** A signal then ends the capture: under eBPF at once, the processes running on; under
+  strace it goes to them.
+- **Evidence:** About 60 s, the daemon's whole life, before under both sources; the test passes
+  after.
