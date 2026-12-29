@@ -453,6 +453,36 @@ fn processes_of_a_nested_pid_namespace_keep_their_threads() {
     assert_eq!((&m["total"]["counts"]["open"], &m["total"]["bytes_read"]), (&serde_json::json!(3), &serde_json::json!(15000)), "{m:#}");
 }
 
+/// A python program's export and metrics under strace and under eBPF.
+fn both_sources(tag: &str, files: &[&str], prog: &str) -> [(Value, Vec<Vec<Value>>); 2] {
+    let exe = privileged();
+    let t = tmp(tag);
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    for n in files {
+        std::fs::write(root.join(n), vec![7u8; 200]).unwrap();
+    }
+    ["strace", "ebpf"].map(|source| {
+        let out = t.join(source);
+        let o = capture(if source == "ebpf" { &exe } else { Path::new(bin()) }, &["--source", source, "--root", s(&root), "-o", s(&out), "--", "python3", "-c", prog, s(&root)]);
+        assert!(o.status.success(), "{}", text(&o));
+        parsed(&out, &root)
+    })
+}
+
+/// A byte printed in octal before a digit reads back as under strace (RC2 review, C8).
+#[test]
+fn a_name_with_an_escaped_byte_before_a_digit_reads_as_under_strace() {
+    let [strace, ebpf] = both_sources(
+        "names",
+        &["loss<0.5>12.bin", "a\u{1}7", "a\u{1}8", "caf\u{e9}1", "tab\t1"],
+        "import os, sys\nd = sys.argv[1]\nfor n in sorted(os.listdir(d)):\n    f = os.open(d + '/' + n, os.O_RDONLY); os.read(f, 200); os.close(f)\n",
+    );
+    assert_eq!(ebpf, strace);
+    let all = serde_json::to_string(&ebpf.1).unwrap();
+    assert!(all.contains("loss<0.5>12.bin"), "{all}");
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

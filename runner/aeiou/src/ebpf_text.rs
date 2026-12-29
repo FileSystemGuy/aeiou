@@ -1831,19 +1831,26 @@ fn uring_op(op: u8) -> String {
     }
 }
 
+/// A byte in octal as strace prints it: as short as it is, but three digits before a digit the
+/// reader would take for its next (`\0740`, `<` and then `0`).
+fn octal(c: u8, next: Option<&u8>) -> String {
+    if next.is_some_and(|n| (b'0'..=b'7').contains(n)) { format!("\\{c:03o}") } else { format!("\\{c:o}") }
+}
+
 /// A path inside a descriptor's `<...>`, as `-yy` prints it: a quoted string's escapes without
 /// the quotes, `<` and `>` in octal so no raw angle bracket is part of it (`strace::fd_path`).
 fn annotation(p: &str) -> String {
     let mut s = String::new();
-    for &c in p.as_bytes() {
+    let b = p.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
         match c {
             b'\\' => s += "\\\\",
             b'\n' => s += "\\n",
             b'\t' => s += "\\t",
             b'\r' => s += "\\r",
-            b'<' | b'>' => s += &format!("\\{c:o}"),
+            b'<' | b'>' => s += &octal(c, b.get(i + 1)),
             0x20..=0x7e => s.push(c as char),
-            _ => s += &format!("\\{c:o}"),
+            _ => s += &octal(c, b.get(i + 1)),
         }
     }
     s
@@ -1929,7 +1936,7 @@ fn string(arg: u8, v: u64, blobs: &[(u8, u8, Vec<u8>)]) -> String {
     match blobs.iter().find(|b| b.0 == arg && b.1 != BYTES && b.1 != BYTES_FAULT) {
         Some((_, w, data)) if *w == STR || *w == STR_CUT => {
             let mut s = String::from("\"");
-            for &c in data {
+            for (i, &c) in data.iter().enumerate() {
                 match c {
                     b'"' => s += "\\\"",
                     b'\\' => s += "\\\\",
@@ -1939,7 +1946,7 @@ fn string(arg: u8, v: u64, blobs: &[(u8, u8, Vec<u8>)]) -> String {
                     0x0b => s += "\\v",
                     0x0c => s += "\\f",
                     0x20..=0x7e => s.push(c as char),
-                    _ => s += &format!("\\{c:o}"),
+                    _ => s += &octal(c, data.get(i + 1)),
                 }
             }
             s.push('"');
@@ -2245,6 +2252,33 @@ mod tests {
         b.extend_from_slice(&0u32.to_le_bytes());
         b.extend_from_slice(data);
         pad(b);
+    }
+
+    /// Every byte printed before every kind of next one reads back, in a string and in a
+    /// descriptor's path, and as strace 6.8 prints it (RC2 review, C8).
+    #[test]
+    fn an_escaped_byte_before_a_digit_reads_back() {
+        for (name, printed) in [("a<0", "a\\0740"), ("a<8", "a\\748"), ("a<x", "a\\74x"), ("a\u{1}7", "a\\0017"), ("a\u{1}_7", "a\\1_7"), ("a<", "a\\74")] {
+            assert_eq!(annotation(name), printed);
+        }
+        // not a separator, nor a dot, which the path's normal form takes away
+        for c in (1..=0x7fu8).filter(|c| !b"/.".contains(c)) {
+            for next in ["", "0", "7", "8", "x"] {
+                let name = format!("/d/{}{next}", c as char);
+                let t = [
+                    enter(1, 10, 10, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/x")]),
+                    exit(2, 10, 10, "execve", 0, &[]),
+                    enter(3, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, name.as_bytes())]),
+                    exit(4, 10, 10, "openat", 7, &[]),
+                ];
+                let (t, _) = text(&t);
+                let l = t.lines().find(|l| l.contains("openat(")).unwrap();
+                let quoted = &l[l.find(", \"").unwrap() + 2..l.rfind(", O_RDONLY").unwrap()];
+                assert_eq!(crate::strace::c_string(quoted).as_deref(), Some(name.as_str()), "{l}");
+                let ret = &l[l.rfind("= 7").unwrap() + 2..l.rfind(" <").unwrap()];
+                assert_eq!(crate::strace::fd_arg(ret).1.as_deref(), Some(name.as_str()), "{l}");
+            }
+        }
     }
 
     /// An `io_submit` of many requests: their records before the call's own join in its line, one

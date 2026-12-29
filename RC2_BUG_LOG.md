@@ -864,3 +864,13 @@ from the tag. A fix that moves a published number is not here until the user has
   cannot be is counted as a loss.
 - **Evidence:** Of 659 calls 95 entries had no exit, 95 exits no entry, and 52 descriptors no
   file before; none of any after.
+
+## 77. A byte escaped before a digit made another file's name under eBPF
+
+- **Where:** `runner/aeiou/src/ebpf_text.rs`, `string` and `annotation`.
+- **Found by:** Review of the text against strace's own printing.
+- **Defect:** An octal escape was written at its shortest, so one followed by a digit read back
+  as another byte.
+- **Fix:** Three digits where a digit follows, as strace prints.
+- **Evidence:** `a_name_with_an_escaped_byte_before_a_digit_reads_as_under_strace` fails before
+  and passes after.
