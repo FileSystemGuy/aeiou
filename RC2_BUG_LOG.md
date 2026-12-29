@@ -205,3 +205,17 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** On that trace the old binary says `choose; consume refuted`, `opens_not_closed:
   64`; the new says 64 touches, one pass, `undecided`, and no note. The runner's suite on the
   merged fixes: 893 passed.
+
+## 17. A long chain of `x @ (i-1)` first read in a sub-actor overflowed the stack
+
+- **Where:** `runner/aeiou/src/vm.rs`, `resume` and `at`.
+- **Found by:** review of the VM; a loop whose fork reads the step before.
+- **Defect:** A VM resumed for a fork, a lane, or a submitted body started with no kept value,
+  so the first `x @ i` in it recursed to the loop's start: an abort past some 750 links under
+  io_uring, and a cost that grew with the square of the loop.
+- **Fix:** A snapshot carries the values its walk holds, in shared layers never copied for a
+  fork, and past 256 KiB of nested evaluation the innermost `x @ i` is put off, so any chain
+  takes a bounded stack.
+- **Evidence:** `run` of 3,000 steps under sync, and a dry run of a timeline of 1,000, abort
+  with the old binary ("stack overflow") and print their fingerprints with the new; three tests
+  in run.rs. The runner's suite on the merged fixes: 893 passed.

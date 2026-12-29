@@ -505,33 +505,74 @@ const AT_CACHE_MAX: usize = 1 << 16;
 /// `Vm::at_cache`'s key: the definition, the index, and the indices of the enclosing loops.
 type AtKey = (usize, i64, Vec<i64>);
 
+/// A value by `AtKey`, with its place among the inserts; `None` when the definition has no value
+/// there (`EvalError::BelowFrom`), kept only by `Vm::at_deep`.
+type AtMap<'a> = HashMap<AtKey, (Option<Value<'a>>, u64)>;
+
+/// The bytes of stack nested `x @ i` evaluations may take before the innermost is put off and
+/// evaluated from the outermost's frame (`Vm::at_deep`): an eighth of a thread's 2 MiB, the
+/// smallest stack a walk runs on, the rest left to what holds the walk and to the one
+/// definition being evaluated at the limit.
+const AT_STACK: usize = 256 << 10;
+
 /// The values of `x @ i` already evaluated. A full cache sheds half its entries, those with
 /// the smaller indices, and of entries with the same index the ones inserted first; the
 /// half is found by selection, so an insert costs O(1) amortized however the indices are
 /// spread. (Entries with the index at the cut were all kept, so when most indices were
 /// equal, an `at` in a short loop nested in a long one, nothing was shed: every insert then
 /// sorted the whole cache, and it grew without bound; RC1 review.)
-#[derive(Default)]
+///
+/// A sub-actor starts with its parent's (`share`), which hold for it: a key names every loop
+/// the value depends on. They are handed over in `base`, never written again and never copied
+/// for a fork: a share moves `map` onto it, taking in the layers no more than twice its size, so
+/// each layer is over twice the next, there are at most 17, and an entry is copied a number of
+/// times that grows with the logarithm of the cache, however many forks there are (RC2 review:
+/// a sub-actor started empty, so each evaluated a chain from its start again).
+#[derive(Clone, Default)]
 struct AtCache<'a> {
-    map: HashMap<AtKey, (Value<'a>, u64)>,
+    base: Vec<Arc<AtMap<'a>>>,
+    map: AtMap<'a>,
     /// Inserts so far: an entry's order among those of its index.
     seq: u64,
 }
 
 impl<'a> AtCache<'a> {
-    fn get(&self, k: &AtKey) -> Option<Value<'a>> {
-        self.map.get(k).map(|(v, _)| v.clone())
+    fn get(&self, k: &AtKey) -> Option<Option<Value<'a>>> {
+        self.map.get(k).or_else(|| self.base.iter().rev().find_map(|m| m.get(k))).map(|(v, _)| v.clone())
     }
 
-    fn insert(&mut self, k: AtKey, v: Value<'a>) {
+    fn insert(&mut self, k: AtKey, v: Option<Value<'a>>) {
         if self.map.len() >= AT_CACHE_MAX {
-            let mut order: Vec<(i64, u64)> = self.map.iter().map(|(k, (_, s))| (k.1, *s)).collect();
-            let half = order.len() / 2;
-            let (_, &mut cut, _) = order.select_nth_unstable(half);
-            self.map.retain(|k, (_, s)| (k.1, *s) >= cut);
+            Self::shed(&mut self.map);
         }
         self.seq += 1;
         self.map.insert(k, (v, self.seq));
+    }
+
+    fn shed(map: &mut AtMap<'a>) {
+        let mut order: Vec<(i64, u64)> = map.iter().map(|(k, (_, s))| (k.1, *s)).collect();
+        let half = order.len() / 2;
+        let (_, &mut cut, _) = order.select_nth_unstable(half);
+        map.retain(|k, (_, s)| (k.1, *s) >= cut);
+    }
+
+    /// What a sub-actor starts with: every value held here, `map` empty.
+    fn share(&mut self) -> AtCache<'a> {
+        if !self.map.is_empty() {
+            let mut top = std::mem::take(&mut self.map);
+            let mut held: usize = self.base.iter().map(|m| m.len()).sum();
+            while let Some(m) = self.base.pop_if(|m| m.len() <= 2 * top.len() || held + top.len() > AT_CACHE_MAX) {
+                held -= m.len();
+                let mut m = Arc::try_unwrap(m).unwrap_or_else(|m| (*m).clone());
+                m.extend(top);
+                top = m;
+            }
+            if top.len() > AT_CACHE_MAX {
+                Self::shed(&mut top);
+            }
+            self.base.push(Arc::new(top));
+        }
+        AtCache { base: self.base.clone(), map: AtMap::default(), seq: self.seq }
     }
 
     #[cfg(test)]
@@ -553,6 +594,19 @@ struct Shift<'a> {
     pos: usize,
     /// By position in `body`.
     memo: HashMap<usize, Value<'a>>,
+}
+
+/// An `x @ i` as `Vm::at` resolves it: index `idx` of loop frame `frame`, the definition `def` at
+/// `pos` of the body of scope `level`. The frames outside `frame` are read as they stand: a
+/// definition names only what its own body or one around it binds, so under nested shifts the
+/// frame goes outward, and none outside the innermost is shifted.
+#[derive(Clone, Copy)]
+struct AtLink<'a> {
+    level: usize,
+    frame: usize,
+    pos: usize,
+    def: &'a ExprLike,
+    idx: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -593,11 +647,15 @@ pub struct Snapshot<'m, 'a> {
     phases: Vec<Arc<str>>,
     open: HashMap<Arc<str>, FileState>,
     written: HashMap<Arc<str>, i64>,
+    at_cache: AtCache<'a>,
     body: &'a [Node],
 }
 
 enum EvalError {
     BelowFrom,
+    /// An `x @ i` past `AT_STACK`, put off to the outermost one, which finds it in
+    /// `Vm::at_put_off` (`Vm::at_deep`); never seen outside an `x @ i`.
+    Deep,
     Other(anyhow::Error),
 }
 
@@ -1094,6 +1152,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             let (go, count) = r.map_err(|e| match e {
                 EvalError::Other(e) => e.context(format!("timeline `{}`: cache `{}`: its `evict` at {at} ns", name, w.0)),
                 EvalError::BelowFrom => anyhow!("timeline `{}`: cache `{}`: its `evict` at {at} ns", name, w.0),
+                EvalError::Deep => unreachable!("the outermost `at` evaluates what a nested one put off"),
             })?;
             if !go || count <= 0 {
                 continue;
@@ -1154,7 +1213,13 @@ pub struct Vm<'m, 'a> {
     /// stores nothing the definition does not say; it makes a chain that steps back one
     /// index per iteration (`x @ k-1`) one link per iteration instead of a walk to the
     /// start, and keeps the recursion as deep as one link, not as the loop is long.
-    at_cache: AtCache<'a>,
+    /// In a cell because the driver of a fork takes its `snapshot`, which shares it, from a
+    /// walk it only reads.
+    at_cache: std::cell::RefCell<AtCache<'a>>,
+    /// The stack address the outermost `x @ i` being evaluated stands at, and the link put off
+    /// under it (`EvalError::Deep`).
+    at_base: usize,
+    at_put_off: Option<AtLink<'a>>,
     /// Frames visible to the expression being evaluated (shorter during a shifted evaluation).
     depth: usize,
     fields: Option<Fields<'a>>,
@@ -1265,7 +1330,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             frames: Vec::new(),
             scopes: vec![ScopeLevel { bindings: HashMap::default(), arrays: HashMap::default(), body: &[], depth: 0 }],
             shifts: Vec::new(),
-            at_cache: AtCache::default(),
+            at_cache: Default::default(),
+            at_base: 0,
+            at_put_off: None,
             depth: 0,
             fields: None,
             open: HashMap::default(),
@@ -1321,7 +1388,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             frames: snap.frames,
             scopes: snap.scopes,
             shifts: Vec::new(),
-            at_cache: AtCache::default(),
+            at_cache: snap.at_cache.into(),
+            at_base: 0,
+            at_put_off: None,
             depth,
             fields: None,
             open: snap.open,
@@ -1387,6 +1456,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
         }
         self.shifts.clear();
+        self.at_cache.get_mut().clone_from(&snap.at_cache);
         self.depth = snap.frames.len();
         self.fields = None;
         self.open.clone_from(&snap.open);
@@ -1411,7 +1481,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn snapshot_of(model: &'m Model<'a>, template: &'a str, actor: i64, actor_count: i64, frames: &[Frame<'a>], scopes: &[ScopeLevel<'a>], phases: &[Arc<str>], open: &HashMap<Arc<str>, FileState>, written: &HashMap<Arc<str>, i64>, body: &'a [Node]) -> Snapshot<'m, 'a> {
+    fn snapshot_of(model: &'m Model<'a>, template: &'a str, actor: i64, actor_count: i64, frames: &[Frame<'a>], scopes: &[ScopeLevel<'a>], phases: &[Arc<str>], open: &HashMap<Arc<str>, FileState>, written: &HashMap<Arc<str>, i64>, at_cache: AtCache<'a>, body: &'a [Node]) -> Snapshot<'m, 'a> {
         Snapshot {
             model,
             template,
@@ -1422,6 +1492,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             phases: phases.to_vec(),
             open: open.clone(),
             written: written.clone(),
+            at_cache,
             body,
         }
     }
@@ -1741,7 +1812,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let slot = run.lanes[cur].vm.as_mut().unwrap().pending_answer.take();
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
-                    let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, body);
+                    let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, vm.at_shared(vm.lane_keys), body);
                     let (clock, dclock, prevs) = (vm.clock, vm.dclock, vm.prev_slots.clone());
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
@@ -2027,7 +2098,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let pf = self.pending_fork.as_ref().expect("snapshot without a pending fork");
         let mut fr = self.frames.clone();
         fr.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader });
-        Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, pf.body)
+        Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(self.lane_keys), pf.body)
     }
 
     /// After an `Event::Fork`: the driver runs the sub-actors itself; the walk continues after
@@ -2060,6 +2131,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     fn wrap(&self, e: EvalError) -> anyhow::Error {
         let e = match e {
             EvalError::BelowFrom => anyhow!("`at` below the loop's start with no alternative arm"),
+            EvalError::Deep => unreachable!("the outermost `at` evaluates what a nested one put off"),
             EvalError::Other(e) => e,
         };
         let pos: Vec<String> = self.frames.iter().map(|f| format!("{}={}", f.name, f.idx)).collect();
@@ -2926,10 +2998,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         if i < self.frames[frame].from {
             return Err(EvalError::BelowFrom);
         }
+        let link = AtLink { level, frame, pos, def, idx: i };
         // a namespace's field values are not part of the key, so nothing is kept under them
-        let key = if self.fields.is_none() { Some((def as *const ExprLike as usize, i, (0..frame).map(|f| self.frame_index(f)).collect::<Vec<i64>>())) } else { None };
-        if let Some(v) = key.as_ref().and_then(|k| self.at_cache.get(k)) {
-            return Ok(v);
+        let key = if self.fields.is_none() { Some(self.at_key(&link)) } else { None };
+        if let Some(v) = key.as_ref().and_then(|k| self.at_cache.get_mut().get(k)) {
+            return v.ok_or(EvalError::BelowFrom);
         }
         // Rule V3 says an `at` inside a loop body's own bindings goes to a strictly smaller index.
         // The checkers prove it; this is the net under a proof they got wrong: a body already
@@ -2940,16 +3013,87 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 return other(format!("`{name} @ {i}`: index not below {}, the index of its loop body already being evaluated (rule V3: an `at` on a binding of the same loop body must go to a smaller index)", s.idx));
             }
         }
-        let saved_depth = self.depth;
-        self.shifts.push(Shift { frame, idx: i, body, level, pos, memo: HashMap::default() });
-        self.depth = depth;
-        let r = self.exprlike(def);
-        self.depth = saved_depth;
-        self.shifts.pop();
+        let here = 0u8;
+        let here = std::ptr::from_ref(&here) as usize;
+        let r = if self.shifts.is_empty() {
+            self.at_base = here;
+            match self.at_eval(&link) {
+                Err(EvalError::Deep) => self.at_deep(name, &link),
+                r => r,
+            }
+        } else if self.at_base.abs_diff(here) < AT_STACK {
+            self.at_eval(&link)
+        } else if key.is_some() {
+            self.at_put_off = Some(link);
+            return Err(EvalError::Deep);
+        } else {
+            return Self::at_too_deep(name, i);
+        };
         if let (Some(k), Ok(v)) = (key, &r) {
-            self.at_cache.insert(k, v.clone());
+            self.at_cache.get_mut().insert(k, Some(v.clone()));
         }
         r
+    }
+
+    /// The `x @ i` values a sub-actor starts with, or a lane of a timeline (`lane_keys` its own).
+    /// A timeline keyed by its lanes draws with other keys than the walk around it, so no value
+    /// that walk holds stands for one of its lanes'.
+    fn at_shared(&self, lane_keys: bool) -> AtCache<'a> {
+        if lane_keys == self.lane_keys { self.at_cache.borrow_mut().share() } else { AtCache::default() }
+    }
+
+    fn at_key(&self, l: &AtLink<'a>) -> AtKey {
+        (l.def as *const ExprLike as usize, l.idx, (0..l.frame).map(|f| self.frame_index(f)).collect())
+    }
+
+    /// The value of `l`'s definition with its loop at `l.idx`.
+    fn at_eval(&mut self, l: &AtLink<'a>) -> ER<Value<'a>> {
+        let saved_depth = self.depth;
+        self.shifts.push(Shift { frame: l.frame, idx: l.idx, body: self.scopes[l.level].body, level: l.level, pos: l.pos, memo: HashMap::default() });
+        self.depth = l.frame + 1;
+        let r = self.exprlike(l.def);
+        self.depth = saved_depth;
+        self.shifts.pop();
+        r
+    }
+
+    /// The outermost `x @ i` whose evaluation put a link off for want of stack: a chain first
+    /// read far from its start, in a sub-actor or ahead of the loop. The link is evaluated from
+    /// here and kept, as is any it puts off in its turn, the last put off first; then the one
+    /// that wanted it again, which finds it. So a chain of any length takes `AT_STACK` of stack,
+    /// and each of its definitions is evaluated at most twice. (RC2 review: the recursion was as
+    /// deep as the chain was long, and the process aborted.)
+    fn at_deep(&mut self, name: &str, first: &AtLink<'a>) -> ER<Value<'a>> {
+        let mut todo = vec![*first];
+        // the link put off last, and how often in a row: found again once kept, unless the cache
+        // shed it, which it cannot do each time (a shed leaves half of it free)
+        let (mut last, mut again) = (None, 0);
+        let mut r = Err(EvalError::Deep);
+        loop {
+            match r {
+                Err(EvalError::Deep) => {
+                    let l = self.at_put_off.take().expect("a link put off is left here");
+                    let k = self.at_key(&l);
+                    again = if last.as_ref() == Some(&k) { again + 1 } else { 0 };
+                    if again > 3 {
+                        return Self::at_too_deep(name, first.idx);
+                    }
+                    last = Some(k);
+                    todo.push(l);
+                }
+                Err(EvalError::Other(e)) => return Err(EvalError::Other(e)),
+                r if todo.len() == 1 => return r,
+                r => {
+                    let k = self.at_key(&todo.pop().unwrap());
+                    self.at_cache.get_mut().insert(k, r.ok());
+                }
+            }
+            r = self.at_eval(todo.last().expect("ends with the first link"));
+        }
+    }
+
+    fn at_too_deep<T>(name: &str, i: i64) -> ER<T> {
+        other(format!("`{name} @ {i}`: a chain of `@` too deep for the walk's stack"))
     }
 
     // ---- distributions ----
@@ -3605,7 +3749,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             if lanes <= 0 {
                                 return other(format!("cache `{}`: on_evict lanes {lanes}, not positive", t.name));
                             }
-                            let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, &oe.body);
+                            let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(*keyed == crate::ast::TlKeyed::Lanes), &oe.body);
                             Some((snap, lanes))
                         }
                         None => None,
@@ -3663,11 +3807,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
                 let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::default(), tiers, resources: res, members, waiters: HashMap::default(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
-                let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, body);
+                let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
+                let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(lane_keys), body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());
-                let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
                 main.lane_keys = lane_keys;
                 main.clock = -history;
                 main.dclock = -history;
@@ -4874,8 +5018,8 @@ mod tests {
         }
     }
 
-    fn int(v: Option<Value>) -> Option<i64> {
-        v.map(|v| match v {
+    fn int(v: Option<Option<Value>>) -> Option<i64> {
+        v.flatten().map(|v| match v {
             Value::Int(n) => n,
             v => panic!("{v:?}"),
         })
@@ -4889,7 +5033,7 @@ mod tests {
         let mut c = AtCache::default();
         let n = 3 * AT_CACHE_MAX as i64;
         for j in 0..n {
-            c.insert((1, 0, vec![j]), Value::Int(j));
+            c.insert((1, 0, vec![j]), Some(Value::Int(j)));
             assert!(c.len() <= AT_CACHE_MAX, "{} entries after {j}", c.len());
         }
         let (newest, oldest_kept) = (n - 1, n - AT_CACHE_MAX as i64 / 2);
@@ -4905,15 +5049,42 @@ mod tests {
         let mut c = AtCache::default();
         let n = AT_CACHE_MAX as i64;
         for i in (0..n).rev() {
-            c.insert((1, i, vec![]), Value::Int(i));
+            c.insert((1, i, vec![]), Some(Value::Int(i)));
         }
         assert_eq!(c.len(), AT_CACHE_MAX);
-        c.insert((1, -1, vec![]), Value::Int(-1));
+        c.insert((1, -1, vec![]), Some(Value::Int(-1)));
         assert_eq!(c.len(), AT_CACHE_MAX / 2 + 1);
         assert_eq!(int(c.get(&(1, n - 1, vec![]))), Some(n - 1), "the first inserted, the largest index, is kept");
         assert_eq!(int(c.get(&(1, n / 2, vec![]))), Some(n / 2));
         assert_eq!(int(c.get(&(1, n / 2 - 1, vec![]))), None, "the smaller half is shed");
         assert_eq!(int(c.get(&(1, -1, vec![]))), Some(-1), "the value just inserted is kept");
+    }
+
+    /// What a fork shares is every value held, in few layers whatever the number of forks, each
+    /// value copied a number of times that grows with the logarithm of the cache, though every
+    /// share is still held; and the whole stays bounded (RC2 review).
+    #[test]
+    fn a_share_of_the_at_cache_copies_little_and_stays_bounded() {
+        let mut c = AtCache::default();
+        let n = 3 * AT_CACHE_MAX as i64;
+        let mut held = std::collections::VecDeque::new();
+        let mut copied = 0;
+        for i in 0..n {
+            let before = c.base.iter().map(Arc::as_ptr).collect::<Vec<_>>();
+            c.insert((1, i, vec![]), Some(Value::Int(i)));
+            let kid = c.share();
+            copied += kid.base.iter().filter(|m| !before.contains(&Arc::as_ptr(m))).map(|m| m.len()).sum::<usize>();
+            assert!(kid.base.len() <= 17 && kid.len() == 0, "{} layers after {i}", kid.base.len());
+            assert!(kid.base.iter().map(|m| m.len()).sum::<usize>() <= AT_CACHE_MAX);
+            for j in [i, i - 1, i - AT_CACHE_MAX as i64 / 4] {
+                assert_eq!(int(kid.get(&(1, j, vec![]))), (j >= 0).then_some(j), "value {j} after {i}");
+            }
+            held.push_back(kid);
+            if held.len() > 100 {
+                held.pop_front();
+            }
+        }
+        assert!(copied < 30 * n as usize, "{copied} entries copied for {n} shares");
     }
 
     /// RC1 review: the geometry cache always kept the file it had just computed, so one file of

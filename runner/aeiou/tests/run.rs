@@ -1710,3 +1710,86 @@ fn an_unordered_channels_missing_seq_is_a_wait_nothing_ends() {
         assert!(e.contains(says), "{backend:?}: {e}");
     }
 }
+
+/// A model of actor `gpu` with `body`, over a namespace of objects `o/N` that are never made.
+fn chain_model(body: serde_json::Value) -> &'static Model<'static> {
+    let doc = serde_json::json!({"ast": "0.36", "name": "chain",
+        "namespaces": {"o": {"pattern": "o/{n}", "fields": {"n": "int"}, "size": 4096, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": body}}});
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
+    let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()))
+}
+
+fn chain_stat(n: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"stat": {"file": {"object": {"namespace": "o", "fields": {"n": n}}}, "expect": ["ENOENT"]}})
+}
+
+/// `let x = i > 0 ? x @ (i-1) + 1 : 0`: `x` is `i`, by a chain back to the loop's start.
+fn chain_let(i: &str) -> serde_json::Value {
+    serde_json::json!({"let": {"name": "x", "value": {"cond": {"if": {"gt": [{"index": i}, 0]},
+        "then": {"add": [{"at": {"ref": "x", "index": {"sub": [{"index": i}, 1]}}}, 1]}, "else": 0}}}})
+}
+
+/// `n` iterations of the chain, each with a fork of two that read it one step back; `x` the
+/// expression they read it by.
+fn chain_forks(n: i64, x: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"loop": {"index": "i", "to": n, "body": [chain_let("i"),
+        {"parallel": {"index": "j", "width": 2, "body": [chain_stat(serde_json::json!({"add": [
+            {"cond": {"if": {"gt": [{"index": "i"}, 0]}, "then": x, "else": 0}}, {"index": "j"}]}))]}}]}})
+}
+
+/// RC2 review: a sub-actor started with no value of its parent's `x @ i`, so each evaluated a
+/// chain from the loop's start, one recursion a link: at 3000 links its thread's stack
+/// overflowed and the process aborted, a document `dry-run` walks in milliseconds.
+#[test]
+fn a_sub_actor_reads_a_long_chain_under_every_backend() {
+    let x = serde_json::json!({"at": {"ref": "x", "index": {"sub": [{"index": "i"}, 1]}}});
+    let model = chain_model(serde_json::json!([chain_forks(3000, x)]));
+    // the same ops with the chain's value written out
+    let plain = chain_model(serde_json::json!([chain_forks(3000, serde_json::json!({"sub": [{"index": "i"}, 1]}))]));
+    let (fp, ops, _) = dry_fingerprint(model);
+    assert_eq!((fp, ops), (dry_fingerprint(plain).0, 6000));
+    let root = tmpdir("chain-forks");
+    for backend in [BackendKind::Sync, BackendKind::Uring, BackendKind::PosixAio, BackendKind::LibAio, BackendKind::Mmap] {
+        let r = go(model, opts(&root, backend));
+        assert_eq!((r.stats.fingerprint, r.stats.ops), (fp, ops), "{backend:?}");
+    }
+}
+
+/// The same in a timeline, whose every fork makes lanes: its cost follows the loop's length,
+/// not its square (500 iterations took 77 ms, 1000 aborted; 20,000 would have taken minutes).
+#[test]
+fn a_timelines_lanes_read_a_long_chain_at_a_cost_that_follows_its_length() {
+    let x = serde_json::json!({"at": {"ref": "x", "index": {"sub": [{"index": "i"}, 1]}}});
+    let tl = |x| chain_model(serde_json::json!([{"timeline": {"name": "tl", "body": [chain_forks(20_000, x)]}}]));
+    let (model, plain) = (tl(x), tl(serde_json::json!({"sub": [{"index": "i"}, 1]})));
+    let t = std::time::Instant::now();
+    let got = dry_fingerprint(model);
+    assert!(t.elapsed() < std::time::Duration::from_secs(20), "20,000 iterations took {:?}", t.elapsed());
+    assert_eq!(got, dry_fingerprint(plain));
+}
+
+/// RC2 review: a chain nothing evaluated a link of before, read far from its start: by a
+/// sub-actor of a wide fork whose own index it steps through, and by an op of the loop's first
+/// iteration that asks for a later one. Each took the stack a link; the second aborted the
+/// dry run too.
+#[test]
+fn a_chain_first_read_far_from_its_start_is_evaluated_whatever_its_length() {
+    // the second longer than the values a walk holds
+    let far = 200_000;
+    let ahead = |x| chain_model(serde_json::json!([{"loop": {"index": "i", "to": 3, "body": [chain_let("i"), {"loop": {"index": "k", "to": 1, "body": [chain_stat(x)]}}]}}]));
+    let model = ahead(serde_json::json!({"at": {"ref": "x", "index": far}}));
+    let (fp, ops, _) = dry_fingerprint(model);
+    assert_eq!((fp, ops), (dry_fingerprint(ahead(serde_json::json!(far))).0, 3));
+    let root = tmpdir("chain-ahead");
+    for backend in [BackendKind::Sync, BackendKind::Uring] {
+        assert_eq!(go(model, opts(&root, backend)).stats.fingerprint, fp, "{backend:?}");
+    }
+    let wide = |x| chain_model(serde_json::json!([{"parallel": {"index": "i", "width": 1500, "body": [chain_let("i"), chain_stat(x)]}}]));
+    let model = wide(serde_json::json!({"ref": "x"}));
+    let (fp, ops, _) = dry_fingerprint(model);
+    assert_eq!((fp, ops), (dry_fingerprint(wide(serde_json::json!({"index": "i"}))).0, 1500));
+    assert_eq!(go(model, opts(&root, BackendKind::Uring)).stats.fingerprint, fp);
+}

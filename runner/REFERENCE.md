@@ -220,7 +220,13 @@ each is a recorded decision and the golden tests pin them.
   2026-10-01): the value is a pure function of those, so nothing is stored that the
   definition does not say, and a chain that steps back one index per iteration
   (`dcp_load`'s `bst @ k-1`) costs one link per iteration instead of a walk to the
-  start, with recursion one link deep. Before, a 900-item chain overflowed the stack. The
+  start, with recursion one link deep. Before, a 900-item chain overflowed the stack. Since
+  2026-12-29 a sub-actor and a timeline's lane start with the values their parent holds, shared
+  and not copied (before, each evaluated the chain from the loop's start again, at a stack
+  frame a link), except in a timeline keyed by its lanes, whose draws have other keys than the
+  walk's around it; and a chain first read far from its start takes a bounded stack: past
+  256 KiB of nested evaluation the innermost is put off, evaluated from the outermost's frame,
+  and kept. The
   index may be any expression the validator proves to step back (rule V3, contract 0.5:
   `kp @ (r − (r mod d + 1))` is the draw at the last request of the previous round of `d`);
   since the proof is on the document's parameter defaults, `Params::new` runs the rules
