@@ -427,6 +427,32 @@ fn an_io_submit_is_traced_whole_or_not_complete() {
     assert!(said.contains("THE TRACE IS INCOMPLETE") && rec["incomplete_because"][0].as_str().unwrap().contains("not copied"), "{said}");
 }
 
+/// Processes in a PID namespace of their own (`unshare -p`, a container the command runs) are
+/// threads of their own in the trace, not all thread 0 (RC2 review, C3).
+#[test]
+fn processes_of_a_nested_pid_namespace_keep_their_threads() {
+    let exe = privileged();
+    let t = tmp("pidns");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("big"), vec![7u8; 5000]).unwrap();
+    // unprivileged user namespaces, or where a host forbids them, root's
+    let user = Command::new("unshare").args(["-Urpf", "true"]).output().unwrap().status.success();
+    let ns: &[&str] = if user { &["unshare", "-Urpf"] } else { &["sudo", "-n", "unshare", "-pf"] };
+    let job = format!("for i in 1 2 3; do head -c 5000 {} > /dev/null & done; wait", s(&root.join("big")));
+    let out = t.join("cap");
+    let o = Command::new(&exe).arg("capture").args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--"]).args(ns).args(["sh", "-c", &job]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let rec = record(&out);
+    assert_eq!(rec["complete"], true, "{}", rec["losses"]);
+    let c = &rec["conversion"];
+    assert_eq!((c["entries_without_exit"].as_u64(), c["exits_without_entry"].as_u64(), c["descriptors_unresolved"].as_u64()), (Some(0), Some(0), Some(0)), "{c}");
+    let body = std::fs::read_to_string(out.join("trace.txt")).unwrap();
+    assert!(body.lines().all(|l| !l.starts_with("0 ") || l.contains("--- aeiou: ")), "calls of thread 0: {body}");
+    let m = metrics(&out, &root);
+    assert_eq!((&m["total"]["counts"]["open"], &m["total"]["bytes_read"]), (&serde_json::json!(3), &serde_json::json!(15000)), "{m:#}");
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

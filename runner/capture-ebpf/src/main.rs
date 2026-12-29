@@ -150,8 +150,49 @@ fn ns_ids(cfg: &Config) -> Option<(u32, u32)> {
     Some((info.tgid, info.pid))
 }
 
+/// The same of a thread in a PID namespace below the command's (`unshare -p`, a container it
+/// runs), which the helper refuses: the numbers the kernel keeps for it at the command's level.
+#[inline(always)]
+fn nested_ids() -> u64 {
+    let Some(cfg) = CONFIG.get(0) else { return 0 };
+    let level = cfg.ns_level;
+    if level >= 32 {
+        return 0;
+    }
+    let task = unsafe { aya_ebpf::helpers::bpf_get_current_task() } as *const u8;
+    let at = cfg.numbers_off as usize + level as usize * cfg.upid_size as usize;
+    let nr = |task: *const u8| -> u32 {
+        let Ok(pid) = (unsafe { bpf_probe_read_kernel(task.add(cfg.thread_pid_off as usize) as *const u64) }) else { return 0 };
+        let pid = pid as *const u8;
+        match unsafe { bpf_probe_read_kernel(pid.add(cfg.level_off as usize) as *const u32) } {
+            Ok(l) if l >= level => unsafe { bpf_probe_read_kernel(pid.add(at) as *const u32) }.unwrap_or(0),
+            _ => 0,
+        }
+    };
+    let Ok(leader) = (unsafe { bpf_probe_read_kernel(task.add(cfg.group_leader_off as usize) as *const u64) }) else { return 0 };
+    (nr(leader as *const u8) as u64) << 32 | nr(task) as u64
+}
+
+/// The head of a record of the current thread, a traced one.
 #[inline(always)]
 fn head(kind: u16) -> Head {
+    let mut h = head_posted(kind);
+    if h.tid == 0 {
+        let ids = nested_ids();
+        (h.pid, h.tid) = ((ids >> 32) as u32, ids as u32);
+        if h.tid == 0 {
+            if let Some(loss) = LOSSES.get_ptr_mut(0) {
+                unsafe { (*loss).unidentified += 1 };
+            }
+        }
+    }
+    h
+}
+
+/// The head of a completion, posted by whatever thread or interrupt was running: its ids, when
+/// it has any, are not the request's, which the converter knows.
+#[inline(always)]
+fn head_posted(kind: u16) -> Head {
     let (pid, tid) = CONFIG.get(0).and_then(ns_ids).unwrap_or((0, 0));
     Head { kind, len: 0, cpu: unsafe { bpf_get_smp_processor_id() }, ts: unsafe { bpf_ktime_get_ns() }, pid, tid }
 }
@@ -617,7 +658,7 @@ fn uring_traced(ring: u64) -> bool {
 fn complete(ring: u64, req: u64, user_data: u64, res: i32, cflags: u32) -> i32 {
     // built on this program's stack: an interrupt's completion must not write the per-CPU
     // buffer a call's probe it interrupted is filling
-    let rec = Cqe { head: Head { len: size_of::<Cqe>() as u16, ..head(URING_CQE) }, ring, req, user_data, res, cflags };
+    let rec = Cqe { head: Head { len: size_of::<Cqe>() as u16, ..head_posted(URING_CQE) }, ring, req, user_data, res, cflags };
     let Some(loss) = LOSSES.get_ptr_mut(0) else { return 0 };
     let loss = unsafe { &mut *loss };
     if EVENTS.output::<Cqe>(&rec, 0).is_err() {
@@ -784,7 +825,7 @@ fn aio_done(cfg: &Config, req: *const u8, res: i64) -> i32 {
 fn aio_emit(cfg: &Config, kind: u16, req: *const u8, res: i64) -> i32 {
     let rd = |p: *const u8, o: usize| unsafe { bpf_probe_read_kernel(p.add(o) as *const u64) }.unwrap_or(0);
     let kctx = rd(req, cfg.ki_ctx_off as usize) as *const u8;
-    let rec = AioRec { head: Head { len: size_of::<AioRec>() as u16, ..head(kind) }, req: req as u64, ctx: rd(kctx, cfg.ctx_user_id_off as usize), data: rd(req, cfg.ki_res_off as usize), res };
+    let rec = AioRec { head: Head { len: size_of::<AioRec>() as u16, ..if kind == AIO_ISSUE { head(kind) } else { head_posted(kind) } }, req: req as u64, ctx: rd(kctx, cfg.ctx_user_id_off as usize), data: rd(req, cfg.ki_res_off as usize), res };
     let Some(loss) = LOSSES.get_ptr_mut(0) else { return 0 };
     let loss = unsafe { &mut *loss };
     if EVENTS.output::<AioRec>(&rec, 0).is_err() {

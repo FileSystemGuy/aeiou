@@ -130,7 +130,8 @@ aeiou/tests/man.rs      man/aeiou.1.md against every subcommand's `--help`
 aeiou/tests/capture.rs  `aeiou-trace capture`: the record, the checks and waivers, a signal, two ranks, no secret in any file (item 62)
 aeiou/tests/capture_requests.rs  `--requests shim`: curl against MinIO and over TLS, no secret kept, a full log
 aeiou/tests/capture_ebpf.rs  `--source ebpf`: the same exported ops and metrics as strace, a full buffer,
-                        the environment kept under secure-exec, no secret, `--convert` (a copy given its
+                        the environment kept under secure-exec, no secret, `--convert`, a command that makes a PID
+                        namespace (its processes keep the ids the command's namespace gives them, 2026-12-29) (a copy given its
                         capabilities by `sudo -n setcap`; AEIOU_WITHOUT=ebpf leaves them out)
 interpose/              `aeiou-interpose`: the preloaded libraries' machinery (the real symbol, the guard,
                         the mapped log, the capture's records)

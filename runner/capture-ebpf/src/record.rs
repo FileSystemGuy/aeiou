@@ -319,6 +319,9 @@ pub struct Config {
     pub upid_size: u32,
     pub signal_off: u32,
     pub live_off: u32,
+    /// `task_struct`'s `group_leader`, whose id in the command's namespace is the process's: for a
+    /// task in a PID namespace below it, which the kernel's helper gives no id (`head`).
+    pub group_leader_off: u32,
     /// `io_uring`'s probes: whether they are loaded (0, the kernel has no such tracepoints, or
     /// its structures are not those the probes read), the forms of its tracepoints (the
     /// argument that is the request; whether `io_uring_complete` passes a `struct
@@ -373,4 +376,7 @@ pub struct Loss {
     pub untraced: u64,
     /// Rings of traced processes `RINGS` could not hold: their completions are not traced.
     pub rings: u64,
+    /// Records of traced threads whose ids in the command's PID namespace could not be read (0 in
+    /// their heads): whose calls they are is not known.
+    pub unidentified: u64,
 }

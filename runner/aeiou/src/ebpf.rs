@@ -532,6 +532,7 @@ fn base_layout(btf: &Btf, p: &str) -> Result<Config> {
         upid_size: btf.size("upid").ok_or_else(|| anyhow!("{p}: no struct upid"))?,
         signal_off: off("task_struct", "signal")?,
         live_off: off("signal_struct", "live")?,
+        group_leader_off: off("task_struct", "group_leader")?,
         ..Config::default()
     })
 }
@@ -960,6 +961,7 @@ pub fn losses_record(losses: &[Loss], reading: &Reading, buffer: u64, windows: &
         "suggested_buffer": (total > 0).then_some(suggested),
         "untraced_processes": losses.iter().map(|l| l.untraced).sum::<u64>(),
         "untraced_rings": losses.iter().map(|l| l.rings).sum::<u64>(),
+        "unidentified": losses.iter().map(|l| l.unidentified).sum::<u64>(),
     })
 }
 
@@ -980,6 +982,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(u, format!("{u} process(es) of the command not traced: the probes' table of {TREE_PROCESSES} live processes was full"));
     let r = n(losses, "untraced_rings");
     say(r, format!("{r} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"));
+    let i = n(losses, "unidentified");
+    say(i, format!("{i} record(s) of threads whose ids in the command's PID namespace could not be read, written as thread 0's"));
     let a = n(conversion, "array_elements_not_copied");
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
     let v = n(conversion, "vectored_aio_left_out");
@@ -1121,6 +1125,7 @@ mod tests {
         assert!(c.numbers_off > c.level_off && c.upid_size >= 12);
         // where a process's living threads are counted, so the tree can let it go
         assert!(c.signal_off > 0 && c.signal_off != c.tgid_off);
+        assert!(c.group_leader_off > c.tgid_off);
     }
 
     #[test]
@@ -1175,6 +1180,8 @@ mod tests {
         let rings = losses_record(&[Loss { rings: 1, ..Default::default() }], &r, 256 << 20, &[]);
         assert_eq!(rings["untraced_rings"], 1);
         assert_eq!(because(&rings).len(), 1);
+        let nameless = losses_record(&[Loss { unidentified: 4, ..Default::default() }], &r, 256 << 20, &[]);
+        assert!(because(&nameless)[0].starts_with("4 record(s) of threads whose ids"));
         let b = loss_box(&rings, &because(&rings));
         assert!(b.contains("1 io_uring ring(s) of the command whose completions were not traced"), "{b}");
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));

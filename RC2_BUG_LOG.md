@@ -852,3 +852,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** `an_io_submit_is_traced_whole_or_not_complete` fails before and passes after on
   the running kernel (6.18). POSIX AIO's lists still copy 32 and now say so; their probes need
   root and were not run.
+
+## 76. Every process of a nested PID namespace was thread 0 of the eBPF trace
+
+- **Where:** `runner/capture-ebpf/src/main.rs`, the record's head.
+- **Found by:** Review of the thread ids, then a command run in a new PID namespace.
+- **Defect:** The ids were asked for in the capture's namespace, where a process of an inner
+  one, a container's, has none: all became thread 0 and their calls were paired with each
+  other's.
+- **Fix:** The inner processes' ids are read as the capture's namespace has them; one that
+  cannot be is counted as a loss.
+- **Evidence:** Of 659 calls 95 entries had no exit, 95 exits no entry, and 52 descriptors no
+  file before; none of any after.

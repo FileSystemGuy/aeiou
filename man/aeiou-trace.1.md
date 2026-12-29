@@ -1077,7 +1077,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   dropped`) and `cache_drop`; `losses` (`events`, 0 under strace, which slows the application instead; under eBPF
   `per_cpu`, `windows`, each `cpu`, `events`, `first_ns` and `last_ns` on the monotonic clock,
   `buffer`, `suggested_buffer` when any was lost, and `untraced_processes`, children the full
-  tree could not hold); `complete`, false when any event was lost, any process untraced, any
+  tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
+  not be read); `complete`, false when any event was lost, any process untraced, any
   element of a call's array not copied, or any request left out, `incomplete_because` saying which;
   under eBPF `processes_traced_at_end`, the processes still in the tree when the command has
   ended (0: every one has left it); `paths_not_copied`; under eBPF `reader` (`records`, `bytes`, `seconds`,
