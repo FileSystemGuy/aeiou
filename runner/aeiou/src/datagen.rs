@@ -1429,10 +1429,11 @@ fn write_manifest(p: &Plan<'_, '_>, m: &Manifest) -> Result<()> {
     .with_context(|| format!("dataset `{}`: writing its manifest", p.name))
 }
 
-/// This rank's progress document: per dataset, its note (`Plan::note`). `tcp`: another
+/// This rank's progress document: per dataset, its note (`Plan::note`), and its share of the state. `tcp`: another
 /// rank's coordinator, which holds the runs granted it that no writer has taken.
-fn progress_doc(plans: &[Plan<'_, '_>], tcp: Option<&Tcp>) -> Value {
-    json!({"datasets": plans.iter().map(|p| (p.name.to_string(), p.note(tcp))).collect::<serde_json::Map<_, _>>()})
+fn progress_doc(plans: &[Plan<'_, '_>], state: &crate::state::Watch, tcp: Option<&Tcp>) -> Value {
+    let n = |x: &AtomicU64| x.load(Ordering::Relaxed);
+    json!({"state": {"files": n(&state.files), "done": n(&state.done), "bytes": n(&state.bytes)}, "datasets": plans.iter().map(|p| (p.name.to_string(), p.note(tcp))).collect::<serde_json::Map<_, _>>()})
 }
 
 /// Flush what this rank has written of the datasets: what `O_DIRECT` left to the page cache, and the
@@ -1473,6 +1474,7 @@ fn progress_json(p: &Plan<'_, '_>, unfinished: &[(i64, i64)], counts: (u64, u64)
 /// written nothing.
 struct Ticker<'p, 'm, 'a> {
     plans: &'p [Plan<'m, 'a>],
+    state: &'a crate::state::Watch,
     manifests: &'p [Manifest],
     opts: &'p DatagenOpts,
     hosts: Option<&'p Hosts<'p>>,
@@ -1485,7 +1487,7 @@ impl Ticker<'_, '_, '_> {
     fn tick(&self, log: &Mutex<&mut (dyn Write + Send)>, last: bool) -> Result<()> {
         let rank = self.opts.rank;
         let remote = self.hosts.filter(|_| rank != 0).map(|h| h.tcp);
-        let mine = progress_doc(self.plans, remote);
+        let mine = progress_doc(self.plans, self.state, remote);
         flush(self.plans)?;
         let mut docs = BTreeMap::new();
         if let Some(h) = self.hosts {
@@ -1555,8 +1557,13 @@ impl Ticker<'_, '_, '_> {
             book.last = Some(m);
         }
         let secs = self.t0.elapsed().as_secs_f64();
+        // the state's files, of every host heard from (each says its share before the gate)
+        let of_state = |k: &str| docs.values().map(|d| d["state"][k].as_i64().unwrap_or(0)).sum::<i64>();
+        let (sd, st) = (of_state("done"), of_state("files"));
+        (done, total, left) = (done + sd, total + st, left + st - sd);
+        bytes += of_state("bytes") as u64;
         // the rate of this datagen alone: a resume starts with the work of the one before
-        let now = (self.plans.iter().map(|p| p.work.iter().map(|(a, b)| b - a).sum::<i64>()).sum::<i64>() - left) as f64 + part;
+        let now = (st + self.plans.iter().map(|p| p.work.iter().map(|(a, b)| b - a).sum::<i64>()).sum::<i64>() - left) as f64 + part;
         let rest = left as f64 - part;
         let eta = if now > 0.0 && rest > 0.0 { format!(", about {:.0} s left", secs * rest / now) } else { String::new() };
         let bytes = bytes + live_bytes;
@@ -1808,7 +1815,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let halt = Arc::new(AtomicBool::new(false));
     // the state: its roots looked at, and this host's share of it planned, by every host together
     let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
-    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt.clone() });
+    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt.clone(), ..Default::default() });
     let planned = match &opts.state {
         Some(st) => crate::state::plan(loaded, cfg, model, &place, ranks, rank, st.rotate, &talk, &watch, log)?,
         None => None,
@@ -2076,7 +2083,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         crate::run::catch_stop_signals();
     }
     let remote = hosts.filter(|_| rank != 0).map(|h| h.tcp);
-    let ticker = Ticker { plans: &plans, manifests: &manifests, opts, hosts, t0: Instant::now() };
+    let ticker = Ticker { plans: &plans, state: &watch, manifests: &manifests, opts, hosts, t0: Instant::now() };
     let log_m: Mutex<&mut (dyn Write + Send)> = Mutex::new(log);
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let over = AtomicBool::new(false);
@@ -2149,7 +2156,13 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             // this host's share of the state at time zero, after its datasets (contract 0.38)
             // (every host, stopping or not: they meet in its rounds)
             let state = match planned.lock().unwrap().take() {
-                Some(p) => p.make(&place, &talk, &watch)?,
+                Some(p) => {
+                    let part = p.make(&place, &talk, &watch);
+                    for n in watch.notes.lock().unwrap().drain(..) {
+                        writeln!(log_m.lock().unwrap(), "  {n}")?;
+                    }
+                    part?
+                }
                 None => Value::Null,
             };
             let mine = json!({
@@ -2164,7 +2177,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
                 Some(h) => {
                     // the last note, so rank 0's manifests do not wait a window for this rank
-                    h.tcp.progress(&progress_doc(plans, remote))?;
+                    h.tcp.progress(&progress_doc(plans, &watch, remote))?;
                     h.tcp.done(&mine)?;
                     if let Some(server) = h.server {
                         parts = server.gathered().context("gathering every rank's part")?;
@@ -2251,6 +2264,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 },
             };
             bytes += parts.values().map(|d| d["datasets"][p.name]["bytes_written"].as_u64().unwrap_or(0)).sum::<u64>();
+        }
+        for r in parts.values().flat_map(|d| d["state"]["roots"].as_array().into_iter().flatten()) {
+            total += r["files"].as_i64().unwrap_or(0);
+            bytes += r["done"]["bytes_written"].as_u64().unwrap_or(0);
         }
         writeln!(log, "progress {secs:.1} s: {total}/{total} files, {} written, {}/s, done", crate::dryrun::human_bytes(bytes), crate::dryrun::human_bytes((bytes as f64 / secs.max(1e-9)) as u64))?;
     }

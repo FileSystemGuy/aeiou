@@ -773,3 +773,11 @@ from the tag. A fix that moves a published number is not here until the user has
   the verdict.
 - **Evidence:** Ranks 1 and 2 exited 0 before; all three refuse, with nothing written, after.
   Sharing that leaves rank 0 out is still not seen.
+
+## 69. The progress of a state's fill read 0/0 files, 0 B written, to its end
+
+- **Where:** `runner/aeiou/src/state.rs`, `Watch`; `datagen.rs`, `Ticker`.
+- **Found by:** Review of the progress line.
+- **Defect:** It counted the datasets alone, and the writers' notes were never printed.
+- **Fix:** Each host's share of the state is in it, and the notes are printed.
+- **Evidence:** `0/0 files` before; files, bytes, and totals after, on one host and two.

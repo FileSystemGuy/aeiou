@@ -59,7 +59,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -444,6 +444,12 @@ impl Talk for Alone {
 pub struct Watch {
     /// The datagen is stopping (Ctrl-C, or another host failed).
     pub halt: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// This host's share: its files, those done, and the bytes written; for the progress line.
+    pub files: AtomicU64,
+    pub done: AtomicU64,
+    pub bytes: AtomicU64,
+    /// What the writers had to say (a file system without `O_DIRECT`).
+    pub notes: Mutex<Vec<String>>,
 }
 
 /// A round of `talk` among `ranks` hosts: every host's document, or `None` when any of them is
@@ -545,15 +551,16 @@ struct Work<'a> {
     roots: &'a [String],
     base: i128,
     mode: crate::datagen::Mode,
+    watch: &'a Watch,
     done: Mutex<BTreeMap<String, Done>>,
     /// The paths unlinked that turned out to be directories (a run's `mkdir`): `prune` removes them.
     made: Mutex<Vec<String>>,
 }
 
 impl<'a> Work<'a> {
-    fn new(place: &'a Place<'a>, roots: &'a [String], base: i128, watch: &Watch) -> Work<'a> {
+    fn new(place: &'a Place<'a>, roots: &'a [String], base: i128, watch: &'a Watch) -> Work<'a> {
         let done = Mutex::new(roots.iter().map(|r| (r.clone(), Done::default())).collect());
-        Work { place, roots, base, mode: crate::datagen::Mode::sharing(&watch.halt), done, made: Default::default() }
+        Work { place, roots, base, mode: crate::datagen::Mode::sharing(&watch.halt), watch, done, made: Default::default() }
     }
 
     /// Do `acts` in their order on the place's writers, or as many as were begun when the datagen
@@ -574,6 +581,8 @@ impl<'a> Work<'a> {
                             Ok((root, d)) => {
                                 let mut g = self.done.lock().unwrap();
                                 let t = g.entry(root).or_default();
+                                self.watch.done.fetch_add(d.written + d.retimed, Ordering::Relaxed);
+                                self.watch.bytes.fetch_add(d.bytes, Ordering::Relaxed);
                                 t.written += d.written;
                                 t.bytes += d.bytes;
                                 t.unlinked += d.unlinked;
@@ -663,7 +672,9 @@ impl<'a> Work<'a> {
             let full = self.place.endpoints.path(self.place.root, d);
             std::fs::create_dir_all(&full).with_context(|| format!("creating {}", full.display()))?;
         }
-        self.each(&acts, have)?;
+        let written = self.each(&acts, have);
+        self.watch.notes.lock().unwrap().extend(self.mode.take_notes());
+        written?;
         if self.mode.halted() {
             return Ok(());
         }
@@ -978,6 +989,7 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
             needs.push((format!("{r}/"), dir.clone(), sum("bytes").saturating_sub(sum("held"))));
         }
     }
+    watch.files.store(want.files.len() as u64, Ordering::Relaxed);
     Ok(Some(Planned { _probes: probes, ident, fill, roots, found, ranks, rank, rotate, want, have, named, needs }))
 }
 

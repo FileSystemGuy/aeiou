@@ -1045,7 +1045,8 @@ fn a_state_is_reset_beside_a_dataset() {
     let (made, at) = (std::fs::read_to_string(&ds).unwrap(), ds.metadata().unwrap().modified().unwrap());
     let res = crate::common::results("state", "beside");
     let run = |hosts: bool| {
-        let args = [&args[..], &["--results", res.prefix().to_str().unwrap()]].concat();
+        let prefix = res.prefix();
+        let args = [&args[..], &["--results", prefix.to_str().unwrap()]].concat();
         if hosts { all_ok(&two("run", &args, &|_| vec![])) } else { drop(ok(&aeiou(&[&["run"], &args[..]].concat()))) }
     };
     run(false);
@@ -1116,6 +1117,36 @@ fn a_root_only_some_hosts_share_is_refused_on_every_host() {
     let got = two("datagen", &args, &|_| vec![]);
     assert!(got.iter().all(|(ok, out)| !ok && out.contains("is not empty")), "{got:?}");
     assert!(!root.join("kv").exists());
+}
+
+/// The progress of a state's fill: its files and bytes in the lines, on one host and of all, and
+/// what its writers note (RC2 review: `0/0 files, 0 B written` to the end).
+#[test]
+fn a_state_s_progress_is_told() {
+    let dir = common_tmp("progress");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let place = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let args = |root: &str| ["datagen", ast.to_str().unwrap(), "--root", root, "--replicas", "2", "--param", "bias=2000", "--writers", "1", "--progress-secs", "0.005"].map(String::from);
+    let n = table(&plan(2, &[("bias", "2000")])).files.len();
+    let bytes: u64 = table(&plan(2, &[("bias", "2000")])).files.values().map(|e| e.size as u64).sum();
+    let one = ok(&aeiou(&s(&args(&place("one")))));
+    let several = two("datagen", &s(&args(&place("two")))[1..], &|_| vec![]);
+    all_ok(&several);
+    for out in [&one, &several[0].1] {
+        let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("progress ")).collect();
+        assert!(lines.iter().any(|l| l.contains(&format!("/{n} files")) && !l.contains(" 0 B written") && !l.ends_with("done")), "{out}");
+        assert!(lines.last().unwrap().contains(&format!(": {n}/{n} files, {} written, ", aeiou::dryrun::human_bytes(bytes))), "{out}");
+    }
+    // tmpfs takes O_DIRECT or not by its kernel: the note is there where it does not
+    let shm = std::path::PathBuf::from(format!("/dev/shm/aeiou-state-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&shm).unwrap();
+    use std::os::unix::fs::OpenOptionsExt;
+    let direct = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_DIRECT).open(shm.join("probe")).is_ok();
+    let _ = std::fs::remove_file(shm.join("probe"));
+    let o = aeiou(&s(&args(shm.join("root").to_str().unwrap())));
+    std::fs::remove_dir_all(&shm).unwrap();
+    assert_eq!(ok(&o).contains("O_DIRECT"), !direct);
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
