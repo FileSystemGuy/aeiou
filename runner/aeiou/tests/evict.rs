@@ -781,3 +781,26 @@ fn the_validator_holds_sets_to_their_rules() {
         {"touch": {"cache": "u", "keys": crate::common::chunk_keys_of(r("a"), json!(1), "x")}}, stat(r("n"))]));
     assert_eq!(refused(ok), Vec::<String>::new());
 }
+
+/// RC2 review: under `x @ i`, an expression that reads what a cache holds, or an array the loop
+/// binds, reached through another binding, gave its value at the current index and not at `i`
+/// (`used` at step 1 for `v @ 0`), though V33 says the runner refuses it when walked.
+#[test]
+fn what_a_cache_holds_reached_through_another_binding_is_refused_under_at() {
+    let before = json!({"cond": {"if": {"gt": [{"index": "i"}, 0]}, "then": {"at": {"ref": "v", "index": {"sub": [{"index": "i"}, 1]}}}, "else": 9}});
+    let v = |first: Value| json!([tl(tiers_tu(90), json!([{"loop": {"index": "i", "to": 3, "body": [
+        store(shared(1, 9), 0, 3), holds("t", shared(1, 9), 0, "h"),
+        let_("u", first), let_("v", json!({"add": [r("u"), 0]})), stat(before.clone())]}}]))]);
+    for (first, what) in [(used("t"), "used"), (entries("t"), "entries"), (json!({"run": {"array": "h", "from": 0}}), "run"), (json!({"below": {"array": "h", "bound": 9}}), "below"),
+                          (json!({"len": "h"}), "len"), (json!({"elem": {"array": "h", "index": 0}}), "elem")] {
+        // the checkers judge the definition named
+        assert_eq!(refused(v(first.clone())), Vec::<String>::new(), "{what}");
+        let e = walk_doc(&doc(v(first)), true).expect_err(what);
+        assert!(e.contains(&format!("`{what}`")) && e.contains("under `@`") && e.contains("(V33)"), "{what}: {e}");
+    }
+    // an array bound outside the loop is one at each of its indices: `v @ (i-1)` is i-1 more
+    // than its third element's 2
+    let outside = json!([tl(tiers_tu(90), json!([store(shared(1, 9), 0, 3), holds("t", shared(1, 9), 0, "h"),
+        {"loop": {"index": "i", "to": 3, "body": [let_("v", json!({"add": [{"add": [{"len": "h"}, {"index": "i"}]}, {"elem": {"array": "h", "index": 2}}]})), stat(before)]}}]))]);
+    assert_eq!(walk(outside), ["d/9", "d/5", "d/6"]);
+}

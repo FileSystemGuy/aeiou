@@ -402,11 +402,30 @@ def canonical(ast: dict) -> bytes:
                       allow_nan=False).encode()
 
 
-def unpositional(v):
+def arrays_of(nodes):
+    """The arrays the statements of a body bind in it: a `holds`, a `set`, an `answered`, a store's
+    `taken`, and an `array`, those of a measured group, transparent to scope (V40), among them.
+    As the runner's `arrays_of`."""
+    out = set()
+    for n in nodes:
+        kind, a = next(iter(n.items()))
+        if kind in ("holds", "set", "answered"):
+            out.add(a["bind"])
+        elif kind == "store" and "taken" in a:
+            out.add(a["taken"])
+        elif kind == "array":
+            out.add(a["name"])
+        elif kind == "span":
+            out |= arrays_of(a["body"])
+    return out
+
+
+def unpositional(v, here):
     """V30, V31: the rule a definition falls under when it reads the timeline (`published`,
-    `entry`) or a `prev` directly. As the runner's `unpositional`."""
+    `entry`) or a `prev` directly, or (V33) an array of `here`, bound in the definition's loop.
+    As the runner's `unpositional`."""
     if isinstance(v, list):
-        return next((r for r in map(unpositional, v) if r), None)
+        return next((r for r in (unpositional(x, here) for x in v) if r), None)
     if not isinstance(v, dict) or len(v) != 1:
         return None
     k, a = next(iter(v.items()))
@@ -420,21 +439,23 @@ def unpositional(v):
         # what a cache holds as the step being walked sees it (contract 0.29: these stand where
         # a `probe` and a `used` bound a name)
         return "V33r"
+    if (k == "len" and a in here) or (k == "elem" and a["array"] in here):
+        return "V33a"
     if k in ("at", "elem"):
-        return unpositional(a["index"])
+        return unpositional(a["index"], here)
     if k == "cond":
-        return unpositional(a["if"]) or unpositional(a["then"]) or unpositional(a["else"])
+        return unpositional(a["if"], here) or unpositional(a["then"], here) or unpositional(a["else"], here)
     if k in ("add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "eq", "ne", "lt", "le",
              "gt", "ge", "and", "or", "neg", "not", "fresh", "prefix", "cat", "seq_len"):
-        return unpositional(a)
+        return unpositional(a, here)
     if k == "shared":
-        return unpositional(a["id"]) or unpositional(a["n"])
+        return unpositional(a["id"], here) or unpositional(a["n"], here)
     if k == "chunk_key":
-        return unpositional(a["seq"]) or unpositional(a["chunk"]) or unpositional(a["per"])
+        return unpositional(a["seq"], here) or unpositional(a["chunk"], here) or unpositional(a["per"], here)
     if k == "permute":
-        return unpositional(a["n"]) or unpositional(a["seed"]) or unpositional(a["at"])
+        return unpositional(a["n"], here) or unpositional(a["seed"], here) or unpositional(a["at"], here)
     if k == "table":
-        return next((r for r in map(unpositional, table_parts(a)) if r), None)
+        return next((r for r in (unpositional(x, here) for x in table_parts(a)) if r), None)
     return None
 
 
@@ -1664,6 +1685,7 @@ class Check:
         scope.arrays |= inner.arrays
         scope.taken |= inner.taken
         scope.sets |= inner.sets
+        scope.here |= inner.here
         scope.unpositional.update(inner.unpositional)
 
     def body_scope(self, nodes, path, scope):
@@ -1673,9 +1695,10 @@ class Check:
         lets = [n["let"]["name"] for n in nodes if "let" in n]
         scope.forward = set(lets)
         scope.twice = {x for x in lets if lets.count(x) > 1}
+        scope.here |= arrays_of(nodes)
         for n in nodes:
-            if "let" in n and unpositional(n["let"]["value"]):
-                scope.unpositional[n["let"]["name"]] = unpositional(n["let"]["value"])
+            if "let" in n and unpositional(n["let"]["value"], scope.here):
+                scope.unpositional[n["let"]["name"]] = unpositional(n["let"]["value"], scope.here)
         for i, node in enumerate(nodes):
             kind, args = next(iter(node.items()))
             p = path + [i, kind]
@@ -1722,7 +1745,7 @@ class Check:
         if isinstance(v, dict) and set(v) == {"ref"} and scope.lookup(v["ref"]) is not None:
             v = scope.lookup(v["ref"])
         scope.bind(a["name"], v, self.varies(a["value"], scope), self.kind(a["value"], scope), self.may_name(a["value"], scope))
-        rule = unpositional(a["value"])
+        rule = unpositional(a["value"], scope.here)
         if rule:
             scope.unpositional[a["name"]] = rule
         else:
@@ -2774,6 +2797,8 @@ class Check:
             self.err(p, f"`{name} @`: it is bound by a `store`, whose value is the one the step being walked sees, which `@` cannot recompute at another index (V33)")
         elif rule == "V33r":
             self.err(p, f"`{name} @`: its definition reads `run`, `below`, `used`, or `entries`, what a cache holds as the step being walked sees it, which `@` cannot recompute at another index; carry it with `prev` (V33)")
+        elif rule == "V33a":
+            self.err(p, f"`{name} @`: its definition reads `elem` or `len` of an array bound in its loop, the one the step being walked sees, which `@` cannot recompute at another index; carry it with `prev` (V33)")
         elif rule:
             self.err(p, f"`{name} @`: its definition reads `published`, `entry`, `now`, or `prev`, whose value is the one the step being walked sees, which `@` cannot recompute at another index; carry it with `prev` ({rule})")
         # of two `let`s of one name in this body, which one an `at` reads is not defined
@@ -3029,6 +3054,10 @@ class Scope:
         self.taken = set(parent.taken) if parent else set()
         # the arrays a `holds` or a `set` bound (contract 0.28): what `set`, `run`, `below` take
         self.sets = set(parent.sets) if parent else set()
+        # the arrays of any kind bound in the body of the innermost loop or fork, or in one inside
+        # it that its loop holds: what `elem` and `len` read of one follows that loop's index, so
+        # `@` cannot recompute it (V33)
+        self.here = set(parent.here) if parent else set()
         # V30, V31: the bindings whose definition reads the timeline or `prev`, by the rule
         self.unpositional = dict(parent.unpositional) if parent else {}
 
@@ -3038,6 +3067,7 @@ class Scope:
     def with_index(self, name, nonneg=True, count_varies=None):
         s = Scope(self.check, self)
         s.indices.append(name)
+        s.here = set()
         if count_varies is not None:
             s.count_varies = count_varies
         if nonneg:

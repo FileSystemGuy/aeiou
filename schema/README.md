@@ -689,7 +689,7 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   not empty, and it reads only parameters, literals, and `cached`, through arithmetic,
   comparisons, logic, and `cond` (contract 0.18); `cached` appears only in an `order`. ~~A `lookup` names a cache its timeline declares and a tier of it, gives a `size`
   exactly when the tier counts bytes, and its `bind`~~ (the `lookup` node until contract 0.22; the same of a `store` since, below) The binding of a ~~`probe` or a~~ `store` (`found`), and since contract 0.29 a `let` whose value reads `run`, `below`, `used`, or `entries`, may not be named by `@` (the runner
-  refuses one reached through another binding when walked) or, a store's, by `prev` (V31; a `let` of the four is a `let`, and `prev` carries it). An operand
+  refuses one reached through another binding when walked) or, a store's, by `prev` (V31; a `let` of the four is a `let`, and `prev` carries it). Since 2026-12-29 so may none whose value reads `elem` or `len` of an array bound in the loop `@` steps back in (by a `holds`, a `set`, an `answered`, a store's `taken`, or an `array`), the array being the step's own; one bound outside that loop is the same at each of its indices, and may be read. The runner refuses either reached through another binding (before, it gave the value of the current index). An operand
   `prefix`, `cat`, `seq_len`, or `chunk_key` reads a sequence from is one where the
   document shows its kind; a `seq` is no number (V27). ~~A `probe` names `tier` or `tiers`,
   never both and never neither; `tiers` names two or more tiers of the cache, none twice

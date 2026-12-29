@@ -400,3 +400,16 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:**
   `test_contest_drops_caches_by_io500s_own_command_when_the_configuration_names_none` fails
   before and passes after.
+
+## 34. `x @ i` gave the current step's value of what a cache holds, reached through another binding
+
+- **Where:** `runner/aeiou/src/vm.rs`, `positional_only`; `validate.rs` and `schema/check.py`,
+  `unpositional`; `schema/README.md`, V33.
+- **Found by:** Review of the VM against V33, with abstracts that go around the checkers.
+- **Defect:** V33 refuses `used`, `entries`, `run`, `below` under `@`, but only where they stand
+  in the binding's own definition; through another binding they gave the current step's value as
+  an earlier one's.
+- **Fix:** The walk refuses them however they are reached, and an `elem` or `len` of an array
+  bound in the loop too; both checkers refuse that direct form.
+- **Evidence:** `used` under `@` gave `d/9, d/3, d/3` before and is refused after; the refusals
+  corpus fails before and passes. No committed abstract uses the form.

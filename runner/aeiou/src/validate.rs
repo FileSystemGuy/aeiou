@@ -270,6 +270,10 @@ struct Scope<'a> {
     /// the arrays a `holds` or a `set` bound (contract 0.28): ascending and distinct, what
     /// `set`, `run`, and `below` take
     sets: HashSet<&'a str>,
+    /// the arrays of any kind bound in the body of the innermost loop or fork, or in one inside
+    /// it that its loop holds: what `elem` and `len` read of one follows that loop's index, so
+    /// `@` cannot recompute it (V33)
+    here: HashSet<&'a str>,
     /// the bindings whose definition reads `published`, `entry` (V30), or `prev` (V31), by the
     /// rule: `@` cannot recompute them
     unpositional: HashMap<&'a str, &'static str>,
@@ -324,7 +328,7 @@ struct ActorState<'a> {
 
 impl<'a> Scope<'a> {
     fn new(fields: HashSet<&'a str>) -> Self {
-        Scope { bindings: vec![HashMap::new()], indices: Vec::new(), nonneg_indices: HashSet::new(), fields, forward: HashSet::new(), twice: HashSet::new(), varying: vec![HashSet::new()], kinds: vec![HashMap::new()], reads: vec![HashMap::new()], count_varies: None, loop_body: vec![false], arrays: HashSet::new(), taken: HashSet::new(), sets: HashSet::new(), unpositional: HashMap::new() }
+        Scope { bindings: vec![HashMap::new()], indices: Vec::new(), nonneg_indices: HashSet::new(), fields, forward: HashSet::new(), twice: HashSet::new(), varying: vec![HashSet::new()], kinds: vec![HashMap::new()], reads: vec![HashMap::new()], count_varies: None, loop_body: vec![false], arrays: HashSet::new(), taken: HashSet::new(), sets: HashSet::new(), here: HashSet::new(), unpositional: HashMap::new() }
     }
 
     fn child(&self) -> Self {
@@ -342,6 +346,7 @@ impl<'a> Scope<'a> {
     fn with_index(&self, name: &'a str, nonneg: bool, count_varies: Option<P>) -> Self {
         let mut s = self.child();
         s.indices.push(name);
+        s.here = HashSet::new();
         if nonneg {
             s.nonneg_indices.insert(name);
         } else {
@@ -512,13 +517,30 @@ fn handle_refs<'a>(h: &'a Handle, out: &mut BTreeSet<&'a str>) {
     }
 }
 
+/// The arrays the statements of a body bind in it: a `holds`, a `set`, an `answered`, a store's
+/// `taken`, and an `array`, those of a measured group, transparent to scope (V40), among them.
+/// As check.py's `arrays_of`.
+fn arrays_of<'a>(nodes: &'a [Node], out: &mut HashSet<&'a str>) {
+    for n in nodes {
+        match n {
+            Node::Holds { bind: b, .. } | Node::Set { bind: b, .. } | Node::Answered { bind: b, .. } | Node::Store { taken: Some(b), .. } | Node::Array { name: b, .. } => {
+                out.insert(b.as_str());
+            }
+            Node::Span { body, .. } => arrays_of(body, out),
+            _ => {}
+        }
+    }
+}
+
 /// V30, V31: the rule a definition falls under when it reads the timeline (`published`,
-/// `entry`) or a `prev` directly.
-fn unpositional(v: &ExprLike) -> Option<&'static str> {
-    fn walk(e: &Expr) -> Option<&'static str> {
+/// `entry`) or a `prev` directly, or (V33) an array of `here`, bound in the definition's loop.
+fn unpositional(v: &ExprLike, here: &HashSet<&str>) -> Option<&'static str> {
+    fn walk(e: &Expr, here: &HashSet<&str>) -> Option<&'static str> {
         let Expr::Node(n) = e else { return None };
+        let walk = |e: &Expr| walk(e, here);
         match n.as_ref() {
             ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Now(_) => Some("V30"),
+            ExprNode::Len(a) | ExprNode::Elem { array: a, .. } if here.contains(a.as_str()) => Some("V33a"),
             ExprNode::DemandNow(_) => Some("V41"),
             ExprNode::Prev { .. } => Some("V31"),
             // what a cache holds as the step being walked sees it (contract 0.29: these stand
@@ -545,7 +567,7 @@ fn unpositional(v: &ExprLike) -> Option<&'static str> {
         }
     }
     match v {
-        ExprLike::Expr(e) => walk(e),
+        ExprLike::Expr(e) => walk(e, here),
         _ => None,
     }
 }
@@ -1619,6 +1641,7 @@ impl<'a> Checker<'a> {
         scope.arrays.extend(inner.arrays);
         scope.taken.extend(inner.taken);
         scope.sets.extend(inner.sets);
+        scope.here.extend(inner.here);
         scope.unpositional.extend(inner.unpositional);
     }
 
@@ -1626,12 +1649,13 @@ impl<'a> Checker<'a> {
         let mut scope = scope.child();
         *scope.loop_body.last_mut().unwrap() = std::mem::take(&mut st.loop_next);
         scope.forward = HashSet::new();
+        arrays_of(nodes, &mut scope.here);
         for n in nodes {
             if let Node::Let { name, value } = n {
                 if !scope.forward.insert(name.as_str()) {
                     scope.twice.insert(name.as_str());
                 }
-                if let Some(rule) = unpositional(value) {
+                if let Some(rule) = unpositional(value, &scope.here) {
                     scope.unpositional.insert(name.as_str(), rule);
                 }
             }
@@ -1694,7 +1718,7 @@ impl<'a> Checker<'a> {
                 };
                 let reads = self.may_name(value, scope);
                 scope.bind(name, bound, varies, kind, reads);
-                match unpositional(value) {
+                match unpositional(value, &scope.here) {
                     Some(rule) => scope.unpositional.insert(name.as_str(), rule),
                     None => scope.unpositional.remove(name.as_str()),
                 };
@@ -3473,6 +3497,8 @@ impl<'a> Checker<'a> {
             self.err(path, format!("`{name} @`: it is bound by a `store`, whose value is the one the step being walked sees, which `@` cannot recompute at another index (V33)"));
         } else if scope.unpositional.get(name) == Some(&"V33r") {
             self.err(path, format!("`{name} @`: its definition reads `run`, `below`, `used`, or `entries`, what a cache holds as the step being walked sees it, which `@` cannot recompute at another index; carry it with `prev` (V33)"));
+        } else if scope.unpositional.get(name) == Some(&"V33a") {
+            self.err(path, format!("`{name} @`: its definition reads `elem` or `len` of an array bound in its loop, the one the step being walked sees, which `@` cannot recompute at another index; carry it with `prev` (V33)"));
         } else if let Some(rule) = scope.unpositional.get(name) {
             self.err(path, format!("`{name} @`: its definition reads `published`, `entry`, `now`, or `prev`, whose value is the one the step being walked sees, which `@` cannot recompute at another index; carry it with `prev` ({rule})"));
         }

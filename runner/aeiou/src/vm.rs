@@ -2236,6 +2236,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             ExprNode::Elem { array, index } => {
                 let i = self.expr(index)?.as_int()?;
+                self.not_of_shifted_loop(array, "elem")?;
                 if let Some(a) = self.computed(array) {
                     if i < 0 || i as usize >= a.len() {
                         return other(format!("elem: index {i} outside array `{array}` of {}", a.len()));
@@ -2248,18 +2249,23 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 Value::from_pvalue(&a[i as usize])
             }
-            ExprNode::Len(array) => match self.computed(array) {
-                Some(a) => Value::Int(a.len() as i64),
-                None => Value::Int(self.array(array, "len")?.len() as i64),
-            },
+            ExprNode::Len(array) => {
+                self.not_of_shifted_loop(array, "len")?;
+                match self.computed(array) {
+                    Some(a) => Value::Int(a.len() as i64),
+                    None => Value::Int(self.array(array, "len")?.len() as i64),
+                }
+            }
             // of an array a `holds` or a `set` bound, ascending and distinct (contract 0.28)
             ExprNode::Run { array, from } => {
+                self.positional_only("run")?;
                 let from = self.expr(from)?.as_int()?;
                 let a = self.set_of(array, "run")?;
                 let at = a.partition_point(|&x| x < from);
                 Value::Int(a[at..].iter().zip(from..).take_while(|(x, want)| *x == want).count() as i64)
             }
             ExprNode::Below { array, bound } => {
+                self.positional_only("below")?;
                 let bound = self.expr(bound)?.as_int()?;
                 let a = self.set_of(array, "below")?;
                 Value::Int(a.partition_point(|&x| x < bound) as i64)
@@ -2291,6 +2297,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             },
             ExprNode::Used(cr) | ExprNode::Entries(cr) => {
                 let (what, i) = if matches!(node, ExprNode::Used(_)) { ("used", 0) } else { ("entries", 1) };
+                self.positional_only(what)?;
                 let c = cr.name();
                 // the member, before the timeline is looked at: its index may read anything a
                 // lane may (contract 0.31); in a cache's own `evict` it is the member ticked
@@ -2691,8 +2698,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         if self.shifts.is_empty() {
             return Ok(());
         }
-        let rule = if what == "prev" { "V31" } else { "V30" };
+        let rule = match what {
+            "prev" => "V31",
+            "used" | "entries" | "run" | "below" => "V33",
+            _ => "V30",
+        };
         other(format!("`{what}` under `@`: its value is the one the step being walked sees, which `@` cannot recompute at another index; carry it with `prev` ({rule})"))
+    }
+
+    /// Under an `x @ i`, an array bound in the loop being shifted, or in one inside it, is the
+    /// one of the step being walked, which `@` cannot recompute at another index; one bound
+    /// outside that loop is the same at every index of it, and read as anywhere (RC2 review:
+    /// the first was read too, for its value at the current index).
+    fn not_of_shifted_loop(&self, array: &str, what: &str) -> ER<()> {
+        let Some(top) = self.shifts.last() else { return Ok(()) };
+        match self.scopes.iter().rev().find(|s| s.arrays.contains_key(array)) {
+            Some(s) if s.depth > top.frame => other(format!("`{what}` of `{array}` under `@`: an array bound in the loop `@` steps back in, the one the step being walked sees, which `@` cannot recompute at another index; carry the value with `prev` (V33)")),
+            _ => Ok(()),
+        }
     }
 
     /// The level, definition, and loop frame of the `let` `name` a `prev` or a kept value
