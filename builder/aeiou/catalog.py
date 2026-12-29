@@ -859,7 +859,8 @@ def finish_shape(state: dict, attrs: dict) -> dict:
     if floor is not None:             # and their floor over FLOOR_SEEDS pooled, which `alpha` judges (brief item 90)
         out["floor"] = floor
     for name in MEASURES:
-        out["attributes"][name] = {"value": _round(med[name]), "spread": _round(spread[name]), "class": classify(attrs[name], med[name])}
+        value = _round(med[name])        # the class is of the number recorded, which `reclassed` reads back
+        out["attributes"][name] = {"value": value, "spread": _round(spread[name]), "class": classify(attrs[name], value)}
     return out
 
 
@@ -940,6 +941,21 @@ def _round(v):
 
 def render_shape(runs: list[dict]) -> str:
     return json.dumps({"shape_version": SHAPE_VERSION, "tool": "aeiou-catalog", "runs": runs}, indent=2) + "\n"
+
+
+def reclassed(text: str, attrs: dict) -> str:
+    """A shape file's text with each recorded number in the class the dictionary's bounds give it now, a
+    change of a bound needing no dry run (2026-12-29); the same text when every class holds, or when the
+    shape is another version's, which `_recorded` reports."""
+    doc = json.loads(text)
+    if doc.get("shape_version") != SHAPE_VERSION:
+        return text
+    moved = False
+    for s in doc["runs"]:
+        for name, a in s["attributes"].items():
+            now = classify(attrs[name], a["value"]) if name in attrs else a["class"]
+            moved, a["class"] = moved or now != a["class"], now
+    return render_shape(doc["runs"]) if moved else text
 
 
 def _shape_path(m: dict, case: dict | None) -> pathlib.Path:
@@ -1493,7 +1509,8 @@ def _main(a) -> int:
     else:
         stale = stale_shapes(mechanisms, root, attrs, None if a.no_shapes else a.runner, a.jobs)
         shapes = {_shape_path(m, c): _shape_path(m, c).read_text(encoding="utf-8") for m, c, _ in _targets(mechanisms) if _shape_path(m, c).exists()}
-    files = dict(shapes) if a.cmd == "write" else {}
+    shapes = {p: reclassed(text, attrs) for p, text in shapes.items()}
+    files = dict(shapes)
     descriptions, briefs = render_descriptions(mechanisms, attrs, shapes)
     files.update(descriptions)
     files[root / "CATALOG.md"] = render_catalog(mechanisms, attrs, shapes, briefs)

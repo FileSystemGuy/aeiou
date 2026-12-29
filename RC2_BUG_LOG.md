@@ -377,3 +377,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The case's directory is resolved first.
 - **Evidence:** `test_a_lock_is_the_same_whatever_directory_its_case_is_named_from`, one case
   named four ways, fails before and passes after. No committed lock changes.
+
+## 32. The catalog kept a number's old class after the dictionary's bounds changed
+
+- **Where:** `builder/aeiou/catalog.py`, `check` and `write`.
+- **Found by:** Review of what `check` holds to what.
+- **Defect:** A shape records each measure's class beside its number and nothing looked at it
+  again, so a changed bound in attributes.toml left the catalog and the descriptions with the
+  old classes, `check` passing.
+- **Fix:** Both class the recorded numbers by the bounds as they are, with no dry run: `check`
+  fails, `write` puts it right.
+- **Evidence:** Two tests of test_catalog.py fail before and pass after. No committed file
+  changes.

@@ -9,6 +9,7 @@ import pathlib
 import re
 import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -465,6 +466,42 @@ def test_a_description_edited_by_hand_is_drift(tree, capsys):
     path.write_text(path.read_text().replace("## In brief", "## In brief\n\nA note."))
     assert catalog.main(["check", "--workloads", str(tree), "--no-shapes"]) == 1
     assert f"{CASE}/DESCRIPTION.md: differs" in capsys.readouterr().out
+
+
+def test_a_class_is_of_the_dictionary_s_bounds_now(tree, capsys):
+    """A changed bound moves the classes of the numbers a shape already holds: `check` fails until `write`,
+    which needs no dry run for it, puts each number in its class again. The shape held on to its old ones."""
+    args = ["--workloads", str(tree), "--no-shapes"]
+    path = tree / CASE / "shape.json"
+    was = json.loads(path.read_text())
+    assert was["runs"][0]["attributes"]["request_size_write"] == {"value": 16777216, "spread": 0, "class": "medium"}
+    assert catalog.main(["write", *args]) == 0 and catalog.main(["check", *args]) == 0
+    text = (tree / "attributes.toml").read_text()
+    at = text.index("[attribute.request_size_write]")
+    (tree / "attributes.toml").write_text(text[:at] + text[at:].replace("min = 33554432", "min = 16777216", 1))
+    capsys.readouterr()
+    assert catalog.main(["check", *args]) == 1
+    out = capsys.readouterr().out
+    assert f"{CASE}/shape.json: differs from what aeiou-catalog derives now" in out, out
+    assert f"{CASE}/DESCRIPTION.md: differs" in out and "catalog.json: differs" in out, out
+    assert catalog.main(["write", *args]) == 0
+    assert catalog.main(["check", *args]) == 0, capsys.readouterr().out
+    now = json.loads(path.read_text())
+    was["runs"][0]["attributes"]["request_size_write"]["class"] = "large"
+    assert now == was
+    index = json.loads((tree / "catalog.json").read_text())
+    assert index["cases"][0]["runs"][0]["attributes"]["request_size_write"] == "large"
+
+
+def test_a_class_is_the_recorded_number_s(monkeypatch, tmp_path):
+    """The class of the number the shape holds, which is rounded: read back, it is in the same class."""
+    values = {n: None for n in catalog.MEASURES} | {"read_share": 0.99999999}
+    first = {"total": {"ops": 1, "counts": {}, "bytes_read": 1, "bytes_written": 0}}
+    monkeypatch.setattr(catalog, "_gathered", lambda started: (values, [values] * 3, first))
+    state = {"run": {"abstract": {"doc": {"name": "x"}, "sha256": ""}, "params": None}, "levels": [], "started": {}, "first": 0,
+             "tmp": tempfile.TemporaryDirectory(dir=tmp_path), "own": [], "floor": None, "full": None, "param": None, "replicas": 1}
+    got = catalog.finish_shape(state, ATTRS)["attributes"]["read_share"]
+    assert (got["value"], got["class"]) == (1.0, "read-only")
 
 
 def test_a_shape_of_another_version_is_stale(tree, capsys):

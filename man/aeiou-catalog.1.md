@@ -119,7 +119,8 @@ dataset projections (the first seed's at the case's own length, which the descri
 
   No dry run and no runner: check only that each shape file is there, of this tool's
   `shape_version`, and was measured on the AST and the parameter file committed now (their
-  SHA-256 in `shape.json`) and on the case's GPU count, block, and length parameter, and
+  SHA-256 in `shape.json`) and on the case's GPU count, block, and length parameter, that
+  each number it holds is in the class the dictionary's bounds give it now, and
   render `CATALOG.md` and the descriptions from the shapes.
 - **--jobs** *N*
 
@@ -144,7 +145,8 @@ class READMEs where they changed.
   The runner binary. Default `aeiou`, found on the `PATH`.
 - **--no-shapes**
 
-  Write `CATALOG.md`, `catalog.json`, the descriptions, and the READMEs alone, from the committed shapes; a
+  Write `CATALOG.md`, `catalog.json`, the descriptions, and the READMEs from the committed shapes, and in a
+  shape the classes alone, where the dictionary's bounds changed; a
   shape measured on another AST or parameter file is reported.
 - **--jobs** *N*
 

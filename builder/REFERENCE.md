@@ -1448,7 +1448,9 @@ by kind, bytes, and `datasets` exactly to the first seed's dry run at the case's
 beside the rest: the descriptions and `CATALOG.md` print these numbers, 2026-10-14), renders
 `CATALOG.md`, and fails on any difference; with `--no-shapes` (the builder's tests, no runner) it checks instead that
 each shape is there and was measured on the AST, parameter file, GPU count, and length
-parameter committed now. `write` measures and writes the shapes, the descriptions, and
+parameter committed now. Either way each recorded number must be in the class the dictionary's
+bounds give it now (2026-12-29: a changed bound left the old class in place, and `check` passed);
+`write` puts it there, with no dry run. `write` measures and writes the shapes, the descriptions, and
 `CATALOG.md`. CI runs
 `check` with the runner in the job that builds it.
 
