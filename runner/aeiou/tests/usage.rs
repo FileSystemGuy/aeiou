@@ -336,6 +336,35 @@ fn a_results_directory_that_cannot_be_made_is_refused_before_the_run() {
     assert_eq!(message, "--results /nonexistent/r: /nonexistent is not a directory");
 }
 
+/// A dry run's output that cannot be written, and an expected workload id that is not the
+/// case's, are refused before the walk, minutes for a long case (RC2 review, C15: after it), and
+/// asking leaves nothing behind. The walk here would fail: no such refusal is the walk's.
+#[test]
+fn a_dry_run_asks_for_its_outputs_before_the_walk() {
+    let dir = crate::common::tmpdir("usage", "dry-outputs");
+    let ast = dir.join("a.ast.json");
+    // its one actor divides by zero
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "params": {"z": {"default": 0}}, "actors": {"gpu": {"body": [{"compute": {"ns": {"div": [1, {"param": "z"}]}}}]}}}"#).unwrap();
+    let a = ast.to_str().unwrap();
+    let walk = aeiou(&["dry-run", a, "--replicas", "1"]).output().unwrap();
+    assert_eq!(walk.status.code(), Some(1), "{walk:?}");
+    let here = dir.to_str().unwrap();
+    for flag in ["--metrics-json", "--instances", "--emit-trace"] {
+        let (message, _) = frame(&mut aeiou(&["dry-run", a, "--replicas", "1", flag, "/nonexistent/x"]), "aeiou dry-run");
+        assert_eq!(message, format!("{flag} /nonexistent/x: No such file or directory (os error 2)"));
+        let (message, _) = frame(&mut aeiou(&["dry-run", a, "--replicas", "1", flag, here]), "aeiou dry-run");
+        assert_eq!(message, format!("{flag} {here}: Is a directory (os error 21)"));
+        // one that can be written gets as far as the walk, and is not made nor cut by asking
+        let (new, old) = (dir.join("new"), dir.join("old"));
+        std::fs::write(&old, "kept").unwrap();
+        for p in [&new, &old] {
+            let o = aeiou(&["dry-run", a, "--replicas", "1", flag, p.to_str().unwrap()]).output().unwrap();
+            assert_eq!((o.status.code(), &o.stderr), (Some(1), &walk.stderr), "{flag}: {o:?}");
+        }
+        assert!(!new.exists() && std::fs::read_to_string(&old).unwrap() == "kept", "{flag}");
+    }
+}
+
 /// RC1 review, runner messages: the io_uring refusal names the knobs given and blames no
 /// default; a coordinator address that cannot be one, an empty --param name, a negative
 /// --time-scale or --max-gap, and a --expect-dataset-id that is no id are usage errors; every

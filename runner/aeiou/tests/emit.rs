@@ -137,7 +137,7 @@ fn a_file_that_cannot_be_written_is_named_and_nothing_is_left_beside_it() {
     let (ast, params) = npy();
     let to = d.join("no/such/dir/t.jsonl");
     let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--replicas", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
-    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(o.status.code(), Some(2));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains(&format!("{}: No such file or directory", to.display())), "{err}");
     // a directory the file goes in, made read-only once written: the rename refused, no part left
@@ -149,7 +149,7 @@ fn a_file_that_cannot_be_written_is_named_and_nothing_is_left_beside_it() {
     let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--params-file", s(&params), "--replicas", "1", "--emit-trace", s(&to)]).env_remove("AEIOU_CONFIG").output().unwrap();
     std::fs::set_permissions(&ro, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     if unsafe { libc::geteuid() } != 0 {
-        assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_dir(&ro).unwrap().count(), 1, "only the file that was there");
     }
 }

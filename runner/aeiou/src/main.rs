@@ -2987,6 +2987,22 @@ fn params_line(cfg: &Config) -> String {
     }
 }
 
+/// Whether a file could be written at `path`, asked without touching it (RC2 review, C15): an
+/// existing one opened to write, or a new one made in its directory; `beside`, written under
+/// another name there and renamed.
+fn can_write(path: &Path, beside: bool) -> std::io::Result<()> {
+    if path.is_dir() {
+        return Err(std::io::Error::from_raw_os_error(libc::EISDIR));
+    }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let at = if path.exists() && !beside { path } else { dir };
+    let name = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(at.as_os_str()))?;
+    match unsafe { libc::access(name.as_ptr(), libc::W_OK) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let mut l = Layers::new("dry-run", config)?;
     let mut miss = Missing::new();
@@ -3100,6 +3116,37 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let threads = threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
     l.show_default("threads", format!("{threads} (all cores)"));
 
+    // what a wrong command line, or a lock, is refused for, before the walk: a case's is minutes
+    for (flag, path, beside) in [("--metrics-json", &a.metrics_json, false), ("--instances", &a.instances, false), ("--emit-trace", &a.emit_trace, true)] {
+        if let Some(p) = path {
+            can_write(p, beside).map_err(|e| usage::err(format!("{flag} {}: {e}", p.display())))?;
+        }
+    }
+    let view = if let Some(c) = &case {
+        // the identity options as a run under no option of its own would take them: the lock's,
+        // else the abstract's declaration and the runner's defaults
+        let used = aeiou::validate::protocols(&loaded.ast, !loaded.traces.is_empty());
+        let (declared, declared_s3) = (aeiou::backend::declared(&loaded.ast)?, aeiou::backend::declared_s3(&loaded.ast)?);
+        let of = |name: &str| case_option::<String>(Some(c), name, None, None);
+        let id = Identity {
+            seed: cfg.seed,
+            backend: run_backend(of("posix")?.as_deref(), of("cache")?.as_deref(), declared)?,
+            s3: run_s3(of("s3")?.as_deref(), declared_s3)?,
+            write_compress: case_option(Some(c), "write_compress", None, Some(1))?.unwrap_or(1),
+            time_scale: case_option(Some(c), "time_scale", None, Some(1.0))?.unwrap_or(1.0),
+            rank_rotate: case_option(Some(c), "rank_rotate", None, Some(0))?.unwrap_or(0),
+            stale_window: case_option(Some(c), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
+        };
+        check_identity(id.write_compress, id.time_scale, id.stale_window, &l).with_context(|| format!("lock {}", c.lock.name))?;
+        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used, &c.run));
+        expect_id(&a.run.shape, &view)?;
+        aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
+        aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
+        Some(view)
+    } else {
+        None
+    };
+
     let started = std::time::Instant::now();
     let metrics = (a.metrics || a.metrics_json.is_some()).then_some(aeiou::metrics::Opts { block: a.metrics_block });
     if a.order.is_some() {
@@ -3181,32 +3228,12 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         writeln!(out, "{line}")?;
     }
     let mut verdicts = aeiou::report::Doc::default();
-    if let Some(c) = &case {
-        // the identity options as a run under no option of its own would take them: the lock's,
-        // else the abstract's declaration and the runner's defaults
-        let used = aeiou::validate::protocols(&loaded.ast, !loaded.traces.is_empty());
-        let (declared, declared_s3) = (aeiou::backend::declared(&loaded.ast)?, aeiou::backend::declared_s3(&loaded.ast)?);
-        let of = |name: &str| case_option::<String>(Some(c), name, None, None);
-        let id = Identity {
-            seed: cfg.seed,
-            backend: run_backend(of("posix")?.as_deref(), of("cache")?.as_deref(), declared)?,
-            s3: run_s3(of("s3")?.as_deref(), declared_s3)?,
-            write_compress: case_option(Some(c), "write_compress", None, Some(1))?.unwrap_or(1),
-            time_scale: case_option(Some(c), "time_scale", None, Some(1.0))?.unwrap_or(1.0),
-            rank_rotate: case_option(Some(c), "rank_rotate", None, Some(0))?.unwrap_or(0),
-            stale_window: case_option(Some(c), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
-        };
-        check_identity(id.write_compress, id.time_scale, id.stale_window, &l).with_context(|| format!("lock {}", c.lock.name))?;
-        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used, &c.run));
+    if let (Some(c), Some(view)) = (&case, &view) {
         for line in &view.lines {
             writeln!(out, "{line}")?;
         }
-        expect_id(&a.run.shape, &view)?;
         let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
         known.extend(aeiou::case::param_facts(&params));
-        aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
-        aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
-        aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, &mut verdicts)?;
     }
     for line in report.total.take_lines() {

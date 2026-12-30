@@ -1335,3 +1335,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** Its layer was printed `cli`.
 - **Fix:** It is printed `case NAME`, in the block and in the report.
 - **Evidence:** `[cli]` before, `[case toy/job]` after.
+
+## 126. A wrong `--expect-workload-id` or an output path that cannot be written was told only after the walk
+
+- **Where:** `runner/aeiou/src/main.rs`.
+- **Found by:** Review of the order of the checks.
+- **Defect:** They were looked at after minutes of planning.
+- **Fix:** They are checked before it, and the check creates and truncates nothing.
+- **Evidence:** The walk's own failure came first before; the option's error comes first after.
+  An unwritable output of `dry-run` is now exit 2, as a usage error.

@@ -512,6 +512,16 @@ fn a_dry_run_and_its_run_have_one_workload_id() {
     }
 }
 
+/// The expected workload id is judged before the walk, which here would fail (RC2 review, C15).
+#[test]
+fn an_unexpected_workload_id_is_refused_before_the_walk() {
+    let t = tree(json!({"k": {"default": 2}, "b": {"default": 0}}), json!({}));
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+    assert!(code == 1 && !err.contains("workload id"), "the walk of requests of 0 bytes fails: {err}");
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--expect-workload-id", &"0".repeat(64)]);
+    assert!(code == 1 && err.contains("does not match the expected"), "{err}");
+}
+
 #[test]
 fn a_locks_constraints_are_judged_when_their_names_are_known() {
     // the AST form aeiou-params lock writes; the runner reads the expression only
