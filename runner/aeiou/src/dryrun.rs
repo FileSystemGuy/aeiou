@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -332,14 +332,15 @@ pub fn run_with(model: &Model<'_>, threads: usize, filter: Option<Filter>, metri
 /// metrics, whose walk is its own.
 pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, metrics: Option<crate::metrics::Opts>, order: Option<&std::path::Path>) -> Result<Report> {
     let counts = actor_counts(model)?;
-    let mut jobs: Vec<(usize, i64, i64)> = Vec::new();
-    for (t, (_, count)) in counts.iter().enumerate() {
-        for i in 0..*count {
-            jobs.push((t, i, *count));
-        }
-    }
-    let threads = if filter.as_ref().is_some_and(|f| f.actor.is_some()) { 1 } else { threads.max(1).min(jobs.len().max(1)) };
-    let next = AtomicUsize::new(0);
+    // the instances numbered template by template, each found from its number: a count is the
+    // document's or `--replicas`'s, and a list of them took memory for all before the first
+    let jobs = counts.iter().fold(0u64, |n, (_, c)| n.saturating_add(*c as u64));
+    let job = |j: u64| {
+        let mut j = j as i64;
+        counts.iter().enumerate().find_map(|(t, (_, count))| if j < *count { Some((t, j, *count)) } else { j -= count; None }).expect("a job below their number")
+    };
+    let threads = if filter.as_ref().is_some_and(|f| f.actor.is_some()) { 1 } else { threads.clamp(1, usize::try_from(jobs).unwrap_or(usize::MAX).max(1)) };
+    let next = AtomicU64::new(0);
     let results: Mutex<Vec<(usize, DryRun)>> = Mutex::new(Vec::new());
     let errors: Mutex<Vec<anyhow::Error>> = Mutex::new(Vec::new());
 
@@ -349,15 +350,15 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
                 let mut per_template: BTreeMap<usize, DryRun> = BTreeMap::new();
                 loop {
                     let j = next.fetch_add(1, Ordering::Relaxed);
-                    if j >= jobs.len() {
+                    if j >= jobs {
                         break;
                     }
-                    let (t, actor, count) = jobs[j];
+                    let (t, actor, count) = job(j);
                     let (name, _) = counts[t];
                     let mut sink = DryRun::new(filter.clone()).with_metrics(metrics);
                     if let Some(m) = sink.metrics.as_mut() {
                         // this instance's own keys apart from every other's in the merge
-                        m.salt = j as u64 + 1;
+                        m.salt = j + 1;
                     }
                     let walked = match (metrics, order) {
                         (Some(_), _) => crate::metrics::walk(model, name, actor, count, sink),
@@ -372,6 +373,8 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
                         }
                         Err(e) => {
                             errors.lock().unwrap().push(e);
+                            // no instance after a refusal
+                            next.store(jobs, Ordering::Relaxed);
                             break;
                         }
                     }

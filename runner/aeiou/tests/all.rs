@@ -38,6 +38,7 @@ mod timeline;
 mod seqcache;
 mod spans;
 mod tiers;
+mod bounds;
 mod evict;
 mod exec;
 mod faults;

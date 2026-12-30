@@ -265,6 +265,10 @@ fn parse_field(spec: &str, src: &str) -> anyhow::Result<Field> {
     } else {
         digits.parse().map_err(|_| anyhow::anyhow!("pattern `{src}`: bad format `{fmt}` in `{{{spec}}}`"))?
     };
+    // `NAME_MAX`; past 65535 `format!` panics
+    if width > 255 {
+        anyhow::bail!("pattern `{src}`: width {width} in `{{{spec}}}`, past the 255 bytes of a file name");
+    }
     Ok(Field { name, op, param, spec: spec.to_string(), zero, width, hex })
 }
 

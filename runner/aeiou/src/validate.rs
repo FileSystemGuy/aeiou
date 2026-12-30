@@ -1860,6 +1860,9 @@ impl<'a> Checker<'a> {
                 }
                 self.expr(width, &p(pp, &["width"]), scope, st, None);
                 self.int(width, &p(pp, &["width"]), scope);
+                if st.timeline.is_some() {
+                    self.at_most(width, &p(pp, &["width"]), MAX_MEMBERS, |n| lanes_past(index, n));
+                }
                 let nonneg = from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
                 let inner = scope.with_index(index, nonneg, self.varies(width, scope).then(|| pp.clone())).forked();
                 let fed = st.under_fed([Some(width), from.as_ref(), step.as_ref()].into_iter().flatten());
@@ -2134,6 +2137,7 @@ impl<'a> Checker<'a> {
                         } else {
                             self.expr(e, &cp, scope, st, None);
                             self.int(e, &cp, scope);
+                            self.at_most(e, &cp, MAX_MEMBERS, |n| members_past("cache", &t.name, n));
                         }
                     }
                     for (o, e) in t.order.iter().flatten().enumerate() {
@@ -2217,6 +2221,7 @@ impl<'a> Checker<'a> {
                         } else {
                             self.expr(e, &cp, scope, st, None);
                             self.int(e, &cp, scope);
+                            self.at_most(e, &cp, MAX_MEMBERS, |n| members_past("resource", &r.name, n));
                         }
                     }
                 }
@@ -2511,6 +2516,7 @@ impl<'a> Checker<'a> {
                 }
                 self.expr(count, &p(pp, &["count"]), scope, st, None);
                 self.int(count, &p(pp, &["count"]), scope);
+                self.at_most(count, &p(pp, &["count"]), MAX_ITEMS, |n| array_past(name, n));
                 let inner = scope.with_index(index, true, None);
                 self.expr(value, &p(pp, &["value"]), &inner, st, None);
                 scope.arrays.insert(name.as_str());
@@ -3185,6 +3191,7 @@ impl<'a> Checker<'a> {
                 self.int(e, &p(&kp, &[k]), scope);
             }
         }
+        self.at_most(&keys.count, &p(&kp, &["count"]), MAX_ITEMS, |n| keys_past(what, n));
         let nonneg = keys.from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
         let inner = scope.with_index(&keys.index, nonneg, None);
         self.expr(&keys.key, &p(&kp, &["key"]), &inner, st, None);
@@ -3202,6 +3209,16 @@ impl<'a> Checker<'a> {
 
     fn int(&mut self, e: &Expr, path: &P, scope: &Scope<'a>) {
         self.typed(e, path, scope, "an integer", NOT_NUMBER);
+    }
+
+    /// A count the document shows to be past `most` is refused here, in the walk's words
+    /// (2026-12-30, `schema/README.md` §1).
+    fn at_most(&mut self, e: &Expr, path: &P, most: i64, say: impl Fn(i64) -> String) {
+        if let Some(Number::Int(n)) = self.number_lit(e) {
+            if n > most {
+                self.err(path, say(n));
+            }
+        }
     }
 
     /// V27: a size or a pick's distribution is drawn (an expression that is not a distribution

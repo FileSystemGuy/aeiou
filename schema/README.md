@@ -51,6 +51,14 @@ builder/.venv/bin/python schema/check.py path/to/x.ast.json   # one file
   release build wrapped them silently into a wrong op stream. So are, since 2026-12-30, a
   timeline's own sums: what a cache holds, a `count`'s total, a `compute`'s `ns` and
   `recompute` together, and the length of a `cat`; and a `store`'s `size` below 0 is refused.
+- **What a walk must hold is bounded** (2026-12-30; no committed AST is near): an `array`'s
+  `count`, a key range's `count`, and the whole chunks a `chunk_key`'s sequence has and the blocks
+  of one, 2^24 each; a cache's and a resource's `count` and the width of a `parallel` in a
+  timeline, 2^20 each; and a pattern field's width, 255, the bytes of a file name. Past one the
+  document is refused with the limit and the value, by both checkers where it shows the number
+  (a literal, or a parameter's value in effect) and by the walk where it is computed. Until then
+  the number was taken as given, and the process panicked, was aborted by its allocator, or grew
+  until it was killed.
 - **Identifiers** are `[a-z_][a-z0-9_]*`. `replicas`, `tp`, `pp`, and `gpus` are reserved, the
   run's scale (contract 0.32, V2): `replicas` set by `--replicas`, `tp` and `pp` declared or
   absent (1), `gpus` replicas × tp × pp.

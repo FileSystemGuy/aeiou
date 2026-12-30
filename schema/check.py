@@ -247,6 +247,11 @@ def dataset_root(d: dict) -> str:
 _LOWER, _DIGITS = set("abcdefghijklmnopqrstuvwxyz"), set("0123456789")
 
 
+# The most values an `array` and keys a key range hold, and members a cache or a resource and
+# lanes a timeline's `parallel` have (README §1): `ast.rs`'s MAX_ITEMS and MAX_MEMBERS
+MAX_ITEMS, MAX_MEMBERS = 1 << 24, 1 << 20
+
+
 def pattern_fields(src: str) -> list:
     """The fields of a path pattern as the runner parses it (`runner/aeiou/src/pattern.rs`), each
     `(name, op, param, in_dir)`: `op` `div`, `mod`, or None, `param` the parameter naming the
@@ -285,6 +290,8 @@ def pattern_fields(src: str) -> list:
         digits = digits[:-1] if digits.endswith(("x", "d")) else digits
         if digits and (not re.fullmatch(r"\+?[0-9]+", digits) or int(digits) >= 2**64):
             raise ValueError(f"pattern `{src}`: bad format `{fmt}` in `{{{spec}}}`")
+        if digits and int(digits) > 255:            # NAME_MAX
+            raise ValueError(f"pattern `{src}`: width {int(digits)} in `{{{spec}}}`, past the 255 bytes of a file name")
         fields.append((name, op, param, "/" in rest))
     return fields
 
@@ -1879,6 +1886,12 @@ class Check:
         self.loops -= 1
         self.fed_by = outer
 
+    def at_most(self, e, p, most, say):
+        """A count the document shows to be past `most` is refused here, in the walk's words."""
+        n = self.number(e)
+        if isinstance(n, int) and n > most:
+            self.err(p, say(n))
+
     def n_parallel(self, a, p, scope):
         if a.get("join") is False and self.timeline is None:
             self.err(p + ["join"], "a `parallel` not joined outside a timeline: only a timeline's lanes may run on without their parent waiting (V30)")
@@ -1888,6 +1901,9 @@ class Check:
                 self.typed(a[k], p + [k], scope)
         self.expr(a["width"], p + ["width"], scope)
         self.typed(a["width"], p + ["width"], scope)
+        if self.timeline is not None:
+            self.at_most(a["width"], p + ["width"], MAX_MEMBERS,
+                         lambda n: f"parallel `{a['index']}`: width {n}, past the {MAX_MEMBERS} lanes a timeline may start at once")
         nonneg = "from" not in a or self.at_least(a["from"], 0, scope)
         varies = self.varies(a["width"], scope)
         outer = self.under_fed(*(a[k] for k in ("width", "from", "step") if k in a))
@@ -2251,6 +2267,8 @@ class Check:
                 else:
                     self.expr(t["count"], tp + ["count"], scope)
                     self.typed(t["count"], tp + ["count"], scope)
+                    self.at_most(t["count"], tp + ["count"], MAX_MEMBERS,
+                                 lambda n: f"cache `{t['name']}`: count {n}, past the {MAX_MEMBERS} a timeline may have")
             for o, e in enumerate(t.get("order", [])):
                 op = tp + ["order", o]
                 bad = order_reads(e)
@@ -2314,6 +2332,8 @@ class Check:
                 else:
                     self.expr(r["count"], rp + ["count"], scope)
                     self.typed(r["count"], rp + ["count"], scope)
+                    self.at_most(r["count"], rp + ["count"], MAX_MEMBERS,
+                                 lambda n: f"resource `{r['name']}`: count {n}, past the {MAX_MEMBERS} a timeline may have")
         self.workers = set()
         for i, w in enumerate(a.get("workers", [])):
             wp = p + ["workers", i]
@@ -2386,6 +2406,8 @@ class Check:
             if k in keys:
                 self.expr(keys[k], kp + [k], scope)
                 self.typed(keys[k], kp + [k], scope)
+        self.at_most(keys["count"], kp + ["count"], MAX_ITEMS,
+                     lambda n: f"{what}: count {n}, past the {MAX_ITEMS} a key range may have")
         nonneg = "from" not in keys or self.at_least(keys["from"], 0, scope)
         inner = scope.with_index(keys["index"], nonneg, None)
         self.expr(keys["key"], kp + ["key"], inner)
@@ -2503,6 +2525,8 @@ class Check:
             self.err(p + ["name"], f"array `{name}` has the name of a parameter, which `elem` and `len` also read (V32)")
         self.expr(a["count"], p + ["count"], scope)
         self.typed(a["count"], p + ["count"], scope)
+        self.at_most(a["count"], p + ["count"], MAX_ITEMS,
+                     lambda n: f"array `{name}`: count {n}, past the {MAX_ITEMS} an array may have")
         self.expr(a["value"], p + ["value"], scope.with_index(a["index"], True, None))
         scope.arrays.add(name)
 

@@ -2116,6 +2116,33 @@ fn lists(v: &serde_json::Value, key: &str, path: &str) -> anyhow::Result<()> {
     }
 }
 
+/// The most values an `array` holds, keys a key range (`keys`), and blocks or whole chunks a
+/// `chunk_key` hashes: a walk keeps them, so a count is bounded before any of it is taken
+/// (2026-12-30, `schema/README.md` §1; `check.py` holds the same).
+pub const MAX_ITEMS: i64 = 1 << 24;
+/// The most members a cache or a resource has, and lanes a timeline's `parallel` starts.
+pub const MAX_MEMBERS: i64 = 1 << 20;
+
+/// What a checker and the walk say of an `array`'s count past `MAX_ITEMS`.
+pub fn array_past(name: &str, n: i64) -> String {
+    format!("array `{name}`: count {n}, past the {MAX_ITEMS} an array may have")
+}
+
+/// Of a key range's.
+pub fn keys_past(what: &str, n: i64) -> String {
+    format!("{what}: count {n}, past the {MAX_ITEMS} a key range may have")
+}
+
+/// Of a cache's or a resource's (`kind`) `count` past `MAX_MEMBERS`.
+pub fn members_past(kind: &str, name: &str, n: i64) -> String {
+    format!("{kind} `{name}`: count {n}, past the {MAX_MEMBERS} a timeline may have")
+}
+
+/// Of a timeline's `parallel`'s width.
+pub fn lanes_past(index: &str, n: i64) -> String {
+    format!("parallel `{index}`: width {n}, past the {MAX_MEMBERS} lanes a timeline may start at once")
+}
+
 /// Load an AST from JSON text: structural checks only. Semantic rules are `validate::check`.
 /// Its draws' sites are annotated (`sites::annotate`) and then its `group`s spliced away.
 pub fn parse(text: &str) -> anyhow::Result<Ast> {

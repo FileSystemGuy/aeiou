@@ -1133,3 +1133,20 @@ number is not here until the user has accepted it.
   tiers::a_timelines_sums_are_checked_and_a_store_has_no_negative_size failed before (the
   document walked) and passes. A tiered KV dry run at 10 sessions a copy, four interleaved runs
   each, takes 4.45 to 5.13 s of CPU before and 4.62 to 4.95 s after, with the same output.
+
+## 90. a count in a document could panic the process or take memory without end.
+
+- **Where:** runner/aeiou/src/{ast,vm,dryrun,pattern,seq,validate}.rs, schema/check.py,
+  schema/README.md
+- **Found by:** An independent interpreter written from the documents, and random and mutated
+  documents run through both checkers and the walk.
+- **Defect:** An array's or key range's count, a chunk's blocks, and a pattern's width went
+  straight to a reservation or to format!, which panicked or aborted; a cache's count, a
+  resource's count, and a timeline's parallel width grew until the process was killed; a dry run
+  listed every instance before it walked one.
+- **Fix:** Each has a limit (2^24 items, 2^20 members or lanes, a width of 255), refused with
+  the limit and the value, by both checkers where the document shows it and by the walk where it
+  is computed; the dry run finds an instance from its number.
+- **Evidence:** Before: capacity overflow, memory allocation of 17592186044416 bytes failed, and
+  of 6442450944 bytes. bounds.rs's four tests and five cases of test_checkers.py failed before
+  and pass.

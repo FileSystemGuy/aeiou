@@ -69,8 +69,11 @@ def extra(where, name, value):
     return edit
 
 
-def timeline(*nodes, order="run", name="tl"):
-    return {"timeline": {"name": name, "body": list(nodes), **({"order": order} if order != "plan" else {})}}
+TOUCH_MANY = {"touch": {"cache": "c", "keys": {"index": "k", "count": 16777217, "key": 1}}}
+
+
+def timeline(*nodes, order="run", name="tl", **kw):
+    return {"timeline": {"name": name, "body": list(nodes), **({"order": order} if order != "plan" else {}), **kw}}
 
 
 def cond(test, *nodes):
@@ -210,6 +213,17 @@ CASES = {
         {"answered": {"index": "q", "count": 2, "workers": "w", "bind": "got", "body": [
             {"group": {"name": "h", "measure": "h", "body": [{"stat": {"file": obj("o"), "expect": ["ENOENT"]}}]}}]}}]}}]}}),
                                         f"{A}/timeline/body/0/group/body/0/answered/body/0: a `group` in an `answered` body, which only issues its ops on a worker lane (V39)"),
+    # RC4: a count no walk could hold, and a pattern's field wider than a file name
+    "an array of too many": (body({"array": {"name": "xs", "index": "j", "count": 16777217, "value": 1}}),
+                             f"{A}/array/count: array `xs`: count 16777217, past the 16777216 an array may have"),
+    "a key range of too many": (body(timeline(TOUCH_MANY, caches=[{"name": "c"}])),
+                                f"{A}/timeline/body/0/touch/keys/count: touch: count 16777217, past the 16777216 a key range may have"),
+    "a cache and a resource of too many": (body(timeline(caches=[{"name": "c", "count": 1048577}], resources=[{"name": "r", "capacity": 1, "count": 1048577}])),
+                                           f"{A}/timeline/caches/0/count: cache `c`: count 1048577, past the 1048576 a timeline may have"),
+    "a timeline of too many lanes": (body(timeline({"parallel": {"index": "w", "width": 1048577, "body": []}})),
+                                     f"{A}/timeline/body/0/parallel/width: parallel `w`: width 1048577, past the 1048576 lanes a timeline may start at once"),
+    "a field wider than a name": (lambda d: d["namespaces"]["o"].update(pattern="o/{k:0256}"),
+                                  "namespaces/o/pattern: pattern `o/{k:0256}`: width 256 in `{k:0256}`, past the 255 bytes of a file name"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),

@@ -150,6 +150,9 @@ fn blocks(s: &Arc<Seq>, from: i64, to: i64, out: &mut Vec<u8>) {
 /// The chained hashes of `s`'s whole chunks of `per` blocks, `per > 0`.
 pub fn chunk_hashes(s: &Arc<Seq>, per: i64) -> Vec<u64> {
     debug_assert!(per > 0);
+    if s.len < per {
+        return Vec::new();
+    }
     // the left spine, top first
     let mut spine = vec![s.clone()];
     loop {

@@ -2898,6 +2898,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         if per <= 0 {
             return other(format!("{what}: `per` {per}, not positive"));
         }
+        let n = s.len() / per;
+        if n > MAX_ITEMS {
+            return other(format!("{what}: a sequence of {n} whole chunks of {per}, past the {MAX_ITEMS} a walk may hash"));
+        }
+        if n > 0 && per > MAX_ITEMS {
+            return other(format!("{what}: a sequence of {n} whole chunks of {per}, a chunk past the {MAX_ITEMS} blocks a walk may hash"));
+        }
         // a key range asks for the same sequence's keys at every index: the latest first
         if let Some((q, p, keys)) = self.key_memo.last() {
             if Arc::ptr_eq(q, s) && *p == per {
@@ -2957,6 +2964,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let n = self.expr(&keys.count)?.as_int()?;
         if n < 0 {
             return other(format!("{what}: count {n}"));
+        }
+        if n > MAX_ITEMS {
+            return other(keys_past(what, n));
         }
         if from.checked_add(n).is_none() {
             return other(format!("{what}: {n} keys from {from} pass 2^63-1"));
@@ -4091,6 +4101,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if count < 0 {
                         return other(format!("cache `{}`: count {count}", t.name));
                     }
+                    if count > MAX_MEMBERS {
+                        return other(members_past("cache", &t.name, count));
+                    }
                     members.insert((t.name.as_str(), "", 0), count);
                     for m in 0..count {
                     let capacity = match &t.capacity {
@@ -4161,6 +4174,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     };
                     if count < 0 {
                         return other(format!("resource `{}`: count {count}", r.name));
+                    }
+                    if count > MAX_MEMBERS {
+                        return other(members_past("resource", &r.name, count));
                     }
                     members.insert(("", r.name.as_str(), 0), count);
                     for m in 0..count {
@@ -4539,6 +4555,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if n < 0 {
                     return other(format!("array `{name}`: count {n}"));
                 }
+                if n > MAX_ITEMS {
+                    return other(array_past(name, n));
+                }
                 self.frames.push(Frame { name: index, idx: 0, from: 0, step: 1, iters: n, loader: false, fork: false });
                 self.depth = self.frames.len();
                 let mut got = Vec::with_capacity(n as usize);
@@ -4588,6 +4607,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let width = self.expr(width)?.as_int()?;
                 if width < 0 {
                     return other(format!("parallel `{index}`: width {width}"));
+                }
+                if width > MAX_MEMBERS && self.tl.is_some() {
+                    return other(lanes_past(index, width));
                 }
                 // its index's values, `from + step × k` (contract 0.31)
                 let from = match from {
