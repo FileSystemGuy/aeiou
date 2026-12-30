@@ -46,7 +46,7 @@ RUNNER_SET = ("replicas", "gpus", "hosts", "host_ranks")
 # 0.34 and 0.35 below it.
 SINCE: list = [
     ("0.37", "a `compute`'s `recompute`", lambda ast: _any_node(ast, lambda k, a: k == "compute" and "recompute" in a)),
-    ("0.37", "a `demand_now`", lambda ast: _has_key(ast.get("actors", {}), "demand_now")),
+    ("0.37", "a `demand_now`", lambda ast: _uses(ast, "demand_now", "actors")),
     ("0.37", "a timeline's `window`", lambda ast: _any_node(ast, lambda k, a: k == "timeline" and "window" in a)),
     ("0.37", "a store of `present: touch` in a measured group", lambda ast: _any_node(ast, lambda k, a: k == "group" and "measure" in a and _any_node(
         {"actors": {"x": {"body": a["body"]}}}, lambda k2, a2: k2 == "store" and a2.get("present") == "touch"))),
@@ -56,27 +56,38 @@ SINCE: list = [
     ("0.40", "a document's `sites`", lambda ast: "sites" in ast),
     ("0.41", "a `hook`", lambda ast: _any_node(ast, lambda k, a: k == "hook")),
     ("0.41", "an `emit`", lambda ast: _any_node(ast, lambda k, a: k == "emit")),
-    ("0.41", "a `clock`", lambda ast: _has_key(ast.get("actors", {}), "clock")),
-    ("0.41", "a `word`", lambda ast: _has_key(ast.get("actors", {}), "word")),
+    ("0.41", "a `clock`", lambda ast: _uses(ast, "clock", "actors")),
+    ("0.41", "a `word`", lambda ast: _uses(ast, "word", "actors")),
     ("0.41", "a namespace's `content`", lambda ast: any("content" in n for n in ast.get("namespaces", {}).values())),
-    ("0.41", "`hosts` or `host_ranks`", lambda ast: _reads_param(ast, ("hosts", "host_ranks"))),
+    ("0.41", "`hosts` or `host_ranks`", lambda ast: any(
+        _reads_param(ast.get(m, {}), ("hosts", "host_ranks"), names=True) for m in ("params", "datasets", "namespaces", "actors"))),
     ("0.42", "an `access`", lambda ast: _any_node(ast, lambda k, a: k == "access")),
-    ("0.42", "a `permute`", lambda ast: _has_key(ast.get("actors", {}), "permute")),
+    ("0.42", "a `permute`", lambda ast: _uses(ast, "permute", "actors")),
     ("0.42", "a content's `field`", lambda ast: any(reads_field(n.get("content", {}).get("word"))
                                                     for n in ast.get("namespaces", {}).values())),
-    ("0.43", "a `name_matches`", lambda ast: _has_key(ast.get("actors", {}), "name_matches") or _has_key(ast.get("namespaces", {}), "name_matches")),
-    ("0.43", "a `table`", lambda ast: _has_key(ast.get("actors", {}), "table") or _has_key(ast.get("namespaces", {}), "table")),
+    ("0.43", "a `name_matches`", lambda ast: _uses(ast, "name_matches", "actors", "namespaces")),
+    ("0.43", "a `table`", lambda ast: _uses(ast, "table", "actors", "namespaces")),
 ]
 
 
-def _reads_param(v, names) -> bool:
-    """Whether `v` anywhere reads one of the parameters `names` (`{param: NAME}`)."""
+def name_map(key: str, v) -> bool:
+    """Whether `v`, the value of the key `key`, is keyed by names a person chose, never by an
+    expression's kind: an object handle's or a namespace's `fields`, a `publish`'s or `demand`'s
+    `values`. A search for a kind skips such a map's keys (RC2: a field named `clock` was taken
+    for the run's), as it does the names of the document's own maps (`params`, `datasets`,
+    `namespaces`, `actors`), which its caller says."""
+    return key in ("fields", "values") and isinstance(v, dict)
+
+
+def _reads_param(v, params, names=False) -> bool:
+    """Whether `v` anywhere reads one of the parameters `params` (`{param: NAME}`); `names` when
+    `v` itself is keyed by names (`name_map`)."""
     if isinstance(v, list):
-        return any(_reads_param(x, names) for x in v)
+        return any(_reads_param(x, params) for x in v)
     if isinstance(v, dict):
-        if len(v) == 1 and v.get("param") in names:
+        if not names and len(v) == 1 and v.get("param") in params:
             return True
-        return any(_reads_param(x, names) for x in v.values())
+        return any(_reads_param(x, params, not names and name_map(k, x)) for k, x in v.items())
     return False
 
 
@@ -106,13 +117,19 @@ def unbound_draws(ast: dict) -> list:
     return sorted(out)
 
 
-def _has_key(v, key: str) -> bool:
-    """Whether an object anywhere in `v` has the key `key` alone: an expression of that kind."""
+def _has_key(v, key: str, names=False) -> bool:
+    """Whether an object anywhere in `v` has the key `key` alone: an expression of that kind;
+    `names` when `v` itself is keyed by names (`name_map`). As the runner's `clock::has_key`."""
     if isinstance(v, list):
         return any(_has_key(x, key) for x in v)
     if isinstance(v, dict):
-        return (len(v) == 1 and key in v) or any(_has_key(x, key) for x in v.values())
+        return (not names and len(v) == 1 and key in v) or any(_has_key(x, key, not names and name_map(k, x)) for k, x in v.items())
     return False
+
+
+def _uses(ast: dict, key: str, *maps) -> bool:
+    """Whether an expression of kind `key` stands in one of the document's `maps`."""
+    return any(_has_key(ast.get(m, {}), key, names=True) for m in maps)
 
 
 def _any_node(ast: dict, test) -> bool:
@@ -541,14 +558,14 @@ def clock_names(ast: dict) -> dict:
     return timed
 
 
-def clock_read(v, timed):
+def clock_read(v, timed, names=False):
     """V46: what in `v` reads the run's clock, in the document's words (`clock`, or a name of
-    `timed`), or None."""
+    `timed`), or None; `names` when `v` itself is keyed by names (`name_map`)."""
     if isinstance(v, list):
         return next((r for r in (clock_read(x, timed) for x in v) if r), None)
     if not isinstance(v, dict):
         return None
-    if len(v) == 1:
+    if not names and len(v) == 1:
         k, a = next(iter(v.items()))
         if k == "clock":
             return "clock"
@@ -556,7 +573,7 @@ def clock_read(v, timed):
             return a
         if k == "at" and isinstance(a, dict) and a.get("ref") in timed:
             return a["ref"]
-    return next((r for r in (clock_read(x, timed) for x in v.values()) if r), None)
+    return next((r for r in (clock_read(x, timed, not names and name_map(k, x)) for k, x in v.items()) if r), None)
 
 
 def clock_combined(v, timed):
@@ -1348,10 +1365,10 @@ class Check:
                         field(kind, a, key, v, p + [key], tl)
 
         def field(kind, a, key, v, p, in_tl):
-            if in_tl and _has_key(v, "clock"):
+            if in_tl and _has_key(v, "clock", name_map(key, v)):
                 self.err(p, "clock: inside a timeline, whose lanes have a planned clock (`now`) and measured groups (V46)")
                 return
-            read = clock_read(v, timed)
+            read = clock_read(v, timed, name_map(key, v))
             if not read:
                 return
             if (kind, key) not in (("let", "value"), ("emit", "value")):

@@ -248,12 +248,26 @@ pub fn names(actors: &Value) -> HashMap<String, i64> {
     timed
 }
 
+/// Whether `v`, the value of the key `key`, is keyed by names a person chose, never by an
+/// expression's kind: an object handle's or a namespace's `fields`, a `publish`'s or `demand`'s
+/// `values`. A search for a kind skips such a map's keys (RC2: a field named `clock` was taken
+/// for the run's), as it does the names of the document's own maps (`params`, `datasets`,
+/// `namespaces`, `actors`), which its caller says. As `schema/check.py`'s `name_map`.
+fn name_map(key: &str, v: &Value) -> bool {
+    matches!(key, "fields" | "values") && v.is_object()
+}
+
 /// What in `v` reads the clock, in the document's words (`clock`, or a name of `timed`).
 pub fn read(v: &Value, timed: &HashMap<String, i64>) -> Option<String> {
+    read_in(v, timed, false)
+}
+
+/// `read`; `names` when `v` itself is keyed by names (`name_map`).
+fn read_in(v: &Value, timed: &HashMap<String, i64>, names: bool) -> Option<String> {
     match v {
         Value::Array(a) => a.iter().find_map(|x| read(x, timed)),
         Value::Object(o) => {
-            if o.len() == 1 {
+            if o.len() == 1 && !names {
                 let (k, a) = o.iter().next().unwrap();
                 match (k.as_str(), a) {
                     ("clock", _) => return Some("clock".into()),
@@ -268,7 +282,7 @@ pub fn read(v: &Value, timed: &HashMap<String, i64>) -> Option<String> {
                     _ => {}
                 }
             }
-            o.values().find_map(|x| read(x, timed))
+            o.iter().find_map(|(k, x)| read_in(x, timed, !names && name_map(k, x)))
         }
         _ => None,
     }
@@ -322,30 +336,36 @@ pub fn degree(v: &Value, timed: &HashMap<String, i64>) -> i64 {
     }
 }
 
-/// Whether an object anywhere in `v` has the key `key` alone: an expression of that kind. As
-/// `schema/check.py`'s `_has_key`.
-pub fn has_key(v: &Value, key: &str) -> bool {
+/// Whether an object anywhere in `v` has the key `key` alone: an expression of that kind;
+/// `names` when `v` itself is keyed by names (`name_map`). As `schema/check.py`'s `_has_key`.
+fn has_key(v: &Value, key: &str, names: bool) -> bool {
     match v {
-        Value::Array(a) => a.iter().any(|x| has_key(x, key)),
-        Value::Object(o) => (o.len() == 1 && o.contains_key(key)) || o.values().any(|x| has_key(x, key)),
+        Value::Array(a) => a.iter().any(|x| has_key(x, key, false)),
+        Value::Object(o) => (!names && o.len() == 1 && o.contains_key(key)) || o.iter().any(|(k, x)| has_key(x, key, !names && name_map(k, x))),
         _ => false,
     }
 }
 
-/// Whether `v` anywhere reads one of the parameters `names` (`{param: NAME}`). As
-/// `schema/check.py`'s `_reads_param`.
-pub fn reads_param(v: &Value, names: &[&str]) -> bool {
-    match v {
-        Value::Array(a) => a.iter().any(|x| reads_param(x, names)),
-        Value::Object(o) => {
-            (o.len() == 1 && o.get("param").and_then(|p| p.as_str()).is_some_and(|p| names.contains(&p))) || o.values().any(|x| reads_param(x, names))
+/// Whether an expression of kind `key` stands in one of the document `doc`'s `maps`. As
+/// `schema/check.py`'s `_uses`.
+pub fn uses(doc: &Value, key: &str, maps: &[&str]) -> bool {
+    maps.iter().any(|m| has_key(&doc[*m], key, true))
+}
+
+/// Whether the document `doc` anywhere reads one of the parameters `params` (`{param: NAME}`).
+/// As `schema/check.py`'s `_reads_param` over the document's maps.
+pub fn reads_param(doc: &Value, params: &[&str]) -> bool {
+    fn walk(v: &Value, params: &[&str], names: bool) -> bool {
+        match v {
+            Value::Array(a) => a.iter().any(|x| walk(x, params, false)),
+            Value::Object(o) => {
+                (!names && o.len() == 1 && o.get("param").and_then(|p| p.as_str()).is_some_and(|p| params.contains(&p)))
+                    || o.iter().any(|(k, x)| walk(x, params, !names && name_map(k, x)))
+            }
+            _ => false,
         }
-        _ => false,
     }
-}
-
-fn has_clock(v: &Value) -> bool {
-    has_key(v, "clock")
+    ["params", "datasets", "namespaces", "actors"].iter().any(|m| walk(&doc[*m], params, true))
 }
 
 /// V46's refusals of the document `doc`, each `path: message` with the document's path.
@@ -394,11 +414,11 @@ fn stmts(nodes: &[Value], path: &[String], in_tl: bool, timed: &HashMap<String, 
 #[allow(clippy::too_many_arguments)]
 fn field(kind: &str, a: &serde_json::Map<String, Value>, key: &str, v: &Value, p: &[String], in_tl: bool, timed: &HashMap<String, i64>, out: &mut Vec<String>) {
     let at = p.join("/");
-    if in_tl && has_clock(v) {
+    if in_tl && has_key(v, "clock", name_map(key, v)) {
         out.push(format!("{at}: clock: inside a timeline, whose lanes have a planned clock (`now`) and measured groups (V46)"));
         return;
     }
-    let Some(what) = read(v, timed) else { return };
+    let Some(what) = read_in(v, timed, name_map(key, v)) else { return };
     if !matches!((kind, key), ("let", "value") | ("emit", "value")) {
         out.push(format!("{at}: reads the clock (`{what}`): a clock's value reaches only an `emit` (V46)"));
         return;

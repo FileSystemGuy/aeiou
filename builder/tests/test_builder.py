@@ -3227,3 +3227,21 @@ def test_hooks_emits_the_clock_and_a_content_serialize_validate_and_are_contract
     bad["actors"]["gpu"]["body"][3]["write"]["len"] = {"ref": "t0"}
     with pytest.raises(BuildError, match=r"reads the clock \(`t0`\): a clock's value reaches only an `emit` \(V46\)"):
         validate(bad)
+
+
+# ---- RC2 ----
+
+def test_a_name_that_is_an_expressions_kind_is_a_name():
+    """The searches for a kind (a version's constructs, V46's clock, whether a body draws) skip the
+    maps whose keys are names: a field `ref` given a binding had crashed the build (`unhashable
+    type`), and an only actor named `draw` had been given `sites`. The checkers' own cases are
+    `refusals.json`'s."""
+    w = Workload("t")
+    ns = w.namespace("o", pattern="o/{ref}", fields={"ref": "int"}, size=1, seed=1)
+    with w.actor("draw") as a:
+        q = a.let("q", 3)
+        a.stat(ns.object(ref=q))
+        t0 = a.let("t0", clock())
+        a.emit("e", clock() - t0, "max")
+    ast = w.build()
+    assert ast["ast"] == "0.41" and "sites" not in ast

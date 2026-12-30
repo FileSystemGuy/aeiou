@@ -606,7 +606,7 @@ class Workload:
         ast["actors"] = {k: _ast_deep(v) for k, v in self._actors.items()}
         # a draw in a body is keyed by the name of the binding that holds it (contract 0.40,
         # brief item 91), so a statement added around it moves nothing; V45 refuses one outside
-        if _has_site(ast["actors"]):
+        if _has_site(ast["actors"], names=True):
             ast = {**{k: v for k, v in ast.items() if k not in ("params", "datasets", "namespaces", "actors")}, "sites": "binding",
                    **{k: ast[k] for k in ("params", "datasets", "namespaces", "actors") if k in ast}}
         # the lowest contract version that holds what the abstract uses (brief item 80), so an
@@ -760,7 +760,8 @@ def _ast_value(v):
 
 def _has_site(x, names=False) -> bool:
     """Whether a draw, `pick`, or `fresh` stands anywhere in `x` (the actors' bodies): an object
-    of that one key, an object handle's fields and a publish's values being names."""
+    of that one key, an object handle's fields and a publish's values being names, and with
+    `names` the keys of `x` itself (the actors')."""
     if isinstance(x, list):
         return any(_has_site(v) for v in x)
     if isinstance(x, dict):

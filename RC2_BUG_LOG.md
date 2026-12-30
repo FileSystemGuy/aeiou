@@ -1031,3 +1031,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It walks the key, the close, and the body.
 - **Evidence:** Accepted by the runner and refused by check.py before; refused by both after. No
   committed abstract draws there.
+
+## 92. A field, a namespace, or an actor named for an expression's kind was taken for the expression
+
+- **Where:** `schema/check.py`, `name_map`, `_reads_param`; `runner/aeiou/src/clock.rs`;
+  `builder/aeiou/builder.py`, `_has_site`.
+- **Found by:** Review with documents whose names are `ref`, `clock`, and the like.
+- **Defect:** The walks looked for a key anywhere, names a person chose among them.
+- **Fix:** They tell a map of names from an expression.
+- **Evidence:** A field named `ref` crashed check.py and others were refused for their version
+  before; accepted after, 10 cases.
