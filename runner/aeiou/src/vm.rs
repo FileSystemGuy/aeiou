@@ -651,9 +651,11 @@ fn lane_files(open: &mut HashMap<Arc<str>, FileState>, by: OpenedBy) {
 }
 
 impl FileState {
-    /// A write at the position, or an `APPEND` one at the end, ended at `end`.
-    fn wrote_to(&mut self, end: i64) {
-        self.pos = end;
+    /// A write at the position (none `positioned`), or an `APPEND` one at the end, ended at `end`.
+    fn wrote_to(&mut self, end: i64, positioned: bool) {
+        if !positioned {
+            self.pos = end;
+        }
         if let Some(e) = &mut self.append {
             *e = end;
         }
@@ -4900,13 +4902,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         };
         let Some((off, bytes)) = next else {
             let Some(Cont::Io(io)) = self.stack.pop() else { unreachable!() };
-            if !io.positioned {
-                let st = self.open.get_mut(&io.path).unwrap();
-                match io.kind {
-                    OpKind::Write if io.len > 0 => st.wrote_to(io.off),
-                    OpKind::Write => {} // no byte moved: nor did the position
-                    _ => st.pos = io.off,
-                }
+            let st = self.open.get_mut(&io.path).unwrap();
+            match io.kind {
+                OpKind::Write if io.len > 0 => st.wrote_to(io.off, io.positioned),
+                OpKind::Write => {} // no byte moved: nor did the position
+                _ if !io.positioned => st.pos = io.off,
+                _ => {}
             }
             return Ok(None);
         };
@@ -5100,9 +5101,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Some(e) => not_negative("write: repeat", self.expr(e)?.as_int()?)?,
                     None => 1,
                 };
-                // `APPEND` puts each write at the file's end, wherever the position is
+                if let Some(o) = positioned {
+                    past_end(OpKind::Write, o, len)?;
+                }
+                // `APPEND` puts each write at the file's end, wherever the position is and
+                // whatever offset it states: Linux's `pwrite` ignores it on such an open
                 let end = st.append.map(|e| if st.as_written.is_some() { self.written.get(&t.path).copied().unwrap_or(e) } else { e });
-                let off = positioned.or(end).unwrap_or(st.pos);
+                let off = end.or(positioned).unwrap_or(st.pos);
                 past_end(OpKind::Write, off, len)?;
                 if n == 0 {
                     return Ok(None);
@@ -5111,8 +5116,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if st.as_written.is_some() {
                         self.add_written(t.path.clone(), off, len);
                     }
-                    if positioned.is_none() && len > 0 {
-                        self.open.get_mut(&t.path).unwrap().wrote_to(off + len);
+                    if len > 0 {
+                        self.open.get_mut(&t.path).unwrap().wrote_to(off + len, positioned.is_some());
                     }
                     return self.emit(OpKind::Write, t, None, off, len, len, 0, expect, positioned.is_some());
                 }

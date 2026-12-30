@@ -340,6 +340,8 @@ fn a_shared_object_s_size_is_the_furthest_writer_s_and_refused_where_that_is_not
             (rw.clone(), plus(json!({"ftruncate": {"file": f, "len": id}}))),
             (rw.clone(), seeks),
             (json!(["RDWR", "CREAT", "APPEND"]), vec![w(json!({"len": 100}))]),
+            // an offset it states is not where it goes (RC5)
+            (json!(["RDWR", "CREAT", "APPEND"]), vec![w(json!({"len": 100, "offset": 0}))]),
         ] {
             let e = run(json!(7), flags.clone(), unlike.clone(), op).unwrap_err();
             assert!(e.contains(what) && e.contains("every instance writes this as_written object"), "{unlike:?}: {e}");

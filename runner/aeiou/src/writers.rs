@@ -81,8 +81,10 @@ enum By {
     Guard(String),
 }
 
-/// Where a write is: at an offset it states, at one the statement just before it gives (an
-/// `lseek` from `SET`, or the file's `open`, its start), or at the file's position.
+/// Where a write is: at an offset it states whatever the open (a truncate, a fallocate), at one
+/// that holds but on an `APPEND` open, whose writes go to the end (a `write`'s own, or the one the
+/// statement just before it gives: an `lseek` from `SET`, or the file's `open`, its start), or at
+/// the file's position.
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     Stated,
@@ -669,7 +671,7 @@ impl<'a> Scan<'a> {
                     let same = |f: &Handle| format!("{f:?}") == format!("{file:?}");
                     // the statement before says where its file's position is
                     let (at, from) = match i.checked_sub(1).map(|i| &nodes[i]) {
-                        _ if offset.is_some() => (At::Stated, offset.as_ref()),
+                        _ if offset.is_some() => (At::Sought, offset.as_ref()),
                         Some(Node::Lseek { file: f, offset, whence: Whence::SET }) if same(f) => (At::Sought, Some(offset)),
                         Some(Node::Open { file: f, .. }) if same(f) => (At::Sought, None),
                         _ => (At::Position, None),

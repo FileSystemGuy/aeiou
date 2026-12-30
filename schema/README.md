@@ -172,7 +172,7 @@ backend*), `params`, `datasets`, `namespaces`, `actors`, `provenance`.
 | `close`, `fstat`, `stat`, `fsync`, `fdatasync`, `unlink` `{file, expect}` | |
 | `access {file, mode, expect}` | **Contract 0.42 (2026-12-15, V50; `DESIGN_REVIEW.md` §3.100, "Contract 0.42 proposed", P1; brief item 88):** `access(2)` of the handle's path, open or not: `mode` `[F_OK]`, whether it exists, or some of `R_OK`, `W_OK`, `X_OK`. Changes nothing. Issued inline under the event-loop backends (no ring or AIO call takes it); on a namespace in an object store a `HEAD`, as `stat`. |
 | `read {file, len, offset, repeat, expect}` | With `offset`: positioned (`pread`), file position unchanged. Without: sequential from the current position. `repeat: until_eof` issues reads of `len` until the known size is exhausted, including the terminating short or zero-length read; each returned count is checked against the computed size. |
-| `write {file, len, offset, repeat, expect}` | As `read`, without `until_eof`. |
+| `write {file, len, offset, repeat, expect}` | As `read`, without `until_eof`. On a file opened with `APPEND` it goes to the end, whatever `offset` it states. |
 | `lseek {file, offset, whence}` | `SET`, `CUR`, `END`. |
 | `ioctl {file, request, expect}` | `TCGETS` (Python's isatty check), `FIONREAD`, `BLKGETSIZE64`. |
 | `fadvise {file, advice, offset, len, expect}` | `posix_fadvise` on an open file: `NORMAL RANDOM SEQUENTIAL WILLNEED DONTNEED NOREUSE`; `len` 0 or absent means to EOF. `WILLNEED` starts readahead on NFS, and pyarrow issues one before every coalesced read (0.2). |

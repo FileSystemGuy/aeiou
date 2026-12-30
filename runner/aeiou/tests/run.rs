@@ -2147,6 +2147,21 @@ fn a_write_of_no_bytes_leaves_the_size_and_the_position() {
     }
 }
 
+/// A `write` that states an offset on an `APPEND` open goes to the file's end all the same, as
+/// Linux's `pwrite` does, and leaves the position (RC5: it was planned at its offset).
+#[test]
+fn a_positioned_write_on_an_append_open_goes_to_the_end() {
+    use serde_json::json;
+    let f = json!({"ref": "f"});
+    runs_as_planned("append-positioned", json!([
+        {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}},
+        {"open": {"file": f, "flags": ["RDWR", "CREAT", "APPEND"]}}, {"write": {"file": f, "len": 3000}},
+        {"lseek": {"file": f, "offset": 10, "whence": "SET"}}, {"write": {"file": f, "len": 500, "offset": 0}},
+        {"write": {"file": f, "len": 200, "offset": 100000, "repeat": 2}}, {"read": {"file": f, "len": 90}},
+        {"write": {"file": f, "len": 70}}, {"lseek": {"file": f, "offset": 0, "whence": "SET"}},
+        {"read": {"file": f, "len": 1024, "repeat": "until_eof"}}, {"close": {"file": f}}]));
+}
+
 /// A directory has a position too: a second `readdir` of one open finds the end, and an `lseek`
 /// to 0 (`rewinddir`) or another open starts it again (RC3: the dry run gave every listing the
 /// whole directory, and the run blamed the corpus). Another position of a listed directory is the

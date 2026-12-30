@@ -510,3 +510,18 @@ A fix that moves a published number is not here until the user has accepted it.
   read, 0 of 4096 bytes) and passes under every backend. aeiou-catalog's check finds the shapes
   of dcp-save, diskann-build, and the IO500 class unmoved; lmcache-shared-fs was not checked
   (stopped for memory).
+
+## 45. A write with an offset on an APPEND open was planned at its offset
+
+- **Where:** runner/aeiou/src/vm.rs, writers.rs; runner/REFERENCE.md; schema/README.md;
+  man/aeiou-abstract.7.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC3 104); generated
+  programs
+- **Defect:** Linux's pwrite on an O_APPEND descriptor writes at the end of the file whatever
+  the offset. Both checkers and the dry run passed the plan at the offset, the file came out
+  larger, and a read after it failed.
+- **Fix:** It is planned at the end, under every backend, and the position stays. No committed
+  abstract opens with APPEND.
+- **Evidence:** run::a_positioned_write_on_an_append_open_goes_to_the_end and the writers test
+  failed before and pass after. A traced pwrite on an O_APPEND file replays at the end under
+  four backends.

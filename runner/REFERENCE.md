@@ -849,7 +849,10 @@ each is a recorded decision and the golden tests pin them.
   `write` without `offset` uses and advances it; `lseek` moves it. Under `APPEND` a `write`
   without `offset` goes to the end as known, wherever the position is, and leaves the position
   after it, as the kernel does (2026-12-29, RC3: the position was the end from the open, so a read
-  before any write was planned at the end). A directory's position is its listing: `readdir`
+  before any write was planned at the end). One with an `offset` goes to the end too and leaves the
+  position, as Linux's `pwrite` on such an open does under every backend (2026-12-30, RC5: it was
+  planned at its offset, and the file was not the one the plan read back); the op's offset is
+  where it goes. A directory's position is its listing: `readdir`
   leaves it at the end, where another gives no entry, until an `lseek` to 0 (`SET`) or another
   `open`; any other `lseek` of a listed directory is refused, its positions being the file
   system's own (2026-12-29, RC3: each `readdir` was planned as the whole listing). A read's expected count is
