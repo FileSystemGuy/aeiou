@@ -757,3 +757,22 @@ fn a_groups_d_by_the_runs_log_ends_with_its_joined_bodies() {
     assert_eq!((&r.total.groups["load"], &r.total.groups["own"]), (&vec![(0, 0); 3], &vec![(0, 0); 3]));
     assert!(text(&r).contains("group load: n=3  floor (planned D) p50 0.000 s"), "{}", text(&r));
 }
+
+/// The walk of a timeline of run order ends a nested measured group once the bodies it joined
+/// itself have, as the executor does (`exec.rs`, the same case), not once the outer group's have
+/// too (RC2 review: the op after the inner group waited for the outer's body, 100 ns, where the
+/// inner's took 10).
+#[test]
+fn a_nested_groups_end_waits_in_the_walk_for_its_own_joined_bodies() {
+    let joined = |id: i64| json!({"submit": {"workers": "w", "join": true, "body": [stat(json!(id))]}});
+    let group = |name: &str, body: Value| json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}});
+    for (a, b, after_inner, after_outer) in [(100, 10, 10, 100)] {
+        let body = json!([group("outer", json!([joined(1), group("inner", json!([joined(2)])), stat(json!(4))])), stat(json!(3))]);
+        let text = doc(Some("run"), body).replace("\"lanes\":1", "\"lanes\":2");
+        let mut p = Plan::new(model_of(text), "gpu", 0, 1);
+        let lat = |r: &Record, _: i64| match &*r.path { "d/1" => a, "d/2" => b, _ => 1 };
+        let (ops, ..) = simulate_fed(&mut p, &TimelineOpts { keep_going: true, ..Default::default() }, lat).unwrap_or_else(|e| panic!("{e:#}"));
+        let at = |path: &str| ops.iter().find(|o| &*o.record.path == path).map(|o| (o.record.plan, o.issued)).unwrap();
+        assert_eq!((at("d/4"), at("d/3")), ((after_inner, after_inner), (after_outer, after_outer)), "bodies of {a} and {b} ns");
+    }
+}

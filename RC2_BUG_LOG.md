@@ -1419,3 +1419,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It runs the command, held to 1 MiB a file.
 - **Evidence:** Passes; without the check it can write 1 MiB a file at most, as shown for the
   state's test.
+
+## 135. A joined body of an outer measured group ended an inner group's wait
+
+- **Where:** `runner/aeiou/src/exec.rs`, `JoinBodies`; `vm.rs`, `Lane::bodies`.
+- **Found by:** Review of nested measured groups.
+- **Defect:** The bodies a group waits for were counted without saying whose they are: the run
+  ended the inner wait early, and the walk held it for the outer's too.
+- **Fix:** Each body carries its group.
+- **Evidence:** The inner time was 143 µs of a true 173 ms under `sync` before; 173 ms after,
+  under every backend.

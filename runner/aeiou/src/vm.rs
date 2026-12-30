@@ -976,12 +976,13 @@ struct Lane<'m, 'a> {
     parked: bool,
     /// Its op is in the run and its completion not yet fed (contract 0.30): out of the heap.
     flight: bool,
-    /// Under run order: a body submitted with `join`, the lane whose span waits for it; and,
-    /// on that lane, such bodies not yet ended, the latest clock one ended at, and whether
-    /// the lane stands at its span's end waiting for them.
-    span_parent: Option<usize>,
-    bodies: usize,
-    bodies_until: i64,
+    /// A body submitted with `join`: the lane whose span waits for it, and that span's depth
+    /// among the lane's; and, on that lane, for each span it is in (outermost first, one a
+    /// `gstack` entry, or one more while it stands at a span's end), such bodies not yet ended
+    /// and the latest clock one ended at, each span waiting for its own alone; and whether the
+    /// lane stands at its innermost span's end, or at an `answered`, waiting for them.
+    span_parent: Option<(usize, usize)>,
+    bodies: Vec<(usize, i64)>,
     span_wait: bool,
     /// At the same planned time, the order of the lane's kind: 0 an eviction lane (contract
     /// 0.19), before the others; 1 a lane of the timeline's body; 2 a worker lane (contract
@@ -1124,7 +1125,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.victim_member = w.2;
             kid.keep = keep.then_some(KeepSlot { w, kept: false });
             kid.start(snap.body);
-            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None, ended: None });
+            self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None, ended: None });
             let l = self.lanes.len() - 1;
             self.begin(l);
         }
@@ -1687,7 +1688,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         // a lane not ended and in no queue would be dropped: never a walk's end
                         if let Some((l, x)) = run.lanes.iter().enumerate().find(|(_, x)| x.vm.is_some()) {
                             bail!("timeline `{}`: lane {l} has not ended and nothing will step it (waiting on {} bodies, {} sub-actors, parked {}, in flight {})",
-                                  g.name, x.bodies, x.wait, x.parked, x.flight);
+                                  g.name, x.bodies.iter().map(|b| b.0).sum::<usize>(), x.wait, x.parked, x.flight);
                         }
                         return Ok(TlStep::End);
                     }
@@ -1800,7 +1801,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let mut kkey = key.clone();
                         kkey.push(k);
                         let exec = (1, run.lanes.len() as i64, 0);
-                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec, joined: None, ended: None });
+                        run.lanes.push(Lane { vm: Some(Box::new(kid)), key: kkey, parent: join.then_some(cur), forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 1, exec, joined: None, ended: None });
                         let l = run.lanes.len() - 1;
                         run.ready(l);
                     }
@@ -1846,15 +1847,18 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         n.lock().unwrap().push(TlNote::Submit { parent: run.lanes[cur].exec, worker: exec, workers: wi, name: Arc::from(name), staging: run.workers[wi].2, join, plan: clock });
                     }
                     let joined = join.then_some(run.lanes[cur].exec);
-                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 2, exec, joined, ended: None });
+                    run.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![wi as i64, ord], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 2, exec, joined, ended: None });
                     let l = run.lanes.len() - 1;
                     if join {
-                        run.lanes[l].span_parent = Some(cur);
-                        run.lanes[cur].bodies += 1;
+                        // V36 holds that it is in a span
+                        let depth = run.lanes[cur].bodies.len() - 1;
+                        run.lanes[l].span_parent = Some((cur, depth));
+                        run.lanes[cur].bodies[depth].0 += 1;
                     }
                     run.begin(l);
                 }
                 S::SpanBegin(name, staging, keyed) => {
+                    run.lanes[cur].bodies.push((0, i64::MIN));
                     let judged = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
                         v.gstack.push((name, v.clock, v.dclock, keyed));
@@ -1876,13 +1880,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 S::AnswerWait => {
                     // an `answered` binds once its bodies have ended (contract 0.34): the lane
                     // waits for the bodies its span joined so far, as at the span's end
-                    if run.lanes[cur].bodies > 0 {
+                    if run.lanes[cur].bodies.last().is_some_and(|b| b.0 > 0) {
                         run.lanes[cur].span_wait = true;
                         run.cur = None;
                     }
                 }
                 S::SpanEnd => {
-                    let waits = run.lanes[cur].bodies > 0;
+                    // for the bodies it joined itself; an enclosing span's are its own to wait for
+                    let waits = run.lanes[cur].bodies.last().is_some_and(|b| b.0 > 0);
                     let demand = {
                         let v = run.lanes[cur].vm.as_mut().unwrap();
                         let (m, c, d, keyed) = v.gstack.pop().expect("a span's end follows its begin");
@@ -1912,6 +1917,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     if waits {
                         run.lanes[cur].span_wait = true;
                         run.cur = None;
+                    } else {
+                        run.lanes[cur].bodies.pop();
                     }
                 }
                 S::End => {
@@ -1967,15 +1974,20 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     run.cur = None;
                     let (parent, exec, span_parent) = (lane.parent, lane.exec, lane.span_parent);
-                    if let Some(p) = span_parent {
+                    if let Some((p, depth)) = span_parent {
                         let waits = &mut run.lanes[p];
-                        waits.bodies -= 1;
-                        waits.bodies_until = waits.bodies_until.max(end);
-                        if waits.bodies == 0 && waits.span_wait {
+                        let b = &mut waits.bodies[depth];
+                        *b = (b.0 - 1, b.1.max(end));
+                        let (left, until) = *b;
+                        if left == 0 && waits.span_wait && depth + 1 == waits.bodies.len() {
                             waits.span_wait = false;
                             let v = waits.vm.as_mut().expect("a lane waiting for its span's bodies has not ended");
-                            v.clock = v.clock.max(waits.bodies_until);
-                            waits.bodies_until = i64::MIN;
+                            v.clock = v.clock.max(until);
+                            // at the span's end, or at an `answered` inside it
+                            match waits.bodies.len() > v.gstack.len() {
+                                true => drop(waits.bodies.pop()),
+                                false => waits.bodies[depth].1 = i64::MIN,
+                            }
                             // the group that waited is over now, its lane where it stood
                             if let Some((m, c, d)) = waits.ended.take() {
                                 v.judged_instance(&mut run.shared.lock().unwrap(), m, c, d);
@@ -3877,7 +3889,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 main.clock = -history;
                 main.dclock = -history;
                 main.push_body(body);
-                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: 0, bodies_until: i64::MIN, span_wait: false, class: 1, exec: (1, 0, 0), joined: None, ended: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
+                let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 1, exec: (1, 0, 0), joined: None, ended: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
                     fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::default() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));

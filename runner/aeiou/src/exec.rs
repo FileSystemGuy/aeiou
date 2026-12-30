@@ -16,8 +16,8 @@
 //! are staged from when it is submitted until each write completes: past the workers'
 //! `staging`, a would-be drop (a gate failure: the plan never drops a submitted store).
 //! A body submitted with `join` (contract 0.26) is waited for by the span it was submitted in:
-//! the span's end is a join of those bodies, as a joined fork's is of its sub-lanes, so its D
-//! and its lane's L hold their wait, and the body's reads draw on the staging the span names.
+//! the span's end is a join of those bodies and no other's (spans nest), as a joined fork's is of
+//! its sub-lanes, so its D and its lane's L hold their wait, and the body's reads draw on the staging the span names.
 //! A worker lane's bodies arrive one after another, each ended by the planner's mark, and each
 //! queues behind its own submission's gate alone.
 //!
@@ -44,12 +44,16 @@ enum Item {
     Spawn { gate: usize, plan: i64 },
     /// The lanes started at gate `gate` begin no earlier than it opens; a sub-lane of a fork
     /// (`fresh`) takes its parent's L; a submission's (`workers`) stages its writes.
-    /// A joined submission's reads draw on its span's staging, `loads`.
-    Gate { gate: usize, plan: i64, fresh: bool, workers: Option<usize>, loads: Option<usize> },
+    /// A joined submission's reads draw on its span's staging, `loads`, and its end is told to
+    /// that span, `join` (`Lane::span_joins`).
+    Gate { gate: usize, plan: i64, fresh: bool, workers: Option<usize>, loads: Option<usize>, join: Option<u64> },
     /// A joined parent goes on once the `kids` sub-lanes of its fork have ended, at its plan the
     /// latest of their planned ends. A parent's forks are joined one at a time: the next fork
     /// is behind this join in its queue, so its sub-lanes end after it.
     Join { plan: i64, kids: usize },
+    /// A span's end waits for the `n` bodies span `span` submitted with `join`, its own alone:
+    /// one an enclosing span submitted, still running or ended, is that span's to wait for.
+    JoinBodies { plan: i64, span: u64, n: usize },
     End { plan: i64 },
     /// The lane enters span `name` (planned at `plan`), its reads drawing on the staging of
     /// workers `staging`, or leaves the one it entered last.
@@ -57,9 +61,9 @@ enum Item {
     /// A span's end at its planned instant: past its last op when a `compute` ends it
     /// (contract 0.36); `demand` its D on the demand clock, -1 outside a timeline.
     SpanEnd { plan: i64, demand: i64 },
-    /// A worker lane: the body lane `parent` submitted with `join` ends here (contract 0.26); the
-    /// span that waits for it counts it done at the lane's previous completion.
-    Joined { parent: usize },
+    /// A worker lane: the body lane `parent` submitted with `join` in its span `span` ends here
+    /// (contract 0.26); that span counts it done at the lane's previous completion.
+    Joined { parent: usize, span: u64 },
 }
 
 /// A span a lane is in: its name, planned start, launch, the workers whose staging its reads
@@ -112,9 +116,14 @@ struct Lane {
     /// The stagings of the spans pushed to it and not ended, and the bodies the innermost has
     /// submitted with `join` (contract 0.26): its end waits for them.
     span_stagings: Vec<Option<usize>>,
-    /// For each span pushed and not ended, innermost last, the bodies it submitted with `join`
-    /// (contract 0.36: measured groups nest, each waiting for its own).
-    span_joins: Vec<usize>,
+    /// For each span pushed and not ended, innermost last, its number on the lane and the bodies
+    /// it submitted with `join` (contract 0.36: measured groups nest, each waiting for its own);
+    /// and the spans pushed so far.
+    span_joins: Vec<(u64, usize)>,
+    spans_pushed: u64,
+    /// For each span with such bodies ended and not yet waited for: its number, how many have
+    /// ended, and the latest completion among them.
+    bodies_ended: Vec<(u64, usize, i64)>,
     /// A worker lane: the staging the reads of the body at its head draw on, its span's.
     load_staging: Option<usize>,
     /// A worker lane: the gates of the submissions whose bodies have not begun to arrive, in
@@ -125,6 +134,8 @@ struct Lane {
     /// submission, which the submitting lane may reach only after waiting for those ops.
     gates_pending: VecDeque<Item>,
     body_open: bool,
+    /// The span the body arriving was submitted in with `join`.
+    body_join: Option<u64>,
     /// The gate of the body arriving, and the workers whose staging its writes draw on.
     body_gate: Option<(usize, usize)>,
     /// An eviction lane: its batches by planned start, not yet past; an op pushed belongs to the
@@ -517,7 +528,7 @@ impl Exec {
                 self.lane(parent).q.push_back(Item::Spawn { gate: g, plan });
                 for &k in &kids {
                     let kid = self.lane(k);
-                    kid.q.push_back(Item::Gate { gate: g, plan, fresh: true, workers: None, loads: None });
+                    kid.q.push_back(Item::Gate { gate: g, plan, fresh: true, workers: None, loads: None, join: None });
                     kid.gates_queued += 1;
                     if join {
                         kid.parent = Some(parent);
@@ -536,13 +547,14 @@ impl Exec {
                 p.q.push_back(Item::Spawn { gate: g, plan });
                 // V36 holds that a joined submission is in a span
                 let loads = if join { p.span_stagings.last().copied().flatten() } else { None };
-                if let Some(n) = p.span_joins.last_mut() {
-                    *n += join as usize;
-                }
+                let span = p.span_joins.last_mut().filter(|_| join).map(|(id, n)| {
+                    *n += 1;
+                    *id
+                });
                 self.queue(worker);
                 let w = self.lane(worker);
                 w.workers = Some(workers);
-                w.gates_pending.push_back(Item::Gate { gate: g, plan, fresh: false, workers: Some(workers), loads });
+                w.gates_pending.push_back(Item::Gate { gate: g, plan, fresh: false, workers: Some(workers), loads, join: span });
                 self.dirty.push(parent);
             }
             Planned::BodyEnd { parent, worker, .. } => {
@@ -551,8 +563,8 @@ impl Exec {
                 let w = self.lane(worker);
                 w.body_open = false;
                 w.body_gate = None;
-                if let Some(parent) = parent {
-                    w.q.push_back(Item::Joined { parent });
+                if let (Some(parent), Some(span)) = (parent, w.body_join.take()) {
+                    w.q.push_back(Item::Joined { parent, span });
                 }
                 self.dirty.push(worker);
             }
@@ -563,7 +575,7 @@ impl Exec {
                 self.lane(parent).q.push_back(Item::Spawn { gate: g, plan });
                 for &k in &lanes {
                     let e = self.lane(k);
-                    e.q.push_back(Item::Gate { gate: g, plan, fresh: false, workers: None, loads: None });
+                    e.q.push_back(Item::Gate { gate: g, plan, fresh: false, workers: None, loads: None, join: None });
                     e.gates_queued += 1;
                 }
                 self.dirty.push(parent);
@@ -584,7 +596,8 @@ impl Exec {
                 let staging = staging.map(|s| s.0);
                 let l = self.lane(lane);
                 l.span_stagings.push(staging);
-                l.span_joins.push(0);
+                l.span_joins.push((l.spans_pushed, 0));
+                l.spans_pushed += 1;
                 l.q.push_back(Item::SpanBegin { name, staging, plan, judged, key });
                 self.dirty.push(lane);
             }
@@ -592,10 +605,9 @@ impl Exec {
                 let l = self.lane(lane);
                 l.span_stagings.pop();
                 // the bodies it submitted with `join`: the span ends, and the lane goes on, once
-                // they have (a span holds no fork, so the lane's count of ended kids is theirs)
-                let kids = l.span_joins.pop().unwrap_or(0);
-                if kids > 0 {
-                    l.q.push_back(Item::Join { plan, kids });
+                // they have
+                if let Some((span, n)) = l.span_joins.pop().filter(|x| x.1 > 0) {
+                    l.q.push_back(Item::JoinBodies { plan, span, n });
                 }
                 l.q.push_back(Item::SpanEnd { plan, demand });
                 self.dirty.push(lane);
@@ -611,8 +623,9 @@ impl Exec {
         }
         if let Some(g) = lane.gates_pending.pop_front() {
             lane.body_open = true;
-            if let Item::Gate { gate, workers: Some(w), .. } = &g {
+            if let Item::Gate { gate, workers: Some(w), join, .. } = &g {
                 lane.body_gate = Some((*gate, *w));
+                lane.body_join = *join;
             }
             lane.q.push_back(g);
             lane.gates_queued += 1;
@@ -808,12 +821,27 @@ impl Exec {
                     lane.kids_end = 0;
                     lane.kids_plan = 0;
                 }
-                Item::Joined { parent } => {
-                    let (parent, last) = (*parent, lane.last);
+                Item::JoinBodies { plan, span, n } => {
+                    let Some(i) = lane.bodies_ended.iter().position(|b| b.0 == *span && b.1 == *n) else { return };
+                    let plan = *plan;
+                    let fire = (plan + lane.l).max(lane.last).max(lane.bodies_ended[i].2);
+                    if now < fire {
+                        self.wake_at(l, fire);
+                        return;
+                    }
+                    lane.bodies_ended.swap_remove(i);
+                    lane.q.pop_front();
+                    lane.l = lane.l.max(fire - plan);
+                    lane.last = lane.last.max(fire);
+                }
+                Item::Joined { parent, span } => {
+                    let (parent, span, last) = (*parent, *span, lane.last);
                     lane.q.pop_front();
                     let p = &mut self.lanes[parent];
-                    p.kids_done += 1;
-                    p.kids_end = p.kids_end.max(last);
+                    match p.bodies_ended.iter_mut().find(|b| b.0 == span) {
+                        Some(b) => *b = (span, b.1 + 1, b.2.max(last)),
+                        None => p.bodies_ended.push((span, 1, last)),
+                    }
                     self.dirty.push(parent);
                 }
                 Item::SpanBegin { plan, .. } => {
@@ -1118,15 +1146,16 @@ impl Exec {
     pub fn stuck(&self) -> Option<String> {
         // a joined parent waits because a sub-lane does: name the lane at the bottom
         let waiting = |l: &&Lane| !l.q.is_empty() && l.busy.is_none();
-        let (i, l) = self.lanes.iter().enumerate().find(|(_, l)| waiting(l) && !matches!(l.q.front(), Some(Item::Join { .. }))).or_else(|| self.lanes.iter().enumerate().find(|(_, l)| waiting(l)))?;
+        let (i, l) = self.lanes.iter().enumerate().find(|(_, l)| waiting(l) && !matches!(l.q.front(), Some(Item::Join { .. } | Item::JoinBodies { .. }))).or_else(|| self.lanes.iter().enumerate().find(|(_, l)| waiting(l)))?;
         let what = match l.q.front()? {
             Item::Op(r) => format!("op {} on `{}`, its edges {:?} of which outstanding {:?}", r.seq, r.path, r.edges, r.edges.iter().filter(|e| self.outstanding.contains(e)).collect::<Vec<_>>()),
             Item::Spawn { gate, .. } => format!("its fork, submission, or eviction batch (gate {gate})"),
             Item::Gate { gate, .. } => format!("gate {gate}, never opened"),
             Item::Join { kids, .. } => format!("its {} sub-lanes, {} ended", kids, l.kids_done),
+            Item::JoinBodies { n, span, .. } => format!("the {n} bodies its span joined, {} ended", l.bodies_ended.iter().find(|b| b.0 == *span).map_or(0, |b| b.1)),
             Item::End { .. } => "its end".into(),
             Item::SpanBegin { .. } | Item::SpanEnd { .. } => "a span's mark".into(),
-            Item::Joined { parent } => format!("the end of a body lane {parent} joined"),
+            Item::Joined { parent, .. } => format!("the end of a body lane {parent} joined"),
         };
         let mut out = format!("lane {i} waits on {what}");
         // an outstanding edge: the lane that holds it, and what that lane waits on

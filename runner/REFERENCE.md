@@ -621,7 +621,11 @@ each is a recorded decision and the golden tests pin them.
   and end for the planner (`Planned::SpanBegin`, `SpanEnd`); the executor launches it when the
   lane reaches it (`max(plan + L, previous completion)`, so the lag before it is not in it) and
   ends it when the lane has finished what precedes its end (its last op's completion, its edge
-  waits included): **D**, recorded with the span's planned start. The report gives, a span name,
+  waits included, and the ends of the bodies it submitted with `join`): **D**, recorded with the
+  span's planned start. Nested groups wait each for its own bodies, in the plan as in the run
+  (2026-12-29, RC2: the run took any joined body of the lane that had ended, so one the outer
+  group had submitted ended the inner group's wait, and the plan held the inner group for the
+  outer's bodies; no committed abstract nests them so). The report gives, a span name,
   D's count, sum, nearest-rank p50 and p99, and maximum, and its p99 in each 5-minute window of
   planned start, the worst of them the window p99; and the final L of the timeline's body lanes
   that issued ops (a worker's or eviction lane's L is never carried, so not among them). Spans

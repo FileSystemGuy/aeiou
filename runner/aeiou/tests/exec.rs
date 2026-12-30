@@ -707,3 +707,26 @@ fn eviction_ops_before_their_tick_are_not_due() {
     // holds nothing)
     assert_eq!((run(2).live_lanes, run(2).evict_queued), (Some(1), 1));
 }
+
+/// Nested measured groups each wait for the bodies they joined themselves, whichever ends first
+/// (RC2 review: the executor counted a lane's joined bodies without their group, so a short body
+/// the outer group had submitted ended the inner group's wait, whose D was then nearly nothing;
+/// and the planner held the inner group for the outer's bodies too: `fed.rs`).
+#[test]
+fn nested_spans_wait_each_for_its_own_joined_bodies() {
+    let body = |a: Value, b: Value| json!([span("outer", json!([joined(a), span("inner", json!([joined(b)]))])), stat(3)]);
+    let lat = |a: i64, b: i64| move |r: &Record, _: i64| match &*r.path {
+        "d/1" => a,
+        "d/2" => b,
+        _ => 1,
+    };
+    let plain = || body(json!([stat(1)]), json!([stat(2)]));
+    // the outer's body the shorter: the inner group ends with its own, and so does the outer
+    let (ops, st) = run_at("0.36", 2, plain(), lat(5, 50));
+    assert_eq!((&st.spans["inner"], &st.spans["outer"]), (&vec![(0, 50, 0, 0)], &vec![(0, 50, 0, 0)]));
+    assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 0), ("d/3", 50)]));
+    // the outer's body the longer: the inner group does not wait for it
+    let (ops, st) = run_at("0.36", 2, plain(), lat(80, 20));
+    assert_eq!((&st.spans["inner"], &st.spans["outer"]), (&vec![(0, 20, 0, 0)], &vec![(0, 80, 0, 0)]));
+    assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 0), ("d/3", 80)]));
+}
