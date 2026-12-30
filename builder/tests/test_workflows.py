@@ -131,3 +131,35 @@ def test_quickstart_s_table_names_all_the_tarball_holds():
     assert {"bin", "lib", "share", "man", "wheel"} <= dirs, dirs
     held = dirs | {pathlib.PurePath(f).name for f in re.findall(r"runner/target/release/(\S+)", script)}
     assert not [h for h in sorted(held) if not re.search(rf"`(?:[a-z]+/)?{re.escape(h)}[/`]", table)], (held, table)
+
+
+def shipped():
+    """The files under `workloads/` the assemble step puts in the tarball: its own `git ls-files | grep`."""
+    line = next(ln for ln in steps(RELEASE.read_text(encoding="utf-8"))["Assemble the tarball"].splitlines() if ln.startswith("git ls-files workloads"))
+    r = subprocess.run(["bash", "-c", line.split(" | tar ")[0]], cwd=ROOT, capture_output=True, text=True, check=True)
+    return set(r.stdout.split())
+
+
+def test_a_shipped_page_s_links_are_shipped():
+    files = shipped()
+    held = files | {str(d) for f in files for d in pathlib.PurePath(f).parents}
+    assert "workloads/kvcache/lmcache-local-disk/README.md" in files
+    lost = []
+    for page in sorted(f for f in files if f.endswith(".md")):
+        for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", (ROOT / page).read_text(encoding="utf-8")):
+            if "://" not in link and os.path.normpath(os.path.join(os.path.dirname(page), link)) not in held:
+                lost.append((page, link))
+    assert not lost
+
+
+def test_a_shipped_kit_s_files_are_shipped():
+    """What a kit's shipped script names beside itself (score_digest.py's answer key) is shipped with it."""
+    files = shipped()
+    kits = sorted(f for f in files if "/kit/" in f and f.endswith((".py", ".sh")))
+    assert "workloads/benchmarks/io500/kit/score_digest.py" in kits
+    lost = []
+    for script in kits:
+        text = (ROOT / script).read_text(encoding="utf-8")
+        beside = subprocess.run(["git", "ls-files", os.path.dirname(script)], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        lost += [(script, f) for f in beside if os.path.dirname(f) == os.path.dirname(script) and f not in files and re.search(rf"(?<![\w.]){re.escape(os.path.basename(f))}(?!\w)", text)]
+    assert not lost

@@ -134,8 +134,9 @@ jobs:
           done
           cp man/*.md "$d/man/"
           # and IO500's contest package (kit/contest.py, kit/io500_counts.py: Python's standard library alone), and the
+          # digest's scorer with its answer key, and the
           # KV kit (brief item 99: kit/B200.md and kit/b200.sh, the B200 runs, with the scripts and fits they read)
-          git ls-files workloads | grep -E '(\.ast\.json|params\.json|case\.lock\.json|README\.md|DESCRIPTION\.md|CATALOG\.md|catalog\.json|\.toml|shape\.json)$|^workloads/benchmarks/io500/kit/[a-z0-9_]+\.py$|^workloads/kvcache/lmcache-local-disk/kit/[A-Za-z0-9_.]+\.(py|sh|yaml|json|md)$' | tar -cf - -T - | tar -xf - -C "$d"
+          git ls-files workloads | grep -E '(\.ast\.json|params\.json|case\.lock\.json|README\.md|BENCHMARK_DESIGN\.md|DESCRIPTION\.md|CATALOG\.md|catalog\.json|\.toml|shape\.json|point\.(tolerances|verdict)\.json)$|^workloads/benchmarks/io500/kit/[a-z0-9_]+\.(py|json|ini)$|^workloads/kvcache/lmcache-local-disk/kit/[A-Za-z0-9_.]+\.(py|sh|yaml|json|md)$' | tar -cf - -T - | tar -xf - -C "$d"
           cp wheel/*.whl wheel/requirements.txt wheel/python-version "$d/wheel/"
           cp QUICKSTART.md CAPTURE.md LICENSE "$d/"
           tar czf "$d.tar.gz" "$d"

@@ -509,3 +509,13 @@ user has accepted it.
   describes a small abstract outside the checkout.
 - **Evidence:** `cannot find schema/abstract-ast.schema.json` before; the step's own lines pass
   over the wheel after. The workflow itself has not run.
+
+## 52. The tarball left out files its own scripts and pages name
+
+- **Where:** `release.yml`.
+- **Found by:** Review of the Python tools, every file a shipped script or page names looked
+  for.
+- **Defect:** `score_digest.py`'s key, the Scout point's tolerances and verdict, IO500's
+  `toy.ini`, and the `BENCHMARK_DESIGN.md` pages were missing.
+- **Fix:** Shipped, and a test that holds it.
+- **Evidence:** The new tests name them before, pass after.
