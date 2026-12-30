@@ -1063,6 +1063,10 @@ dry-run --metrics` gives for an abstract that is that one node. Under `io_submit
 members are placed at the submission (the runner issues them there) where `metrics` counts
 them at the reap, so the reuse-distance histogram of that pair differs within a round.
 
+An open lives in the digest to the last line that names it (2026-12-30: to its first close,
+so what a duplicate or another process's copy of its descriptor did after that was in the
+metrics and in no template; an exported file is read twice for it).
+
 **`aeiou-trace digest`: the structural summary a fit is made from (added 2026-10-29;
 `DESIGN_REVIEW.md` §3.87, `PROJECT_BRIEF.md` item 47).** The same calls `export` writes,
 through the same resolver, or an exported trace file, reduced to a document that can leave

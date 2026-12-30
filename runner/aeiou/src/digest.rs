@@ -26,6 +26,7 @@
 //! per offset, only while that open could still be a template's one open or one reader (a
 //! `within` site). The Python digest's tests are its specification (`tests/digest/`).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
@@ -699,6 +700,8 @@ struct Open {
     /// Opened `O_APPEND`: a write with no offset goes after the file's end, never over a byte.
     append: bool,
     rewrote: bool,
+    /// Closed by a line, and named by later ones (`Digester::late`).
+    closed: bool,
 }
 
 impl Open {
@@ -946,6 +949,9 @@ struct Digester {
     /// moves its files without a look at any other (`FS_API_SWEEP.md` S-26).
     below: HashMap<String, Vec<(usize, u32)>>,
     opens: HashMap<i64, Open>,
+    /// The opens named after a close line, and the ops that name each still to come: each ends at
+    /// its last, where any other ends at its close.
+    late: export::Late,
     lanes: BTreeMap<i64, Lane>,
     /// The first start and the last end of a unit.
     span: Option<(i64, i64)>,
@@ -1187,6 +1193,23 @@ impl Digester {
     }
 
     fn event(&mut self, e: &Ev) {
+        self.read(e);
+        if self.late.is_empty() || e.op == "open" {
+            return;
+        }
+        for fd in e.fd.into_iter().chain(e.ops.iter().flatten().filter_map(|m| m.fd)) {
+            let Some(n) = self.late.get_mut(&fd) else { continue };
+            *n -= 1;
+            if *n == 0 {
+                self.late.remove(&fd);
+                if let Some(u) = self.opens.remove(&fd) {
+                    self.retire(u, true);
+                }
+            }
+        }
+    }
+
+    fn read(&mut self, e: &Ev) {
         let (lane, op, t, dur) = (e.lane, e.op.as_str(), e.t, e.dur);
         self.now = (t, lane);
         self.ops += 1;
@@ -1219,7 +1242,7 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false };
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1250,14 +1273,19 @@ impl Digester {
             }
             "close" => {
                 let fd = e.fd.unwrap_or(-1);
-                let Some(mut u) = self.opens.remove(&fd) else {
+                let id = self.op_id("close");
+                let Some(u) = self.opens.get_mut(&fd) else {
                     self.note("close_of_unknown_open");
                     return;
                 };
-                let id = self.op_id("close");
                 u.op(id, t, dur);
-                self.by_id[u.tpl].count("close", t, self.now.1);
-                self.retire(u, true);
+                u.closed = true;
+                let tpl = u.tpl;
+                self.by_id[tpl].count("close", t, self.now.1);
+                if !self.late.contains_key(&fd) {
+                    let u = self.opens.remove(&fd).unwrap();
+                    self.retire(u, true);
+                }
             }
             _ if e.fd.is_some() => {
                 let fd = e.fd.unwrap();
@@ -1359,7 +1387,9 @@ impl Digester {
         let mut open: Vec<(i64, Open)> = self.opens.drain().collect();
         open.sort_by_key(|(_, u)| (u.tpl, u.touch));
         for (_, u) in open {
-            *self.notes.entry("opens_not_closed".into()).or_insert(0) += 1;
+            if !u.closed {
+                *self.notes.entry("opens_not_closed".into()).or_insert(0) += 1;
+            }
             self.retire(u, true);
         }
         for lane in self.lanes.values_mut() {
@@ -2722,6 +2752,44 @@ struct Sink<'a> {
     err: Option<anyhow::Error>,
     /// Lanes whose lines are not read (G28).
     skip: HashSet<i64>,
+    /// The export's, there once it writes.
+    late: &'a RefCell<export::Late>,
+}
+
+/// The number of `"key":N` in an exported line at or after byte `from`, and where it ends; the
+/// line is not parsed. A quote inside a string is escaped, so no name is taken for a key.
+fn number_of(line: &str, key: &str, from: usize) -> Option<(i64, usize)> {
+    let mut at = from;
+    loop {
+        at += line.get(at..)?.find(key)? + key.len();
+        let Some(rest) = line[at..].trim_start().strip_prefix(':') else { continue };
+        let rest = rest.trim_start();
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if let Ok(v) = rest[..n].parse() {
+            return Some((v, line.len() - rest.len() + n));
+        }
+    }
+}
+
+/// `export::Late` of an exported file: a pass over it that looks at the ids alone.
+fn late_of(input: impl std::io::BufRead) -> Result<export::Late> {
+    // per open id: the ops that name it, whether closed, whether named after
+    let mut opens: HashMap<i64, (u64, bool, bool)> = HashMap::default();
+    strace::for_each_line(input, |line| {
+        let is = |op: &str| line.split("\"op\"").nth(1).and_then(|r| r.trim_start().strip_prefix(':')).is_some_and(|r| r.trim_start().starts_with(op));
+        let (open, close) = (is("\"open\""), is("\"close\""));
+        let mut at = 0;
+        while let Some((fd, end)) = number_of(line, "\"fd\"", at) {
+            at = end;
+            if open {
+                opens.insert(fd, (0, false, false));
+            } else if let Some(o) = opens.get_mut(&fd) {
+                *o = (o.0 + 1, o.1 || close, o.2 || o.1);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(opens.into_iter().filter(|(_, o)| o.2).map(|(fd, o)| (fd, o.0)).collect())
 }
 
 /// An exported line's lane, read without parsing the line: `{"lane":N,...`.
@@ -2847,6 +2915,9 @@ impl Write for Sink<'_> {
             if lane_of(&line).is_some_and(|l| self.skip.contains(&l)) {
                 continue;
             }
+            if !self.late.borrow().is_empty() {
+                self.r.d.late = self.late.take();
+            }
             if self.err.is_none() {
                 if let Err(e) = self.r.line(&line) {
                     self.err = Some(e);
@@ -2880,6 +2951,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         }
     }
     if first.starts_with("{\"aeiou_trace\"") {
+        r.d.late = late_of(crate::exclude::excluding(open()?, exclude))?;
         strace::for_each_line(crate::exclude::excluding(open()?, exclude), |line| r.line(line))?;
         let header = r.header.clone().unwrap_or(json!({}));
         let hroot = header.get("root").and_then(Value::as_str).unwrap_or("").to_string();
@@ -2900,11 +2972,12 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         let mut skip = HashSet::default();
         if m.runner && objectlog::source_of(first).is_none() {
             let mut survey = Survey::default();
-            export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, None, &mut survey)?;
+            export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, None, None, &mut survey)?;
             runner_lanes = survey.runners();
             skip.extend(runner_lanes.iter().copied());
         }
-        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip };
+        let late = RefCell::default();
+        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip, late: &late };
         let summary = if let Some(kind) = objectlog::source_of(first) {
             let s = objectlog::export(open, root, exclude, kind, &mut sink)?;
             if s.lines == 0 {
@@ -2913,7 +2986,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             s
         } else {
             let mo = strace::Opts { instance_roots: m.instance_roots.clone(), chain_gap_us: m.chain_gap_us, block: m.block, ..Default::default() };
-            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, Some(&mo), &mut sink)?;
+            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, Some(&mo), Some(&late), &mut sink)?;
             traced = doc;
             if s.lines == 0 {
                 let r = s.header["root"].as_str().unwrap_or("").to_string();

@@ -589,3 +589,15 @@ number is not here until the user has accepted it.
 - **Evidence:** Passes after (a_close_waits_for_no_use_later_in_the_trace,
   an_object_left_open_to_the_exit_is_refused_before_the_gate); before: killed after 20 s under
   sync, exit None.
+
+## 45. The digest dropped every call after an open's first close
+
+- **Where:** digest.rs (event, late_of, Sink), export.rs (Late); builder REFERENCE 7
+- **Found by:** The digest's sums per template against the export of the same trace: a shell
+  loop's 8 writes were missing.
+- **Defect:** An open was retired at its first close line, so what a duplicate or another
+  process's copy did later was in the metrics and in no template.
+- **Fix:** An open ends at the last line that names it: the exporter's first pass, or a cheap
+  first pass over an exported file, says which opens are used after a close.
+- **Evidence:** Passes after (a_digest_counts_the_calls_after_a_first_close); before: ops {close
+  3, open 3} for {close 3, fsync 3, open 3, write 3}.

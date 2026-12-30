@@ -1796,3 +1796,46 @@ fn export_synthesizes_the_open_a_trace_is_missing_and_warns() {
         assert!(text(&o).1.contains(": WARNING: the trace is incomplete: 2 descriptor(s)"), "{cmd:?}: {}", text(&o).1);
     }
 }
+
+/// The lines of an export of `trace` under `/d`, its header first, and what the tool said.
+fn exported(tag: &str, trace: &[u8], root: &str) -> (Vec<Value>, String) {
+    let d = tmp(tag);
+    let (t, x) = (d.join("t.txt"), d.join("x.jsonl"));
+    std::fs::write(&t, trace).unwrap();
+    let o = tool(&["export", s(&t), "--root", root, "-o", s(&x)]);
+    let (out, err) = text(&o);
+    assert!(o.status.success(), "{out}{err}");
+    (std::fs::read_to_string(&x).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect(), out + &err)
+}
+
+/// An open lives until the last line that names it: what comes after a first close, through a
+/// duplicate or another process's copy, was dropped from the digest (2026-12-30, RC4; a shell's
+/// `echo hello > f` had an open and a close and no write), and only from the digest: `metrics`
+/// counted it. The same of an strace, of its export, and of a request log's lines.
+#[test]
+fn a_digest_counts_the_calls_after_a_first_close() {
+    let mut t = String::new();
+    for i in 0..3 {
+        t += &format!(
+            "10 {i}.100000 openat(AT_FDCWD</d>, \"f{i}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</d/f{i}> <0.000010>\n\
+             10 {i}.200000 dup2(3</d/f{i}>, 1) = 1</d/f{i}> <0.000010>\n\
+             10 {i}.300000 close(3</d/f{i}>) = 0 <0.000010>\n\
+             10 {i}.400000 write(1</d/f{i}>, \"\"..., 6) = 6 <0.000010>\n\
+             10 {i}.500000 fsync(1</d/f{i}>) = 0 <0.000010>\n"
+        );
+    }
+    let d = tmp("digest-dup");
+    let (f, x) = (d.join("t.txt"), d.join("x.jsonl"));
+    std::fs::write(&f, &t).unwrap();
+    assert!(tool(&["export", s(&f), "--root", "/d", "-o", s(&x)]).status.success());
+    for args in [&["digest", s(&f), "--root", "/d", "--no-questions"][..], &["digest", s(&x), "--no-questions"][..]] {
+        let o = tool(args);
+        let doc: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {:?}", text(&o)));
+        let tp = &doc["templates"][0];
+        assert_eq!(tp["ops"], json!({"open": 3, "close": 3, "write": 3, "fsync": 3}), "{args:?}");
+        assert_eq!(tp["bytes_written"], doc["metrics"]["total"]["bytes_written"], "{args:?}");
+        let phase = &doc["lanes"][0]["phases"][0];
+        assert_eq!((&phase["motif"], &phase["units"]), (&json!("open close write fsync"), &json!(3)), "{args:?}");
+        assert!(doc["notes"].as_object().unwrap().keys().all(|k| !k.contains("unknown_open")), "{}", doc["notes"]);
+    }
+}

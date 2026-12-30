@@ -199,6 +199,23 @@ struct Open {
     writes: bool,
     /// Sequential reads and writes on it (positioned in the file when `multi` or `pinned`).
     sequential: u64,
+    /// The ops that name it after its open, whether one closed it, and whether one came after a
+    /// close: another descriptor's, a duplicate or another process's copy.
+    named: u64,
+    closed: bool,
+    late: bool,
+}
+
+/// The opens named again after a close line, by id, each with how many ops name it: what tells a
+/// reader of the lines which was an open's last (`digest.rs`).
+pub type Late = HashMap<i64, u64>;
+
+impl Open {
+    fn names(&mut self, op: &str) {
+        self.named += 1;
+        self.late |= self.closed;
+        self.closed |= op == "close";
+    }
 }
 
 /// What the second pass needs from the first.
@@ -390,6 +407,9 @@ impl Exporter {
                 "write" | "ftruncate" | "fallocate" => o.writes = true,
                 _ => {}
             }
+            if e.op != "open" {
+                o.names(e.op);
+            }
         }
         match &self.plan {
             None => self.learn(&e),
@@ -536,6 +556,7 @@ impl Exporter {
         let mut ops = Vec::new();
         for (op, oid, off, nbytes) in members {
             let o = &mut self.opens[*oid];
+            o.names(op);
             if *op == "read" {
                 o.reads = true;
             } else {
@@ -708,6 +729,10 @@ impl Exporter {
         Ok(())
     }
 
+    fn late(&self) -> Late {
+        self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (i as i64, o.named)).collect()
+    }
+
     /// The end of the first pass: the plan of the second, and the header.
     pub fn finish(&self, root: &str, source: &str, source_notes: &BTreeMap<String, u64>) -> (Plan, Value) {
         let mut notes = self.notes.clone();
@@ -774,7 +799,7 @@ pub fn write_file(out: &mut dyn Write, header: &Value, pass: impl FnOnce(&mut dy
 
 /// Export an strace: the calls on paths under `root`, written relative to it.
 pub fn strace(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, out: &mut dyn Write) -> Result<Summary> {
-    strace_with_metrics(open, root, exclude, cwd, None, out).map(|(s, _)| s)
+    strace_with_metrics(open, root, exclude, cwd, None, None, out).map(|(s, _)| s)
 }
 
 /// The bytes of trace lines the metrics reader is sent at a time.
@@ -783,8 +808,9 @@ const BATCH: usize = 1 << 20;
 /// An export whose first pass also reads the strace as `aeiou-trace metrics` does, under
 /// `metrics` (its roots, exclusions, and directory this export's): the metrics document, the
 /// strace's own, beside the summary. A tracer of its own, since instances and the notes of
-/// either must not change the other.
-pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, metrics: Option<&strace::Opts>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
+/// either must not change the other. `late`, when given, holds the export's before its first line
+/// is written.
+pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
     let o = strace::Opts { roots: vec![root.to_string()], exclude: exclude.to_vec(), cwd: cwd.map(str::to_string), ..Default::default() };
     let mo = metrics.map(|m| strace::Opts { roots: o.roots.clone(), exclude: o.exclude.clone(), cwd: o.cwd.clone(), ..m.clone() });
     let root = normpath(root);
@@ -834,6 +860,9 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
     let lines = header["lines"].as_u64().unwrap_or(0) as usize;
     if lines == 0 {
         return Ok((Summary { header, lines, sha256: String::new(), seen }, metrics_doc));
+    }
+    if let Some(l) = late {
+        l.replace(t.export.as_ref().unwrap().late());
     }
     let sha256 = write_file(out, &header, |write| {
         let mut t = Tracer::new(&o, false, Some(Exporter::emitting(&root, plan)));
