@@ -2328,6 +2328,37 @@ fn a_statx_of_no_path_is_an_fstat_and_a_memfd_is_no_file() {
     assert_eq!(x[0]["notes"].get("not_counted:memfd_create"), None, "{}", x[0]);
 }
 
+/// A call that is not counted is noted where the trace prints no path of its descriptor (no
+/// `-y`), by the open it shows, and a copy moves its position (RC5: `metrics` said nothing of a file
+/// copied out, and the reads after a copy were at the offsets before it).
+#[test]
+fn a_call_left_out_is_noted_without_annotations_too() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD, "/d", O_RDONLY|O_DIRECTORY) = 3"#,
+        r#"openat(AT_FDCWD, "/d/a", O_RDWR) = 4"#,
+        r#"openat(AT_FDCWD, "/x", O_RDONLY) = 6"#,
+        r#"sendfile(5, 4, NULL, 30) = 30"#,
+        r#"copy_file_range(6, NULL, 4, NULL, 30, 0) = 30"#,
+        r#"read(4, ""..., 5) = 5"#,
+        r#"fchmod(4, 0600) = 0"#,
+        r#"fcntl(4, F_SETFL, O_RDONLY|O_APPEND) = 0"#,
+        r#"utimensat(3, "a", NULL, 0) = 0"#,
+        r#"chdir("/d") = 0"#,
+        r#"linkat(AT_FDCWD, "a", AT_FDCWD, "b", 0) = 0"#,
+        // of a file outside, a descriptor not known, a number that is none
+        r#"fchown(6, 1, 1) = 0"#,
+        r#"flock(9, LOCK_SH) = 0"#,
+        r#"readahead(6, 4, 4) = 0"#,
+    ]);
+    let (x, _) = exported("no-y", t.as_bytes(), "/d");
+    let mut notes: Vec<&str> = x[0]["notes"].as_object().unwrap().keys().filter_map(|k| k.strip_prefix("not_counted:")).collect();
+    notes.sort_unstable();
+    assert_eq!(notes, ["copy_file_range", "fchmod", "fcntl:F_SETFL O_RDONLY|O_APPEND", "linkat", "sendfile", "utimensat"], "{}", x[0]);
+    // past what the two copies took and gave
+    let read = x.iter().find(|l| l["op"] == "read").unwrap();
+    assert_eq!(read["offset"], json!(60), "{read}");
+}
+
 /// A path's control characters are printed escaped (RC5: a newline in a file's name began a line
 /// of the report, and an escape reached the terminal); the document holds the path as it is.
 #[test]

@@ -1392,3 +1392,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** It says so and waits without the watch.
 - **Evidence:** a_wait_goes_on_without_the_thread_the_kernel_refuses failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 119. a call left out of the counts was not noted in a trace without -y.
+
+- **Where:** strace.rs, fds_of, may_name_a_path, names_a_root_fd
+- **Found by:** One program traced with -yy, with -y, and with neither, its metrics compared
+- **Defect:** In a trace without -y, copy_file_range, sendfile, fchmod, and the like were not
+  noted, and a copy moved no position, so reads after it were exported at the offsets before it.
+- **Fix:** Their descriptors are looked up by the opens the trace shows.
+- **Evidence:** a_call_left_out_is_noted_without_annotations_too failed before for that reason,
+  passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

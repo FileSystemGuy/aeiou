@@ -936,11 +936,21 @@ fn name_key(path: &str) -> String {
 /// The calls that name a mapping by its address alone.
 const MAPPING_CALLS: [&str; 6] = ["msync", "madvise", "munmap", "mremap", "mlock", "mlock2"];
 
+/// The places of the descriptors of a call outside `handled` that may name a file by them alone.
+fn fds_of(name: &str) -> &'static [usize] {
+    match name {
+        "copy_file_range" | "splice" => &[0, 2],
+        "sendfile" | "sendfile64" => &[0, 1],
+        "fcntl" | "fchmod" | "fchown" | "flock" | "fsetxattr" | "fgetxattr" | "flistxattr" | "fremovexattr" | "fstatfs" | "ioctl" | "readahead" | "sync_file_range" | "syncfs" | "cachestat" | "utimensat" | "futimesat" => &[0],
+        _ => &[],
+    }
+}
+
 /// Whether a call outside `handled` may be on the root: its arguments show a string or a
-/// descriptor's annotation, or it is an `io_uring_setup`, a `sync`, or a call on a mapping;
-/// the test before any parsing.
+/// descriptor's annotation, or it is an `io_uring_setup`, a `sync`, a call on a mapping, or one
+/// of a descriptor; the test before any parsing.
 fn may_name_a_path(name: &str, args: &str) -> bool {
-    matches!(name, "io_uring_setup" | "sync") || MAPPING_CALLS.contains(&name) || args.contains('"') || args.contains('<')
+    matches!(name, "io_uring_setup" | "sync") || MAPPING_CALLS.contains(&name) || !fds_of(name).is_empty() || args.contains('"') || args.contains('<')
 }
 
 /// `0x7f0000000000` at the start of `s` as a number; `None` for anything else.
@@ -1339,7 +1349,7 @@ impl Tracer {
             // a name of no file
             "memfd_create" => false,
             _ if MAPPING_CALLS.contains(&name) => self.on_a_root_mapping(name, a),
-            _ => self.names_a_root_path(tid, a),
+            _ => self.names_a_root_path(tid, a) || self.names_a_root_fd(tid, name, a),
         };
         if hit && self.instance(tid).is_some() {
             self.note(&format!("not_counted:{name}"), 1);
@@ -1421,6 +1431,16 @@ impl Tracer {
         true
     }
 
+    /// Whether a descriptor of the call that prints no path (a trace without `-y`) is of a file
+    /// under a root, by the open the trace shows (RC5: such a call was not noted).
+    fn names_a_root_fd(&mut self, tid: i64, name: &str, a: &[String]) -> bool {
+        fds_of(name).iter().any(|&i| {
+            let Some((Some(fd), None)) = a.get(i).map(|t| fd_arg(t)) else { return false };
+            let p = self.table(tid).borrow().get(&fd).and_then(|f| f.borrow().path());
+            self.under(p.as_deref()).is_some()
+        })
+    }
+
     /// Whether arguments name a path under a root: a descriptor's `<path>`, inside a struct or
     /// an array too; a string first, after a directory descriptor, or absolute after another
     /// path, as a path argument stands (never a buffer's bytes elsewhere).
@@ -1452,6 +1472,12 @@ impl Tracer {
             } else if i == 0 {
                 match self.cwd_of(tid) {
                     Some(c) => join(&c, &p),
+                    None => continue,
+                }
+            } else if a[i - 1] == "AT_FDCWD" || matches!(fd_arg(&a[i - 1]), (Some(fd), None) if self.table(tid).borrow().contains_key(&fd)) {
+                // the directory by its open, or the working one: a trace without `-y`
+                match self.resolved(tid, Some(&a[i - 1]), Some(p)) {
+                    Some(f) => f,
                     None => continue,
                 }
             } else {
@@ -2765,7 +2791,7 @@ impl Tracer {
                 // by its command, `F_SETFL` with the flags it set; none for those that change
                 // nothing on the file
                 let cmd = a.get(1).map(String::as_str).unwrap_or("");
-                if !matches!(cmd, "F_GETFD" | "F_SETFD" | "F_GETFL" | "F_GETOWN" | "F_SETOWN" | "F_GETOWN_EX" | "F_SETOWN_EX" | "F_GETSIG" | "F_SETSIG") && inst.is_some() && self.names_a_root_path(tid, &a[..1]) {
+                if !matches!(cmd, "F_GETFD" | "F_SETFD" | "F_GETFL" | "F_GETOWN" | "F_SETOWN" | "F_GETOWN_EX" | "F_SETOWN_EX" | "F_GETSIG" | "F_SETSIG") && inst.is_some() && (self.names_a_root_path(tid, &a[..1]) || self.names_a_root_fd(tid, name, a)) {
                     let what = if cmd == "F_SETFL" { format!("F_SETFL {}", a.get(2).map(String::as_str).unwrap_or("")) } else { cmd.to_string() };
                     self.note(&format!("not_counted:fcntl:{what}"), 1);
                 }
