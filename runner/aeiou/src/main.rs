@@ -1171,7 +1171,17 @@ fn cases_cmd(a: CasesArgs, config: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
+fn datagen_cmd(a: DatagenArgs, config: Option<&Path>) -> Result<()> {
+    let mut server = None;
+    let r = datagen_on(a, config, &mut server);
+    if let (Err(e), Some(s)) = (&r, &server) {
+        refuse(s, e);
+    }
+    r
+}
+
+/// `datagen_cmd`; `server` is rank 0's coordinator from when it listens.
+fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Server>) -> Result<()> {
     let mut l = Layers::new("datagen", config)?;
     let mut miss = Missing::new();
     // a use case's lock: the corpus written from the values a run of it checks against
@@ -1297,7 +1307,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     // hosts it listens first, decides, and gives every rank the manifest with `Welcome`, so a
     // refusal reaches them all and no host reads a manifest another is replacing
     let early = at_root.is_some() && ranks > 1;
-    let mut server = match &coordinator {
+    *server = match &coordinator {
         Some(addr) if early && rank == 0 => {
             let s = Server::start_held(addr, ranks)?;
             writeln!(stdout(), "coordinator listening on {}", s.addr)?;
@@ -1310,7 +1320,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
         _ => None,
     };
     let further = !matches!(&at_root_doc, Some(Err(_))) && !matches!(&at_root_doc, Some(Ok(d)) if !d["complete"].is_null());
-    if let (Some(s), Some(r)) = (&server, &at_root_doc) {
+    if let (Some(s), Some(r)) = (&*server, &at_root_doc) {
         match r {
             Ok(doc) if further => s.welcome(doc.clone()),
             // rank 0 goes no further: every host hears why before it exits
@@ -1434,7 +1444,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     // before anything is written; a host that fails tells the others through it
     // (at a dataset root both were done before, around rank 0's reading of the manifest)
     if server.is_none() {
-        server = match &coordinator {
+        *server = match &coordinator {
             Some(addr) if ranks > 1 && rank == 0 => {
                 let s = Server::start(addr, ranks)?;
                 writeln!(out, "coordinator listening on {}", s.addr)?;
@@ -2201,7 +2211,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             // with `Welcome`, to read back before it is ready (`aeiou::results`)
             let s = Server::start_held(addr, a.ranks)?;
             let given = match RUN_DIR.get() {
-                Some(dir) => serde_json::json!({"results": {"dir": dir, "token": aeiou::results::write_token(dir)?}}),
+                Some(dir) => serde_json::json!({"results": {"dir": dir, "token": aeiou::results::write_token(dir).inspect_err(|e| refuse(&s, e))?}}),
                 None => serde_json::Value::Null,
             };
             s.welcome(given);
@@ -2238,7 +2248,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 identity["hooks"] = aeiou::hook::identity(&a.hooks);
             }
             let hash = aeiou::canon::sha256_hex(&identity);
-            let t = Arc::new(Tcp::connect(addr, a.rank, a.ranks, &run::hostname(), &identity, &layers.json(), &participants, aborted.clone())?);
+            let t = Arc::new(Tcp::connect(addr, a.rank, a.ranks, &run::hostname(), &identity, &layers.json(), &participants, aborted.clone()).inspect_err(|e| server.iter().for_each(|s| refuse(s, e)))?);
             writeln!(out, "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, a.rank, a.ranks, &hash[..16])?;
             (t.clone(), Some(t))
         }
@@ -2267,7 +2277,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         // constraint is refused here); another host's goes through the coordinator (a no-op
         // after a Stop)
         if let Some(s) = &server {
-            s.stop(&format!("{e:#}"));
+            refuse(s, e);
         }
         if let Some(t) = &tcp {
             t.stop(&format!("{e:#}"));
@@ -2276,7 +2286,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     r
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Rank 0 goes no further: every host hears why, one that has not connected yet too.
+fn refuse(s: &Server, e: &anyhow::Error) {
+    s.refuse(&format!("{e:#}"), || run::stop_signal().is_some());
+}
+
 /// A host other than rank 0 takes the run's directory rank 0 made, given with `Welcome`, and
 /// reads rank 0's token there: the directory is shared only if it finds it. Every host gives
 /// --results or none does.
@@ -2321,6 +2335,7 @@ fn results_gate(a: &RunOptions, opts: &RunOpts, out: &mut impl Write, doc: &mut 
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_connected(
     a: &RunOptions,
     loaded: &'static aeiou::Loaded,

@@ -1698,7 +1698,11 @@ building it is `DESIGN_REVIEW.md` §3.25.
   test, shared by every host, so only one host may empty anything); every host then sends
   `Ready`, and the server answers `Start` with a common `t0` once all have. A host that fails
   a startup check after connecting tells the others; one that fails before connecting leaves
-  them to the connect window.
+  them to the connect window. Rank 0, once it listens, does not (2026-12-29, RC2): refused before
+  every host has connected, it says why, keeps listening to the end of the window (Ctrl-C ends
+  it), and each host that comes hears the reason in answer to its `Hello` (`Server::refuse`;
+  before, it exited and they found nobody for 120 s). `datagen` and `aeiou-trace capture` do the
+  same.
 - **Barriers** are two-level: a host's instances arrive in-process as on one host; the last
   arrival sends `Arrive`; the server sends `Release` with the generation once every host
   with participants in the scope has arrived. A host whose participants have all left sends

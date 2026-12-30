@@ -605,3 +605,13 @@ from the tag. A fix that moves a published number is not here until the user has
   hosts.
 - **Evidence:** `a_host_of_another_version_is_refused` fails before and passes after, the other
   version a made-up one.
+
+## 53. A rank 0 refused before the others connected left them 120 s without the reason
+
+- **Where:** `runner/aeiou/src/coord.rs`, `Server::refuse`; `main.rs`; `capture.rs`.
+- **Found by:** The same review.
+- **Defect:** Rank 0 exited at its own refusal, and a host that came later retried a closed port
+  for 120 s and said "Connection refused".
+- **Fix:** Rank 0 stays, up to 120 s, to tell every host why, says so, and ends at Ctrl-C.
+- **Evidence:** 122 s and no reason before; the reason at once after. Tested for a run; a
+  datagen and a capture share the code.

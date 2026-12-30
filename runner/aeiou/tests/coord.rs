@@ -1772,3 +1772,34 @@ fn a_host_of_another_version_is_refused() {
         assert!(err.contains("rank 1 (") && err.contains(&what), "{cmd}: {err}");
     }
 }
+
+/// Rank 0 refused (its root's output namespace is not empty) before the other host has
+/// connected waits for it and tells it why, within the time that takes.
+#[test]
+fn a_host_that_connects_after_rank_0_failed_hears_why() {
+    let root = tmpdir("late");
+    std::fs::create_dir_all(root.join("ckpt")).unwrap();
+    std::fs::write(root.join("ckpt/there"), "x").unwrap();
+    let port = free_port();
+    let t = std::time::Instant::now();
+    let ranks: Vec<_> = (0..2).map(|rank| {
+        if rank == 1 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .arg("run").arg(ast_path("dcp_save.ast.json")).args(["--replicas", "2", "--root"]).arg(&root)
+            .args(["steps=4", "step_time=1000000", "ckpt_every=2", "items=1", "item_bytes=[4096]", "meta_bytes=4096"].iter().flat_map(|p| ["--param", p]))
+            .args(["--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")])
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    }).collect();
+    let errs: Vec<String> = ranks.into_iter().map(|c| {
+        let o = c.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    }).collect();
+    for (rank, e) in errs.iter().enumerate() {
+        assert!(e.contains("not empty"), "rank {rank}: {e}");
+    }
+    assert!(errs[0].contains("for 1 host(s) not yet connected, to tell them"), "{}", errs[0]);
+    assert!(t.elapsed() < std::time::Duration::from_secs(30), "{:?}", t.elapsed());
+}

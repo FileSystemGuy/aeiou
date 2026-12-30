@@ -1001,6 +1001,10 @@ struct SState {
     progress: BTreeMap<i64, Value>,
     failed: Option<String>,
     finished: bool,
+    /// The ranks refused on their own socket, never among `conns`: what `refuse` counts.
+    told: HashSet<i64>,
+    /// The server is out of scope: nothing more is accepted.
+    gone: bool,
     /// Connections that have gone away, and the ranks of those that had said `Hello`.
     closed: usize,
     closed_ranks: HashSet<i64>,
@@ -1068,6 +1072,8 @@ impl ServerState {
 pub struct Server {
     st: Arc<ServerState>,
     pub addr: SocketAddr,
+    /// When the connect window ends.
+    until: Instant,
 }
 
 impl Server {
@@ -1092,7 +1098,7 @@ impl Server {
                 .spawn(move || accept_loop(st, listener, ranks))
                 .expect("spawn coordinator accept thread");
         }
-        Ok(Server { st, addr: bound })
+        Ok(Server { st, addr: bound, until: Instant::now() + CONNECT_WINDOW })
     }
 
     /// Give every rank `v` with `Welcome`, releasing those waiting for it.
@@ -1363,6 +1369,23 @@ impl Server {
         let mut s = self.st.m.lock().unwrap();
         self.st.fail(&mut s, reason.to_string());
     }
+
+    /// `stop`, by a rank 0 about to exit: a host that has not connected yet would find nobody
+    /// and wait out the connect window without the reason (RC2), so this waits for each, to the
+    /// end of the window or until `quit` (Ctrl-C here), and each hears it in answer to its Hello.
+    pub fn refuse(&self, reason: &str, quit: impl Fn() -> bool) {
+        self.stop(reason);
+        let mut s = self.st.m.lock().unwrap();
+        let missing = |s: &SState| (1..self.st.ranks).filter(|r| !s.conns.contains_key(r) && !s.told.contains(r)).count();
+        let waits = |s: &SState| missing(s) > 0 && !s.finished && Instant::now() < self.until && !quit();
+        if waits(&s) {
+            let why = s.failed.clone().unwrap_or_default();
+            crate::eprintln_or_drop!("rank 0 goes no further: {why}\nwaiting up to {} s for {} host(s) not yet connected, to tell them (Ctrl-C ends the wait)", self.until.saturating_duration_since(Instant::now()).as_secs(), missing(&s));
+        }
+        while waits(&s) {
+            s = self.st.cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
+        }
+    }
 }
 
 /// Rank 0's process may end as soon as its own client hears a `Stop` (its run refused because
@@ -1375,7 +1398,10 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let conns: Vec<Arc<Wire>> = match self.st.m.lock() {
-            Ok(s) => s.conns.values().cloned().collect(),
+            Ok(mut s) => {
+                s.gone = true;
+                s.conns.values().cloned().collect()
+            }
             Err(_) => return,
         };
         let until = Instant::now() + LAST_WORDS;
@@ -1391,8 +1417,9 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
         {
             // done once every rank's Hello is accepted: a connection that sends none (a port
             // probe, a launcher's readiness check) is no host and does not count
+            // (one that comes after a failure still hears why)
             let s = st.m.lock().unwrap();
-            if s.failed.is_some() || s.said_hello.len() as i64 >= ranks {
+            if s.gone || s.said_hello.len() as i64 >= ranks {
                 return;
             }
         }
@@ -1528,7 +1555,10 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         };
         if let Some(e) = refusal {
             // the refused host is not registered, so it hears the reason on its own socket
-            let _ = send(writer, &Msg::Stop { reason: e.clone() });
+            // (or why the run had failed already, if it had)
+            let reason = s.failed.clone().unwrap_or_else(|| e.clone());
+            let _ = send(writer, &Msg::Stop { reason });
+            s.told.insert(rank);
             st.fail(&mut s, e.clone());
             bail!("{e}");
         }
@@ -1547,6 +1577,8 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         if let Some(e) = s.failed.clone() {
             // not registered, so not in the broadcast that carried the failure
             let _ = send(writer, &Msg::Stop { reason: e.clone() });
+            s.told.insert(rank);
+            st.cv.notify_all();
             bail!("{e}");
         }
         s.layers.insert(rank, layers);

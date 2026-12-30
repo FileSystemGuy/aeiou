@@ -1200,7 +1200,10 @@ pub fn run(o: Opts) -> Result<i32> {
         for c in checks.iter_mut() {
             c.node = Some(format!("rank {} ({host})", o.rank));
         }
-        let tcp = Tcp::connect(addr, o.rank, o.ranks, &host, &identity, &node_doc(&o, &roots, &checks), &[(START.to_string(), 1)], Arc::new(AtomicBool::new(false)))?;
+        let tcp = Tcp::connect(addr, o.rank, o.ranks, &host, &identity, &node_doc(&o, &roots, &checks), &[(START.to_string(), 1)], Arc::new(AtomicBool::new(false)));
+        // rank 0 going no further tells the ranks not yet connected too
+        let refuse = |s: &Server, e: &anyhow::Error| s.refuse(&format!("{e:#}"), || crate::run::stop_signal().is_some());
+        let tcp = tcp.inspect_err(|e| server.iter().for_each(|s| refuse(s, e)))?;
         if let Some(s) = &server {
             let verdict = (|| -> Result<Value> {
                 s.all_facts()?;
@@ -1216,7 +1219,7 @@ pub fn run(o: Opts) -> Result<i32> {
             let verdict = match verdict {
                 Ok(v) => v,
                 Err(e) => {
-                    s.stop(&format!("{e:#}"));
+                    refuse(s, &e);
                     return Err(e);
                 }
             };
