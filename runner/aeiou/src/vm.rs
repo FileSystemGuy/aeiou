@@ -1001,8 +1001,9 @@ struct Lane<'m, 'a> {
 /// for those ready, and the lane running now.
 struct TlRun<'m, 'a> {
     shared: Arc<Mutex<TlShared<'a>>>,
-    /// Its lanes' draws keyed with the actor instance left out (`keyed: "lanes"`, contract 0.31).
-    lane_keys: bool,
+    /// Its lanes' draws keyed with the actor instance left out (`keyed: "lanes"`, contract 0.31):
+    /// `Vm::lane_keys`.
+    lane_keys: Option<usize>,
     lanes: Vec<Lane<'m, 'a>>,
     /// (planned time, 0 for an eviction lane and 1 for the others, lane key, order put, lane)
     heap: BinaryHeap<Reverse<(i64, u8, Vec<i64>, u64, usize)>>,
@@ -1250,8 +1251,10 @@ pub struct Vm<'m, 'a> {
     /// planned clock in nanoseconds.
     tl: Option<Arc<Mutex<TlShared<'a>>>>,
     /// A lane of a timeline `keyed` by its lanes (contract 0.31): its draws, and its `demand`s'
-    /// hashes, with the actor instance left out.
-    lane_keys: bool,
+    /// hashes, with the actor instance left out. The number of scopes around the timeline: a
+    /// definition of one of those, which `x @ i` evaluates again, draws with the actor's key as
+    /// it did where it stands (`at_eval`).
+    lane_keys: Option<usize>,
     clock: i64,
     /// In a namespace's `content` being made, the word's index (contract 0.41, V48).
     word: i64,
@@ -1352,7 +1355,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             pending: Pending::empty(),
             pending_fork: None,
             tl: None,
-            lane_keys: false,
+            lane_keys: None,
             clock: 0,
             word: 0,
             contents: HashMap::default(),
@@ -1410,7 +1413,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             pending: Pending::empty(),
             pending_fork: None,
             tl: None,
-            lane_keys: false,
+            lane_keys: None,
             clock: 0,
             word: 0,
             contents: HashMap::default(),
@@ -1818,7 +1821,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let slot = run.lanes[cur].vm.as_mut().unwrap().pending_answer.take();
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
-                    let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, vm.at_shared(vm.lane_keys), body);
+                    let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, vm.at_shared(), body);
                     let (clock, dclock, prevs) = (vm.clock, vm.dclock, vm.prev_slots.clone());
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
@@ -2108,7 +2111,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let pf = self.pending_fork.as_ref().expect("snapshot without a pending fork");
         let mut fr = self.frames.clone();
         fr.push(Frame { name: pf.index, idx: pf.from, from: pf.from, step: pf.step, iters: pf.width, loader: pf.loader, fork: true });
-        Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(self.lane_keys), pf.body)
+        Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &fr, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), pf.body)
     }
 
     /// After an `Event::Fork`: the driver runs the sub-actors itself; the walk continues after
@@ -2205,7 +2208,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// of a timeline keyed by its lanes (contract 0.31), `LANE_KEYED` in its place on every
     /// instance.
     fn key_actor(&self) -> i64 {
-        if self.lane_keys { LANE_KEYED } else { self.actor }
+        if self.lane_keys.is_some() { LANE_KEYED } else { self.actor }
     }
 
     fn draw_key(&self, site: u64) -> u64 {
@@ -3084,24 +3087,25 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         r
     }
 
-    /// The `x @ i` values a sub-actor starts with, or a lane of a timeline (`lane_keys` its own).
-    /// A timeline keyed by its lanes draws with other keys than the walk around it, so no value
-    /// that walk holds stands for one of its lanes'.
-    fn at_shared(&self, lane_keys: bool) -> AtCache<'a> {
-        if lane_keys == self.lane_keys { self.at_cache.borrow_mut().share() } else { AtCache::default() }
+    /// The `x @ i` values a sub-actor starts with, or a lane of a timeline.
+    fn at_shared(&self) -> AtCache<'a> {
+        self.at_cache.borrow_mut().share()
     }
 
     fn at_key(&self, l: &AtLink<'a>) -> AtKey {
         (l.def as *const ExprLike as usize, l.idx, (0..l.frame).map(|f| self.frame_index(f)).collect())
     }
 
-    /// The value of `l`'s definition with its loop at `l.idx`.
+    /// The value of `l`'s definition with its loop at `l.idx`. One bound around a timeline keyed
+    /// by its lanes draws with the actor's key, as its `let` did (RC2 review: it drew with the
+    /// lanes', so on every instance but the first `x @ i` was not `x`).
     fn at_eval(&mut self, l: &AtLink<'a>) -> ER<Value<'a>> {
-        let saved_depth = self.depth;
+        let (saved_depth, saved_keys) = (self.depth, self.lane_keys);
+        self.lane_keys = saved_keys.filter(|&around| l.level >= around);
         self.shifts.push(Shift { frame: l.frame, idx: l.idx, body: self.scopes[l.level].body, level: l.level, pos: l.pos, memo: HashMap::default() });
         self.depth = l.frame + 1;
         let r = self.exprlike(l.def);
-        self.depth = saved_depth;
+        (self.depth, self.lane_keys) = (saved_depth, saved_keys);
         self.shifts.pop();
         r
     }
@@ -3798,7 +3802,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             if lanes <= 0 {
                                 return other(format!("cache `{}`: on_evict lanes {lanes}, not positive", t.name));
                             }
-                            let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(*keyed == crate::ast::TlKeyed::Lanes), &oe.body);
+                            let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), &oe.body);
                             Some((snap, lanes))
                         }
                         None => None,
@@ -3856,8 +3860,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     wk.push((w.name.as_str(), lanes, staging, 0));
                 }
                 let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::default(), tiers, resources: res, members, waiters: HashMap::default(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
-                let lane_keys = *keyed == crate::ast::TlKeyed::Lanes;
-                let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(lane_keys), body);
+                let lane_keys = (*keyed == crate::ast::TlKeyed::Lanes).then_some(self.scopes.len());
+                let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), body);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());

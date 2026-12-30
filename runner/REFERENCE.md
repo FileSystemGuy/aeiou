@@ -158,7 +158,9 @@ each is a recorded decision and the golden tests pin them.
   `from` was 0 and `step` 1, so no key moved). On a lane of a timeline `keyed: "lanes"`
   (contract 0.31, 2026-12-01, `DESIGN_REVIEW.md` §3.100, the note "Item 84's contract: designed
   and approved", D2) `actor` is `LANE_KEYED`, 0, on every instance, and so is the actor a
-  `demand`'s hash takes: a session's draws are those of its global id whatever node walks it,
+  `demand`'s hash takes (a binding around the timeline was drawn with the actor's id, and
+  `x @ i` of it on a lane is too, since 2026-12-29; before, it was not `x`'s value on any
+  instance but the first): a session's draws are those of its global id whatever node walks it,
   and a single node's plan and demand are those of instance 0 of an actor-keyed timeline.
 - **The run's scale** (contract 0.32, 2026-12-01, brief item 85, `DESIGN_REVIEW.md` §3.100, the
   note "Item 85: replicas, designed and approved", E1, E2). `--replicas R` sets the reserved
@@ -225,8 +227,7 @@ each is a recorded decision and the golden tests pin them.
   start, with recursion one link deep. Before, a 900-item chain overflowed the stack. Since
   2026-12-29 a sub-actor and a timeline's lane start with the values their parent holds, shared
   and not copied (before, each evaluated the chain from the loop's start again, at a stack
-  frame a link), except in a timeline keyed by its lanes, whose draws have other keys than the
-  walk's around it; and a chain first read far from its start takes a bounded stack: past
+  frame a link); and a chain first read far from its start takes a bounded stack: past
   256 KiB of nested evaluation the innermost is put off, evaluated from the outermost's frame,
   and kept. The
   index may be any expression the validator proves to step back (rule V3, contract 0.5:

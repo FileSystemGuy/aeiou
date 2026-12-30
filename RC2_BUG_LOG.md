@@ -987,3 +987,17 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It asks for writes, evictions, and one read or write for each file opened.
 - **Evidence:** No read in 3 of 5 runs of the old binary and in 3 of 5 of the new, so nothing
   this review changed; a smaller G2 or G1 did not make them certain either.
+
+## 88. `x @ i` on a lane of a timeline keyed by its lanes was not `x`'s value
+
+- **Where:** `runner/aeiou/src/vm.rs`, the evaluation of a definition bound around a timeline;
+  the test in `runner/aeiou/tests/indexed.rs`.
+- **Found by:** A follow-up of this review's own fixes to `x @ i`: a document read both ways at
+  two replicas.
+- **Defect:** In a timeline `keyed: lanes`, on every instance but the first, `x @ i` of a
+  drawing `let` outside the timeline drew with the lanes' key, while `x` had been drawn with the
+  actor's. One replica hid it.
+- **Fix:** A definition bound around the timeline is evaluated with the actor's key.
+- **Evidence:** Instance 1 read `x` as 115170 and `x @ i` as 773154 before; 115170 both ways
+  after. No committed abstract uses `@` inside such a timeline, and the catalog's 39 dry runs
+  give the same reports as before.
