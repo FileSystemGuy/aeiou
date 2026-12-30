@@ -123,3 +123,27 @@ fn an_escaped_key_is_the_key_it_spells() {
         assert_eq!(says(&escaped), want, "{word}");
     }
 }
+
+/// A `repeat` or a count of `answered` keys below 0 is refused, as an array's and a key range's
+/// are: it had walked none, silently. A repeat of 0 is no op.
+#[test]
+fn a_negative_repeat_is_refused_and_one_of_0_is_none() {
+    let f = json!({"object": {"namespace": "o", "fields": {"a": 1}}});
+    let rw = |op: &str, n: i64| {
+        let mut io = json!({"file": f, "len": 4});
+        io["repeat"] = json!({"add": [{"param": "n"}, n - 1]});
+        let mut d = doc(json!([{"open": {"file": f, "flags": ["RDWR", "CREAT"]}}, {op: io}, {"close": {"file": f}}]));
+        d["namespaces"]["o"]["size"] = json!(64);
+        d
+    };
+    for op in ["read", "write"] {
+        refused(op, &rw(op, -3), &[], &format!("{op}: repeat -3"));
+        let o = dry(op, &rw(op, 0), &["--gpu", "0"]);
+        assert!(o.status.success() && !text(&o).lines().any(|l| l.starts_with("gpu#0") && l.split_whitespace().nth(2) == Some(op)), "{}", text(&o));
+    }
+    let answered = |n: i64| doc(json!([{"timeline": {"name": "tl", "order": "run", "workers": [{"name": "w", "lanes": 1, "staging": 1}], "body": [
+        {"group": {"name": "g", "measure": "g", "body": [{"answered": {"index": "q", "count": {"add": [{"param": "n"}, n - 1]}, "workers": "w", "bind": "got", "body": [
+            {"stat": {"file": f, "expect": ["ENOENT"]}}]}}]}}]}}]));
+    refused("answered", &answered(-2), &[], "answered: count -2");
+    assert!(dry("answered", &answered(0), &[]).status.success(), "{}", text(&dry("answered", &answered(0), &[])));
+}

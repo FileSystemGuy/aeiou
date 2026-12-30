@@ -1161,3 +1161,14 @@ number is not here until the user has accepted it.
 - **Fix:** A text with a \u escape runs every pass.
 - **Evidence:** bounds::an_escaped_key_is_the_key_it_spells, seven words, failed before and
   passes.
+
+## 92. a negative `repeat` or `answered` count walked none, silently.
+
+- **Where:** runner/aeiou/src/vm.rs
+- **Found by:** An independent interpreter written from the documents, and random and mutated
+  documents run through both checkers and the walk.
+- **Defect:** A read's or write's repeat below 0 and an answered's count below 0 were taken as
+  0, where an array's or a key range's is refused.
+- **Fix:** Refused by the walk by name; 0 is still none.
+- **Evidence:** bounds::a_negative_repeat_is_refused_and_one_of_0_is_none failed before (the dry
+  run succeeded) and passes.

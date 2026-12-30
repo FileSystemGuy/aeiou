@@ -692,6 +692,14 @@ fn other<T>(msg: impl Into<String>) -> ER<T> {
     Err(EvalError::Other(anyhow!(msg.into())))
 }
 
+/// A count the walk goes by, refused below 0; 0 is none.
+fn not_negative(what: &str, n: i64) -> ER<i64> {
+    if n < 0 {
+        return other(format!("{what} {n}"));
+    }
+    Ok(n)
+}
+
 /// What the walk hands its driver next. An `Op` or a `Control` comes with the position it was
 /// issued from; a `Fork` must be answered before the next call: `snapshot` and `accept_fork`
 /// to run the sub-actors elsewhere, or `inline_fork` to walk them here in index order.
@@ -4706,7 +4714,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Some(e) => self.expr(e)?.as_int()?,
                     None => 0,
                 };
-                let n = self.expr(count)?.as_int()?.max(0);
+                let n = not_negative("answered: count", self.expr(count)?.as_int()?)?;
                 let plan = match plan {
                     Some(p) => Some(Arc::new(self.set_of(p, "answered")?)),
                     None => None,
@@ -4998,7 +5006,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let off = positioned.unwrap_or(st.pos);
                 past_end(OpKind::Read, off, len)?;
                 let count = match repeat {
-                    Some(Repeat::Count(n)) => self.expr(n)?.as_int()?,
+                    Some(Repeat::Count(n)) => not_negative("read: repeat", self.expr(n)?.as_int()?)?,
                     _ => 1,
                 };
                 let size = match (st.as_written, size) {
@@ -5048,7 +5056,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     None => None,
                 };
                 let n = match repeat {
-                    Some(e) => self.expr(e)?.as_int()?,
+                    Some(e) => not_negative("write: repeat", self.expr(e)?.as_int()?)?,
                     None => 1,
                 };
                 // `APPEND` puts each write at the file's end, wherever the position is
