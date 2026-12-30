@@ -99,7 +99,7 @@ session rows and pace, 190 sessions a copy; 2026-12-08, its shared prefix and pr
 
 **The load point** (brief items 83 (i) and 90; `DESIGN_REVIEW.md` §3.100, "Stage 4, built" and
 "Scout's variance, and the case moved to B200"). Its SLA, `result.group.ttft.p99_c95_s <= 4.0`, and
-the host's lateness budget, `late_p99_s <= 0.2` (invalid past it), both placeholders until the
+the host's lateness budget, `late_p99_s <= 0.2` (invalid past it; it reads 0 today and cannot fail, `PROJECT_BRIEF.md` §6 item 102), both placeholders until the
 WG's; `alpha = 0.5`. `sessions_copy` ~~160~~ ~~140 (since item 71's held-out rerun fixed the fit's
 tables, a sub-agent's tool time among them, 2026-12-04; `DESIGN_REVIEW.md` §3.100, "Brief item
 71's held-out check rerun, and a table's top point")~~ ~~120 (since the main agent's prefix breaks,

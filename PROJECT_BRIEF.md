@@ -2786,6 +2786,25 @@ numbers; the order is this note's.
     after a run failed on the directory the run made (6). Fixed, with the case shortened run end to
     end in CI (`test_the_shipped_scout_case_runs_end_to_end`); `DESIGN_REVIEW.md`, "Brief item 101".
 
+102. **The KV cases' budget for the host's lateness cannot fail (found 2026-12-29 in the RC2 review;
+    queued by the user the same day: a known limit, nothing started).** The three KV cases of
+    `lmcache-local-disk` hold `result.group.ttft.late_p99_s <= 0.2`, meant to refuse a run whose
+    benchmark host, not its storage, made the time to first token long. A group counts the lateness
+    of its own lane's ops, and every file op a request waits for runs on a store worker's lane, so
+    the number is always 0. The host's time can be in the time to first token all the same: a
+    lookup or a load queues behind stores on the same four lanes, and with them behind the making
+    of their bytes. Simulated for the Scout case (one seed, 10,177 requests, a fixed time an op,
+    1.4 ms to make a 6 MiB write, as measured on a nearly idle laptop), the making alone took the
+    p99 from 1.53 to 1.97 s with storage of 2 ms an op, and from 0.62 to 0.63 s at 0.5 ms, against
+    an SLA of 4.0 s. The run's own limit, 10 ms on the p99 of every op's lateness, still holds, without
+    the making of the bytes, which the report gives as a number of its own.
+    To do, if taken up: count the lateness of the worker ops a request waits for, what they queued
+    behind included, in the group's; then decide whether it, and the making of the bytes
+    (`DESIGN_REVIEW.md`, the note of 2026-12-29 on the lateness limit), may make a run invalid,
+    since runs valid today would not be. **When:** the user's view is that this is fine detail
+    beside the variability of the rest of the KV workload's generation; to come back to, perhaps,
+    once there are numbers from real B200s and from real scale-out hosts.
+
 ## 7. Environment
 
 The development machine is WSL2 (kernel 6.18, 20 cores, 31 GB RAM), with no realistic NFS
