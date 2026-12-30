@@ -31,3 +31,21 @@ number is not here until the user has accepted it.
 - **Fix:** The member's statistics are merged into its lane's, its phase's CPU with them.
 - **Evidence:** a_groups_writes_are_in_the_bytes_made, five backends: failed before, passes
   after.
+
+## 3. The runner's own buffers were faulted in inside a phase's wall time
+
+- **Where:** run.rs, Ring, reserve, run_with; vm.rs, Loop; REFERENCE 4
+- **Found by:** One phase run twice in one run: 16 instances under sync took 50 to 83 ms, then 2
+  to 22.
+- **Defect:** Under the thread backends the first read and the first write of an instance each
+  faulted in --buffer-mib, in no op's latency but in result.phase.NAME.wall_s and elapsed.
+- **Fix:** An instance's own thread takes what a look at its body finds it needs, and only that,
+  before the run's time begins, and gives it back after it ends. The look is 4,096 ops, each
+  loop at its first iteration. What it does not meet, a parallel's other sub-actors, and a
+  loader's workers take theirs as before, which REFERENCE says. elapsed over several hosts is
+  from the first one ready to the last one's end, and a manifest's finished counts from the gate
+  as before.
+- **Evidence:** With 256 MiB of buffers the phase took 154 ms before and 0.04 after;
+  an_instance_is_ready_with_the_buffers_its_ops_need holds that an instance that never reads
+  takes no read buffer. elapsed no longer holds the starting of the threads: 1.95 s to 0.16 with
+  1,500 instances. hosts_ready_at_different_times_are_in_one_runs_time.

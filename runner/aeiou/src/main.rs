@@ -2857,7 +2857,7 @@ fn run_connected(
             doc.fingerprint = Some(merged.stats.fingerprint);
             // the run is finished when its slowest host is, not this one: the manifests' time,
             // which a later run's --max-gap counts from, and the report's (RC3)
-            let finished = finished.max(started + merged.elapsed.as_secs_f64());
+            let finished = finished.max(started + (merged.lead + merged.elapsed).as_secs_f64());
             doc.finished = Some(finished);
             doc.whole_run = true;
             writeln!(out, "--- all {} hosts ({})", merged.ranks.len(), merged.host)?;

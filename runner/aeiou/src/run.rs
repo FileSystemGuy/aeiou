@@ -2631,6 +2631,75 @@ impl Runner {
     }
 }
 
+/// The ops an instance's thread takes its buffers for ahead of the run (`Runner::ready`): how many
+/// a look at its body goes through before it leaves what it has not met to the op that needs it.
+const LOOK_OPS: usize = 4096;
+
+/// The look: the ops of an instance's own thread, each loop's first iteration alone, none issued.
+/// Its first read and its first write size their rings as their issue would (`reserve`).
+struct Look<'r> {
+    sh: &'r Shared,
+    rbuf: &'r mut Ring,
+    wbuf: &'r mut Ring,
+    /// A read, a write, still to be met.
+    wants: (bool, bool),
+    left: usize,
+}
+
+impl Sink<'static, 'static> for Look<'_> {
+    fn op(&mut self, op: &Op, _: &OpCtx) -> Result<()> {
+        let want = match op.kind {
+            OpKind::Read => &mut self.wants.0,
+            OpKind::Write => &mut self.wants.1,
+            _ => &mut false,
+        };
+        if std::mem::take(want) {
+            reserve(self.sh, self.rbuf, self.wbuf, op)?;
+        }
+        self.left -= 1;
+        if self.left == 0 || self.wants == (false, false) {
+            bail!("looked far enough");
+        }
+        Ok(())
+    }
+
+    fn fork(&mut self, kind: &ForkKind<'static>, snapshot: &dyn Fn() -> Snapshot<'static, 'static>) -> Result<bool> {
+        // sub-actor 0 of a `parallel` runs on this thread; the others, and a loader's workers,
+        // on threads of their own, started where they stand
+        if let ForkKind::Parallel { width: 1.., .. } = kind {
+            let mut vm = Vm::resume(snapshot());
+            vm.first_iterations();
+            vm.start_sub(0);
+            drive(&mut vm, self)?;
+        }
+        Ok(true)
+    }
+
+    fn trace(&mut self, _: &Arc<crate::trace::TraceFile>, _: &OpCtx) -> Result<()> {
+        Ok(()) // its lanes have threads of their own
+    }
+}
+
+impl Runner {
+    /// Takes, before the run's time begins, the buffers this instance's own thread is known to
+    /// need, so that their page faults are in no phase's wall time and not in `elapsed` (RC4: the
+    /// first read of a phase, and the first write, each faulted in `--buffer-mib`, inside it).
+    /// Known is what `Look` meets; an instance that never reads takes no read ring. Whatever goes
+    /// wrong in the look is the run's to meet and say where it stands.
+    fn ready(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64) {
+        let body = &model.ast.actors[template].body;
+        let wants = lane_moves(body);
+        // a timeline's lanes take theirs ahead of their first ops (`lane_thread`)
+        if wants == (false, false) || crate::ast::body_has_timeline(body) || self.sh.aborted.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut vm = Vm::new(model, template, actor, count);
+        vm.first_iterations();
+        vm.start(body);
+        let _ = drive(&mut vm, &mut Look { sh: &self.sh, rbuf: &mut self.rbuf, wbuf: &mut self.wbuf, wants, left: LOOK_OPS });
+    }
+}
+
 impl Sink<'static, 'static> for Runner {
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()> {
         if self.sh.aborted.load(Ordering::Relaxed) {
@@ -3426,7 +3495,12 @@ fn barrier_scopes(ast: &Ast) -> Result<HashMap<String, Vec<String>>> {
 /// (`merge_all`). It is what a host sends to the coordinator.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
+    /// The run's time, from the first host's instances having their buffers to the last's end.
     pub elapsed: Duration,
+    /// From the gate to where `elapsed` begins: the instances' threads started, their buffers
+    /// taken (`Runner::ready`).
+    #[serde(default)]
+    pub lead: Duration,
     pub stats: Stats,
     /// (template, instance count)
     pub templates: Vec<(String, i64)>,
@@ -3531,16 +3605,19 @@ pub fn object_warning(o: &ObjectReport) -> String {
 impl Report {
     /// Merge every host's report: stats summed (the fingerprint modulo 2^64, histograms
     /// bucket-wise), instances concatenated, created objects net of every removal, elapsed
-    /// the longest host's.
+    /// from the first host's beginning to the last one's end.
     pub fn merge_all(reports: Vec<Report>) -> Report {
         let mut it = reports.into_iter();
         let Some(mut m) = it.next() else {
-            return Report { elapsed: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new(), barrier_release: None };
+            return Report { elapsed: Duration::ZERO, lead: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new(), barrier_release: None };
         };
         let mut hosts = vec![m.host.clone()];
         let mut departures: BTreeMap<String, u64> = m.departure_releases.drain(..).collect();
         for r in it {
-            m.elapsed = m.elapsed.max(r.elapsed);
+            // a host whose instances were ready later is in the run's time by that much
+            let end = (m.lead + m.elapsed).max(r.lead + r.elapsed);
+            m.lead = m.lead.min(r.lead);
+            m.elapsed = end - m.lead;
             m.stats.merge(&r.stats);
             m.ranks.extend(r.ranks);
             m.actors.extend(r.actors);
@@ -3668,7 +3745,7 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
             Ok((n, uring, aio, sqpoll)) => {
                 counters.sqpoll_threads = sqpoll;
                 sh.stats.lock().unwrap().threads += n;
-                assemble(model.ast, sh, counts, rank_record, elapsed, counters, uring, aio)
+                assemble(model.ast, sh, counts, rank_record, Duration::ZERO, elapsed, counters, uring, aio)
             }
             Err(e) => {
                 sh.coord.stop(&format!("{e:#}"));
@@ -3677,15 +3754,21 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
         };
     }
     let mut handles = Vec::new();
+    // every instance's thread and this one: the run's time begins once each has its buffers
+    let gate = Arc::new(std::sync::Barrier::new(ranges.iter().map(|(lo, hi)| (hi - lo).max(0) as usize).sum::<usize>() + 1));
     for (&(template, count), &(lo, hi)) in counts.iter().zip(&ranges) {
         for actor in lo..hi {
-            let sh = sh.clone();
+            let (sh, gate) = (sh.clone(), gate.clone());
             let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new(format!("{template}#{actor}"))) });
             let h = std::thread::Builder::new()
                 .name(format!("{template}#{actor}"))
                 .spawn(move || {
                     // a panic is this actor's error: `aborted` set, so no peer waits forever
                     let mut sink = Runner::new(sh.clone(), inst, template, actor, true, None);
+                    // a panic here would come again below, where it is said
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.ready(model, template, actor, count)));
+                    gate.wait();
+                    sink.a.started = Instant::now();
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let body = &model.ast.actors[template].body;
                         if crate::ast::body_has_timeline(body) {
@@ -3704,32 +3787,44 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
                     if r.is_err() {
                         sh.aborted.store(true, Ordering::Relaxed);
                     }
-                    r
+                    let began = sink.a.started;
+                    // given back once the run's time has ended, as they were taken before it began
+                    (r, began, [std::mem::replace(&mut sink.rbuf, Ring::new(0)), std::mem::replace(&mut sink.wbuf, Ring::new(0))])
                 })
                 .expect("spawn actor thread");
             handles.push((template, actor, h));
         }
     }
+    gate.wait();
+    // the run's time begins at the first instance's, which may be before this thread wakes
+    let mut began = Instant::now();
     let mut first_err: Option<anyhow::Error> = None;
+    let mut rings = Vec::new();
     for (template, actor, h) in handles {
         match h.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => keep_cause(&mut first_err, e.context(format!("actor `{template}` instance {actor}"))),
+            Ok((r, at, b)) => {
+                began = began.min(at);
+                rings.push(b);
+                if let Err(e) = r {
+                    keep_cause(&mut first_err, e.context(format!("actor `{template}` instance {actor}")));
+                }
+            }
             Err(_) => keep_cause(&mut first_err, anyhow!("actor `{template}` instance {actor} panicked")),
         }
     }
-    let elapsed = t0.elapsed();
+    let (lead, elapsed) = (began.saturating_duration_since(t0), began.elapsed());
+    drop(rings);
     let counters = sampler.finish();
     if let Some(e) = first_err {
         sh.coord.stop(&format!("{e:#}"));
         return Err(e);
     }
-    assemble(model.ast, sh, counts, rank_record, elapsed, counters, None, None)
+    assemble(model.ast, sh, counts, rank_record, lead, elapsed, counters, None, None)
 }
 
 /// The host's report once every actor has ended.
 #[allow(clippy::too_many_arguments)]
-fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: RankRecord, elapsed: Duration, counters: HostCounters, uring: Option<UringReport>, aio: Option<AioReport>) -> Result<Report> {
+fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: RankRecord, lead: Duration, elapsed: Duration, counters: HostCounters, uring: Option<UringReport>, aio: Option<AioReport>) -> Result<Report> {
     if sh.aborted.load(Ordering::Relaxed) {
         bail!("run aborted: {}", sh.coord.abort_reason().unwrap_or_else(|| "an actor failed".into()));
     }
@@ -3759,6 +3854,7 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
     actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
     Ok(Report {
         elapsed,
+        lead,
         // an event loop's threads all live to the end
         threads_peak: if sh.opts.event_loop() { stats.threads } else { sh.live.1.load(Ordering::Relaxed) },
         stats,
@@ -4940,6 +5036,46 @@ mod tests {
         let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) });
         let e = format!("{:#}", Runner::new(sh, inst, "a", 0, true, None).timeline(m, "a", 0, 1).unwrap_err());
         assert!(e.contains("this actor's 5th") && e.contains("5.00 MiB, past the 4.00 MiB of memory available"), "{e}");
+    }
+
+    /// The run's time over several hosts is from the first one ready to the last one's end.
+    #[test]
+    fn hosts_ready_at_different_times_are_in_one_runs_time() {
+        let host = |lead: u64, elapsed: u64| {
+            let mut r = Report::merge_all(vec![]);
+            (r.lead, r.elapsed) = (Duration::from_millis(lead), Duration::from_millis(elapsed));
+            r
+        };
+        for hosts in [[(100, 10_000), (1_000, 10_000), (300, 200)], [(300, 200), (1_000, 10_000), (100, 10_000)]] {
+            let m = Report::merge_all(hosts.map(|(l, e)| host(l, e)).to_vec());
+            assert_eq!((m.lead.as_millis(), m.elapsed.as_millis()), (100, 10_900), "{hosts:?}");
+        }
+    }
+
+    /// An instance's thread takes the buffers it will need before its first op, and only those
+    /// (RC4): each instance its own, a branch it never takes none, a loop of no iteration none,
+    /// and a read ten thousand writes later as much as the first.
+    #[test]
+    fn an_instance_is_ready_with_the_buffers_its_ops_need() {
+        let ast = r#"{"ast":"0.36","name":"t","params":{"none":{"default":0}},
+            "namespaces":{"o":{"pattern":"o/{k}","fields":{"k":"int"},"size":"as_written","seed":2}},
+            "actors":{"a":{"count":6,"body":[
+              {"let":{"name":"f","value":{"object":{"namespace":"o","fields":{"k":{"actor":"id"}}}}}},
+              {"open":{"file":{"ref":"f"},"flags":["RDWR","CREAT"]}},
+              {"cond":{"if":{"lt":[{"actor":"id"},3]},"then":[{"loop":{"index":"i","to":10000,"body":[{"write":{"file":{"ref":"f"},"len":4096}}]}}]}},
+              {"cond":{"if":{"eq":[{"mod":[{"actor":"id"},3]},1]},"then":[{"read":{"file":{"ref":"f"},"len":4096,"offset":0}}]}},
+              {"cond":{"if":{"eq":[{"actor":"id"},5]},"then":[{"write":{"file":{"ref":"f"},"len":4096}},{"parallel":{"index":"s","width":2,"body":[{"loop":{"index":"j","to":{"param":"none"},"body":[{"read":{"file":{"ref":"f"},"len":4096,"offset":0}}]}}]}}]}}]}}}"#;
+        let m = crate::testing::model(ast, 1);
+        let got: Vec<(usize, usize)> = (0..6)
+            .map(|actor| {
+                let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Sync);
+                let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a".into())) });
+                let mut r = Runner::new(sh, inst, "a", actor, true, None);
+                r.ready(m, "a", actor, 6);
+                (r.rbuf.cap >> 20, r.wbuf.cap >> 20)
+            })
+            .collect();
+        assert_eq!(got, [(0, 1), (1, 1), (0, 1), (0, 0), (1, 0), (0, 1)]);
     }
 
     /// A lane's thread started as the run is aborted takes no buffers: with hundreds of lanes a

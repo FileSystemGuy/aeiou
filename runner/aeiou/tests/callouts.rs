@@ -304,6 +304,35 @@ fn a_phase_s_cpu_is_its_instances_thread_time() {
     }
 }
 
+/// RC4: the buffers an instance's thread faults in are in neither a phase's wall time nor the
+/// run's: with 256 MiB of them, the first of two like phases took as long as they did.
+#[test]
+fn a_phase_s_wall_time_holds_no_making_of_buffers() {
+    let f = json!({"file": {"dataset": "d", "id": 0}});
+    let part = |name: &str| json!({"phase": {"name": name, "body": [{"open": {"file": f, "flags": ["RDONLY"]}}, {"read": {"file": f, "len": 4096, "offset": 0}}, {"close": {"file": f}}]}});
+    let d = json!({"ast": "0.36", "name": "ready",
+        "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 1, "size": {"const": 4096}, "seed": 7}},
+        "actors": {"gpu": {"count": 1, "body": [part("first"), part("second")]}}});
+    let t = crate::common::tmpdir("callouts", "ready");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = write(&t, &d);
+    let o = aeiou().args(["datagen", ast.to_str().unwrap(), "--root"]).arg(&root).output().unwrap();
+    assert!(o.status.success(), "{}", out(&o));
+    for posix in ["sync", "posix-aio", "mmap"] {
+        // the least of a few runs: a busy host adds to a run and takes nothing from one
+        let mut least = (f64::MAX, f64::MAX);
+        for i in 0..4 {
+            let res = crate::common::results("callouts", &format!("ready-{posix}-{i}"));
+            let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--buffer-mib", "256", "--posix", posix]).arg("--root").arg(&root).arg("--results").arg(res.prefix()).output().unwrap();
+            assert!(o.status.success(), "{posix}: {}", out(&o));
+            let r = &res.json()["result"];
+            least = (least.0.min(r["results"]["phase.first.wall_s"].as_f64().unwrap()), least.1.min(r["elapsed_ns"].as_f64().unwrap() / 1e9));
+        }
+        assert!(least.0 < 0.010 && least.1 < 0.015, "{posix}: phase and run, seconds: {least:?}");
+    }
+}
+
 /// RC4: a phase's first op is in its CPU. The switch came after that op had completed, so a phase
 /// of one large write showed none and the phase before it had it all; a `parallel`'s sub-actor,
 /// whose thread begins in no phase, lost it.

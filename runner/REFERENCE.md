@@ -1036,7 +1036,18 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   (default 8), allocated on first use and grown to the largest op, so successive copies land
   in successive slices and the aggregate across threads exceeds L3 (`NAPKIN_MATH.md` §2.2).
   A ring is allocated, grown, and faulted in before the op's clock starts: its cost is the
-  runner's, never the first large op's latency (2026-10-15).
+  runner's, never the first large op's latency (2026-10-15). Under the thread backends an
+  instance's own thread takes, before the run's time begins (`elapsed`, from the first instance
+  that has its buffers, on the first host that has, to the last one's end; so in no phase),
+  the read ring if it will read and the write ring if it will write, as a look at its
+  body finds: its first 4,096 ops with each loop at its first iteration alone, sub-actor 0 of a
+  `parallel` among them, for it runs on that thread (2026-12-30, RC4: the first read and the
+  first write of a run each faulted a ring in inside their phase's wall time, 50 to 80 ms for 16
+  instances at the default). What the look does not meet (a read in a loop's later iterations
+  alone), an op larger than the first of its kind, a `parallel`'s other sub-actors, and a
+  `loader`'s workers, whose threads begin where they stand, take or grow theirs at the op that
+  needs it: in no op's latency, but in the wall time of the phase it is in, which a smaller
+  `--buffer-mib` lessens.
 - **Writes** carry the positional content of §5 for the object at that offset
   (`--write-compress` sets the ratio; no dedupe control on writes yet).
 - **`--cache direct`** (under any API but `mmap`) adds `O_DIRECT` to every regular-file open. An unaligned read (the

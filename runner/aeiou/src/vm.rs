@@ -1591,6 +1591,8 @@ pub struct Vm<'m, 'a> {
     branch: Option<Branch<'a>>,
     /// On an eviction lane of a cache that keeps a victim (contract 0.34).
     keep: Option<KeepSlot<'a>>,
+    /// Loops go through their first iteration alone (`first_iterations`).
+    once: bool,
 }
 
 /// The bounds of a VM's file geometry cache (`Vm::geom`): the files an actor interleaves
@@ -1659,7 +1661,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             failed: Default::default(),
             branch: None,
             keep: None,
+            once: false,
         }
+    }
+
+    /// From here on every loop goes through its first iteration alone, if it has one: a look at
+    /// what a body does, never its walk.
+    pub(crate) fn first_iterations(&mut self) {
+        self.once = true;
     }
 
     /// A sub-actor VM: the parent's state at the fork. `start_sub` begins one sub-actor.
@@ -1717,6 +1726,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             failed: Default::default(),
             branch: None,
             keep: None,
+            once: false,
         }
     }
 
@@ -4558,7 +4568,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 } else {
                     0
                 };
-                self.push_loop(index, from, step, iters, false, body);
+                self.push_loop(index, from, step, if self.once { iters.min(1) } else { iters }, false, body);
                 Ok(None)
             }
             Node::Parallel { index, width, from, step, join, body } => {
