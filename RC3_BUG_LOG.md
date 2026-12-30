@@ -620,3 +620,14 @@ user has accepted it.
 - **Fix:** A call is judged by the open its descriptor came from.
 - **Evidence:** 80 reads and 1 lane before; 2,560, with only the runner's own lane set aside,
   after.
+
+## 65. The eBPF converter found an io_uring ring by descriptor number alone
+
+- **Where:** `ebpf_text.rs`, `register`, `Fd::ring`.
+- **Found by:** Reading, then records of two forked workers with a ring each.
+- **Defect:** Rings of all processes were in one table, looked through in hash order: one
+  worker's reads lost their path, the other's could land on its file, and two conversions of one
+  capture differed, all under `complete: true`.
+- **Fix:** The ring goes with its process's descriptor, through fork, dup, and close.
+- **Evidence:** A new test fails before and passes after. Synthetic records; no real capture as
+  root.

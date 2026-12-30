@@ -158,6 +158,9 @@ impl Rec {
 struct Fd {
     path: Option<String>,
     cloexec: bool,
+    /// The `io_uring` ring it is (`Text::rings`' key), carried by a `dup` and a fork as the
+    /// kernel's descriptor is, so a number means the ring its own process has there.
+    ring: Option<u64>,
 }
 
 /// An `io_uring` ring (`io_uring_setup`'s, by its `io_ring_ctx`'s address): its descriptor,
@@ -575,6 +578,8 @@ struct Text<W: Write> {
     uring: Option<Value>,
     header_due: bool,
     rings: HashMap<u64, Ring>,
+    /// The ring each thread's `io_uring_setup` under way made, and its descriptor.
+    made: HashMap<u32, (i64, u64)>,
     reqs: HashMap<u64, Req>,
     /// The numbers of requests no longer in flight, the smallest given first; then `next_id`.
     free_ids: BinaryHeap<Reverse<u64>>,
@@ -619,7 +624,7 @@ impl<W: Write> Text<W> {
         for d in hdr["inherited"].as_array().cloned().unwrap_or_default() {
             let (Some(fd), Some(target)) = (d["fd"].as_i64(), d["target"].as_str()) else { continue };
             // a pipe's or socket's name too (`pipe:[123]`), as -yy prints it
-            files.insert(fd, Fd { path: (!target.is_empty()).then(|| target.to_string()), cloexec: false });
+            files.insert(fd, Fd { path: (!target.is_empty()).then(|| target.to_string()), cloexec: false, ring: None });
         }
         let seed = hdr["seed"].as_u64().unwrap_or(0) as u32;
         let paio = (hdr["posix_aio"]["traced"] == json!(true)).then(|| hdr["posix_aio"]["layout"]["libraries"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default());
@@ -639,6 +644,7 @@ impl<W: Write> Text<W> {
             uring: hdr["uring"]["layout"].is_object().then(|| hdr["uring"]["layout"].clone()),
             header_due: hdr["uring"]["traced"] == json!(true) || hdr["faults"]["traced"] == json!(true) || hdr["aio"]["traced"] == json!(true) || paio.is_some(),
             rings: HashMap::new(),
+            made: HashMap::new(),
             reqs: HashMap::new(),
             free_ids: BinaryHeap::new(),
             next_id: 1,
@@ -737,7 +743,12 @@ impl<W: Write> Text<W> {
             Rec::UringCall { h, nr, ret, args, blobs } => {
                 if nr == NR_IO_URING_SETUP {
                     if let Some(b) = blob(&blobs, 0).filter(|b| b.len() == 8) {
-                        self.rings.insert(u64_at(b, 0), Ring { fd: Some(ret), fixed: HashMap::new() });
+                        let ring = u64_at(b, 0);
+                        self.rings.insert(ring, Ring { fd: Some(ret), fixed: HashMap::new() });
+                        // before the call's own exit or after it, both probes being on it
+                        let task = self.uring_task(&h);
+                        task.files.borrow_mut().entry(ret).or_insert(Fd { path: Some(ANON_INODE.into()), cloexec: true, ring: None }).ring = Some(ring);
+                        self.made.insert(h.tid, (ret, ring));
                     }
                 } else if nr == NR_IO_URING_REGISTER {
                     let task = self.uring_task(&h);
@@ -855,6 +866,9 @@ impl<W: Write> Text<W> {
             // the kernel frees the descriptor as the close begins
             let task = self.task(h.tid);
             task.files.borrow_mut().remove(&(args[0] as i32 as i64));
+        }
+        if c.name == "io_uring_setup" {
+            self.made.remove(&h.tid);
         }
         if c.name == "close_range" {
             // as close: at its start
@@ -1403,7 +1417,7 @@ impl<W: Write> Text<W> {
             // the ring named by its registered index: which ring is not known here
             return;
         }
-        let Some(ring) = self.rings.iter().find(|(_, r)| r.fd == Some(fd)).map(|(k, _)| *k) else { return };
+        let Some(ring) = task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r)) else { return };
         let fds = |arg: u8| -> Vec<i32> { blob(blobs, arg).map(|b| b.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()).unwrap_or_default() };
         let (offset, list) = match op {
             2 => (Some(0), fds(2)),
@@ -1573,7 +1587,7 @@ impl<W: Write> Text<W> {
             ret = errno_text(-res);
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
-                task.files.borrow_mut().insert(res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0 });
+                task.files.borrow_mut().insert(res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None });
                 if let Some(p) = &path {
                     ret = format!("{res}<{}>", annotation(p));
                 }
@@ -1764,6 +1778,7 @@ impl<W: Write> Text<W> {
         }
         let a = &p.args;
         let fd_path = |t: &Task, fd: u64| t.files.borrow().get(&(fd as i32 as i64)).and_then(|f| f.path.clone());
+        let fd_ring = |t: &Task, fd: u64| t.files.borrow().get(&(fd as i32 as i64)).and_then(|f| f.ring);
         match c.name {
             "open" | "creat" | "openat" | "openat2" => {
                 let (dirfd, path, flags) = match c.name {
@@ -1773,20 +1788,22 @@ impl<W: Write> Text<W> {
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
                 let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s));
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0 });
+                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None });
                 path
             }
             "dup" | "dup2" | "dup3" => {
                 let path = fd_path(task, a[0]);
                 let cloexec = c.name == "dup3" && a[2] & libc::O_CLOEXEC as u64 != 0;
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec });
+                let ring = fd_ring(task, a[0]);
+                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec, ring });
                 path
             }
             "fcntl" => {
                 let cmd = a[1] as i32;
                 if cmd == libc::F_DUPFD || cmd == libc::F_DUPFD_CLOEXEC {
                     let path = fd_path(task, a[0]);
-                    task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC });
+                    let ring = fd_ring(task, a[0]);
+                    task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC, ring });
                     return path;
                 }
                 if cmd == libc::F_SETFD {
@@ -1819,7 +1836,7 @@ impl<W: Write> Text<W> {
                 for d in blob(xblobs, arg).unwrap_or(&[]).chunks_exact(4) {
                     // SOCK_CLOEXEC is O_CLOEXEC
                     let kind = if c.name == "socketpair" { SOCKET } else { PIPE };
-                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0 });
+                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None });
                 }
                 None
             }
@@ -1868,7 +1885,9 @@ impl<W: Write> Text<W> {
                 // a descriptor that names no path
                 if c.name != "bpf" {
                     let kind = if matches!(c.name, "socket" | "accept" | "accept4") { SOCKET } else { ANON_INODE };
-                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: false });
+                    let ring = self.made.remove(&tid).filter(|m| c.name == "io_uring_setup" && m.0 == ret).map(|m| m.1);
+                    // the kernel makes a ring's descriptor close on exec, whatever it is asked
+                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: c.name == "io_uring_setup", ring });
                 }
                 None
             }
@@ -2638,8 +2657,12 @@ mod tests {
     }
 
     fn uring_call(ts: u64, nr: u32, ret: i64, args: [u64; 6], blobs: &[(u8, u8, &[u8])]) -> Vec<u8> {
+        uring_call_of(10, ts, nr, ret, args, blobs)
+    }
+
+    fn uring_call_of(pid: u32, ts: u64, nr: u32, ret: i64, args: [u64; 6], blobs: &[(u8, u8, &[u8])]) -> Vec<u8> {
         let mut b = Vec::new();
-        head(&mut b, URING_CALL, ts, 10, 10);
+        head(&mut b, URING_CALL, ts, pid, pid);
         b.extend_from_slice(&nr.to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes());
         b.extend_from_slice(&ret.to_le_bytes());
@@ -2910,6 +2933,65 @@ mod tests {
         assert_eq!(doc["total"]["counts"]["fdatasync"], 1, "{}", doc["total"]);
         assert_eq!((&doc["total"]["counts"]["fstat"], &doc["total"]["counts"]["stat"]), (&json!(1), &json!(1)), "{}", doc["total"]);
         assert_eq!(doc["notes"]["not_counted:aeiou_uring_sqe:IORING_OP_UNLINKAT"], 1, "{}", doc["notes"]);
+    }
+
+    /// RC3 (2026-12-29): two workers whose rings have one descriptor number each read the files
+    /// they registered themselves, whichever way the call's two records come; so does a ring made
+    /// at the number of one closed, and a `dup` of a ring is that ring.
+    #[test]
+    fn a_ring_is_found_in_its_own_process() {
+        let us = |n: u64| S + n * 1000;
+        let mut r = exec(S);
+        r.extend([
+            enter(us(10), 10, 10, "clone", [libc::SIGCHLD as u64, 0, 0, 0, 0, 0], &[]),
+            other(FORK, us(11), 10, 10, 11, 0, 0),
+            exit(us(12), 10, 10, "clone", 11, &[]),
+            enter(us(13), 10, 10, "clone", [libc::SIGCHLD as u64, 0, 0, 0, 0, 0], &[]),
+            other(FORK, us(14), 10, 10, 12, 0, 0),
+            exit(us(15), 10, 10, "clone", 12, &[]),
+        ]);
+        let mut at = 20;
+        let mut t = || {
+            at += 1;
+            us(at)
+        };
+        let ring = |r: &mut Vec<Vec<u8>>, t: &mut dyn FnMut() -> u64, pid: u32, key: u64, first: bool| {
+            r.push(enter(t(), pid, pid, "io_uring_setup", [64, 0x7ffe, 0, 0, 0, 0], &[]));
+            let call = uring_call_of(pid, t(), NR_IO_URING_SETUP, 4, [64, 0x7ffe, 0, 0, 0, 0], &[(0, BYTES, &key.to_le_bytes())]);
+            let ret = exit(t(), pid, pid, "io_uring_setup", 4, &[]);
+            r.extend(if first { [call, ret] } else { [ret, call] });
+        };
+        let register = |r: &mut Vec<Vec<u8>>, t: &mut dyn FnMut() -> u64, pid: u32, fd: u64| {
+            r.push(uring_call_of(pid, t(), NR_IO_URING_REGISTER, 0, [fd, 2, 0xb000, 1, 0, 0], &[(2, BYTES, &7i32.to_le_bytes())]));
+        };
+        for (pid, key, name) in [(11, 0x100u64, "a"), (12, 0x200, "b")] {
+            r.push(enter(t(), pid, pid, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, name.as_bytes())]));
+            r.push(exit(t(), pid, pid, "openat", 7, &[]));
+            ring(&mut r, &mut t, pid, key, pid == 11);
+        }
+        register(&mut r, &mut t, 11, 4);
+        register(&mut r, &mut t, 12, 4);
+        for (pid, key) in [(11, 0x100u64), (12, 0x200)] {
+            r.push(sqe(t(), pid, pid, key, 0xf00 + pid as u64, 0, 1, 0, 22, cmd(&[(56, 4096, 4)]), None));
+            r.push(cqe(t(), key, 0xf00 + pid as u64, 0, 4096, 0));
+        }
+        // worker 11 closes its ring and makes another at its number, registered through a dup
+        r.push(enter(t(), 11, 11, "close", [4, 0, 0, 0, 0, 0], &[]));
+        r.push(exit(t(), 11, 11, "close", 0, &[]));
+        r.push(enter(t(), 11, 11, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, b"c")]));
+        r.push(exit(t(), 11, 11, "openat", 7, &[]));
+        ring(&mut r, &mut t, 11, 0x300, false);
+        r.push(enter(t(), 11, 11, "dup", [4, 0, 0, 0, 0, 0], &[]));
+        r.push(exit(t(), 11, 11, "dup", 9, &[]));
+        register(&mut r, &mut t, 11, 9);
+        r.push(sqe(t(), 11, 11, 0x300, 0xfff, 0, 1, 0, 22, cmd(&[(56, 4096, 4)]), None));
+        r.push(cqe(t(), 0x300, 0xfff, 0, 4096, 0));
+        // the map of rings has an order of its own each time
+        for _ in 0..8 {
+            let (text, _) = text_of(&r, layout());
+            let reads: Vec<&str> = text.lines().filter_map(|l| l.split_once("op=IORING_OP_READ, ")?.1.split_once(", off=")).map(|(f, _)| f).collect();
+            assert_eq!(reads, ["fd=7</w/a>, fixed=0</w/a>", "fd=7</w/b>, fixed=0</w/b>", "fd=7</w/c>, fixed=0</w/c>"], "{text}");
+        }
     }
 
     #[test]
