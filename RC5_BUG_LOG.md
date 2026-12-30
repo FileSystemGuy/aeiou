@@ -770,3 +770,14 @@ A fix that moves a published number is not here until the user has accepted it.
   with --metrics-json is refused.
 - **Evidence:** options::a_value_typed_is_the_command_lines_whatever_it_is fails before
   (default, not cli) and passes after.
+
+## 65. a Python tool's full disk under its output was a traceback
+
+- **Where:** builder/aeiou/usage.py tool, _Gone
+- **Found by:** Every tool with stdout on /dev/full and with stdout closed.
+- **Defect:** An OSError at the interpreter's exit: a traceback and exit 120; with stdout
+  closed, an AttributeError.
+- **Fix:** The output is flushed inside the tool's frame: one line naming the tool and the
+  error, exit 1; a closed stream is /dev/null.
+- **Evidence:** test_usage::test_output_a_full_disk_refuses_is_a_failure_said_in_one_line fails
+  before (exit 120) and passes after.

@@ -113,6 +113,8 @@ def console() -> None:
     written in UTF-8 whatever the locale; this is the terminal only. And a reader that goes
     away is no failure: standard output and error, when they are the process's own, drop
     what a closed pipe refuses (`_Gone`), so the work goes on to its end and `tool` exits 141."""
+    # a stream the shell closed (`>&-`) is None: what is printed there goes nowhere (RC5 review)
+    sys.stdout, sys.stderr = (s if s is not None else open(os.devnull, "w", encoding="utf-8") for s in (sys.stdout, sys.stderr))
     sys.stdout, sys.stderr = _guarded(sys.stdout, sys.__stdout__), _guarded(sys.stderr, sys.__stderr__)
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -127,12 +129,14 @@ EXIT_PIPE = 141   # 128 + SIGPIPE, the runner's (`main.rs`), what the shell show
 class _Gone(io.RawIOBase):
     """A standard stream's file descriptor that, once its pipe refuses a write (EPIPE: the
     reader went away, `aeiou-params check ... | head -1`), drops that write and every later
-    one and says nothing (runner/REFERENCE.md §15, "A reader that goes away")."""
+    one and says nothing (runner/REFERENCE.md §15, "A reader that goes away"). Any other refusal
+    (a full disk) ends the output too and is kept in `error`, for `tool` to say."""
 
     def __init__(self, fd: int):
         super().__init__()
         self.fd = fd
         self.gone = False
+        self.error: OSError | None = None
 
     def writable(self) -> bool:
         return True
@@ -145,11 +149,13 @@ class _Gone(io.RawIOBase):
 
     def write(self, b) -> int:
         n = len(b)
-        if not self.gone:
+        if not self.gone and self.error is None:
             try:
                 return os.write(self.fd, b)
             except BrokenPipeError:
                 self.gone = True
+            except OSError as e:
+                self.error = e
         return n
 
 
@@ -171,9 +177,10 @@ class _Buffered(io.BufferedWriter):
     """The buffer over a `_Gone`, told apart from any other so a stream is guarded once."""
 
 
-def _gone() -> bool:
-    """Whether a guarded standard stream lost its reader, everything buffered written first."""
-    gone = False
+def _ended(prog: str, status):
+    """`status`, but of a success whose output was not all written: 141 where the reader went away,
+    1 and the reason where the stream refused it otherwise. Everything buffered is written first."""
+    gone, error = False, None
     for stream in (sys.stdout, sys.stderr):
         buffer = getattr(stream, "buffer", None)
         if isinstance(buffer, _Buffered):
@@ -181,28 +188,37 @@ def _gone() -> bool:
                 stream.flush()
             except (OSError, ValueError):
                 pass
-            gone = gone or buffer.raw.gone
-    return gone
+            gone, error = gone or buffer.raw.gone, error or buffer.raw.error
+    if status not in (None, 0):
+        return status
+    if error is not None:
+        return failed(prog, f"{error.strerror} (os error {error.errno})")
+    return EXIT_PIPE if gone else status
 
 
 def tool(main):
     """A tool's `main`: the console made ready (`console`), and the exit status 141 when the work
     succeeded but a reader went away before the output was all written, as the runner's. A
-    failure's status and message stand; nothing is printed about the pipe."""
+    failure's status and message stand; nothing is printed about the pipe. Output refused for
+    another reason, a full disk, is a failure of the work (RC5 review: a traceback, exit 120)."""
+    name = os.path.splitext(os.path.basename(main.__code__.co_filename))[0]
+    prog = "aeiou-" + {"cli": "build"}.get(name, name)
+
     @functools.wraps(main)
     def run(argv=None) -> int:
         console()
         try:
             status = main(argv)
         except SystemExit as e:   # argparse's --help and --version
-            if e.code not in (None, 0) or not _gone():
+            status = _ended(prog, e.code)
+            if status in (None, 0) or e.code not in (None, 0):
                 raise
-            return EXIT_PIPE
-        return EXIT_PIPE if status in (None, 0) and _gone() else status
+            return status
+        return _ended(prog, status)
     return run
 
 
-def failed(prog: str, e: BaseException) -> int:
+def failed(prog: str, e: BaseException | str) -> int:
     """Print a failure during the work (`prog: message`) to stderr; the exit status to return."""
     print(f"{prog}: {e}", file=sys.stderr)
     return 1

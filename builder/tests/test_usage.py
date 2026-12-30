@@ -257,3 +257,16 @@ def test_the_runner_prints_the_same_list_for_the_same_mistake(tmp_path):
         assert rs.returncode == py.returncode == 2, rs.stderr + py.stderr
         a = rs.stderr.replace("aeiou datagen", "aeiou-datagen").replace("what the runner takes", "what this tool takes")
         assert a == py.stderr, f"runner:\n{rs.stderr}\npython:\n{py.stderr}"
+
+
+def test_output_a_full_disk_refuses_is_a_failure_said_in_one_line(tmp_path):
+    """RC5: `aeiou-params check ... > /dev/full` ended in a traceback and exit 120, `--help` too; and a
+    standard output the shell closed (`>&-`) was an AttributeError."""
+    ast = str(BUILDER.parent / "workloads" / "checkpointing" / "dcp-save" / "dcp_save.ast.json")
+    for args in (["aeiou.catalog", "describe", ast, "--no-shapes"], ["aeiou.params", "--help"], ["aeiou.cli", "--help"]):
+        with open("/dev/full", "w") as full:
+            r = subprocess.run([sys.executable, "-m", *args], stdout=full, stderr=subprocess.PIPE, text=True, cwd=BUILDER)
+        prog = "aeiou-" + {"cli": "build"}.get(args[0][6:], args[0][6:])
+        assert (r.returncode, r.stderr) == (1, f"{prog}: No space left on device (os error 28)\n"), args
+    r = subprocess.run(["sh", "-c", 'exec "$0" -m aeiou.catalog describe "$1" --no-shapes >&-', sys.executable, ast], stderr=subprocess.PIPE, text=True, cwd=BUILDER)
+    assert (r.returncode, r.stderr) == (0, "")

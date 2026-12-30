@@ -3823,7 +3823,9 @@ status and message stand. Every subcommand prints through one writer (`Out` in `
 never `println!`, which panics on a closed pipe. The Python tools do the same (2026-10-15, RC1
 review, R66): `usage.tool`, around every tool's `main`, puts standard output and error over a
 descriptor that drops what a closed pipe refuses, then turns a success into 141; it was a
-`BrokenPipeError` traceback and exit 1. *Standard error too (2026-12-17, `IO500_REGISTER.md`
+`BrokenPipeError` traceback and exit 1. Output the stream refuses for another reason, a full disk,
+is a failure: one line and exit 1, as the runner's (2026-12-30, RC5: a traceback and exit 120).
+*Standard error too (2026-12-17, `IO500_REGISTER.md`
 stage B):* `... 2>&1 | head` closed standard error under a message, and `eprintln!` panicked
 (status 101); every message of the runner and of `aeiou-trace` goes through
 `eprintln_or_drop!` (`lib.rs`), which drops what a closed standard error refuses, so the tool
