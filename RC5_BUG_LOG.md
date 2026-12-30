@@ -1723,3 +1723,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Test a_command_that_would_be_refused_is_not_offered fails on 0.10.1's binary,
   passes now. coord::an_unfinished_corpus_points_at_resume_and_settle's fixture now records runs
   handed out.
+
+## 148. A long dry run of short instances said 0 ops so far
+
+- **Where:** runner/aeiou/src/dryrun.rs
+- **Found by:** The entries of the earlier logs not yet searched for siblings (RC2 69); a dry
+  run of 10^9 instances
+- **Defect:** The progress line counted an instance's ops a thousand at a time and dropped the
+  rest, so instances of fewer than 1024 were never in it.
+- **Fix:** The rest is added as each instance ends.
+- **Evidence:** dryrun::tests::short_instances_are_in_the_progress: `0 of 3000 ops` without the
+  fix; passes.

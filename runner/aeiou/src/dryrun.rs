@@ -122,7 +122,8 @@ pub struct DryRun {
     walked: u64,
 }
 
-/// The ops every walk of this process has walked, added in thousands (`DryRun::walked`).
+/// The ops every walk of this process has walked, added in thousands (`DryRun::walked`), the rest
+/// as an instance's walk ends.
 static WALKED: AtomicU64 = AtomicU64::new(0);
 /// How often a long walk says that it goes on.
 pub const PROGRESS: Duration = Duration::from_secs(10);
@@ -413,6 +414,7 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
             };
             match walked {
                 Ok(mut r) => {
+                    WALKED.fetch_add(r.walked % 1024, Ordering::Relaxed);
                     r.instances = 1;
                     r.per_instance = vec![(actor, r.total.bytes_read, r.total.bytes_written)];
                     per_template.entry(t).or_insert_with(|| DryRun::new(None)).merge(&r);
@@ -683,6 +685,21 @@ fn write_stats(out: &mut impl Write, d: &DryRun, indent: &str) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Instances of fewer ops than are added at a time are in the count the progress line gives
+    /// (RC5: 20 million instances of one op were `0 ops so far` to the end).
+    #[test]
+    fn short_instances_are_in_the_progress() {
+        let doc = r#"{"ast": "0.36", "name": "t", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": 1, "seed": 1}},
+            "actors": {"a": {"count": 1000, "body": [{"loop": {"index": "i", "to": 3, "body": [{"stat": {"file": {"object": {"namespace": "o", "fields": {"k": 0}}}}}]}}]}}}"#;
+        let loaded = crate::load_str(doc).unwrap();
+        let cfg = crate::eval::Config { replicas: 1, ..Default::default() };
+        let params = crate::eval::Params::new(&loaded.ast, &cfg).unwrap();
+        let model = crate::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
+        let from = WALKED.load(Ordering::Relaxed);
+        run(&model, 2, None).unwrap();
+        assert!(WALKED.load(Ordering::Relaxed) - from >= 3000, "{} of 3000 ops", WALKED.load(Ordering::Relaxed) - from);
+    }
 
     /// RC3 review: a walk past the period says that it goes on, with what it has walked, each
     /// period; one under it says nothing.
