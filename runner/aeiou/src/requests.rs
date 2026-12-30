@@ -182,6 +182,54 @@ struct Connections {
 struct Waiting {
     requests: VecDeque<usize>,
     early: VecDeque<Answer>,
+    /// The last request sent, answered or not.
+    last: Option<Sent>,
+    /// Where the message of the last answer ends, by its length.
+    answered_to: Option<u64>,
+    /// The bytes received when the first of `requests` was sent, where no other then waited: its
+    /// answer is past them.
+    after: Option<u64>,
+}
+
+/// A request sent: its place in the list, where its body ends, and whether it has one.
+struct Sent {
+    no: usize,
+    ends: Option<u64>,
+    body: bool,
+}
+
+impl Waiting {
+    /// Whether a head sent at `place` is the last request's body, in which it looked like one: a
+    /// body is owed by the bytes that went, or, where they were not counted or the body names no
+    /// length (`chunked`), while the request is not answered. After its answer it is a request:
+    /// bytes may have gone in a way the library does not count.
+    fn in_body(&self, place: &rec::Place) -> bool {
+        let Some(s) = self.last.as_ref().filter(|s| self.requests.back() == Some(&s.no)) else { return false };
+        match (place.at, s.ends) {
+            (Some(at), Some(ends)) => at < ends,
+            _ => s.body,
+        }
+    }
+
+    /// Whether a head received at `place` is the last answer's body. Not when a request was sent
+    /// before it with nothing else waiting: its client had read the answer before.
+    fn in_answer(&self, place: &rec::Place) -> bool {
+        let (Some(at), Some(ends)) = (place.at, self.answered_to) else { return false };
+        at < ends && !self.after.is_some_and(|n| at >= n)
+    }
+}
+
+/// The length of a message's body by its headers: `None` when it has one of no stated length.
+fn body_length(headers: &Map<String, Value>) -> Option<u64> {
+    if headers.contains_key("transfer-encoding") {
+        return None;
+    }
+    headers.get("content-length").map_or(Some(0), |v| v.as_str().and_then(|v| v.parse().ok()))
+}
+
+/// Where the message whose head stood at `place` ends, its body `body` bytes.
+fn ends(place: &rec::Place, body: Option<u64>) -> Option<u64> {
+    Some(place.at.filter(|_| place.len > 0)? + place.len as u64 + body?)
 }
 
 struct Answer {
@@ -277,7 +325,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     }
     let mut conns = Connections::default();
     let mut reqs: Vec<Value> = Vec::new();
-    let (mut unpaired, mut cut) = (0u64, 0u64);
+    let (mut unpaired, mut cut, mut in_bodies) = (0u64, 0u64, 0u64);
     for r in records {
         match r {
             Record::Process { at, ppid, how, exe } => {
@@ -309,7 +357,13 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     peers.insert((at.pid, fd), peer);
                 }
             }
-            Record::Head { at, fd, via, dir, truncated, conn, text } => {
+            Record::Head { at, fd, via, dir, truncated, conn, place, text } => {
+                let (first, headers) = split_head(&text);
+                let line = conns.of(at.pid, via, conn);
+                if if dir == rec::SENT { line.in_body(&place) } else { line.in_answer(&place) } {
+                    in_bodies += 1;
+                    continue;
+                }
                 if let Some(p) = procs.get_mut(&at.pid) {
                     p.heads += 1;
                 }
@@ -317,10 +371,11 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                 if via == rec::VIA_SSL && fd >= 0 {
                     conns.ssl_on.insert((at.pid, fd), conn);
                 }
-                let (first, headers) = split_head(&text);
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
                     let peer = peer_on(&procs, &peers, at.pid, fd);
+                    let body = if truncated { None } else { body_length(&headers) };
+                    let sent = Sent { no: reqs.len(), ends: ends(&place, body), body: body.map_or(!["GET", "HEAD", "DELETE"].contains(&method), |n| n > 0) };
                     reqs.push(json!({
                         "start": seconds(at.time_ns),
                         "end": null,
@@ -345,8 +400,14 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     }
                     match line.early.pop_front() {
                         Some(a) => a.to(reqs.last_mut().unwrap()),
-                        None => line.requests.push_back(reqs.len() - 1),
+                        None => {
+                            if line.requests.is_empty() {
+                                line.after = place.other;
+                            }
+                            line.requests.push_back(sent.no);
+                        }
                     }
+                    line.last = Some(sent);
                 } else {
                     let mut parts = first.splitn(3, ' ');
                     let _version = parts.next();
@@ -354,10 +415,16 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     if status.is_some_and(|s| informational(s.into())) {
                         continue;
                     }
+                    let body = if truncated { None } else { body_length(&headers).filter(|_| headers.contains_key("content-length")) };
                     let a = Answer { time_ns: at.time_ns, status, reason: parts.next().unwrap_or("").into(), headers, truncated };
                     let line = conns.of(at.pid, via, conn);
                     match line.requests.pop_front() {
-                        Some(i) => a.to(&mut reqs[i]),
+                        Some(i) => {
+                            let none = reqs[i]["method"] == "HEAD" || matches!(status, Some(204 | 304));
+                            line.answered_to = ends(&place, if none { Some(0) } else { body });
+                            line.after = None;
+                            a.to(&mut reqs[i]);
+                        }
                         None => line.early.push_back(a),
                     }
                 }
@@ -406,6 +473,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
         "unanswered": reqs.len() - answered,
         "responses_unpaired": unpaired,
         "heads_cut": cut,
+        "heads_in_bodies": in_bodies,
         "log": {
             "file": LOG,
             "capacity": reading.capacity,
@@ -685,6 +753,38 @@ mod tests {
         // another descriptor's connect ends nothing
         let (_, q) = converted("other", &[connected(1, 3), sent(2, sock, 3, 3, "a"), connected(3, 4), answered(4, sock, 3, 3, "a")]);
         assert_eq!(pairs(&q), [("/a", Some("/a"))]);
+    }
+
+    /// A head on descriptor 3 whose own way had carried `at` bytes before it and the other
+    /// `other`, `len` long.
+    fn placed(s: u64, dir: u8, at: u64, other: u64, len: u32, text: &str) -> (u16, u64, Vec<u8>) {
+        let place = rec::Place { at: Some(at), other: Some(other), len };
+        (rec::PLACED, s, [&rec::head(3, rec::VIA_SOCKET, dir, len == 0, 3)[..], &place.bytes(), text.as_bytes()].concat())
+    }
+
+    #[test]
+    fn a_body_that_looks_like_a_head_is_none_while_it_is_owed() {
+        let (s, r) = (rec::SENT, rec::RECEIVED);
+        let get = |k: &str| format!("GET /{k} HTTP/1.1\n");
+        let ok = |k: &str, n: u32| format!("HTTP/1.1 200 OK\nETag: /{k}\nContent-Length: {n}\n");
+        let put = "PUT /a HTTP/1.1\nContent-Length: 100\n";
+        let want = [("/a", Some("/a")), ("/b", Some("/b"))];
+        // by its place in a body of a stated length, and the request right after that body
+        let (acc, q) = converted("body-placed", &[connected(1, 3), placed(2, s, 0, 0, 50, put), placed(3, s, 50, 0, 20, &get("in")), placed(4, s, 150, 0, 20, &get("b")), placed(5, r, 0, 170, 40, &ok("a", 0)), placed(6, r, 40, 170, 40, &ok("b", 0))]);
+        assert_eq!(pairs(&q), want);
+        assert_eq!((acc["heads_in_bodies"].as_u64(), acc["unanswered"].as_u64(), acc["responses_unpaired"].as_u64()), (Some(1), Some(0), Some(0)), "{acc}");
+        // where the bytes were not counted, and where the body states no length: until its answer
+        let old = |t: u64, dir: u8, text: &str| (rec::HEAD, t, [&rec::head(3, rec::VIA_SOCKET, dir, false, 3)[..], text.as_bytes()].concat());
+        let (_, q) = converted("body-old", &[connected(1, 3), old(2, s, put), old(3, s, &get("in")), old(4, r, &ok("a", 0)), old(5, s, &get("b")), old(6, r, &ok("b", 0))]);
+        assert_eq!(pairs(&q), want);
+        let (_, q) = converted("body-chunked", &[connected(1, 3), placed(2, s, 0, 0, 50, "PUT /a HTTP/1.1\nTransfer-Encoding: chunked\n"), placed(3, s, 54, 0, 20, &get("in")), placed(4, r, 0, 99, 40, &ok("a", 0)), placed(5, s, 99, 40, 20, &get("b")), placed(6, r, 40, 119, 40, &ok("b", 0))]);
+        assert_eq!(pairs(&q), want);
+        // an answer's body is no answer to the request sent behind it, and what a HEAD's length
+        // says never comes
+        let (_, q) = converted("body-answer", &[connected(1, 3), placed(2, s, 0, 0, 20, &get("a")), placed(3, s, 20, 0, 20, &get("b")), placed(4, r, 0, 40, 40, &ok("a", 100)), placed(5, r, 40, 40, 20, &ok("in", 0)), placed(6, r, 140, 40, 40, &ok("b", 0))]);
+        assert_eq!(pairs(&q), want);
+        let (_, q) = converted("body-head", &[connected(1, 3), placed(2, s, 0, 0, 20, "HEAD /a HTTP/1.1\n"), placed(3, s, 20, 0, 20, &get("b")), placed(4, r, 0, 40, 40, &ok("a", 100)), placed(5, r, 40, 40, 40, &ok("b", 0))]);
+        assert_eq!(pairs(&q), want);
     }
 
     #[test]

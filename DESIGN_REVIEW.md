@@ -9532,6 +9532,16 @@ Choices made in the building, each the simpler of two:
   that finds none waiting for the request sent before it. And a duplicate of a socket is the
   socket's connection too: `dup`, `dup2`, `dup3`, and `fcntl` are hooked, and one of a
   connected socket recorded.)*
+  *(2026-12-30: what a head is follows the connection's state, not the look of its bytes. An
+  object whose first bytes were `GET ` or `PUT `, sent after its head as Python's `http.client`
+  does, was one request more, and every later answer on the connection the one before's. The
+  library counts the bytes a connection carried each way, by descriptor since its `connect` or
+  by `SSL *` until its `SSL_free`, and a head says how many had gone before it and how long it
+  is (`rec::Place`), so the converter knows what of a body is still owed: a head within it is
+  none, and is counted (`requests.heads_in_bodies`). Where the bytes are not counted (a
+  duplicate, a descriptor past 65,536) or the body has no stated length, a head sent before the
+  request's answer came is its body's. After the answer it is a request, whatever the count:
+  bytes may have gone by a call that is not hooked (`sendfile`).)*
 - *The readers.* A capture directory is read as its `trace.txt` when every `--root` is a
   directory (absolute, beginning with `.`, or existing) and as its `requests.jsonl` when
   every one names a bucket; both kinds at once is a usage error. The record's `command.cwd`

@@ -65,10 +65,13 @@ fn named(name: &[u8], list: &[&str]) -> bool {
     list.iter().any(|k| name.trim_ascii().eq_ignore_ascii_case(k.as_bytes()))
 }
 
-/// Whether `data` begins a head: a request line when sent, a status line when received.
+/// Whether `data` begins a head: a request line when sent, a status line when received. A
+/// line that ends without the protocol's name is a body's or another protocol's; one whose end
+/// is not here may be a request's.
 pub fn starts_head(dir: u8, data: &[u8]) -> bool {
     if dir == aeiou_interpose::capture::SENT {
         METHODS.iter().any(|m| data.starts_with(m))
+            && data[..data.len().min(LOOK)].iter().position(|&c| c == b'\n').is_none_or(|e| data[..e].windows(8).any(|w| w == b" HTTP/1."))
     } else {
         data.starts_with(b"HTTP/1.")
     }
@@ -169,6 +172,12 @@ fn filter(dir: u8, data: &[u8], mut o: Out) -> (usize, bool) {
     (o.len, !ended || o.full)
 }
 
+/// The length of the head `data` begins, its blank line included; 0 when its end is not within
+/// `LOOK` bytes.
+pub fn head_length(data: &[u8]) -> usize {
+    data[..data.len().min(LOOK)].windows(4).position(|w| w == b"\r\n\r\n").map_or(0, |e| e + 4)
+}
+
 #[cfg(not(test))]
 mod hooks {
     use super::*;
@@ -209,6 +218,61 @@ mod hooks {
             } else {
                 SOCKETS[fd as usize / 64].fetch_and(!bit, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// The bytes a connection carried each way (`rec::SENT`, `rec::RECEIVED`), for `rec::Place`.
+    /// The highest bit set where they are not known: they stay so until it is cleared.
+    struct Carried([AtomicU64; 2]);
+    const UNKNOWN: u64 = 1 << 63;
+
+    impl Carried {
+        const fn new() -> Carried {
+            Carried([const { AtomicU64::new(0) }; 2])
+        }
+
+        fn is(&self, dir: u8) -> Option<u64> {
+            Some(self.0[dir as usize].load(Ordering::Relaxed)).filter(|n| n & UNKNOWN == 0)
+        }
+
+        fn add(&self, dir: u8, n: usize) {
+            self.0[dir as usize].fetch_add(n as u64, Ordering::Relaxed);
+        }
+
+        fn set(&self, n: u64) {
+            self.0.iter().for_each(|c| c.store(n, Ordering::Relaxed));
+        }
+    }
+
+    /// By descriptor, since its `connect`; a duplicated socket's are under two numbers, and not
+    /// counted. A descriptor past them is not counted either.
+    static ON_FD: [Carried; 1 << 16] = [const { Carried::new() }; 1 << 16];
+
+    fn on_fd(fd: c_int) -> Option<&'static Carried> {
+        ON_FD.get(fd as usize)
+    }
+
+    /// By SSL connection, from its first call to its `SSL_free`: a slot is an `SSL`'s address
+    /// (0 when free) and what it carried, looked for from the address's own place on.
+    static ON_SSL: [(AtomicU64, Carried); 1 << 14] = [const { (AtomicU64::new(0), Carried::new()) }; 1 << 14];
+
+    fn ssl_slots(ssl: u64) -> impl Iterator<Item = &'static (AtomicU64, Carried)> {
+        let first = (ssl.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50) as usize;
+        (0..16).map(move |i| &ON_SSL[(first + i) % ON_SSL.len()])
+    }
+
+    /// `None` when every slot it may have is another's: it is not counted then.
+    fn on_ssl(ssl: u64) -> Option<&'static Carried> {
+        if let Some((_, c)) = ssl_slots(ssl).find(|(a, _)| a.load(Ordering::Acquire) == ssl) {
+            return Some(c);
+        }
+        ssl_slots(ssl).find(|(a, _)| a.compare_exchange(0, ssl, Ordering::AcqRel, Ordering::Relaxed).is_ok()).map(|(_, c)| c)
+    }
+
+    fn ssl_over_now(ssl: u64) {
+        if let Some((a, c)) = ssl_slots(ssl).find(|(a, _)| a.load(Ordering::Acquire) == ssl) {
+            c.set(0);
+            a.store(0, Ordering::Release);
         }
     }
 
@@ -268,21 +332,53 @@ mod hooks {
     #[link_section = ".init_array"]
     static INIT: extern "C" fn() = init;
 
-    /// Record the head `data` begins, if it begins one, as of `at` (now when `None`), and after
-    /// an informational response the head that follows it in the same bytes.
-    fn see(via: u8, dir: u8, fd: c_int, conn: u64, mut data: &[u8], at: Option<Stamp>) {
+    /// A call on a connection that carried bytes: which way, on what, as of when (now when
+    /// `None`), and, for a request, the bytes received on it before the call.
+    struct Call {
+        via: u8,
+        dir: u8,
+        fd: c_int,
+        conn: u64,
+        at: Option<Stamp>,
+        got: Option<u64>,
+        carried: Option<&'static Carried>,
+    }
+
+    impl Call {
+        fn on_socket(dir: u8, fd: c_int, at: Option<Stamp>, got: Option<u64>) -> Call {
+            Call { via: rec::VIA_SOCKET, dir, fd, conn: fd as u64, at, got, carried: on_fd(fd) }
+        }
+    }
+
+    /// Record the head `data` begins, if it begins one, and after an informational response the
+    /// head that follows it in the same bytes.
+    fn see(c: &Call, data: &[u8]) {
         let Some(log) = log() else { return };
-        if !starts_head(dir, data) {
+        if !starts_head(c.dir, data) {
             return;
         }
-        let at = at.unwrap_or_else(stamp);
-        while starts_head(dir, data) {
-            let (n, cut) = measure_head(dir, data);
-            log.append_with(rec::HEAD, &[&at.bytes(), &rec::head(fd, via, dir, cut, conn)], n, |out| {
-                filter_head(dir, data, out);
+        let at = c.at.unwrap_or_else(stamp);
+        let before = c.carried.and_then(|n| n.is(c.dir));
+        let other = if c.dir == rec::SENT { c.got } else { c.carried.and_then(|n| n.is(rec::SENT)) };
+        let mut from = 0;
+        while starts_head(c.dir, &data[from..]) {
+            let data = &data[from..];
+            let (n, cut) = measure_head(c.dir, data);
+            let place = rec::Place { at: before.map(|b| b + from as u64), other, len: head_length(data) as u32 };
+            log.append_with(rec::PLACED, &[&at.bytes(), &rec::head(c.fd, c.via, c.dir, cut, c.conn), &place.bytes()], n, |out| {
+                filter_head(c.dir, data, out);
             });
             let Some(next) = after_informational(data) else { return };
-            data = &data[next..];
+            from += next;
+        }
+    }
+
+    /// `see` of the first bytes of the `total` a call carried, which are counted after it: a
+    /// count another thread reads covers no head that is not in the log.
+    fn seen(c: Call, data: &[u8], total: usize) {
+        see(&c, data);
+        if let Some(n) = c.carried {
+            n.add(c.dir, total);
         }
     }
 
@@ -303,27 +399,27 @@ mod hooks {
     /// a socket's calls carry bodies, or no HTTP. A head is gathered in a buffer of the
     /// library's own, the caller's stack being perhaps a signal handler's; with none free the
     /// part of it in the first piece is looked at, and is cut where the head goes on.
-    fn see_vec(dir: u8, fd: c_int, iov: *const iovec, count: usize, total: usize, at: Option<Stamp>) {
+    fn see_vec(c: Call, iov: *const iovec, count: usize, total: usize) {
         if log().is_none() || iov.is_null() {
             return;
         }
         let iov = unsafe { std::slice::from_raw_parts(iov, count) };
         let mut first = [0u8; 8];
         let n = gathered(iov, total, &mut first);
-        if !starts_head(dir, &first[..n]) {
-            return;
+        if !starts_head(c.dir, &first[..n]) {
+            return seen(c, &[], total);
         }
         let one = |v: &iovec| bytes(v.iov_base, v.iov_len.min(total));
         let whole = iov.iter().find(|v| v.iov_len > 0).map_or(&[][..], one);
         if whole.len() >= total.min(LOOK) {
-            return see(rec::VIA_SOCKET, dir, fd, fd as u64, whole, at);
+            return seen(c, whole, total);
         }
         match Buffer::take() {
             Some(mut b) => {
                 let n = gathered(iov, total, &mut b[..]);
-                see(rec::VIA_SOCKET, dir, fd, fd as u64, &b[..n], at)
+                seen(c, &b[..n], total)
             }
-            None => see(rec::VIA_SOCKET, dir, fd, fd as u64, whole, at),
+            None => seen(c, whole, total),
         }
     }
 
@@ -390,15 +486,15 @@ mod hooks {
     /// A socket's outgoing `call`, and `look` at the bytes it took, stamped as of its start. What
     /// the kernel refused (a full socket, a connection still being made or gone) was not sent,
     /// and its buffer may not even be readable.
-    unsafe fn outgoing(fd: c_int, call: impl FnOnce() -> ssize_t, look: impl FnOnce(usize, Stamp)) -> ssize_t {
+    unsafe fn outgoing(fd: c_int, call: impl FnOnce() -> ssize_t, look: impl FnOnce(usize, Call)) -> ssize_t {
         if !is_socket(fd) || log().is_none() {
             return call();
         }
-        let before = stamp();
+        let c = Call::on_socket(rec::SENT, fd, Some(stamp()), on_fd(fd).and_then(|n| n.is(rec::RECEIVED)));
         let r = call();
         let e = errno();
         match Guard::enter() {
-            Some(_g) if r > 0 => look(r as usize, before),
+            Some(_g) if r > 0 => look(r as usize, c),
             Some(_g) => (),
             None => under(fd),
         }
@@ -408,7 +504,7 @@ mod hooks {
 
     /// `outgoing` from one buffer.
     unsafe fn out(fd: c_int, buf: *const c_void, call: impl FnOnce() -> ssize_t) -> ssize_t {
-        outgoing(fd, call, |r, at| see(rec::VIA_SOCKET, rec::SENT, fd, fd as u64, bytes(buf, r), Some(at)))
+        outgoing(fd, call, |r, c| seen(c, bytes(buf, r), r))
     }
 
     /// A socket's incoming call, after it: the head it read.
@@ -417,7 +513,7 @@ mod hooks {
             if $r > 0 && is_socket($fd) {
                 let e = errno();
                 match Guard::enter() {
-                    Some(_g) => see(rec::VIA_SOCKET, rec::RECEIVED, $fd, $fd as u64, bytes($buf, $r as usize), None),
+                    Some(_g) => seen(Call::on_socket(rec::RECEIVED, $fd, None, None), bytes($buf, $r as usize), $r as usize),
                     None => under($fd),
                 }
                 set_errno(e);
@@ -432,6 +528,9 @@ mod hooks {
         let after = errno();
         let e = if r == 0 { 0 } else { after };
         if r == 0 || [libc::EINPROGRESS, libc::EALREADY, libc::EINTR, libc::EAGAIN].contains(&e) {
+            if let Some(n) = on_fd(fd) {
+                n.set(0);
+            }
             mark(fd, true);
             if let (Some(log), Some(_g), false) = (log(), Guard::enter(), addr.is_null()) {
                 let family = (*addr).sa_family;
@@ -469,6 +568,7 @@ mod hooks {
         // a vfork child's are its own, as its closes are
         if new >= 0 && new != fd && (is_socket(fd) || is_socket(new)) && unsafe { libc::getpid() } as u32 == PID.load(Ordering::Relaxed) {
             mark(new, is_socket(fd));
+            [fd, new].into_iter().filter_map(on_fd).for_each(|n| n.set(UNKNOWN));
             if let (true, Some(log), Some(_g)) = (is_socket(fd), log(), Guard::enter()) {
                 let e = errno();
                 log.append(rec::DUPLICATED, &[&stamp().bytes(), &fd.to_ne_bytes(), &new.to_ne_bytes()]);
@@ -536,13 +636,13 @@ mod hooks {
     #[no_mangle]
     pub unsafe extern "C" fn writev(fd: c_int, iov: *const iovec, count: c_int) -> ssize_t {
         let f = real!(writev, fn(c_int, *const iovec, c_int) -> ssize_t).unwrap();
-        outgoing(fd, || f(fd, iov, count), |r, at| see_vec(rec::SENT, fd, iov, count.max(0) as usize, r, Some(at)))
+        outgoing(fd, || f(fd, iov, count), |r, c| see_vec(c, iov, count.max(0) as usize, r))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t {
         let f = real!(sendmsg, fn(c_int, *const msghdr, c_int) -> ssize_t).unwrap();
-        outgoing(fd, || f(fd, msg, flags), |r, at| see_vec(rec::SENT, fd, (*msg).msg_iov, (*msg).msg_iovlen, r, Some(at)))
+        outgoing(fd, || f(fd, msg, flags), |r, c| see_vec(c, (*msg).msg_iov, (*msg).msg_iovlen, r))
     }
 
     #[no_mangle]
@@ -602,7 +702,7 @@ mod hooks {
         if r > 0 && is_socket(fd) {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(rec::RECEIVED, fd, iov, count.max(0) as usize, r as usize, None),
+                Some(_g) => see_vec(Call::on_socket(rec::RECEIVED, fd, None, None), iov, count.max(0) as usize, r as usize),
                 None => under(fd),
             }
             set_errno(e);
@@ -616,7 +716,7 @@ mod hooks {
         if r > 0 && flags & libc::MSG_PEEK == 0 && is_socket(fd) && !msg.is_null() {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(rec::RECEIVED, fd, (*msg).msg_iov, (*msg).msg_iovlen, r as usize, None),
+                Some(_g) => see_vec(Call::on_socket(rec::RECEIVED, fd, None, None), (*msg).msg_iov, (*msg).msg_iovlen, r as usize),
                 None => under(fd),
             }
             set_errno(e);
@@ -691,14 +791,17 @@ mod hooks {
         let Some(g) = of.sure.then(Guard::enter).flatten() else { return call().0 };
         UNDER.with(|u| u.set(-1));
         let before = stamp();
+        let carried = if log().is_some() && !ssl.is_null() { on_ssl(ssl as u64) } else { None };
+        let got = carried.and_then(|n| n.is(rec::RECEIVED));
         let (r, buf, n) = call();
-        if r > 0 && log().is_some() && starts_head(dir, bytes(buf, n)) {
+        if r > 0 && log().is_some() {
             let e = errno();
+            let data = bytes(buf, n);
             let fd = match UNDER.with(Cell::get) {
-                -1 => ssl_fd(of, ssl),
+                -1 if starts_head(dir, data) => ssl_fd(of, ssl),
                 fd => fd,
             };
-            see(rec::VIA_SSL, dir, fd, ssl as u64, bytes(buf, n), (dir == rec::SENT).then_some(before));
+            seen(Call { via: rec::VIA_SSL, dir, fd, conn: ssl as u64, at: (dir == rec::SENT).then_some(before), got, carried }, data, n);
             set_errno(e);
         }
         drop(g);
@@ -732,13 +835,19 @@ mod hooks {
     unsafe extern "C" fn ssl_write(ssl: *mut c_void, buf: *const c_void, n: c_int, caller: usize) -> c_int {
         let Some(of) = ssl_real(0, ssl, caller) else { return -1 };
         let f: unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> c_int = std::mem::transmute(of.f);
-        ssl_call(&of, ssl, rec::SENT, || (f(ssl, buf, n), buf, n.max(0) as usize))
+        ssl_call(&of, ssl, rec::SENT, || {
+            let r = f(ssl, buf, n);
+            (r, buf, r.max(0) as usize)
+        })
     }
 
     unsafe extern "C" fn ssl_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t, caller: usize) -> c_int {
         let Some(of) = ssl_real(1, ssl, caller) else { return 0 };
         let f: unsafe extern "C" fn(*mut c_void, *const c_void, size_t, *mut size_t) -> c_int = std::mem::transmute(of.f);
-        ssl_call(&of, ssl, rec::SENT, || (f(ssl, buf, n, written), buf, n))
+        ssl_call(&of, ssl, rec::SENT, || {
+            let r = f(ssl, buf, n, written);
+            (r, buf, if r > 0 && !written.is_null() { *written } else { 0 })
+        })
     }
 
     unsafe extern "C" fn ssl_read(ssl: *mut c_void, buf: *mut c_void, n: c_int, caller: usize) -> c_int {
@@ -768,6 +877,7 @@ mod hooks {
         let Some(of) = real else { return };
         if let (true, Some(log), Some(_g)) = (of.sure, log(), Guard::enter()) {
             log.append(rec::ENDED, &[&stamp().bytes(), &(ssl as u64).to_ne_bytes()]);
+            ssl_over_now(ssl as u64);
         }
         let outer = CALLED.with(|c| c.replace(of.f as usize));
         set_errno(e);

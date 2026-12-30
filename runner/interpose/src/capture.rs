@@ -12,6 +12,9 @@ pub const ENDED: u16 = 4;
 /// A connected socket's descriptor duplicated (`dup`, `dup2`, `dup3`, `fcntl`; since
 /// 2026-12-29). Its payload after the stamp is the descriptor and the new one, 4 bytes each.
 pub const DUPLICATED: u16 = 5;
+/// A head, as `HEAD`, and where it stood on its connection (`Place`), between the fixed part
+/// and the text (since 2026-12-30).
+pub const PLACED: u16 = 6;
 
 /// How a process came to have the library: loaded at its start (an `exec`), or a `fork`'s
 /// child, which has its parent's mapping.
@@ -87,12 +90,40 @@ pub fn head(fd: i32, via: u8, dir: u8, truncated: bool, conn: u64) -> [u8; 16] {
     b
 }
 
+/// Where a head stood on its connection, in the bytes the library saw go each way since the
+/// connection was made: what of a message's body is still owed is known from it, so a body that
+/// looks like a head is told from one.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Place {
+    /// The bytes before it, its own way; `None` where they were not counted.
+    pub at: Option<u64>,
+    /// The bytes that had gone the other way before it.
+    pub other: Option<u64>,
+    /// The head's length, its blank line's end included; 0 when its end was not seen.
+    pub len: u32,
+}
+
+impl Place {
+    pub fn bytes(&self) -> [u8; 24] {
+        let mut b = [0u8; 24];
+        b[..8].copy_from_slice(&self.at.unwrap_or(u64::MAX).to_ne_bytes());
+        b[8..16].copy_from_slice(&self.other.unwrap_or(u64::MAX).to_ne_bytes());
+        b[16..20].copy_from_slice(&self.len.to_ne_bytes());
+        b
+    }
+
+    fn of(b: &[u8], i: usize) -> Place {
+        let n = |at| Some(u64_of(b, at)).filter(|n| *n != u64::MAX);
+        Place { at: n(i), other: n(i + 8), len: u32_of(b, i + 16) }
+    }
+}
+
 /// A record read back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
     Process { at: Stamp, ppid: u32, how: u32, exe: String },
     Connect { at: Stamp, fd: i32, errno: i32, family: u16, port: u16, addr: [u8; 16] },
-    Head { at: Stamp, fd: i32, via: u8, dir: u8, truncated: bool, conn: u64, text: String },
+    Head { at: Stamp, fd: i32, via: u8, dir: u8, truncated: bool, conn: u64, place: Place, text: String },
     Ended { at: Stamp, conn: u64 },
     Duplicated { at: Stamp, fd: i32, new: i32 },
     Other { kind: u16 },
@@ -114,7 +145,8 @@ pub fn decode(kind: u16, p: &[u8]) -> Record {
             port: u16::from_ne_bytes(p[26..28].try_into().unwrap()),
             addr: p[28..44].try_into().unwrap(),
         },
-        HEAD if p.len() >= 32 => Record::Head { at: Stamp::of(p), fd: u32_of(p, 16) as i32, via: p[20], dir: p[21], truncated: p[22] != 0, conn: u64_of(p, 24), text: text(&p[32..]) },
+        HEAD if p.len() >= 32 => Record::Head { at: Stamp::of(p), fd: u32_of(p, 16) as i32, via: p[20], dir: p[21], truncated: p[22] != 0, conn: u64_of(p, 24), place: Place::default(), text: text(&p[32..]) },
+        PLACED if p.len() >= 56 => Record::Head { at: Stamp::of(p), fd: u32_of(p, 16) as i32, via: p[20], dir: p[21], truncated: p[22] != 0, conn: u64_of(p, 24), place: Place::of(p, 32), text: text(&p[56..]) },
         ENDED if p.len() >= 24 => Record::Ended { at: Stamp::of(p), conn: u64_of(p, 16) },
         DUPLICATED if p.len() >= 24 => Record::Duplicated { at: Stamp::of(p), fd: u32_of(p, 16) as i32, new: u32_of(p, 20) as i32 },
         k => Record::Other { kind: k },
@@ -142,7 +174,11 @@ mod tests {
         let mut p = at.bytes().to_vec();
         p.extend(head(-1, VIA_SSL, RECEIVED, true, 0xdead_beef));
         p.extend(b"HTTP/1.1 200 OK\n");
-        assert_eq!(decode(HEAD, &p), Record::Head { at, fd: -1, via: VIA_SSL, dir: RECEIVED, truncated: true, conn: 0xdead_beef, text: "HTTP/1.1 200 OK\n".into() });
+        assert_eq!(decode(HEAD, &p), Record::Head { at, fd: -1, via: VIA_SSL, dir: RECEIVED, truncated: true, conn: 0xdead_beef, place: Place::default(), text: "HTTP/1.1 200 OK\n".into() });
+
+        let place = Place { at: Some(0), other: None, len: 19 };
+        let q = [&at.bytes()[..], &head(7, VIA_SOCKET, SENT, false, 7), &place.bytes(), b"GET / HTTP/1.1\n\0"].concat();
+        assert_eq!(decode(PLACED, &q), Record::Head { at, fd: 7, via: VIA_SOCKET, dir: SENT, truncated: false, conn: 7, place, text: "GET / HTTP/1.1\n".into() });
 
         assert_eq!(decode(ENDED, &[&at.bytes()[..], &7u64.to_ne_bytes()].concat()), Record::Ended { at, conn: 7 });
         assert_eq!(decode(DUPLICATED, &[&at.bytes()[..], &3i32.to_ne_bytes(), &9i32.to_ne_bytes()].concat()), Record::Duplicated { at, fd: 3, new: 9 });

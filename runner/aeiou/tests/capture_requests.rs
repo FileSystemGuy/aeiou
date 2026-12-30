@@ -501,3 +501,71 @@ for i in range(8):
         assert_eq!(record(&out)["requests"]["responses_unpaired"], 0, "{how}");
     }
 }
+
+/// `script`, a Python program of its own server and client, captured: the record, its requests
+/// in the order sent, and what the capture printed. The script finds `answer(conn)`, a loop
+/// that reads requests of `conn` and answers each with its target as the ETag, and the length
+/// its target ends in.
+fn python(tag: &str, script: &str, more: &[&str]) -> (crate::common::TempDir, Value, Vec<Value>, String) {
+    let d = tmp(tag);
+    let data = d.join("data");
+    std::fs::create_dir(&data).unwrap();
+    let prog = d.join("prog.py");
+    let common = r#"import http.client, os, re, socket, sys, threading, time
+srv = socket.create_server(('127.0.0.1', 0)); port = srv.getsockname()[1]
+def head(target, how=b'200 OK', n=None):
+    n = int(re.search(rb'(\d*)$', target).group(1) or 0) if n is None else n
+    return b'HTTP/1.1 ' + how + b'\r\nETag: "' + target + b'"\r\nContent-Length: %d\r\n\r\n' % n
+def answer(c):
+    b = b''
+    while True:
+        while b'\r\n\r\n' not in b:
+            g = c.recv(65536)
+            if not g: return
+            b += g
+        h, b = b.split(b'\r\n\r\n', 1)
+        method, target = h.split(b' ')[:2]
+        m = re.search(rb'(?i)content-length: *(\d+)', h)
+        n = int(m.group(1)) if m else 0
+        while len(b) < n: b += c.recv(65536)
+        b = b[n:]
+        r = head(target)
+        c.sendall(r if method == b'HEAD' else r + b'y' * int(re.search(rb'Length: (\d+)', r).group(1)))
+"#;
+    std::fs::write(&prog, format!("{common}{script}")).unwrap();
+    let out = d.join("cap");
+    let mut args = vec!["--root", s(&data), "--requests", "shim", "-o", s(&out)];
+    args.extend(WAIVE);
+    args.extend(more);
+    args.extend(["--", "timeout", "60", "python3", s(&prog)]);
+    let o = capture(&args);
+    assert!(o.status.success(), "{}", err(&o));
+    let (rec, q) = (record(&out), requests(&out).1);
+    (d, rec, q, err(&o))
+}
+
+/// Each request's target, and its answer's, by the ETag.
+fn answers(q: &[Value]) -> Vec<(&str, Option<&str>)> {
+    q.iter().map(|q| (q["target"].as_str().unwrap(), q["response"]["etag"].as_str().map(|e| e.trim_matches('"')))).collect()
+}
+
+/// An object whose bytes are a request's, sent after its head as Python's `http.client` does, and
+/// one whose bytes are an answer's, read after its head: neither is a request nor an answer, and
+/// every later answer on the connection is its own request's.
+#[test]
+fn an_object_whose_bytes_look_like_a_request_is_none() {
+    let script = r#"def serve():
+    while True: threading.Thread(target=answer, args=(srv.accept()[0],), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+c = http.client.HTTPConnection('127.0.0.1', port)
+for body in (b'GET /index.html HTTP/1.1\r\nHost: x\r\n\r\n', iter([b'x', b'PUT /in/chunk HTTP/1.1\r\n\r\n'])):
+    c.request('PUT', '/b/up', body=body, headers={} if isinstance(body, bytes) else {'Content-Length': '27'})
+    c.getresponse().read()
+for n in (1000, 2000, 3000):
+    c.request('GET', f'/b/obj-{n}'); c.getresponse().read()
+"#;
+    let (_d, rec, q, _) = python("inbody", script, &[]);
+    let want: Vec<(&str, Option<&str>)> = ["/b/up", "/b/up", "/b/obj-1000", "/b/obj-2000", "/b/obj-3000"].map(|t| (t, Some(t))).to_vec();
+    assert_eq!(answers(&q), want, "{rec}");
+    assert_eq!((rec["requests"]["heads_in_bodies"].as_u64(), rec["requests"]["responses_unpaired"].as_u64()), (Some(2), Some(0)), "{}", rec["requests"]);
+}

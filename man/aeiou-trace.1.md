@@ -563,7 +563,9 @@ the library does not know. After the command, the tool pairs each
 response with its request, in order on each connection as HTTP/1.1 answers them (an
 informational response, the `100 Continue` a PUT sent with `Expect: 100-continue` waits for,
 passed over for the answer after it; a request a connection ended without answering keeps no
-answer, and none sent later on the same descriptor is given to it, since 2026-12-29), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
+answer, and none sent later on the same descriptor is given to it, since 2026-12-29; an object
+whose own bytes look like a request or an answer is neither, `requests.heads_in_bodies`, since
+2026-12-30), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
 Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or a static or
 setuid binary: every process the trace saw begin that the library did not is named
 (`requests.processes.not_reached`, a warning). Nor, in a process it reaches, a request on a
@@ -1153,7 +1155,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);
   `requests` (`source`, `shim` or `none`, and `why` when none; with the library: `library`,
   its `path` and `sha256`; `file`; `requests`, `answered`, `unanswered`,
-  `responses_unpaired`, `heads_cut`; `log`, `requests.bin`'s `capacity`, `used`, `records`,
+  `responses_unpaired`, `heads_cut`, `heads_in_bodies`; `log`, `requests.bin`'s `capacity`, `used`, `records`,
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
   `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,

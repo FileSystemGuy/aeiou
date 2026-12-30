@@ -1415,3 +1415,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Red: a_handler_on_a_small_signal_stack_sends_and_receives with the unfixed
   library ends by a signal. Green with the fix. objdump: the largest frame of a hook of ours is
   344 bytes (see_vec had over 8 KiB, see 2200).
+
+## 121. An uploaded object whose bytes look like a request was logged as one
+
+- **Where:** capture-shim lib.rs (Carried, seen), interpose capture.rs (PLACED, Place),
+  aeiou/src/requests.rs (Waiting)
+- **Found by:** Review: a PUT of a file beginning "GET "
+- **Defect:** Anything that began like a head was a head, and every later answer on the
+  connection went to the wrong request.
+- **Fix:** The library records where each head stood in the bytes of its connection; one inside
+  a body still owed is none (heads_in_bodies).
+- **Evidence:** Red, run against the unfixed aeiou-trace and library: 7 requests for 5, answers
+  shifted by one. Green. MinIO audit log as second witness (curl, 56 requests): before, 3
+  requests only in the library's log and 1 only in the audit; after, the two agree on every
+  request and on both byte sums (200,400 read, 6,005,084 written), over HTTP; over TLS on every
+  request.
