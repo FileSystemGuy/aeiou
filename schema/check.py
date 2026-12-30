@@ -1393,9 +1393,18 @@ class Check:
                     elif key == "op" and kind == "answer":
                         stmts([v], p + [key], tl)
                     elif key == "caches" and kind == "timeline":
+                        # an eviction body's statements, and every other value of a cache, which
+                        # the plan follows (RC3: a `capacity` that read the clock passed)
                         for j, c in enumerate(v):
-                            if isinstance(c, dict) and "on_evict" in c:
-                                stmts(c["on_evict"]["body"], p + ["caches", j, "on_evict", "body"], True)
+                            for part, x in sorted(c.items()):
+                                if part != "on_evict":
+                                    field(kind, a, part, x, p + ["caches", j, part], True)
+                                    continue
+                                for k2, y in sorted(x.items()):
+                                    if k2 == "body":
+                                        stmts(y, p + ["caches", j, part, k2], True)
+                                    else:
+                                        field(kind, a, k2, y, p + ["caches", j, part, k2], True)
                     else:
                         field(kind, a, key, v, p + [key], tl)
 

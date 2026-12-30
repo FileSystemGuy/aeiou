@@ -47,6 +47,11 @@ def body(*nodes):
     return edit
 
 
+def beside_timeline(*before, **kw):
+    """An actor of the statements `before` and then a timeline of one `stat`."""
+    return body(*before, {"timeline": {"name": "tl", "body": [{"stat": {"file": obj("o")}}], **kw}})
+
+
 def ds(**kw):
     def edit(doc):
         doc["datasets"]["d"].update(kw)
@@ -167,6 +172,11 @@ CASES = {
     "a consume of an indexed dataset": (body(loop({"stat": {"file": {"consume": "ix"}}})),
                                         f"{A}/loop/body/0/stat/file: `consume` from `ix`, which is `indexed`: its items are looked up by id (`file`, `pick`), never drawn from the shuffle (V21)"),
     "a pick of an unknown dataset": (body({"stat": {"file": {"pick": {"dataset": "zz"}}}}), f"{A}/stat/file: unknown dataset `zz`"),
+    # V46: a cache's values are the plan's, so a `capacity` reads no clock (RC3)
+    "a cache's capacity by the clock": (beside_timeline(caches=[{"name": "c", "capacity": {"mod": [{"clock": {}}, 7]}, "order": [{"cached": "stored"}]}]),
+                                        f"{A}/timeline/caches/0/capacity: clock: inside a timeline, whose lanes have a planned clock (`now`) and measured groups (V46)"),
+    "a cache's capacity by a clock's name": (beside_timeline({"let": {"name": "t0", "value": {"clock": {}}}}, caches=[{"name": "c", "capacity": {"mod": [{"ref": "t0"}, 7]}, "order": [{"cached": "stored"}]}]),
+                                             "actors/a/body/1/timeline/caches/0/capacity: reads the clock (`t0`): a clock's value reaches only an `emit` (V46)"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),

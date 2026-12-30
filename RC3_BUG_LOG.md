@@ -941,3 +941,12 @@ user has accepted it.
   is illegal, an input's name present throughout or absent throughout is legal, both together
   not.
 - **Evidence:** `1 answers ... the run is invalid` before; valid after.
+
+## 98. A cache's `capacity` could read the run's clock, and the ops then followed the wall clock
+
+- **Where:** `clock.rs`, `schema/check.py` (V46).
+- **Found by:** Random documents dry-run and run twice.
+- **Defect:** V46 looked only in a cache's `on_evict`.
+- **Fix:** Every value of a cache is looked at.
+- **Evidence:** One plan, d17481ea, and two runs, e125d1ba and 0d36e626, before; refused by both
+  checkers after.

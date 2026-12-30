@@ -426,11 +426,21 @@ fn stmts(nodes: &[Value], path: &[String], in_tl: bool, timed: &HashMap<String, 
                 ("body" | "then" | "else", Value::Array(b)) => stmts(b, &q, tl, timed, out),
                 ("op", _) if kind == "answer" => stmts(std::slice::from_ref(v), &q, tl, timed, out),
                 ("caches", Value::Array(cs)) if kind == "timeline" => {
+                    // an eviction body's statements, and every other value of a cache, which the
+                    // plan follows (RC3: a `capacity` that read the clock passed)
                     for (j, c) in cs.iter().enumerate() {
-                        if let Some(Value::Array(b)) = c.get("on_evict").and_then(|e| e.get("body")) {
-                            let mut r = p.clone();
-                            r.extend(["caches".into(), j.to_string(), "on_evict".into(), "body".into()]);
-                            stmts(b, &r, true, timed, out);
+                        let at = |keys: &[&str]| -> Vec<String> { q.iter().cloned().chain([j.to_string()]).chain(keys.iter().map(|k| k.to_string())).collect() };
+                        for (part, x) in c.as_object().into_iter().flatten() {
+                            if part != "on_evict" {
+                                field(kind, a, part, x, &at(&[part]), true, timed, out);
+                                continue;
+                            }
+                            for (k2, y) in x.as_object().into_iter().flatten() {
+                                match y {
+                                    Value::Array(b) if k2 == "body" => stmts(b, &at(&[part, k2]), true, timed, out),
+                                    _ => field(kind, a, k2, y, &at(&[part, k2]), true, timed, out),
+                                }
+                            }
                         }
                     }
                 }

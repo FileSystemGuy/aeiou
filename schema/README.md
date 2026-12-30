@@ -800,7 +800,7 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   refuses a barrier there.
 - **V46 The run's clock** (added 2026-12-14, contract 0.41, P3′). `clock` and `emit` stand
   outside a timeline, and `clock` in an actor's body alone (since 2026-12-29; before, one in a
-  namespace's `size` or an actor's `count` passed, and the run's ops followed its time). A clock's value, `clock` itself or a name whose `let` reads one (to a fixed
+  namespace's `size` or an actor's `count`, or a clock's value in a cache's `capacity`, passed, and the run's ops followed its time). A clock's value, `clock` itself or a name whose `let` reads one (to a fixed
   point; a name is bound once in a document, V38), reaches only a `let`'s value or an `emit`'s:
   anywhere else (an op's operand, a loop bound, a condition, a count, a draw's argument) is
   refused with what it reads. Only `add`, `sub`, and `neg` take one as an operand. An emit's
