@@ -651,7 +651,8 @@ each is a recorded decision and the golden tests pin them.
   and issues alone: the ones before it in order, each completed before the next and all before
   planned time 0, and the ones after it once every lane has ended. Their changes of names and
   their answers go to the gate after the run with the lanes' (`gate.rs`), and they are not in the
-  order log, which holds the timeline's.
+  order log, which holds the timeline's. What else an actor may hold is refused beside a timeline
+  by both checkers (V30, 2026-12-29, RC3; the run refused it, after `check` and the dry run had not).
 - **D and lag, reported** (2026-11-14, step 5). A `span` in a timeline's lane marks its begin
   and end for the planner (`Planned::SpanBegin`, `SpanEnd`); the executor launches it when the
   lane reaches it (`max(plan + L, previous completion)`, so the lag before it is not in it) and

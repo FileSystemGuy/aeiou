@@ -685,6 +685,9 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   no second one but in the other arm of a `cond`. A run numbers an actor's lanes and ends them
   once, so it issued the first timeline's ops and stopped (`timeline stopped: lane 0 waits on its
   fork, ...`), while `check` and a dry run passed it.
+  Around its timeline an actor only issues ops and computes (with the loops, conditions, and
+  bindings they need): no `barrier`, `hook`, `emit`, `channel`, `put`, `take`, `loader`, `trace`,
+  or measured `group` (2026-12-29, RC3: they passed, and the run then refused them).
 - **V31 `prev` reads a `let` of a loop's body** (added 2026-11-12, contract 0.15): its `ref`
   is a `let` in scope bound directly in the body of a `loop` (not in a `cond`, `choose`, or
   `phase` inside it), so each iteration binds it; and no `@` names a binding whose definition

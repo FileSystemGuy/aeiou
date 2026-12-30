@@ -304,6 +304,8 @@ struct ActorState<'a> {
     sites: HashMap<&'a str, Vec<(P, bool)>>,
     /// V30: the enclosing timeline's name and the keys its `publish`es give.
     timeline: Option<(&'a str, BTreeSet<&'a str>)>,
+    /// V30: the actor being checked has a timeline.
+    planned: bool,
     /// V39: the enclosing timeline's order follows the run (contract 0.30, `order: "run"`).
     run_order: bool,
     /// V37: the names of the enclosing timeline's body that hold what a cache held when a lane
@@ -1433,6 +1435,7 @@ impl<'a> Checker<'a> {
                 self.int(c, &p(&path, &["count"]), &scope);
             }
             channel_sites(&a.body, &p(&path, &["body"]), false, &mut st.sites);
+            st.planned = crate::ast::body_has_timeline(&a.body);
             self.body(&a.body, &p(&path, &["body"]), &scope, &mut st);
         }
         self.v6_one_consume();
@@ -1717,6 +1720,18 @@ impl<'a> Checker<'a> {
             }
             if let Node::Open { file, flags, .. } = node {
                 self.closed_later(file, flags, &nodes[i + 1..], &pp, &scope);
+            }
+            // V30: what a planned run does not carry out around an actor's timeline: anything that
+            // waits on another actor or a worker, reads the run's clock, or is measured
+            if st.planned && st.timeline.is_none() {
+                let what = match node {
+                    Node::Span { .. } => Some("measured group".to_string()),
+                    Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. } | Node::Take { .. } | Node::Barrier { .. } | Node::Trace { .. } | Node::Hook { .. } | Node::Emit { .. } => Some(format!("`{kind}`")),
+                    _ => None,
+                };
+                if let Some(what) = what {
+                    self.err(&pp, format!("a {what} in an actor that has a timeline: around its timeline a planned run only issues the actor's ops and computes, one at a time (V30)"));
+                }
             }
             self.node(node, &pp, &mut scope, st);
         }

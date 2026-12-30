@@ -192,6 +192,9 @@ NOT_IN_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace"}
 # V46, V47 (contract 0.41): neither a callout nor a reading of the run's clock stands among a
 # timeline's lanes, whose ops a run issues at their planned times
 NOT_IN_TIMELINE_041 = {"emit": ("an", "V46"), "hook": ("a", "V47")}
+# V30: what an actor that has a timeline may not hold around it, which a planned run does not carry
+# out: anything that waits on another actor or a worker, reads the run's clock, or is measured
+NOT_AROUND_TIMELINE = {"loader", "channel", "put", "take", "barrier", "trace", "hook", "emit", "span"}
 HOOKS = ("drop_caches", "sync")
 # V46: what a clock's value is combined by, and V48: what a content's word is made of
 CLOCK_OPS = ("add", "sub", "neg")
@@ -1057,6 +1060,7 @@ class Check:
         self.drawing = set()
         # V30: the enclosing timeline's name and the keys its `publish`es give
         self.timeline = None
+        self.planned = False            # V30: the actor being checked has a timeline
         self.timeline_order = None
         self.fed = set()                # V37: the enclosing timeline's names that follow the run
         # V37, V41: what an enclosing condition, bound, or width reads that follows the run
@@ -1364,6 +1368,7 @@ class Check:
             self.sites = {}
             self.walked = False
             self.channel_sites(a["body"], ["actors", aname, "body"], False)
+            self.planned = _any_node({"actors": {aname: a}}, lambda k, x: k == "timeline")
             self.body(a["body"], ["actors", aname, "body"], scope)
         self.v6_one_consume()
         self.v19()
@@ -1793,6 +1798,10 @@ class Check:
                 self.err(p, f"{art} `{kind}` inside a timeline: a run issues a lane's ops at their planned times, so neither a callout "
                             f"nor a reading of the run's clock stands among them ({rule})")
                 continue
+            if kind in NOT_AROUND_TIMELINE and self.planned and self.timeline is None:
+                what = "measured group" if kind == "span" else f"`{kind}`"
+                self.err(p, f"a {what} in an actor that has a timeline: around its timeline a planned run only issues the actor's ops "
+                            "and computes, one at a time (V30)")
             getattr(self, "n_" + kind, self.n_op)(args, p, scope)
         return scope
 

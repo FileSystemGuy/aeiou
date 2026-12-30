@@ -177,6 +177,20 @@ CASES = {
                                         f"{A}/timeline/caches/0/capacity: clock: inside a timeline, whose lanes have a planned clock (`now`) and measured groups (V46)"),
     "a cache's capacity by a clock's name": (beside_timeline({"let": {"name": "t0", "value": {"clock": {}}}}, caches=[{"name": "c", "capacity": {"mod": [{"ref": "t0"}, 7]}, "order": [{"cached": "stored"}]}]),
                                              "actors/a/body/1/timeline/caches/0/capacity: reads the clock (`t0`): a clock's value reaches only an `emit` (V46)"),
+    # V30: what a planned run does not carry out around an actor's timeline (RC3)
+    **{f"{what} beside a timeline": (beside_timeline(node), f"{A}/{kind}: a {what} in an actor that has a timeline: around its timeline a planned run only issues the actor's ops "
+                                                     "and computes, one at a time (V30)")
+       for what, kind, node in [
+           ("`barrier`", "barrier", {"barrier": {"scope": "global"}}),
+           ("`hook`", "hook", {"hook": {"name": "sync", "scope": "run"}}),
+           ("`emit`", "emit", {"emit": {"name": "e", "value": 1, "reduce": "max"}}),
+           ("`channel`", "channel", {"channel": {"name": "c", "capacity": 2}}),
+           ("`take`", "take", {"take": {"channel": "c"}}),
+           ("`loader`", "loader", {"loader": {"name": "l", "index": "b", "workers": 1, "prefetch": 1, "batches": 1, "body": []}}),
+           ("measured group", "group", {"group": {"name": "g", "measure": "m", "body": [{"compute": {"ns": 1}}]}})]},
+    "a barrier after a timeline, in a loop": (body({"timeline": {"name": "tl", "body": []}}, loop({"barrier": {"scope": "global"}})),
+                                              "actors/a/body/1/loop/body/0/barrier: a `barrier` in an actor that has a timeline: around its timeline a planned run only issues the actor's ops "
+                                              "and computes, one at a time (V30)"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),

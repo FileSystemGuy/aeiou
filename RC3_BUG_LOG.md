@@ -950,3 +950,12 @@ user has accepted it.
 - **Fix:** Every value of a cache is looked at.
 - **Evidence:** One plan, d17481ea, and two runs, e125d1ba and 0d36e626, before; refused by both
   checkers after.
+
+## 99. A `barrier` or a `hook` beside a timeline passed `check` and the dry run, and failed the run
+
+- **Where:** `validate.rs`, `schema/check.py` (V30).
+- **Found by:** The same documents, checked and run.
+- **Defect:** The run's planner takes none of nine statements in an actor with a timeline, and
+  V30 did not say so.
+- **Fix:** V30 refuses them. One golden of refusals gains the five lines.
+- **Evidence:** `a barrier is not planned` from the run before; refused by `check` after.
