@@ -3367,7 +3367,14 @@ object store, are refused from the command line (they would change nothing) but 
 from the environment or the file with a warning, `--threads from config /etc/aeiou.toml is
 not used: this run has one thread per actor`, and leave the block and the report's
 `layers`: the one file for a cluster may carry every backend's knobs, and was refused for
-every `sync` abstract before. `--defer-taskrun` against `--sqpoll` is checked after that.
+every `sync` abstract before. What an option needs beside it (`--series` its `--results`,
+`--sqpoll-shared` its `--sqpoll`) is asked of one from the environment or the file only once it
+was not passed over. The same rule, since 2026-12-29 (RC3), holds an option that would change
+nothing of this abstract: `--series`, `--lag-ceiling`, and `--on-certain-failure` with no
+timeline, `--stale-window` with none of `order: run` (a lock's stays, out of the workload id),
+`--max-gap` with no input namespace, and a `--write-compress` above 1 that no written byte
+follows; and, the command line's alone, `--expect-dataset-id` with no dataset and `dry-run`'s
+`--instances` with no measured group in a timeline, refused. `--defer-taskrun` against `--sqpoll` is checked after that.
 
 **Values.** An empty value from the environment or the file (`AEIOU_ROOT=`, `root = ""`,
 `AEIOU_CONFIG=`) is a usage error naming the variable or key, as `--root ""` is clap's; an

@@ -1053,3 +1053,12 @@ user has accepted it.
 - **Defect:** `--results ... (needed by --series ...)` for a run with no timeline.
 - **Fix:** Passed over with a warning; typed, it is refused.
 - **Evidence:** Refused before; a warning after.
+
+## 111. Options that change nothing of the abstract were taken in silence
+
+- **Where:** `main.rs`.
+- **Found by:** The same sweep.
+- **Defect:** `--on-certain-failure`, `--stale-window`, `--max-gap`, `--instances`, and
+  `--expect-dataset-id` where nothing reads them.
+- **Fix:** Refused when typed; passed over with a warning otherwise.
+- **Evidence:** Taken before, refused after.

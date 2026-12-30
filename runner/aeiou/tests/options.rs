@@ -544,6 +544,58 @@ fn an_option_a_run_cannot_use_asks_for_nothing_from_a_lower_layer() {
     assert!(code == 2 && text.contains("needed by --series"), "{text}");
 }
 
+/// RC3 review: an option that changes nothing of the abstract was taken in silence. Refused on
+/// the command line, passed over from a lower layer, saying so, its default in its place.
+#[test]
+fn an_option_that_changes_nothing_is_refused_or_passed_over() {
+    let d = tmpdir("nothing");
+    let root = d.join("root");
+    let run = |toml: &str, extra: &[&str]| run_of_a_corpus(&d, toml, extra);
+    let (code, text) = run("[run]\non-certain-failure = \"continue\"\nstale-window = 5\nmax-gap = 9\nwrite-compress = 3\n", &[]);
+    assert_eq!(code, 0, "{text}");
+    for (name, value, why) in [
+        ("on-certain-failure", "stop", "the abstract has no timeline"),
+        ("stale-window", "60", "the abstract has no timeline whose order follows the run"),
+        ("max-gap", "none", "the abstract reads no input namespace"),
+        ("write-compress", "1", "the abstract writes no file"),
+    ] {
+        assert!(text.lines().any(|l| l.contains(&format!("--{name} from ")) && l.contains(why)), "{name}: {text}");
+        let rows = block(&text);
+        if let Some(r) = rows.iter().find(|r| r.0 == name) {
+            assert_eq!((r.1.as_str(), r.2.as_str()), (value, "default"), "{name}: {text}");
+        }
+    }
+    // typed, each is refused, and so is what a check of nothing would be
+    let id = "0".repeat(64);
+    for (args, why) in [
+        (vec!["--on-certain-failure", "stop"], "--on-certain-failure: the abstract has no timeline"),
+        (vec!["--stale-window", "60"], "--stale-window: the abstract has no timeline whose order follows the run"),
+        (vec!["--max-gap", "9"], "--max-gap: the abstract reads no input namespace"),
+        (vec!["--write-compress", "3"], "--write-compress 3: the abstract writes no file"),
+    ] {
+        let (code, text) = run("", &args);
+        assert!(code == 2 && text.contains(why), "{args:?}: {text}");
+    }
+    let (code, text) = run("", &["--write-compress", "1"]);
+    assert_eq!(code, 0, "the value that changes nothing is taken: {text}");
+    // a value it would refuse is refused from any layer before that
+    let (code, text) = run("[run]\nmax-gap = -1\n", &[]);
+    assert!(code == 2 && text.contains("--max-gap -1: a number of seconds, 0 or more"), "{text}");
+    // a dataset id of an abstract with none, and a dry run's instances of one that judges none
+    let ast = d.join("n.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "n", "namespaces": {"w": {"pattern": "f{k}", "fields": {"k": "int"}, "size": 1, "seed": 1}}, "actors": {"gpu": {"body": [{"compute": {"ns": 1}}]}}}"#).unwrap();
+    let bin = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let (a, r) = (ast.to_str().unwrap(), root.to_str().unwrap());
+    let (code, err) = bin(&["run", a, "--replicas", "1", "--root", r, "--expect-dataset-id", &id]);
+    assert!(code == 2 && err.contains("--expect-dataset-id: the abstract has no dataset"), "{err}");
+    let inst = d.join("i.jsonl");
+    let (code, err) = bin(&["dry-run", a, "--replicas", "1", "--instances", inst.to_str().unwrap()]);
+    assert!(code == 2 && err.contains("--instances: the abstract has no timeline that measures a group") && !inst.exists(), "{err}");
+}
+
 /// RC3 review: a long walk printed nothing, its options among it, until it was over. The options
 /// come first, so a walk that fails has them; a short walk says nothing on standard error.
 #[test]

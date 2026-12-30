@@ -1944,6 +1944,30 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     if a.lag_ceiling.is_some() && !loaded.ast.has_lag() {
         aeiou::usage!("--lag-ceiling bounds a timeline's lanes' lag; {no_lag}{}", layers.from(&["lag-ceiling"]));
     }
+    // the same of an option that would change nothing (RC3 review: taken in silence)
+    let no_input = !loaded.ast.namespaces.values().any(|n| n.input.unwrap_or(false));
+    for (name, idle, why) in [
+        ("on-certain-failure", !loaded.ast.has_timeline(), "the abstract has no timeline, whose certain failures it is for"),
+        ("stale-window", !loaded.ast.has_run_order(), "the abstract has no timeline whose order follows the run, so no answer is judged"),
+        ("max-gap", no_input, "the abstract reads no input namespace"),
+    ] {
+        if !idle {
+            continue;
+        }
+        if layers.typed(name) {
+            aeiou::usage!("--{name}: {why}");
+        }
+        if layers.pass_over(name, why) {
+            match name {
+                "on-certain-failure" => a.on_certain_failure = "stop".into(),
+                "stale-window" => a.stale_window = case_option(a.case.as_ref(), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
+                _ => a.max_gap = None,
+            }
+        }
+    }
+    if !a.expect_dataset_ids.is_empty() && loaded.ast.datasets.is_empty() {
+        aeiou::usage!("--expect-dataset-id: the abstract has no dataset, so there is no id to check");
+    }
     pass_over_flag(layers, "series", &mut a.series, loaded.ast.has_timeline(), "the abstract has no timeline");
     if a.series && !loaded.ast.has_timeline() {
         aeiou::usage!("--series writes a timeline's seconds; the abstract has no timeline{}", layers.from(&["series"]));
@@ -3157,6 +3181,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let lowered = aeiou::lower::lowered(&loaded.doc, &loaded.ast, &cfg, &params)?;
     let mut model = build_model(&lowered, &cfg, &params)?;
     model.traces = loaded.traces.clone();
+    if a.instances.is_some() && (loaded.ast.span_names().is_empty() || !loaded.ast.has_timeline()) {
+        aeiou::usage!("--instances: the abstract has no timeline that measures a group, so there is no judged instance to write");
+    }
     // a case's constraints known at resolve without the projection (its startup check over its
     // parameters, brief item 85, E6) refuse it before the walk, which a mis-sized case may not finish
     if let Some(c) = &case {

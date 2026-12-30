@@ -374,7 +374,8 @@ turns it off, and the last one on the line wins.
   (its D on the planned clock, the floor ideal storage gives it with the slots' waits, or under
   `--order` the D of the run whose log it is) and
   `demand_ns` (its D on the demand clock, what the demand alone takes), and `values`. A
-  diagnostic for what makes a percentile's tail (brief item 90). Command line only.
+  diagnostic for what makes a percentile's tail (brief item 90). A usage error for an abstract
+  with no measured group in a timeline. Command line only.
 - **--instance-let** *NAME*
 
   With `--instances`: the value of the binding *NAME* where each instance ended, under
@@ -782,7 +783,9 @@ turns it off, and the last one on the line wins.
   Fail unless every dataset id is among these. Repeatable.
 - **--max-gap** *SECS*
 
-  Fail if an input namespace was finished more than this many seconds ago. *Layered.*
+  Fail if an input namespace was finished more than this many seconds ago. For an abstract with
+  no input namespace, refused on the command line and passed over (with a
+  warning) from the environment or a config file. *Layered.*
 - **--[no-]require-cold**
 
   Fail if this host would read input objects it wrote itself, or if dataset pages are in
@@ -835,7 +838,8 @@ turns it off, and the last one on the line wins.
   is in flight complete; `continue` runs to the end. Either way the failure is reported and
   judged: a would-be drop makes the run invalid (exit 1), the ceiling and a lost constraint
   make it not pass (exit 3); a stopped run's fingerprint is not judged. Default `stop`.
-  *Layered.*
+  For an abstract with no timeline, refused on the command line and passed over (with a
+  warning) from the environment or a config file. *Layered.*
 - **--lag-ceiling** *SECS*
 
   A timeline lane's lag, in seconds, past which the run has certainly failed: for a tuning
@@ -853,7 +857,8 @@ turns it off, and the last one on the line wins.
   and one staler, or of a state the name was never in, makes the run invalid (exit 1). The
   run prints `answers judged N: L legal, S stale (most X s, window W s), I illegal` and the
   bound on the hosts' clocks. An identity option, which a use case's lock may set; in the
-  workload id only of an abstract with such a timeline. Default 60, the Linux NFS client's
+  workload id only of an abstract with such a timeline, and for any other refused on the command line and passed over (with a
+  warning) from the environment or a config file. Default 60, the Linux NFS client's
   default `acdirmax`. *Layered.*
 
 **Run**

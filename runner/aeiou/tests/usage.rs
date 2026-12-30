@@ -344,7 +344,8 @@ fn a_dry_run_asks_for_its_outputs_before_the_walk() {
     let dir = crate::common::tmpdir("usage", "dry-outputs");
     let ast = dir.join("a.ast.json");
     // its one actor divides by zero
-    std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "params": {"z": {"default": 0}}, "actors": {"gpu": {"body": [{"compute": {"ns": {"div": [1, {"param": "z"}]}}}]}}}"#).unwrap();
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "params": {"z": {"default": 0}}, "actors": {"gpu": {"body": [{"compute": {"ns": {"div": [1, {"param": "z"}]}}},
+        {"timeline": {"name": "tl", "body": [{"group": {"name": "g", "measure": "m", "body": [{"compute": {"ns": 1}}]}}]}}]}}}"#).unwrap();
     let a = ast.to_str().unwrap();
     let walk = aeiou(&["dry-run", a, "--replicas", "1"]).output().unwrap();
     assert_eq!(walk.status.code(), Some(1), "{walk:?}");
