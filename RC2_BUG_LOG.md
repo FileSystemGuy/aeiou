@@ -1490,3 +1490,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** Its open files were let go without a close.
 - **Fix:** They are closed when it ends, in every backend.
 - **Evidence:** A run held to 256 descriptors failed with EMFILE before; ends well after.
+
+## 142. An op did not wait for one on its path that the driver still held past its horizon
+
+- **Where:** `runner/aeiou/src/exec.rs`, `done`.
+- **Found by:** Review of the order of ops on one path.
+- **Defect:** The record of a path was dropped by age while an op on it was still held.
+- **Fix:** It is kept until that op is done.
+- **Evidence:** After 1,500 other paths the op was planned 0.5 s too early before; in order
+  after.

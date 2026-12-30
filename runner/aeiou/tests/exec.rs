@@ -730,3 +730,22 @@ fn nested_spans_wait_each_for_its_own_joined_bodies() {
     assert_eq!((&st.spans["inner"], &st.spans["outer"]), (&vec![(0, 20, 0, 0)], &vec![(0, 80, 0, 0)]));
     assert_eq!(sorted(&ops), pairs(&[("d/1", 0), ("d/2", 0), ("d/3", 80)]));
 }
+
+/// An op planned past the horizon is held by the driver, its path in the planner's table and it
+/// not yet the executor's: the planner does not forget it then, however many paths have gone by
+/// (RC2 review: `Exec::done` said a record never pushed was done, so with 1,500 paths before the
+/// held write a reader of its file did not wait for it, and with 100 it did).
+#[test]
+fn a_held_op_keeps_its_path_from_being_forgotten() {
+    for before in [100, 1500] {
+        let body = tl(json!([obj("f", 999_999), {"parallel": {"index": "s", "width": 2, "body": [{"cond": {"if": {"eq": [{"index": "s"}, 0]},
+            "then": [{"open": {"file": r("f"), "flags": ["RDWR", "CREAT"]}},
+                {"loop": {"index": "q", "to": before, "body": [{"stat": {"file": {"object": {"namespace": "kv", "fields": {"key": {"index": "q"}}}}, "expect": ["ENOENT"]}}]}},
+                compute(2_000_000_000), {"write": {"file": r("f"), "len": 4096, "offset": 0}}, compute(1_000_000_000), {"close": {"file": r("f")}}],
+            "else": [compute(2_000_001_000), {"stat": {"file": r("f")}}]}}]}}]));
+        let (ops, st) = run(body, |r, _| if r.op().kind == aeiou::vm::OpKind::Write { 500_000_000 } else { 1 });
+        let at = |k: &str| ops.iter().find(|o| o.record.op().kind.name() == k && o.issued >= 2_000_000_000).unwrap();
+        assert_eq!(at("stat").issued, at("write").completed, "{before} paths before: the reader waits for the write");
+        assert_eq!(st.edge_waits, 1, "{before} paths before");
+    }
+}

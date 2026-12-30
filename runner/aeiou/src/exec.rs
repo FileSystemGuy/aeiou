@@ -360,6 +360,8 @@ pub struct Exec {
     lanes: Vec<Lane>,
     /// Pushed and not completed.
     outstanding: HashSet<u64>,
+    /// One past the last record pushed.
+    next_seq: u64,
     /// In flight: lane, the bytes it holds in a staging and whose, and whether it is a submitted
     /// write (in its workers' backlog).
     flight: HashMap<u64, (usize, i64, Option<usize>, bool)>,
@@ -404,7 +406,7 @@ pub struct Exec {
 
 impl Exec {
     pub fn new() -> Self {
-        Exec { lanes: Vec::new(), outstanding: HashSet::new(), flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
+        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
     }
 
     fn lane(&mut self, l: usize) -> &mut Lane {
@@ -495,6 +497,7 @@ impl Exec {
             Planned::Op(r) => {
                 let l = r.lane;
                 self.outstanding.insert(r.seq);
+                self.next_seq = self.next_seq.max(r.seq + 1);
                 if let Some(acc) = &mut self.series {
                     *acc.open_planned.entry(sec(r.plan)).or_default() += 1;
                 }
@@ -1119,9 +1122,11 @@ impl Exec {
         why
     }
 
-    /// Whether `seq` has completed (or was never pushed): for the planner's `retire`.
+    /// Whether `seq` has completed: for the planner's `retire`. One past the last pushed has not:
+    /// the planner knows it and the driver still holds it, past its horizon (2026-12-29, RC2: it
+    /// was taken for done, and a later op on its path did not wait for it).
     pub fn done(&self, seq: u64) -> bool {
-        !self.outstanding.contains(&seq)
+        seq < self.next_seq && !self.outstanding.contains(&seq)
     }
 
     /// Ops in flight.
