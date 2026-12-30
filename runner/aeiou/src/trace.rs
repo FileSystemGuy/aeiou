@@ -610,6 +610,10 @@ impl TraceFile {
         dirs.retain(|d| above.contains(d));
         let mut ids = PathIds::default();
         let mut writable = vec![false; self.opens.len()];
+        // each open's file by its name now, where a rename moved it, and the opens by that name:
+        // an op through one is on both its names (a log rotated under its writer, 2026-12-30)
+        let mut now: Vec<Option<String>> = vec![None; self.opens.len()];
+        let mut held: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         // per op: what it touches, whether it changes it, and whether it is through an open
         let mut touched: Vec<(usize, bool, bool)> = Vec::new();
         let mut at: Vec<usize> = vec![0];
@@ -638,11 +642,12 @@ impl TraceFile {
                 };
                 let from = touched.len();
                 // each once, changed when any of the op's names says so
+                let name = op.fd().and_then(|fd| now[fd].clone());
                 let mut touch = |i: usize, m: bool| match touched[from..].iter_mut().find(|t| t.0 == i) {
                     Some(t) => t.1 |= m,
                     None => touched.push((i, m, op.fd().is_some())),
                 };
-                for p in [Some(p), to].into_iter().flatten() {
+                for p in [Some(p), to, name.as_ref()].into_iter().flatten() {
                     let i = ids.path(p, &dirs);
                     touch(i, changes);
                     ids.above[i].iter().for_each(|&d| touch(d, false));
@@ -651,6 +656,26 @@ impl TraceFile {
                     }
                 }
                 at.push(touched.len());
+                match op {
+                    LineOp::Open { fd, path, ret: Ret::Int(_), .. } => held.entry(path.clone()).or_default().push(*fd),
+                    // the file is out of its directory: a later rename of the name is another's
+                    LineOp::Unlink { path, ret: Ret::Int(_) } => {
+                        held.remove(path);
+                    }
+                    LineOp::Rename { path, to, ret: Ret::Int(_) } if path != to => {
+                        held.remove(to);
+                        let below = held.range(format!("{path}/")..format!("{path}0")).map(|(k, _)| k.clone());
+                        for k in std::iter::once(path.clone()).chain(below).collect::<Vec<_>>() {
+                            let Some(fds) = held.remove(&k) else { continue };
+                            let k = format!("{to}{}", &k[path.len()..]);
+                            for &fd in &fds {
+                                now[fd] = Some(k.clone());
+                            }
+                            held.entry(k).or_default().extend(fds);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         let paths = ids.paths;

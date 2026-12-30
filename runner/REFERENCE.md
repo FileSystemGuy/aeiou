@@ -3133,8 +3133,10 @@ application). Two orders cross lanes, both the trace's:
   `TRUNC`, a `write`, `truncate`, `ftruncate`, `fallocate`, a `fsync`, `fdatasync`, or `close` of a
   writable open, a `rename` on both its paths, `unlink`, `mkdir`, `rmdir`) waits for every
   earlier op on that path, and a reading op (an open to read, `read`, `fstat`, `stat`,
-  `readdir`, `lseek`, `fadvise`, `ioctl`) waits for every earlier changing op on it. Reads
-  never wait for reads. Ops on a path the trace never changes carry no wait at all, unless
+  `readdir`, `lseek`, `fadvise`, `ioctl`) waits for every earlier changing op   Reads
+  never wait for reads. An op through an open is on the path it was opened by and, once a
+  rename moved its file, on the file's name now (2026-12-30: a log rotated under its writer was
+  read by its new name before it was written). Ops on a path the trace never changes carry no wait at all, unless
   below a directory it changes: a `mkdir` that made one, and a `rename` or `rmdir` of one, wait
   for every earlier op below it, and an op that names a path below it waits for the earlier of
   those (since 2026-12-29: an op waited on its own path alone, so a lane created a file in a

@@ -1191,3 +1191,18 @@ fn an_input_listed_in_creates_is_neither_refused_nor_removed() {
         }
     }
 }
+
+/// An op through an open is ordered by its file's name now, not only by the one it was opened by
+/// (2026-12-30, RC4): a log rotated under its writer, read by its new name.
+#[test]
+fn an_open_s_ops_are_ordered_by_its_files_new_name() {
+    let mut text = String::from("{\"aeiou_trace\":1,\"lanes\":2,\"creates\":[\"log\",\"log.1\"]}\n");
+    text += "{\"lane\":0,\"op\":\"open\",\"fd\":0,\"path\":\"log\",\"flags\":[\"WRONLY\",\"CREAT\"]}\n{\"lane\":0,\"op\":\"rename\",\"path\":\"log\",\"to\":\"log.1\"}\n{\"lane\":1,\"op\":\"open\",\"fd\":1,\"path\":\"log.1\",\"flags\":[\"RDONLY\"]}\n";
+    for i in 0..400 {
+        text += &format!("{{\"lane\":0,\"op\":\"write\",\"fd\":0,\"offset\":{},\"len\":4096,\"ret\":4096}}\n", i * 4096);
+    }
+    text += "{\"lane\":1,\"op\":\"read\",\"fd\":1,\"offset\":1634304,\"len\":4096,\"ret\":4096}\n";
+    for (posix, code, out, _d) in runs("rotate", &text, |_| {}, &[]) {
+        assert_eq!(code, Some(0), "{posix}: {out}");
+    }
+}

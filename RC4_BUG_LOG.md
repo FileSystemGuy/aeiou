@@ -627,3 +627,14 @@ number is not here until the user has accepted it.
   directory gone since is resolved by the part still there.
 - **Evidence:** Passes after (a_rename_moves_what_is_open_below_it); before:
   write(3</w/ck.tmp/part> for write(3</w/ck/part.0>.
+
+## 48. A replay ordered an op by the name its open was made with alone
+
+- **Where:** trace.rs, path_order; REFERENCE 13
+- **Found by:** A log rotated under its writer, read by its new name in another lane.
+- **Defect:** After a rename, writes through the old open and reads by the new name shared no
+  path, so the read ran before the write.
+- **Fix:** An op through an open is ordered on its file's name now as well, carried through the
+  trace's renames.
+- **Evidence:** Passes after (an_open_s_ops_are_ordered_by_its_files_new_name); before:
+  posix-aio run failed, the read got 0 of 4096 bytes.
