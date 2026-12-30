@@ -83,7 +83,9 @@ object-engine option with no name in an object store (`--object-threads`,
 would change nothing. From the environment or the file, which serve every run a host or a
 cluster makes, the value is passed over: it leaves the block, and a warning says why
 (`WARNING: --threads from config /etc/aeiou.toml is not used: this run has one thread per
-actor`). So one file can carry the knobs of every backend.
+actor`). So one file can carry the knobs of every backend. An `endpoint` for a name the abstract does not
+have is refused from every layer, since a placement passed over would put data elsewhere: keep a
+workload's `endpoint` in a file of its own.
 
 **The defaults in effect.** A default the program resolves is shown as what it comes to:
 `writers = 20 (all cores)`, `threads = one per actor`, `object-threads = 2` (with a name

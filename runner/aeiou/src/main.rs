@@ -511,6 +511,14 @@ fn not_the_locks(c: &Case, loaded: &aeiou::Loaded, cfg: &Config) -> Result<Vec<S
     Ok(here.iter().filter(|(k, v)| own.get(*k).is_none_or(|w| aeiou::canon::canonical(v) != aeiou::canon::canonical(w))).map(|(k, _)| k.clone()).collect())
 }
 
+/// A refused `--endpoint`, with the layer that gave it where the command line did not.
+fn placed_by(e: anyhow::Error, layers: &Layers) -> anyhow::Error {
+    match layers.from(&["endpoint"]) {
+        from if from.is_empty() => e,
+        from => usage::err(format!("{e:#}{from}")),
+    }
+}
+
 /// A fingerprint given to be checked: all of its digits, since one cut short in a paste would be
 /// refused only after the whole run.
 fn hash_of(flag: &str, h: &str) -> Result<u64> {
@@ -1555,7 +1563,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     let params = Params::new(&loaded.ast, &cfg)?;
     let mut model = build_model(&loaded.ast, &cfg, &params)?;
     model.traces = loaded.traces.clone();
-    let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &endpoints)?;
+    let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &endpoints).map_err(|e| placed_by(e, &l))?;
     if resume.is_none() {
         endpoints.datasets_apart(&loaded.ast, Some(&root))?;
     }
@@ -1938,7 +1946,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     if let Some(c) = &a.case {
         case_layer(c, &mut cfg, loaded)?;
     }
-    let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &a.endpoints)?;
+    let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &a.endpoints).map_err(|e| placed_by(e, layers))?;
     endpoints.datasets_apart(&loaded.ast, Some(&a.root))?;
     let used = aeiou::validate::protocols(&loaded.ast, !loaded.traces.is_empty());
     if !used.posix {

@@ -907,3 +907,13 @@ number is not here until the user has accepted it.
 - **Evidence:** The same capture with main's tool: kept, new_names; now: keeps 1, replaced (1
   path, 3 times). A new case in the digest's unit test passes. No golden of tests/digest moves;
   no committed file holds the old verdict.
+
+## 72. An endpoint of the config file for a name the abstract lacks was refused without its layer
+
+- **Where:** runner/aeiou/src/main.rs, placed_by; aeiou-config(5)
+- **Found by:** aeiou-config(5) against behaviour, statement by statement.
+- **Defect:** The page says that a refused layered option names its layer, and that one the
+  abstract cannot use is passed over. Neither held for endpoint.
+- **Fix:** The refusal names the layer. A placement stays refused, since passing it over would
+  put data elsewhere, and the page says so.
+- **Evidence:** A new case in tests/options.rs passes.

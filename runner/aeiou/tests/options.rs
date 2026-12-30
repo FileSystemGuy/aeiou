@@ -202,6 +202,10 @@ fn fixed_options_are_refused_from_the_environment_and_the_file() {
     let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &["samples=30"]).arg("--root").arg(d.join("dg")).env("AEIOU_OBJECT_THREADS", "4"));
     assert!(ok, "{err}");
     assert!(text.contains("  WARNING: --object-threads from env AEIOU_OBJECT_THREADS is not used: no dataset or namespace is placed in an object store\n"), "{text}");
+    // a placement is never passed over: a name the abstract lacks is refused, naming its layer
+    // (RC4 review)
+    let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2", "--root"]).arg(d.join("dg")).env("AEIOU_ENDPOINT", "kv=/a"));
+    assert!(!ok && err.contains("--endpoint kv=/a: the abstract has no dataset or namespace `kv` (--endpoint from env AEIOU_ENDPOINT)"), "{err}");
     // --root is required, from any layer: listed as missing (tests/usage.rs has the frame)
     let (ok, _, err) = out(aeiou("run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "2"]));
     assert!(!ok);
