@@ -60,3 +60,15 @@ number is not here until the user has accepted it.
   waits. A loop that fails waits for its hooks, as a thread does.
 - **Evidence:** a_hook_holds_no_other_instance: an iteration of 2 ms took 1,016 ms before, under
   700 after; a failing hook still fails the run and names its instance.
+
+## 5. A run stopped at a failure that was not certain passed, short of its plan
+
+- **Where:** main.rs, case::watches; REFERENCE 2
+- **Found by:** Two instances of one group, one slow, a constraint on the pooled window p99.
+- **Defect:** The watch judged each instance's own spans while the constraint is over every
+  instance's. One instance above the limit stopped the run, the rest passed the constraint, and
+  the run exited 0 with a fingerprint that was not judged.
+- **Fix:** The window is watched only of a group that one instance of the whole run holds in its
+  timeline; the maximum is watched as before. A stopped run never passes (exit 3).
+- **Evidence:** verdict::a_window_lost_by_one_instance_of_two_is_not_lost: failed before, passes
+  after.

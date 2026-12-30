@@ -836,10 +836,13 @@ turns it off, and the last one on the line wins.
   What a timeline's run does at a certain failure: a would-be drop (its workers' staging
   past its size), a lane's lag past **--lag-ceiling**, or a use case's constraint
   `result.group.`*MEASURE*`.window_p99_s` or `.max_s` at most (or below) a number already lost,
-  a window of planned start having closed above it. `stop` issues nothing more and lets what
+  a window of planned start having closed above it. A window's p99 is of every instance's spans in
+  it, so **.window_p99_s** is watched only where one instance of the whole run has the group (one
+  host, one replica); elsewhere it is judged after the run. `stop` issues nothing more and lets what
   is in flight complete; `continue` runs to the end. Either way the failure is reported and
   judged: a would-be drop makes the run invalid (exit 1), the ceiling and a lost constraint
-  make it not pass (exit 3); a stopped run's fingerprint is not judged. Default `stop`.
+  make it not pass (exit 3); a stopped run never passes, and its fingerprint is not judged.
+  Default `stop`.
   For an abstract with no timeline, refused on the command line and passed over (with a
   warning) from the environment or a config file. *Layered.*
 - **--lag-ceiling** *SECS*

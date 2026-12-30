@@ -741,12 +741,16 @@ each is a recorded decision and the golden tests pin them.
   `.max_s` `<=` (or `<`) a number already lost (`case::watches`): the executor keeps D by window
   of planned start while one is watched, and a window **closes** once the planner is past its end
   (or has ended) and every span planned in it has ended; one closing above the number decides
-  the constraint, the result being a maximum over windows. Under `--on-certain-failure stop`
+  the constraint, the result being a maximum over windows. An instance sees its own spans and a
+  window's p99 is of every instance's, so `window_p99_s` is watched only of a group that one
+  instance of the whole run has, in its timeline (one host; `Ast::measurers`), and is judged after
+  the run elsewhere; `max_s` is watched always (2026-12-30, RC4: one replica's window above the
+  limit stopped a run that then passed, short of its plan). Under `--on-certain-failure stop`
   (the default) the driver, at the first, leaves the planner, issues nothing more, and lets what
   is in flight complete; under `continue` it goes on. Judged on the whole run's report before the
   fingerprint: a would-be drop or the lateness, invalid (exit 1); the ceiling crossed, not passed
   (exit 3, `run::DidNotPass`); a lost constraint fails with the constraints after the run (exit
-  3). A stopped run's fingerprint is not judged, its op set being part of the plan's. The text
+  3), and a stopped run never passes. Its fingerprint is not judged, its op set being part of the plan's.
   Its answers and changes of names go to the gate after the run as any instance's do (2026-12-29,
   RC2: they were lost, and another instance's true answer was then one no order explains, an
   invalid run), and its order log ends at the last op fed without a gap. The text

@@ -286,6 +286,29 @@ impl Ast {
         })
     }
 
+    /// How many instances could hold a span of the measured group `name`, of `count` by actor, and
+    /// whether every one is in a timeline: whose window a window's percentile is.
+    pub fn measurers(&self, name: &str, count: &dyn Fn(&str) -> i64) -> (i64, bool) {
+        let is = |n: &Node| matches!(n, Node::Span { name: x, .. } if x == name);
+        let inside = std::cell::Cell::new(true);
+        let n = self
+            .actors
+            .iter()
+            .filter(|(_, a)| any_node(&a.body, &is))
+            .map(|(k, a)| {
+                fn outside(nodes: &[Node], is: &dyn Fn(&Node) -> bool) -> bool {
+                    // a timeline is in its actor's own body, never in a loop or an arm
+                    nodes.iter().any(|n| !matches!(n, Node::Timeline { .. }) && any_node(std::slice::from_ref(n), is))
+                }
+                if outside(&a.body, &is) {
+                    inside.set(false);
+                }
+                count(k)
+            })
+            .sum();
+        (n, inside.get())
+    }
+
     fn names_of(&self, pick: &dyn Fn(&Node) -> Option<&String>) -> std::collections::BTreeSet<String> {
         fn walk(nodes: &[Node], pick: &dyn Fn(&Node) -> Option<&String>, out: &mut std::collections::BTreeSet<String>) {
             for n in nodes {

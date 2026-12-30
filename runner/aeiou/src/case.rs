@@ -451,8 +451,11 @@ pub fn when_of(name: &str) -> Option<When> {
 
 /// The constraints certain to fail once a window of planned start closes above them (the user's
 /// choice of 2026-11-14): of the form `result.group.MEASURE.window_p99_s <= C` (or `<`), or `.max_s`,
-/// a maximum over windows, so one window above C decides it. Others are judged after the run.
-pub fn watches(lock: &Lock) -> Vec<crate::exec::Watch> {
+/// a maximum over windows, so one window above C decides it. Others are judged after the run. A
+/// window's p99 is of every instance's spans in it, and an instance sees its own, so one is
+/// watched only of a group a single instance of the whole run has (`alone`); a largest D is the
+/// largest whoever has it (RC4: one replica's window above C stopped a run whose own was under it).
+pub fn watches(lock: &Lock, alone: &dyn Fn(&str) -> bool) -> Vec<crate::exec::Watch> {
     let mut out = Vec::new();
     for c in &lock.constraints {
         let Some(o) = c.expr.as_object().filter(|o| o.len() == 1) else { continue };
@@ -468,7 +471,7 @@ pub fn watches(lock: &Lock) -> Vec<crate::exec::Watch> {
         let Some((span, stat)) = span_name(&full) else { continue };
         let max = match stat {
             "max_s" => true,
-            "window_p99_s" => false,
+            "window_p99_s" if alone(span) => false,
             _ => continue,
         };
         out.push(crate::exec::Watch { span: span.to_string(), max, limit_ns: (limit * 1e9).round() as i64, strict, text: c.text.clone() });
@@ -1237,7 +1240,7 @@ mod tests {
             c("e", json!({"le": [2, {"result": "group.load.max_s"}]})),
             c("f", json!({"le": [{"result": "elapsed_s"}, 2]})),
         ] };
-        let w = watches(&lock);
+        let w = watches(&lock, &|_| true);
         assert_eq!(w, [
             crate::exec::Watch { span: "load".into(), max: false, limit_ns: 2_000_000_000, strict: false, text: "a".into() },
             crate::exec::Watch { span: "load".into(), max: true, limit_ns: 500_000_000, strict: true, text: "b".into() },

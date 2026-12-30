@@ -141,6 +141,33 @@ fn a_stopped_runs_count_is_not_known_and_not_an_error() {
     assert!(out.contains("the run stopped there") && out.contains("FAIL count.n ge 1  (result.count.n = no value: the run stopped before its plan's end)"), "{out}");
 }
 
+/// `window_p99_s` is of every instance's spans in a window: one instance's own p99 above the limit
+/// loses nothing while another may still end enough spans under it, so the run goes on to its end
+/// and the constraint is judged on the whole (RC4: it stopped there, short of its plan, and
+/// passed). Of a group one instance alone has, the window is lost with it and the run stops, not
+/// passed, as `max_s` does whoever has it.
+#[test]
+fn a_window_lost_by_one_instance_of_two_is_not_lost() {
+    let grp = |n: &str, ns: u64, k: Value| json!({"group": {"name": n, "measure": "m", "body": [{"compute": {"ns": ns}}, stat(k)]}});
+    let doc = |count: i64| {
+        let mut d = kv("0.36", json!([{"timeline": {"name": "tl", "body": [{"cond": {"if": {"eq": [{"actor": "id"}, count - 1]},
+            "then": [grp("slow", 60_000_000, json!(0)), {"compute": {"ns": 900_000_000}}, stat(json!(1))],
+            "else": [{"loop": {"index": "i", "to": 300, "body": [grp("fast", 1_000_000, json!({"index": "i"}))]}}]}}]}}]));
+        d["actors"]["gpu"]["count"] = json!(count);
+        d
+    };
+    for posix in ["sync", "io_uring"] {
+        let (code, out, rep) = run(&format!("two-{posix}"), &doc(2), json!([c("group.m.window_p99_s", "le", json!(0.05))]), &["--posix", posix]);
+        assert_eq!((code, &rep["result"]["timeline"]["stopped"], &rep["result"]["ops"]), (0, &json!(false), &json!(302)), "{out}");
+        assert!(!out.contains("certain failure"), "{out}");
+        let (code, out, rep) = run(&format!("max-{posix}"), &doc(2), json!([c("group.m.max_s", "le", json!(0.05))]), &["--posix", posix]);
+        assert_eq!((code, &rep["result"]["timeline"]["stopped"]), (3, &json!(true)), "{out}");
+    }
+    let one = kv("0.36", json!([{"timeline": {"name": "tl", "body": [grp("slow", 60_000_000, json!(0)), {"compute": {"ns": 2_000_000_000u64}}, stat(json!(1))]}}]));
+    let (code, out, rep) = run("one", &one, json!([c("group.m.window_p99_s", "le", json!(0.05))]), &[]);
+    assert_eq!((code, &rep["result"]["timeline"]["stopped"], &rep["result"]["ops"]), (3, &json!(true), &json!(1)), "{out}");
+}
+
 /// The threads at once are the live ones: a loop of loaders makes two workers each time round,
 /// and the last's have ended, while `threads` counts every one made.
 #[test]

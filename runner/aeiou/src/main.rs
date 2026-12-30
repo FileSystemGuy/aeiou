@@ -2255,6 +2255,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         }
     }
     doc.set("traces", serde_json::json!(traces.iter().map(|t| serde_json::json!({"file": t.name, "sha256": t.sha256, "lanes": t.lanes(), "lines": t.lines.len(), "ops": t.ops, "opens": t.opens.len(), "creates": t.header.creates.len(), "notes": t.header.notes})).collect::<Vec<_>>()));
+    // the measured groups one instance of the whole run has: a window of one is lost with it
+    let counts: std::collections::BTreeMap<&str, i64> = aeiou::vm::actor_counts(model)?.into_iter().collect();
+    let alone = |m: &str| a.ranks == 1 && loaded.ast.measurers(m, &|k| counts.get(k).copied().unwrap_or(0)) == (1, true);
     let opts = RunOpts {
         root: a.root.clone(),
         endpoints: endpoints.clone(),
@@ -2282,7 +2285,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         timeline: aeiou::exec::TimelineOpts {
             keep_going: a.on_certain_failure == "continue",
             lag_ceiling_ns: a.lag_ceiling.map(|s| (s * 1e9).round() as i64),
-            watches: a.case.as_ref().map(|c| aeiou::case::watches(&c.lock)).unwrap_or_default(),
+            watches: a.case.as_ref().map(|c| aeiou::case::watches(&c.lock, &alone)).unwrap_or_default(),
             series: a.series,
             // set once the run's directory is known (`results_gate`)
             series_file: None,
@@ -2762,9 +2765,10 @@ fn run_connected(
         if let Some((at, l)) = report.stats.lag_ceiling {
             return Err(run::DidNotPass(format!("a lane's lag reached {:.3} s, past --lag-ceiling {:.3} s, at {:.3} s into the timeline", l as f64 / 1e9, opts.timeline.lag_ceiling_ns.unwrap_or(0) as f64 / 1e9, at as f64 / 1e9)).into());
         }
+        // short of its plan, it did not pass, whatever its constraints find of the part that ran (RC4)
         if report.stats.stopped {
             writeln!(out, "the run stopped at a certain failure: its fingerprint is not judged")?;
-            return Ok(());
+            return Err(run::DidNotPass(format!("the run stopped at a certain failure: {}", report.stats.certain.as_deref().unwrap_or("not named"))).into());
         }
         if let Some(fp) = opts.expect_fingerprint {
             if report.stats.fingerprint != fp {
