@@ -91,6 +91,8 @@ def main():
 
     def start():
         nonlocal taken
+        if taken == len(data):
+            raise SystemExit("replay.py: the dataset's %d conversations are used up: ask for fewer --requests or --active" % len(data))
         c = {"id": taken, "turns": data[taken], "t": 0, "last": None,
              "msgs": [{"role": "system", "content": systems[taken % a.system_prompts]}]}
         taken += 1

@@ -988,3 +988,11 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A missing reply is refused, naming its conversation and turn; chat.py checks before
   it sends anything
 - **Evidence:** The test failed before (exit 0), passes after
+
+## 85. replay.py ended in an IndexError when its requests used up the dataset's conversations
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/replay.py (`start`)
+- **Found by:** 40 requests asked of nine conversations
+- **Defect:** The next conversation was taken past the end of the list
+- **Fix:** It says how many the dataset has and what to ask less of
+- **Evidence:** The test failed before (IndexError), passes after; 130 kit tests passed

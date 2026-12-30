@@ -1686,6 +1686,14 @@ def test_chat_and_replay_refuse_replies_saved_by_a_shorter_run(engine, tmp_path)
     assert r.returncode == 1 and re.fullmatch(rf"replay.py: {saved}: no reply for conversation \d turn \d: it was saved by a shorter run\n", r.stderr), r.stderr
 
 
+def test_replay_says_when_the_dataset_has_no_more_conversations(engine, tmp_path):
+    data = tmp_path / "sharegpt.json"
+    data.write_text(json.dumps(SHAREGPT))                       # nine conversations of eleven turns
+    for more in (("--requests", 40, "--active", 2), ("--requests", 40, "--active", 10)):
+        r = _run(KV / "replay.py", data, "--url", engine.url, "--system-words", 20, "--max-reply", 50, *more)
+        assert r.returncode == 1 and r.stderr.startswith("replay.py: the dataset's 9 conversations are used up") and "Traceback" not in r.stderr, r.stderr
+
+
 # --- kits of applications not installed here: their own logic, apart from the library ------------
 
 FAISS = ROOT / "workloads" / "vector-search" / "faiss-ivf-ondisk" / "kit"
