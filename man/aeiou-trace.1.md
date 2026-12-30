@@ -547,7 +547,8 @@ Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or 
 setuid binary: every process the trace saw begin that the library did not is named
 (`requests.processes.not_reached`, a warning). Nor, in a process it reaches, a request on a
 socket connected before an `exec` or received from another process (`SCM_RIGHTS`), or connected
-by no `connect` of libc's. A process that connected and showed no head is
+by no `connect` of libc's, nor any of a thread once it has left an SSL call by `siglongjmp` (a
+timeout by signal). A process that connected and showed no head is
 noted. A log that fills drops what does not fit and counts it (a warning; capture again with a
 larger `--requests-buffer`). Not implemented yet: joining the requests to the system calls
 under them, and replaying them as an object namespace (brief items 49 and 61).

@@ -33,7 +33,7 @@ pub const FILE: &str = "requests.jsonl";
 pub const DEFAULT_BUFFER: u64 = 256 << 20;
 
 /// What a capture under the library still cannot see of object requests.
-pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect";
+pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, and those of a thread after it left an SSL call by siglongjmp";
 
 /// The calls of the library's own that the trace shows, outside every `--root`.
 pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";

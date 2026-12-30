@@ -215,3 +215,11 @@ user has accepted it.
 - **Fix:** The duplicates are followed; a socket connected before an exec or received from
   another process is documented as not seen.
 - **Evidence:** No head of five before, all after. aarch64 is not tested.
+
+## 21. A thread that leaves an SSL call by `siglongjmp` records nothing more, and nothing said so
+
+- **Where:** `capture-shim`'s guard; `requests.rs` `NOT_SEEN`; `aeiou-trace(1)`.
+- **Found by:** A C program that does it.
+- **Defect:** The guard against a hook within a hook stays up for that thread.
+- **Fix:** Documented: a stale guard cannot be told from a nested call reliably.
+- **Evidence:** The program's later request is missing; no test, the words only.

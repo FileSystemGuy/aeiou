@@ -37,7 +37,11 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Held while a thread is inside a hook; dropped on the way out.
+/// Held while a thread is inside a hook; dropped on the way out. A `siglongjmp` out of the hook
+/// drops nothing, so that thread's hooks only pass their calls on from then on: where the stack
+/// stood at the way in would not tell it from a hook within a hook (another hook's frame is
+/// another size, and a signal's or a coroutine's stack is elsewhere), and a hook taken for the
+/// outer one would record what an SSL call writes under itself.
 pub struct Guard(());
 
 impl Guard {
