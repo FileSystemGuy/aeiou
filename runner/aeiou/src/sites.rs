@@ -34,6 +34,9 @@ pub fn annotate(ast: &Ast) {
             if let Some(i) = &ds.inventory {
                 p.with(&["inventory", "entry"], |p| expr(&i.entry, p));
             }
+            if let Some(l) = ds.format.as_ref().and_then(|f| f.framing.as_ref()) {
+                p.with(&["format", "framing"], |p| framing(l, p));
+            }
         });
     }
     for (name, ns) in &ast.namespaces {
@@ -55,6 +58,25 @@ pub fn annotate(ast: &Ast) {
     ast.demand_now.store(p.demand_now, std::sync::atomic::Ordering::Relaxed);
     let _ = ast.unbound.set(std::mem::take(&mut p.unbound));
     let _ = ast.prev_names.set(std::mem::take(&mut p.prev));
+}
+
+/// Every field named, so one added to the contract cannot be left without its site.
+fn framing(l: &FramingSpec, p: &mut Path) {
+    let FramingSpec { unit, file_header, file_header_per_sample, file_header_per_unit, file_footer, file_footer_per_sample, file_footer_per_unit, file_align, unit_header, unit_header_per_sample, unit_footer, unit_footer_per_sample, unit_align, columns, writer: _ } = l;
+    let mut each = |at: &[&str], e: &Option<Expr>| {
+        if let Some(e) = e {
+            p.with(at, |p| expr(e, p));
+        }
+    };
+    for (k, e) in [("unit", unit), ("file_header", file_header), ("file_header_per_sample", file_header_per_sample), ("file_header_per_unit", file_header_per_unit), ("file_footer", file_footer), ("file_footer_per_sample", file_footer_per_sample), ("file_footer_per_unit", file_footer_per_unit), ("file_align", file_align), ("unit_header", unit_header), ("unit_header_per_sample", unit_header_per_sample), ("unit_footer", unit_footer), ("unit_footer_per_sample", unit_footer_per_sample), ("unit_align", unit_align)] {
+        each(&[k], e);
+    }
+    for (i, c) in columns.iter().flatten().enumerate() {
+        let ColumnSpec { header, fixed, weight: _, row_header, row_footer, row_align, align } = c;
+        for (k, e) in [("header", header), ("fixed", fixed), ("row_header", row_header), ("row_footer", row_footer), ("row_align", row_align), ("align", align)] {
+            each(&["columns", &i.to_string(), k], e);
+        }
+    }
 }
 
 #[derive(Default)]

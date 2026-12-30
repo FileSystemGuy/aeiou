@@ -1399,3 +1399,13 @@ from the tag. A fix that moves a published number is not here until the user has
   the engine, and the phase failed with no reason said.
 - **Fix:** The engine is looked at once more when a load fails.
 - **Evidence:** The test failed 3 of 4 times before, and passed 8 of 8 after.
+
+## 133. Every draw in a dataset's container framing came out the same
+
+- **Where:** `runner/aeiou/src/sites.rs`, `framing`.
+- **Found by:** Noticed while fixing the group's `key`; both checkers accept a draw there.
+- **Defect:** The walk that gives each draw its site did not enter `format.framing`, so all of
+  them had one.
+- **Fix:** It does, every field named so that a new one cannot be forgotten.
+- **Evidence:** Four draws were all 437392 before, four values after. No committed abstract
+  draws there.

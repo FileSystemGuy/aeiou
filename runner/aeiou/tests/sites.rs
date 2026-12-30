@@ -206,3 +206,21 @@ fn a_measured_groups_key_and_close_are_walked_for_their_sites() {
     let want: Vec<u64> = ["/group/g/key", "/group/g/close/eq/0", "/group/g/close/eq/1"].iter().map(|p| aeiou::rng::site_hash(p)).collect();
     assert_eq!(sites, want);
 }
+
+/// A dataset's container framing is walked too: two of its fields that draw are two sites, and
+/// not one value (RC2 review: both were left without one, so they came out equal).
+#[test]
+fn a_datasets_framing_is_walked_for_its_sites() {
+    let d = json!({"draw": {"uniform": {"lo": 0, "hi": 1000000}}});
+    let doc = json!({"ast": "0.36", "name": "t",
+        "datasets": {"d": {"layout": "compound", "access": "map", "pattern": "d/{id}", "count": 4, "samples_per_file": 2, "size": {"const": 64}, "seed": 1,
+            "format": {"class": "c", "framing": {"file_header": d, "file_footer": d, "columns": [{"weight": 1.0, "header": d, "row_header": d}]}}}},
+        "actors": {"a": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": 0}}}}]}}});
+    let loaded = aeiou::load_str(&doc.to_string()).unwrap();
+    let cfg = aeiou::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+    let params = aeiou::eval::Params::new(&loaded.ast, &cfg).unwrap();
+    let model = aeiou::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
+    let f = model.datasets[0].framing().unwrap();
+    let got = std::collections::HashSet::from([f.file_header, f.file_footer, f.columns[0].header, f.columns[0].row_header]);
+    assert_eq!(got.len(), 4, "{f:?}");
+}
