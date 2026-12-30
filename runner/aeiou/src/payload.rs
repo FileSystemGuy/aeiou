@@ -435,6 +435,32 @@ pub struct Manifest {
     pub progress: Value,
 }
 
+/// The name a dataset's manifest is written under before it is renamed, less the writer's pid.
+pub const MANIFEST_TMP: &str = ".aeiou-dataset.json.tmp.";
+
+/// The seconds after which a manifest still under its temporary name is no datagen's in hand: one
+/// is written, flushed, and renamed at once.
+pub const MANIFEST_TMP_SECS: f64 = 60.0;
+
+/// The temporary manifest at `path`, by its name: the seconds since it was written.
+pub fn temporary_age(path: &Path) -> Option<f64> {
+    path.file_name()?.to_str()?.strip_prefix(MANIFEST_TMP)?;
+    let at = std::fs::symlink_metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(match at.elapsed() {
+        Ok(d) => d.as_secs_f64(),
+        Err(e) => -e.duration().as_secs_f64(),
+    })
+}
+
+/// Remove the temporary manifests in `dir` that datagens killed as they wrote one left there.
+pub fn remove_killed_manifests(dir: &Path) {
+    for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        if temporary_age(&p).is_some_and(|a| a >= MANIFEST_TMP_SECS) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 impl Manifest {
     pub fn normative(&self) -> Value {
         let mut m = json!({
@@ -490,7 +516,7 @@ impl Manifest {
     /// Written to a temporary name and renamed into place (`schema/README.md` §6).
     pub fn write(&self, dir: &Path) -> Result<PathBuf> {
         let path = dir.join(MANIFEST_NAME);
-        let tmp = dir.join(format!("{MANIFEST_NAME}.tmp.{}", std::process::id()));
+        let tmp = dir.join(format!("{MANIFEST_TMP}{}", std::process::id()));
         let text = serde_json::to_string_pretty(self)?;
         replace_durably(&tmp, &path, text.as_bytes())?;
         Ok(path)
@@ -500,13 +526,19 @@ impl Manifest {
 /// Write `bytes` to `tmp`, flushed to stable storage, rename it to `path`, and flush the
 /// directory, so a manifest that says `complete` is there after a crash, as it was before
 /// (RC1 review, R68: the file system's ordering was all it had). A directory the file
-/// system cannot flush (EINVAL) is left to it.
+/// system cannot flush (EINVAL) is left to it. A write that fails takes `tmp` back.
 pub(crate) fn replace_durably(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    let mut f = std::fs::File::create(tmp).with_context(|| format!("writing {}", tmp.display()))?;
-    f.write_all(bytes).and_then(|_| f.sync_all()).with_context(|| format!("writing {}", tmp.display()))?;
-    crate::saved::close(f).with_context(|| format!("closing {}", tmp.display()))?;
-    std::fs::rename(tmp, path).with_context(|| format!("renaming {} to {}", tmp.display(), path.display()))?;
+    let placed = (|| {
+        let mut f = std::fs::File::create(tmp).with_context(|| format!("writing {}", tmp.display()))?;
+        f.write_all(bytes).and_then(|_| f.sync_all()).with_context(|| format!("writing {}", tmp.display()))?;
+        crate::saved::close(f).with_context(|| format!("closing {}", tmp.display()))?;
+        std::fs::rename(tmp, path).with_context(|| format!("renaming {} to {}", tmp.display(), path.display()))
+    })();
+    if placed.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    placed?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
         Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),

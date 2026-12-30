@@ -963,7 +963,9 @@ Reasoning in `DESIGN_REVIEW.md` §3.21.
   finish leaves no manifest and a run refuses.~~ Since 2026-10-12 (`DESIGN_REVIEW.md` §3.70,
   `manifest_version` 2) written first and rewritten as the corpus is written, each time to a
   temporary name and renamed (since 2026-10-15, RC1 review R68, the temporary file flushed
-  before the rename and the directory after, as a namespace manifest's): `state` is
+  before the rename and the directory after, as a namespace manifest's; since 2026-12-30, RC4
+  review, a write that fails removes it, and one a killed datagen left,
+  `.aeiou-dataset.json.tmp.PID`, goes with the next datagen of the root once it is 60 s old): `state` is
   `writing` before the first file, with `progress`
   (the id ranges not yet written and flushed, the counts, the time), rewritten once a
   progress window, and `complete` with no `progress` once every file is; neither is part of

@@ -1956,9 +1956,18 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
                 r => r.and_then(|d| d.collect::<std::io::Result<Vec<_>>>()),
             };
+            let entries = entries.with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?;
+            // what a datagen killed as it wrote its manifest left: removed below, once it is too
+            // old to be another's in hand
+            let ages: Vec<_> = entries.iter().filter_map(|e| Some((e.path(), payload::temporary_age(&e.path())?))).collect();
+            if rank == 0 && ages.len() == entries.len() {
+                if let Some((p, a)) = ages.iter().find(|(_, a)| *a < payload::MANIFEST_TMP_SECS) {
+                    bail!("dataset `{name}`: {} was written {a:.0} s ago: another datagen may be writing its manifest there, or one was killed as it did; run this again once it is {:.0} s old, and it is removed", p.display(), payload::MANIFEST_TMP_SECS);
+                }
+            }
             let n = entries
-                .with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?
                 .iter()
+                .filter(|_| ages.len() < entries.len())
                 .filter(|e| rank == 0 || !e.file_name().to_string_lossy().starts_with(payload::MANIFEST_NAME))
                 .count();
             if n > 0 {
@@ -2140,6 +2149,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     // what is put back when the start gate does not open
     let original = opts.begun().or(resume);
     for (at, p) in plans.iter().enumerate() {
+        if rank == 0 && p.object.is_none() {
+            payload::remove_killed_manifests(&p.root);
+        }
         let claimed = p.queue.as_ref().and_then(|q| p.claimed(&q.lock().unwrap()));
         let mark = p.book.lock().unwrap().mark;
         let m = match resume {

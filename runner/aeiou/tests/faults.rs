@@ -279,3 +279,57 @@ fn a_root_that_cannot_be_looked_at_is_not_empty() {
         }
     }
 }
+
+/// A manifest is written beside its name and renamed: a write that fails takes its own file back,
+/// so the next datagen finds the root as this one did (it was refused as not empty, with no
+/// manifest there for a resume).
+#[test]
+fn a_manifest_that_cannot_be_written_leaves_nothing() {
+    let dir = tmpdir("faults", "manifest");
+    let (ast, root) = (dataset(&dir, 20), dir.join("root"));
+    for inject in ["fsync:error=EIO:when=1", "rename:error=EIO:when=1"] {
+        let o = faulty(&[inject], None).arg("datagen").arg(&ast).arg("--root").arg(&root).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{inject}: {}", err(&o));
+        assert_eq!(std::fs::read_dir(root.join("d")).unwrap().count(), 0, "{inject}");
+    }
+    let o = plain().arg("datagen").arg(&ast).arg("--root").arg(&root).output().unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+}
+
+/// A datagen killed as it wrote its manifest leaves the file it was writing. One old enough that
+/// no datagen can be writing it goes with the next datagen of the root, a resume's or a grow's
+/// too; a young one is another's until it is old, and says so.
+#[test]
+fn a_killed_datagens_temporary_manifest_goes_with_the_next() {
+    let dir = tmpdir("faults", "killed");
+    let ast = dataset(&dir, 20);
+    let make = |root: &Path| plain().arg("datagen").arg(&ast).arg("--root").arg(root).output().unwrap();
+    let leave = |d: &Path, ago: u64| {
+        std::fs::create_dir_all(d).unwrap();
+        let at = d.join(".aeiou-dataset.json.tmp.4242");
+        std::fs::write(&at, "{").unwrap();
+        std::fs::File::open(&at).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+        at
+    };
+    let root = dir.join("root");
+    let left = leave(&root.join("d"), 5);
+    let o = make(&root);
+    assert!(o.status.code() == Some(1) && left.exists(), "{}", err(&o));
+    assert!(err(&o).contains(".aeiou-dataset.json.tmp.4242") && err(&o).contains("may be writing"), "{}", err(&o));
+    leave(&root.join("d"), 3600);
+    let o = make(&root);
+    assert!(o.status.success() && !left.exists(), "{}", err(&o));
+    // beside a finished corpus: a grow takes the old one, and leaves the young one
+    leave(&root.join("d"), 3600);
+    let o = plain().args(["datagen", "--grow", "30"]).arg(root.join("d")).output().unwrap();
+    assert!(o.status.success() && !left.exists(), "{}", err(&o));
+    leave(&root.join("d"), 5);
+    let o = plain().args(["datagen", "--grow", "40"]).arg(root.join("d")).output().unwrap();
+    assert!(o.status.success() && left.exists(), "{}", err(&o));
+    // beside anything else the root is not empty, whatever their age
+    let other = dir.join("other");
+    let left = leave(&other.join("d"), 3600);
+    std::fs::write(other.join("d/x"), "x").unwrap();
+    let o = make(&other);
+    assert!(o.status.code() == Some(1) && left.exists() && err(&o).contains("not empty"), "{}", err(&o));
+}

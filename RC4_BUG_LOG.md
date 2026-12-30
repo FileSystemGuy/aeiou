@@ -495,3 +495,21 @@ number is not here until the user has accepted it.
   five statx and openat calls on the root in turn. After: exit 1 naming the root, corpus
   unchanged. The overwriting itself was shown in the review; the test's run before the fix
   stopped earlier, at an error message without a path, which is fixed too.
+
+## 39. A manifest's temporary file left by a failed write or a killed datagen made the next datagen refuse the root as not empty
+
+- **Where:** runner/aeiou/src/payload.rs (replace_durably, temporary_age,
+  remove_killed_manifests), datagen.rs
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. The
+  killed-datagen case came from the s3hosts reviewer.
+- **Defect:** A failed fsync or rename, or a kill, left .aeiou-dataset.json.tmp.PID. In a new
+  root the next datagen was refused with no manifest for --resume to use. In an existing corpus
+  the file stayed for good.
+- **Fix:** A write that fails removes its temporary file. A leftover at least 60 s old is
+  removed by the next datagen of that root, including resume, grow, shrink and settle. A younger
+  one is left alone because another datagen may be writing it, and a new corpus beside it is
+  refused with a message saying so.
+- **Evidence:** faults::a_manifest_that_cannot_be_written_leaves_nothing and
+  faults::a_killed_datagens_temporary_manifest_goes_with_the_next. Before: 1 entry left where 0
+  is wanted, and 'is not empty (1 entries)'. After: pass.
