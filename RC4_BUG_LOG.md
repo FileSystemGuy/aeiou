@@ -1038,3 +1038,14 @@ number is not here until the user has accepted it.
 - **Evidence:** a_writers_panic_ends_a_datagen_on_every_host, and
   a_datagen_that_cannot_start_a_thread_fails_on_every_host at each of the first eight threads
   and on two hosts: hangs before (both reviews' scripts), pass after.
+
+## 83. Hosts pointed at different object stores were not told apart
+
+- **Where:** object.rs, server; run.rs, host_facts; main.rs; REFERENCE 12
+- **Found by:** Two hosts with two AWS_ENDPOINT_URLs.
+- **Defect:** They ran as one without a word, and rank 0's report named its own server for every
+  host.
+- **Fix:** Each host's facts carry its server and region, and rank 0 prints them by rank when
+  they differ. Not refused: a gateway a host may serve one store.
+- **Evidence:** hosts_whose_servers_differ_are_reported: no such line before (review's script),
+  passes after, and none when they are one.

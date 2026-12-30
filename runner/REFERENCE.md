@@ -2824,7 +2824,8 @@ why. The check is the gate's, for every workload.
 { "aeiou_report": 1, "runner": "0.10.0",
   "abstract": {"name", "sha256"}, "seed", "replicas", "tp", "pp", "gpus", "attributes": {the lock's, a run of one}, "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
   "host", "rank", "ranks", "gpu_ids": [lo, hi], "traces": [{file, sha256, lanes, …}],
-  "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max},   this host's (2026-10-13)
+  "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max,    this host's (2026-10-13)
+            object_server, object_region},   the store its environment names, with an object endpoint
   "options": {root, endpoints: [{names, root, dir}, or {names, root, uri, server, region} in an object store], threads, buffer_bytes, write_compress, time_scale, stale_window, hooks {name: {command, sha256}} | null, io_uring, aio_depth,
               mmap_mode, mmap_consume, clean_namespaces, rank_rotate, max_gap, require_cold,
               drop_caches, ignore_limits, ignore_space},
@@ -2956,7 +2957,10 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   what a host brings (`run::host_facts`): `memory` is `MemTotal`, `cpus` the CPUs this
   process may run on and `cpus_online` the host's, `cgroup_memory_max` the tightest
   `memory.max` of the cgroup v2 hierarchy the process is in (the kernel charges page cache to
-  it; null when unlimited). Every rank sends its facts in its `Hello`. `memory` sums the
+  it; null when unlimited), `object_server` and `object_region` the store this host's environment
+  names (2026-12-30, RC4: rank 0's report named its own for every host). Every rank sends its
+  facts in its `Hello`, and rank 0 prints the servers after the options that differ between hosts
+  when they do; it refuses nothing, since hosts may each be given a gateway of one store. `memory` sums the
   hosts' `memory` (null when one is unknown) beside the datasets' projected bytes at the
   run's counts (`project.rs`, the projection `dry-run` prints; under `--subset` the subset's),
   computed after the run so no host waits on it. They are facts, never judged: whether a ratio

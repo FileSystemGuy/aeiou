@@ -370,14 +370,20 @@ pub fn host_facts() -> serde_json::Value {
         }
     };
     let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-    serde_json::json!({
+    let mut facts = serde_json::json!({
         "host": hostname(),
         "kernel": kernel,
         "cpus": std::thread::available_parallelism().map(|n| n.get()).ok(),
         "cpus_online": (online > 0).then_some(online),
         "memory": crate::dryrun::host_dram(),
         "cgroup_memory_max": cgroup_memory_max(),
-    })
+    });
+    // each host's environment names its own (RC4)
+    if let Some((server, region)) = crate::object::server() {
+        facts["object_server"] = serde_json::json!(server);
+        facts["object_region"] = serde_json::json!(region);
+    }
+    facts
 }
 
 /// The report's `memory` block: the hosts' memory (`MemTotal` summed; null when a host's is

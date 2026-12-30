@@ -2835,6 +2835,12 @@ fn run_connected(
             for (name, values) in &rows {
                 writeln!(out, "  {name}: {}", values.iter().map(|(r, v)| format!("rank {r} = {v}")).collect::<Vec<_>>().join(", "))?;
             }
+            // no option, and no refusal: a gateway a host may serve one store
+            for (key, what) in [("object_server", "object store server (AWS_ENDPOINT_URL)"), ("object_region", "object store region (AWS_REGION)")] {
+                if facts.values().any(|f| f[key] != facts[&0][key]) {
+                    writeln!(out, "  {what}: {}", facts.iter().map(|(r, f)| format!("rank {r} = {}", f[key].as_str().unwrap_or("none"))).collect::<Vec<_>>().join(", "))?;
+                }
+            }
         }
         out.flush()?;
     }

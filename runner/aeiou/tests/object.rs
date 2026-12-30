@@ -1972,3 +1972,40 @@ fn a_writers_panic_ends_a_datagen_on_every_host() {
         assert!(err.contains("panicked"), "rank {r}: {err}");
     }
 }
+
+/// Each host's environment names its own server. Two that differ are reported, by rank, in the
+/// text and in the hosts' facts, and not refused: gateways of one store may be what the hosts are
+/// each given (RC4 review: rank 0's report named its own alone, for every host).
+#[test]
+fn hosts_whose_servers_differ_are_reported() {
+    let m = minio("hosts_whose_servers_differ_are_reported");
+    let dir = tmpdir("servers");
+    let ast = on_objects(&dir, "servers", &put_object(4096).replace(r#""ref": "f""#, r#""ref": "g""#));
+    let own = r#"{"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": {"add": [1, {"actor": "id"}]}}}}}}, "#;
+    std::fs::write(&ast, std::fs::read_to_string(&ast).unwrap().replace(r#"{"open""#, &format!(r#"{own}{{"open""#))).unwrap();
+    let (gateway, _) = reading_proxy(&m, |_, _| Act::Pass);
+    let run = |urls: [&str; 2], at: &str| -> (String, serde_json::Value) {
+        let coord = format!("127.0.0.1:{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+        let res = crate::common::results("object", "servers");
+        let hosts: Vec<Child> = urls
+            .iter()
+            .enumerate()
+            .map(|(r, url)| {
+                let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+                c.args(["run", ast.to_str().unwrap(), "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{at}"), "--results", res.prefix().to_str().unwrap()]);
+                c.args(["--replicas", "2", "--ranks", "2", "--rank", &r.to_string(), "--coordinator", &coord]);
+                c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+                c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+            })
+            .collect();
+        let outs: Vec<String> = hosts.into_iter().map(|c| ok(&c.wait_with_output().unwrap())).collect();
+        (outs[0].clone(), res.json())
+    };
+    let line = |out: &str| out.lines().find(|l| l.contains("object store server")).map(str::to_string);
+    let (out, doc) = run([&m.url, &gateway], "two");
+    assert_eq!(line(&out), Some(format!("  object store server (AWS_ENDPOINT_URL): rank 0 = {}, rank 1 = {gateway}", m.url)), "{out}");
+    assert_eq!((&doc["hosts"][0]["facts"]["object_server"], &doc["hosts"][1]["facts"]["object_server"]), (&serde_json::json!(m.url), &serde_json::json!(gateway)));
+    let (out, doc) = run([&m.url, &m.url], "one");
+    assert_eq!(line(&out), None, "{out}");
+    assert_eq!(doc["hosts"][1]["facts"]["object_server"], serde_json::json!(m.url));
+}

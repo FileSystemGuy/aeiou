@@ -194,6 +194,14 @@ pub fn retries() -> std::collections::BTreeMap<String, u64> {
     RETRIES.lock().unwrap().clone()
 }
 
+/// The server this host's stores are on, as the report shows it, and its region, once an endpoint
+/// has opened one (every store is built from the one environment).
+static SERVER: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+pub fn server() -> Option<&'static (String, String)> {
+    SERVER.get()
+}
+
 /// A future of the engine: what an op sends and receives, run by the runtime.
 pub type Fut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
@@ -1278,7 +1286,10 @@ mod imp {
             let bulk = b.clone();
             let region = b.get_config_value(&AmazonS3ConfigKey::Region).unwrap_or_else(|| "us-east-1".to_string());
             let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
-            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix, place, server: (url.as_deref().map(bare_url), region) })
+            let store = Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix, place, server: (url.as_deref().map(bare_url), region) };
+            let (server, region) = store.server();
+            let _ = super::SERVER.set((server, region.to_string()));
+            Ok(store)
         }
 
         pub fn uri(&self) -> &str {
