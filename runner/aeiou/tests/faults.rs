@@ -404,6 +404,8 @@ fn a_failed_call_is_told_as_it_is() {
         for (e, code) in [("ENOENT", 0), ("EACCES", 1)] {
             std::fs::create_dir_all(root.join("out")).unwrap();
             std::fs::write(&stale, "x").unwrap();
+            // a run's own, else no flag cleans it
+            std::fs::write(root.join("out").join(aeiou::run::NAMESPACE_STARTED), "").unwrap();
             let o = run(faulty(&[&format!("{call}:error={e}")], Some(&stale)), &out, &["--clean-namespaces"]);
             if !stale.exists() {
                 continue; // this machine's `remove_file` is the other call

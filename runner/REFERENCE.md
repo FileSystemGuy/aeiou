@@ -1121,6 +1121,15 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   followed). A directory on the way to a dataset's or an input's root is left alone whole, for
   what lies beside that root may be another job's (2026-12-29, RC3 review: the outer was refused
   for, or emptied, a directory the run had just made for the inner).
+  What `--clean-namespaces` may delete is what runs wrote (2026-12-30, RC4 review: a namespace
+  whose root is `--root` itself, IO500's, took the datasets and the files beside it for its
+  leftovers). A root that holds, at any depth, a `.aeiou-dataset.json`, `.aeiou-state.json`, or
+  `.aeiou-state.dirty` that is not this workload's is refused with the flag or without, and so
+  is one with no sign of a run, at it or at a directory above it under `--root`: the manifest
+  `.aeiou-namespace.json`, or `.aeiou-namespace.started`, which rank 0 writes at every output
+  root after its checks and before the cold start, takes back when the gate does not open, and
+  removes once the manifest is written, so a run that died leaves it. Every root is judged
+  before anything is deleted. The mark is no op, and is never counted as an entry of the root.
 - **Ranks.** `--rank r --ranks R` give this host its GPU id range, contiguous blocks of
   `ceil(G / R)`; `--rank-rotate k` makes it run rank `(r + k) mod R`'s range instead. Nothing
   in the op stream depends on the host, so rotating a read run against the write run's host

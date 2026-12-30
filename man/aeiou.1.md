@@ -803,9 +803,13 @@ turns it off, and the last one on the line wins.
   fails: `--no-drop-caches` on a host without root, a run that started warm. *Layered.*
 - **--[no-]clean-namespaces**
 
-  Empty the output namespace roots before starting, and remove the files a `trace` node
-  creates, instead of refusing. A directory inside one that is, or leads to, the root of a
-  dataset or of an input namespace is left alone. On several hosts only rank 0 does it.
+  Empty the output namespace roots of what earlier runs wrote before starting, and remove
+  the files a `trace` node creates, instead of refusing. A directory inside one that is, or
+  leads to, the root of this workload's own dataset or input namespace is left alone. A root
+  that holds another workload's dataset or state, at any depth, and one with no sign that a
+  run has written there (`.aeiou-namespace.json`, or the `.aeiou-namespace.started` a run that
+  died leaves) are refused with the flag too, and nothing is deleted: give the workload a
+  `--root` of its own. On several hosts only rank 0 does it.
 - **--[no-]ignore-limits**
 
   Start even when the estimated open files, threads, mappings, or timeline lanes' buffers

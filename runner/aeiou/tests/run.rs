@@ -155,7 +155,8 @@ fn namespaces_must_be_empty_and_writes_are_read_back() {
     let shard = root.join("ckpt/step_000002/__1_0.distcp");
     assert_eq!(std::fs::metadata(&shard).unwrap().len(), 1048576 + 2097152 + 1048576 + 65536 + 4 * (704 + 873));
     assert!(root.join("ckpt/step_000002/.metadata").exists());
-    // a second run refuses the stale namespace, and --clean-namespaces empties it
+    // a second run refuses the stale namespace, and --clean-namespaces empties it, for a run marked it
+    run::mark_namespaces(&loaded.ast, &root).unwrap().started();
     let e = run::prepare_namespaces(&loaded.ast, &root, false).unwrap_err();
     assert!(e.to_string().contains("not empty"), "{e:#}");
     let cleaned = run::prepare_namespaces(&loaded.ast, &root, true).unwrap();
@@ -243,6 +244,7 @@ fn an_input_namespace_inside_an_output_root_is_not_emptied() {
     std::fs::write(out.join("in/f0"), b"x").unwrap();
     std::fs::write(out.join("in/.aeiou-namespace.json"), b"{}").unwrap();
     std::fs::write(out.join("f0"), b"x").unwrap();
+    std::fs::write(out.join(run::NAMESPACE_STARTED), b"r").unwrap(); // `q`'s sign: a run wrote it
     let endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("o={}", out.join("in").display()), format!("q={}", out.display())]).unwrap();
     let mut o = opts(&root, BackendKind::Sync);
     o.endpoints = endpoints;
@@ -279,6 +281,7 @@ fn a_namespace_root_below_anothers_is_not_its_leftovers() {
             std::fs::write(root.join(f), b"x").unwrap();
         };
         put("s/data/f_0");
+        put(run::NAMESPACE_STARTED); // a run wrote here, so its leftovers are the flag's to delete
         put("s/another_jobs/f_0"); // beside a dataset's root: not this run's to refuse or to remove
         let refused = || run::prepare_namespaces(&loaded.ast, &root, false).unwrap_err().to_string();
         for clean in [false, true, false] {
@@ -545,6 +548,7 @@ fn io_uring_reproduces_the_sync_runs() {
         let (fp, ops, _) = dry_fingerprint(model);
         for backend in [BackendKind::Uring, BackendKind::UringDirect] {
             run::prepare_namespaces(&loaded.ast, &root, true).unwrap();
+            run::mark_namespaces(&loaded.ast, &root).unwrap().started();
             let r = go(model, opts(&root, backend));
             assert_eq!(r.stats.fingerprint, fp, "{backend:?}");
             assert_eq!(r.stats.ops, ops);
@@ -572,6 +576,7 @@ fn posix_aio_libaio_and_mmap_reproduce_the_sync_runs() {
         for backend in blocking.into_iter().chain(looped) {
             for threads in [1usize, 3] {
                 run::prepare_namespaces(&loaded.ast, &root, true).unwrap();
+                run::mark_namespaces(&loaded.ast, &root).unwrap().started();
                 let mut o = opts(&root, backend);
                 o.threads = threads;
                 let r = go(model, o);
@@ -597,6 +602,7 @@ fn posix_aio_libaio_and_mmap_reproduce_the_sync_runs() {
         // the smallest context that can be asked for (the kernel rounds it up to a few per
         // CPU, so it does not fill here): the op stream is the same
         run::prepare_namespaces(&loaded.ast, &root, true).unwrap();
+        run::mark_namespaces(&loaded.ast, &root).unwrap().started();
         let mut o = opts(&root, BackendKind::LibAioDirect);
         o.threads = 1;
         o.aio_depth = 1;
@@ -656,6 +662,7 @@ fn posix_aio_libaio_and_mmap_reproduce_the_sync_runs() {
         let (fp, ops, _) = dry_fingerprint(model);
         for backend in blocking.into_iter().chain(looped) {
             run::prepare_namespaces(&loaded.ast, &root, true).unwrap();
+            run::mark_namespaces(&loaded.ast, &root).unwrap().started();
             let r = go(model, opts(&root, backend));
             assert_eq!(r.stats.fingerprint, fp, "{backend:?}");
             assert_eq!(r.stats.ops, ops);

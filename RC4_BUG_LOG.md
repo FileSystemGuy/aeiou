@@ -777,3 +777,22 @@ number is not here until the user has accepted it.
 - **Evidence:** Passes after (an_io_setup_of_an_ebpf_capture_is_not_a_context_without_requests);
   before: not run on the unfixed build; captures by the old binary show
   aio_contexts_without_io_submit: 1.
+
+## 62. --clean-namespaces deleted another workload's dataset, and anybody's files
+
+- **Where:** runner/aeiou/src/run.rs, prepare_namespaces, mark_namespaces; main.rs, what it
+  prints and when it marks
+- **Found by:** Following QUICKSTART's first dataset at a root, then an IO500 case at the same
+  root.
+- **Defect:** A namespace whose root is --root itself took another abstract's complete dataset
+  for a leftover. The refusal named it and offered the one flag that deletes it; the line after
+  said `namespace root / emptied`.
+- **Fix:** Every root is judged before anything is deleted. A root holding, at any depth, a
+  dataset's or a state's manifest that is not this workload's is never emptied, nor is one with
+  no sign that a run of aeiou wrote there; the refusal names what it found and offers a root of
+  its own first, the flag second. Rank 0 marks each root before the gate
+  (.aeiou-namespace.started), so a run that dies leaves the sign. Links are not followed;
+  buckets are judged by key. The emptied line gives the real place.
+- **Evidence:** clean_namespaces_deletes_only_what_runs_wrote and
+  a_run_that_dies_leaves_its_roots_to_be_emptied failed with the binary of main and pass now;
+  the bucket cases in tests/object.rs pass against MinIO.

@@ -435,6 +435,91 @@ fn a_run_with_a_namespace_root_below_anothers_starts_and_ends() {
     }
 }
 
+/// RC4 review: a namespace whose root is `--root` itself, as IO500's is, took whatever lay there
+/// for its leftovers: `--clean-namespaces`, which the refusal told a person to pass, deleted other
+/// workloads' datasets and a person's own files. Neither is deleted now, at any depth, and a run
+/// that is refused deletes nothing; what a run wrote, one that died included, still is.
+#[test]
+fn clean_namespaces_deletes_only_what_runs_wrote() {
+    let t = crate::common::tmpdir("callouts", "clean");
+    let ast = write(&t, &doc(&[]));
+    let root = t.join("root");
+    let put = |f: &str, text: &str| {
+        std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+        std::fs::write(root.join(f), text).unwrap();
+    };
+    let run = |more: &[&str]| {
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    let clean = &["--clean-namespaces"][..];
+    // a person's files: the flag is not offered as the way out, and does not delete them
+    put("notes/f", "mine");
+    for more in [&[][..], clean] {
+        let (ok, text) = run(more);
+        assert!(!ok && text.contains("is not empty (1 entries, e.g. ") && text.contains("nothing there says that a run of aeiou wrote it") && text.contains("a directory of its own (--root"), "{text}");
+        assert_eq!(std::fs::read_to_string(root.join("notes/f")).unwrap(), "mine");
+    }
+    std::fs::remove_dir_all(root.join("notes")).unwrap();
+    // a run's: refused, and emptied, by the directory's name
+    let (ok, text) = run(&[]);
+    assert!(ok, "{text}");
+    assert!(root.join(".aeiou-namespace.json").exists() && !root.join(".aeiou-namespace.started").exists());
+    let (ok, text) = run(&[]);
+    assert!(!ok && text.contains("(2 entries") && text.contains("or pass --clean-namespaces to delete all of it"), "{text}");
+    put("f.77", "stale");
+    let (ok, text) = run(clean);
+    assert!(ok && text.contains(&format!("namespace root {} emptied", root.join("").display())) && !root.join("f.77").exists(), "{text}");
+    // another workload's dataset or state below it, however deep, whole or part made
+    for m in [".aeiou-dataset.json", ".aeiou-state.json", ".aeiou-state.dirty"] {
+        put(&format!("a/b/c/{m}"), "{}");
+        for more in [&[][..], clean] {
+            let (ok, text) = run(more);
+            assert!(!ok && text.contains("that is not this workload's (") && text.contains(&format!("a/b/c/{m})")) && text.contains("a directory of its own (--root"), "{text}");
+            assert!(root.join("a/b/c").join(m).exists() && root.join("f.0").exists() && root.join(".aeiou-namespace.json").exists());
+        }
+        std::fs::remove_file(root.join("a/b/c").join(m)).unwrap();
+    }
+    // a link is deleted, and what it leads to is not looked at
+    let away = t.join("away");
+    std::fs::create_dir_all(&away).unwrap();
+    std::fs::write(away.join(".aeiou-dataset.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(&away, root.join("link")).unwrap();
+    let (ok, text) = run(clean);
+    assert!(ok && away.join(".aeiou-dataset.json").exists() && !root.join("link").exists(), "{text}");
+}
+
+/// A run that dies leaves the sign that its files are a run's, so `--clean-namespaces` empties
+/// them; one refused before its gate leaves none, and the sign alone is an empty root.
+#[test]
+fn a_run_that_dies_leaves_its_roots_to_be_emptied() {
+    let t = crate::common::tmpdir("callouts", "died");
+    let mut d = doc(&[]);
+    d["actors"]["gpu"]["body"].as_array_mut().unwrap().push(json!({"stat": {"file": {"object": {"namespace": "w", "fields": {"k": 9}}}}}));
+    let ast = write(&t, &d);
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let run = |more: &[&str]| {
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    let sign = root.join(".aeiou-namespace.started");
+    let (ok, text) = run(&["--results", root.join("r").to_str().unwrap()]);
+    assert!(!ok && !sign.exists(), "refused before the gate: {text}");
+    // (the run's directory, refused for being in the root, is left there)
+    for e in std::fs::read_dir(&root).unwrap() {
+        std::fs::remove_dir_all(e.unwrap().path()).unwrap();
+    }
+    for pass in 0..2 {
+        let (ok, text) = run(&["--clean-namespaces"]);
+        assert!(!ok && text.contains("f.9") && !text.contains("is not empty"), "{pass}: {text}");
+        assert!(sign.exists() && !root.join(".aeiou-namespace.json").exists() && root.join("f.0").exists(), "{pass}");
+    }
+    std::fs::remove_file(root.join("f.0")).unwrap();
+    let (_, text) = run(&[]);
+    assert!(text.contains("f.9") && !text.contains("is not empty"), "{text}");
+}
+
 /// RC3 review: `--write-compress` was refused of an abstract whose every namespace declares its
 /// content, and taken in silence, as another workload, of one whose other namespace is written
 /// no file, as one of directories (IO500's mdtest). What counts is what a `write` names: refused where every

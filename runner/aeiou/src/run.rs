@@ -3346,11 +3346,15 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
             Some((store, rest)) => PathBuf::from(m.write_object(&store, &rest)?),
             None => m.write(&root.at(&rel))?,
         });
+        // one left beside the manifest says nothing the manifest does not (a store that takes no
+        // `DELETE`): not the run's failure
+        let _ = unmark_namespace(root, &rel);
     }
     Ok(written)
 }
 
-/// Output namespace roots must be empty (`--clean-namespaces` empties them); input roots
+/// Output namespace roots must be empty (`--clean-namespaces` empties them of what runs wrote,
+/// `judge_leftovers`; what it emptied is returned); input roots
 /// are left as they are; dataset and input namespace roots inside a namespace root are left
 /// alone (V12, V14), wherever their endpoints place them: compared by the directory they are
 /// in, or by bucket and full key. An output root below another is its own namespace's to check
@@ -3373,7 +3377,12 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
     }
     let dirs = |rels: &[String]| -> Vec<PathBuf> { rels.iter().filter(|r| root.object(r).is_none()).map(|r| root.at(r)).collect() };
     let (dataset_roots, output_dirs) = (dirs(&kept_rels), dirs(&output_rels));
-    let mut cleaned = Vec::new();
+    // every root is judged before anything is deleted, so a run that is refused deletes nothing
+    enum Stale {
+        Keys(Arc<crate::object::Store>, String, Vec<String>),
+        Files(Vec<PathBuf>),
+    }
+    let mut found: Vec<(&String, String, Stale)> = Vec::new();
     let mut seen = BTreeSet::new();
     for (name, n) in &ast.namespaces {
         let rel = payload::namespace_root(ast, name)?;
@@ -3408,19 +3417,20 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                     skip.push(format!("{below}/"));
                 }
             }
-            let stale: Vec<String> = if held { Vec::new() } else { store.keys_below(&rest)?.into_iter().filter(|k| !skip.iter().any(|d| k.starts_with(d.as_str()))).collect() };
+            let stale: Vec<String> = if held { Vec::new() } else { store.keys_below(&rest)?.into_iter().filter(|k| *k != payload::join_key(&rest, NAMESPACE_STARTED) && !skip.iter().any(|d| k.starts_with(d.as_str()))).collect() };
             if !stale.is_empty() {
-                if !clean {
-                    bail!("namespace `{name}` root {} is not empty ({} objects, e.g. {}); pass --clean-namespaces to empty it", store.show(&rest), stale.len(), store.show(&stale[0]));
+                let entries = format!("{} objects, e.g. {}", stale.len(), store.show(&stale[0]));
+                let foreign = stale.iter().find(|k| FOREIGN.iter().any(|(m, _)| **k == *m || k.ends_with(&format!("/{m}"))));
+                let mut signed = false;
+                let (rest, whole) = (rest.trim_matches('/'), rest.trim_matches('/').split('/').count());
+                for n in 0..=whole {
+                    let at = rest.split('/').take(n).collect::<Vec<_>>().join("/");
+                    for sign in [payload::NAMESPACE_MANIFEST_NAME, NAMESPACE_STARTED] {
+                        signed = signed || store.get(&payload::join_key(&at, sign))?.is_some();
+                    }
                 }
-                store.delete_all(&stale)?;
-                // a key that ends in `/` below the root lists under a name the engine cannot
-                // delete it by, and a delete of a missing key is no error
-                let gone: std::collections::HashSet<String> = stale.into_iter().collect();
-                if let Some(k) = store.keys_below(&rest)?.iter().find(|k| gone.contains(*k)) {
-                    bail!("namespace `{name}` root {}: {} is still there after its DELETE, so the root is not empty: a key that ends in `/`, a folder a console made, is one the object engine cannot name; delete it with the store's own tools", store.show(&rest), store.show(k));
-                }
-                cleaned.push(rel.clone());
+                judge_leftovers(name, &store.show(rest), &entries, foreign.map(|k| store.show(k)), signed, clean)?;
+                found.push((name, rel, Stale::Keys(store, rest.to_string(), stale)));
             }
             continue;
         }
@@ -3430,27 +3440,161 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         let mut stale = Vec::new();
         leftovers(&dir, &dataset_roots, &below.collect::<Vec<_>>(), &mut stale)?;
         if !stale.is_empty() {
-            if !clean {
-                bail!(
-                    "namespace `{name}` root {} is not empty ({} entries, e.g. {}); pass --clean-namespaces to empty it",
-                    dir.display(),
-                    stale.len(),
-                    stale[0].display()
-                );
-            }
-            for p in stale {
-                let gone = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-                match gone {
-                    // one already gone is cleaned: an NFS client's second try of an unlink that
-                    // worked is answered so
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    r => r.with_context(|| format!("--clean-namespaces: removing {}", p.display()))?,
+            let entries = format!("{} entries, e.g. {}", stale.len(), stale[0].display());
+            let mut foreign = None;
+            for p in &stale {
+                foreign = foreign_manifest(p)?;
+                if foreign.is_some() {
+                    break;
                 }
             }
-            cleaned.push(rel.clone());
+            // this root's sign, or that of a run whose namespace held this directory
+            let top = root.at("");
+            let signed = dir.ancestors().take_while(|d| **d == *dir || d.starts_with(&top)).any(|d| [payload::NAMESPACE_MANIFEST_NAME, NAMESPACE_STARTED].iter().any(|f| d.join(f).exists()));
+            judge_leftovers(name, &dir.display().to_string(), &entries, foreign.map(|p| p.display().to_string()), signed, clean)?;
+            found.push((name, rel, Stale::Files(stale)));
         }
     }
+    let mut cleaned = Vec::new();
+    for (name, rel, stale) in found {
+        match stale {
+            Stale::Keys(store, rest, stale) => {
+                store.delete_all(&stale)?;
+                // a key that ends in `/` below the root lists under a name the engine cannot
+                // delete it by, and a delete of a missing key is no error
+                let gone: std::collections::HashSet<String> = stale.into_iter().collect();
+                if let Some(k) = store.keys_below(&rest)?.iter().find(|k| gone.contains(*k)) {
+                    bail!("namespace `{name}` root {}: {} is still there after its DELETE, so the root is not empty: a key that ends in `/`, a folder a console made, is one the object engine cannot name; delete it with the store's own tools", store.show(&rest), store.show(k));
+                }
+            }
+            Stale::Files(stale) => {
+                for p in stale {
+                    let gone = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                    match gone {
+                        // one already gone is cleaned: an NFS client's second try of an unlink that
+                        // worked is answered so
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        r => r.with_context(|| format!("--clean-namespaces: removing {}", p.display()))?,
+                    }
+                }
+            }
+        }
+        cleaned.push(rel);
+    }
     Ok(cleaned)
+}
+
+/// The manifests that say whose the files beside them are, and the word for it: a dataset's, and a
+/// state's or its mark. No run deletes what they stand for (`judge_leftovers`).
+const FOREIGN: [(&str, &str); 3] = [(payload::MANIFEST_NAME, "dataset"), (crate::state::MANIFEST, "state"), (crate::state::DIRTY, "state")];
+
+/// At an output namespace's root from before a run's first op to its manifest
+/// (`mark_namespaces`): the sign that what is there, should the run die, is a run's.
+pub const NAMESPACE_STARTED: &str = ".aeiou-namespace.started";
+
+/// Whether what a namespace's root holds may be deleted: the refusal, or nothing. A dataset or a
+/// state that is not this workload's (`foreign`, its manifest) never is, nor is anything of a root
+/// where no run has written (`signed`), which is somebody's own files (RC4 review: IO500's
+/// namespace is `--root` itself, and the flag deleted the datasets beside it).
+fn judge_leftovers(name: &str, at: &str, entries: &str, foreign: Option<String>, signed: bool, clean: bool) -> Result<()> {
+    let apart = format!("give this workload a directory of its own (--root, or --endpoint {name}=DIR)");
+    if let Some(f) = foreign {
+        let what = FOREIGN.iter().find(|(m, _)| f.ends_with(m)).map_or("dataset", |(_, w)| w);
+        bail!("namespace `{name}` root {at} is not empty ({entries}) and holds a {what} that is not this workload's ({f}), which no run deletes, with --clean-namespaces or without: {apart}");
+    }
+    if !signed {
+        bail!("namespace `{name}` root {at} is not empty ({entries}), and nothing there says that a run of aeiou wrote it (no {}), so --clean-namespaces does not delete it: {apart}, or empty it by hand", payload::NAMESPACE_MANIFEST_NAME);
+    }
+    if !clean {
+        bail!("namespace `{name}` root {at} is not empty ({entries}): {apart}, or pass --clean-namespaces to delete all of it");
+    }
+    Ok(())
+}
+
+/// The first manifest of `FOREIGN` at `p` or below it. Links are not followed: a delete removes
+/// the link alone.
+fn foreign_manifest(p: &std::path::Path) -> Result<Option<PathBuf>> {
+    if p.file_name().is_some_and(|n| FOREIGN.iter().any(|(m, _)| n == *m)) {
+        return Ok(Some(p.to_path_buf()));
+    }
+    if !p.symlink_metadata().with_context(|| format!("{}", p.display()))?.is_dir() {
+        return Ok(None);
+    }
+    let mut dirs = vec![p.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).with_context(|| format!("{}", d.display()))? {
+            let e = e?;
+            if FOREIGN.iter().any(|(m, _)| e.file_name() == *m) {
+                return Ok(Some(e.path()));
+            }
+            if e.file_type()?.is_dir() {
+                dirs.push(e.path());
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The output namespace roots of `ast`, one of each.
+fn output_roots(ast: &Ast) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    for (name, n) in &ast.namespaces {
+        if !n.input.unwrap_or(false) && n.state != Some(true) {
+            out.insert(payload::namespace_root(ast, name)?);
+        }
+    }
+    Ok(out)
+}
+
+/// The roots `mark_namespaces` marked. Dropped before `started`, it takes the marks back: the gate
+/// did not open, and no op was issued.
+pub struct MarkedNamespaces<'a, P: Place + ?Sized> {
+    root: &'a P,
+    rels: Vec<String>,
+}
+
+impl<P: Place + ?Sized> MarkedNamespaces<'_, P> {
+    /// The gate opened: the marks stay until the manifests are written.
+    pub fn started(&mut self) {
+        self.rels.clear();
+    }
+}
+
+impl<P: Place + ?Sized> Drop for MarkedNamespaces<'_, P> {
+    fn drop(&mut self) {
+        for rel in &self.rels {
+            let _ = unmark_namespace(self.root, rel);
+        }
+    }
+}
+
+/// Mark every output namespace root as written by a run, before its first op (rank 0, after
+/// `prepare_namespaces`): a run that dies leaves `NAMESPACE_STARTED`, by which
+/// `--clean-namespaces` knows its files. `write_namespace_manifests` removes it.
+pub fn mark_namespaces<'a, P: Place + ?Sized>(ast: &Ast, root: &'a P) -> Result<MarkedNamespaces<'a, P>> {
+    let mut marked = MarkedNamespaces { root, rels: Vec::new() };
+    for rel in output_roots(ast)? {
+        marked.rels.push(rel.clone());
+        match root.object(&rel) {
+            Some((store, rest)) => store.put(&payload::join_key(&rest, NAMESPACE_STARTED), ast.name.clone().into_bytes())?,
+            None => {
+                let p = root.at(&rel).join(NAMESPACE_STARTED);
+                std::fs::write(&p, &ast.name).with_context(|| format!("writing {}", p.display()))?
+            }
+        }
+    }
+    Ok(marked)
+}
+
+fn unmark_namespace(root: &(impl Place + ?Sized), rel: &str) -> Result<()> {
+    match root.object(rel) {
+        Some((store, rest)) => crate::object::block(store.delete(&payload::join_key(&rest, NAMESPACE_STARTED)))?,
+        None => match std::fs::remove_file(root.at(rel).join(NAMESPACE_STARTED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        },
+    }
+    Ok(())
 }
 
 /// What is in a namespace's directory `dir` and is no other name's. A directory on the way to a
@@ -3462,7 +3606,7 @@ fn leftovers(dir: &std::path::Path, kept: &[PathBuf], outputs: &[&PathBuf], out:
         let entry = entry.with_context(|| format!("{}", dir.display()))?;
         let p = entry.path();
         // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
-        if kept.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) || outputs.iter().any(|d| p.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) {
+        if kept.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) || outputs.iter().any(|d| p.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name() == NAMESPACE_STARTED {
             continue;
         }
         if outputs.iter().any(|d| d.starts_with(&p)) {

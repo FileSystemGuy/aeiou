@@ -805,7 +805,8 @@ struct RunCmd {
     drop_caches: bool,
     #[arg(long = "no-drop-caches", hide = true, overrides_with_all = ["no_drop_caches", "drop_caches"])]
     no_drop_caches: bool,
-    /// Empty the namespace roots before starting instead of refusing.
+    /// Empty the namespace roots of what earlier runs wrote before starting, instead of refusing.
+    /// Never deletes a dataset or a state, or files where no run has written.
     #[arg(long = "[no-]clean-namespaces", alias = "clean-namespaces", overrides_with_all = ["clean_namespaces", "no_clean_namespaces"], help_heading = "Checks")]
     clean_namespaces: bool,
     #[arg(long = "no-clean-namespaces", hide = true, overrides_with_all = ["no_clean_namespaces", "clean_namespaces"])]
@@ -2677,7 +2678,10 @@ fn run_connected(
     if a.rank == 0 {
         let cleaned = run::prepare_namespaces(&loaded.ast, &opts, a.clean_namespaces)?;
         for c in &cleaned {
-            writeln!(out, "namespace root {c}/ emptied")?;
+            use aeiou::endpoint::Place;
+            // where it is, not its name below --root, which is empty when it is --root itself
+            let at = opts.object(c).map_or_else(|| opts.at(c).display().to_string(), |(store, rest)| store.show(&rest));
+            writeln!(out, "namespace root {at} emptied")?;
         }
 
         if a.clean_namespaces {
@@ -2702,6 +2706,9 @@ fn run_connected(
     // after the roots are emptied, so what --clean-namespaces freed counts as free
     space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, server, out, doc)?;
     out.flush()?;
+    // the roots' marks, taken back should the gate not open; before the cold start, so that no
+    // directory is warm for them
+    let mut started_roots = if a.rank == 0 { Some(run::mark_namespaces(&loaded.ast, &opts)?) } else { None };
 
     // the cold start: after the checks and the namespace preparation, before the gate, so
     // every host has dropped before any op is issued and the drop is outside `elapsed`
@@ -2801,6 +2808,9 @@ fn run_connected(
         out.flush()?;
     }
     marked.started();
+    if let Some(m) = &mut started_roots {
+        m.started();
+    }
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
     // known from here on, of a run that fails too

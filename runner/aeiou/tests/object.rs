@@ -307,7 +307,7 @@ fn a_namespace_is_written_as_objects_and_read_back_by_another_run() {
     let mut a = at.to_vec();
     a.extend(["--expect-fingerprint", &want, "--clean-namespaces", "--object-part-mib", "5", "--s3", "async"]);
     let out = ok(&call(Some(&m), with("run", writer, &a)));
-    assert!(out.contains("namespace root kv/ emptied") && out.contains("fingerprint matches"), "{out}");
+    assert!(out.contains(" emptied") && out.contains("fingerprint matches"), "{out}");
 
     // the same run on a directory: its files are the objects, name for name and byte for byte
     let posix = dir.join("posix");
@@ -610,13 +610,23 @@ fn object_keys_are_the_names_as_written() {
     assert!(curl(&m, "/bench/sp/foreign~key", &["-X", "PUT", "--data-binary", "x"]).status.success());
     let one = ast(1, name, true);
     refused(&run(&one, &[]), "namespace `o` root s3://bench/sp is not empty (4 objects, e.g. s3://bench/sp/.aeiou-namespace.json)");
-    assert!(ok(&run(&one, &["--clean-namespaces"])).contains("namespace root o/ emptied"));
+    assert!(ok(&run(&one, &["--clean-namespaces"])).contains("namespace root s3://bench/sp emptied"));
     let l = listed();
     assert_eq!(l.matches("<Key>").count(), 2, "{l}");
     assert!(l.contains("<Key>sp/ck~pt [0]#%.bin</Key>") && l.contains("<Key>sp/.aeiou-namespace.json</Key>"), "{l}");
     // the next run finds the root as the last one left it
     refused(&run(&one, &[]), "namespace `o` root s3://bench/sp is not empty (2 objects");
-    assert!(ok(&run(&one, &["--clean-namespaces"])).contains("namespace root o/ emptied"));
+    assert!(ok(&run(&one, &["--clean-namespaces"])).contains("namespace root s3://bench/sp emptied"));
+    // keys no run wrote stay, and so does another workload's dataset (RC4 review)
+    let at = |b: &str| ["--endpoint".to_string(), format!("o=s3://bench/{b}"), "--clean-namespaces".to_string()];
+    let there = |ast: &Path, b: &str| aeiou(Some(&m), &[&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root][..], &at(b).each_ref().map(|s| s.as_str())].concat());
+    assert!(curl(&m, "/bench/theirs/x", &["-X", "PUT", "--data-binary", "x"]).status.success());
+    refused(&there(&one, "theirs"), "nothing there says that a run of aeiou wrote it");
+    for key in ["sp/other/.aeiou-dataset.json", "sp/other/f"] {
+        assert!(curl(&m, &format!("/bench/{key}"), &["-X", "PUT", "--data-binary", "{}"]).status.success());
+    }
+    refused(&there(&one, "sp"), "holds a dataset that is not this workload's (s3://bench/sp/other/.aeiou-dataset.json)");
+    assert!(listed().contains("<Key>sp/other/f</Key>") && curl(&m, "/bench/theirs/x", &[]).status.success());
     // a `..` component no key holds as POSIX does
     let o = aeiou(Some(&m), &["run", ast(1, "o/{k}/../x", true).to_str().unwrap(), "--replicas", "1", "--root", root, "--endpoint", "o=s3://bench/dots"]);
     refused(&o, "s3://bench/dots/0/../x: no object key holds the component \"..\" (`.`, `..`, or a control character)");
@@ -659,7 +669,7 @@ fn endpoints_in_one_bucket_share_its_keys() {
     ok(&run(&dn, &at));
     for _ in 0..2 {
         let out = ok(&run(&dn, &[&at[..], &["--clean-namespaces"]].concat()));
-        assert!(out.contains("namespace root o/ emptied"), "{out}");
+        assert!(out.contains("namespace root s3://bench/ns emptied"), "{out}");
     }
     assert!(present("ns/f0") && present("ns/data/f_0") && present("ns/data/f_1") && present("ns/data/.aeiou-dataset.json"));
 
@@ -671,7 +681,7 @@ fn endpoints_in_one_bucket_share_its_keys() {
     ok(&run(&r, &at));
     for _ in 0..2 {
         let out = ok(&run(&r, &[&at[..], &["--clean-namespaces"]].concat()));
-        assert!(out.contains("namespace root q/ emptied"), "{out}");
+        assert!(out.contains("namespace root s3://bench/in emptied"), "{out}");
     }
     assert!(present("in/in/f0") && present("in/in/.aeiou-namespace.json") && present("in/f0"));
 
@@ -686,7 +696,7 @@ fn endpoints_in_one_bucket_share_its_keys() {
         assert!(curl(&m, &format!("/bench/two{outer}/.aeiou-namespace.json"), &["-X", "DELETE"]).status.success());
         refused(&run(&ast, &at), &format!("namespace `{inner}` root s3://bench/two{outer}/in is not empty (2 objects"));
         let out = ok(&run(&ast, &[&at[..], &["--clean-namespaces"]].concat()));
-        assert!(out.contains(&format!("namespace root {inner}/ emptied")) && !out.contains(&format!("namespace root {outer}/ emptied")), "{out}");
+        assert!(out.contains(&format!("namespace root s3://bench/two{outer}/in emptied")) && !out.contains(&format!("namespace root s3://bench/two{outer} emptied")), "{out}");
     };
     two("o", "q");
     two("q", "o");
@@ -1454,6 +1464,8 @@ fn an_unlink_is_a_delete_and_is_sent_again() {
         let (o, res) = run_at(&m, &url, &dir, &ast, s3, &["--replicas", "1", "--s3", s3]);
         let lines = lines.lock().unwrap().clone();
         assert!(!lines.iter().any(|l| l.contains("?delete")), "{lines:?}");
+        // (the root's mark, made before the run and taken away after it)
+        assert_eq!(lines.iter().filter(|l| l.ends_with("/.aeiou-namespace.started")).count(), 2, "{lines:?}");
         let of = |k: &str| lines.iter().filter(|l| **l == format!("DELETE /bench/{s3}/{k}")).count();
         let out = ok(&o);
         // the rename's was reset once and sent again
@@ -1534,9 +1546,10 @@ fn a_folder_marker_is_the_directory_it_marks() {
     ok(&run_at(&m, &m.url, &dir, &ast, "mk", &["--replicas", "1"]).0);
     // the object of that run goes, the marker stays, and the run that empties the root passes
     let out = ok(&run_at(&m, &m.url, &dir, &ast, "mk", &["--replicas", "1", "--clean-namespaces"]).0);
-    assert!(out.contains("namespace root o/ emptied"), "{out}");
+    assert!(out.contains("namespace root s3://bench/mk emptied"), "{out}");
     // a marker below the root
     mark("deep/sub/");
+    mark("deep/.aeiou-namespace.started"); // a run wrote there
     refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1"]).0, "namespace `o` root s3://bench/deep is not empty (1 objects, e.g. s3://bench/deep/sub)");
     refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1", "--clean-namespaces"]).0, "s3://bench/deep/sub is still there after its DELETE");
 

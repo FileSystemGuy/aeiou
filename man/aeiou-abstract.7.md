@@ -347,7 +347,11 @@ seed, instance count, or common parameter), reports the write-to-read gap (`--ma
 warns when this host wrote part of the GPU range it is about to run (`--require-cold` refuses;
 `--rank-rotate` avoids it).
 
-A run refuses a non-empty output namespace root unless `--clean-namespaces` is given, and
+While a run is writing, and after one that died, the root holds `.aeiou-namespace.started` in
+its place, by which `--clean-namespaces` knows the files for a run's.
+
+A run refuses a non-empty output namespace root unless `--clean-namespaces` is given (and
+with it one that holds another workload's dataset or state, or that no run has written), and
 a namespace root may not lie inside a dataset root.
 
 ## FILES
