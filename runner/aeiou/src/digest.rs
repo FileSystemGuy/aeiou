@@ -3873,7 +3873,12 @@ pub fn render(doc: &Value) -> String {
             out.push(format!("  {} {what}: {}", get(r, "template"), get(r, "why")));
         }
     }
-    out.join("\n") + "\n"
+    out.iter().map(|l| printable(l)).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// A line of text for a terminal: a control character, which a file's name may hold, escaped (RC5).
+pub(crate) fn printable(line: &str) -> String {
+    line.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect()
 }
 
 #[cfg(test)]

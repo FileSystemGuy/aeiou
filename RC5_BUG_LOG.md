@@ -1372,3 +1372,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** an_exported_path_with_a_nul_is_refused_with_its_line,
   a_path_outside_root_is_refused_at_load_and_nothing_outside_is_touched failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 117. a control character in a file's name was printed raw by the digest.
+
+- **Where:** digest.rs render, interview.rs
+- **Found by:** Looking for the siblings of the NUL: a path with a newline and an escape
+- **Defect:** A newline in a file's name began a line of the digest's report and an escape
+  reached the terminal.
+- **Fix:** Both are printed escaped, in the report and the interview; the document holds the
+  path as it is.
+- **Evidence:** a_path_s_control_characters_are_escaped_in_the_report failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

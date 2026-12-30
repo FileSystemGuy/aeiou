@@ -2327,3 +2327,21 @@ fn a_statx_of_no_path_is_an_fstat_and_a_memfd_is_no_file() {
     assert_eq!(x.iter().filter(|l| l["op"] == "fstat").count(), 1, "{x:?}");
     assert_eq!(x[0]["notes"].get("not_counted:memfd_create"), None, "{}", x[0]);
 }
+
+/// A path's control characters are printed escaped (RC5: a newline in a file's name began a line
+/// of the report, and an escape reached the terminal); the document holds the path as it is.
+#[test]
+fn a_path_s_control_characters_are_escaped_in_the_report() {
+    let d = tmp("ctl");
+    let f = d.join("t.txt");
+    let calls: Vec<String> = (0..3).flat_map(|i| [format!(r#"openat(AT_FDCWD</d>, "/d/q\n\33[31m{i}.x", O_RDONLY) = 4</d/q\n\33[31m{i}.x>"#), format!(r#"close(4</d/q\n\33[31m{i}.x>) = 0"#)]).collect();
+    std::fs::write(&f, strace_of(&calls.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
+    let o = tool(&["digest", "--no-questions", "--root", "/d", "-o", s(&d.join("d.json")), s(&f)]);
+    let (out, err) = text(&o);
+    assert!(o.status.success(), "{err}");
+    let all = out + &err;
+    assert!(all.contains("q\\n\\u{1b}["), "{all}");
+    assert!(!all.chars().any(|c| c.is_control() && c != '\n') && !all.lines().any(|l| l.starts_with('[')), "{all:?}");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join("d.json")).unwrap()).unwrap();
+    assert!(v["templates"][0]["template"].as_str().unwrap().starts_with("q\n\x1b["), "{}", v["templates"]);
+}

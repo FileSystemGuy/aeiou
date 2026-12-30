@@ -51,7 +51,7 @@ pub struct Terminal;
 
 impl Console for Terminal {
     fn say(&mut self, text: &str) {
-        crate::eprintln_or_drop!("{text}");
+        crate::eprintln_or_drop!("{}", crate::digest::printable(text));
     }
 
     fn ask(&mut self, prompt: &str) -> Option<String> {
