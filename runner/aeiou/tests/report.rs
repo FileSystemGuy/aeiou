@@ -388,7 +388,9 @@ fn a_workload_left_nothing_to_do_is_told() {
         "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": {"param": "steps"}, "body": body}}]}}});
     let writes = doc(serde_json::json!([{"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"loop": {"index": "b", "to": {"param": "batch"}, "body": [{"write": {"file": f, "len": 10}}]}}, {"close": {"file": f}}]));
     let meta = doc(serde_json::json!([{"stat": {"file": f, "expect": ["ENOENT"]}}]));
-    for (d, p, want) in [(&writes, "steps=2", ""), (&writes, "steps=0", "no op was "), (&writes, "batch=-3", "no read and no write was "), (&meta, "batch=0", "")] {
+    // one of compute alone has no op whatever its parameters are
+    let compute = doc(serde_json::json!([{"compute": {"ns": 5}}]));
+    for (d, p, want) in [(&compute, "batch=1", ""), (&writes, "steps=2", ""), (&writes, "steps=0", "no op was "), (&writes, "batch=-3", "no read and no write was "), (&meta, "batch=0", "")] {
         std::fs::write(&ast, d.to_string()).unwrap();
         for (cmd, how) in [("dry-run", "planned:"), ("run", "issued:")] {
             let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));

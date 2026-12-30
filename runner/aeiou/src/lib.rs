@@ -112,7 +112,7 @@ impl Loaded {
     /// The warning of a run or a dry run (`what`: "issued" or "planned") whose parameters leave
     /// nothing of the workload: `ops` in all, none a read or a write (`data` false) though the
     /// abstract holds one. A step count or a batch of 0 or less is such (RC4 review: it ended as
-    /// any other, with no word). No bound is declared for it to break, so it is not refused.
+    /// any other, with no word), an abstract that holds no op is not. No bound is declared for it to break, so it is not refused.
     pub fn did_nothing(&self, ops: u64, data: bool, what: &str) -> Option<String> {
         fn holds(v: &serde_json::Value) -> bool {
             match v {
@@ -120,6 +120,10 @@ impl Loaded {
                 serde_json::Value::Array(a) => a.iter().any(holds),
                 _ => false,
             }
+        }
+        // one of compute and barriers alone has none to leave out
+        if self.ops.is_empty() && self.traces.is_empty() {
+            return None;
         }
         let none = if ops == 0 {
             "no op"

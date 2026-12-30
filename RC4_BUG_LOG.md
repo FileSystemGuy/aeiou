@@ -1533,3 +1533,12 @@ number is not here until the user has accepted it.
   --subset, grow, shrink, a second datagen, same_run). a_state_s_plan_is_compared_by_value
   passes after; the binary before refused the same case by hand, made for another plan
   (params.f: 100 vs 100.0).
+
+## 118. An abstract of compute alone was told its parameters leave it nothing to do
+
+- **Where:** lib.rs, Loaded::did_nothing
+- **Found by:** A dry run of an abstract with no op.
+- **Defect:** The warning of round 3's 6a5c7d26 asked only whether an op was issued.
+- **Fix:** It is given only where the abstract holds an op or a trace.
+- **Evidence:** a_workload_left_nothing_to_do_is_told, with such an abstract added, failed
+  before and passes after.
