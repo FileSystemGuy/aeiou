@@ -288,6 +288,21 @@ impl Input {
         Ok(Box::new(BufReader::with_capacity(1 << 20, File::open(&self.path)?)))
     }
 
+    /// `saved::apart` for a command that reads this input and `more`, and writes `outputs`.
+    fn apart(&self, outputs: &[(&str, &std::path::Path)], more: &[(String, &std::path::Path)]) -> Result<()> {
+        let mut files: Vec<PathBuf> = match &self.set {
+            Some(set) => set.nodes.iter().map(|n| n.trace.clone()).chain([set.dir.join("capture.json")]).collect(),
+            None if self.spool.is_some() => vec![PathBuf::from("/dev/stdin")],
+            None => vec![self.path.clone()],
+        };
+        // a capture's record, read with its trace
+        let records: Vec<PathBuf> = files.iter().map(|f| f.with_file_name("capture.json")).filter(|f| f.is_file()).collect();
+        files.extend(records);
+        let mut inputs = more.to_vec();
+        inputs.extend(files.iter().map(|f| ("the trace".into(), f.as_path())));
+        aeiou::saved::apart(outputs, &inputs)
+    }
+
     /// What identifies the input: a file's sha256, a set's of its nodes' traces and offsets.
     fn sha256(&self) -> Result<String> {
         match &self.set {
@@ -514,6 +529,9 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     }
     let block = a.metrics_block.map(|b| b as u64);
     let input = Input::open(&trace)?;
+    if let Some(out) = &a.out {
+        input.apart(&[("-o", out)], &[])?;
+    }
     let first = input.first_line()?;
     let opener = || input.reader();
     refuse_strace_only(&trace, &first, &digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, ..Default::default() })?;
@@ -607,6 +625,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     let (trace, root, out) = (trace.unwrap(), root.unwrap(), out.unwrap());
     let (trace, cwd) = in_capture(trace, &[root.as_str()], a.cwd.clone())?;
     let input = Input::open(&trace)?;
+    input.apart(&[("-o", &out)], &[])?;
     let first = input.first_line()?;
     let opener = || input.reader();
     // written beside, renamed into place: never an empty or partial trace file at `out`
@@ -775,6 +794,17 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     if let Some(set) = input.set.as_ref().filter(|_| mo.instance_roots.is_empty()) {
         mo.instance_roots = set.roots.clone();
     }
+    let beside = a.out.as_ref().filter(|_| asking).map(|p| answers_beside(&p.to_string_lossy()));
+    let mut outputs: Vec<(&str, &std::path::Path)> = a.out.iter().map(|p| ("-o", p.as_path())).collect();
+    let mut read: Vec<(String, &std::path::Path)> = vec![];
+    match &a.answers {
+        Some(p) if answers_exist => read.push(("--answers".into(), p.as_ref())),
+        Some(p) => outputs.push(("--answers", p.as_ref())),
+        None => outputs.extend(beside.iter().map(|p| ("the answers kept beside -o,", p.as_ref()))),
+    }
+    let kept = a.applications.as_ref().map(|d| applications::files(std::path::Path::new(d))).unwrap_or_default();
+    read.extend(kept.iter().map(|f| ("--applications' record".to_string(), f.as_path())));
+    input.apart(&outputs, &read)?;
     let first = input.first_line()?;
     let exported = first.starts_with("{\"aeiou_trace\"");
     refuse_strace_only(&trace, &first, &mo)?;

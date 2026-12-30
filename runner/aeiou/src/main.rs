@@ -3384,6 +3384,22 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     l.show_default("threads", format!("{threads} (all cores)"));
 
     // what a wrong command line, or a lock, is refused for, before the walk: a case's is minutes
+    let outputs: Vec<(&str, &Path)> = [("--metrics-json", &a.metrics_json), ("--instances", &a.instances), ("--emit-trace", &a.emit_trace)].into_iter().filter_map(|(f, p)| Some((f, p.as_deref()?))).collect();
+    if !outputs.is_empty() {
+        let mut inputs = vec![("the abstract".to_string(), abstract_path.clone())];
+        inputs.extend(case.as_ref().map(|c| ("the lock".into(), PathBuf::from(&c.lock.path))));
+        inputs.extend(a.run.shape.param_files.iter().map(|p| ("--params-file".into(), p.clone())));
+        inputs.extend(l.config.as_ref().map(|c| ("the config file".into(), c.path.clone())));
+        let beside = abstract_path.parent().unwrap_or(Path::new(""));
+        inputs.extend(loaded.traces.keys().map(|f| ("the abstract's trace".into(), beside.join(f))));
+        if let Some(run) = &a.order {
+            // the run's own record: its order log, and the report beside it
+            for dir in [run.join("order"), run.clone()] {
+                inputs.extend(std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| ("the --order run's".into(), e.path())));
+            }
+        }
+        aeiou::saved::apart(&outputs, &inputs.iter().map(|(w, p)| (w.clone(), p.as_path())).collect::<Vec<_>>())?;
+    }
     for (flag, path, beside) in [("--metrics-json", &a.metrics_json, false), ("--instances", &a.instances, false), ("--emit-trace", &a.emit_trace, true)] {
         if let Some(p) = path {
             can_write(p, beside).map_err(|e| usage::err(format!("{flag} {}: {e}", p.display())))?;

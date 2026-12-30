@@ -567,3 +567,35 @@ def test_a_parameter_file_closing_a_cycle_is_refused_as_the_runner_refuses_it(tm
     if runner.exists():
         r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(a), "--params-file", str(f)], capture_output=True, text=True, cwd=str(tmp_path))
         assert r.returncode == 1 and [ln.strip() for ln in r.stderr.splitlines() if "(V1)" in ln] == want, r.stderr
+
+
+def test_no_output_replaces_a_file_the_command_reads(tmp_path):
+    """RC5: `-o` naming the shard, the archive, the abstract, or a case's own files wrote over it and
+    exited 0; a link of either kind is the file it leads to."""
+    import numpy as np
+    from test_lock import _tree
+    header = json.dumps({"lm_head.weight": {"dtype": "F32", "shape": [8, 8], "data_offsets": [0, 256]}}).encode()
+    shard, archive, ast = tmp_path / "m.safetensors", tmp_path / "a.npz", tmp_path / "x.ast.json"
+    shard.write_bytes(len(header).to_bytes(8, "little") + header + bytes(256))
+    np.savez(archive, x=np.zeros((4, 4)))
+    ast.write_bytes(ast_path("file_per_sample").read_bytes())
+    soft, hard = tmp_path / "soft", tmp_path / "hard"
+    soft.symlink_to(shard)
+    os.link(shard, hard)
+    case = _tree(tmp_path, {"job.params.json": {"params": v2({"batch": 4, "step_time": 5})}})
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"rules_version": 1}')
+    tensors, npy = ["safetensors", ast_path("safetensors_load"), shard], ["npz", ast_path("npy_per_sample"), archive]
+    for args, out, kept, what in [(tensors, shard, shard, "the shard"), (tensors, soft, shard, "the shard"), (tensors, hard, shard, "the shard"),
+                                  (npy, archive, archive, "the archive"), (["defaults", ast], ast, ast, "the abstract"),
+                                  (["lock", case], case / "case.toml", case / "case.toml", "the case's"),
+                                  (["lock", case], case / "job.params.json", case / "job.params.json", "the case's"),
+                                  (["lock", case], case.parents[1] / "toy.ast.json", case.parents[1] / "toy.ast.json", "the case's"),
+                                  (["lock", case, "--rules", rules], rules, rules, "--rules")]:
+        before = kept.read_bytes()
+        r = _run([*args, "-o", out])
+        assert kept.read_bytes() == before, args
+        assert r.returncode == 2 and f"-o {out}: the same file as {what} " in r.stderr, r.stderr
+    assert _run(["defaults", ast, "-o", "/dev/null"]).returncode == 0          # a device is replaced by nothing
+    out = tmp_path / "o.json"
+    assert _run([*tensors, "--tp", "8", "-o", out]).returncode == 0 == _run([*tensors, "-o", out]).returncode   # its own output, again

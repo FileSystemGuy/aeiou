@@ -655,3 +655,24 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The two ids seen with the binary before.
   cases::a_distributions_numbers_are_one_however_they_are_written failed with its fix taken out
   and passes..
+
+## 57. a command wrote its output over a file it was reading
+
+- **Where:** runner/aeiou/src/main.rs dry_run; runner/aeiou/src/bin/aeiou_trace.rs metrics,
+  digest, export; builder/aeiou/params.py, lock.py, cli.py
+- **Found by:** Every output option of every tool was given one of the command's own inputs, by
+  name and through a link.
+- **Defect:** No output path was compared with the inputs or with the other outputs.
+  `aeiou-trace export -o t t` left 3.6 KB of export where a 33 KB strace had been, `aeiou-params
+  safetensors -o` replaced the model shard, `aeiou dry-run --metrics-json` the abstract, and two
+  outputs of one name left one of the two, all with exit 0.
+- **Fix:** One check for each language, `saved::apart` and `usage.apart`, before anything is
+  opened: an output that is the same file as an input (by device and inode, so links count;
+  standard input too) or as another output is refused, exit 2, both named. `aeiou-build`, which
+  learns its outputs by running the script, fails that script with exit 1. `--results` makes a
+  new directory and `capture -o` wants an empty one, so they need no check.
+- **Evidence:** The four new tests fail before (input bytes replaced) and pass after:
+  options::a_dry_run_writes_over_no_file_it_reads_and_no_output_of_its_own,
+  trace_tool::no_output_replaces_a_file_the_command_reads,
+  test_params::test_no_output_replaces_a_file_the_command_reads,
+  test_lock::test_a_workload_is_not_written_over_the_script_that_authors_it.

@@ -254,6 +254,12 @@ pub fn load(root: &Path) -> Result<Records> {
     load_tree(Tree { attributes: read(&root.join("attributes.toml")), dirs }).map_err(|problems| anyhow!("{}", problems.join("\n")))
 }
 
+/// The files `load` reads under `root`: what no output may replace (`saved::apart`).
+pub fn files(root: &Path) -> Vec<std::path::PathBuf> {
+    let list = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    list(root).into_iter().flat_map(|p| if p.is_dir() { list(&p) } else { vec![p] }).collect()
+}
+
 /// A tree of records as read: the vocabulary, and each directory's files by name with their text or why it was not read.
 struct Tree {
     attributes: std::result::Result<String, String>,

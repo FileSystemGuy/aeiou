@@ -28,6 +28,7 @@ import io
 import math
 import os
 import shutil
+import stat
 import sys
 import textwrap
 
@@ -63,6 +64,46 @@ def fail(e: UsageError, default: Parser) -> int:
     p = e.parser or default
     sys.stderr.write(render(p.prog, str(e), p.format_usage()))
     return 2
+
+
+def _at(path):
+    """What two names of a file are compared by (`saved.rs` `at`): a regular file's device and
+    inode, so a link of either kind is the file it leads to; one still to be made, its directory's
+    and its name there; None for a device, a pipe, or a directory, which no write replaces."""
+    path = os.fspath(path)
+    for _ in range(40):
+        try:
+            m = os.stat(path)
+            return (m.st_dev, m.st_ino) if stat.S_ISREG(m.st_mode) else None
+        except OSError:
+            pass
+        folder = os.path.dirname(path) or "."
+        try:   # a link to a file not made yet: the write makes the one it leads to
+            path = os.path.join(folder, os.readlink(path))
+        except OSError:
+            try:
+                m = os.stat(folder)
+            except OSError:
+                return None
+            return (m.st_dev, m.st_ino, os.path.basename(path))
+    return None
+
+
+def apart(outputs: list, inputs: list) -> None:
+    """A usage error where a file a command is to write (`outputs`, `(option, path)`) is one it
+    reads (`inputs`, `(what, path)`) or another it writes; asked before any is written
+    (`saved.rs` `apart`, the runner's; RC5 review: `aeiou-params safetensors ... -o SHARD` left a
+    parameter file where a model's shard had been)."""
+    seen = []
+    for flag, out in outputs:
+        at = _at(out)
+        for what, p in inputs:
+            if at is not None and at == _at(p):
+                raise UsageError(f"{flag} {out}: the same file as {what} {p}, which this command reads and would replace; name another file")
+        for other, p in seen:
+            if at is not None and at == _at(p):
+                raise UsageError(f"{flag} {out}: the same file as {other} {p}, and one would replace the other; name another file")
+        seen.append((flag, out))
 
 
 def console() -> None:

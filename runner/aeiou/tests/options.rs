@@ -613,3 +613,43 @@ fn a_dry_run_prints_its_options_before_the_walk() {
     let (ok, _, err) = run(&["--param", "z=1"]);
     assert_eq!((ok, err.as_str()), (true, ""));
 }
+
+/// RC5: `--metrics-json ABSTRACT` left the metrics where the abstract had been, and two options that
+/// name one file left one of the two; exit 0.
+#[test]
+fn a_dry_run_writes_over_no_file_it_reads_and_no_output_of_its_own() {
+    let d = tmpdir("apart");
+    let (ast, set, cfg) = (d.join("w.ast.json"), d.join("p.params.json"), d.join("aeiou.toml"));
+    std::fs::copy(crate::common::workload_ast("file_per_sample.ast.json"), &ast).unwrap();
+    std::fs::write(&set, r#"{"params_version": 2, "abstract": "file_per_sample", "params": {"samples": {"default": 600}}}"#).unwrap();
+    std::fs::write(&cfg, "[dry-run]\nthreads = 1\n").unwrap();
+    std::os::unix::fs::symlink("w.ast.json", d.join("link")).unwrap();
+    let run = |args: &[(&str, &Path)]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.env_remove("AEIOU_CONFIG").arg("--config").arg(&cfg).arg("dry-run").arg(&ast).args(["--replicas", "1"]).args(crate::common::file_per_sample_args()).args(SMALL.iter().flat_map(|p| ["--param", p]));
+        c.arg("--params-file").arg(&set);
+        args.iter().for_each(|(f, p)| {
+            c.arg(f).arg(p);
+        });
+        let o = c.output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let new = d.join("new");
+    for (args, want) in [
+        (vec![("--metrics-json", ast.as_path())], "the same file as the abstract "),
+        (vec![("--emit-trace", &d.join("link"))], "the same file as the abstract "),
+        (vec![("--metrics-json", &set)], "the same file as --params-file "),
+        (vec![("--emit-trace", &cfg)], "the same file as the config file "),
+        (vec![("--metrics-json", &new), ("--emit-trace", &new)], "the same file as --metrics-json "),
+    ] {
+        let before = [&ast, &set, &cfg].map(|p| std::fs::read(p).unwrap());
+        let (code, err) = run(&args);
+        assert_eq!([&ast, &set, &cfg].map(|p| std::fs::read(p).unwrap()), before, "{args:?}");
+        assert!(code == Some(2) && err.contains(want), "{args:?}: {err}");
+        assert!(!new.exists());
+    }
+    let null = Path::new("/dev/null");
+    assert_eq!(run(&[("--metrics-json", null)]).0, Some(0));
+    assert_eq!(run(&[("--metrics-json", &new)]).0, Some(0));
+    assert_eq!(run(&[("--metrics-json", &new)]).0, Some(0), "its own output, again");
+}

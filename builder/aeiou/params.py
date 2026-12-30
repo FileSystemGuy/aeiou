@@ -550,6 +550,7 @@ def _lock(a) -> int:
     from . import lock
     workloads = a.workloads or lock.workloads_of(a.case)
     out = a.out or a.case / lock.LOCK_FILE
+    usage.apart([("-o", out)], [("--rules", a.rules)] * bool(a.rules) + [("the case's", f) for f in lock.inputs(a.case)])
     doc = lock.make_lock(a.case, workloads=workloads, rules=a.rules)
     _write(out, lock.render(doc))
     required = sorted({k for r in doc["runs"] for k, e in r["params"].items() if "required" in e})
@@ -560,9 +561,13 @@ def _lock(a) -> int:
 
 def _main(a) -> int:
     ast, sha = _load_ast(a.ast)
+    read = [("the abstract", a.ast)] + [("the shard", p) for p in getattr(a, "shards", [])] + [("the archive", p) for p in getattr(a, "archives", [])]
+    if getattr(a, "out", None):
+        usage.apart([("-o", a.out)], read)
     if a.cmd == "defaults":
         pset = defaults(ast, doc=a.doc, pin=a.pin)
         out = a.out or pathlib.Path(f"{ast['name']}.defaults.params.json")
+        usage.apart([("the default -o", out)], read)
         _write(out, render(pset, {"tool": f"aeiou-params {__version__}", "command": "defaults", "ast_sha256": sha}))
         print(f"wrote {out}  ({len(pset['params'])} parameters)")
         return 0

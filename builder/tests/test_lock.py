@@ -521,3 +521,13 @@ def test_the_example_case_of_file_per_sample_gives_every_required_value():
     assert required and required <= set(doc["params"])
     assert doc["params"]["step_time"] == {"default": 105_000_000} and "not fitted" in doc["doc"]
     assert doc["params"]["sample_median"] == {"default": 110 << 10}
+
+
+def test_a_workload_is_not_written_over_the_script_that_authors_it(tmp_path, capsys):
+    """RC5: `toy.ast.json` a link to `toy.py`: the script was replaced by its abstract."""
+    script = tmp_path / "toy.py"
+    script.write_text(SCRIPT, encoding="utf-8")
+    (tmp_path / "toy.ast.json").symlink_to(script)
+    assert cli.main([str(script)]) == 1
+    assert "the same file as the script" in capsys.readouterr().err
+    assert script.read_text(encoding="utf-8") == SCRIPT

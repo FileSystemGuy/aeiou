@@ -3792,6 +3792,15 @@ is not JSON (`not an abstract (expected value at line 1 column 1)`). An abstract
 and fails validation is a failure of the work. `aeiou-build` given an `.ast.json` says the
 converse per script, as a `FAIL` line.
 
+**An output that is an input (2026-12-30, RC5 review).** A file a command is to write that is
+one it reads (the abstract, the lock, a parameter file, the config file, the trace, an answers
+file it replays, a shard, a case's fragment), or another it writes, is refused before any is
+written, both named: `-o t.txt: the same file as the trace t.txt`. Files are compared by device
+and inode, so a link is the file it leads to; a device (`/dev/null`) is never refused
+(`saved::apart`; `usage.apart` for the Python tools). `aeiou-params lock` rewrites the case's
+lock and an interview its answers file by design. `aeiou-build` knows the names it writes once a
+script ran, so it says this per script, as a `FAIL` line.
+
 **The help, too.** `usage.Parser` dresses argparse in the runner's look so `--help` reads the
 same across the suite: the description first, then `Usage:`, `Arguments:` and `Options:`,
 every value as `<METAVAR>`, an option's names before its value (`-o, --out <FILE>`),

@@ -2082,3 +2082,37 @@ fn an_io_setup_of_an_ebpf_capture_is_not_a_context_without_requests() {
     assert_eq!(note("setup-ebpf", "0x7fff14ceecb8"), None);
     assert_eq!(note("setup-strace", "[0x73fec5e14000]"), Some(json!(1)));
 }
+
+/// RC5: `-o` naming the trace left the export, the metrics, or the digest where a capture had been,
+/// and exit 0. A link of either kind is the file it leads to; so is standard input.
+#[test]
+fn no_output_replaces_a_file_the_command_reads() {
+    let d = tmp("apart");
+    let (t, soft, hard) = (d.join("t.txt"), d.join("soft"), d.join("hard"));
+    std::fs::copy(fixture("export-0070bb6a.in"), &t).unwrap();
+    std::os::unix::fs::symlink("t.txt", &soft).unwrap();
+    std::fs::hard_link(&t, &hard).unwrap();
+    let was = std::fs::read(&t).unwrap();
+    let refused = |o: Output, want: &str| {
+        let (_, err) = text(&o);
+        assert_eq!(std::fs::read(&t).unwrap(), was, "{err}");
+        assert!(o.status.code() == Some(2) && err.contains(want), "{err}");
+    };
+    for sub in ["export", "metrics", "digest"] {
+        for out in [&t, &soft, &hard] {
+            refused(tool(&[sub, s(&t), "--root", "/d", "-o", s(out)]), &format!("-o {}: the same file as the trace {}, ", out.display(), t.display()));
+        }
+    }
+    let o = Command::new(bin()).args(["metrics", "-", "--root", "/d", "-o", s(&t)]).stdin(std::fs::File::open(&t).unwrap()).output().unwrap();
+    refused(o, "the same file as the trace /dev/stdin");
+    // the answers: read, they are kept; and a document is not written over a record of --applications
+    let doc = d.join("a.json");
+    std::fs::write(&doc, "{}").unwrap();
+    refused(tool(&["digest", s(&t), "--root", "/d", "--answers", s(&doc), "-o", s(&doc)]), "the same file as --answers ");
+    refused(tool(&["digest", s(&t), "--root", "/d", "--answers", s(&d.join("new")), "-o", s(&d.join("new"))]), "the same file as -o ");
+    // its own output again, and a device
+    for out in [d.join("m.json"), d.join("m.json"), "/dev/null".into()] {
+        let o = tool(&["metrics", s(&t), "--root", "/d", "-o", s(&out)]);
+        assert!(o.status.success(), "{:?}", text(&o));
+    }
+}

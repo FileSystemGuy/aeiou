@@ -224,6 +224,14 @@ def main(argv=None) -> int:
                       f"write {out_dir / f'{name}.ast.json'}, and an abstract's name is its file's", file=sys.stderr)
             status = 1
             continue
+        try:   # their names are known once the script ran, so not before it
+            lib = class_lib(script)
+            usage.apart([(f"Workload {n!r}:", out_dir / f"{n}.ast.json") for n in asts],
+                        [("the script", s) for s in a.scripts] + [("its class's module", m) for m in (sorted(lib.glob("*.py")) if lib else [])])
+        except usage.UsageError as e:
+            print(f"FAIL {script.name}: {e}", file=sys.stderr)
+            status = 1
+            continue
         for name in asts:
             written[(out_dir / f"{name}.ast.json").resolve()] = script
         for name, (ast, prov) in asts.items():

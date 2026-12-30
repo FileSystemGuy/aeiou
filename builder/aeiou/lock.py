@@ -250,6 +250,15 @@ def read_case(case_dir) -> list[dict]:
     return out
 
 
+def inputs(case_dir) -> list[pathlib.Path]:
+    """The files `make_lock` reads for a case, its rules apart: what no `-o` may replace."""
+    case_dir = pathlib.Path(case_dir)
+    out = [case_dir / "case.toml"]
+    for r in read_case(case_dir):
+        out += [case_dir.resolve().parent.parent / f"{r['ast']}.ast.json", *r["fragments"]]
+    return out
+
+
 # The curated attributes every result prints beside the GPU shape (brief item 85, E3,
 # 2026-12-01), carried by the lock, the one file a run reads; never parameters, so never in the
 # workload id.
