@@ -100,9 +100,8 @@ def hotset(fraction, weight) -> Dist:
 
 
 def mixture(*arms) -> Dist:
-    """mixture((0.55, none), (0.45, lognormal(...)))  or  mixture({0.55: none, 0.45: d})."""
-    if len(arms) == 1 and isinstance(arms[0], dict):
-        arms = tuple(arms[0].items())
+    """mixture((0.55, none), (0.45, lognormal(...))). Never a dict by weight: of two arms of one
+    weight Python keeps the last alone, before this sees either (RC2)."""
     out = []
     for arm in arms:
         if not (isinstance(arm, (tuple, list)) and len(arm) == 2):

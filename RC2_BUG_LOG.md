@@ -1124,3 +1124,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Every function of that generator is closed, and the other sources of entropy found.
 - **Evidence:** `numpy.random.exponential` built before; refused after, and seeded draws give
   the numbers they gave.
+
+## 102. `mixture({w: dist})` lost an arm when two had one weight
+
+- **Where:** `builder/aeiou/dists.py`, `mixture`.
+- **Found by:** Review of the builder's distributions.
+- **Defect:** The weights were the keys of a Python dict, which keeps one of two equal ones.
+- **Fix:** That form is refused; the arms are pairs.
+- **Evidence:** One arm of two in the abstract before; refused after.

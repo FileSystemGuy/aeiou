@@ -994,6 +994,7 @@ def test_literal_distribution_arguments_the_runner_cannot_draw_from_are_refused(
         (lambda: empirical([1, 2], [1]), "empirical: values and weights differ in length"),
         (lambda: mixture((1, none, 2)), r"each mixture arm is \(weight, dist-or-none\)"),
         (lambda: mixture(), "mixture needs at least one arm"),
+        (lambda: mixture({0.5: const(1), 0.5: const(2)}), r"each mixture arm is \(weight, dist-or-none\)"),   # one arm by then
     ]
     for mk, msg in refused:
         with pytest.raises(BuildError, match=msg):
@@ -1004,7 +1005,7 @@ def test_literal_distribution_arguments_the_runner_cannot_draw_from_are_refused(
     empirical([1, 2], [0, 1]), mixture((0, none), (1, const(1)))
     # the forms the builder also takes: a dict of value to weight, of weight to arm; a hot set's edges
     assert empirical({4096: 1, 8192: 3}).ast() == empirical([4096, 8192], [1, 3]).ast()
-    assert mixture({0.25: none, 0.75: const(1)}).ast() == mixture((0.25, none), (0.75, const(1))).ast()
+    assert [a["dist"] for a in mixture((0.5, const(1)), (0.5, const(2))).ast()["mixture"]] == [{"const": 1}, {"const": 2}]
     assert hotset(1, 0).ast() == {"hotset": {"fraction": 1.0, "weight": 0.0}}
     uniform(P.n, P.n), normal(4096, P.n, min=P.n, max=0), lognormal(P.n, 1.0)
 
