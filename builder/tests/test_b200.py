@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -294,6 +295,8 @@ import http.server, json, os, signal, sys
 port = int(sys.argv[sys.argv.index("--port") + 1])
 print("INFO GPU KV cache size: 1,000 tokens", flush=True)
 print("ARGS " + " ".join(sys.argv[1:]), flush=True)
+import resource
+print("NOFILE %d" % resource.getrlimit(resource.RLIMIT_NOFILE)[0], flush=True)
 print("HF_HOME %s hf_token=%s" % (os.environ.get("HF_HOME"), os.environ.get("HF_TOKEN")), flush=True)
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -817,6 +820,14 @@ def test_a_model_the_node_may_not_read_is_found_by_the_check(node):
     (tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "snapshots" / "abc").mkdir(parents=True)
     r = _sh(dict(env, FAKE_HF="401"), "check")          # already there: not asked for
     assert r.returncode == 0, r.stderr
+
+
+def test_the_open_files_a_login_shell_allows_do_not_limit_the_engine_or_the_load(node):
+    """1,024, a shell's usual soft limit, is the compute sweep's largest batch: each request holds a socket."""
+    tmp, env = node
+    r = subprocess.run(["sh", "-c", 'ulimit -Sn 1024; exec sh "$0" compute', str(SH)], env=env, capture_output=True, text=True, timeout=120)
+    had = int(re.search(r"NOFILE (\d+)", (tmp / "out" / "compute" / "vllm.log").read_text()).group(1))
+    assert "compute: done" in r.stderr and had == min(65536, resource.getrlimit(resource.RLIMIT_NOFILE)[1]), had
 
 
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):

@@ -78,6 +78,9 @@ S3=$G3_DIR/aeiou-b200-suite                         # the suite's, on G3 and acr
 S4=$G4_DIR/aeiou-b200-suite-$HOST
 export LMCACHE_TRACK_USAGE=false DO_NOT_TRACK=1 VLLM_NO_USAGE_STATS=1 PYTHONHASHSEED=0
 
+# a request holds a socket, and a login shell allows 1,024 files, the compute sweep's largest batch alone
+case "$(ulimit -Sn)" in ?|??|???|????|?????) ulimit -Sn 65536 2>/dev/null || ulimit -Sn "$(ulimit -Hn)" ;; esac
+
 say() { mkdir -p "$OUT"; printf '%s b200: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/b200.log" >&2; }
 x() { say "run: $*"; [ "$DRY" = 1 ] || "$@"; }
 die() { say "error: $*"; exit 1; }

@@ -1271,3 +1271,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It asks Hugging Face for the model's configuration with the token given.
 - **Evidence:** Exit 0 with a 401 before; refused after. Only a stand-in was asked, not the real
   site.
+
+## 119. Under a login shell's 1,024 open files the B200 kit's largest decode batch lost requests
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Walking the kit under the default limit.
+- **Defect:** A batch of 1,024 connections does not fit in it.
+- **Fix:** The soft limit is raised to what the batch needs, or the check refuses.
+- **Evidence:** The engine saw 1,024 before; enough after.
