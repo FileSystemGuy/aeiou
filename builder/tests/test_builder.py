@@ -3295,3 +3295,15 @@ def test_a_parameters_float_default_makes_a_float():
     ast = w.build()
     got = {k: ast["params"][k]["default"] for k in ("ratio", "batch", "xs")}
     assert json.dumps(got) == '{"ratio": 1.0, "batch": 8, "xs": [1.0, 2.5]}'
+
+
+def test_twice_compares_the_names_of_both_builds(tmp_path):
+    """A workload only one of the two builds makes: the first build's names alone were compared."""
+    script = tmp_path / "u.py"
+    script.write_text("from aeiou import Workload\n"
+                      "for i in range(2 - hash('a') % 2):\n"             # 1 under PYTHONHASHSEED 1, 2 under 4242
+                      "    w = Workload(f'u_{i}')\n    ns = w.namespace('o', pattern='o/{i}', fields={'i': 'int'}, size=1, seed=1)\n"
+                      "    with w.actor('a') as a:\n        a.stat(ns.object(i=1))\n")
+    r = _run_cli(["--twice", "-o", tmp_path, script])
+    assert r.returncode == 1 and not list(tmp_path.glob("*.json")), r.stderr
+    assert "not reproducible" in r.stderr and "['u_0'], the other ['u_0', 'u_1']" in r.stderr, r.stderr

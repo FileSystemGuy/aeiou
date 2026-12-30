@@ -228,8 +228,12 @@ def _build_one(script, a, emit) -> dict:
         first = _spawn_child(script, a.hermetic, 1)
         if a.twice:
             second = _spawn_child(script, a.hermetic, 4242)
+            if set(first) != set(second):          # each build's own names: the loop below reads the first's (RC2)
+                raise BuildError(f"{script}: not reproducible: one of two builds (two processes, PYTHONHASHSEED 1 and "
+                                 f"4242) made the workloads {sorted(first)}, the other {sorted(second)}: something in "
+                                 f"the script chooses them that differs between runs")
             for name, ast in first.items():
-                h1, h2 = emit.sha256(ast), emit.sha256(second.get(name, {}))
+                h1, h2 = emit.sha256(ast), emit.sha256(second[name])
                 if h1 != h2:
                     raise BuildError(f"{name}: not reproducible: {h1[:16]}… vs {h2[:16]}… from two "
                                      f"builds (two processes, PYTHONHASHSEED 1 and 4242): something in "

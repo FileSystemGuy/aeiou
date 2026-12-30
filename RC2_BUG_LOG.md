@@ -1107,3 +1107,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It looked at the handle written, not at what a `let` or a `cond` gives.
 - **Fix:** It follows both.
 - **Evidence:** Accepted by both before; refused after, 3 cases.
+
+## 100. `aeiou-build --twice` did not see a workload that only its second build made
+
+- **Where:** `builder/aeiou/cli.py`, `_build_one`.
+- **Found by:** Review of the comparison.
+- **Defect:** It compared the first build's workloads with the second's, and not the other way.
+- **Fix:** The two sets of names are compared.
+- **Evidence:** Exit 0 before; "not reproducible", with both lists, after.
