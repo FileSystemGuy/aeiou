@@ -917,3 +917,13 @@ number is not here until the user has accepted it.
 - **Fix:** The refusal names the layer. A placement stays refused, since passing it over would
   put data elsewhere, and the page says so.
 - **Evidence:** A new case in tests/options.rs passes.
+
+## 73. aeiou-trace blamed --root where --exclude or --instance-root had left every call out
+
+- **Where:** runner/aeiou/src/strace.rs, nothing_counted, and its three callers
+- **Found by:** aeiou-trace's options one by one.
+- **Defect:** With a right --root and --exclude '*', or a process id that is not in the trace,
+  the advice was to check --root.
+- **Fix:** The message names the options given that leave calls out.
+- **Evidence:** nothing_counted_is_a_failure_naming_why_and_writes_nothing: its new cases failed
+  before, pass after.

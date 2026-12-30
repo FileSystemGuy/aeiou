@@ -3009,7 +3009,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             traced = doc;
             if s.lines == 0 {
                 let r = s.header["root"].as_str().unwrap_or("").to_string();
-                bail!("{}", strace::nothing_counted(&[r], s.seen));
+                bail!("{}", strace::nothing_counted(&[r], if exclude.is_empty() { &[] } else { &["--exclude"] }, s.seen));
             }
             s
         };

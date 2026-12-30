@@ -160,6 +160,11 @@ fn nothing_counted_is_a_failure_naming_why_and_writes_nothing() {
     assert!(err.contains("check --root against the paths the trace shows") && err.contains(&format!("{} not written", out.display())), "{err}");
     assert!(!out.exists());
     assert_eq!(std::fs::read_dir(&*d).unwrap().count(), 0);
+    // what else left the calls out is named, where --root is right (RC4 review)
+    for (more, want) in [(&["--exclude", "*"][..], "--root, with --exclude, against"), (&["--instance-root", "999999999"], "--root, with --instance-root, against")] {
+        let o = tool(&[&["metrics", s(&f), "--root", "/"][..], more].concat());
+        assert!(o.status.code() == Some(1) && text(&o).1.contains(want), "{:?}", text(&o));
+    }
 
     let o = tool(&["metrics", s(&f), "--root", "/elsewhere"]);
     assert_eq!(o.status.code(), Some(1));

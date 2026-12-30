@@ -3346,13 +3346,15 @@ pub fn metrics_document(t: &Tracer, o: &Opts) -> Value {
 }
 
 /// Why a trace gave no call to count: the roots matched none of its calls, or it is no strace.
-pub fn nothing_counted(roots: &[String], seen: Seen) -> String {
+/// `narrowed`: the other options that leave calls out, where given.
+pub fn nothing_counted(roots: &[String], narrowed: &[&str], seen: Seen) -> String {
+    let given = if narrowed.is_empty() { String::new() } else { format!(", with {},", narrowed.join(" and ")) };
     let why = if seen.calls > 0 {
-        "check --root against the paths the trace shows"
+        "check --root{} against the paths the trace shows"
     } else {
         "not an strace (strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,... -o FILE)"
     };
-    format!("no call under --root {} ({} line(s) read, {} parsed as strace calls): {why}", roots.join(", "), seen.lines, seen.calls)
+    format!("no call under --root {} ({} line(s) read, {} parsed as strace calls): {}", roots.join(", "), seen.lines, seen.calls, why.replace("{}", &given))
 }
 
 #[cfg(test)]

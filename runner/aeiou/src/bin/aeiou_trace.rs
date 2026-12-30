@@ -544,6 +544,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             m.need(false, "--root <DIR>", "count only calls on paths under DIR (repeatable)", Some("needed for an strace; an exported trace file carries its root"));
             m.check()?;
         }
+        let narrowed: Vec<&str> = [("--exclude", !a.exclude.is_empty()), ("--instance-root", !a.instance_root.is_empty())].into_iter().filter(|x| x.1).map(|x| x.0).collect();
         let o = strace::Opts {
             roots: a.root.iter().map(|r| strace::abspath(r)).collect(),
             exclude: a.exclude,
@@ -559,7 +560,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         let (d, seen) = strace::metrics(input.reader()?, &o).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
             let roots: Vec<String> = d["roots"].as_array().map(|r| r.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            return Err(anyhow!("{trace}: {}", strace::nothing_counted(&roots, seen)));
+            return Err(anyhow!("{trace}: {}", strace::nothing_counted(&roots, &narrowed, seen)));
         }
         d
     };
@@ -624,7 +625,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
             if s.lines == 0 {
                 // never an empty trace file: a `trace` node of it would run nothing
                 let r = s.header["root"].as_str().unwrap_or("").to_string();
-                return Err(anyhow!("{trace}: {}; {} not written", strace::nothing_counted(&[r], s.seen), out.display()));
+                return Err(anyhow!("{trace}: {}; {} not written", strace::nothing_counted(&[r], if a.exclude.is_empty() { &[] } else { &["--exclude"] }, s.seen), out.display()));
             }
             s
         };
