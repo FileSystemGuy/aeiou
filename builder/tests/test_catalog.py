@@ -1312,3 +1312,20 @@ def test_windowed_finds_a_timeline_s_window():
     assert not catalog._windowed({"actors": {"a": {"body": [tl]}}})
     tl["timeline"]["window"] = {"warmup": 1, "measured": 1}
     assert catalog._windowed({"actors": {"a": {"body": [{"loop": {"body": [tl]}}]}}})
+
+
+def test_the_demand_published_for_scout_is_the_one_measured():
+    """The fingerprint `--expect-demand` refuses a run by stands in the guide, the kit, and the README beside the
+    one `aeiou-catalog` measured, at one replica. The guide's four-replica value no test measures (its dry run is
+    too large for one): the command and the text give the same one, and whoever moves the demand is told here to measure it."""
+    case = WORKLOADS / "kvcache" / "lmcache-local-disk" / "cases" / "agentx-scout-b200"
+    shape = json.loads((case / "shape.json").read_text(encoding="utf-8"))
+    one, = {r["demand"] for r in shape["runs"] if r["replicas"] == 1}
+    guide = (ROOT / "QUICKSTART.md").read_text(encoding="utf-8")
+    said = re.search(r"`([0-9a-f]{16})` at one replica and seed 1, `([0-9a-f]{16})` at four", guide)
+    assert said and said[1] == one, "QUICKSTART.md's demand at one replica is not shape.json's: measure both, `aeiou dry-run --case ... --replicas 4 --seed 1` for the second"
+    assert set(re.findall(r"--expect-demand ([0-9a-f]{16})", guide)) == {said[2]} and said[2] != one
+    assert set(re.findall(r"--expect-demand ([0-9a-f]{16})", (case.parents[1] / "kit" / "b200.sh").read_text(encoding="utf-8"))) == {one}
+    for page in (case / "README.md", case.parents[1] / "README.md"):
+        held = re.sub(r"~~.*?~~", "", page.read_text(encoding="utf-8"), flags=re.S)
+        assert f"`{one}`" in held, page

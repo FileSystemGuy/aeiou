@@ -584,3 +584,12 @@ user has accepted it.
 - **Defect:** The refusal could go unnoticed.
 - **Fix:** A test.
 - **Evidence:** Fails with the refusal taken out.
+
+## 61. No test held the demand QUICKSTART.md has a user expect of Scout
+
+- **Where:** `builder/tests/`.
+- **Found by:** Review of the Python tools.
+- **Defect:** A changed demand would have left the guide's command failing.
+- **Fix:** The value for one replica in the guide, the kit, and two READMEs is held to the
+  shape. The one for four is held only to itself.
+- **Evidence:** Fails with one digit changed.
