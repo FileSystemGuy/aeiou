@@ -3115,10 +3115,17 @@ application). Two orders cross lanes, both the trace's:
 
 - **The open table.** One slot per open id, filled by the lane that executes the `open`. An
   op waits for the open it names; the last `close` of an id (one close line per descriptor
-  the application held) waits until every use of the id has completed, then closes the
-  descriptor, `close(2)`'s error the line's (NFS reports a deferred ENOSPC, EDQUOT, or EIO
+  the application held) waits until every use of the id before it has completed, then closes
+  the descriptor, `close(2)`'s error the line's (NFS reports a deferred ENOSPC, EDQUOT, or EIO
   there; until 2026-11-02 a drop threw it away, `FS_API_SWEEP.md` S-13, as it did for every
-  backend's `close`, which now fails the op the same way).
+  backend's `close`, which now fails the op the same way). A use of the id after its last close
+  line, through a descriptor the trace shows no close of (a shell's `echo x > f` duplicates the
+  one it opened, closes that, and leaves the copy to the exit) or in flight in another lane as
+  the close began, keeps the descriptor: that close returns at once, the last such use closes
+  the file, its error the run's, and the peak of open files counts it until then (2026-12-30: the
+  close waited for the use after it, on its own lane, for ever). An object is sent by its close,
+  so a trace that writes one after its last close line, or never closes it, is refused before
+  the gate.
 - **Path order.** On a path the trace changes, a changing op (an open with `CREAT` or
   `TRUNC`, a `write`, `truncate`, `ftruncate`, `fallocate`, a `fsync`, `fdatasync`, or `close` of a
   writable open, a `rename` on both its paths, `unlink`, `mkdir`, `rmdir`) waits for every
@@ -3132,7 +3139,7 @@ application). Two orders cross lanes, both the trace's:
   necessary by the first write-then-read trace (a KV cache: a lane opened a chunk another
   lane had not created yet); the design had only the open table.
 
-Every wait is for something earlier in the trace, so the lanes cannot deadlock; a wait
+Every wait is for something earlier in the trace (a close's too, since 2026-12-30), so the lanes cannot deadlock; a wait
 checks the run's abort flag every 50 ms (a thread per lane) or parks the lane on its
 instance's tables until the next change to them (the event loop, where the tables are
 loop-local and lock-free: every lane of an instance is on the loop that reached the node).

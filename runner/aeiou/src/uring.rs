@@ -2187,12 +2187,14 @@ struct Slot {
     failed: bool,
     uses_left: usize,
     closes_left: usize,
+    /// Uses come after the last close line (`OpenInfo::after`).
+    after: bool,
 }
 
 impl TraceInst {
     fn new(tf: &TraceFile) -> Self {
         TraceInst {
-            slots: tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes }).collect(),
+            slots: tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes, after: o.after > 0 }).collect(),
             done: vec![(0, 0); tf.changed.len()],
             waiters: Vec::new(),
             lanes_left: 0,
@@ -2507,7 +2509,12 @@ impl<E: Engine> Loop<E> {
                         if s.closes_left > 0 {
                             return self.lane_finish(id, Ok(0), 0);
                         }
-                        if s.uses_left > 0 {
+                        let open = s.fd.is_some() || s.failed;
+                        if (s.uses_left > 0 || !open) && s.after {
+                            // the last use closes (`OpenTable::release`)
+                            return self.lane_finish(id, Ok(0), 0);
+                        }
+                        if s.uses_left > 0 || !open {
                             return Ok(Advance::Blocked);
                         }
                         // the engine closes it, as every op's is, lent under its path as a use
@@ -2581,7 +2588,11 @@ impl<E: Engine> Loop<E> {
             _ => {
                 if let Some(oid) = c.oid {
                     t.io.a.fds.own.remove(&key);
-                    inst.slots[oid].uses_left = inst.slots[oid].uses_left.saturating_sub(1);
+                    let s = &mut inst.slots[oid];
+                    s.uses_left = s.uses_left.saturating_sub(1);
+                    if s.after && s.uses_left == 0 && s.closes_left == 0 {
+                        s.fd.take().map_or(Ok(()), crate::backend::close).map_err(|e| anyhow!("closing open #{oid} of {} after its last use: {e}", b.op.path))?;
+                    }
                 }
             }
         }

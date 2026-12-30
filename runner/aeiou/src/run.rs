@@ -4270,7 +4270,9 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
 
 /// The open table of one `trace` instance (`trace.rs`): one slot per open id, filled by the
 /// lane that executes the `open`, read by every lane that uses it. The only waits a trace
-/// run has: a use waits for its open; the last close of an id waits for its uses.
+/// run has: a use waits for its open; the last close of an id waits for its uses, all of them
+/// earlier in the file. Where some are later (`OpenInfo::after`) no close waits, and the last
+/// use closes.
 pub(crate) struct OpenTable {
     slots: Mutex<Vec<Slot>>,
     cv: Condvar,
@@ -4282,11 +4284,13 @@ struct Slot {
     failed: bool,
     uses_left: usize,
     closes_left: usize,
+    /// Uses come after the last close line (`OpenInfo::after`).
+    after: bool,
 }
 
 impl OpenTable {
     fn new(tf: &crate::trace::TraceFile) -> Self {
-        let slots = tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes }).collect();
+        let slots = tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes, after: o.after > 0 }).collect();
         OpenTable { slots: Mutex::new(slots), cv: Condvar::new() }
     }
 
@@ -4315,11 +4319,17 @@ impl OpenTable {
         }
     }
 
-    fn release(&self, oid: usize) {
+    /// A use of `oid` has completed: the last, where the last close line came before it in the
+    /// file, closes the descriptor, in no op's time (the trace shows no close there), its error
+    /// the run's.
+    fn release(&self, oid: usize, path: &str) -> Result<()> {
         let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
-        s[oid].uses_left = s[oid].uses_left.saturating_sub(1);
+        let o = &mut s[oid];
+        o.uses_left = o.uses_left.saturating_sub(1);
+        let fd = if o.after && o.uses_left == 0 && o.closes_left == 0 { o.fd.take() } else { None };
         drop(s);
         self.cv.notify_all();
+        fd.map_or(Ok(()), crate::backend::close).map_err(|e| anyhow!("closing open #{oid} of {path} after its last use: {e}"))
     }
 
     /// One close line of `oid`: the descriptor closes with the last of them, after every
@@ -4331,8 +4341,11 @@ impl OpenTable {
             return Ok(None);
         }
         loop {
-            if s[oid].uses_left == 0 {
+            if s[oid].uses_left == 0 && (s[oid].fd.is_some() || s[oid].failed) {
                 return Ok(s[oid].fd.take());
+            }
+            if s[oid].after {
+                return Ok(None);
             }
             if aborted.load(Ordering::Relaxed) {
                 bail!("run aborted while waiting to close #{oid} of {path}");
@@ -4456,7 +4469,7 @@ impl Runner {
                     self.a.fds.own.insert(key.clone(), fd);
                     let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
                     self.a.fds.own.remove(key);
-                    table.release(oid);
+                    table.release(oid, o.path)?;
                     self.a.settle_line(o, ctx, r, ns)
                 }
                 None => {
@@ -4496,7 +4509,8 @@ impl Runner {
                         a.enter(ctx.phase);
                         let (r, ns) = issue_timed(&mut *be, &sh, &mut a, &mut rbuf, &mut wbuf, o);
                         a.leave_phase();
-                        table.release(oid);
+                        a.fds.own.remove(o.path);
+                        table.release(oid, o.path)?;
                         tables.after(tf, g0 + j);
                         // the bytes it made and its thread's time are the lane's (RC4)
                         Ok((r, ns, std::mem::take(&mut a.st)))

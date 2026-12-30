@@ -1091,3 +1091,76 @@ fn a_groups_writes_are_in_the_bytes_made() {
         assert_eq!(rep.stats.fill_each.count, 3, "{}", be.describe());
     }
 }
+
+/// Run `lines` under every backend in a process of its own, killed after 20 s, and give back
+/// what each printed; `make` lays the root out before each.
+fn runs(tag: &str, lines: &str, make: impl Fn(&Path), extra: &[&str]) -> Vec<(&'static str, Option<i32>, String, crate::common::TempDir)> {
+    ["sync", "posix-aio", "mmap", "io_uring", "libaio"]
+        .into_iter()
+        .map(|posix| {
+            let d = tmpdir(&format!("{tag}-{posix}"));
+            let ast = abstract_with(&d, lines, Some(1));
+            let root = d.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            make(&root);
+            let o = std::process::Command::new("timeout")
+                .args(["-s", "KILL", "20", env!("CARGO_BIN_EXE_aeiou"), "run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--no-drop-caches", "--time-scale", "0"])
+                .args(extra)
+                .env_remove("AEIOU_CONFIG")
+                .output()
+                .unwrap();
+            (posix, o.status.code(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), d)
+        })
+        .collect()
+}
+
+/// A descriptor duplicated, one of the two closed, and the other used on (2026-12-30, RC4): the
+/// close waited for the write after it, on its own lane, for ever. A shell's `echo hi > out` is
+/// one. The descriptor closes after the last line that names it, so a loop of them holds one.
+#[test]
+fn a_close_waits_for_no_use_later_in_the_trace() {
+    let mut text = String::from("{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[\"out0\",\"out1\",\"out2\"]}\n");
+    for i in 0..3 {
+        text += &format!(
+            "{{\"lane\":0,\"op\":\"open\",\"fd\":{i},\"path\":\"out{i}\",\"flags\":[\"WRONLY\",\"CREAT\",\"TRUNC\"],\"mode\":438}}\n\
+             {{\"lane\":0,\"op\":\"close\",\"fd\":{i}}}\n\
+             {{\"lane\":0,\"op\":\"write\",\"fd\":{i},\"len\":3,\"ret\":3}}\n"
+        );
+    }
+    for (posix, code, out, d) in runs("late", &text, |_| {}, &[]) {
+        assert_eq!(code, Some(0), "{posix}: {out}");
+        assert_eq!(std::fs::metadata(d.join("root/out2")).unwrap().len(), 3, "{posix}");
+    }
+    // the open files the limits count: one at a time, not three to the end
+    let d = tmpdir("late-peak");
+    let loaded = aeiou::load(&abstract_with(&d, &text, Some(1))).unwrap();
+    let tf = loaded.traces.get("t.jsonl").unwrap();
+    assert_eq!((tf.peak_open, tf.opens[0].closes, tf.opens[0].after), (1, 1, 1));
+
+    // the use of another lane in flight as this one closed: its line comes after the close's, and
+    // on a file the trace writes it waits for it
+    let two = r#"
+{"aeiou_trace":1,"lanes":2,"creates":["f"]}
+{"lane":0,"t":0,"dur":10,"op":"open","fd":0,"path":"f","flags":["WRONLY","CREAT"]}
+{"lane":0,"t":20,"dur":10,"op":"write","fd":0,"offset":0,"len":10,"ret":10}
+{"lane":0,"t":40,"dur":10,"op":"close","fd":0}
+{"lane":1,"t":30,"dur":90,"op":"write","fd":0,"offset":10,"len":5,"ret":5}
+{"lane":1,"t":130,"dur":10,"op":"stat","path":"f"}
+"#;
+    for (posix, code, out, d) in runs("late2", two, |_| {}, &[]) {
+        assert_eq!(code, Some(0), "{posix}: {out}");
+        assert_eq!(std::fs::metadata(d.join("root/f")).unwrap().len(), 15, "{posix}");
+    }
+}
+
+/// An object is sent by its close: a trace that writes one after its last close line, or never
+/// closes it, is refused before the gate rather than run to an object never made.
+#[test]
+fn an_object_left_open_to_the_exit_is_refused_before_the_gate() {
+    for (after, refused) in [("", false), (r#"{"lane":0,"op":"write","fd":0,"len":3,"ret":3}"#, true)] {
+        let d = tmpdir("s3late");
+        let text = format!("{{\"aeiou_trace\":1,\"lanes\":1}}\n{{\"lane\":0,\"op\":\"open\",\"fd\":0,\"path\":\"o\",\"flags\":[\"WRONLY\",\"CREAT\"]}}\n{{\"lane\":0,\"op\":\"write\",\"fd\":0,\"len\":3,\"ret\":3}}\n{{\"lane\":0,\"op\":\"close\",\"fd\":0}}\n{after}\n");
+        let loaded = aeiou::load(&abstract_with(&d, &text, Some(1))).unwrap();
+        assert_eq!(loaded.traces["t.jsonl"].left_open().next().is_some(), refused);
+    }
+}

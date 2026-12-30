@@ -575,3 +575,17 @@ number is not here until the user has accepted it.
   and fsync of a datagen and of a grow failed in turn, and the next command works at once.
   Before the fix the test stopped at the leftover of the previous bug; the refusal itself was
   shown by the sweep. After: pass.
+
+## 44. A trace that closed one descriptor of an open and used another hung the run for ever
+
+- **Where:** trace.rs (OpenInfo, index, check_root), run.rs (OpenTable), uring.rs (the loop's
+  slots); REFERENCE 13
+- **Found by:** A replay of a shell loop's strace (`echo hello > f`).
+- **Defect:** The last close line of an open waited for every use of it in the file, one later
+  on the same lane among them, so the lane waited for itself.
+- **Fix:** A close waits only for the uses before it; the last use after it closes the
+  descriptor, and the peak of open files counts the open until then. A trace that writes an
+  object after its last close, or never closes it, is refused before the gate.
+- **Evidence:** Passes after (a_close_waits_for_no_use_later_in_the_trace,
+  an_object_left_open_to_the_exit_is_refused_before_the_gate); before: killed after 20 s under
+  sync, exit None.

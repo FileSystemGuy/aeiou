@@ -9,7 +9,8 @@
 //! the lane's first line) and is issued as `compute`, scaled by `--time-scale`.
 //!
 //! Two orders cross lanes, both from the trace: an op waits for the open it names, and the
-//! last close of an open waits for its uses (the **open table**, `run.rs`); and on a path
+//! last close of an open waits for the uses before it, the descriptor closing after the last
+//! line that names it (the **open table**, `run.rs`); and on a path
 //! the trace changes, a changing op (a creating or truncating open, a write, a truncate, an
 //! allocate, a sync or close of a writable open, a rename, an unlink, a mkdir, a rmdir)
 //! waits for every earlier op on that path and a reading op (an open to read, a read, a
@@ -115,6 +116,14 @@ pub enum LineOp {
 }
 
 impl LineOp {
+    /// The ops of a line: a group's members, else the op itself.
+    fn members(&self) -> &[LineOp] {
+        match self {
+            LineOp::Submit { ops } => ops,
+            op => std::slice::from_ref(op),
+        }
+    }
+
     /// The open id the op works on (`None` for a path op, an open, or a group).
     pub fn fd(&self) -> Option<usize> {
         match self {
@@ -201,6 +210,13 @@ pub struct OpenInfo {
     pub uses: usize,
     /// Close lines on the id (one per descriptor the application held on it).
     pub closes: usize,
+    /// Uses later in the file than the last close line: through a descriptor the trace shows no
+    /// close of (a shell's `>` duplicates the one it opened, closes that, and leaves the other to
+    /// the command's exit), or in flight as another thread closed. No close waits for them; the
+    /// last of them to complete closes the descriptor (2026-12-30).
+    pub after: usize,
+    /// Opened to write.
+    pub writable: bool,
     /// Set when the open itself failed in the trace (no fd ever exists).
     pub failed: bool,
     /// Opened with `DIRECT`.
@@ -408,6 +424,20 @@ impl TraceFile {
                 }
             }
         };
+        // per open id, the ordinal of the last op that names it, and whether any closes it: its
+        // descriptor lives until then, or, never closed, to the end
+        let mut last: Vec<(u64, bool)> = Vec::new();
+        let mut g = 0u64;
+        for line in &self.lines {
+            for op in line.op.members() {
+                g += 1;
+                if let LineOp::Open { .. } = op {
+                    last.push((g, false));
+                } else if let Some(l) = op.fd().and_then(|fd| last.get_mut(fd)) {
+                    *l = (g, l.1 || matches!(op, LineOp::Close { .. }));
+                }
+            }
+        }
         for (i, line) in self.lines.iter_mut().enumerate() {
             while lanes.len() <= line.lane {
                 lanes.push(Vec::new());
@@ -416,18 +446,14 @@ impl TraceFile {
             line.g0 = ops as usize;
             let no = line.no;
             let past = |what: &str| anyhow!("trace `{name}`: line {no}: the {what} passes the largest file offset (2^63 - 1)");
-            let members: Vec<&LineOp> = match &line.op {
-                LineOp::Submit { ops } => ops.iter().collect(),
-                op => vec![op],
-            };
-            for op in members {
+            for op in line.op.members() {
                 ops += 1;
                 if let LineOp::Open { fd, path, flags, ret, .. } = op {
                     if *fd != opens.len() {
                         bail!("trace `{name}`: line {}: open id {fd} out of order (expected {})", no, opens.len());
                     }
                     let failed = matches!(ret, Ret::Err(_));
-                    opens.push(OpenInfo { path: path.clone(), uses: 0, closes: 0, failed, direct: flags.contains(&OpenFlag::DIRECT), written: 0, unordered: None });
+                    opens.push(OpenInfo { path: path.clone(), uses: 0, closes: 0, after: 0, writable: flags.iter().any(|f| matches!(f, OpenFlag::WRONLY | OpenFlag::RDWR)), failed, direct: flags.contains(&OpenFlag::DIRECT), written: 0, unordered: None });
                     pos.push(0);
                     of.push(None);
                     if !failed {
@@ -450,9 +476,15 @@ impl TraceFile {
                     match op {
                         LineOp::Close { .. } => {
                             info.closes += 1;
-                            live = live.saturating_sub(1);
+                            info.after = 0;
                         }
-                        _ => info.uses += 1,
+                        _ => {
+                            info.uses += 1;
+                            info.after += usize::from(info.closes > 0);
+                        }
+                    }
+                    if last[fd] == (ops, true) {
+                        live = live.saturating_sub(1);
                     }
                     match op {
                         LineOp::Write { offset, ret, .. } if ret.count() >= 0 && !matches!(ret, Ret::Err(_)) => {
@@ -531,6 +563,12 @@ impl TraceFile {
 
     pub fn lanes(&self) -> usize {
         self.lanes.len()
+    }
+
+    /// The opens written to after their last close line, or never closed: the application's exit
+    /// closed them.
+    pub fn left_open(&self) -> impl Iterator<Item = &OpenInfo> {
+        self.opens.iter().filter(|o| o.writable && !o.failed && o.uses > 0 && (o.closes == 0 || o.after > 0))
     }
 
     /// What op `g` (its ordinal) waits for under path order: nothing for an op on a path the
@@ -945,6 +983,14 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
         if let (Some((off, end)), Some(_)) = (o.unordered, place.object(&o.path)) {
             let (at, _) = found(place, &o.path);
             bail!("trace `{}`: {} ({at}) is written out of order (a write at {off} after the end at {end}), and an object's upload is written in order from 0 (V18): a multipart upload's parts as they came wait on brief item 58", tf.name, o.path);
+        }
+    }
+    // and is sent by its close, so one the trace writes and leaves to the application's exit
+    // would never be made
+    for o in tf.left_open() {
+        if place.object(&o.path).is_some() {
+            let (at, _) = found(place, &o.path);
+            bail!("trace `{}`: {} ({at}) is written and left open to the application's exit, with no close after its last op, and an object is sent by its close: replay it under a directory", tf.name, o.path);
         }
     }
     for p in tf.header.creates.iter().filter(|_| creates) {
