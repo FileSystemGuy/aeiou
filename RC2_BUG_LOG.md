@@ -1553,3 +1553,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The thread's clock was read as if it were the instance's own.
 - **Fix:** It is left out there, as for the event loops.
 - **Evidence:** A number that was not the phase's before; none after.
+
+## 149. `io_uring`'s `stat` and `fstat` asked the kernel for the size alone, where the calls ask everything
+
+- **Where:** `runner/aeiou/src/uring.rs`, the `statx` entries.
+- **Found by:** Reading, settled from the kernel's source (v6.12).
+- **Defect:** An NFS client flushes a file's dirty pages, and asks the server again, by which
+  attributes are asked, so a ring's `stat` could skip what the application's causes.
+- **Fix:** It asks what `stat` asks.
+- **Evidence:** The entry's mask was 512 before and is `stat`'s 2047 after. Not measured on an
+  NFS mount.

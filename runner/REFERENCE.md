@@ -1948,7 +1948,9 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   goes on in the next, which does not wait (2026-12-29, RC2: an actor whose ops are all inline
   held the loop to its end, its other actors unserved and Ctrl-C and SIGTERM unseen). Every other
   task has its step first, so the bound does not divide what the loop hands over at once. Opcodes used: `openat`,
-  `read`, `write`, `fsync`/`fdatasync`, `statx` (stat, fstat), `unlinkat` (unlink, rmdir),
+  `read`, `write`, `fsync`/`fdatasync`, `statx` (stat, fstat; asked
+  `STATX_BASIC_STATS`, as those calls ask, since 2026-12-29: asked the size alone, an NFS client
+  may skip a flush and a `GETATTR` they cause), `unlinkat` (unlink, rmdir),
   `mkdirat`, `renameat`, `fallocate` (with its mode), `fadvise`, `ftruncate` (6.9+). What has no opcode
   (`lseek`, `ioctl`, `readdir`/`getdents64`, `truncate` by path, `access`), or what the ring's probe says the kernel lacks,
   runs inline on the loop thread through the blocking backend, as an `io_uring` application

@@ -382,6 +382,15 @@ impl Chan {
     }
 }
 
+/// A `stat` or `fstat` as a ring carries it: `statx`, asked what `stat(2)` and `fstat(2)` ask
+/// (`vfs_fstatat`, `vfs_fstat` in fs/stat.c: `STATX_BASIC_STATS`, no automount). Asked the size
+/// alone, as it was, an NFS client skips what the application's call makes it do: the flush of
+/// the file's dirty pages, which `nfs_getattr` does where the times are asked for, and the
+/// `GETATTR` where only they are stale (2026-12-29, RC2).
+fn stat_entry(dir: types::Fd, path: &CString, buf: &mut libc::statx, flags: i32) -> squeue::Entry {
+    opcode::Statx::new(dir, path.as_ptr(), buf as *mut libc::statx as *mut types::statx).flags(flags | libc::AT_NO_AUTOMOUNT).mask(libc::STATX_BASIC_STATS).build()
+}
+
 // ---------------------------------------------------------------- tasks
 
 #[derive(Clone, Copy)]
@@ -785,7 +794,7 @@ impl Engine for LoopIo {
                 }
                 let f = try_fd!(t);
                 let c = CString::new("").unwrap();
-                let e = opcode::Statx::new(f, c.as_ptr(), &mut *t.statx as *mut libc::statx as *mut types::statx).flags(libc::AT_EMPTY_PATH).mask(libc::STATX_SIZE).build();
+                let e = stat_entry(f, &c, &mut t.statx, libc::AT_EMPTY_PATH);
                 t.cpath = Some(c);
                 e
             }
@@ -794,7 +803,7 @@ impl Engine for LoopIo {
                     return Ok(self.inline_op(sh, t, op));
                 }
                 let c = path(op.path)?;
-                let e = opcode::Statx::new(cwd, c.as_ptr(), &mut *t.statx as *mut libc::statx as *mut types::statx).mask(libc::STATX_SIZE).build();
+                let e = stat_entry(cwd, &c, &mut t.statx, 0);
                 t.cpath = Some(c);
                 e
             }
@@ -2806,5 +2815,18 @@ mod tests {
         let e = format!("{:#}", l.run(m, vec![("a", 0, 2), ("a", 1, 2)]).unwrap_err());
         assert!(e.contains("event loop 0: panicked: the second op"), "{e}");
         assert_eq!(l.io.drained, [0], "the first op was in flight");
+    }
+
+    /// A ring's `stat` and `fstat` ask what the calls do, not the size alone (RC2 review).
+    #[test]
+    fn a_rings_stat_asks_what_stat_asks() {
+        let mut buf: libc::statx = unsafe { std::mem::zeroed() };
+        for flags in [0, libc::AT_EMPTY_PATH] {
+            let e = super::stat_entry(super::types::Fd(libc::AT_FDCWD), &c"x".to_owned(), &mut buf, flags);
+            // SAFETY: an entry is the kernel's 64-byte `io_uring_sqe`: `len`, here the mask, at 24
+            // and `statx_flags` at 28
+            let sqe: [u32; 16] = unsafe { std::mem::transmute_copy(&e) };
+            assert_eq!((sqe[6], sqe[7]), (libc::STATX_BASIC_STATS, (flags | libc::AT_NO_AUTOMOUNT) as u32));
+        }
     }
 }
