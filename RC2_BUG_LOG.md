@@ -585,3 +585,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The verdict is sent after them.
 - **Evidence:** The hosts' exit codes and reports disagreed before and agree after. Exit 3, a
   valid run that did not pass, stays rank 0's alone, as documented.
+
+## 51. The lag ceiling crossed on several hosts was an invalid run on all but rank 0
+
+- **Where:** `runner/aeiou/src/main.rs`.
+- **Found by:** The same review.
+- **Defect:** A run ended by `--lag-ceiling` is a valid run that did not pass; the other hosts
+  took it for a failure.
+- **Fix:** Every host treats it as rank 0 does, and prints why it ended.
+- **Evidence:** Exit codes 3 and 1 before, 3 and 0 after.

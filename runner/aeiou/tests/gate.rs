@@ -313,3 +313,34 @@ fn a_constraint_failed_after_the_run_is_one_verdict_on_every_host() {
         assert_eq!(r[1].1.contains("constraint(s) not met after the run that make it invalid: late"), invalid, "{tag}: {}", r[1].1);
     }
 }
+
+/// Two instances, each with one lane writing 40 files back to back at planned 0, so its lag
+/// grows with each.
+fn back_to_back() -> String {
+    let mut body = vec![];
+    for k in 0..40 {
+        let f = json!({"ref": format!("f{k}")});
+        body.push(json!({"let": {"name": format!("f{k}"), "value": {"object": {"namespace": "kv", "fields": {"key": {"add": [{"mul": [{"actor": "id"}, 1000]}, k]}}}}}}));
+        body.extend([json!({"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}), json!({"write": {"file": f, "len": 4096}}), json!({"close": {"file": f}})]);
+    }
+    json!({"ast": "0.36", "name": "back", "params": {},
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+        "actors": {"gpu": {"body": [{"timeline": {"name": "tl", "body": body}}]}}}).to_string()
+}
+
+/// The lag ceiling crossed is a valid run that did not pass, on several hosts as on one: rank 0
+/// exits 3, the others 0 with the reason printed, and no report has an error.
+#[test]
+fn the_lag_ceiling_crossed_is_a_valid_run_on_every_host() {
+    let dir = crate::common::tmpdir("gate", "ceiling");
+    let ast = dir.join("back.ast.json");
+    std::fs::write(&ast, back_to_back()).unwrap();
+    let res = crate::common::results("gate", "ceiling");
+    let r = ranks_of(&dir, &res, 2, &[], &[ast.to_str().unwrap(), "--lag-ceiling", "0.000001"]);
+    assert_eq!([r[0].0, r[1].0], [Some(3), Some(0)], "{}\n{}", r[0].1, r[1].1);
+    assert!(r[1].1.contains("rank 0: a valid run that did not pass: a lane's lag reached "), "{}", r[1].1);
+    for f in ["report.json", "rank-1.report.json"] {
+        let doc: Value = serde_json::from_slice(&std::fs::read(res.run().join(f)).unwrap()).unwrap();
+        assert_eq!(doc["verdict"]["ok"], true, "{f}: {}", doc["verdict"]);
+    }
+}

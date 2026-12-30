@@ -273,7 +273,8 @@ enum Msg {
     /// alone: its path, from whichever host changed it; each answers with `Named`.
     Names(Vec<u64>),
     Named(BTreeMap<u64, String>),
-    /// Server → all after the reduction: the verdict rank 0 reached on the merged report.
+    /// Server → all after the reduction: the verdict rank 0 reached on the merged report;
+    /// `error`, why the run is invalid, or, with `ok`, why a valid one did not pass.
     Result { ok: bool, fingerprint: u64, error: Option<String> },
     Stop { reason: String },
     Heartbeat,

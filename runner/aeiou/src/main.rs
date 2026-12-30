@@ -2587,6 +2587,9 @@ fn run_connected(
             if !ok {
                 bail!("rank 0: {}", err.unwrap_or_else(|| "failed".into()));
             }
+            if let Some(why) = err {
+                writeln!(out, "rank 0: a valid run that {why}")?;
+            }
             if let Some(exp) = opts.expect_fingerprint {
                 if fp != exp {
                     bail!("fingerprint {fp:016x} does not match the expected {exp:016x}");
@@ -2641,18 +2644,16 @@ fn run_connected(
                 })(),
                 None => Ok(()),
             };
-            match judged.and_then(|()| verdict(out, &merged)) {
+            // the other hosts hear the verdict once the constraints known after the run are
+            // judged too: one marked `invalid` makes the run invalid on every host (RC2)
+            match judged.and_then(|()| verdict(out, &merged)).and_then(|()| after(out, doc, &merged)) {
                 Ok(()) => {
-                    // the other hosts hear the verdict once the constraints known after the run
-                    // are judged too: one marked `invalid` makes the run invalid on every host
-                    // (RC2); a run that did not pass is a valid run: they pass, rank 0 says why
-                    let r = after(out, doc, &merged);
-                    let invalid = r.as_ref().err().filter(|e| e.downcast_ref::<run::DidNotPass>().is_none()).map(|e| format!("{e:#}"));
-                    s.finish(invalid.is_none(), merged.stats.fingerprint, invalid);
-                    r
+                    s.finish(true, merged.stats.fingerprint, None);
+                    Ok(())
                 }
+                // a run that did not pass is a valid run: the other hosts pass, and are told
                 Err(e) => {
-                    s.finish(false, merged.stats.fingerprint, Some(format!("{e:#}")));
+                    s.finish(e.downcast_ref::<run::DidNotPass>().is_some(), merged.stats.fingerprint, Some(format!("{e:#}")));
                     Err(e)
                 }
             }
