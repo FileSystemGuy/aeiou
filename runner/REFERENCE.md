@@ -3811,7 +3811,8 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
   not be read and why (a broken lock of the case named is reported as broken, not as missing).
   `--case-file PATH` reads the lock at
   `PATH`, no search. A lock of several runs (a writer and its reader) is run one at a time,
-  `--case-run NAME` naming the run by its abstract; the flag is refused for a lock of one run.
+  `--case-run NAME` naming the run by its abstract; the flag is refused for a lock of one run, and a lock of two runs of one abstract is refused, by
+  `aeiou-params lock` and when it is read (2026-12-30, RC4: the second could not be named).
 - The run's abstract is `workloads/` joined with the run's `abstract`, and its canonical hash
   must be the lock's `ast_sha256`: a changed abstract is refused, naming both hashes, until the
   lock is remade. `--expect-case-sha` (the lock file's SHA-256) and `--expect-workload-id`

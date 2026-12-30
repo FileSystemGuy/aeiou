@@ -148,3 +148,12 @@ number is not here until the user has accepted it.
 - **Evidence:**
   test_lock.py::test_a_rule_over_several_values_is_judged_of_the_case_not_of_a_fragment: failed
   before, passes after.
+
+## 13. A lock could name one abstract in two runs, the second reached by no --case-run and in no workload id
+
+- **Where:** case.rs, Lock::parse; lock.py, make_lock; REFERENCE 17
+- **Found by:** Two runs of one abstract in a case.toml.
+- **Defect:** A run is named by its abstract, and nothing refused a second of one name.
+- **Fix:** Refused by aeiou-params lock and when the runner reads the lock.
+- **Evidence:** cases::a_lock_names_an_abstract_once and
+  test_lock.py::test_a_case_names_an_abstract_once: failed before, pass after.

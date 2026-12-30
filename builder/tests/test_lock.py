@@ -172,6 +172,15 @@ def test_a_rule_over_several_values_is_judged_of_the_case_not_of_a_fragment(tmp_
             resolve(8, 3, files)
 
 
+def test_a_case_names_an_abstract_once(tmp_path):
+    """RC4: `--case-run` names a run by its abstract, so a second run of one was reached by none."""
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 7}}}})
+    toml = (case / "case.toml").read_text()
+    (case / "case.toml").write_text(toml + '\n[[run]]\nast = "toy"\n')
+    with pytest.raises(BuildError, match=r"a second \[\[run\]\] of `toy`"):
+        _lock(case)
+
+
 def test_the_rules_freeze_by_state_and_copy_their_constraints_in(tmp_path):
     case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}, "step_time": {"default": 323000000}},
                                                  "run": {"posix": {"default": "sync"}}}})

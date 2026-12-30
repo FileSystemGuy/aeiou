@@ -123,6 +123,11 @@ impl Lock {
             if let Some(k) = run.run.keys().find(|k| !IDENTITY.contains(&k.as_str())) {
                 bail!("runs/{i}/run: `{k}` is not an identity option ({})", IDENTITY.join(", "));
             }
+            // a run is named by its abstract: a second would be reached by no --case-run, and in no
+            // workload id (RC4)
+            if runs.iter().any(|r: &LockRun| r.name == run.name) {
+                bail!("runs/{i}: a second run of `{}` (a lock names each abstract once: another run of one is another case)", run.name);
+            }
             runs.push(run);
         }
         let identity_frozen = o.get("freeze").and_then(|f| f.get("identity_options")).and_then(Value::as_str) == Some("locked");

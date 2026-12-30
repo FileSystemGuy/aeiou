@@ -489,6 +489,8 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
     asts, found = [], []
     for r in read_case(case_dir):
         ast_path = mechanism / f"{r['ast']}.ast.json"
+        if any(p == ast_path for p, _ in found):   # `--case-run` names a run by its abstract
+            raise BuildError(f"{case_dir / 'case.toml'}: a second [[run]] of `{r['ast']}` (a lock names each abstract once: another run of one is another case)")
         if not ast_path.exists():
             raise BuildError(f"{case_dir / 'case.toml'}: no abstract `{r['ast']}` in {mechanism} ({ast_path.name})")
         ast = load(ast_path)

@@ -517,6 +517,19 @@ fn a_run_of_other_values_has_no_floor() {
     assert!(out.contains("floor: none: shape.json's is at the lock's values, and this run's k differs"), "{out}");
 }
 
+/// Two runs of one abstract would have one name, and `--case-run` could reach the first alone: the
+/// lock is refused (RC4).
+#[test]
+fn a_lock_names_an_abstract_once() {
+    let t = tree(json!({"k": {"default": 2}}), json!({}));
+    let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
+    let again = lock["runs"][0].clone();
+    lock["runs"].as_array_mut().unwrap().push(again);
+    std::fs::write(&t.lock, lock.to_string()).unwrap();
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--case-run", "t"]);
+    assert!(code == 1 && err.contains("runs/1: a second run of `t`"), "{code} {err}");
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]
