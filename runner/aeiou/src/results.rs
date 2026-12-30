@@ -176,6 +176,50 @@ pub fn mount_of<'a>(ms: &'a [Mount], path: &Path) -> Option<&'a Mount> {
     })
 }
 
+/// A dataset's or namespace's directory, or a mount below it, on another file system than the
+/// directory it was looked for in (`--root`): a link or a mount below that one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Below {
+    pub name: String,
+    pub path: PathBuf,
+    pub device: u64,
+    pub mount: Option<Mount>,
+}
+
+impl Below {
+    pub fn json(&self) -> Value {
+        json!({"name": self.name, "path": self.path.to_string_lossy(), "device": self.device,
+            "mount": self.mount.as_ref().map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source}))})
+    }
+}
+
+/// Of `used` (each name's directory), those on another file system than `base`, and every other
+/// file system mounted below one: once each. A directory not made yet is where it would be made.
+/// Links below a name's own directory are not followed: that would be a walk of the corpus.
+pub fn below(base: &Path, used: &[(String, PathBuf)]) -> Vec<Below> {
+    below_in(&mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()), base, used)
+}
+
+fn below_in(ms: &[Mount], base: &Path, used: &[(String, PathBuf)]) -> Vec<Below> {
+    let real = |p: &Path| p.ancestors().find(|a| a.exists()).and_then(|a| std::fs::canonicalize(a).ok());
+    let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+    let Some((base_dev, base_mount)) = real(base).and_then(|b| Some((dev(&b)?, mount_of(ms, &b).cloned()))) else { return Vec::new() };
+    let mut out: Vec<Below> = Vec::new();
+    for (name, dir) in used {
+        let Some(at) = real(dir) else { continue };
+        let under = ms.iter().filter(|m| m.point.starts_with(&at) && m.point != at && dir.exists()).map(|m| m.point.clone());
+        for path in std::iter::once(at.clone()).chain(under) {
+            let (Some(device), mount) = (dev(&path), mount_of(ms, &path).cloned()) else { continue };
+            // a subvolume has a device of its own and no mount
+            if device == base_dev || mount.as_ref().map(|m| &m.point) == base_mount.as_ref().map(|m| &m.point) || out.iter().any(|b| b.name == *name && b.path == path) {
+                continue;
+            }
+            out.push(Below { name: name.clone(), path, device, mount });
+        }
+    }
+    out
+}
+
 /// What one root of the storage under test is to the results' directory.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Apart {

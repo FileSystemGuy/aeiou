@@ -91,6 +91,32 @@ fn a_root_that_holds_nothing_of_the_run_is_not_probed() {
     assert!(err.contains("must be apart from the storage under test: --endpoint kv ("), "{err}");
 }
 
+/// A name's directory below `--root` on another file system, by a link or a mount: the run says
+/// so, in its text and its report, and results on that file system are on the storage under test
+/// (RC4 review: `--root`'s own was the only one looked at).
+#[test]
+fn a_file_system_below_the_root_is_said_and_refused_the_results() {
+    let dir = crate::common::tmpdir("results", "below");
+    let ast = plain(&dir);
+    let (elsewhere, other) = (crate::common::results("results", "below"), crate::common::results("results", "below-data"));
+    let data = other.prefix().with_file_name(format!("aeiou-below-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(dir.join("root")).unwrap();
+    std::os::unix::fs::symlink(&data, dir.join("root/kv")).unwrap();
+    let run = |more: &[&std::ffi::OsStr]| out(aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--clean-namespaces", "--root"]).arg(dir.join("root")).args(more));
+    let (code, text, err) = run(&[]);
+    assert_eq!(code, Some(0), "{text}\n{err}");
+    let at = data.canonicalize().unwrap();
+    assert!(text.contains(&format!("below --root, on another file system: namespace `kv` at {} (", at.display())), "{text}");
+    let (code, text, err) = run(&["--results".as_ref(), elsewhere.prefix().as_os_str()]);
+    let rep = elsewhere.json();
+    let row = rep["other_file_systems"][0].clone();
+    std::fs::remove_dir_all(&data).unwrap();
+    assert_eq!(code, Some(1), "{text}\n{err}");
+    assert!(err.contains("must be apart from the storage under test: namespace `kv` ("), "{err}");
+    assert_eq!((&row["name"], &row["path"]), (&json!("namespace `kv`"), &json!(at.to_str().unwrap())), "{rep}");
+}
+
 /// Two hosts: rank 0 makes the directory and gives it with its token; both hosts' verdicts are
 /// in rank 0's report. A host given --results when rank 0 was not, or not when rank 0 was, is
 /// refused: every host gives it or none does.

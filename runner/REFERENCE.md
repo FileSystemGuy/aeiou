@@ -2738,7 +2738,12 @@ the directory apart from the storage under test, and writes its verdict in `rank
 rank 0, once every host is ready, reads every host's file where it wrote it, and a missing one
 fails the run before `Start`. Apart, each host for itself, against `--root` (not when the
 endpoints place every dataset and namespace, so that it holds nothing of the run: 2026-12-29,
-RC3; a `trace` node's abstract always) and each `--endpoint` directory (a root not made yet by its nearest existing ancestor, on whose file
+RC3; a `trace` node's abstract always), each `--endpoint` directory, and each other file system
+below one of these that a dataset or namespace is on (its directory a link or a mount point, or a
+mount below it; a link further down is not looked for; 2026-12-30, RC4: results on such a one were said to be
+apart, and nothing named it). The run names each, whatever its results: `below --root, on another file
+system: dataset \`d\` at PATH (TYPE, SOURCE)`, and `other_file_systems` in the report, this host's; the `mount`
+lines and counters stay `--root`'s (a root not made yet by its nearest existing ancestor, on whose file
 system it would be made): a file made with `O_EXCL` in the run's directory is `link()`ed into
 the root and both removed; `EXDEV`, apart; a link made, the same file system; one `st_dev`,
 the same (a bind mount, across which `link()` gives `EXDEV`); any other error refuses, since
@@ -2763,6 +2768,7 @@ why. The check is the gate's, for every workload.
   "hosts": [{rank, host, layers, facts}],    rank 0 of several: every host's block, from its Hello
   "datasets": [{name, root, id, payload, files, subset}], "input_namespaces": [{names, root, writer_…, gap_s, objects, same_host}],
   "limits": {"checked": {…§11…}, "ignored": [problems started over]},
+  "other_file_systems": [{name, path, device, mount: {point, type, source} | null}],   below --root or an endpoint, this host's (2026-12-30)
   "space": [{names, at, free, planned, counted: "whole", need, written}],   a file system this host checked (§11);
            [{…, counted: "part", need_at_least, written_at_least, walked: {instances, of, plan_s}}] where the walk
            was cut short, no `need`; [{names, counted: "none"}] under --ignore-space

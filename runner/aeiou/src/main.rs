@@ -2455,6 +2455,28 @@ fn results_given(a: &RunOptions, t: &Tcp) -> Result<()> {
     }
 }
 
+/// The file systems of the names' own directories that are not that of where they were looked for,
+/// `--root` or an endpoint: a link or a mount below it.
+fn other_file_systems(ast: &aeiou::ast::Ast, opts: &RunOpts) -> Result<Vec<(String, aeiou::results::Below)>> {
+    use aeiou::endpoint::Place;
+    let mut by_base: std::collections::BTreeMap<(PathBuf, String), Vec<(String, PathBuf)>> = Default::default();
+    let datasets = ast.datasets.keys().map(|n| Ok((format!("dataset `{n}`"), payload::dataset_root(ast, n)?)));
+    let namespaces = ast.namespaces.keys().map(|n| Ok((format!("namespace `{n}`"), payload::namespace_root(ast, n)?)));
+    for x in datasets.chain(namespaces).collect::<Result<Vec<_>>>()? {
+        let (name, rel) = x;
+        if opts.object(&rel).is_some() {
+            continue;
+        }
+        let dir = opts.at(&rel);
+        let base = match opts.endpoints.placed().iter().find(|p| p.store.is_none() && dir.starts_with(&p.dir)) {
+            Some(p) => (p.dir.clone(), format!("--endpoint {}", p.names.join(","))),
+            None => (opts.root.clone(), "--root".to_string()),
+        };
+        by_base.entry(base).or_default().push((name, dir));
+    }
+    Ok(by_base.into_iter().flat_map(|((base, what), used)| aeiou::results::below(&base, &used).into_iter().map(move |b| (what.clone(), b))).collect())
+}
+
 /// The roots of the storage under test this host uses: `--root`, unless the endpoints place every
 /// name elsewhere, and each endpoint's directory (an object store's none, recorded as not probed).
 fn sut_roots(ast: &aeiou::ast::Ast, opts: &RunOpts) -> Result<Vec<(String, Option<PathBuf>)>> {
@@ -2535,7 +2557,9 @@ fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<
 /// file for rank 0 to read before the gate opens.
 fn results_gate(a: &RunOptions, ast: &aeiou::ast::Ast, opts: &RunOpts, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
     let Some(dir) = RUN_DIR.get() else { return Ok(()) };
-    let v = aeiou::results::probe_apart(dir, &sut_roots(ast, opts)?, &run::hostname(), a.rank)?;
+    let mut roots = sut_roots(ast, opts)?;
+    roots.extend(other_file_systems(ast, opts)?.into_iter().map(|(_, b)| (b.name, Some(b.path))));
+    let v = aeiou::results::probe_apart(dir, &roots, &run::hostname(), a.rank)?;
     for w in v["warnings"].as_array().into_iter().flatten() {
         writeln!(out, "results: WARNING: {}", w.as_str().unwrap_or_default())?;
     }
@@ -2652,6 +2676,13 @@ fn run_connected(
     }
     // the run's directory, on every host before the gate: apart from the storage under test,
     // and with several hosts this host's verdict where rank 0 reads it before the gate opens
+    // the mount line and the mount's counters are --root's: another below it is named (RC4)
+    let others = other_file_systems(&loaded.ast, &opts)?;
+    for (what, b) in &others {
+        let m = b.mount.as_ref().map_or("mount not known".to_string(), |m| format!("{}, {}", m.fstype, m.source));
+        writeln!(out, "below {what}, on another file system: {} at {} ({m})", b.name, b.path.display())?;
+    }
+    doc.set("other_file_systems", serde_json::Value::Array(others.iter().map(|(_, b)| b.json()).collect()));
     results_gate(a, &loaded.ast, &opts, out, doc)?;
     out.flush()?;
     // the gate after the run judges answers across hosts on rank 0's clock: each host's offset

@@ -107,3 +107,15 @@ number is not here until the user has accepted it.
   is made or read.
 - **Evidence:** verdict::a_name_this_run_gave_no_value_is_said_and_not_an_error: failed before,
   passes after. test_lock.py holds the shared file.
+
+## 9. A dataset on another file system below --root was in no report, and results beside it were called apart
+
+- **Where:** results.rs, below; main.rs, other_file_systems and results_gate; REFERENCE 12
+- **Found by:** A link below --root to another file system, with --results on that one.
+- **Defect:** Only --root and the endpoints were looked at.
+- **Fix:** Every dataset's and namespace's own directory, and a mount below it, is looked at;
+  one on another file system is named in the text and in the report's other_file_systems, and
+  the results are checked against it. No layout is refused for it. Links below a name's own
+  directory are not followed.
+- **Evidence:** results_dir::a_file_system_below_the_root_is_said_and_refused_the_results:
+  failed before, passes after.
