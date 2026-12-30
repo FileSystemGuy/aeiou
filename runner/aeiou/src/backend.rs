@@ -898,17 +898,18 @@ pub struct Mmap {
 
 impl Mmap {
     /// The descriptor's mapping and how much of it the reads may use, made or remade so it
-    /// covers `end` when the size the open knows does. The size is asked here only when the
-    /// open has not learned it.
-    fn mapping(&mut self, file: &OpenFile, end: usize) -> io::Result<(*mut u8, usize)> {
+    /// covers the size the open knows. The size is asked here only when the open has not
+    /// learned it.
+    fn mapping(&mut self, file: &OpenFile) -> io::Result<(*mut u8, usize)> {
         // SAFETY: a published mapping lives in `file.all` until the file is dropped
         let current = |p: *mut Mapping| if p.is_null() { None } else { Some(unsafe { ((*p).ptr, (*p).len) }) };
+        // (a size not known is asked, whatever an earlier mapping covers: after a truncation or a
+        // collapsed range the mapping reaches past the file's end, where a page is a SIGBUS; RC5)
         let covers = || {
             let known = file.size.load(Ordering::Acquire);
             match current(file.map.load(Ordering::Acquire)) {
                 // all the open knows of the file is mapped: the reads stop at that size
                 Some((ptr, len)) if known >= 0 && known as usize <= len => Some((ptr, known as usize)),
-                Some((ptr, len)) if known < 0 && end <= len => Some((ptr, len)),
                 None if known == 0 => Some((std::ptr::null_mut(), 0)),
                 _ => None,
             }
@@ -971,7 +972,7 @@ impl Backend for Mmap {
     fn read(&mut self, file: &OpenFile, buf: &mut [u8], offset: Option<i64>) -> io::Result<usize> {
         let Some(off) = offset else { return self.sync.read(file, buf, None) };
         let off = off as usize;
-        let (ptr, len) = self.mapping(file, off + buf.len())?;
+        let (ptr, len) = self.mapping(file)?;
         if off >= len {
             return Ok(0);
         }
@@ -1377,6 +1378,35 @@ mod tests {
         be.fallocate(&f, 8192, 4096, 0).unwrap();
         assert_eq!(be.read(&f, &mut buf, Some(8192)).unwrap(), 4096, "fallocate's zeros");
         assert_eq!(buf[0], 0);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file made shorter under its mapping and its size then not known: a read is of the file as
+    /// it is, not of the mapping made before (a SIGBUS, RC5).
+    #[test]
+    fn mmap_asks_a_shortened_file_its_size() {
+        use crate::ast::FallocFlag as F;
+        let d = scratch("mmap-shorter");
+        let mut buf = vec![0u8; 65536];
+        for collapse in [false, true] {
+            let mut be = BackendKind::Mmap.make(MmapMode::Fault, MmapConsume::Touch, &Default::default());
+            std::fs::write(d.join("f"), vec![1u8; 65536]).unwrap();
+            let f = be.open(&c(&d.join("f")), bits(&[OpenFlag::RDWR]), 0).unwrap();
+            assert_eq!(be.read(&f, &mut buf, Some(0)).unwrap(), 65536);
+            let left = if collapse {
+                match be.fallocate(&f, 4096, 8192, F::COLLAPSE_RANGE.bit()) {
+                    Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) => continue, // tmpfs has none
+                    r => r.unwrap(),
+                }
+                65536 - 8192
+            } else {
+                be.ftruncate(&f, 100).unwrap();
+                assert_eq!(be.write(&f, &[2u8; 4096], None).unwrap(), 4096);
+                4096
+            };
+            assert_eq!(be.read(&f, &mut buf, Some(0)).unwrap(), left, "collapsed: {collapse}");
+            assert_eq!(be.read(&f, &mut buf, Some(left as i64)).unwrap(), 0);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

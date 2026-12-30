@@ -2430,7 +2430,10 @@ the event loop of §8. The choices and what they leave open are `DESIGN_REVIEW.m
   syscalls the application never makes, timed as reads. Only an open read before the
   abstract asks its size costs one `fstat`, the backend's, inside its first read (the
   technique needs the length; `MmapStats::sized`). A write through the open extends the
-  size it knows, a truncation sets it; a read past that size returns what `pread` would at
+  size it knows, a truncation sets it, and after a write at the file's position or a collapsed or
+  inserted range, whose end the open does not know, the next read asks the size again whatever
+  its earlier mapping covers (2026-12-30, RC5: a read of a file collapsed under its mapping was a
+  SIGBUS); a read past that size returns what `pread` would at
   that size and asks nothing, and a file grown under the open is mapped again only after
   the abstract's next `fstat` learns it, as an application must.
   **The mapping belongs to the open file, not to the actor that reads** (2026-10-01,

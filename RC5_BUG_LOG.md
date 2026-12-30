@@ -1173,3 +1173,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Refused with the form the root takes and the root to give.
 - **Evidence:** The test's new lines failed before (`no request under --root s3://bkt`, nothing
   more) and pass after, for metrics and digest.
+
+## 99. A read of a file made shorter under its mapping was a SIGBUS
+
+- **Where:** runner/aeiou/src/backend.rs, Mmap::mapping
+- **Found by:** Backends review, B2: a file collapsed, then read, under --posix mmap
+- **Defect:** With the size not known (after a COLLAPSE_RANGE, or a write at the position after
+  an ftruncate) a read inside the old mapping used it without asking the size, and touched pages
+  past the end; since c3324dc5
+- **Fix:** A size that is not known is asked before any mapping is used
+- **Evidence:** backend::tests::mmap_asks_a_shortened_file_its_size: signal 7 before, passes
+  after
