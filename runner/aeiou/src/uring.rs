@@ -1362,7 +1362,10 @@ impl<E: Engine> Loop<E> {
         for (template, actor, count) in insts {
             self.add_instance(model, template, actor, count);
         }
-        let r = self.serve();
+        // a panic is this loop's error, as an actor thread's is: its caller sets the abort flag,
+        // so no other loop waits at a barrier for it, and the requests are drained below before
+        // their buffers go (2026-12-29, RC2)
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve())).unwrap_or_else(|p| Err(crate::run::panicked(p).context(format!("event loop {}", self.index))));
         self.sh.coord.unsubscribe(self.efd.as_raw_fd());
         // a loop that failed returns with its other tasks' requests still in the kernel
         let ids: Vec<u64> = (0..self.tasks.len()).filter(|&i| matches!(self.tasks[i].wait, Wait::Io)).map(|i| i as u64).collect();
@@ -2571,11 +2574,12 @@ mod tests {
         /// Before an op is issued.
         issuing: Box<dyn FnMut(&Op)>,
         waits: usize,
+        drained: Vec<u64>,
     }
 
     impl Fake {
         fn new() -> Self {
-            Fake { queued: Vec::new(), stamps: Default::default(), before: Box::new(|| ()), issuing: Box::new(|_| ()), waits: 0 }
+            Fake { queued: Vec::new(), stamps: Default::default(), before: Box::new(|| ()), issuing: Box::new(|_| ()), waits: 0, drained: Vec::new() }
         }
     }
 
@@ -2611,6 +2615,10 @@ mod tests {
         }
         fn submitted(&mut self, each: &mut dyn FnMut(u64, Instant)) {
             self.stamps.take(each);
+        }
+        fn drain(&mut self, ids: &[u64]) -> Result<()> {
+            self.drained = ids.to_vec();
+            Ok(())
         }
     }
 
@@ -2782,5 +2790,21 @@ mod tests {
             assert_eq!(sh.stats.lock().unwrap().ops, 20000);
             assert!(l.io.waits >= 9, "{} waits", l.io.waits);
         }
+    }
+
+    /// A loop that panics ends with an error, its requests drained (RC2 review: the panic went
+    /// up the thread, the abort flag stayed down, and another loop at a barrier waited forever).
+    #[test]
+    fn a_loop_that_panics_ends_with_an_error_and_drains() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+        let m = crate::testing::model(&doc(2, &format!(r#"[{{"stat":{{"file":{FILE}}}}}]"#)), 1);
+        let mut n = 0;
+        let mut l = super::Loop::with(sh, 0, Fake { issuing: Box::new(move |_| {
+            n += 1;
+            assert!(n < 2, "the second op");
+        }), ..Fake::new() }).unwrap();
+        let e = format!("{:#}", l.run(m, vec![("a", 0, 2), ("a", 1, 2)]).unwrap_err());
+        assert!(e.contains("event loop 0: panicked: the second op"), "{e}");
+        assert_eq!(l.io.drained, [0], "the first op was in flight");
     }
 }

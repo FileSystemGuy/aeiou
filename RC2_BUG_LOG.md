@@ -1536,3 +1536,12 @@ from the tag. A fix that moves a published number is not here until the user has
   buffers' first touch, came with its first op: 10 to 30 ms on a busy host.
 - **Fix:** Four threads are kept ready.
 - **Evidence:** Five tests of `sync` failed before; they pass eight times over after.
+
+## 147. An event loop that panicked left the abort flag down and its requests in the kernel
+
+- **Where:** `runner/aeiou/src/uring.rs`; `run.rs`.
+- **Found by:** Review of the error paths.
+- **Defect:** The panic went out of `run`, the other actors not told and the kernel still
+  writing into buffers let go.
+- **Fix:** It is an error like another: the others are told, and the requests waited for.
+- **Evidence:** The panic left `run` before; an error, with nothing in flight, after.
