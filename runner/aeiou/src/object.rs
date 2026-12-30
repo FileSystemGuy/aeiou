@@ -111,6 +111,46 @@ pub fn errno_of(e: &io::Error) -> Option<i32> {
     e.raw_os_error().or_else(|| e.get_ref().and_then(|i| i.downcast_ref::<ObjectError>()).map(|o| o.errno))
 }
 
+/// What a request is given when the work it is for has been stopped (Ctrl-C, another host's
+/// failure): a request has no deadline (`runner/REFERENCE.md` §16, *Timeouts and retries*), so a
+/// store that never answers would otherwise hold the process. The aborts of the uploads a run
+/// leaves have as long.
+pub const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+thread_local! {
+    static STOPS: std::cell::RefCell<Vec<Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// From here on, once `stop` is set, this thread's requests (`block`: a listing, a manifest, a
+/// datagen's object; not a run's ops, which end with the run) have `STOP_WAIT` to be answered.
+pub fn stop_with(stop: Arc<std::sync::atomic::AtomicBool>) {
+    STOPS.with(|s| s.borrow_mut().push(stop));
+}
+
+/// A new flag, not set, that stops this thread's requests (`stop_with`).
+pub fn stop_flag() -> Arc<std::sync::atomic::AtomicBool> {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    stop_with(stop.clone());
+    stop
+}
+
+/// The request `block` stopped waiting for.
+#[derive(Debug)]
+pub struct Unanswered;
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the object store did not answer a request within {} s of the stop", STOP_WAIT.as_secs())
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+/// `e` is a request given up on because its work was stopped, which is no failure of its own.
+pub fn unanswered(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<io::Error>().and_then(|e| e.get_ref()).is_some_and(|i| i.is::<Unanswered>()))
+}
+
 /// A file of the abstract that lives in an object store, as an actor holds it open: the
 /// store, the key's part below the endpoint's prefix, and, when it was opened for writing,
 /// its upload (`None` inside while an op of the handle has it on the runtime), and whether
@@ -133,7 +173,7 @@ impl Handle {
     }
 }
 
-pub use imp::{block, quiesce, set_threads, spawn, threads, Parts, Reader, Spawned, Store, Upload};
+pub use imp::{block, aborts, block_until, quiesce, set_threads, spawn, threads, Parts, Reader, Spawned, Store, Upload};
 
 /// The requests of the process's engine that the store or the connection failed in a way
 /// `object_store` sends again (`runner/REFERENCE.md` §16, *Timeouts and retries*), by cause:
@@ -224,7 +264,11 @@ pub(crate) fn issue(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a
     let sink = if op.kind == crate::vm::OpKind::Read { Some(Sink::Lent(rbuf.slice(op.issue_len() as usize)?)) } else { None };
     match start(store, rest, sh, a, op, sink, made) {
         Step::Done(r) => r,
-        Step::Send(f) => settle(a, op, block(f)).0,
+        // a run that failed or was stopped does not wait for the store, as an event loop does not
+        Step::Send(f) => match block_until(f, &sh.aborted) {
+            Some(answer) => settle(a, op, answer).0,
+            None => Err(io::Error::other(format!("run aborted while the store had not answered the {} of {}", op.kind.name(), op.path))),
+        },
     }
 }
 
@@ -494,10 +538,45 @@ mod imp {
         })
     }
 
+    /// How often a waiting thread looks at what may stop it.
+    const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
     /// Run `f` on the runtime, the calling thread waiting for it (never one of the
-    /// runtime's own threads, where `block_on` panics).
-    pub fn block<F: std::future::Future>(f: F) -> F::Output {
-        runtime().handle().block_on(f)
+    /// runtime's own threads, where `block_on` panics), or, once `stop` is so, dropping it where
+    /// it is (`None`) and waiting for the abort of an upload it held.
+    fn wait<F: std::future::Future>(f: F, stop: impl Fn() -> bool) -> Option<F::Output> {
+        let r = runtime().handle().block_on(async {
+            let stopped = async {
+                while !stop() {
+                    tokio::time::sleep(LOOK).await;
+                }
+            };
+            match futures::future::select(std::pin::pin!(f), std::pin::pin!(stopped)).await {
+                futures::future::Either::Left((r, _)) => Some(r),
+                futures::future::Either::Right(_) => None,
+            }
+        });
+        if r.is_none() {
+            aborts();
+        }
+        r
+    }
+
+    /// `f`, an op's request: its answer, or `None` when `stop` was set first.
+    pub fn block_until<F: std::future::Future>(f: F, stop: &std::sync::atomic::AtomicBool) -> Option<F::Output> {
+        wait(f, || stop.load(Ordering::Relaxed))
+    }
+
+    /// `f`, any other request of this thread's: its answer, or `Unanswered` when what it is for
+    /// was stopped (`stop_with`) and `STOP_WAIT` has passed since, or since it was begun.
+    pub fn block<T, E: From<io::Error>>(f: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
+        let stops = super::STOPS.with(|s| s.borrow().clone());
+        if stops.is_empty() {
+            return runtime().handle().block_on(f);
+        }
+        let since = std::cell::OnceCell::new();
+        let stop = || stops.iter().any(|s| s.load(Ordering::Relaxed)) && since.get_or_init(std::time::Instant::now).elapsed() >= super::STOP_WAIT;
+        wait(f, stop).unwrap_or_else(|| Err(io::Error::other(super::Unanswered).into()))
     }
 
     /// Tasks on the runtime that hold an upload: an op `spawn`ed by an event loop, and the
@@ -561,6 +640,15 @@ mod imp {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         true
+    }
+
+    /// Wait `STOP_WAIT` at most for the aborts of the uploads a failed or stopped run held, and
+    /// say so, once, when some are not done; nothing waits for them after that.
+    pub fn aborts() {
+        static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LEFT.load(Ordering::Relaxed) && !quiesce(super::STOP_WAIT) && !LEFT.swap(true, Ordering::Relaxed) {
+            crate::eprintln_or_drop!("warning: the object engine's uploads were not all aborted within {} s; the store may keep parts of them (an incomplete multipart upload)", super::STOP_WAIT.as_secs());
+        }
     }
 
     /// The part buffers of this thread's uploads (an actor's thread, or an event loop's):
@@ -735,18 +823,16 @@ mod imp {
     }
 
     /// Abort `up`, an upload no one will finish: on one of the runtime's own threads (an
-    /// answer no loop took, an op its loop cancelled), where `block_on` panics, the abort goes
-    /// on the runtime, counted for `quiesce`; elsewhere it is waited for.
+    /// answer no loop took, an op its loop cancelled) the abort goes on the runtime, counted for
+    /// `quiesce`; elsewhere it is waited for too (`aborts`).
     fn abort_dropped(mut up: Box<dyn MultipartUpload>) {
-        match tokio::runtime::Handle::try_current() {
-            Ok(h) => {
-                let pending = Pending::new();
-                drop(h.spawn(async move {
-                    let _ = up.abort().await;
-                    drop(pending);
-                }))
-            }
-            Err(_) => drop(block(up.abort())),
+        let pending = Pending::new();
+        drop(runtime().spawn(async move {
+            let _ = up.abort().await;
+            drop(pending);
+        }));
+        if tokio::runtime::Handle::try_current().is_err() {
+            aborts();
         }
     }
 
@@ -1301,9 +1387,13 @@ mod imp {
                 return Ok(self.put(rest, make(0, size)?)?);
             }
             let key = self.key(rest)?;
+            // held as a run's upload is, so one dropped on the way (`block`) is aborted
+            let mut up = Upload { s3: self.s3.clone(), key, show, part: part as usize, buf: None, written: 0, multi: None, parts: 0 };
             block(async {
-                let mut up = self.s3.put_multipart(&key).await.map_err(|e| io_err(&show, e))?;
-                send_parts(up.as_mut(), size, part, &show, &mut make).await
+                up.multi = Some(begin(&up.s3, &up.key, &up.show).await?);
+                let r = send_parts(up.multi.as_mut().expect("begun").as_mut(), size, part, &up.show, &mut make).await;
+                up.multi = None;
+                r
             })
         }
     }
@@ -1564,9 +1654,15 @@ mod imp {
 
     const NONE: &str = "no object engine in this build, so no op of one";
 
-    pub fn block<F: std::future::Future>(_: F) -> F::Output {
+    pub fn block<T, E: From<io::Error>>(_: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
         unreachable!("{NONE}")
     }
+
+    pub fn block_until<F: std::future::Future>(_: F, _: &std::sync::atomic::AtomicBool) -> Option<F::Output> {
+        unreachable!("{NONE}")
+    }
+
+    pub fn aborts() {}
 
     pub fn spawn(_: Fut<'static, super::Answer>, _: Box<dyn FnOnce(super::Answer) + Send>) -> Spawned {
         unreachable!("{NONE}")

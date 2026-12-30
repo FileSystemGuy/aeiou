@@ -991,9 +991,6 @@ struct Objects {
     target: usize,
 }
 
-/// How long a loop that failed waits for the aborts of the uploads its ops held.
-const ABORT_WAIT: Duration = Duration::from_secs(10);
-
 impl Drop for Objects {
     fn drop(&mut self) {
         if self.in_flight == 0 {
@@ -1002,9 +999,7 @@ impl Drop for Objects {
         for (_, s) in self.spawned.drain(..) {
             s.cancel();
         }
-        if !crate::object::quiesce(ABORT_WAIT) {
-            crate::eprintln_or_drop!("warning: the object engine's uploads were not all aborted within {} s; the store may keep parts of them (an incomplete multipart upload)", ABORT_WAIT.as_secs());
-        }
+        crate::object::aborts();
     }
 }
 

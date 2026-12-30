@@ -161,6 +161,12 @@ impl std::fmt::Display for Halted {
 
 impl std::error::Error for Halted {}
 
+/// `e` says what it was doing was left because the datagen is stopping, no failure: between two
+/// blocks or parts, or in a request the store did not answer.
+fn left(e: &anyhow::Error) -> bool {
+    e.is::<Halted>() || crate::object::unanswered(e)
+}
+
 /// The coordinator of a datagen on several hosts: this rank's client, and rank 0's server.
 pub struct Hosts<'a> {
     pub tcp: &'a Tcp,
@@ -1164,6 +1170,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                         let fail = &fail;
                         let failed = &failed;
                         s.spawn(move || {
+                            crate::object::stop_with(mode.halt.clone());
                             let mut filler = Filler::new(spec.compress);
                             let mut units = payload::Units::new(dedupe, *spf == 1);
                             let mut buf = Aligned::new();
@@ -1274,7 +1281,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                                     })();
                                     if let Err(e) = r {
                                         // a file left because the datagen is stopping is not done, and no failure
-                                        if !e.is::<Halted>() {
+                                        if !left(&e) {
                                             fail(e);
                                         }
                                         whole = false;
@@ -1306,7 +1313,9 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                                         Ok(())
                                     })();
                                     if let Err(e) = sent {
-                                        fail(e);
+                                        if !left(&e) {
+                                            fail(e);
+                                        }
                                         break;
                                     }
                                     let mut at = cursor.lock().unwrap();
@@ -1926,7 +1935,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         }
         checked.push((meta, name, container, root, object));
     }
-    let halt = Arc::new(AtomicBool::new(false));
+    let halt = crate::object::stop_flag();
     // the state: its roots looked at, and this host's share of it planned, by every host together
     let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
     let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt.clone(), ..Default::default() });
@@ -2244,20 +2253,19 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut verdict = None;
     let mut written = Vec::new();
     let phase: Result<()> = std::thread::scope(|s| {
+        let stops = halt.clone();
         let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
-        s.spawn(move || loop {
-            match stopped.recv_timeout(opts.progress) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Err(e) = ticker.tick(log_m, false) {
-                        // a write was lost: the writers stop, and the flush after them says why
-                        if plans.iter().any(|p| p.flushes.lock().unwrap().lost.is_some()) {
-                            halt.store(true, Ordering::Relaxed);
-                            break;
-                        }
-                        let _ = writeln!(log_m.lock().unwrap(), "  progress: {e:#}");
+        s.spawn(move || {
+            crate::object::stop_with(stops);
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(opts.progress) {
+                if let Err(e) = ticker.tick(log_m, false) {
+                    // a write was lost: the writers stop, and the flush after them says why
+                    if plans.iter().any(|p| p.flushes.lock().unwrap().lost.is_some()) {
+                        halt.store(true, Ordering::Relaxed);
+                        break;
                     }
+                    let _ = writeln!(log_m.lock().unwrap(), "  progress: {e:#}");
                 }
-                _ => break,
             }
         });
         // Ctrl-C here reaches every host through rank 0; a halt or a failure anywhere stops

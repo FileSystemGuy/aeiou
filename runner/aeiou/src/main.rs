@@ -1507,7 +1507,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
         (Some(addr), Some((flag, n, at))) if early && further => {
             // the same change of the same root on every host; the manifest is rank 0's
             let identity = serde_json::json!({(aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"), "op": &flag[2..], "count": n, "root": at});
-            let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], Arc::new(AtomicBool::new(false)))?;
+            let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], aeiou::object::stop_flag())?;
             writeln!(stdout(), "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, rank, ranks, &aeiou::canon::sha256_hex(&identity)[..16])?;
             Some(t)
         }
@@ -1641,7 +1641,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
                     "seed": state_seed,
                 });
                 let hash = aeiou::canon::sha256_hex(&identity);
-                let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], Arc::new(AtomicBool::new(false)))?;
+                let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], aeiou::object::stop_flag())?;
                 writeln!(out, "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, rank, ranks, &hash[..16])?;
                 out.flush()?;
                 Some(t)
@@ -2475,6 +2475,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         _ => (Arc::new(Local::new(&participants)), None),
     };
     *RUN_STOP.lock().unwrap_or_else(|p| p.into_inner()) = Some((coord.clone(), aborted.clone()));
+    aeiou::object::stop_with(aborted.clone());
     let mut opts = opts;
     // a refusal here reaches the other hosts as any failure of the run does, below
     let r = (|| -> Result<()> {

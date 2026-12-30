@@ -983,3 +983,18 @@ number is not here until the user has accepted it.
 - **Fix:** The last file of the count the change was going to is written again too.
 - **Evidence:** a_shrink_settled_at_the_old_count_writes_the_short_file_whole_again: one object
   short before, the corpus equal after.
+
+## 79. A store that does not answer held a stopped host for ever
+
+- **Where:** object.rs, issue, block, block_until, abort_dropped, put_parts; uring.rs;
+  datagen.rs; main.rs; REFERENCE 16
+- **Found by:** A proxy that takes a request and never answers, then Ctrl-C or the other host's
+  end.
+- **Defect:** Under --s3 blocking and in every datagen the thread waiting for an answer looked
+  at nothing else, so a stop did not end the host; an abort of an upload was waited for without
+  a bound.
+- **Fix:** An op's request is dropped when the run is stopped; any other has 10 s from the stop;
+  the aborts 10 s in all. No request gets a deadline of its own.
+- **Evidence:** a_stop_ends_a_host_whose_store_does_not_answer: a held read and part stayed
+  until killed at 60 s before; reads, parts, and listings under both APIs, rank 0 gone, and a
+  datagen's file and part end after.

@@ -128,7 +128,12 @@ pub(crate) fn minio(test: &str) -> Minio {
 
 /// A request for `path` on the server, signed with the test's credentials; fails on an HTTP error.
 pub(crate) fn curl(m: &Minio, path: &str, args: &[&str]) -> Output {
-    Command::new("curl").args(["-sf", "--aws-sigv4", "aws:amz:us-east-1:s3", "--user", &format!("{USER}:{}", m.secret)]).args(args).arg(format!("{}{path}", m.url)).env_remove("http_proxy").output().unwrap()
+    curl_at(&m.url, &m.secret, path, args)
+}
+
+/// `curl` to a server by its URL and secret, for a thread that does not hold its `Minio`.
+fn curl_at(url: &str, secret: &str, path: &str, args: &[&str]) -> Output {
+    Command::new("curl").args(["-sf", "--aws-sigv4", "aws:amz:us-east-1:s3", "--user", &format!("{USER}:{secret}")]).args(args).arg(format!("{url}{path}")).env_remove("http_proxy").output().unwrap()
 }
 
 /// `aeiou` with the store of `m` in its environment (none when `m` is `None`).
@@ -1417,6 +1422,12 @@ enum Act {
     Reset,
     /// Send it on, and half of its answer's body back, then close.
     Cut,
+    /// Send it on, take its answer, and close with none of it sent back.
+    Lose,
+    /// Send it on, and answer here, 500, whatever its answer.
+    Fail,
+    /// Keep it, with nothing sent on and no answer, for as long as the client waits.
+    Hold,
     /// Answer it here, 200 with this body.
     Say(&'static str),
 }
@@ -1460,7 +1471,11 @@ fn reading_proxy(m: &Minio, act: impl Fn(&str, &str) -> Act + Send + Sync + 'sta
                     match act {
                         Act::Reset => return None,
                         Act::Say(b) => return write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{b}", b.len()).ok(),
-                        Act::Pass | Act::Cut => {}
+                        Act::Hold => {
+                            let _ = from_c.read(&mut [0u8]);
+                            return None;
+                        }
+                        Act::Pass | Act::Cut | Act::Lose | Act::Fail => {}
                     }
                     s.write_all(h.as_bytes()).ok()?;
                     s.write_all(&body).ok()?;
@@ -1483,9 +1498,14 @@ fn reading_proxy(m: &Minio, act: impl Fn(&str, &str) -> Act + Send + Sync + 'sta
                         back.resize(at + header(&h, "content-length").map_or(0, |v| v.parse().unwrap()), 0);
                         from_s.read_exact(&mut back[at..]).ok()?;
                     }
-                    if let Act::Cut = act {
-                        let _ = c.write_all(&back[..at + (back.len() - at) / 2]);
-                        return None;
+                    match act {
+                        Act::Cut => {
+                            let _ = c.write_all(&back[..at + (back.len() - at) / 2]);
+                            return None;
+                        }
+                        Act::Lose => return None,
+                        Act::Fail => return c.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n").ok(),
+                        _ => {}
                     }
                     c.write_all(&back).ok()
                 })()
@@ -1759,4 +1779,109 @@ fn servers_started_at_once_answer_their_own() {
         let got: Vec<String> = (0..20).map(|_| code(m, "GET")).collect();
         assert!(got.iter().all(|c| c == "200"), "{}: {got:?}", m.url);
     }
+}
+
+/// The request that completes a multipart upload.
+fn completes(line: &str) -> bool {
+    line.starts_with("POST ") && line.contains("?uploadId=")
+}
+
+/// A store that takes a request and never answers it holds the op, and a stop still ends the
+/// host: Ctrl-C, or another host's failure, whichever API the run uses, in the listing before the
+/// gate and in a datagen too (RC4 review: under `--s3 blocking`, and in every datagen, the host
+/// stayed until it was killed, and with it Ctrl-C's report).
+#[test]
+fn a_stop_ends_a_host_whose_store_does_not_answer() {
+    let m = minio("a_stop_ends_a_host_whose_store_does_not_answer");
+    let dir = tmpdir("held");
+    let read = r#"{"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}"#;
+    let ast = on_objects(&dir, "held", &format!("{}, {read}", put_object(4096)));
+    let parts = on_objects(&dir, "parts", &put_object(11 << 20));
+    let gen = object_variant("file_per_sample", &["train"], &dir);
+    let start = |url: &str, args: &[&str]| -> Child {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(args).args(["--root", dir.join("root").to_str().unwrap()]);
+        c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+        c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap()
+    };
+    let held = |lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, is: fn(&str) -> bool| {
+        let t = std::time::Instant::now();
+        while !lines.lock().unwrap().iter().any(|l| is(l)) {
+            assert!(t.elapsed() < Duration::from_secs(60), "the request never came: {:?}", lines.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // its status and stderr, and how long it took; killed when it stays a minute
+    let ended = |mut c: Child| -> (Option<i32>, String, Duration) {
+        let t = std::time::Instant::now();
+        while c.try_wait().unwrap().is_none() {
+            if t.elapsed() > Duration::from_secs(60) {
+                let _ = c.kill();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let o = c.wait_with_output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).to_string(), t.elapsed())
+    };
+    let int = |c: &Child| assert_eq!(unsafe { libc::kill(c.id() as i32, libc::SIGINT) }, 0);
+    let is_get: fn(&str) -> bool = |l| l.starts_with("GET ") && l.ends_with("/f0");
+    let is_part: fn(&str) -> bool = |l| l.contains("partNumber=2");
+    let is_list: fn(&str) -> bool = |l| l.starts_with("GET ") && l.contains("list-type=2");
+    let is_put: fn(&str) -> bool = |l| l.starts_with("PUT ") && !l.contains(".aeiou");
+    let mut late = Vec::new();
+    for s3 in ["blocking", "async"] {
+        for (what, ast, is) in [("read", &ast, is_get), ("part", &parts, is_part), ("list", &ast, is_list)] {
+            let (url, lines) = reading_proxy(&m, move |l, _| if is(l) { Act::Hold } else { Act::Pass });
+            let at = format!("o=s3://bench/held-{s3}-{what}");
+            let c = start(&url, &["run", ast.to_str().unwrap(), "--replicas", "1", "--s3", s3, "--object-part-mib", "5", "--endpoint", &at]);
+            held(&lines, is);
+            int(&c);
+            let (code, err, took) = ended(c);
+            if code != Some(130) || took > Duration::from_secs(20) || !err.contains("interrupted (SIGINT)") {
+                late.push(format!("run --s3 {s3}, {what} held: {code:?} after {took:?}: {err}"));
+            }
+            if open_uploads(&m, &format!("held-{s3}-{what}/f0")) != 0 {
+                late.push(format!("run --s3 {s3}, {what} held: its upload is left on the store"));
+            }
+        }
+        // another host's failure: rank 0 gone while this one's read is held
+        let (url, lines) = reading_proxy(&m, move |l, _| if is_get(l) { Act::Hold } else { Act::Pass });
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (coord, at) = (format!("127.0.0.1:{port}"), format!("o=s3://bench/held-{s3}-gone"));
+        let two = dir.join("two.ast.json");
+        std::fs::write(&two, std::fs::read_to_string(&ast).unwrap().replace(r#""fields": {"k": 0}"#, r#""fields": {"k": {"actor": "id"}}"#)).unwrap();
+        let mut hosts: Vec<Child> = ["0", "1"]
+            .iter()
+            .map(|r| start(&url, &["run", two.to_str().unwrap(), "--replicas", "2", "--s3", s3, "--ranks", "2", "--rank", r, "--coordinator", &coord, "--endpoint", &at]))
+            .collect();
+        held(&lines, |l| l.starts_with("GET ") && l.ends_with("/f1"));
+        let mut one = hosts.pop().unwrap();
+        hosts[0].kill().unwrap();
+        let _ = hosts[0].wait();
+        std::thread::sleep(Duration::from_millis(10));
+        let _ = one.try_wait();
+        let (code, err, took) = ended(one);
+        if code != Some(1) || took > Duration::from_secs(20) {
+            late.push(format!("run --s3 {s3}, rank 0 gone: {code:?} after {took:?}: {err}"));
+        }
+    }
+    for (what, size, is) in [("file", "20000", is_put), ("part", "40000000", is_part)] {
+        let (url, lines) = reading_proxy(&m, move |l, _| if is(l) { Act::Hold } else { Act::Pass });
+        let at = format!("train=s3://bench/heldgen-{what}");
+        let median = format!("sample_median={size}");
+        let mut args = vec!["datagen", gen.to_str().unwrap(), "--endpoint", &at];
+        let small = crate::common::file_per_sample_args();
+        args.extend(small.iter().map(String::as_str));
+        args.extend(["--param", "samples=2", "--param", &median, "--writers", "2"]);
+        let c = start(&url, &args);
+        held(&lines, is);
+        int(&c);
+        let (code, err, took) = ended(c);
+        let m: serde_json::Value = serde_json::from_slice(&curl(&m, &format!("/bench/heldgen-{what}/.aeiou-dataset.json"), &[]).stdout).unwrap();
+        if code != Some(130) || took > Duration::from_secs(30) || m["progress"]["stopped"].is_null() {
+            late.push(format!("datagen, {what} held: {code:?} after {took:?}: {err}\n{m}"));
+        }
+    }
+    assert!(late.is_empty(), "{}", late.join("\n"));
 }
