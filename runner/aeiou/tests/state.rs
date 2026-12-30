@@ -1401,3 +1401,28 @@ fn two_hosts_each_own_a_root() {
     let got = two("run", &s(&run), &ep);
     assert!(got.iter().any(|(ok, out)| !ok && out.contains("state_fills")), "{got:?}");
 }
+
+/// A state moved to another `--compress` is written again: its files' bytes are the ratio's, not
+/// only its manifest (RC3 review: every file at one size and seed was given its times only, and a
+/// run at the new ratio took it).
+#[test]
+fn a_state_moved_to_another_compression_is_written_again() {
+    let p = plan(1, &[]);
+    let make = |root: &Path, compress: u64| {
+        let endpoints = aeiou::endpoint::Endpoints::default();
+        let place = Place { root, endpoints: &endpoints, writers: 2, compress };
+        state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut std::io::sink()).unwrap_or_else(|e| panic!("{e:#}")).lines
+    };
+    let bytes = |root: &Path| snapshot(root).into_iter().map(|(p, s)| (p, (s.0, s.1))).collect::<BTreeMap<_, _>>();
+    let (moved, fresh) = (common_tmp("ratio"), common_tmp("ratiofresh"));
+    make(&moved, 1);
+    make(&fresh, 4);
+    let lines = make(&moved, 4);
+    assert_eq!(bytes(&moved), bytes(&fresh), "{lines:?}");
+    assert_eq!(manifest(&moved)["plan"]["compress"], 4);
+    // at one ratio nothing is written, and back at the first the bytes are its own
+    assert!(make(&moved, 4)[0].contains("0 written"));
+    make(&moved, 1);
+    holds(&moved, &table(&p));
+}
+

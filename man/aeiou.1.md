@@ -200,7 +200,7 @@ start, written oldest first, with `.aeiou-state.json` at each root naming the pl
 command resets a root a run left dirty (`.aeiou-state.dirty`), from the order log in the run's
 directory the marker names, so keep that directory until then; without it every path the plan
 names is checked, with a warning. Given another plan (more replicas, another window, another
-seed), it writes and unlinks only the difference. The space the state needs is checked with the
+seed), it writes and unlinks only the difference; at another **--compress**, every file. The space the state needs is checked with the
 datasets'. A state whose datagen was stopped or killed is finished by the same command again, or
 moved to another plan by that plan's; no run starts from it before. Datasets already whole there are
 kept, so the state alone is reset. A root with entries and no manifest is

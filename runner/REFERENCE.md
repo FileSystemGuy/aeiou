@@ -1619,7 +1619,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   for an empty root, rebuilt from the manifest's parameters, seed, and replicas, the abstract the
   same by hash), except the paths R the run that left it dirty named. A path in R is made T's,
   written or unlinked; any other is written when T has it and C does not or has it at another size
-  or seed, unlinked when C has it and T does not, and given T's times only when both hold it alike.
+  or seed, or was made at another `--compress` (since 2026-12-29: until then a state moved to another
+  ratio kept its bytes under a manifest of the new one, which no later command can tell; empty a root
+  so moved, or move it to a third ratio and back), unlinked when C has it and T does not, and given T's times only when both hold it alike.
   R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
   makes, a log that ends early ending it; since 2026-12-29 a
   log that is missing, empty, or cut, or that ends early in a run one of whose hosts left no

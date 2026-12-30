@@ -407,3 +407,14 @@ user has accepted it.
 - **Fix:** Each server has a loopback address of its own, across processes.
 - **Evidence:** Servers started at once fail before, 20 of 20 answer after. That this was CI's
   cause is probable, not proven.
+
+## 41. A state moved to another `--compress` kept its bytes under a manifest of the new ratio
+
+- **Where:** `runner/aeiou/src/state.rs`, `plan`; REFERENCE.
+- **Found by:** Second reading of the planner and the state, a state moved by each field of its
+  plan.
+- **Defect:** The ratio is in no entry of the files' table, so every file was given its times
+  only, and `aeiou run --write-compress` took the root.
+- **Fix:** A change of it rewrites every file. A root an older aeiou mislabelled cannot be told:
+  empty it, or move it to a third ratio and back.
+- **Evidence:** `0 written, 3 given their times only` before; the bytes of a fresh root after.

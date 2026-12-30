@@ -18,7 +18,7 @@
 //! (from its order log; without it, every path the ideal plan names, with a warning). A path in
 //! R is made T's (written, or unlinked); any other is written when T has it and C has it
 //! otherwise, unlinked when C has it and T does not, and only given T's times when both have it
-//! at one size and seed. On a root several hosts share, "T" in "unlinked" is every host's table and R
+//! at one size and seed, and C was made at T's `--compress` (a file's bytes are made of the three). On a root several hosts share, "T" in "unlinked" is every host's table and R
 //! every host's run (`agree`). No tree walk, ever (§3.94 item 2).
 //!
 //! **The manifest** `.aeiou-state.json` at each root records the plan's identity (the
@@ -1136,7 +1136,8 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
                 return Ok(None);
             }
             let old = &olds[&key];
-            let unfinished = unfinished || earlier;
+            // nor are its bytes those of another ratio, which nothing in the tables says
+            let unfinished = unfinished || earlier || plan["compress"] != ident["compress"];
             for (p, e) in old.files.iter().filter(|(p, _)| root_of(&roots, p) == Some(r.as_str())) {
                 if unfinished {
                     named.insert(p.clone());
