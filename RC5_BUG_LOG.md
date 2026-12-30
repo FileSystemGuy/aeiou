@@ -1430,3 +1430,15 @@ A fix that moves a published number is not here until the user has accepted it.
   requests only in the library's log and 1 only in the audit; after, the two agree on every
   request and on both byte sums (200,400 read, 6,005,084 written), over HTTP; over TLS on every
   request.
+
+## 122. Requests and answers that did not begin a call were lost with no word
+
+- **Where:** the same three files
+- **Found by:** Review: pipelined requests, a head in pieces
+- **Defect:** A second head in one call, or one in pieces, was not seen, and later answers went
+  to the wrong requests.
+- **Fix:** Every head is followed by its message's length; what still cannot be seen is known by
+  the bytes that went, counted (answers_not_seen, requests_not_seen) and said, and shifts no
+  other answer.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library: 4 requests for 6, two
+  answers crossed. Green, with unit tests of the pairing.

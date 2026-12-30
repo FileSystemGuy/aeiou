@@ -9542,6 +9542,14 @@ Choices made in the building, each the simpler of two:
   duplicate, a descriptor past 65,536) or the body has no stated length, a head sent before the
   request's answer came is its body's. After the answer it is a request, whatever the count:
   bytes may have gone by a call that is not hooked (`sendfile`).)*
+  *(2026-12-30: heads that begin neither a write nor a read are seen where the message before
+  them states its length: requests pipelined in one write, their answers in one read, an answer
+  that follows the end of another's body. One that comes in pieces, or behind a body of no
+  stated length, is not, and it shifted every later answer on its connection. The counts show
+  it: bytes received past the last answer when the next request is sent were an answer
+  (`answers_not_seen`), bytes sent past the last request's body a request
+  (`requests_not_seen`), and neither takes another's; the capture warns. A `CONNECT` through a
+  proxy waits for its answer and is no request of `requests.jsonl`.)*
 - *The readers.* A capture directory is read as its `trace.txt` when every `--root` is a
   directory (absolute, beginning with `.`, or existing) and as its `requests.jsonl` when
   every one names a bucket; both kinds at once is a usage error. The record's `command.cwd`

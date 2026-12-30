@@ -569,3 +569,32 @@ for n in (1000, 2000, 3000):
     assert_eq!(answers(&q), want, "{rec}");
     assert_eq!((rec["requests"]["heads_in_bodies"].as_u64(), rec["requests"]["responses_unpaired"].as_u64()), (Some(2), Some(0)), "{}", rec["requests"]);
 }
+
+/// Requests pipelined in one write and answered in one read are each seen; a request, or an
+/// answer, that comes a byte at a time is not, which is counted and said, and the answers after
+/// it are still their own requests'.
+#[test]
+fn a_head_the_library_cannot_see_is_said_and_shifts_no_other_s_answer() {
+    let script = r#"def serve():
+    for _ in range(2): threading.Thread(target=answer, args=(srv.accept()[0],), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+req = lambda *names: b''.join(b'GET /b/%s HTTP/1.1\r\nHost: h\r\n\r\n' % n for n in names)
+def whole(c, name, by=65536):
+    want = len(head(b'/b/' + name)) + int(re.search(rb'(\d*)$', name).group(1) or 0); got = 0
+    while got < want: got += len(c.recv(min(by, want - got)))
+c = socket.create_connection(('127.0.0.1', port))
+c.sendall(req(b'p-10', b'q-20', b'r-30')); time.sleep(0.3)
+want = sum(len(head(b'/b/' + n)) + k for n, k in ((b'p-10', 10), (b'q-20', 20), (b'r-30', 30)))
+assert len(c.recv(65536)) == want
+for name, sent, read in ((b's-5', 99, 1), (b't-6', 99, 65536), (b'u-7', 1, 65536), (b'v-8', 99, 65536)):
+    r = req(name)
+    for i in range(0, len(r), sent): c.sendall(r[i:i + sent])
+    whole(c, name, read)
+"#;
+    let (_d, rec, q, said) = python("unseen", script, &[]);
+    let t = |k: &'static str| (k, Some(k));
+    assert_eq!(answers(&q), [t("/b/p-10"), t("/b/q-20"), t("/b/r-30"), ("/b/s-5", None), t("/b/t-6"), t("/b/v-8")], "{}", rec["requests"]);
+    let r = &rec["requests"];
+    assert_eq!((r["answers_not_seen"].as_u64(), r["requests_not_seen"].as_u64(), r["responses_unpaired"].as_u64()), (Some(1), Some(1), Some(1)), "{r}");
+    assert!(said.contains("WARNING: requests.jsonl: 1 answer(s) whose head was not seen"), "{said}");
+}

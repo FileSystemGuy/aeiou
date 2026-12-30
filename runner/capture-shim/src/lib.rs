@@ -20,7 +20,7 @@ pub const LOOK: usize = aeiou_interpose::pool::SIZE;
 /// The most of a head's text kept.
 pub const KEPT: usize = 2048;
 
-const METHODS: [&[u8]; 7] = [b"GET ", b"PUT ", b"HEAD ", b"POST ", b"DELETE ", b"OPTIONS ", b"PATCH "];
+const METHODS: [&[u8]; 8] = [b"GET ", b"PUT ", b"HEAD ", b"POST ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT "];
 
 /// The headers kept, by their whole names: one a store or an SDK invents is dropped until it is
 /// known to hold no secret (a rule on the prefix `x-amz-` kept `x-amz-s3session-token`). Those
@@ -69,24 +69,17 @@ fn named(name: &[u8], list: &[&str]) -> bool {
 /// line that ends without the protocol's name is a body's or another protocol's; one whose end
 /// is not here may be a request's.
 pub fn starts_head(dir: u8, data: &[u8]) -> bool {
+    may_start_head(dir, data)
+        && (dir != aeiou_interpose::capture::SENT || data[..data.len().min(LOOK)].iter().position(|&c| c == b'\n').is_none_or(|e| data[..e].windows(8).any(|w| w == b" HTTP/1.")))
+}
+
+/// `starts_head` by the first 8 bytes.
+pub fn may_start_head(dir: u8, data: &[u8]) -> bool {
     if dir == aeiou_interpose::capture::SENT {
         METHODS.iter().any(|m| data.starts_with(m))
-            && data[..data.len().min(LOOK)].iter().position(|&c| c == b'\n').is_none_or(|e| data[..e].windows(8).any(|w| w == b" HTTP/1."))
     } else {
         data.starts_with(b"HTTP/1.")
     }
-}
-
-/// Where the bytes after the informational response `data` begins (`HTTP/1.1 100 Continue`, a
-/// 103) start: a server's final response can arrive in the same read. `None` for a final
-/// response, a 101 among them (no other follows it), and for a head whose end is not here.
-pub fn after_informational(data: &[u8]) -> Option<usize> {
-    let code = data.strip_prefix(b"HTTP/1.")?.get(1..)?.strip_prefix(b" 1")?;
-    let informational = code.len() > 2 && code[..2].iter().all(u8::is_ascii_digit) && !code[2].is_ascii_digit() && &code[..2] != b"01";
-    if !informational {
-        return None;
-    }
-    data[..data.len().min(LOOK)].windows(4).position(|w| w == b"\r\n\r\n").map(|e| e + 4)
 }
 
 /// Where a head's kept text goes: at most `cap` bytes, into `buf`, or only counted.
@@ -178,6 +171,26 @@ pub fn head_length(data: &[u8]) -> usize {
     data[..data.len().min(LOOK)].windows(4).position(|w| w == b"\r\n\r\n").map_or(0, |e| e + 4)
 }
 
+/// The length of the body after the head `head`, whole, by its headers: `None` when it is not
+/// stated (`chunked`, an answer that ends with its connection). What a `HEAD`'s answer states
+/// never comes, which only the request says.
+pub fn body_length(dir: u8, head: &[u8]) -> Option<usize> {
+    let mut lines = head.split(|&c| c == b'\n');
+    let status = lines.next().and_then(|l| l.split(|&c| c == b' ').nth(1)).unwrap_or(b"");
+    let none = dir == aeiou_interpose::capture::SENT || status.starts_with(b"1") || status == b"204" || status == b"304";
+    let mut length = none.then_some(0);
+    for l in lines {
+        let Some(colon) = l.iter().position(|&c| c == b':') else { continue };
+        if named(&l[..colon], &["transfer-encoding"]) {
+            return None;
+        }
+        if named(&l[..colon], &["content-length"]) {
+            length = l[colon + 1..].trim_ascii().iter().try_fold(0usize, |n, &c| c.is_ascii_digit().then(|| n.checked_mul(10)?.checked_add((c - b'0') as usize)).flatten());
+        }
+    }
+    length
+}
+
 #[cfg(not(test))]
 mod hooks {
     use super::*;
@@ -223,24 +236,41 @@ mod hooks {
 
     /// The bytes a connection carried each way (`rec::SENT`, `rec::RECEIVED`), for `rec::Place`.
     /// The highest bit set where they are not known: they stay so until it is cleared.
-    struct Carried([AtomicU64; 2]);
+    struct Carried {
+        bytes: [AtomicU64; 2],
+        /// Where the message of the last head seen ends, 0 when that is not known: the next head
+        /// is there, be it in the middle of what a call carries.
+        next: [AtomicU64; 2],
+    }
     const UNKNOWN: u64 = 1 << 63;
 
     impl Carried {
         const fn new() -> Carried {
-            Carried([const { AtomicU64::new(0) }; 2])
+            Carried { bytes: [const { AtomicU64::new(0) }; 2], next: [const { AtomicU64::new(0) }; 2] }
         }
 
         fn is(&self, dir: u8) -> Option<u64> {
-            Some(self.0[dir as usize].load(Ordering::Relaxed)).filter(|n| n & UNKNOWN == 0)
+            Some(self.bytes[dir as usize].load(Ordering::Relaxed)).filter(|n| n & UNKNOWN == 0)
         }
 
         fn add(&self, dir: u8, n: usize) {
-            self.0[dir as usize].fetch_add(n as u64, Ordering::Relaxed);
+            self.bytes[dir as usize].fetch_add(n as u64, Ordering::Relaxed);
         }
 
         fn set(&self, n: u64) {
-            self.0.iter().for_each(|c| c.store(n, Ordering::Relaxed));
+            self.bytes.iter().for_each(|c| c.store(n, Ordering::Relaxed));
+            self.next.iter().for_each(|c| c.store(0, Ordering::Relaxed));
+        }
+
+        /// How far into what is carried now the next head is, if it is known.
+        fn next(&self, dir: u8) -> Option<usize> {
+            let n = self.next[dir as usize].load(Ordering::Relaxed);
+            n.checked_sub(self.is(dir)?).map(|n| n as usize)
+        }
+
+        fn next_is(&self, dir: u8, from_now: Option<usize>) {
+            let n = self.is(dir).and_then(|b| Some(b + from_now? as u64)).unwrap_or(0);
+            self.next[dir as usize].store(n, Ordering::Relaxed);
         }
     }
 
@@ -350,76 +380,132 @@ mod hooks {
         }
     }
 
-    /// Record the head `data` begins, if it begins one, and after an informational response the
-    /// head that follows it in the same bytes.
-    fn see(c: &Call, data: &[u8]) {
-        let Some(log) = log() else { return };
-        if !starts_head(c.dir, data) {
-            return;
+    /// What a call carried: in one buffer, or spread over an `iovec`'s, `total` bytes of them,
+    /// with a buffer of the library's own to gather a head in, the caller's stack being perhaps
+    /// a signal handler's.
+    enum Data<'a> {
+        One(&'a [u8]),
+        Spread { iov: &'a [iovec], total: usize, own: Option<Buffer> },
+    }
+
+    impl Data<'_> {
+        fn total(&self) -> usize {
+            match self {
+                Data::One(d) => d.len(),
+                Data::Spread { total, .. } => *total,
+            }
         }
-        let at = c.at.unwrap_or_else(stamp);
-        let before = c.carried.and_then(|n| n.is(c.dir));
-        let other = if c.dir == rec::SENT { c.got } else { c.carried.and_then(|n| n.is(rec::SENT)) };
-        let mut from = 0;
-        while starts_head(c.dir, &data[from..]) {
-            let data = &data[from..];
-            let (n, cut) = measure_head(c.dir, data);
-            let place = rec::Place { at: before.map(|b| b + from as u64), other, len: head_length(data) as u32 };
-            log.append_with(rec::PLACED, &[&at.bytes(), &rec::head(c.fd, c.via, c.dir, cut, c.conn), &place.bytes()], n, |out| {
-                filter_head(c.dir, data, out);
+
+        /// Whether a head begins at `from`, by its first bytes: most of a socket's calls carry
+        /// bodies, or no HTTP.
+        fn begins(&self, dir: u8, from: usize) -> bool {
+            let mut first = [0u8; 8];
+            let first = match self {
+                Data::One(d) => &d[from..],
+                Data::Spread { iov, total, .. } => {
+                    let n = gathered(iov, from, *total, &mut first);
+                    &first[..n]
+                }
+            };
+            may_start_head(dir, first)
+        }
+
+        /// The bytes from `from` on, `LOOK` of them or all there are. With no buffer free, those
+        /// in the first piece: a head is cut where it goes on in the next.
+        fn at(&mut self, from: usize) -> &[u8] {
+            let (iov, total, own) = match self {
+                Data::One(d) => return &d[from..],
+                Data::Spread { iov, total, own } => (*iov, *total, own),
+            };
+            let mut skip = from;
+            let piece = iov.iter().find(|v| {
+                let here = skip < v.iov_len;
+                if !here {
+                    skip -= v.iov_len;
+                }
+                here
             });
-            let Some(next) = after_informational(data) else { return };
-            from += next;
+            let piece = piece.map_or(&[][..], |v| &bytes(v.iov_base, v.iov_len)[skip..]);
+            let piece = &piece[..piece.len().min(total - from)];
+            if piece.len() >= (total - from).min(LOOK) {
+                return piece;
+            }
+            if own.is_none() {
+                *own = Buffer::take();
+            }
+            match own {
+                Some(b) => {
+                    let n = gathered(iov, from, total, &mut b[..]);
+                    &b[..n]
+                }
+                None => piece,
+            }
         }
     }
 
-    /// `see` of the first bytes of the `total` a call carried, which are counted after it: a
-    /// count another thread reads covers no head that is not in the log.
-    fn seen(c: Call, data: &[u8], total: usize) {
-        see(&c, data);
-        if let Some(n) = c.carried {
-            n.add(c.dir, total);
-        }
-    }
-
-    /// The first bytes, up to `out`'s length, of the `total` a call sent or received spread over `iov`.
-    fn gathered(iov: &[iovec], total: usize, out: &mut [u8]) -> usize {
-        let mut n = 0;
+    /// Up to `out`'s length of the `total` bytes spread over `iov`, from `from` on.
+    fn gathered(iov: &[iovec], from: usize, total: usize, out: &mut [u8]) -> usize {
+        let (mut n, mut skip) = (0, from);
         for v in iov {
-            let take = v.iov_len.min(out.len() - n).min(total - n);
+            let here = skip.min(v.iov_len);
+            skip -= here;
+            let take = (v.iov_len - here).min(out.len() - n).min(total - from - n);
             if take > 0 {
-                out[n..n + take].copy_from_slice(unsafe { std::slice::from_raw_parts(v.iov_base as *const u8, take) });
+                out[n..n + take].copy_from_slice(unsafe { std::slice::from_raw_parts((v.iov_base as *const u8).add(here), take) });
                 n += take;
             }
         }
         n
     }
 
-    /// `see` of what a call sent or received spread over `iov`. The first bytes decide: most of
-    /// a socket's calls carry bodies, or no HTTP. A head is gathered in a buffer of the
-    /// library's own, the caller's stack being perhaps a signal handler's; with none free the
-    /// part of it in the first piece is looked at, and is cut where the head goes on.
-    fn see_vec(c: Call, iov: *const iovec, count: usize, total: usize) {
-        if log().is_none() || iov.is_null() {
-            return;
-        }
-        let iov = unsafe { std::slice::from_raw_parts(iov, count) };
-        let mut first = [0u8; 8];
-        let n = gathered(iov, total, &mut first);
-        if !starts_head(c.dir, &first[..n]) {
-            return seen(c, &[], total);
-        }
-        let one = |v: &iovec| bytes(v.iov_base, v.iov_len.min(total));
-        let whole = iov.iter().find(|v| v.iov_len > 0).map_or(&[][..], one);
-        if whole.len() >= total.min(LOOK) {
-            return seen(c, whole, total);
-        }
-        match Buffer::take() {
-            Some(mut b) => {
-                let n = gathered(iov, total, &mut b[..]);
-                seen(c, &b[..n], total)
+    /// Record each head in `data`: one it begins with, one where the last message ends, and
+    /// each that follows one of them, its body stepped over (requests pipelined in one write,
+    /// their answers in one read). What was carried is counted after them: a count another
+    /// thread reads covers no head that is not in the log.
+    fn seen(c: Call, mut data: Data) {
+        let Some(log) = log() else { return };
+        let total = data.total();
+        let before = c.carried.and_then(|n| n.is(c.dir));
+        let mut due = c.carried.and_then(|n| n.next(c.dir));
+        let mut at = None;
+        let mut from = 0;
+        while from < total {
+            if !data.begins(c.dir, from) || !starts_head(c.dir, data.at(from)) {
+                match due {
+                    Some(d) if d > from => from = d,
+                    _ => break,
+                }
+                continue;
             }
-            None => seen(c, whole, total),
+            let at = at.get_or_insert_with(|| c.at.unwrap_or_else(stamp));
+            let other = if c.dir == rec::SENT { c.got } else { c.carried.and_then(|n| n.is(rec::SENT)) };
+            let head = data.at(from);
+            let (n, cut) = measure_head(c.dir, head);
+            let len = head_length(head);
+            let place = rec::Place { at: before.map(|b| b + from as u64), other, len: len as u32 };
+            log.append_with(rec::PLACED, &[&at.bytes(), &rec::head(c.fd, c.via, c.dir, cut, c.conn), &place.bytes()], n, |out| {
+                filter_head(c.dir, head, out);
+            });
+            let body = if len == 0 { None } else { body_length(c.dir, &head[..len]) };
+            due = body.and_then(|b| b.checked_add(from + len));
+            if let Some(n) = c.carried {
+                n.next_is(c.dir, due);
+            }
+            if len == 0 {
+                break;
+            }
+            // right after the head: a body looked at, or, after a HEAD's answer, the next
+            from += len;
+        }
+        if let Some(n) = c.carried {
+            n.add(c.dir, total);
+        }
+    }
+
+    /// `seen` of what a call carried spread over `iov`.
+    fn seen_vec(c: Call, iov: *const iovec, count: usize, total: usize) {
+        if !iov.is_null() {
+            seen(c, Data::Spread { iov: unsafe { std::slice::from_raw_parts(iov, count) }, total, own: None });
         }
     }
 
@@ -427,7 +513,7 @@ mod hooks {
         if buf.is_null() || n == 0 {
             return &[];
         }
-        unsafe { std::slice::from_raw_parts(buf as *const u8, n.min(LOOK)) }
+        unsafe { std::slice::from_raw_parts(buf as *const u8, n) }
     }
 
     fn errno() -> c_int {
@@ -504,7 +590,7 @@ mod hooks {
 
     /// `outgoing` from one buffer.
     unsafe fn out(fd: c_int, buf: *const c_void, call: impl FnOnce() -> ssize_t) -> ssize_t {
-        outgoing(fd, call, |r, c| seen(c, bytes(buf, r), r))
+        outgoing(fd, call, |r, c| seen(c, Data::One(bytes(buf, r))))
     }
 
     /// A socket's incoming call, after it: the head it read.
@@ -513,7 +599,7 @@ mod hooks {
             if $r > 0 && is_socket($fd) {
                 let e = errno();
                 match Guard::enter() {
-                    Some(_g) => seen(Call::on_socket(rec::RECEIVED, $fd, None, None), bytes($buf, $r as usize), $r as usize),
+                    Some(_g) => seen(Call::on_socket(rec::RECEIVED, $fd, None, None), Data::One(bytes($buf, $r as usize))),
                     None => under($fd),
                 }
                 set_errno(e);
@@ -636,13 +722,13 @@ mod hooks {
     #[no_mangle]
     pub unsafe extern "C" fn writev(fd: c_int, iov: *const iovec, count: c_int) -> ssize_t {
         let f = real!(writev, fn(c_int, *const iovec, c_int) -> ssize_t).unwrap();
-        outgoing(fd, || f(fd, iov, count), |r, c| see_vec(c, iov, count.max(0) as usize, r))
+        outgoing(fd, || f(fd, iov, count), |r, c| seen_vec(c, iov, count.max(0) as usize, r))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t {
         let f = real!(sendmsg, fn(c_int, *const msghdr, c_int) -> ssize_t).unwrap();
-        outgoing(fd, || f(fd, msg, flags), |r, c| see_vec(c, (*msg).msg_iov, (*msg).msg_iovlen, r))
+        outgoing(fd, || f(fd, msg, flags), |r, c| seen_vec(c, (*msg).msg_iov, (*msg).msg_iovlen, r))
     }
 
     #[no_mangle]
@@ -702,7 +788,7 @@ mod hooks {
         if r > 0 && is_socket(fd) {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(Call::on_socket(rec::RECEIVED, fd, None, None), iov, count.max(0) as usize, r as usize),
+                Some(_g) => seen_vec(Call::on_socket(rec::RECEIVED, fd, None, None), iov, count.max(0) as usize, r as usize),
                 None => under(fd),
             }
             set_errno(e);
@@ -716,7 +802,7 @@ mod hooks {
         if r > 0 && flags & libc::MSG_PEEK == 0 && is_socket(fd) && !msg.is_null() {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(Call::on_socket(rec::RECEIVED, fd, None, None), (*msg).msg_iov, (*msg).msg_iovlen, r as usize),
+                Some(_g) => seen_vec(Call::on_socket(rec::RECEIVED, fd, None, None), (*msg).msg_iov, (*msg).msg_iovlen, r as usize),
                 None => under(fd),
             }
             set_errno(e);
@@ -801,7 +887,7 @@ mod hooks {
                 -1 if starts_head(dir, data) => ssl_fd(of, ssl),
                 fd => fd,
             };
-            seen(Call { via: rec::VIA_SSL, dir, fd, conn: ssl as u64, at: (dir == rec::SENT).then_some(before), got, carried }, data, n);
+            seen(Call { via: rec::VIA_SSL, dir, fd, conn: ssl as u64, at: (dir == rec::SENT).then_some(before), got, carried }, Data::One(data));
             set_errno(e);
         }
         drop(g);
@@ -940,16 +1026,21 @@ Range: bytes=0-99\r\n\
     }
 
     #[test]
-    fn an_informational_response_is_stepped_over_to_the_head_after_it() {
-        let both = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nETag: \"e\"\r\n\r\n";
-        let n = after_informational(both).unwrap();
-        assert!(starts_head(RECEIVED, &both[n..]));
-        assert_eq!(kept(RECEIVED, &both[n..]).0, "HTTP/1.1 200 OK\nETag: \"e\"\n");
-        // one with headers of its own; and what is no 1xx, or has no end here, is not stepped over
-        assert_eq!(after_informational(b"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n"), Some(37));
-        for last in [&b"HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 "[..], b"HTTP/1.1 101 Switching Protocols\r\n\r\n", b"HTTP/1.1 100 Continue\r\n", b"HTTP/1.1 1000\r\n\r\n", b"HTTP/1."] {
-            assert_eq!(after_informational(last), None, "{last:?}");
+    fn a_head_says_where_its_message_ends_or_that_it_does_not_say() {
+        for (dir, head, body) in [
+            (SENT, &b"GET / HTTP/1.1\r\nHost: h\r\n\r\n"[..], Some(0)),
+            (SENT, b"PUT /k HTTP/1.1\r\ncontent-length:  12 \r\n\r\n", Some(12)),
+            (SENT, b"PUT /k HTTP/1.1\r\nContent-Length: 12\r\nTransfer-Encoding: chunked\r\n\r\n", None),
+            (RECEIVED, b"HTTP/1.1 100 Continue\r\n\r\n", Some(0)),
+            (RECEIVED, b"HTTP/1.1 204 No Content\r\n\r\n", Some(0)),
+            (RECEIVED, b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n", Some(7)),
+            (RECEIVED, b"HTTP/1.0 200 OK\r\n\r\n", None),
+            (RECEIVED, b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\n", None),
+            (RECEIVED, b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n", None),
+        ] {
+            assert_eq!((head_length(head), body_length(dir, head)), (head.len(), body), "{}", String::from_utf8_lossy(head));
         }
+        assert_eq!(head_length(b"HTTP/1.1 200 OK\r\nETag"), 0);
     }
 
     #[test]

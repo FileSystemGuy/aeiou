@@ -33,7 +33,7 @@ pub const FILE: &str = "requests.jsonl";
 pub const DEFAULT_BUFFER: u64 = 256 << 20;
 
 /// What a capture under the library still cannot see of object requests.
-pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, and those of a thread after it left an SSL call by siglongjmp";
+pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, those of a thread after it left an SSL call by siglongjmp, those sent or answered through OpenSSL's BIO functions, stdio, sendmmsg, or io_uring, and a head whose first line does not come whole in one call, or neither begins one nor follows a message of a stated length (requests.answers_not_seen, requests_not_seen, and responses_unpaired count what shows of these)";
 
 /// The calls of the library's own that the trace shows, outside every `--root`.
 pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";
@@ -112,6 +112,21 @@ pub fn execs(trace: &Path) -> Result<Vec<(u32, String)>> {
     Ok(out)
 }
 
+/// What a conversion's account says was sent or answered and could not be followed: a line for
+/// the person, or none.
+pub fn not_followed(r: &Value) -> Option<String> {
+    let of = |k: &str, what: &str| r[k].as_u64().filter(|n| *n > 0).map(|n| format!("{n} {what}"));
+    let parts: Vec<String> = [
+        of("answers_not_seen", "answer(s) whose head was not seen, their requests kept as unanswered"),
+        of("requests_not_seen", "place(s) where a request was sent whose head was not seen"),
+        of("responses_unpaired", "answer(s) to no request seen"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| format!("{}: a head is seen where one call carries its first line whole (aeiou-trace(1), Object requests)", parts.join("; ")))
+}
+
 /// Whether a status is of an informational response, which the request's own answer follows
 /// (`100 Continue` to a PUT sent with `Expect: 100-continue`, `103 Early Hints`); 101 is a last
 /// answer, the connection another protocol's after it.
@@ -180,7 +195,7 @@ struct Connections {
 /// thread may have read the answer by then.
 #[derive(Default)]
 struct Waiting {
-    requests: VecDeque<usize>,
+    requests: VecDeque<Asked>,
     early: VecDeque<Answer>,
     /// The last request sent, answered or not.
     last: Option<Sent>,
@@ -189,6 +204,17 @@ struct Waiting {
     /// The bytes received when the first of `requests` was sent, where no other then waited: its
     /// answer is past them.
     after: Option<u64>,
+}
+
+/// What waits for an answer.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    /// The request at this place in the list.
+    For(usize),
+    /// A tunnel through a proxy (`CONNECT`), which is no request of a store's.
+    Tunnel,
+    /// Bytes sent where a request begins that the library did not take for one.
+    Unseen,
 }
 
 /// A request sent: its place in the list, where its body ends, and whether it has one.
@@ -204,11 +230,43 @@ impl Waiting {
     /// length (`chunked`), while the request is not answered. After its answer it is a request:
     /// bytes may have gone in a way the library does not count.
     fn in_body(&self, place: &rec::Place) -> bool {
-        let Some(s) = self.last.as_ref().filter(|s| self.requests.back() == Some(&s.no)) else { return false };
+        let Some(s) = self.last.as_ref().filter(|s| self.requests.back() == Some(&Asked::For(s.no))) else { return false };
         match (place.at, s.ends) {
             (Some(at), Some(ends)) => at < ends,
             _ => s.body,
         }
+    }
+
+    /// The first that waits left without its answer when a request is sent at `place`: bytes had
+    /// come since it was sent, past the last answer, so its answer came, and its head was not seen
+    /// as one. The next answer is not its.
+    fn missed(&mut self, place: &rec::Place) -> Option<Asked> {
+        let from = self.after?.max(self.answered_to.unwrap_or(0));
+        if place.other? <= from {
+            return None;
+        }
+        self.after = None;
+        self.requests.pop_front()
+    }
+
+    /// Whether what was sent before `place`, past the last request's message, was a request not
+    /// seen as one; one that waits for its answer yet waits in the line.
+    fn unseen(&mut self, place: &rec::Place) -> bool {
+        // an empty line some clients send after a body is none
+        if !self.last.as_ref().and_then(|s| s.ends).zip(place.at).is_some_and(|(ends, at)| at > ends + 2) {
+            return false;
+        }
+        if !self.requests.is_empty() || place.other.is_some() && place.other == self.answered_to {
+            self.wait(Asked::Unseen, place);
+        }
+        true
+    }
+
+    fn wait(&mut self, who: Asked, place: &rec::Place) {
+        if self.requests.is_empty() {
+            self.after = place.other;
+        }
+        self.requests.push_back(who);
     }
 
     /// Whether a head received at `place` is the last answer's body. Not when a request was sent
@@ -238,9 +296,17 @@ struct Answer {
     reason: String,
     headers: Map<String, Value>,
     truncated: bool,
+    place: rec::Place,
 }
 
 impl Answer {
+    /// Where its message ends, the answer to a request of `method`.
+    fn ends(&self, method: &Value) -> Option<u64> {
+        let none = method == "HEAD" || matches!(self.status, Some(204 | 304));
+        let stated = !self.truncated && self.headers.contains_key("content-length");
+        ends(&self.place, if none { Some(0) } else { body_length(&self.headers).filter(|_| stated) })
+    }
+
     fn to(self, q: &mut Value) {
         q["end"] = json!(seconds(self.time_ns));
         q["status"] = json!(self.status);
@@ -325,7 +391,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     }
     let mut conns = Connections::default();
     let mut reqs: Vec<Value> = Vec::new();
-    let (mut unpaired, mut cut, mut in_bodies) = (0u64, 0u64, 0u64);
+    let (mut unpaired, mut cut, mut in_bodies, mut missed, mut unseen) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for r in records {
         match r {
             Record::Process { at, ppid, how, exe } => {
@@ -360,6 +426,14 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
             Record::Head { at, fd, via, dir, truncated, conn, place, text } => {
                 let (first, headers) = split_head(&text);
                 let line = conns.of(at.pid, via, conn);
+                if dir == rec::SENT {
+                    while let Some(who) = line.missed(&place) {
+                        missed += 1;
+                        if let Asked::For(i) = who {
+                            reqs[i]["answer_not_seen"] = json!(true);
+                        }
+                    }
+                }
                 if if dir == rec::SENT { line.in_body(&place) } else { line.in_answer(&place) } {
                     in_bodies += 1;
                     continue;
@@ -373,6 +447,13 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                 }
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
+                    let line = conns.of(at.pid, via, conn);
+                    unseen += line.unseen(&place) as u64;
+                    if method == "CONNECT" {
+                        line.last = None;
+                        line.wait(Asked::Tunnel, &place);
+                        continue;
+                    }
                     let peer = peer_on(&procs, &peers, at.pid, fd);
                     let body = if truncated { None } else { body_length(&headers) };
                     let sent = Sent { no: reqs.len(), ends: ends(&place, body), body: body.map_or(!["GET", "HEAD", "DELETE"].contains(&method), |n| n > 0) };
@@ -392,20 +473,17 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                         "response": null,
                         "truncated": truncated,
                     }));
-                    let line = conns.of(at.pid, via, conn);
                     // an answer from before this request was sent is not its own
                     while line.early.front().is_some_and(|a| a.time_ns < at.time_ns) {
                         line.early.pop_front();
                         unpaired += 1;
                     }
                     match line.early.pop_front() {
-                        Some(a) => a.to(reqs.last_mut().unwrap()),
-                        None => {
-                            if line.requests.is_empty() {
-                                line.after = place.other;
-                            }
-                            line.requests.push_back(sent.no);
+                        Some(a) => {
+                            line.answered_to = a.ends(&reqs[sent.no]["method"]);
+                            a.to(&mut reqs[sent.no]);
                         }
+                        None => line.wait(Asked::For(sent.no), &place),
                     }
                     line.last = Some(sent);
                 } else {
@@ -413,17 +491,21 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     let _version = parts.next();
                     let status = parts.next().and_then(|s| s.parse::<u16>().ok());
                     if status.is_some_and(|s| informational(s.into())) {
+                        let line = conns.of(at.pid, via, conn);
+                        line.after = line.after.and_then(|_| ends(&place, Some(0)));
                         continue;
                     }
-                    let body = if truncated { None } else { body_length(&headers).filter(|_| headers.contains_key("content-length")) };
-                    let a = Answer { time_ns: at.time_ns, status, reason: parts.next().unwrap_or("").into(), headers, truncated };
+                    let a = Answer { time_ns: at.time_ns, status, reason: parts.next().unwrap_or("").into(), headers, truncated, place };
                     let line = conns.of(at.pid, via, conn);
                     match line.requests.pop_front() {
-                        Some(i) => {
-                            let none = reqs[i]["method"] == "HEAD" || matches!(status, Some(204 | 304));
-                            line.answered_to = ends(&place, if none { Some(0) } else { body });
-                            line.after = None;
-                            a.to(&mut reqs[i]);
+                        Some(who) => {
+                            line.answered_to = a.ends(if let Asked::For(i) = who { &reqs[i]["method"] } else { &Value::Null });
+                            line.after = line.answered_to.filter(|_| !line.requests.is_empty());
+                            match who {
+                                Asked::For(i) => a.to(&mut reqs[i]),
+                                Asked::Unseen => unpaired += 1,
+                                Asked::Tunnel => (),
+                            }
                         }
                         None => line.early.push_back(a),
                     }
@@ -474,6 +556,8 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
         "responses_unpaired": unpaired,
         "heads_cut": cut,
         "heads_in_bodies": in_bodies,
+        "answers_not_seen": missed,
+        "requests_not_seen": unseen,
         "log": {
             "file": LOG,
             "capacity": reading.capacity,
@@ -785,6 +869,28 @@ mod tests {
         assert_eq!(pairs(&q), want);
         let (_, q) = converted("body-head", &[connected(1, 3), placed(2, s, 0, 0, 20, "HEAD /a HTTP/1.1\n"), placed(3, s, 20, 0, 20, &get("b")), placed(4, r, 0, 40, 40, &ok("a", 100)), placed(5, r, 40, 40, 40, &ok("b", 0))]);
         assert_eq!(pairs(&q), want);
+    }
+
+    #[test]
+    fn an_answer_or_a_request_not_seen_shifts_no_other_and_is_counted() {
+        let (s, r) = (rec::SENT, rec::RECEIVED);
+        let get = |k: &str| format!("GET /{k} HTTP/1.1\n");
+        let ok = |k: &str, n: u32| format!("HTTP/1.1 200 OK\nETag: /{k}\nContent-Length: {n}\n");
+        let counts = |r: &Value| ["answers_not_seen", "requests_not_seen", "responses_unpaired"].map(|k| r[k].as_u64().unwrap());
+        // b's answer came, as bytes alone, before c was sent
+        let (acc, q) = converted("lost-answer", &[connected(1, 3), placed(2, s, 0, 0, 20, &get("a")), placed(3, r, 0, 20, 40, &ok("a", 10)), placed(4, s, 20, 50, 20, &get("b")), placed(6, s, 40, 90, 20, &get("c")), placed(7, r, 90, 60, 40, &ok("c", 0))]);
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", None), ("/c", Some("/c"))]);
+        assert_eq!((counts(&acc), q[1]["answer_not_seen"].as_bool()), ([1, 0, 0], Some(true)), "{acc}");
+        assert!(not_followed(&acc).unwrap().starts_with("1 answer(s) whose head was not seen"), "{:?}", not_followed(&acc));
+        // 20 bytes between a and c were b, all three sent before any answer
+        let (acc, q) = converted("lost-request", &[connected(1, 3), placed(2, s, 0, 0, 20, &get("a")), placed(3, s, 40, 0, 20, &get("c")), placed(4, r, 0, 60, 40, &ok("a", 10)), placed(5, r, 50, 60, 40, &ok("b", 0)), placed(6, r, 90, 60, 40, &ok("c", 0))]);
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/c", Some("/c"))]);
+        assert_eq!(counts(&acc), [0, 1, 1], "{acc}");
+        // pipelined, an interim answer, and a proxy's tunnel lose nothing
+        let (acc, q) = converted("pipelined", &[connected(1, 3), placed(1, s, 0, 0, 30, "CONNECT h:443 HTTP/1.1\n"), placed(1, r, 0, 30, 20, "HTTP/1.1 200 Connection established\n"),
+            placed(2, s, 30, 20, 20, "PUT /a HTTP/1.1\nContent-Length: 5\nExpect: 100-continue\n"), placed(3, r, 20, 50, 25, "HTTP/1.1 100 Continue\n"), placed(3, s, 55, 45, 20, &get("b")), placed(4, r, 45, 75, 40, &ok("a", 10)), placed(5, r, 95, 75, 40, &ok("b", 0))]);
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b"))]);
+        assert_eq!((counts(&acc), not_followed(&acc)), ([0, 0, 0], None), "{acc}");
     }
 
     #[test]

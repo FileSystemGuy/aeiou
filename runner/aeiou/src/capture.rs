@@ -1947,6 +1947,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                     l["dropped"], l["dropped_bytes"], l["capacity"]
                 ));
             }
+            if let Some(w) = crate::requests::not_followed(&r) {
+                say(&format!("WARNING: {}: {w}", crate::requests::FILE));
+            }
             let missed = r["processes"]["not_reached"].as_array().cloned().unwrap_or_default();
             if !missed.is_empty() {
                 let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();

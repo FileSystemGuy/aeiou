@@ -571,7 +571,12 @@ setuid binary: every process the trace saw begin that the library did not is nam
 (`requests.processes.not_reached`, a warning). Nor, in a process it reaches, a request on a
 socket connected before an `exec` or received from another process (`SCM_RIGHTS`), or connected
 by no `connect` of libc's, nor any of a thread once it has left an SSL call by `siglongjmp` (a
-timeout by signal). A process that connected and showed no head is
+timeout by signal), nor one sent or answered through OpenSSL's BIO functions, stdio, `sendmmsg`,
+or `io_uring`. A head is seen where one call carries its first line whole, at that call's
+beginning or where a message of a stated length ended (pipelined requests in one write, since
+2026-12-30); one in smaller pieces is not, and is counted by the bytes that went
+(`requests.answers_not_seen`, its request kept as unanswered, and `requests_not_seen`; a
+warning), the answers after it still their own requests'. A process that connected and showed no head is
 noted. A log that fills drops what does not fit and counts it (a warning; capture again with a
 larger `--requests-buffer`). Not implemented yet: joining the requests to the system calls
 under them, and replaying them as an object namespace (brief items 49 and 61).
@@ -1155,7 +1160,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);
   `requests` (`source`, `shim` or `none`, and `why` when none; with the library: `library`,
   its `path` and `sha256`; `file`; `requests`, `answered`, `unanswered`,
-  `responses_unpaired`, `heads_cut`, `heads_in_bodies`; `log`, `requests.bin`'s `capacity`, `used`, `records`,
+  `responses_unpaired`, `heads_cut`, `heads_in_bodies`,
+  `answers_not_seen`, `requests_not_seen`; `log`, `requests.bin`'s `capacity`, `used`, `records`,
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
   `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,
