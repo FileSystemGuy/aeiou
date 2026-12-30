@@ -1902,3 +1902,15 @@ fn a_key_that_is_no_path_is_left_out_and_counted() {
     assert_eq!(x[0]["notes"]["requests_key_not_a_path"], json!(5), "{}", x[0]);
     assert_eq!(x.iter().filter(|l| l["op"] == "open").map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("ok"), json!("a..b/..c")]);
 }
+
+/// A `Range` whose end passes the largest offset is open-ended, one whose end is before its
+/// start no range at all (RFC 9110 14.1.1), with no `Content-Range` in the log to place either.
+#[test]
+fn a_range_s_end_past_the_largest_offset_is_open_ended() {
+    let rec = |range: &str| json!({"version": "1", "time": "2024-01-01T00:00:01Z", "api": {"name": "GetObject", "bucket": "b", "object": "k", "statusCode": 206, "tx": 100, "timeToResponseInNS": "5000000"}, "remotehost": "h", "requestHeader": {"Range": range}});
+    let log: String = ["bytes=7-9223372036854775807", "bytes=7-18446744073709551615", "bytes=0-9223372036854775807", "bytes=10-5", "bytes=18446744073709551615-", "bytes=7-9"].map(|r| format!("{}\n", rec(r))).concat();
+    let (x, _) = exported("odd-ranges", log.as_bytes(), "b");
+    let got: Vec<_> = x.iter().filter(|l| l["op"] == "read").map(|l| (l["offset"].clone(), l["len"].clone())).collect();
+    let n = Value::Null;
+    assert_eq!(got, [(json!(7), json!(100)), (json!(7), json!(100)), (json!(0), json!(100)), (n.clone(), json!(100)), (n, json!(100)), (json!(7), json!(3))]);
+}

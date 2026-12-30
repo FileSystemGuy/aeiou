@@ -242,24 +242,29 @@ fn int_text(s: &str) -> i64 {
 /// Where a GET read: the answer's `Content-Range` ("bytes a-b/total") places any range, a
 /// suffix and a part GET's included (S-30); without it, only a `Range` from a start is placed,
 /// and the note says why another was not.
-fn place(answer: Option<&str>, range: Option<&str>, part: Option<i64>) -> Result<(Option<i64>, Option<i64>, Option<&'static str>)> {
+fn place(answer: Option<&str>, range: Option<&str>, part: Option<i64>) -> (Option<i64>, Option<i64>, Option<&'static str>) {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    // the bytes `a-z` is, when its end fits and it is a range
+    let span = |a: &str, z: &str| z.parse::<i64>().ok()?.checked_add(1)?.checked_sub(a.parse().ok()?).filter(|n| *n > 0);
     if let Some((a, z)) = answer.and_then(|c| c.trim().strip_prefix("bytes ")).and_then(|c| c.split('/').next()?.split_once('-')).filter(|(a, z)| digits(a) && digits(z)) {
-        let o: i64 = a.parse()?;
-        return Ok((Some(o), Some(z.parse::<i64>()? - o + 1), None));
+        if let (Ok(o), Some(n)) = (a.parse(), span(a, z)) {
+            return (Some(o), Some(n), None);
+        }
     }
     if let Some(r) = range.and_then(|r| r.trim().strip_prefix("bytes=")) {
-        return Ok(match r.split_once('-') {
+        return match r.split_once('-') {
             _ if r.contains(',') => (None, None, Some("ranges_multiple")),
             Some(("", _)) => (None, None, Some("ranges_suffix_unknown")),
-            Some((a, z)) if digits(a) && (z.is_empty() || digits(z)) => {
-                let o: i64 = a.parse()?;
-                (Some(o), if z.is_empty() { None } else { Some(z.parse::<i64>()? - o + 1) }, None)
-            }
+            // an end before the start makes it no range (RFC 9110, 14.1.1), and the whole is sent
+            Some((a, z)) if digits(a) && (z.is_empty() || digits(z) && z.parse::<u128>().map_or(true, |z| a.parse().is_ok_and(|a: u128| a <= z))) => match a.parse::<i64>() {
+                // an end past the largest offset (`0-9223372036854775807`) asks for all there is
+                Ok(o) => (Some(o), span(a, z), None),
+                Err(_) => (None, None, None),
+            },
             _ => (None, None, None),
-        });
+        };
     }
-    Ok((None, None, part.map(|_| "ranges_part_unknown")))
+    (None, None, part.map(|_| "ranges_part_unknown"))
 }
 
 /// The total of a `Content-Range` ("bytes a-b/total"), when it says.
@@ -313,7 +318,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     };
     let int = |v: Option<&str>| v.and_then(|v| v.trim().parse::<i64>().ok());
     let part = query_value(query, "partNumber").and_then(|v| v.parse().ok()).filter(|n: &i64| *n > 0);
-    let (offset, length, unplaced) = place(resp("content-range"), req("range"), part)?;
+    let (offset, length, unplaced) = place(resp("content-range"), req("range"), part);
     let size = resp("content-range").and_then(range_total).or_else(|| if status == 200 && (op == "GetObject" || op == "HeadObject") { int(resp("content-length")) } else { None });
     let start = doc["start"].as_f64();
     let end = doc["end"].as_f64();
@@ -361,7 +366,7 @@ fn minio_request(doc: &Value, no: usize) -> Result<Request> {
     let q = doc.get("requestQuery");
     let part = q.and_then(|q| q.get("partNumber")).map(|v| int_of(Some(v), 0)).filter(|n| *n > 0);
     let answer = doc.get("responseHeader").and_then(|h| h.get("Content-Range")).and_then(Value::as_str);
-    let (offset, length, unplaced) = place(answer, doc.get("requestHeader").and_then(|h| h.get("Range")).and_then(Value::as_str), part)?;
+    let (offset, length, unplaced) = place(answer, doc.get("requestHeader").and_then(|h| h.get("Range")).and_then(Value::as_str), part);
     let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     let host = match doc.get("remotehost") {
         Some(Value::String(s)) if !s.is_empty() => s.clone(),

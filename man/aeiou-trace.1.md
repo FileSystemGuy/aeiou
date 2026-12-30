@@ -662,7 +662,8 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   the `Range` request header in its absence; the `prefix`, `uploadId`, and `partNumber`
   query parameters). Without a `Content-Range`, a suffix range, a part GET, or a request
   for several ranges is read from offset 0 and counted under `ranges_suffix_unknown`,
-  `ranges_part_unknown`, or `ranges_multiple`. An entry's `time` is taken as when the
+  `ranges_part_unknown`, or `ranges_multiple`, and a range whose end passes the largest offset
+  is as long as what was sent. An entry's `time` is taken as when the
   response completed, the request starting `timeToResponse` earlier (noted as
   `time_is_response_end`; `timeToResponseInNS`, else the Go duration `timeToResponse` of an
   older MinIO, else a duration of 0 counted under `durations_unknown`). A PUT's or a

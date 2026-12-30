@@ -662,3 +662,13 @@ number is not here until the user has accepted it.
   too.
 - **Evidence:** Passes after (a_key_that_is_no_path_is_left_out_and_counted); before: internal
   error: "b/../x" is not a normalized path under the root.
+
+## 51. A GET range's end past the largest offset gave a negative length or aborted the log
+
+- **Where:** objectlog.rs, place
+- **Found by:** Synthetic records with `bytes=0-9223372036854775807` and one past it.
+- **Defect:** The length was the end less the start plus one, unchecked, and an end that did not
+  fit was an error for the whole log.
+- **Fix:** Such an end is open-ended, an end before the start is no range (RFC 9110).
+- **Evidence:** Passes after (a_range_s_end_past_the_largest_offset_is_open_ended); before:
+  number too large to fit in target type.
