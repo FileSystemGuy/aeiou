@@ -119,6 +119,14 @@ signal() { # NAME PID:BEGAN...
     for e in "$@"; do [ "$(born "${e%:*}")" != "${e#*:}" ] || kill "-$s" "${e%:*}" 2>/dev/null; done
 }
 
+# the processes under DIR's vLLM and server kept in a file while each still runs, so that its workers, which hold the
+# GPUs, are known when it has died first
+family() { # DIR
+    for q in vllm server; do
+        p=$(pid_in "$1/$q.pid") && tree "$p" > "$1/$q.tree.new" && mv "$1/$q.tree.new" "$1/$q.tree"
+    done
+}
+
 # the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
 stack() { # MODE DIR
     mode=$1; d=$2
@@ -167,6 +175,7 @@ start() { # MODE DIR TRACED
     note "$d/stack.pid" $!
     t0=$(date +%s)
     while :; do
+        family "$d"
         for q in vllm server stack; do              # the stack outlives one of its two processes, so each is looked at
             [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
                 say "$q ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
@@ -184,12 +193,14 @@ start() { # MODE DIR TRACED
 stop_in() {
     d=$1
     [ "$DRY" = 1 ] && { say "run: stop the engine in $d"; return 0; }
+    family "$d"
     for q in vllm server; do
-        pid=$(pid_in "$d/$q.pid") && { under=$(tree "$pid"); kill "$pid" 2>/dev/null; }
+        under=$(cat "$d/$q.tree" 2>/dev/null)
+        pid=$(pid_in "$d/$q.pid") && kill "$pid" 2>/dev/null
         n=0; while pid_in "$d/$q.pid" > /dev/null && [ $n -lt 180 ]; do sleep 1; n=$((n + 1)); done
         # shellcheck disable=SC2086
         [ -z "${under:-}" ] || signal KILL $under       # itself if it still runs, and any worker it left: they hold the GPUs
-        under=; rm -f "$d/$q.pid"
+        rm -f "$d/$q.pid" "$d/$q.tree"
     done
     n=0; was=; stuck=0
     while pid_in "$d/stack.pid" > /dev/null; do
@@ -286,6 +297,7 @@ load() { # DIR COMMAND...
     d=$1; shift
     say "run: $*"
     [ "$DRY" = 1 ] && return 0
+    family "$d"
     "$@" &
     l=$!; began=$(born "$l")
     while [ -n "$began" ] && [ "$(born "$l")" = "$began" ]; do

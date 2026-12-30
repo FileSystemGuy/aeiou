@@ -349,3 +349,15 @@ number is not here until the user has accepted it.
   three times.
 - **Evidence:** test_a_download_that_stalls_fails_its_phase: cut at 60 s before, FAILED within
   13 s after.
+
+## 29. b200.sh left vLLM's workers running when its main process had died first
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, stop_in, start, load, new
+  family()
+- **Found by:** A stand-in worker that outlives an engine that dies.
+- **Defect:** The processes to end were listed from vLLM's main process as it was stopped: dead
+  already, it gave none, and its workers went on holding the GPUs for every later phase.
+- **Fix:** The list is kept in a file from the engine's start on, each process with the time it
+  began, and what of it still runs is ended.
+- **Evidence:** test_the_workers_of_an_engine_already_dead_are_ended_too, three cases: a worker
+  left running before, none after.

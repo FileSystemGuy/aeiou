@@ -1383,3 +1383,18 @@ def test_a_download_that_stalls_fails_its_phase(node):
         assert len(kept) > 1                            # tried again before it was given up
         for c in kept:
             c.close()
+
+
+@pytest.mark.parametrize("phase, dies", [("compute", "load"), ("floor-1", "load"), ("compute", "start")])
+def test_the_workers_of_an_engine_already_dead_are_ended_too(node, phase, dies):
+    """vLLM's main process gone, its workers were on no list and kept the GPUs' memory against every later phase."""
+    tmp, env = node
+    env.update(FAKE_WORKER="1", STALL_S="20")
+    if dies == "load":
+        env["FAKE_DIES"] = "1"
+    else:
+        vllm = tmp / "path" / "vllm"
+        vllm.write_text(vllm.read_text().replace("http.server.ThreadingHTTPServer((", "__import__('time').sleep(4); os._exit(1)\nhttp.server.ThreadingHTTPServer(("))
+    r = _sh(env, phase)
+    assert phase + ": FAILED" in r.stderr and not _left(tmp), (r.stderr, _left(tmp))
+    assert not list((tmp / "out" / phase).glob("*.tree"))
