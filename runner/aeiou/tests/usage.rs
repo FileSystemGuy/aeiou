@@ -230,6 +230,39 @@ fn an_option_narrowing_an_absent_one_is_a_usage_error() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// RC4: `--gpu G` walked every instance, on one thread whatever it said, and held every line it was
+/// to print until the walk was over. It walks G alone and says so of every number; the numbers of
+/// the run (`--metrics`, `--emit-trace`) still have every instance's.
+#[test]
+fn a_dry_run_of_one_instance_walks_it_alone() {
+    let ast = example("file_per_sample.ast.json");
+    let run = |extra: &[&str]| {
+        let o = aeiou(&[&["dry-run", &ast, "--param", "steps=5", "--param", "samples=20000", "--replicas", "6", "--threads", "3"], extra].concat()).output().unwrap();
+        assert!(o.status.success(), "{extra:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let line = |s: &str, start: &str| s.lines().find(|l| l.starts_with(start)).unwrap_or_else(|| panic!("no `{start}`: {s}")).to_string();
+    let stream = |s: &str| s.lines().filter(|l| l.starts_with("gpu#")).map(str::to_string).collect::<Vec<_>>();
+    let ops = |s: &str| line(s, "  ops ").split_whitespace().nth(1).unwrap().parse::<u64>().unwrap();
+    let (whole, one) = (run(&[]), run(&["--gpu", "4"]));
+    assert!(line(&whole, "dry-run took").ends_with(" on 3 thread(s)"));
+    assert!(line(&one, "dry-run took").ends_with(" on 1 thread(s)"), "{one}");
+    assert_eq!(line(&one, "actor gpu:"), "actor gpu: instance 4 alone, of 6");
+    let lines = stream(&one);
+    assert!(!lines.is_empty() && lines.iter().all(|l| l.starts_with("gpu#4 ")), "{lines:?}");
+    assert_eq!(ops(&one), lines.len() as u64);
+    // no number of one instance can be taken for the run's
+    assert!(!one.lines().any(|l| l.starts_with("fingerprint ")), "{one}");
+    assert!(line(&one, "instance 4's part of the fingerprint: ").len() > 38);
+    // the parts of all six sum to the run's
+    let hex = |l: String| u64::from_str_radix(l.split_whitespace().last().unwrap(), 16).unwrap();
+    let sum = (0..6).fold(0u64, |a, g| a.wrapping_add(hex(line(&run(&["--gpu", &g.to_string(), "--limit", "1"]), &format!("instance {g}'s part of the fingerprint: ")))));
+    assert_eq!(sum, hex(line(&whole, "fingerprint ")));
+    // what is the run's is walked whole, the lines still G's
+    let m = run(&["--gpu", "4", "--metrics"]);
+    assert_eq!((ops(&m), line(&m, "fingerprint "), stream(&m).len()), (ops(&whole), line(&whole, "fingerprint "), lines.len()));
+}
+
 /// `aeiou run` drops the clients' caches by default (2026-12-04, `DESIGN_REVIEW.md` §3.100,
 /// "Stage 5's points"): with no flag and no `AEIOU_DROP_CACHES`, a host without root is refused
 /// before the gate, and told of `--no-drop-caches`.

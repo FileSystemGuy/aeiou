@@ -1143,7 +1143,7 @@ struct DryRunArgs {
     /// Worker threads (default: all cores).
     #[arg(long, help_heading = "Output")]
     threads: Option<usize>,
-    /// Print the op stream of actor instance G (one thread, in order).
+    /// Walk actor instance G alone, on one thread, and print its op stream as it goes.
     #[arg(long, value_name = "G", help_heading = "Output")]
     gpu: Option<i64>,
     /// With --gpu: only ops whose outermost loop index is in [A, B).
@@ -3364,7 +3364,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             let each: Vec<String> = counts.iter().map(|(name, n)| format!("{name} 0..{n}")).collect();
             aeiou::usage!("--gpu {actor}: no actor has that instance (ids: {})", each.join(", "));
         }
-        Some(dryrun::Filter { actor: Some(actor), steps, limit: a.limit })
+        Some(dryrun::Filter { actor, steps, limit: a.limit, to: Some(dryrun::Lines::to(std::io::BufWriter::new(stdout()))) })
     } else {
         None
     };
@@ -3430,10 +3430,12 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
     l.print(&mut out)?;
     out.flush()?;
-    let walking = || dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: {line}"));
-    let progress = walking();
-    let mut report = dryrun::run_ordered(&model, threads, filter, metrics, log.as_deref())?;
-    if let Some(path) = &a.instances {
+    let walking = || Some(dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: {line}")));
+    let mut progress = walking();
+    // `--gpu` alone walks that instance and no other; what is of the whole run walks them all
+    let whole = filter.is_none() || metrics.is_some() || a.emit_trace.is_some() || a.instances.is_some() || ranks.is_some();
+    let report = whole.then(|| dryrun::run_ordered(&model, threads, None, metrics, log.as_deref())).transpose()?;
+    if let (Some(path), Some(report)) = (&a.instances, &report) {
         let mut text = String::new();
         for i in &report.total.tally.instances {
             text.push_str(&i.to_string());
@@ -3442,11 +3444,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         aeiou::saved::write(path, text).with_context(|| format!("{}", path.display()))?;
     }
     // the walk is over; a sum of drawn sizes says so itself
-    drop(progress);
+    progress.take();
     let projections = aeiou::project::project_all(&model, threads)?;
-    let progress = walking();
-    let elapsed = started.elapsed();
-    if let Some(path) = &a.metrics_json {
+    progress = walking();
+    if let (Some(path), Some(report)) = (&a.metrics_json, &report) {
         let templates: std::collections::BTreeMap<&str, _> = report.templates.iter().filter_map(|t| aeiou::metrics::to_json(&t.run).map(|m| (t.name.as_str(), m))).collect();
         let doc = serde_json::json!({
             "aeiou_metrics": 2,
@@ -3468,8 +3469,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         });
         aeiou::saved::write(path, serde_json::to_string_pretty(&doc)? + "\n").with_context(|| format!("{}", path.display()))?;
     }
-    let emitted = match &a.emit_trace {
-        Some(path) => {
+    let emitted = match (&a.emit_trace, &report) {
+        (Some(path), Some(report)) => {
             let identity = serde_json::json!({
                 "abstract": loaded.ast.name,
                 "sha256": loaded.sha256,
@@ -3480,10 +3481,13 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             });
             Some((path, aeiou::emit::write(&model, path, identity.as_object().expect("an object"))?))
         }
-        None => None,
+        _ => None,
     };
+    let mut elapsed = started.elapsed();
 
-    drop(progress);
+    if filter.is_none() {
+        progress.take();
+    }
     if loaded.ast.posix.is_some() || loaded.ast.cache.is_some() {
         writeln!(out, "declared {}", aeiou::backend::declared(&loaded.ast)?.describe())?;
     }
@@ -3503,15 +3507,26 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         known.extend(aeiou::case::param_facts(&params));
         judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, &mut verdicts)?;
     }
-    for line in report.total.take_lines() {
-        writeln!(out, "{line}")?;
-    }
-    for t in &mut report.templates {
-        t.run.take_lines();
-    }
+    let one = match filter {
+        Some(f) => {
+            // its lines as they are walked: a long run's are gigabytes, more than memory holds
+            out.flush()?;
+            let (to, t0) = (f.to.clone(), std::time::Instant::now());
+            let r = dryrun::run_ordered(&model, 1, Some(f), metrics, log.as_deref())?;
+            if let Some(to) = to {
+                to.flush()?;
+            }
+            elapsed += t0.elapsed();
+            progress.take();
+            Some(r)
+        }
+        None => None,
+    };
+    let Some(report) = report.or(one) else { unreachable!("a walk of all or of one") };
     dryrun::write_report(&mut out, &report, ranks)?;
     let c = &report.total.total.counts;
-    if let Some(w) = loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned") {
+    // (one instance alone may have nothing to do)
+    if let Some(w) = whole.then(|| loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned")).flatten() {
         writeln!(out, "{w}")?;
     }
     for p in projections {
@@ -3523,7 +3538,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     // the state at time zero `aeiou datagen` would make (contract 0.38, brief item 59), when the
     // plan has a history: a walk of its own, which a reader of its cost sees apart
     let roots = aeiou::state::roots(&loaded.ast)?;
-    if !roots.is_empty() && aeiou::vm::window_history(&model)? > 0 {
+    if whole && !roots.is_empty() && aeiou::vm::window_history(&model)? > 0 {
         out.flush()?;
         let t0 = std::time::Instant::now();
         let _progress = dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: the state at time zero: {line}"));
@@ -3534,7 +3549,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         }
         writeln!(out, "state walk took {:.2?}: {} files in its table", t0.elapsed(), table.files.len())?;
     }
-    writeln!(out, "dry-run took {:.2?} on {} thread(s)", elapsed, threads)?;
+    writeln!(out, "dry-run took {:.2?}, the walk on {} thread(s)", elapsed, report.threads)?;
     out.flush()?;
     Ok(())
 }

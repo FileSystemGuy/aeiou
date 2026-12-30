@@ -88,8 +88,8 @@ With `--ranks` it adds the most actors and bytes of a host, against this host's 
 dataset projects what **datagen** writes for it at these parameters: samples, files (chunks
 and objects counted), directories, mean file size, and total bytes, the inventory's
 included, summed exactly from the size expressions and the framing. With `--gpu` it
-prints one instance's operation stream, one line per operation, in the round-robin order
-of that instance's concurrent sub-actors. With `--metrics` it computes the locality
+walks one instance alone and prints its operation stream, one line per operation, its
+concurrent sub-actors one after another, or with `--metrics` in their round-robin order. With `--metrics` it computes the locality
 metrics of the stream (see METRICS below) for comparison with a trace of the real
 application through **aeiou-trace**(1). With `--emit-trace` it writes the stream as the
 runner's trace file, which `aeiou-trace digest` digests like the trace of an application and
@@ -352,7 +352,11 @@ turns it off, and the last one on the line wins.
   Worker threads for the walk; default all cores. *Layered.*
 - **--gpu** *G*
 
-  Print the operation stream of actor instance *G*, on one thread, in order.
+  Print the operation stream of actor instance *G*, in order, as it is walked. That instance
+  alone is walked, on one thread, and the report is of it alone: its counts, and its part of the
+  fingerprint, never the run's. With `--ranks`, `--metrics`, `--metrics-json`, `--emit-trace`, or
+  `--instances`, which are of the whole run, every instance is walked besides and the report is
+  the run's.
 - **--steps** *A..B*
 
   With `--gpu`: only the operations whose outermost loop index is in `[A, B)`.

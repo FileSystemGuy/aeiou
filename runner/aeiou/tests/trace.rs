@@ -142,7 +142,7 @@ fn dry_run_walks_in_line_order_with_lane_and_ordinal_as_indices() {
     let d = tmpdir("dry");
     let p = abstract_with(&d, FIXTURE, Some(1));
     let (_, model) = leaked(&p, 1);
-    let filter = dryrun::Filter { actor: Some(0), steps: None, limit: None };
+    let filter = dryrun::Filter { actor: 0, ..Default::default() };
     let mut r = dryrun::run(model, 1, Some(filter)).unwrap();
     assert_eq!(r.total.total.ops, 21);
     assert_eq!(r.total.total.bytes_read, 4096 * 2 + 200 + 150 + 1000);
@@ -451,7 +451,7 @@ fn the_root_check_places_a_read_where_the_walk_does_after_a_short_write_or_a_fai
     let d = tmpdir("shortpos");
     let p = abstract_with(&d, lines, Some(1));
     let (loaded, model) = leaked(&p, 1);
-    let filter = dryrun::Filter { actor: Some(0), steps: None, limit: None };
+    let filter = dryrun::Filter { actor: 0, ..Default::default() };
     let mut dry = dryrun::run(model, 1, Some(filter)).unwrap();
     let walked = dry.total.take_lines();
     assert!(walked[2].starts_with("app#0 [0,2] read f off=10 len=100"), "{}", walked[2]);
@@ -1271,4 +1271,41 @@ fn a_waiting_lane_is_woken_once_and_not_by_every_op() {
         let woken = aeiou::waits::WAKES.load(std::sync::atomic::Ordering::Relaxed) - before;
         assert!(woken <= 6 * w as u64, "{}: {woken} wakes for {} waiting lanes and {reads} ops", be.describe(), 2 * w + 1);
     }
+}
+
+/// RC4: the lines of `dry-run --gpu` go out as they are walked and none is held: a reader that
+/// goes away after three of them ends the walk there.
+#[test]
+fn a_dry_runs_lines_go_out_as_they_are_walked() {
+    use std::sync::{Arc, Mutex};
+    struct Reader(Arc<Mutex<Vec<u8>>>, usize);
+    impl std::io::Write for Reader {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            let mut got = self.0.lock().unwrap();
+            if got.iter().filter(|c| **c == b'\n').count() == self.1 {
+                return Err(std::io::Error::from_raw_os_error(libc::EPIPE));
+            }
+            got.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let d = tmpdir("lines");
+    let (_, model) = leaked(&abstract_with(&d, FIXTURE, Some(3)), 1);
+    let walk = |lines: usize| {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let f = dryrun::Filter { actor: 1, to: Some(dryrun::Lines::to(Reader(got.clone(), lines))), ..Default::default() };
+        let r = dryrun::run(model, 4, Some(f));
+        let text = String::from_utf8(got.lock().unwrap().clone()).unwrap();
+        (r, text)
+    };
+    let (r, text) = walk(usize::MAX);
+    let mut r = r.unwrap();
+    assert_eq!((r.total.total.ops, r.threads, r.one, r.total.take_lines().len()), (21, 1, Some(1), 0));
+    assert_eq!(text.lines().count(), 21);
+    let (r, first) = walk(3);
+    assert!(r.is_err_and(|e| format!("{e:#}").contains("Broken pipe")));
+    assert_eq!(first.lines().collect::<Vec<_>>(), text.lines().take(3).collect::<Vec<_>>());
 }

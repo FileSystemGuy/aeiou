@@ -1331,3 +1331,20 @@ number is not here until the user has accepted it.
   passes (6). 20,000 names: 688 MB and 36.9 MB of document before, 84 MB and 10 KB after. The
   digest corpus's goldens are unchanged, and no file under workloads/ or the tests holds a name
   of the shape.
+
+## 105. dry-run --gpu walked every instance on one thread and held its lines until the end
+
+- **Where:** runner/aeiou/src/dryrun.rs Filter, Lines, run_ordered, write_report;
+  runner/aeiou/src/main.rs dry_run; man/aeiou.1.md; runner/REFERENCE.md section 1
+- **Found by:** dry-run timed with and without --gpu, and its memory against the lines printed
+  (RC4 performance review)
+- **Defect:** --gpu forced one thread for the walk of all instances while the last line gave the
+  threads asked for, and every line was kept in memory until the walk was over.
+- **Fix:** The instance is walked alone and its lines written as they are walked; the report is
+  of it alone and says so (its part of the fingerprint). --ranks, --metrics, --metrics-json,
+  --emit-trace and --instances still walk every instance, on every thread. The threads printed
+  are those that walked.
+- **Evidence:** a_dry_run_of_one_instance_walks_it_alone failed (6 instances reported on 3
+  threads) and passes; a_dry_runs_lines_go_out_as_they_are_walked is new with the fix. jpeg-50m,
+  20 replicas: 6.3 and 6.7 s before, 2.8 and 2.3 s after. unet3d-h100, 2.5 million lines: 935 MB
+  before, 16 MB after, the lines identical by diff.

@@ -1,6 +1,7 @@
 //! `aeiou dry-run`: walk every actor instance without doing I/O, count ops and bytes, sum the
 //! fingerprint, and optionally print one instance's op stream. Instances run in parallel and
-//! in any order; the fingerprint is a sum, so the result does not depend on either.
+//! in any order; the fingerprint is a sum, so the result does not depend on either. With a
+//! `Filter` the one instance it names is walked alone.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -13,12 +14,34 @@ use anyhow::Result;
 use crate::eval::Model;
 use crate::vm::{actor_counts, op_hash, run_actor, Control, Op, OpCtx, OpKind, Sink};
 
-/// Which ops to print: one actor instance, optionally a range of its outermost loop index.
+/// Where a filter's lines go as they are walked.
+#[derive(Clone)]
+pub struct Lines(std::sync::Arc<Mutex<dyn Write + Send>>);
+
+impl Lines {
+    pub fn to(out: impl Write + Send + 'static) -> Lines {
+        Lines(std::sync::Arc::new(Mutex::new(out)))
+    }
+
+    pub fn flush(&self) -> std::io::Result<()> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
+    }
+}
+
+impl std::fmt::Debug for Lines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lines")
+    }
+}
+
+/// Which ops to print: one actor instance's, optionally a range of its outermost loop index.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
-    pub actor: Option<i64>,
+    pub actor: i64,
     pub steps: Option<(i64, i64)>,
     pub limit: Option<usize>,
+    /// Written there a line at a time; `None` keeps them (`DryRun::take_lines`).
+    pub to: Option<Lines>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -174,7 +197,7 @@ impl DryRun {
         self.instances += o.instances;
         self.per_instance.extend_from_slice(&o.per_instance);
         self.printed += o.printed;
-        self.lines.extend_from_slice(&o.lines);
+        self.lines.extend_from_slice(&o.lines); // none where they were written as walked
         if let Some(om) = &o.metrics {
             match &mut self.metrics {
                 Some(m) => m.merge(om),
@@ -205,7 +228,7 @@ impl DryRun {
 
     fn wants(&self, ctx: &OpCtx) -> bool {
         let Some(f) = &self.filter else { return false };
-        if f.actor.is_some_and(|a| a != ctx.actor) {
+        if f.actor != ctx.actor {
             return false;
         }
         if let Some((lo, hi)) = f.steps {
@@ -275,7 +298,10 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
             if !op.expect.is_empty() {
                 line.push_str(&format!(" (expect {})", op.expect.join("|")));
             }
-            self.lines.push(line);
+            match self.filter.as_ref().and_then(|f| f.to.as_ref()) {
+                Some(to) => writeln!(to.0.lock().unwrap_or_else(|e| e.into_inner()), "{line}")?,
+                None => self.lines.push(line),
+            }
         }
         Ok(())
     }
@@ -320,9 +346,14 @@ pub struct Report {
     /// Its timelines of run order were walked by a run's log (`--order`), so what it says of
     /// them is that run's and not ideal storage's.
     pub ordered: bool,
+    /// The one instance walked, of each template that has it, when it was not all of them.
+    pub one: Option<i64>,
+    /// The threads that walked.
+    pub threads: usize,
 }
 
-/// Run the dry run over every instance of every template with `threads` worker threads.
+/// Run the dry run over every instance of every template with `threads` worker threads; with a
+/// `filter`, over its instance alone, of each template that has it, in turn.
 pub fn run(model: &Model<'_>, threads: usize, filter: Option<Filter>) -> Result<Report> {
     run_with(model, threads, filter, None)
 }
@@ -339,13 +370,22 @@ pub fn run_with(model: &Model<'_>, threads: usize, filter: Option<Filter>, metri
 pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, metrics: Option<crate::metrics::Opts>, order: Option<&std::path::Path>) -> Result<Report> {
     let counts = actor_counts(model)?;
     // the instances numbered template by template, each found from its number: a count is the
-    // document's or `--replicas`'s, and a list of them took memory for all before the first
-    let jobs = counts.iter().fold(0u64, |n, (_, c)| n.saturating_add(*c as u64));
+    // document's or `--replicas`'s, and a list of them took memory for all before the first. Per
+    // template: the first of those walked, how many, and the template's count
+    let parts: Vec<(usize, i64, i64, i64)> = counts
+        .iter()
+        .enumerate()
+        .filter_map(|(t, (_, count))| match &filter {
+            Some(f) => (0..*count).contains(&f.actor).then_some((t, f.actor, 1, *count)),
+            None => Some((t, 0, *count, *count)),
+        })
+        .collect();
+    let jobs = parts.iter().fold(0u64, |n, (_, _, c, _)| n.saturating_add(*c as u64));
     let job = |j: u64| {
         let mut j = j as i64;
-        counts.iter().enumerate().find_map(|(t, (_, count))| if j < *count { Some((t, j, *count)) } else { j -= count; None }).expect("a job below their number")
+        parts.iter().find_map(|(t, first, n, count)| if j < *n { Some((*t, first + j, *count)) } else { j -= n; None }).expect("a job below their number")
     };
-    let threads = if filter.as_ref().is_some_and(|f| f.actor.is_some()) { 1 } else { threads.clamp(1, usize::try_from(jobs).unwrap_or(usize::MAX).max(1)) };
+    let threads = if filter.is_some() { 1 } else { threads.clamp(1, usize::try_from(jobs).unwrap_or(usize::MAX).max(1)) };
     let next = AtomicU64::new(0);
     let results: Mutex<Vec<(usize, DryRun)>> = Mutex::new(Vec::new());
     let errors: Mutex<Vec<anyhow::Error>> = Mutex::new(Vec::new());
@@ -414,7 +454,7 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
     for t in &mut templates {
         t.run.per_instance.sort();
     }
-    Ok(Report { templates, total, ordered: order.is_some() })
+    Ok(Report { templates, total, ordered: order.is_some(), one: filter.map(|f| f.actor), threads })
 }
 
 /// Total memory of this host in bytes, from `/proc/meminfo`.
@@ -468,7 +508,14 @@ fn per_host(templates: &[TemplateReport], ranks: i64) -> (i64, u64) {
 
 pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>) -> std::io::Result<()> {
     for t in &r.templates {
-        writeln!(out, "actor {}: {} instance(s)", t.name, t.count)?;
+        match r.one {
+            None => writeln!(out, "actor {}: {} instance(s)", t.name, t.count)?,
+            Some(g) if g < t.count => writeln!(out, "actor {}: instance {g} alone, of {}", t.name, t.count)?,
+            Some(g) => {
+                writeln!(out, "actor {}: no instance {g}, of {}", t.name, t.count)?;
+                continue;
+            }
+        }
         write_stats(out, &t.run, "  ")?;
         crate::metrics::write_text(out, &t.run, "  ")?;
         let mut phases: Vec<_> = t.run.phases.iter().collect();
@@ -485,15 +532,26 @@ pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>) -> std
         }
     }
     if r.templates.len() > 1 {
-        writeln!(out, "total")?;
+        match r.one {
+            None => writeln!(out, "total")?,
+            Some(g) => writeln!(out, "total of instance {g}")?,
+        }
         write_stats(out, &r.total, "  ")?;
         crate::metrics::write_text(out, &r.total, "  ")?;
     }
-    writeln!(out, "fingerprint {:016x}", r.total.fingerprint)?;
+    // one instance's are parts of the run's sums, and never written as the run's
+    let part = r.one.map(|g| format!("instance {g}'s part of the "));
+    let (part, colon) = part.as_deref().map_or(("", ""), |p| (p, ":"));
+    writeln!(out, "{part}fingerprint{colon} {:016x}", r.total.fingerprint)?;
     if r.total.demands > 0 {
-        writeln!(out, "demand {:016x} ({} statements)", r.total.demand, r.total.demands)?;
+        writeln!(out, "{part}demand{colon} {:016x} ({} statements)", r.total.demand, r.total.demands)?;
     }
-    write_windowed(out, &r.total, r.ordered)?;
+    let mut windowed = Vec::new();
+    write_windowed(&mut windowed, &r.total, r.ordered)?;
+    if let Some(g) = r.one.filter(|_| !windowed.is_empty()) {
+        writeln!(out, "of instance {g} alone:")?;
+    }
+    out.write_all(&windowed)?;
     if let Some(ranks) = ranks.map(|r| r.max(1)) {
         let (actors, worst) = per_host(&r.templates, ranks);
         write!(out, "per host: up to {actors} actors, up to {} read", human_bytes(worst))?;
