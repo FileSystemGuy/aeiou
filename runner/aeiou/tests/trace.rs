@@ -707,10 +707,14 @@ fn a_traced_error_that_does_not_recur_is_warned_of() {
         assert_eq!(rep.stats.unreproduced_errors, [("mkdir EEXIST".to_string(), 1u64)].into_iter().collect(), "{}", be.describe());
     }
     let _ = std::fs::remove_dir(root.join("d"));
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--time-scale", "0"]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let res = crate::common::results("trace", "unreproduced");
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--time-scale", "0", "--results", res.prefix().to_str().unwrap()]).env_remove("AEIOU_CONFIG").output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(out.contains("WARNING: 1 call(s) the trace shows failing succeeded in this run: mkdir EEXIST 1; the system under test differs from the traced one"), "{out}");
+    let want = "1 call(s) the trace shows failing succeeded in this run: mkdir EEXIST 1; the system under test differs from the traced one";
+    assert!(out.contains(&format!("WARNING: {want}")), "{out}");
+    // and in the report a tool reads (RC5: `warnings` was empty)
+    assert_eq!(res.json()["result"]["warnings"], serde_json::json!([want]));
 }
 
 /// `--require-cold` samples what a trace reads and did not make, as it does a dataset (RC5: a run

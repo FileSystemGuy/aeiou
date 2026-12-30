@@ -315,7 +315,7 @@ pub fn take_summary(actors: &[ActorRecord], time_scale: f64) -> Value {
 
 /// One report (a host's or the merged one) as the document's `result`. `full_takes` adds
 /// every take of every instance as `[stall_ns, compute_ns]`.
-pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
+pub fn result(r: &Report, full_takes: bool, nothing: Option<String>) -> anyhow::Result<Value> {
     let secs = r.elapsed.as_secs_f64().max(1e-9);
     let mut m = Map::new();
     m.insert("host".into(), json!(r.host));
@@ -379,13 +379,7 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
         })
         .collect();
     m.insert("instances".into(), Value::Array(instances));
-    let mut warnings = Vec::new();
-    if let Some(o) = r.object.as_ref().filter(|o| o.total() > 0) {
-        warnings.push(crate::run::object_warning(o));
-    }
-    for (scope, n) in &r.departure_releases {
-        warnings.push(format!("barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times"));
-    }
+    let warnings: Vec<String> = nothing.into_iter().chain(crate::run::warnings(r)).collect();
     m.insert("warnings".into(), json!(warnings));
     Ok(Value::Object(m))
 }

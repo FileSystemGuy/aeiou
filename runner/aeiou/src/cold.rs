@@ -353,6 +353,12 @@ pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
     Ok(ColdStart { host: crate::run::hostname(), dropped, sampled, residency })
 }
 
+/// What of a host's cold start puts its reads in doubt, for the text and the JSON report.
+pub fn warning(c: &ColdStart) -> Option<String> {
+    let resident = c.residency.iter().any(|r| r.resident > 0);
+    resident.then(|| format!("pages of what the run reads were in {}'s page cache after the drop; reads of them are not reads of the storage (--require-cold refuses)", c.host))
+}
+
 /// The report's lines for one host.
 pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()> {
     match &c.dropped {
@@ -396,8 +402,8 @@ pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()
             writeln!(out, "cold start {}: {} {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, r.kind(), r.dataset, r.untold)?;
         }
     }
-    if c.residency.iter().any(|r| r.resident > 0) {
-        writeln!(out, "WARNING: pages of what the run reads were in {}'s page cache after the drop; reads of them are not reads of the storage (--require-cold refuses)", c.host)?;
+    if let Some(w) = warning(c) {
+        writeln!(out, "WARNING: {w}")?;
     }
     Ok(())
 }
@@ -543,5 +549,18 @@ mod tests {
         let mut out = Vec::new();
         write(&mut out, &ColdStart { host: "h".into(), ..Default::default() }).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "cold start h: caches not dropped, residency not sampled (--require-cold or --drop-caches samples it)\n");
+    }
+
+    /// What the text warns of is in the JSON report's list (RC5).
+    #[test]
+    fn resident_pages_are_among_the_reports_warnings() {
+        let of = |resident: u64| ColdStart { host: "h".into(), sampled: true, residency: vec![Residency { dataset: "d".into(), files: 1, pages: 8, resident, ..Default::default() }], ..Default::default() };
+        assert_eq!(warning(&of(0)), None);
+        let w = warning(&of(2)).unwrap();
+        let mut out = Vec::new();
+        write(&mut out, &of(2)).unwrap();
+        assert!(w.starts_with("pages of what the run reads were in h's page cache") && String::from_utf8(out).unwrap().ends_with(&format!("WARNING: {w}\n")));
+        let r = crate::run::Report { cold: vec![of(0), of(2)], ..crate::run::Report::merge_all(vec![]) };
+        assert_eq!(crate::report::result(&r, false, None).unwrap()["warnings"], serde_json::json!([w]));
     }
 }

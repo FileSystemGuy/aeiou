@@ -3892,6 +3892,29 @@ pub fn object_warning(o: &ObjectReport) -> String {
     format!("{} object request(s) failed and were sent again inside their ops' latency ({}); a 503 or 429 is the store throttling", o.total(), o.causes())
 }
 
+/// What a run's own numbers warn of, in the order the text report prints them.
+fn doubts(r: &Report) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(o) = r.object.as_ref().filter(|o| o.total() > 0) {
+        out.push(object_warning(o));
+    }
+    let gone = &r.stats.unreproduced_errors;
+    if !gone.is_empty() {
+        let each: Vec<String> = gone.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        out.push(format!("{} call(s) the trace shows failing succeeded in this run: {}; the system under test differs from the traced one", gone.values().sum::<u64>(), each.join(", ")));
+    }
+    for (scope, n) in &r.departure_releases {
+        out.push(format!("barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times"));
+    }
+    out
+}
+
+/// Every WARNING of the text report but one of a workload left nothing to do
+/// (`Loaded::did_nothing`): the JSON report's `warnings`.
+pub fn warnings(r: &Report) -> Vec<String> {
+    r.cold.iter().filter_map(crate::cold::warning).chain(doubts(r)).collect()
+}
+
 impl Report {
     /// Merge every host's report: stats summed (the fingerprint modulo 2^64, histograms
     /// bucket-wise), instances concatenated, created objects net of every removal, elapsed
@@ -4479,17 +4502,9 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     if let Some(o) = &r.object {
         let n = o.total();
         writeln!(out, "object retries {n}{}", if n > 0 { format!("  ({})", o.causes()) } else { String::new() })?;
-        if n > 0 {
-            writeln!(out, "WARNING: {}", object_warning(o))?;
-        }
     }
-    if !s.unreproduced_errors.is_empty() {
-        let n: u64 = s.unreproduced_errors.values().sum();
-        let each: Vec<String> = s.unreproduced_errors.iter().map(|(k, v)| format!("{k} {v}")).collect();
-        writeln!(out, "WARNING: {n} call(s) the trace shows failing succeeded in this run: {}; the system under test differs from the traced one", each.join(", "))?;
-    }
-    for (scope, n) in &r.departure_releases {
-        writeln!(out, "WARNING: barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times")?;
+    for w in doubts(r) {
+        writeln!(out, "WARNING: {w}")?;
     }
     // takes: per-step stall and busy fraction, bucketed by take ordinal
     let with_takes: Vec<&ActorRecord> = r.actors.iter().filter(|a| !a.takes.is_empty()).collect();

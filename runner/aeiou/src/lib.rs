@@ -132,7 +132,7 @@ impl Loaded {
         } else {
             return None;
         };
-        Some(format!("WARNING: {none} was {what}: the parameters in effect leave the workload nothing to do (a count, as of steps or a batch, of 0 or less?)"))
+        Some(format!("{none} was {what}: the parameters in effect leave the workload nothing to do (a count, as of steps or a batch, of 0 or less?)"))
     }
 }
 

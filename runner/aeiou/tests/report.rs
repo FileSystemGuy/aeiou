@@ -445,11 +445,17 @@ fn a_workload_left_nothing_to_do_is_told() {
         for (cmd, how) in [("dry-run", "planned:"), ("run", "issued:")] {
             let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
             c.arg(cmd).arg(&ast).args(["--replicas", "1", "--param", p]);
+            let res = crate::common::results("report", "nothing");
             if cmd == "run" {
-                c.args(["--no-drop-caches", "--clean-namespaces", "--root"]).arg(dir.join("root"));
+                c.args(["--no-drop-caches", "--clean-namespaces", "--results", res.prefix().to_str().unwrap(), "--root"]).arg(dir.join("root"));
             }
             let (ok, text, err) = out(&mut c);
             assert!(ok, "{err}");
+            if cmd == "run" {
+                // the report a tool reads says it too (RC5)
+                let said = res.json()["result"]["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().starts_with(&format!("{want}issued:"))).count();
+                assert_eq!(said, usize::from(!want.is_empty()), "{p}");
+            }
             assert_eq!(text.contains(&format!("WARNING: {want}{how}")), !want.is_empty(), "{cmd} {p}: {text}");
             assert_eq!(text.contains("nothing to do"), !want.is_empty(), "{cmd} {p}: {text}");
         }

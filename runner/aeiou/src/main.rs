@@ -2872,7 +2872,12 @@ fn run_connected(
     }
     let finished = started + since.elapsed().as_secs_f64();
     doc.finished = Some(finished);
-    doc.host = Some(aeiou::report::result(&report, doc.full_takes)?);
+    let nothing = |r: &Report| {
+        let c = &r.stats.counts;
+        loaded.did_nothing(r.stats.ops, c.get(&aeiou::vm::OpKind::Read).is_some() || c.get(&aeiou::vm::OpKind::Write).is_some(), "issued")
+    };
+    // one host of several may have no share of the instances: the whole run's is judged
+    doc.host = Some(aeiou::report::result(&report, doc.full_takes, if tcp.is_none() { nothing(&report) } else { None })?);
     doc.fingerprint = Some(report.stats.fingerprint);
     doc.whole_run = tcp.is_none();
     if tcp.is_some() {
@@ -2886,9 +2891,8 @@ fn run_connected(
         for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished)? {
             writeln!(out, "namespace manifest {}", p.display())?;
         }
-        let c = &report.stats.counts;
-        if let Some(w) = loaded.did_nothing(report.stats.ops, c.get(&aeiou::vm::OpKind::Read).is_some() || c.get(&aeiou::vm::OpKind::Write).is_some(), "issued") {
-            writeln!(out, "{w}")?;
+        if let Some(w) = nothing(report) {
+            writeln!(out, "WARNING: {w}")?;
         }
         // a timeline's run: invalid on a would-be drop or the host's lateness; stopped at a
         // certain failure, its op set is not the plan's, so no fingerprint is judged
@@ -3020,7 +3024,7 @@ fn run_connected(
             if let Some(start) = clocks_start.as_ref() {
                 merged.clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
             }
-            doc.merged = Some(aeiou::report::result(&merged, doc.full_takes)?);
+            doc.merged = Some(aeiou::report::result(&merged, doc.full_takes, nothing(&merged))?);
             doc.fingerprint = Some(merged.stats.fingerprint);
             // the run is finished when its slowest host is, not this one: the manifests' time,
             // which a later run's --max-gap counts from, and the report's (RC3)
@@ -3535,7 +3539,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let c = &report.total.total.counts;
     // (one instance alone may have nothing to do)
     if let Some(w) = whole.then(|| loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned")).flatten() {
-        writeln!(out, "{w}")?;
+        writeln!(out, "WARNING: {w}")?;
     }
     for p in projections {
         dryrun::write_projection(&mut out, p)?;

@@ -570,3 +570,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The same run now says 6.25 GiB and is measured at 6.29; at 64 MiB it is refused.
   limits::the_threads_buffers_are_estimated_as_they_are_held tests the byte either side of the
   limit.
+
+## 50. The JSON report's warnings lacked three of the text's
+
+- **Where:** runner/aeiou/src/run.rs, report.rs, cold.rs, lib.rs, main.rs; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 15 and 67)
+- **Defect:** Pages found in the page cache, a trace's errors that did not recur, and a workload
+  left nothing to do were warned of in the text, and the report a tool reads had an empty list.
+- **Fix:** One function gives both.
+- **Evidence:** The tests in trace.rs and report.rs failed before (an empty list) and pass;
+  cold.rs has a new one.
