@@ -205,13 +205,12 @@ writes as it writes any other. Each abstract's dataset lands under its `--root` 
 for `file_per_sample` and `parquet_stream` alike), so give each workload a root of its own:
 
 ```
-aeiou datagen workloads/input-pipeline/stream/parquet/parquet_stream.ast.json --root /mnt/sut/aeiou-parquet \
-    --param samples=2048
+aeiou datagen --case parquet/imagenet-rows --root /mnt/sut/aeiou-parquet --param samples=2048
 ```
 
 The Python builder in `wheel/` is needed only to author workloads (to change a shipped one,
-clone the repository, which holds the authoring scripts) or to compare a trace with an
-abstract:
+clone the repository, which holds the authoring scripts); a trace is compared with an abstract
+by `bin/aeiou-trace`:
 
 ```
 uv venv --python "$(cat wheel/python-version)" --managed-python .venv

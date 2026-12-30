@@ -190,10 +190,13 @@ every missing argument listed at once.
 ## EXAMPLES
 
 ```
-aeiou-datagen workloads/input-pipeline/stream/parquet/parquet_stream.ast.json --root /mnt/sut --param samples=65536
-AEIOU_ROOT=/mnt/sut aeiou-datagen workloads/input-pipeline/map/hdf5/hdf5_map.ast.json --dataset train
+aeiou-datagen workloads/input-pipeline/stream/parquet/parquet_stream.ast.json --root /mnt/sut/parquet --param samples=2048 \
+    --params-file workloads/input-pipeline/stream/parquet/cases/imagenet-rows/params.json
+AEIOU_ROOT=/mnt/sut/hdf5 aeiou-datagen workloads/input-pipeline/map/hdf5/hdf5_map.ast.json --dataset train \
+    --params-file workloads/input-pipeline/map/hdf5/cases/rgb256-rows/params.json
 AWS_ENDPOINT_URL=http://store:9000 aeiou-datagen my_s3_variant.ast.json --root /unused --endpoint shards=s3://bench/train
-aeiou-launch -f hosts -- aeiou-datagen workloads/input-pipeline/stream/tfrecord/tfrecord_stream.ast.json --root /mnt/sut
+aeiou-launch -f hosts -- aeiou-datagen workloads/input-pipeline/stream/tfrecord/tfrecord_stream.ast.json --root /mnt/sut/tfrecord \
+    --params-file workloads/input-pipeline/stream/tfrecord/cases/imagenet-records/params.json
 ```
 
 ## SEE ALSO

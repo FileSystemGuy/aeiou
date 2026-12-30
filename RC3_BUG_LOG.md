@@ -1070,3 +1070,12 @@ user has accepted it.
 - **Defect:** `directories 0` for `d/{id div 100}/{id div 10}/{id}`.
 - **Fix:** Counted: those that hold files.
 - **Evidence:** 0 before, 100 after; ten patterns held against their names listed.
+
+## 113. QUICKSTART's Parquet command and `aeiou-datagen(1)`'s examples lacked the values their jobs require
+
+- **Where:** `QUICKSTART.md`, `man/aeiou-datagen.1.md`.
+- **Found by:** Two reviewers, running the guides.
+- **Defect:** `required parameters with no value`, since those parameters lost their defaults.
+- **Fix:** The commands name a case, and a test resolves each command of the guide and of
+  `aeiou(1)`.
+- **Evidence:** Eight parameters missing before; each resolves after.

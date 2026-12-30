@@ -152,6 +152,58 @@ fn the_page_has_the_sections_of_a_man_page() {
     }
 }
 
+/// RC3 review: QUICKSTART's Parquet command had asked for eight more values since its job's
+/// became required, and no test ran it. Every `aeiou datagen`, `run`, and `dry-run` of the
+/// guide and of the page's EXAMPLES, with nothing under its root to write to or read: it gets as
+/// far as the root, its options, case, and values all taken. A dry run, whose walk would be
+/// minutes, goes as `datagen` of the same case and values. The Scout case's, whose state at time
+/// zero is minutes to make, are left out, and so is a command with an ellipsis.
+#[test]
+fn the_guides_commands_have_every_value_they_need() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut ran = 0;
+    for doc in ["QUICKSTART.md", "man/aeiou.1.md"] {
+        let text = std::fs::read_to_string(repo.join(doc)).unwrap().replace("\\\n", " ");
+        let mut vars: Vec<(String, String)> = Vec::new();
+        for l in text.split("\n```").skip(1).step_by(2).flat_map(str::lines) {
+            if let Some((k, v)) = l.split_once('=').filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase())) {
+                vars.push((format!("${k}"), v.split_whitespace().next().unwrap().to_string()));
+            }
+            let l = vars.iter().fold(l.split("  #").next().unwrap().to_string(), |l, (k, v)| l.replace(k.as_str(), v));
+            let words: Vec<&str> = l.split_whitespace().collect();
+            if words.first() != Some(&"aeiou") || !["datagen", "run", "dry-run"].contains(words.get(1).unwrap_or(&"")) || l.contains("agentx-scout") || words.contains(&"...") || l.contains('[') {
+                continue;
+            }
+            // only the options a `datagen` takes, of a dry run
+            let walked = words[1] == "dry-run";
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.current_dir(&repo).env_remove("AEIOU_CONFIG").arg(if walked { "datagen" } else { words[1] }).args(["--root", "/dev/null/x"]);
+            if words.contains(&"--case") {
+                c.args(["--workloads", "workloads"]);
+            }
+            let mut rest = words[2..].iter().peekable();
+            while let Some(w) = rest.next() {
+                let flag = w.starts_with("--");
+                let mut of = vec![*w];
+                while flag && rest.peek().is_some_and(|n| !n.starts_with("--")) {
+                    of.push(rest.next().unwrap());
+                }
+                let kept = if walked { ["--case", "--case-run", "--replicas", "--seed", "--param", "--params-file"].contains(w) } else { !["--root", "--results", "--expect-fingerprint"].contains(w) };
+                if !flag || kept {
+                    c.args(of);
+                }
+            }
+            let o = c.output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            // a dataset is refused for the root it has not; an abstract with none has nothing to do
+            let reached = err.contains("/dev/null/x") || err.contains("the corpus does not fit") || (walked && o.status.success());
+            assert!(o.status.code() != Some(2) && reached, "{doc}: `{l}`: {err}");
+            ran += 1;
+        }
+    }
+    assert!(ran >= 10, "{ran} commands found");
+}
+
 /// The page's FACTS AND RESULTS has every name a constraint reads (RC3 review: no `result.emit`
 /// or `result.phase`), those of `schema/constraint-names.json`.
 #[test]
