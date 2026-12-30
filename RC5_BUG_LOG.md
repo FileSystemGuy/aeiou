@@ -742,3 +742,20 @@ A fix that moves a published number is not here until the user has accepted it.
   gave it.
 - **Evidence:** options::an_expectation_of_any_host_is_the_whole_runs fails before (rank 0 exits
   0) and passes after.
+
+## 63. options that change nothing were taken without a word
+
+- **Where:** runner/aeiou/src/main.rs, lower.rs, strace.rs, runner/aeiou/src/bin/aeiou_trace.rs
+- **Found by:** Each option alone and in pairs on abstracts and traces where it can have no
+  effect; --object-part-mib against a MinIO.
+- **Defect:** Silent: dry-run --st-blksize with no such parameter, --instance-let of an unbound
+  name, --steps past the end; datagen with nothing to make; AEIOU_WHERE beside `cases NAME`; a
+  second --root that matches no call, which drops its part of the workload; capture
+  --requests-buffer without the shim; digest --answered-by with nothing answered; run
+  --object-part-mib of an abstract that uploads nothing.
+- **Fix:** Refused where the option is the command's own mistake (--requests-buffer,
+  --answered-by, --object-part-mib), a warning where kits and tests give it to any abstract,
+  both through the options' one rule (RC3 111).
+- **Evidence:** options::an_option_with_no_effect_says_so,
+  trace_tool::an_option_of_the_trace_tool_with_no_effect_says_so and
+  object::object_names_need_object_endpoints fail before and pass after.

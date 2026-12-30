@@ -409,6 +409,8 @@ fn object_names_need_object_endpoints() {
     refused(&o, "--posix mmap with --s3 async");
     refused(&run(&["--endpoint", "train=s3://bench/t", "--object-threads", "0"]), "--object-threads 0");
     refused(&run(&["--endpoint", "train=s3://bench/t", "--object-part-mib", "4"]), "--object-part-mib 4: S3 takes parts of 5 MiB to 5 GiB");
+    // a part is an upload's, and this one reads (RC5: taken in silence)
+    refused(&run(&["--endpoint", "train=s3://bench/t", "--object-part-mib", "8"]), "--object-part-mib: the abstract writes to no object store");
     // a posix abstract has no use for the engine's threads or an object endpoint
     let plain = crate::common::workload_ast("file_per_sample.ast.json");
     let o = aeiou(None, &["run", plain.to_str().unwrap(), "--replicas", "1", "--root", root, "--object-threads", "4"]);

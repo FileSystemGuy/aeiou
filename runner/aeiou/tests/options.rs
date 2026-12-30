@@ -739,3 +739,29 @@ fn an_expectation_of_any_host_is_the_whole_runs() {
         }
     }
 }
+
+/// RC5: options taken with no effect and no word.
+#[test]
+fn an_option_with_no_effect_says_so() {
+    let d = tmpdir("no-effect");
+    let ast = d.join("n.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "n", "actors": {"gpu": {"body": [{"compute": {"ns": 1}}]}}}"#).unwrap();
+    let bin = |args: &[&str], env: Option<(&str, &str)>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(args).env_remove("AEIOU_CONFIG").envs(env);
+        let (ok, text, err) = out(&mut c);
+        assert!(ok, "{err}");
+        text
+    };
+    let a = ast.to_str().unwrap();
+    assert!(bin(&["dry-run", a, "--replicas", "1", "--st-blksize", "4096"], None).contains("WARNING: --st-blksize 4096 changes nothing"));
+    let root = d.join("root");
+    assert!(bin(&["datagen", a, "--root", root.to_str().unwrap()], None).contains("WARNING: nothing to make: the abstract has no dataset"));
+    assert!(bin(&["cases", "--workloads", concat!(env!("CARGO_MANIFEST_DIR"), "/../../workloads"), "safetensors-load/gpt2-random"], Some(("AEIOU_WHERE", "kind=example"))).contains("--where from env AEIOU_WHERE is not used"));
+    let steps = |s: &str| {
+        let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--gpu", "0", "--steps", s]));
+        assert!(ok, "{err}");
+        text.contains(&format!("no op of instance 0 is in --steps {s}"))
+    };
+    assert_eq!((steps("0..1"), steps("900000..900001")), (false, true));
+}

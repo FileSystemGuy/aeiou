@@ -2116,3 +2116,27 @@ fn no_output_replaces_a_file_the_command_reads() {
         assert!(o.status.success(), "{:?}", text(&o));
     }
 }
+
+/// RC5: a second root mistyped left its part of the workload out with no word, and options of what
+/// the command would not do were taken in silence.
+#[test]
+fn an_option_of_the_trace_tool_with_no_effect_says_so() {
+    let d = tmp("no-effect");
+    let t = d.join("t.txt");
+    std::fs::copy(fixture("export-0070bb6a.in"), &t).unwrap();
+    let o = tool(&["metrics", s(&t), "--root", "/d", "--root", "/nowhere"]);
+    let (doc, err) = text(&o);
+    assert!(o.status.success() && err.contains("WARNING: no path of the trace is under --root /nowhere:"), "{err}");
+    assert_eq!(serde_json::from_str::<Value>(&doc).unwrap()["notes"]["roots_with_no_path"], "/nowhere");
+    let (doc, err) = text(&tool(&["metrics", s(&t), "--root", "/d"]));
+    assert!(!doc.contains("roots_with_no_path") && !err.contains("no path of the trace"), "{err}");
+    for (args, want) in [
+        (vec!["digest", s(&t), "--root", "/d", "--no-questions", "--answered-by", "x"], "--answered-by: nothing is asked"),
+        (vec!["digest", s(&t), "--root", "/d", "--answered-by", ""], "--answered-by: empty"),
+        (vec!["capture", "--root", "/d", "-o", "/nowhere/c", "--requests-buffer", "1MiB", "--", "true"], "--requests-buffer: the request library's log, and this capture preloads none"),
+        (vec!["capture", "--root", "/d", "-o", "/nowhere/c", "--coordinator", "h:1", "--", "true"], "--coordinator h:1: no --ranks is given"),
+    ] {
+        let o = tool(&args);
+        assert!(o.status.code() == Some(2) && text(&o).1.contains(want), "{args:?}: {}", text(&o).1);
+    }
+}

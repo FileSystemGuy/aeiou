@@ -759,7 +759,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - **--root** *DIR*
 
   Count only calls on paths under *DIR*. Repeatable. Required for an strace, not for an
-  exported trace file, which carries its root: one that is not it is refused.
+  exported trace file, which carries its root: one that is not it is refused. A root no path
+  of an strace is under is warned of (and noted, `roots_with_no_path`).
 - **--exclude** *GLOB*
 
   Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an
@@ -936,7 +937,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   Ask nothing even on a terminal: every undecided verdict stays open.
 - **--answered-by** *NAME*
 
-  Record *NAME* as the one who answered. Default: `user@host`.
+  Record *NAME* as the one who answered. Default: `user@host`. Refused where nothing
+  is asked or answered.
 - **--applications** *DIR*
 
   The application records, `applications/` (see FILES). Default: the records built into the
@@ -979,7 +981,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   The size of the library's log, in bytes or with `KiB`, `MiB`, or `GiB` (at least 4160
   bytes), all of it reserved on the disk before the command starts and cut to what was
   recorded after it; nothing starts when it cannot be. A request and its response take about
-  half a KiB. Default `256MiB`, about half a million requests.
+  half a KiB. Default `256MiB`, about half a million requests. Refused where no library
+  is preloaded.
 - **--buffer** *SIZE*
 
   The eBPF source's ring buffer, a power of two from `64KiB` to `2GiB`, in bytes or with

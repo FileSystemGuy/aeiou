@@ -592,6 +592,9 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         }
     }
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
+    if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {
+        aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
+    }
     aeiou::eprint_or_drop!("{}", incomplete("aeiou-trace metrics", held, None, "their calls are counted from position 0, the open's own work not at all"));
     let text = serde_json::to_string_pretty(&doc)? + "\n";
     match &a.out {
@@ -782,6 +785,12 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     }
     let answers_exist = a.answers.as_deref().is_some_and(|p| std::path::Path::new(p).exists());
     let asking = !a.no_questions && unsafe { libc::isatty(0) } == 1 && !answers_exist;
+    if a.answered_by.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(usage::err("--answered-by: empty, and the one who answers is named by it"));
+    }
+    if a.answered_by.is_some() && !asking && !answers_exist && a.answers.is_none() && a.application.is_none() {
+        return Err(usage::err(format!("--answered-by: nothing is asked ({}) or answered (no --answers file, no --application)", if a.no_questions { "--no-questions" } else { "standard input is no terminal" })));
+    }
     let records = if asking || a.application.is_some() || a.applications.is_some() {
         Some(match &a.applications {
             Some(dir) => applications::load(std::path::Path::new(dir))?,
@@ -1006,6 +1015,9 @@ fn capture_cmd(a: CaptureArgs) -> Result<()> {
         None => aeiou::requests::DEFAULT_BUFFER,
     };
     let requests = a.requests.as_deref().map_or(!endpoints.is_empty(), |r| r == "shim");
+    if a.requests_buffer.is_some() && !requests {
+        return Err(usage::err("--requests-buffer: the request library's log, and this capture preloads none (give --requests shim, or the store with --endpoint)"));
+    }
     let buffer = match &a.buffer {
         Some(_) if a.source.as_deref() == Some("strace") => return Err(usage::err("--buffer: the eBPF source's ring buffer; strace has none (not with --source strace)")),
         Some(b) => aeiou::ebpf::parse_buffer(b).map_err(usage::err)?,

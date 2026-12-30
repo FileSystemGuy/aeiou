@@ -1332,7 +1332,13 @@ fn cases_cmd(a: CasesArgs, config: Option<&Path>) -> Result<()> {
     let mut l = Layers::new("cases", config)?;
     l.fixed("name", &a.name, a.name.is_some())?;
     l.fixed("workloads", &a.workloads, a.workloads.is_some())?;
-    let filters = l.layered("where", (!a.filters.is_empty()).then(|| a.filters.clone()), Some(Vec::new()))?.unwrap_or_default();
+    let filters = match &a.name {
+        Some(_) => {
+            l.unused("where", "NAME shows one case, and it filters the list");
+            Vec::new()
+        }
+        None => l.layered("where", (!a.filters.is_empty()).then(|| a.filters.clone()), Some(Vec::new()))?.unwrap_or_default(),
+    };
     let json = l.flag("json", neg(a.json, a.no_json), false)?;
     l.finish()?;
     let workloads = aeiou::case::workloads_dir(a.workloads.as_deref())?;
@@ -1580,11 +1586,14 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             if !unknown.is_empty() {
                 let quote = |v: Vec<&String>| v.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
                 aeiou::usage!(
-                    "--dataset {}: the abstract has no dataset {} (its datasets: {})",
+                    "--dataset {}: the abstract has no dataset {} ({})",
                     unknown.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", "),
                     quote(unknown.clone()),
-                    quote(loaded.ast.datasets.keys().collect())
+                    if loaded.ast.datasets.is_empty() { "it has none".into() } else { format!("its datasets: {}", quote(loaded.ast.datasets.keys().collect())) }
                 );
+            }
+            if loaded.ast.datasets.is_empty() && aeiou::state::roots(&loaded.ast)?.is_empty() {
+                l.warnings.push("nothing to make: the abstract has no dataset, and no namespace whose `state` it declares".into());
             }
             (loaded, root.expect("checked"), endpoints, a.dedupe, a.compress, None)
         }
@@ -1961,12 +1970,16 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // an option that would change nothing, by one rule: from the command line, refused; from the
     // environment or the config file, which may serve other runs, passed over with a warning (RC3
     // review: taken in silence). `--write-compress 1` is no compression, asked for or not.
+    // (with no name in an object store at all, `object_part` says so)
+    let protocols = aeiou::validate::protocols(&loaded.ast, !loaded.traces.is_empty());
+    let sends_none = protocols.s3 && !loaded.ast.namespaces.values().any(|n| n.protocol == Some(aeiou::ast::Protocol::S3) && !n.input.unwrap_or(false));
     let no_input = !loaded.ast.namespaces.values().any(|n| n.input.unwrap_or(false));
     for (name, idle) in [
         ("write-compress", (a.write_compress != 1).then(|| aeiou::payload::no_ratio(loaded)).flatten()),
         ("on-certain-failure", (!loaded.ast.has_timeline()).then_some("the abstract has no timeline, whose certain failures it is for")),
         ("stale-window", (!loaded.ast.has_run_order()).then_some("the abstract has no timeline whose order follows the run, so no answer is judged")),
         ("max-gap", no_input.then_some("the abstract reads no input namespace")),
+        ("object-part-mib", (sends_none && a.object_part_mib.is_some_and(|m| (aeiou::object::MIN_PART >> 20..=aeiou::object::MAX_PART >> 20).contains(&m))).then_some("the abstract writes to no object store, and parts are an upload's")),
     ] {
         let Some(why) = idle else { continue };
         if layers.typed(name) {   // what the lock says of a typed value comes first
@@ -1985,7 +1998,8 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 "write-compress" => a.write_compress = case_value(case, "write_compress", None, Some(1))?.unwrap_or(1),
                 "on-certain-failure" => a.on_certain_failure = "stop".into(),
                 "stale-window" => a.stale_window = case_value(case, "stale_window", None, Some(60.0))?.unwrap_or(60.0),
-                _ => a.max_gap = None,
+                "max-gap" => a.max_gap = None,
+                _ => a.object_part_mib = None,
             }
         }
         if name == "write-compress" && a.write_compress != 1 {
@@ -3347,6 +3361,20 @@ fn can_write(path: &Path, beside: bool) -> std::io::Result<()> {
     }
 }
 
+/// A writer that says whether anything was written: `--steps` past an instance's end prints nothing.
+struct Wrote<W>(W, std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl<W: Write> Write for Wrote<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.0.write(b)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let mut l = Layers::new("dry-run", config)?;
     let mut miss = Missing::new();
@@ -3426,6 +3454,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     }
     cfg.check_sets(&loaded.ast.name, &loaded.sha256)?;
     cfg.st_blksize = st_blksize_given(&loaded.ast, &a.st_blksize)?;
+    // (a bare number is given to any abstract, for whichever of its parameters read it)
+    if !a.st_blksize.is_empty() && cfg.st_blksize.is_empty() {
+        l.warnings.push(format!("--st-blksize {} changes nothing: the abstract has no storage-reported parameter", a.st_blksize.join(" ")));
+    }
     let params = Params::new(&loaded.ast, &cfg)?;
     // folded as `aeiou run` folds it (brief item 94), so the dry run walks what the run walks
     let lowered = aeiou::lower::lowered(&loaded.doc, &loaded.ast, &cfg, &params)?;
@@ -3433,6 +3465,13 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     model.traces = loaded.traces.clone();
     if a.instances.is_some() && (loaded.ast.span_names().is_empty() || !loaded.ast.has_timeline()) {
         aeiou::usage!("--instances: the abstract has no timeline that measures a group, so there is no judged instance to write");
+    }
+    if !a.instance_let.is_empty() {
+        let mut bound: std::collections::BTreeSet<String> = loaded.ast.params.keys().cloned().chain(aeiou::validate::RESERVED.map(String::from)).collect();
+        aeiou::lower::bound_names(&loaded.doc, &mut bound);
+        if let Some(n) = a.instance_let.iter().find(|n| !bound.contains(*n)) {
+            l.warnings.push(format!("--instance-let {n}: the abstract binds no such name, so every line has null for it"));
+        }
     }
     // a case's constraints known at resolve without the projection (its startup check over its
     // parameters, brief item 85, E6) refuse it before the walk, which a mis-sized case may not finish
@@ -3448,6 +3487,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         }
     }
 
+    let printed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let filter = if let Some(actor) = a.gpu {
         // --gpu names an instance of any template: it must be below the largest count
         let counts = aeiou::vm::actor_counts(&model)?;
@@ -3456,7 +3496,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             let each: Vec<String> = counts.iter().map(|(name, n)| format!("{name} 0..{n}")).collect();
             aeiou::usage!("--gpu {actor}: no actor has that instance (ids: {})", each.join(", "));
         }
-        Some(dryrun::Filter { actor, steps, limit: a.limit, to: Some(dryrun::Lines::to(std::io::BufWriter::new(stdout()))) })
+        Some(dryrun::Filter { actor, steps, limit: a.limit, to: Some(dryrun::Lines::to(std::io::BufWriter::new(Wrote(stdout(), printed.clone())))) })
     } else {
         None
     };
@@ -3626,6 +3666,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             }
             elapsed += t0.elapsed();
             progress.take();
+            if let (Some(steps), false) = (&a.steps, printed.load(std::sync::atomic::Ordering::Relaxed)) {
+                writeln!(out, "no op of instance {} is in --steps {steps}", a.gpu.unwrap_or(0))?;
+            }
             Some(r)
         }
         None => None,

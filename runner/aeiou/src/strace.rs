@@ -74,6 +74,10 @@ pub struct Opts {
     pub block: Option<u64>,
 }
 
+/// The note of the roots no path of the trace is under: one mistyped beside a right one left its part
+/// of the workload out with no word (RC5 review).
+pub const ROOTS_UNMET: &str = "roots_with_no_path";
+
 /// The lines read, and those of them that parsed as a finished call strace printed: what the
 /// tool says when nothing was counted (the wrong root, or not an strace).
 #[derive(Debug, Clone, Copy, Default)]
@@ -1098,6 +1102,8 @@ pub struct Tracer {
     pub metrics: Option<TraceMetrics>,
     pub export: Option<Exporter>,
     pub roots: Vec<String>,
+    /// Of each root, whether a path of the trace was under it.
+    met: Vec<bool>,
     exclude: Vec<String>,
     cwd: Option<String>,
     instance_roots: Vec<i64>,
@@ -1193,6 +1199,7 @@ impl Tracer {
             metrics: metrics.then(|| TraceMetrics::new(MetricsOpts { block: o.block })),
             export,
             roots: o.roots.iter().map(|r| normpath(r)).collect(),
+            met: vec![false; o.roots.len()],
             exclude: o.exclude.clone(),
             cwd: o.cwd.clone(),
             instance_roots: o.instance_roots.clone(),
@@ -1290,13 +1297,14 @@ impl Tracer {
         }
         let p = normpath(path);
         let mut out = None;
-        for r in &self.roots {
+        for (i, r) in self.roots.iter().enumerate() {
             let base = format!("{}/", r.trim_end_matches('/'));
             if p == *r || p.starts_with(&base) {
                 let rel = p.get(base.len()..).unwrap_or("");
                 if !self.exclude.iter().any(|g| glob(rel, g)) {
                     out = Some(p.clone());
                 }
+                self.met[i] = true;
                 break;
             }
         }
@@ -3327,6 +3335,11 @@ pub fn metrics_document(t: &Tracer, o: &Opts) -> Value {
             "faults_kernel_observed".into(),
             json!("faults counts the kernel's faults on mappings of files under the roots, apart from the calls: a page faults at its first touch only, a fault maps the whole folio its page is in (up to 2 MiB, as the file happened to be cached), and where the capture's fault-around check was waived, or the host's fault-around changed during the capture (faults_first_touch_unseen), the cached pages beside it too; where touches began, at the granularity the kernel mapped: evidence of a mapped site's touches, weaker than a call"),
         );
+    }
+    let unmet: Vec<&str> = t.roots.iter().zip(&t.met).filter(|(_, met)| !**met).map(|(r, _)| r.as_str()).collect();
+    // (with every root unmet nothing is counted, which the tool refuses)
+    if !unmet.is_empty() && unmet.len() < t.roots.len() {
+        notes.insert(ROOTS_UNMET.into(), json!(unmet.join(", ")));
     }
     let instances = m.instances.len().max(usize::from(o.instance_roots.is_empty()));
     let mut doc = json!({

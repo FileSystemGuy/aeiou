@@ -58,7 +58,7 @@ pub fn fold_doc(doc: &J, ast: &Ast, cfg: &Config, params: &Params) -> J {
 /// Every name a body binds, and more (any string under a key that names a binding): an `elem`,
 /// `len`, `sum`, or `table` that reads one of these reads a computed array, not a parameter, and
 /// is never folded.
-fn bound_names(v: &J, out: &mut BTreeSet<String>) {
+pub fn bound_names(v: &J, out: &mut BTreeSet<String>) {
     match v {
         J::Object(m) => {
             for (k, x) in m {
