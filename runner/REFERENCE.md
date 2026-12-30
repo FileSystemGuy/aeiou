@@ -1936,7 +1936,11 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   PyTorch worker blocks in `read`), so a task issues one SQE and parks; concurrency is the
   number of tasks on the loop. The loop steps every runnable task, submits, waits in
   `io_uring_enter` for a completion or the nearest `compute` timer (`IORING_ENTER_EXT_ARG`,
-  kernel 5.11+), drains the CQ, and dispatches by `user_data`. Opcodes used: `openat`,
+  kernel 5.11+), drains the CQ, and dispatches by `user_data`. A task has
+  a bound a turn, 1,024 steps or 1 ms in ops done inline, whichever is first; with more to do it
+  goes on in the next, which does not wait (2026-12-29, RC2: an actor whose ops are all inline
+  held the loop to its end, its other actors unserved and Ctrl-C and SIGTERM unseen). Every other
+  task has its step first, so the bound does not divide what the loop hands over at once. Opcodes used: `openat`,
   `read`, `write`, `fsync`/`fdatasync`, `statx` (stat, fstat), `unlinkat` (unlink, rmdir),
   `mkdirat`, `renameat`, `fallocate` (with its mode), `fadvise`, `ftruncate` (6.9+). What has no opcode
   (`lseek`, `ioctl`, `readdir`/`getdents64`, `truncate` by path, `access`), or what the ring's probe says the kernel lacks,

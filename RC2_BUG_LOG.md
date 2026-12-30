@@ -1472,3 +1472,13 @@ from the tag. A fix that moves a published number is not here until the user has
   ops were late.
 - **Fix:** It is taken when the first plan is ready.
 - **Evidence:** The clock was set at creation before; after the planning now.
+
+## 140. An actor whose ops are all inline kept an event loop from seeing Ctrl-C, SIGTERM, and its other actors
+
+- **Where:** `runner/aeiou/src/uring.rs`, `TURN_STEPS`.
+- **Found by:** Review of the loop's turn.
+- **Defect:** A task ran until it waited, and `access`, `lseek`, `readdir`, and `close` never
+  wait.
+- **Fix:** A turn is 1,024 steps or 1 ms of such ops for one task.
+- **Evidence:** Ctrl-C over 20 million `access` calls was not seen after 23 s before; the run
+  ends in 26 and 116 ms after.

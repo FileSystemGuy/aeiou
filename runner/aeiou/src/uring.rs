@@ -78,6 +78,16 @@ pub fn undrained() -> u64 {
 /// How long a loop sleeps with nothing to wake it, so the abort flag is seen.
 const IDLE: Duration = Duration::from_millis(50);
 
+/// What one of a loop's tasks may do in a turn of the loop before the loop looks at its
+/// completions and its timers again: steps, and time in ops done inline (`access`, `readdir`,
+/// `close`: no opcode carries them). A task that has more to do then waits for the next turn.
+/// Without a bound a task whose ops are all inline kept the loop to itself to its body's end, and
+/// Ctrl-C, SIGTERM, and another actor's failure went unseen (2026-12-29, RC2). A task's bound and
+/// not the turn's: every other task has its step before the loop submits, so how many ops a loop
+/// hands over at once is what it was.
+const TURN_STEPS: u32 = 1024;
+const TURN_INLINE_NS: u64 = 1_000_000;
+
 /// The first loop's ring descriptor, for the other loops to attach to under
 /// `sqpoll_shared`; the error when that ring could not be built, so nobody waits for it.
 type Gate = (Mutex<Option<std::result::Result<RawFd, String>>>, Condvar);
@@ -482,6 +492,8 @@ struct Task {
     active: bool,
     queued: bool,
     done: bool,
+    /// The last turn it was stepped in, and its steps and nanoseconds in inline ops there.
+    turn: (u64, u32, u64),
     /// Main line: loader workers alive, and the loader channels (checked at the end).
     workers_live: usize,
     loaders: Vec<usize>,
@@ -1123,6 +1135,9 @@ pub(crate) struct Loop<E: Engine> {
     /// The object engine's ops in flight from this loop.
     objects: Objects,
     live: usize,
+    /// The turn's number, and the tasks past their bound in it (`TURN_STEPS`, `TURN_INLINE_NS`).
+    turn: u64,
+    later: Vec<usize>,
     /// When `serve` next looks for an instance no task of which can go on (`stuck_instance`).
     next_scan: Instant,
 }
@@ -1193,6 +1208,8 @@ impl<E: Engine> Loop<E> {
             efd_posted: false,
             objects,
             live: 0,
+            turn: 0,
+            later: Vec::new(),
             next_scan: Instant::now(),
         })
     }
@@ -1219,6 +1236,7 @@ impl<E: Engine> Loop<E> {
             active,
             queued,
             done: false,
+            turn: (0, 0, 0),
             workers_live: 0,
             loaders: Vec::new(),
         };
@@ -1230,6 +1248,31 @@ impl<E: Engine> Loop<E> {
         self.live += 1;
         self.ready(id);
         id
+    }
+
+    /// Whether task `id`, which has more to do, has done what it may in this turn; it is then
+    /// stepped again in the next.
+    fn turn_over(&mut self, id: usize) -> bool {
+        let t = &mut self.tasks[id];
+        if t.turn.0 != self.turn {
+            t.turn = (self.turn, 0, 0);
+        }
+        if t.turn.1 < TURN_STEPS && t.turn.2 < TURN_INLINE_NS {
+            t.turn.1 += 1;
+            return false;
+        }
+        if !t.queued {
+            t.queued = true;
+            self.later.push(id);
+        }
+        true
+    }
+
+    fn aborted(&self) -> Result<()> {
+        if self.sh.aborted.load(Ordering::Relaxed) {
+            bail!("run aborted: {}", self.sh.coord.abort_reason().unwrap_or_else(|| "another actor failed".into()));
+        }
+        Ok(())
     }
 
     fn ready(&mut self, id: usize) {
@@ -1335,15 +1378,16 @@ impl<E: Engine> Loop<E> {
 
     fn serve(&mut self) -> Result<()> {
         loop {
-            if self.sh.aborted.load(Ordering::Relaxed) {
-                bail!("run aborted: {}", self.sh.coord.abort_reason().unwrap_or_else(|| "another actor failed".into()));
-            }
+            self.aborted()?;
+            self.turn += 1;
             while let Some(id) = self.runnable.pop_front() {
+                self.aborted()?;
                 self.tasks[id].queued = false;
                 if !self.tasks[id].done {
                     self.step(id).map_err(|e| self.in_actor(id, e))?;
                 }
             }
+            self.runnable.extend(self.later.drain(..));
             if self.live == 0 {
                 return Ok(());
             }
@@ -1351,7 +1395,7 @@ impl<E: Engine> Loop<E> {
                 self.io.post_wake(self.efd.as_raw_fd(), &mut *self.efd_buf as *mut u64)?;
                 self.efd_posted = true;
             }
-            if self.io.in_flight() == 0 && self.timers.is_empty() && !self.efd_posted {
+            if self.runnable.is_empty() && self.io.in_flight() == 0 && self.timers.is_empty() && !self.efd_posted {
                 let parked: Vec<String> = (0..self.tasks.len()).filter(|i| !self.tasks[*i].done).map(|i| self.parked_label(i)).collect();
                 bail!("event loop {}: {} actor(s) wait on channels or trace order nothing will complete: {}", self.index, parked.len(), parked.join(", "));
             }
@@ -1361,6 +1405,7 @@ impl<E: Engine> Loop<E> {
                 self.stuck_instance()?;
             }
             let timeout = match self.timers.peek() {
+                _ if !self.runnable.is_empty() => Duration::ZERO,
                 Some(Reverse((t, _))) => t.saturating_duration_since(now).min(IDLE),
                 None => IDLE,
             };
@@ -1485,12 +1530,13 @@ impl<E: Engine> Loop<E> {
     /// on their lanes' tasks, a timer for the next one; the end once every lane has ended.
     fn step_tl(&mut self, id: usize) -> Result<()> {
         loop {
+            // an op around it is in flight: its completion steps this task again
+            if matches!(&self.tasks[id].prog, Prog::Tl(d) if d.around.is_some()) || self.turn_over(id) {
+                return Ok(());
+            }
             let t = &mut self.tasks[id];
             let Prog::Tl(d) = &mut t.prog else { unreachable!() };
             let d = &mut **d;
-            if d.around.is_some() {
-                return Ok(()); // its completion steps this task again
-            }
             if d.planned && d.start.is_none() {
                 d.start = Some(Instant::now());
             }
@@ -1663,6 +1709,8 @@ impl<E: Engine> Loop<E> {
                 *prog = Prog::XLane { coord, rec: None };
                 let Prog::Tl(d) = &mut self.tasks[coord].prog else { unreachable!() };
                 d.completed(seq, at, ns, answer.as_deref())?;
+                self.tasks[coord].turn.1 += 1;
+                self.tasks[coord].turn.2 += ns;
                 Ok(true)
             }
             Issued::Pending => {
@@ -1749,7 +1797,7 @@ impl<E: Engine> Loop<E> {
             }
         }
         loop {
-            if !matches!(self.tasks[id].wait, Wait::None) {
+            if !matches!(self.tasks[id].wait, Wait::None) || self.turn_over(id) {
                 return Ok(());
             }
             if !self.tasks[id].active {
@@ -1791,7 +1839,10 @@ impl<E: Engine> Loop<E> {
                 Some(Event::Op(op, ctx)) => {
                     t.io.a.check_align(&sh, &op)?;
                     match issue(&mut self.io, &mut self.objects, &sh, &mut t.io, &op)? {
-                        Issued::Done(r, ns) => t.io.a.settle(&op, &ctx, r, ns)?,
+                        Issued::Done(r, ns) => {
+                            t.turn.2 += ns;
+                            t.io.a.settle(&op, &ctx, r, ns)?
+                        }
                         Issued::Pending => {
                             t.wait = Wait::Io;
                             return Ok(());
@@ -2208,7 +2259,7 @@ impl<E: Engine> Loop<E> {
     /// Advance lane task `id` until it parks or ends.
     fn step_lane(&mut self, id: usize) -> Result<()> {
         loop {
-            if !matches!(self.tasks[id].wait, Wait::None) {
+            if !matches!(self.tasks[id].wait, Wait::None) || self.turn_over(id) {
                 return Ok(());
             }
             match self.lane_advance(id)? {
@@ -2371,7 +2422,10 @@ impl<E: Engine> Loop<E> {
                 }
                 let b = l.built_of(&c);
                 match issue(&mut self.io, &mut self.objects, &sh, &mut t.io, &b.op)? {
-                    Issued::Done(r, ns) => self.lane_finish(id, r, ns),
+                    Issued::Done(r, ns) => {
+                        t.turn.2 += ns;
+                        self.lane_finish(id, r, ns)
+                    }
                     Issued::Pending => {
                         l.stage = Stage::InFlight;
                         t.wait = Wait::Io;
@@ -2699,6 +2753,34 @@ mod tests {
         for i in 0..2 {
             l.step(i).unwrap();
             assert!(start(&l, i).0.is_some_and(|t| t >= planned));
+        }
+    }
+
+    /// An actor whose ops all complete inline gives the loop back within a turn: the abort flag
+    /// is seen, and another actor's op in flight served (RC2 review: SIGINT over 20 M `access`
+    /// calls was unseen 48 s later).
+    #[test]
+    fn a_task_of_inline_ops_gives_the_loop_back() {
+        let access = format!(r#"{{"loop":{{"index":"i","to":20000,"body":[{{"access":{{"file":{FILE},"mode":["F_OK"]}}}}]}}}}"#);
+        for body in [format!("[{access}]"), format!(r#"[{{"timeline":{{"name":"tl","body":[{access}]}}}}]"#)] {
+            let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+            let m = crate::testing::model(&doc(1, &body).replace("0.36", "0.42"), 1);
+            let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (count, stop) = (n.clone(), sh.aborted.clone());
+            let mut l = super::Loop::with(sh.clone(), 0, Fake { issuing: Box::new(move |_| {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }), ..Fake::new() }).unwrap();
+            let e = format!("{:#}", l.run(m, vec![("a", 0, 1)]).unwrap_err());
+            assert!(e.contains("run aborted"), "{e}");
+            let n = n.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(n <= 2048, "{n} ops after the run was told to stop: {body}");
+            // and told nothing, it does them all
+            let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+            let mut l = super::Loop::with(sh.clone(), 0, Fake::new()).unwrap();
+            l.run(m, vec![("a", 0, 1)]).unwrap();
+            assert_eq!(sh.stats.lock().unwrap().ops, 20000);
+            assert!(l.io.waits >= 9, "{} waits", l.io.waits);
         }
     }
 }
