@@ -14,6 +14,7 @@ Default: run each script in this process and write `<name>.ast.json` per Workloa
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import pathlib
@@ -36,10 +37,9 @@ def _run_script(script: pathlib.Path) -> list:
            for src in sources for e in scope.shadowed(src.read_text(encoding="utf-8"), str(src))]
     if bad:
         raise BuildError("its names:\n  " + "\n  ".join(bad))
-    if lib and str(lib) not in sys.path:
-        sys.path.insert(0, str(lib))
     before = len(Workload._registry)
-    runpy.run_path(str(script), run_name="__abstract__")
+    with _importing_from(lib):
+        runpy.run_path(str(script), run_name="__abstract__")
     made = Workload._registry[before:]
     if not made:
         raise BuildError(f"{script}: no Workload was constructed")
@@ -50,6 +50,23 @@ def _run_script(script: pathlib.Path) -> list:
                              f"{wl.name}.ast.json, so every Workload a script constructs needs its own name")
         seen.add(wl.name)
     return made
+
+
+@contextlib.contextmanager
+def _importing_from(lib):
+    """`lib` (None: nothing) at the front of the import path for one script, and the modules it brought
+    in from there forgotten after it: the next script's class may have one of the same name."""
+    path = list(sys.path)
+    if lib:
+        sys.path.insert(0, str(lib))
+    try:
+        yield
+    finally:
+        sys.path[:] = path
+        for name, m in list(sys.modules.items()):
+            of = [getattr(m, "__file__", None) or "", *(getattr(m, "__path__", None) or [])]
+            if lib and any(p and lib in pathlib.Path(str(p)).parents for p in of):
+                del sys.modules[name]
 
 
 def class_lib(script) -> pathlib.Path | None:

@@ -488,7 +488,9 @@ force-include; 2026-12-29: before that a release's `aeiou-build` refused every s
 - **A class's shared module (2026-12-14, brief item 88's A5, `IO500_REGISTER.md` G16).** A
   script at `CLASS/MECHANISM/SCRIPT.py` may import from `CLASS/lib/`, when there is one: the
   directory is on its import path, readable under `--hermetic`, and every module in it held to
-  V38's naming check as the script is (an error names the module). Nothing else outside the
+  V38's naming check as the script is (an error names the module). Each script of one command
+  sees its own class's alone (since 2026-12-30: a second class's script had been given the
+  first's module of the same name). Nothing else outside the
   script's directory is readable, a sibling mechanism's included. The build lines above and
   `./dev.sh` pass no script under `lib/` (nor `kit/`). The provenance block names the script
   and its hash alone, not the shared modules': `--check`, which CI runs on every push, is what

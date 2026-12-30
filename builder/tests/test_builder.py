@@ -599,6 +599,28 @@ _USER = ("from aeiou import Workload, const\n"
          "    stats(a, ds, P.n)\n")
 
 
+def test_each_script_sees_its_own_class_s_shared_modules(tmp_path):
+    """Two classes, each with a `lib/common.py` of its own, built by one command: the second script was
+    given the first class's module, with no word of it, and wrote another abstract (RC4). A class with
+    no such module has none either."""
+    body = ("from aeiou import Workload, const\nfrom common import N\nw = Workload('%s')\n"
+            "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=N, size=const(1), seed=1)\n"
+            "with w.actor('a') as a:\n    a.stat(a.let('f', ds.pick()))\n")
+    for cls, n in (("a", 1), ("b", 2), ("c", None)):
+        (tmp_path / cls / "m").mkdir(parents=True)
+        (tmp_path / cls / "m" / f"s_{cls}.py").write_text(body % f"s_{cls}")
+        if n:
+            (tmp_path / cls / "lib").mkdir()
+            (tmp_path / cls / "lib" / "common.py").write_text(f"N = {n}\n")
+    a, b, c = (tmp_path / x / "m" / f"s_{x}.py" for x in "abc")
+    for i, order in enumerate([(a, b, c), (b, a, c)]):
+        out = tmp_path / f"out{i}"
+        r = _run_cli(["-o", out, *order])
+        got = {f.name: emit.load(f)["datasets"]["d"]["count"] for f in out.iterdir()}
+        assert got == {"s_a.ast.json": 1, "s_b.ast.json": 2}, (got, r.stderr)
+        assert r.returncode == 1 and "FAIL s_c.py: ModuleNotFoundError" in r.stderr and "common" in r.stderr, r.stderr
+
+
 def test_a_class_s_shared_module_is_imported_by_its_scripts(tmp_path):
     # A5 (G16, decided 2026-12-14): a class's `lib/`, beside its mechanisms, is on the script's
     # import path and readable under --hermetic; nothing else outside the script's directory is

@@ -1363,3 +1363,17 @@ number is not here until the user has accepted it.
 - **Evidence:** a_dry_run_resolves_its_parameters_once failed (8, not 1) and passes;
   an_arrays_kind_is_read_once failed (20,000 elements read, not 500) and passes. The small
   dry-run: 2.45, 2.26, 2.18 s before, 0.89, 1.08, 1.02 s after, its output the same.
+
+## 107. aeiou-build gave a second class's script the first class's shared module
+
+- **Where:** builder/aeiou/cli.py, _run_script and main
+- **Found by:** Reading the plain mode's import path, then building three scripts of two classes
+  in one call
+- **Defect:** A class's lib/ stayed on the import path and its modules stayed imported for the
+  scripts after it, so a script of another class with a shared module of the same name was built
+  from the first class's.
+- **Fix:** Each script sees only its own class's lib, and what an earlier script imported from
+  its lib is cleared (_importing_from).
+- **Evidence:** test_each_script_sees_its_own_class_s_shared_modules: before, all three
+  abstracts had the first class's value; after, each its own; 23 area tests pass and 7 committed
+  abstracts still check as generated.
