@@ -1046,8 +1046,9 @@ the committed sets; the reasoning is `DESIGN_REVIEW.md` §3.27.
   set. `--param` now keeps the kind too. Down to the number (2026-10-15): where the default
   is an integer (an array's elements are), an integral float is that integer (`3e3`,
   `3000.0`: the resolved definition and the dataset id are those of `3000`), and a fractional
-  one is refused, never rounded; and where the default is a float, an integer is that float
-  (`1` is `1.0`; 2026-12-30, RC4: the two had two workload ids and one plan).
+  one is refused, never rounded; where the default is a float, an integer is that float
+  (`1` is `1.0`; 2026-12-30, RC4: the two had two workload ids and one plan); and text (`32K`)
+  or a truth value for a number is refused by the parameter's name (2026-12-30).
 - **Precedence.** `aeiou run AST --params-file A --params-file B --param k=v`: the defaults, then `A`,
   then `B`, then `--param`, where a later one never replaces what an earlier file locked
   (`--param steps: locked by A`) and a `required` entry leaves the parameter with no value

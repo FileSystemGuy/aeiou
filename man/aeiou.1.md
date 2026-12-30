@@ -1086,6 +1086,10 @@ summed over instances. Histograms of bytes use quarter-octave buckets.
 
 ## THE RUN'S REPORT
 
+`WARNING: no op was issued` and `WARNING: no read and no write was issued` (`planned`, of a dry run)
+say that the parameters in effect leave the workload nothing to do, as a step count or a batch of
+0 does. The abstract declares no bound for them, so the run is not refused.
+
 *Percentiles.* Those of op latencies, stalls, step computes and delays, lateness, and barrier
 releases come from histograms of four buckets a factor of two, and each is its bucket's lower
 edge: at most the true one, and at most a fifth under it. Means and maxima are exact, and so are

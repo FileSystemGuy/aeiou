@@ -2848,6 +2848,10 @@ fn run_connected(
         for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished)? {
             writeln!(out, "namespace manifest {}", p.display())?;
         }
+        let c = &report.stats.counts;
+        if let Some(w) = loaded.did_nothing(report.stats.ops, c.get(&aeiou::vm::OpKind::Read).is_some() || c.get(&aeiou::vm::OpKind::Write).is_some(), "issued") {
+            writeln!(out, "{w}")?;
+        }
         // a timeline's run: invalid on a would-be drop or the host's lateness; stopped at a
         // certain failure, its op set is not the plan's, so no fingerprint is judged
         // (brief item 72 (7) step 5)
@@ -3471,6 +3475,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         t.run.take_lines();
     }
     dryrun::write_report(&mut out, &report, ranks)?;
+    let c = &report.total.total.counts;
+    if let Some(w) = loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned") {
+        writeln!(out, "{w}")?;
+    }
     for p in &projections {
         dryrun::write_projection(&mut out, p)?;
     }

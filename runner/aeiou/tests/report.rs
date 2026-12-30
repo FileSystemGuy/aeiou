@@ -375,3 +375,31 @@ fn a_percentile_is_never_over_the_maximum_and_says_what_it_is() {
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success() && out.contains("its bucket's lower edge, at most a fifth under the true one):"), "{out}");
 }
+
+/// RC4 review: a run whose parameters leave nothing to do (`batch=-3`, `steps=0`) ended, and its dry
+/// run too, as any other, "read 0 B" the only sign. An abstract of metadata alone is no such case.
+#[test]
+fn a_workload_left_nothing_to_do_is_told() {
+    let dir = tmpdir("nothing");
+    let ast = dir.join("n.ast.json");
+    let f = serde_json::json!({"object": {"namespace": "w", "fields": {"k": {"index": "i"}}}});
+    let doc = |body: Value| serde_json::json!({"ast": "0.36", "name": "n", "params": {"steps": {"default": 2}, "batch": {"default": 1}},
+        "namespaces": {"w": {"pattern": "w/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": {"param": "steps"}, "body": body}}]}}});
+    let writes = doc(serde_json::json!([{"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"loop": {"index": "b", "to": {"param": "batch"}, "body": [{"write": {"file": f, "len": 10}}]}}, {"close": {"file": f}}]));
+    let meta = doc(serde_json::json!([{"stat": {"file": f, "expect": ["ENOENT"]}}]));
+    for (d, p, want) in [(&writes, "steps=2", ""), (&writes, "steps=0", "no op was "), (&writes, "batch=-3", "no read and no write was "), (&meta, "batch=0", "")] {
+        std::fs::write(&ast, d.to_string()).unwrap();
+        for (cmd, how) in [("dry-run", "planned:"), ("run", "issued:")] {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.arg(cmd).arg(&ast).args(["--replicas", "1", "--param", p]);
+            if cmd == "run" {
+                c.args(["--no-drop-caches", "--clean-namespaces", "--root"]).arg(dir.join("root"));
+            }
+            let (ok, text, err) = out(&mut c);
+            assert!(ok, "{err}");
+            assert_eq!(text.contains(&format!("WARNING: {want}{how}")), !want.is_empty(), "{cmd} {p}: {text}");
+            assert_eq!(text.contains("nothing to do"), !want.is_empty(), "{cmd} {p}: {text}");
+        }
+    }
+}

@@ -845,3 +845,16 @@ number is not here until the user has accepted it.
   maximum. How one is computed does not change.
 - **Evidence:** a_percentile_is_never_over_the_maximum_and_says_what_it_is: failed before,
   passes after.
+
+## 67. A wrong --param value was refused without its name, and one that leaves nothing to do in silence
+
+- **Where:** runner/aeiou/src/eval.rs, keep_int; builder/aeiou/params.py; lib.rs, did_nothing
+- **Found by:** Typing --param batch=32K, batch=abc, steps=0.
+- **Defect:** The refusal was the JSON pointer of the expression that read the parameter. A
+  batch or a step count of 0 ran, read nothing, and exited 0 with no word.
+- **Fix:** The refusal names the parameter, its kind, and the value, in both tools. A run or dry
+  run that has no op, or no read and no write, says so in a WARNING line; nothing is refused
+  where the abstract declares no bound.
+- **Evidence:** a_workload_left_nothing_to_do_is_told failed before, passes after; the parameter
+  tests of cases.rs and test_params.py pass. Three existing assertions that held the old wording
+  were changed: two in golden.rs, one in test_builder.py.

@@ -293,7 +293,17 @@ pub fn integral(f: f64) -> Option<i64> {
 /// `payload::param_values` judges the JSON the same way.
 fn keep_number(name: &str, param: &Param, v: &mut PValue, source: &str) -> Result<()> {
     let what = if param.required() { "the kind" } else { "the default" };
+    // text or a truth value for a number names the parameter here: the checker below would name
+    // the places it is read (RC4 review)
+    let number = |name: &str, l: &Literal, a: &str| -> Result<()> {
+        match l {
+            Literal::Str(s) => bail!("{source} {name}: {what} is {a}, the value {s:?} is not: give digits alone, with no unit or suffix"),
+            Literal::Bool(b) => bail!("{source} {name}: {what} is {a}, the value {b} is not"),
+            _ => Ok(()),
+        }
+    };
     let int = |name: &str, l: &mut Literal| -> Result<()> {
+        number(name, l, "an integer")?;
         if let Literal::Float(f) = *l {
             *l = Literal::Int(integral(f).ok_or_else(|| anyhow!("{source} {name}: {what} is an integer, the value {f} is not"))?);
         }
@@ -305,7 +315,10 @@ fn keep_number(name: &str, param: &Param, v: &mut PValue, source: &str) -> Resul
         }
     };
     match (param.kind, param.items, v) {
-        (Kind::Float, _, PValue::Scalar(l)) => float(l),
+        (Kind::Float, _, PValue::Scalar(l)) => {
+            number(name, l, "a number")?;
+            float(l);
+        }
         (Kind::Array, Some(Kind::Float), PValue::Array(a)) => {
             for x in a {
                 if let PValue::Scalar(l) = x {

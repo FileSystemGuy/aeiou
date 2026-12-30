@@ -107,6 +107,30 @@ pub struct Loaded {
     pub traces: std::collections::HashMap<String, std::sync::Arc<trace::TraceFile>>,
 }
 
+impl Loaded {
+    /// The warning of a run or a dry run (`what`: "issued" or "planned") whose parameters leave
+    /// nothing of the workload: `ops` in all, none a read or a write (`data` false) though the
+    /// abstract holds one. A step count or a batch of 0 or less is such (RC4 review: it ended as
+    /// any other, with no word). No bound is declared for it to break, so it is not refused.
+    pub fn did_nothing(&self, ops: u64, data: bool, what: &str) -> Option<String> {
+        fn holds(v: &serde_json::Value) -> bool {
+            match v {
+                serde_json::Value::Object(o) => o.iter().any(|(k, x)| matches!(k.as_str(), "read" | "write") && x.get("file").is_some() || holds(x)),
+                serde_json::Value::Array(a) => a.iter().any(holds),
+                _ => false,
+            }
+        }
+        let none = if ops == 0 {
+            "no op"
+        } else if !data && holds(&self.doc["actors"]) {
+            "no read and no write"
+        } else {
+            return None;
+        };
+        Some(format!("WARNING: {none} was {what}: the parameters in effect leave the workload nothing to do (a count, as of steps or a batch, of 0 or less?)"))
+    }
+}
+
 /// What an abstract is, for the message when the path given is not one.
 const WHAT_AN_ABSTRACT: &str = "an abstract is the `.ast.json` file aeiou-build writes from a builder script";
 

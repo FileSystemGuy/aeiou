@@ -123,9 +123,11 @@ def test_an_integral_float_is_the_integer_its_default_is(tmp_path):
 def test_an_integer_given_for_a_float_is_that_float():
     """As the runner has it (`eval::keep_number`): `1` and `1.0` are one value (RC4)."""
     for decl, v, want in (({"default": 0.5}, 1, 1.0), ({"kind": "float"}, 2, 2.0), ({"default": [0.5]}, [1, 2.5], [1.0, 2.5]),
-                          ({"kind": "array", "items": "float"}, [3], [3.0]), ({"default": 0.5}, True, True), ({"default": 4}, 3.0, 3)):
+                          ({"kind": "array", "items": "float"}, [3], [3.0]), ({"default": 4}, 3.0, 3)):
         got, errors = params.keep_number("x", decl, v)
         assert (json.dumps(got), errors) == (json.dumps(want), []), decl
+    # a truth value is no number, and is refused by the parameter's name
+    assert params.keep_number("x", {"default": 0.5}, True)[1] == ["x: the default is a number, the value true is not"]
 
 
 def test_given_values_are_judged_as_the_runner_judges_them(tmp_path):
@@ -137,8 +139,7 @@ def test_given_values_are_judged_as_the_runner_judges_them(tmp_path):
     errs = params.check(ast, {**base, "params": v2({"files_per_directory": 2.5})})
     assert errs == ["params: files_per_directory: the default is an integer, the value 2.5 is not"]
     assert params.check(ast, {**base, "params": v2({"files_per_directory": True})}) == [
-        "params: dataset `train`: pattern `train/{id div files_per_directory:05}/img_{id:09}.jpg`: "
-        "divisor `files_per_directory`: parameter `files_per_directory` is not an integer"]
+        "params: files_per_directory: the default is an integer, the value true is not"]
     assert params.check(ast, {**base, "params": v2({"files_per_directory": 0})})[0].endswith(
         "`div files_per_directory` is 0: it needs a positive divisor")
     assert params.check(ast, {**base, "params": v2({"files_per_directory": 7})}) == []
@@ -391,6 +392,26 @@ def _given_abstracts():
     with w.actor("gpu") as a:
         a.stat(ds.file(0))
     return v3, w.build()
+
+
+@needs_runner
+def test_text_given_for_a_number_names_the_parameter(tmp_path):
+    """RC4 review: `--param batch=32K` was refused by the pointer of each place that reads it, never by `batch`; the runner and `check` say
+    the same."""
+    runner = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
+    ast, sha = _ast("file_per_sample")
+    dast, _ = _ast("dcp_save")
+    unit = " is not: give digits alone, with no unit or suffix"
+    for name, abstract, value, want in [
+            ("file_per_sample", ast, {"batch": "32K"}, 'batch: the kind is an integer, the value "32K"' + unit),
+            ("file_per_sample", ast, {"files_per_directory": ""}, 'files_per_directory: the default is an integer, the value ""' + unit),
+            ("file_per_sample", ast, {"batch": True}, "batch: the kind is an integer, the value true is not"),
+            ("dcp_save", dast, {"item_bytes": [1, "2M"]}, 'item_bytes[1]: the kind is an integer, the value "2M"' + unit)]:
+        assert params.check(abstract, {"params_version": 2, "abstract": name, "params": v2(value)}) == [f"params: {want}"]
+        (k, v), = value.items()
+        text = v if isinstance(v, str) else json.dumps(v)
+        r = subprocess.run([str(runner), "dry-run", "--replicas", "1", str(ast_path(name)), "--param", f"{k}={text}"], capture_output=True, text=True, cwd=str(tmp_path))
+        assert r.returncode == 1 and f"--param {want}" in r.stderr, r.stderr
 
 
 GIVEN = [  # (abstract, given, the runner's `check_given` errors)

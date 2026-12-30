@@ -1496,7 +1496,8 @@ fn a_value_of_a_kind_the_runner_refuses_is_refused_at_check() {
     let loaded = aeiou::load_str(&text).unwrap();
     assert!(Params::new(&loaded.ast, &config(1, 1, &[("n", "3")])).is_ok());
     let e = Params::new(&loaded.ast, &config(1, 1, &[("n", "abc")])).err().map(|e| format!("{e:#}")).expect("accepted n=abc");
-    assert!(e.contains("with the parameters given") && e.contains("v27: actors/gpu/count: expected an integer, got a string (V27)"), "{e}");
+    // (by its name since 2026-12-30, RC4 review: it was the pointer of the expression that read it)
+    assert!(e.contains("--param n: the default is an integer, the value \"abc\" is not"), "{e}");
 }
 
 /// V1 (RC1 review, R22), as `check.py` has it: a parameter whose value names, through `param`s,
@@ -1637,5 +1638,5 @@ fn a_comparison_or_array_read_the_runner_refuses_is_refused_at_check() {
     let loaded = aeiou::load_str(&text).unwrap();
     assert!(Params::new(&loaded.ast, &config(1, 1, &[("arr", "[4, 5]")])).is_ok());
     let e = Params::new(&loaded.ast, &config(1, 1, &[("arr", r#"[4, "a"]"#)])).err().map(|e| format!("{e:#}")).expect("accepted a sum of a string");
-    assert!(e.contains("with the parameters given") && e.contains("v27: actors/gpu/body/1/compute/ns: sum: an element of `arr` is a string (V27)"), "{e}");
+    assert!(e.contains("--param arr[1]: the default is an integer, the value \"a\" is not"), "{e}");
 }

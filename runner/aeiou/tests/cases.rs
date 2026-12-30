@@ -48,6 +48,9 @@ fn a_required_parameter_is_given_a_value_of_its_kind_or_the_run_is_refused() {
     assert_eq!(run("d", "3").err().unwrap(), "--param d: the kind is a distribution, the value is a scalar");
     assert_eq!(run("xs", r#"[1, {"const": 2}]"#).err().unwrap(), "--param xs[1]: the kind's elements are a scalar, this one is a distribution");
     assert_eq!(run("xs", "[1, 2.5]").err().unwrap(), "--param xs[1]: the kind is an integer, the value 2.5 is not");
+    assert_eq!(run("b", "32K").err().unwrap(), "--param b: the kind is an integer, the value \"32K\" is not: give digits alone, with no unit or suffix");
+    assert_eq!(run("b", "true").err().unwrap(), "--param b: the kind is an integer, the value true is not");
+    assert_eq!(run("xs", r#"[1, "2"]"#).err().unwrap(), "--param xs[1]: the kind is an integer, the value \"2\" is not: give digits alone, with no unit or suffix");
     // an integral float is that integer, as for a default's kind
     let p = run("b", "4e3").unwrap();
     assert!(matches!(p.values["b"], aeiou::ast::PValue::Scalar(aeiou::ast::Literal::Int(4000))));

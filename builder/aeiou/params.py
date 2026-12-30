@@ -92,6 +92,16 @@ def keep_number(pname: str, decl: dict, v):
     (`1` is `1.0`; RC4). Returns (value, errors)."""
     _, is_int, ints = declared_kind(decl)
     what = "the default" if "default" in decl else "the kind"
+
+    def number(name, x, a):
+        """Text or a truth value given for a number, named by its parameter."""
+        if isinstance(x, str):
+            return [f"{name}: {what} is {a}, the value {json.dumps(x, ensure_ascii=False)} is not: give digits alone, with no unit or suffix"]
+        return [f"{name}: {what} is {a}, the value {json.dumps(x)} is not"] if isinstance(x, bool) else []
+
+    if is_int or (isinstance(decl["default"], float) if "default" in decl else decl.get("kind") == "float"):
+        if bad := number(pname, v, "an integer" if is_int else "a number"):
+            return v, bad
     d = decl.get("default")
     if isinstance(d, float) or ("default" not in decl and decl.get("kind") == "float"):
         return (float(v) if _is_int(v) else v), []
@@ -104,6 +114,7 @@ def keep_number(pname: str, decl: dict, v):
     if ints and isinstance(v, list):
         out, errors = [], []
         for i, x in enumerate(v):
+            errors += number(f"{pname}[{i}]", x, "an integer")
             if isinstance(x, float):
                 if x.is_integer() and -2**63 <= x < 2**63:
                     x = int(x)
