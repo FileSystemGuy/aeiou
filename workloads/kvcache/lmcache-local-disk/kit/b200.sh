@@ -283,6 +283,24 @@ load() { # DIR COMMAND...
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
 
+# The memory a process here may still take, in GB of 2^30: MemAvailable, or a limit of this script's memory cgroup or of
+# one above it when that is less, v2's (`0::PATH`) and v1's (its `memory` controller)
+mem_gb() {
+    r=${MEM_ROOT:-}
+    {
+        awk '/^MemAvailable:/ {printf "%.0f\n", $2 * 1024}' "$r/proc/meminfo"
+        while IFS=: read -r _ ctl at; do
+            case ",$ctl," in
+                ,,) top=$r/sys/fs/cgroup; f=memory.max ;;
+                *,memory,*) top=$r/sys/fs/cgroup/memory; f=memory.limit_in_bytes ;;
+                *) continue ;;
+            esac
+            at=${at%/}
+            while :; do cat "$top$at/$f"; [ -n "$at" ] || break; at=${at%/*}; done
+        done < "$r/proc/self/cgroup"
+    } 2>/dev/null | awk '/^[0-9]+$/ && (m == "" || $1 + 0 < m) {m = $1 + 0} END {printf "%d", m / 1073741824}'
+}
+
 # HOSTS as aeiou-launch expands them (`n[1-4]` is four nodes), one a line by rank: its ssh replaced by echo, nothing run
 nodes() { ( set -f; AEIOU_RSH=echo "$BIN/aeiou-launch" $HOSTS -- true ) | sort -t ' ' -k 1.2n | sed -n 's/^\[[0-9]* \([^]]*\)\] .*/\1/p'; }
 
@@ -526,6 +544,12 @@ check() {
     if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
         why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
     fi
+    mem=$(mem_gb)
+    if awk -v m="$mem" -v g="$G2_GB" 'BEGIN {exit !(m < g)}'; then
+        fail "$mem GB of memory may be used here (free on the host, or this container's limit), and LMCache takes $G2_GB for G2 (G2_GB, the case's)"
+    elif awk -v m="$mem" -v g="$G2_GB" 'BEGIN {exit !(m < g + 100)}'; then
+        say "check: warning: $mem GB of memory may be used here, G2 takes $G2_GB of it, and vLLM's processes and the load client need theirs beside it"
+    fi
     [ $bad = 0 ] || return 1
     mkdir -p "$OUT/check"
     rm -rf "$OUT/check/DONE" "$OUT/check/cap"       # an earlier check's: a capture directory is new or empty
@@ -534,7 +558,7 @@ check() {
         "$PY" -c 'import vllm, lmcache, aeiou; print("vllm", vllm.__version__); print("lmcache", getattr(lmcache, "__version__", "?")); print("aeiou", getattr(aeiou, "__version__", "?"))'
         "$BIN/aeiou" --version; "$BIN/aeiou-trace" --version
         nvidia-smi; df -h "$G3_DIR" "$G4_DIR" "$OUT"; findmnt -T "$G3_DIR"; findmnt -T "$G4_DIR"
-        timedatectl 2>/dev/null; free -g; nproc
+        timedatectl 2>/dev/null; free -g; echo "memory that may be used: $mem GB of 2^30"; nproc
     } > "$OUT/check/node.txt" 2>&1
     grep -q '^vllm 0.30.0' "$OUT/check/node.txt" || say "check: warning: vLLM is not 0.30.0, the version the kit was written against"
     grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"

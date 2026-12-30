@@ -832,3 +832,11 @@ user has accepted it.
   looks like four.
 - **Fix:** `aeiou-launch` itself expands the list.
 - **Evidence:** `--replicas 1` before, 4 after.
+
+## 87. `b200.sh check` said nothing of the host memory G2 needs
+
+- **Where:** `kit/b200.sh`, `check`; `B200.md`.
+- **Found by:** Reading what the first engine asks for.
+- **Defect:** 490 GiB, stated nowhere and first missed 1.2 h in.
+- **Fix:** Compared with the free memory and the control group's limit, and stated.
+- **Evidence:** Exit 0 at 400 GB before, refused after.

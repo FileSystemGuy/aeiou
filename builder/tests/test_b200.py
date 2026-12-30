@@ -653,7 +653,17 @@ def node(tmp_path):
                COMPUTE_ARGS="--lengths 64,128,256 --contexts 128 --news 64 --batches 1,2 --repeats 1 --vocab 5000",
                LOAD_ARGS="--set warmup_s=1 --set measured_s=2 --set sessions_copy=1 --drain-s 5 --metrics-every 0 --vocab 5000")
     env.pop("HF_TOKEN", None)
+    env["MEM_ROOT"] = str(tmp_path / "mem")
+    _memory(tmp_path / "mem", 2000)
     return tmp_path, env
+
+
+def _memory(root, available, cgroup="0::/\n", **limits):
+    """What the kernel says of the host's memory, `available` in 2^30 bytes, and of a container's: each limit a file's."""
+    for f, text in {"proc/meminfo": "MemTotal: %d kB\nMemAvailable:   %d kB\n" % (2300 << 20, available << 20),
+                    "proc/self/cgroup": cgroup, **{"sys/fs/cgroup/" + k: v for k, v in limits.items()}}.items():
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_text(text)
 
 
 def _sh(env, *args, cwd=None):
@@ -837,6 +847,30 @@ def test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs(no
     r = _sh(dict(env, FAKE_FREE_GB="20", FAKE_FREE_G3="9000"), "floor-1")
     assert "floor-1: skipped" in r.stderr and "OUT has 20 GB free" in r.stderr
     assert not (tmp / "out" / "floor-1" / "vllm.log").exists()
+
+
+def test_the_check_holds_the_host_s_memory_to_g2(node, tmp_path):
+    """LMCache is first started with its G2 over an hour in: a node without it, or a container that may not have it, is said
+    before anything runs. A limit is a cgroup's own or one above it, v2's or v1's."""
+    tmp, env = node
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "memory" not in r.stderr, r.stderr
+    v2, v1 = "0::/a.slice/b.scope\n", "12:cpu,cpuacct:/x\n4:memory:/docker/abc\n0::/docker/abc\n"
+    none = "9223372036854771712\n"
+    for i, (gb, cgroup, files, may) in enumerate([
+            (400, v2, {}, 400), (2000, v2, {"memory.max": "max\n", "a.slice/memory.max": "%d\n" % (256 << 30), "a.slice/b.scope/memory.max": "max\n"}, 256),
+            (2000, v1, {"memory/memory.limit_in_bytes": none, "memory/docker/abc/memory.limit_in_bytes": "%d\n" % (128 << 30)}, 128),
+            (2000, "4:memory:/docker/abc\n", {"memory/memory.limit_in_bytes": "%d\n" % (64 << 30)}, 64),       # the container's own at the root
+            (2000, v1, {"memory/memory.limit_in_bytes": none, "memory.max": "max\n"}, 2000)]):
+        root = tmp / ("mem%d" % i)
+        _memory(root, gb, cgroup, **files)
+        r = _sh(dict(env, MEM_ROOT=str(root)), "check")
+        assert r.returncode == (may < 490) and ("%d GB of memory" % may in r.stderr) == (may < 490), (i, r.stderr)
+    _memory(tmp / "mem", 520)
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "warning" in r.stderr and "520 GB of memory" in r.stderr, r.stderr
+    r = _sh(dict(env, G2_GB="100"), "check")
+    assert r.returncode == 0 and "memory" not in r.stderr
 
 
 def test_what_b200_env_sets_reaches_vllm_and_a_token_is_in_no_result(node):
