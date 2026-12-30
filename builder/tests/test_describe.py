@@ -239,3 +239,17 @@ def test_an_fadvise_s_range_is_described():
     assert said(offset=4096) == said(offset=4096, len=0) == "`posix_fadvise` `f` `WILLNEED`, to the end from 4 KiB"
     assert said(len=8192) == "`posix_fadvise` `f` `WILLNEED`, 8 KiB from 0 bytes"
     assert said(offset=4096, len=8192) == "`posix_fadvise` `f` `WILLNEED`, 8 KiB from 4 KiB"
+
+
+def test_an_actor_s_count_is_described():
+    """One a replica, one a GPU, a number, or a count only a run knows, `hosts` (it was a TypeError)."""
+    def said(count, replicas=2):
+        actor = {"body": [STAT], **({} if count is None else {"count": count})}
+        d = describe.Describer({"name": "t", "params": {"tp": {"default": 4}}, "actors": {"a": actor}}, {}, replicas)
+        return d.paragraph([]).split(". ", 1)[1], next(l for l in d.account() if l.startswith("### The"))
+    assert said(None) == ("Each of the 2 `a` actors (one per replica): stat.", "### The `a` actor (2 instances, one per replica)")
+    assert said({"param": "gpus"}) == ("Each of the 8 `a` actors (one per GPU): stat.", "### The `a` actor (8 instances, one per GPU)")
+    assert said(None, 1) == ("The one `a` actor (one per replica): stat.", "### The `a` actor (1 instance, one per replica)")
+    assert said(3) == ("Each of the 3 `a` actors: stat.", "### The `a` actor (3 instances)")
+    assert said({"param": "hosts"}) == ("Each of the `hosts` `a` actors: stat.", "### The `a` actor (`hosts` instances)")
+    assert said({"mul": [2, {"param": "hosts"}]})[0] == "Each of the `2 × hosts` `a` actors: stat."

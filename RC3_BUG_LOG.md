@@ -535,3 +535,11 @@ user has accepted it.
 - **Defect:** `KeyError: 'len'`.
 - **Fix:** Said as to the end of the file.
 - **Evidence:** The traceback before, a sentence after.
+
+## 55. A description of an actor counted by hosts crashed
+
+- **Where:** `builder/aeiou/describe.py`, `paragraph`.
+- **Found by:** The describer's prose held against what the abstract does.
+- **Defect:** A count that does not fold was taken as a number.
+- **Fix:** Said as the expression.
+- **Evidence:** `TypeError` before, a sentence after.

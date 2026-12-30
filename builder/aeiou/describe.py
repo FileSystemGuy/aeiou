@@ -1146,7 +1146,8 @@ class Describer:
         for name, actor in (self.ast.get("actors") or {}).items():
             n = self.actor_count(name, actor)
             per = self.per(actor)
-            who = (f"each of the {_num(n)} `{name}` actors" if n != 1 else f"the one `{name}` actor") + (
+            many = _num(n) if n is not None else f"`{self.sym(actor['count'])}`"      # `hosts`: a run's alone
+            who = (f"each of the {many} `{name}` actors" if n != 1 else f"the one `{name}` actor") + (
                 f" (one per {per})" if per else "")
             s.append(_sentence(f"{who[0].upper()}{who[1:]}: {self.gist(actor['body'])}"))
         if self.shape:
