@@ -1280,3 +1280,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** These reads replace what is not UTF-8.
 - **Evidence:** a_process_whose_name_is_not_utf8_is_seen failed before for that reason, passes
   after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 109. an io_uring open that reused a closing descriptor lost its name.
+
+- **Where:** ebpf_text.rs, Text::takes
+- **Found by:** The backends reviewer (B6), handed over; reproduced with the records in that
+  order
+- **Defect:** io_uring can close a descriptor and open a file at the same number in one
+  submission. Where the open's completion was recorded first, the close's then took the new
+  file's name away and its I/O was under no root.
+- **Fix:** A close in flight is of the file before; the number given again clears it.
+- **Evidence:** a_descriptor_reopened_before_its_closes_completion_keeps_its_new_name failed
+  before for that reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

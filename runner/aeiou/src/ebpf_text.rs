@@ -1591,6 +1591,17 @@ impl<W: Write> Text<W> {
         Ok(())
     }
 
+    /// `fd` of `task` is `f` from here on: a close of the number still in flight, its completion
+    /// recorded after, was of the file before (RC5).
+    fn takes(&mut self, task: &Task, fd: i64, f: Fd) {
+        for r in self.reqs.values_mut().filter(|r| r.close == Some((fd, 0))) {
+            if self.tasks.get(&r.tid).is_none_or(|t| Rc::ptr_eq(&t.files, &task.files)) {
+                r.close = None;
+            }
+        }
+        task.files.borrow_mut().insert(fd, f);
+    }
+
     fn ring_name(&self, ring: u64) -> String {
         self.rings.get(&ring).and_then(|r| r.fd).map_or("?".to_string(), |f| f.to_string())
     }
@@ -1612,7 +1623,7 @@ impl<W: Write> Text<W> {
             ret = errno_text(-res);
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
-                task.files.borrow_mut().insert(res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
+                self.takes(&task, res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 if let Some(p) = &path {
                     ret = format!("{res}<{}>", annotation(p));
                 }
@@ -1620,6 +1631,8 @@ impl<W: Write> Text<W> {
                 // IORING_FILE_INDEX_ALLOC: the slot the kernel chose is the result
                 let k = if slot == u32::MAX { res as u32 } else { slot - 1 };
                 r.fixed.insert(k, (None, path));
+                // as `takes`
+                self.reqs.values_mut().filter(|r| r.ring == ring && r.close.is_some_and(|c| c.1 == k + 1)).for_each(|r| r.close = None);
             }
         } else if let Some((cfd, slot)) = close {
             if slot != 0 {
@@ -1820,14 +1833,14 @@ impl<W: Write> Text<W> {
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
                 let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
+                self.takes(task, ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 path
             }
             "dup" | "dup2" | "dup3" => {
                 let path = fd_path(task, a[0]);
                 let cloexec = c.name == "dup3" && a[2] & libc::O_CLOEXEC as u64 != 0;
                 let (ring, gone) = (fd_ring(task, a[0]), fd_gone(task, a[0]));
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec, ring, gone });
+                self.takes(task, ret, Fd { path: path.clone(), cloexec, ring, gone });
                 path
             }
             "fcntl" => {
@@ -1835,7 +1848,7 @@ impl<W: Write> Text<W> {
                 if cmd == libc::F_DUPFD || cmd == libc::F_DUPFD_CLOEXEC {
                     let path = fd_path(task, a[0]);
                     let (ring, gone) = (fd_ring(task, a[0]), fd_gone(task, a[0]));
-                    task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC, ring, gone });
+                    self.takes(task, ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC, ring, gone });
                     return path;
                 }
                 if cmd == libc::F_SETFD {
@@ -1868,7 +1881,7 @@ impl<W: Write> Text<W> {
                 for d in blob(xblobs, arg).unwrap_or(&[]).chunks_exact(4) {
                     // SOCK_CLOEXEC is O_CLOEXEC
                     let kind = if c.name == "socketpair" { SOCKET } else { PIPE };
-                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
+                    self.takes(task, u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 }
                 None
             }
@@ -1935,7 +1948,7 @@ impl<W: Write> Text<W> {
                     let kind = if matches!(c.name, "socket" | "accept" | "accept4") { SOCKET } else { ANON_INODE };
                     let ring = self.made.remove(&tid).filter(|m| c.name == "io_uring_setup" && m.0 == ret).map(|m| m.1);
                     // the kernel makes a ring's descriptor close on exec, whatever it is asked
-                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: c.name == "io_uring_setup", ring, gone: false });
+                    self.takes(task, ret, Fd { path: Some(kind.into()), cloexec: c.name == "io_uring_setup", ring, gone: false });
                 }
                 None
             }
@@ -3005,6 +3018,51 @@ mod tests {
         assert!(l.ends_with(&format!(" --- aeiou: faults: a first touch of a page may not fault ({FAULT_AROUND_CHANGED}) ---")) && l.contains("changed during the capture"), "{t}");
         // after the header's line, before the first call
         assert!(t.lines().nth(1) == Some(l.as_str()), "{t}");
+    }
+
+    /// A close and an open of one submission: the open is given the closed descriptor, and its
+    /// completion may be recorded first (RC5: the close's then took the new file's name away). The
+    /// same for a call of another thread, and for a slot of the ring's own files.
+    #[test]
+    fn a_descriptor_reopened_before_its_closes_completion_keeps_its_new_name() {
+        const R: u64 = 0xffff_aa00;
+        let us = |n: u64| S + n * 1000;
+        let open_at = |slot: i64| cmd(&[(8, -100, 4), (12, slot, 4)]);
+        let read = || cmd(&[(8, 0, 8), (56, 10, 4)]);
+        let mut r = exec(S);
+        r.extend([
+            enter(us(10), 10, 10, "io_uring_setup", [64, 0x7ffe, 0, 0, 0, 0], &[]),
+            exit(us(11), 10, 10, "io_uring_setup", 4, &[]),
+            uring_call(us(11), NR_IO_URING_SETUP, 4, [64, 0x7ffe, 0, 0, 0, 0], &[(0, BYTES, &R.to_le_bytes())]),
+            sqe(us(20), 10, 10, R, 0xf1, 0, 0, -100, 18, open_at(0), Some("/w/d/a")),
+            cqe(us(21), R, 0xf1, 0, 7, 0),
+            sqe(us(22), 10, 10, R, 0xf1, 0, 0, -100, 18, open_at(2), Some("/w/d/s")),
+            cqe(us(23), R, 0xf1, 0, 0, 0),
+            // descriptor 7 and slot 1, closed and opened again
+            sqe(us(30), 10, 10, R, 0xf2, 0, 0, 0, 19, cmd(&[(8, 7, 4)]), None),
+            sqe(us(31), 10, 10, R, 0xf3, 0, 0, -100, 18, open_at(0), Some("/w/d/b")),
+            cqe(us(32), R, 0xf3, 0, 7, 0),
+            cqe(us(33), R, 0xf2, 0, 0, 0),
+            sqe(us(34), 10, 10, R, 0xf4, 0, 0, 0, 19, cmd(&[(12, 2, 4)]), None),
+            sqe(us(35), 10, 10, R, 0xf5, 0, 0, -100, 18, open_at(2), Some("/w/d/t")),
+            cqe(us(36), R, 0xf5, 0, 0, 0),
+            cqe(us(37), R, 0xf4, 0, 0, 0),
+            sqe(us(38), 10, 10, R, 0xf6, 0, 0, 7, 22, read(), None),
+            sqe(us(39), 10, 10, R, 0xf7, 0, 1, 1, 22, read(), None),
+            // and by a call, before the close's completion
+            sqe(us(40), 10, 10, R, 0xf8, 0, 0, 0, 19, cmd(&[(8, 7, 4)]), None),
+            enter(us(41), 10, 10, "openat", [-100i64 as u64, 0, 0, 0, 0, 0], &[(1, STR, b"/w/d/c")]),
+            exit(us(42), 10, 10, "openat", 7, &[]),
+            cqe(us(43), R, 0xf8, 0, 0, 0),
+            sqe(us(44), 10, 10, R, 0xf9, 0, 0, 7, 22, read(), None),
+            // a close alone still ends the name
+            sqe(us(50), 10, 10, R, 0xfa, 0, 0, 0, 19, cmd(&[(8, 7, 4)]), None),
+            cqe(us(51), R, 0xfa, 0, 0, 0),
+            sqe(us(52), 10, 10, R, 0xfb, 0, 0, 7, 22, read(), None),
+        ]);
+        let (t, _) = text_of(&r, layout());
+        let reads: Vec<&str> = t.lines().filter_map(|l| l.split_once("op=IORING_OP_READ, ")).map(|(_, r)| r.split(", off").next().unwrap()).collect();
+        assert_eq!(reads, ["fd=7</w/d/b>", "fixed=1</w/d/t>", "fd=7</w/d/c>", "fd=7"], "{t}");
     }
 
     #[test]
