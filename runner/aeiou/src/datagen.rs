@@ -1380,7 +1380,8 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
         _ => bail!("dataset `{name}`: the plan does not match the dataset kind"),
     }
     if let Some(e) = errors.into_inner().unwrap().into_iter().next() {
-        return Err(e.context(format!("dataset `{name}`")));
+        let named = e.to_string().starts_with(&format!("dataset `{name}`"));
+        return Err(if named { e } else { e.context(format!("dataset `{name}`")) });
     }
     let found = (track.found_files.load(Ordering::Relaxed) - found0.0, track.found_bytes.load(Ordering::Relaxed) - found0.1);
     Ok(Written {

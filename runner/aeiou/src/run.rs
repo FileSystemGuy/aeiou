@@ -1951,7 +1951,7 @@ impl ActorState {
                             bail!("{}: off={} len={}: a {}, {n} of {want} bytes taken", where_(), op.offset, op.len, crate::space::SHORT_WRITE);
                         }
                         if n != want {
-                            bail!("{}: off={} len={} expected {} bytes, got {}: the corpus does not match the dataset definition", where_(), op.offset, op.len, want, n);
+                            bail!("{}: off={} len={}: a short read, {n} of {want} bytes: the file ends there, and a dataset's corpus then does not match its definition, or the storage answered short", where_(), op.offset, op.len);
                         }
                         n as u64
                     }
@@ -3010,7 +3010,10 @@ fn dataset_manifest(loaded: &crate::Loaded, name: &str, root: &(impl Place + ?Si
         Some((store, rest)) => Manifest::read_object(&store, &rest),
         None => Manifest::read(&dir),
     }
-    .with_context(|| format!("dataset `{name}` at {}: run `aeiou datagen` first", dir.display()))?;
+    .map_err(|e| {
+        let first = if payload::no_manifest(&e) { ": run `aeiou datagen` first" } else { "" };
+        e.context(format!("dataset `{name}` at {}{first}", dir.display()))
+    })?;
     if m.state != payload::STATE_COMPLETE {
         let left = m.progress["unfinished"].as_array().map(|r| r.iter().map(|x| x[1].as_i64().unwrap_or(0) - x[0].as_i64().unwrap_or(0)).sum::<i64>());
         bail!(
@@ -3429,10 +3432,12 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                 );
             }
             for p in stale {
-                if p.is_dir() {
-                    std::fs::remove_dir_all(&p)?;
-                } else {
-                    std::fs::remove_file(&p)?;
+                let gone = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                match gone {
+                    // one already gone is cleaned: an NFS client's second try of an unlink that
+                    // worked is answered so
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    r => r.with_context(|| format!("--clean-namespaces: removing {}", p.display()))?,
                 }
             }
             cleaned.push(rel.clone());
@@ -3447,14 +3452,14 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
 /// whole; a link on the way is left alone, since what is behind it may be anyone's.
 fn leftovers(dir: &std::path::Path, kept: &[PathBuf], outputs: &[&PathBuf], out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
-        let entry = entry?;
+        let entry = entry.with_context(|| format!("{}", dir.display()))?;
         let p = entry.path();
         // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
         if kept.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) || outputs.iter().any(|d| p.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) {
             continue;
         }
         if outputs.iter().any(|d| d.starts_with(&p)) {
-            let t = entry.file_type()?;
+            let t = entry.file_type().with_context(|| format!("{}", p.display()))?;
             if t.is_dir() {
                 leftovers(&p, kept, outputs, out)?;
             }

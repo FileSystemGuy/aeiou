@@ -366,3 +366,53 @@ fn a_text_file_cut_short_is_said() {
     }
     assert!(said > 5, "{said} lines of the text were refused");
 }
+
+/// A message names what went wrong, and advises what would mend it.
+#[test]
+fn a_failed_call_is_told_as_it_is() {
+    let dir = tmpdir("faults", "words");
+    let root = dir.join("root");
+    let abs = |name: &str, body: Value| {
+        let p = dir.join(format!("{name}.ast.json"));
+        let mut d = json!({"ast": "0.36", "name": name, "actors": {"a": {"count": 1, "body": body}}});
+        if name == "ds" {
+            d["datasets"] = json!({"d": {"pattern": "d/{id div 10}/f{id}.bin", "layout": "whole", "access": "map", "count": 3000, "size": 100, "seed": 7}});
+        } else {
+            d["namespaces"] = json!({"out": {"pattern": "out/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}});
+        }
+        std::fs::write(&p, d.to_string()).unwrap();
+        p
+    };
+    let file = json!({"file": {"dataset": "d", "id": 0}});
+    let ds = abs("ds", json!([{"stat": {"file": file}}]));
+    let run = |mut c: Command, ast: &Path, more: &[&str]| c.arg("run").arg(ast).arg("--root").arg(&root).args(["--replicas", "1", "--posix", "sync", "--no-drop-caches"]).args(more).output().unwrap();
+    // a manifest's failure said once: its dataset's name was there twice
+    let o = faulty(&["rename:error=EIO:when=2"], None).arg("datagen").arg(&ds).arg("--root").arg(dir.join("marks")).args(["--writers", "1", "--progress-secs", "60"]).output().unwrap();
+    assert!(o.status.code() == Some(1) && err(&o).contains("writing its manifest") && err(&o).matches("dataset `d`").count() == 1, "{}", err(&o));
+    // no manifest, and one that cannot be read
+    let o = run(plain(), &ds, &[]);
+    assert!(err(&o).contains("run `aeiou datagen` first: no manifest at"), "{}", err(&o));
+    assert!(plain().arg("datagen").arg(&ds).arg("--root").arg(&root).output().unwrap().status.success());
+    let o = run(faulty(&["openat:error=ESTALE"], Some(&root.join("d/.aeiou-dataset.json"))), &ds, &[]);
+    assert!(o.status.code() == Some(1) && err(&o).contains("cannot read the manifest") && err(&o).contains("Stale file handle"), "{}", err(&o));
+    assert!(!err(&o).contains("run `aeiou datagen` first") && !err(&o).contains("no manifest"), "{}", err(&o));
+    // cleaning a namespace: a file already gone is cleaned, and an error names the file
+    let obj = json!({"object": {"namespace": "out", "fields": {"k": 1}}});
+    let out = abs("out", json!([{"open": {"file": obj, "flags": ["RDWR", "CREAT"]}}, {"write": {"file": obj, "len": 100}}, {"lseek": {"file": obj, "offset": 0, "whence": "SET"}}, {"read": {"file": obj, "len": 100}}, {"close": {"file": obj}}]));
+    let stale = root.join("out/stale");
+    for call in ["unlink", "unlinkat"] {
+        for (e, code) in [("ENOENT", 0), ("EACCES", 1)] {
+            std::fs::create_dir_all(root.join("out")).unwrap();
+            std::fs::write(&stale, "x").unwrap();
+            let o = run(faulty(&[&format!("{call}:error={e}")], Some(&stale)), &out, &["--clean-namespaces"]);
+            if !stale.exists() {
+                continue; // this machine's `remove_file` is the other call
+            }
+            assert_eq!(o.status.code(), Some(code), "{call} {e}: {}", err(&o));
+            assert!(code == 0 || err(&o).contains(&format!("--clean-namespaces: removing {}: Permission denied", stale.display())), "{}", err(&o));
+        }
+    }
+    // a short read of a file the run wrote is no corpus's fault
+    let o = run(faulty(&["read:retval=0", "pread64:retval=0"], Some(&root.join("out/1"))), &out, &["--clean-namespaces"]);
+    assert!(o.status.code() == Some(1) && err(&o).contains("a short read, 0 of 100 bytes") && !err(&o).contains("the corpus does not match"), "{}", err(&o));
+}

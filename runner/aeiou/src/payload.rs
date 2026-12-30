@@ -435,6 +435,19 @@ pub struct Manifest {
     pub progress: Value,
 }
 
+/// The manifest `what` at `path`: that there is none, and that it cannot be read, are two things.
+fn read_manifest(path: &Path, what: &str) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| match path.try_exists() {
+        Ok(false) => format!("no {what} at {}", path.display()),
+        _ => format!("cannot read the {what} {}", path.display()),
+    })
+}
+
+/// Whether `e` is that no manifest is there.
+pub fn no_manifest(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with("no ")
+}
+
 /// The name a dataset's manifest is written under before it is renamed, less the writer's pid.
 pub const MANIFEST_TMP: &str = ".aeiou-dataset.json.tmp.";
 
@@ -486,7 +499,7 @@ impl Manifest {
 
     pub fn read(dir: &Path) -> Result<Manifest> {
         let path = dir.join(MANIFEST_NAME);
-        let text = std::fs::read_to_string(&path).with_context(|| format!("no manifest at {}", path.display()))?;
+        let text = read_manifest(&path, "manifest")?;
         Manifest::parse(&text, &path.display().to_string())
     }
 
@@ -596,7 +609,7 @@ pub struct NamespaceManifest {
 impl NamespaceManifest {
     pub fn read(dir: &Path) -> Result<NamespaceManifest> {
         let path = dir.join(NAMESPACE_MANIFEST_NAME);
-        let text = std::fs::read_to_string(&path).with_context(|| format!("no namespace manifest at {}", path.display()))?;
+        let text = read_manifest(&path, "namespace manifest")?;
         NamespaceManifest::parse(&text, &path.display().to_string())
     }
 

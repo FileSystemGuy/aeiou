@@ -545,3 +545,18 @@ number is not here until the user has accepted it.
   results.text_lost in the report. It does not fail the run.
 - **Evidence:** faults::a_text_file_cut_short_is_said fails each of the run's writes in turn.
   Before: nothing on stderr. After: pass.
+
+## 42. Several failed calls were reported with the wrong cause, or none
+
+- **Where:** runner/aeiou/src/payload.rs (Manifest::read, NamespaceManifest::read), run.rs
+  (dataset_manifest, prepare_namespaces, leftovers, settle), datagen.rs (write_share)
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary.
+- **Defect:** A manifest that could not be read was reported as missing, with advice to run
+  datagen. --clean-namespaces gave a bare errno, and ended if a file was already gone. A short
+  read of a file the run itself wrote blamed the corpus. A manifest failure at a claim named its
+  dataset twice.
+- **Fix:** Each message now says what failed and on which file. A file already gone counts as
+  cleaned.
+- **Evidence:** faults::a_failed_call_is_told_as_it_is checks each message. Before: it failed at
+  the first check, the doubled name; the others were shown in the review. After: pass.
