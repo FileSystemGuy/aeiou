@@ -658,3 +658,12 @@ user has accepted it.
 - **Defect:** The header was looked for in an argument of its own only; `--env=API_KEY=X` too.
 - **Fix:** Both forms are redacted.
 - **Evidence:** `Bearer ZZ3` kept before, redacted after.
+
+## 69. The strace reader did not show a thread's `chdir` to the threads that share its directory
+
+- **Where:** `strace.rs`.
+- **Found by:** The two sources of a capture compared.
+- **Defect:** A later relative path of another thread was put under the old directory; the eBPF
+  source had it right.
+- **Fix:** Threads made with CLONE_FS share one directory, and `unshare` parts them.
+- **Evidence:** `rename a/t` before, `b/t` after.

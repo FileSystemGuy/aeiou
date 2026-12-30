@@ -94,9 +94,10 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Whether a `clone`/`clone3` (whose argument text is `args`) shares the descriptor table with
-/// its child: `CLONE_FILES` in its `flags=` (`fork` and `vfork` copy it).
-pub fn shares_files(name: &str, args: &str) -> bool {
+/// Whether a `clone`/`clone3` (whose argument text is `args`) shares with its child what `flag`
+/// names, the descriptor table (`CLONE_FILES`) or the working directory (`CLONE_FS`): the flag
+/// in its `flags=` (`fork` and `vfork` copy both).
+pub fn shares(name: &str, args: &str, flag: &str) -> bool {
     if name != "clone" && name != "clone3" {
         return false;
     }
@@ -111,8 +112,8 @@ pub fn shares_files(name: &str, args: &str) -> bool {
         let seg_end = args[seg_start..].find([',', '}']).map_or(args.len(), |j| seg_start + j);
         let seg = &args[seg_start..seg_end];
         let mut k = 0;
-        while let Some(j) = seg[k..].find("CLONE_FILES").map(|j| j + k) {
-            let (s, e) = (seg_start + j, seg_start + j + 11);
+        while let Some(j) = seg[k..].find(flag).map(|j| j + k) {
+            let (s, e) = (seg_start + j, seg_start + j + flag.len());
             let before = s == 0 || !is_word(b[s - 1]);
             let after = e >= b.len() || !is_word(b[e]);
             if before && after {
@@ -903,7 +904,7 @@ fn handled(name: &str) -> bool {
         || DUPS.contains(&name)
         || fd_op_of(name).is_some()
         || path_op_of(name).is_some()
-        || matches!(name, "close" | "lseek" | "io_setup" | "io_submit" | "io_getevents" | "io_pgetevents" | "chdir" | "fchdir" | "mmap" | "aeiou_uring_sqe" | "aeiou_uring_cqe" | "aeiou_fault" | "aeiou_aio_issue" | "aeiou_aio_complete")
+        || matches!(name, "close" | "lseek" | "io_setup" | "io_submit" | "io_getevents" | "io_pgetevents" | "chdir" | "fchdir" | "unshare" | "mmap" | "aeiou_uring_sqe" | "aeiou_uring_cqe" | "aeiou_fault" | "aeiou_aio_issue" | "aeiou_aio_complete")
         || crate::ebpf_text::PAIO_RECORDS.contains(&name)
 }
 
@@ -982,6 +983,10 @@ fn uring_reads(op: &str) -> Option<bool> {
     }
 }
 
+/// A working directory, `None` until the trace shows it, shared by the threads that share it
+/// (`CLONE_FS`).
+type Cwd = Rc<RefCell<Option<NameRef>>>;
+
 /// Reads `strace` lines and feeds the metrics, the exporter, or both.
 pub struct Tracer {
     pub metrics: Option<TraceMetrics>,
@@ -996,7 +1001,7 @@ pub struct Tracer {
     order: Vec<i64>,
     parent: HashMap<i64, i64>,
     instance_of: HashMap<i64, Option<i64>>,
-    cwds: HashMap<i64, NameRef>,
+    cwds: HashMap<i64, Cwd>,
     /// The names in their directories, by path: those an open holds and those of a file whose
     /// size is known or that has another name, the others dropped when there are twice as many
     /// as at the last look (`name`).
@@ -1057,6 +1062,12 @@ pub struct Tracer {
     ret_addr: Option<u64>,
     pub seen: Seen,
     error: Option<anyhow::Error>,
+}
+
+/// The node a task is of: a capture set's pids are numbered from their rank times
+/// `capset::PIDS_A_RANK`; one trace's are all one node's.
+fn node(tid: i64) -> i64 {
+    tid / crate::capset::PIDS_A_RANK
 }
 
 impl Tracer {
@@ -1396,7 +1407,7 @@ impl Tracer {
 
     /// The working directory of `tid`, when the trace or `--cwd` gives it.
     fn cwd_of(&self, tid: i64) -> Option<String> {
-        self.cwds.get(&tid).map(|n| n.borrow().path.to_string()).or_else(|| self.cwd.clone()).filter(|c| !c.is_empty())
+        self.cwds.get(&tid).and_then(|c| c.borrow().as_ref().map(|n| n.borrow().path.to_string())).or_else(|| self.cwd.clone()).filter(|c| !c.is_empty())
     }
 
     fn resolve(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
@@ -1413,6 +1424,10 @@ impl Tracer {
         let path = path?;
         if path.starts_with('/') {
             return Some(path);
+        }
+        if !self.tables.contains_key(&tid) {
+            // its parent's directory, though its first call names no descriptor
+            self.by_clone(tid);
         }
         let mut base = None;
         if let Some(tok) = dirfd_tok {
@@ -1442,11 +1457,9 @@ impl Tracer {
         self.adopt(tid)
     }
 
-    /// A tid seen before its `clone` returned (or with no `clone` in the trace): the child of
-    /// the one unfinished `clone` of its own node (a capture set's pids are numbered from their
-    /// rank times `capset::PIDS_A_RANK`; one trace's are all one node's), if there is exactly one.
-    fn adopt(&mut self, tid: i64) -> Table {
-        let node = |p: i64| p / crate::capset::PIDS_A_RANK;
+    /// A tid seen before its `clone` returned: the child of the one unfinished `clone` of its
+    /// own node, if there is exactly one.
+    fn by_clone(&mut self, tid: i64) -> Option<Table> {
         let waiting: Vec<(i64, String, String)> = self
             .pending
             .iter()
@@ -1455,7 +1468,15 @@ impl Tracer {
             .collect();
         if waiting.len() == 1 {
             let (p, name, body) = &waiting[0];
-            return self.child(*p, tid, shares_files(name, body));
+            return Some(self.child(*p, tid, name, body));
+        }
+        None
+    }
+
+    /// A tid with no table: `by_clone`'s, or one with no `clone` in the trace.
+    fn adopt(&mut self, tid: i64) -> Table {
+        if let Some(t) = self.by_clone(tid) {
+            return t;
         }
         // the first process of a node (a capture set's node's root; one trace's first) needs no clone
         if self.tables.keys().any(|k| node(*k) == node(tid)) {
@@ -1466,7 +1487,8 @@ impl Tracer {
         t
     }
 
-    fn child(&mut self, parent: i64, child: i64, shares: bool) -> Table {
+    /// `child`, made by `parent`'s call `name` with the arguments `args`.
+    fn child(&mut self, parent: i64, child: i64, name: &str, args: &str) -> Table {
         let ptable = self.table(parent);
         let old = self.tables.get(&child).cloned();
         if let Some(o) = &old {
@@ -1474,7 +1496,7 @@ impl Tracer {
                 return o.clone();
             }
         }
-        let t = if shares { ptable } else { Rc::new(RefCell::new(ptable.borrow().clone())) };
+        let t = if shares(name, args, "CLONE_FILES") { ptable } else { Rc::new(RefCell::new(ptable.borrow().clone())) };
         if let Some(o) = old {
             let entries: Vec<(i64, FileRef)> = o.borrow().iter().map(|(k, v)| (*k, v.clone())).collect();
             t.borrow_mut().extend(entries);
@@ -1482,8 +1504,17 @@ impl Tracer {
         self.set_table(child, t.clone());
         self.parent.insert(child, parent);
         self.instance_of.remove(&child);
-        if let Some(c) = self.cwds.get(&parent).cloned() {
-            self.cwds.entry(child).or_insert(c);
+        let cwd = self.cwds.entry(parent).or_default().clone();
+        // a directory the child changed to before the trace showed whose child it is
+        let own = self.cwds.get(&child).and_then(|c| c.borrow().clone());
+        if shares(name, args, "CLONE_FS") {
+            if own.is_some() {
+                *cwd.borrow_mut() = own;
+            }
+            self.cwds.insert(child, cwd);
+        } else {
+            let at = own.or_else(|| cwd.borrow().clone());
+            self.cwds.insert(child, Rc::new(RefCell::new(at)));
         }
         t
     }
@@ -2203,7 +2234,7 @@ impl Tracer {
         let err = err.as_deref();
         if CLONES.contains(&name) {
             if ret > 0 {
-                self.child(tid, ret, shares_files(name, &a.join(", ")));
+                self.child(tid, ret, name, &a.join(", "));
             }
             return Ok(());
         }
@@ -2211,10 +2242,27 @@ impl Tracer {
             if ret == 0 && !a.is_empty() {
                 let p = if name == "chdir" { c_string(&a[0]) } else { fd_arg(&a[0]).1 };
                 if let Some(p) = p.filter(|p| !p.is_empty()) {
+                    if !self.tables.contains_key(&tid) {
+                        self.by_clone(tid);
+                    }
                     let r = self.resolve(tid, None, Some(p.clone())).unwrap_or(p);
                     let r = self.name(&r);
-                    self.cwds.insert(tid, r);
+                    *self.cwds.entry(tid).or_default().borrow_mut() = Some(r);
                 }
+            }
+            return Ok(());
+        }
+        if name == "unshare" {
+            // its own from here, copies of what it shared; a new mount or user namespace takes
+            // the directory too
+            let has = |f: &str| a.first().is_some_and(|x| x.split('|').any(|w| w.trim() == f));
+            if ret == 0 && has("CLONE_FILES") {
+                let own = self.table(tid).borrow().clone();
+                self.set_table(tid, Rc::new(RefCell::new(own)));
+            }
+            if ret == 0 && (has("CLONE_FS") || has("CLONE_NEWNS") || has("CLONE_NEWUSER")) {
+                let own = self.cwds.entry(tid).or_default().borrow().clone();
+                self.cwds.insert(tid, Rc::new(RefCell::new(own)));
             }
             return Ok(());
         }
@@ -3064,6 +3112,41 @@ mod tests {
         assert_eq!(t.parent.get(&101), Some(&100));
     }
 
+    /// The ops an export of `text` under `/data` writes, `[op, path, to]` each, and its lanes.
+    fn exported(text: &str) -> (Vec<(String, String, String)>, i64) {
+        let mut out = Vec::new();
+        crate::export::strace(&|| Ok(Box::new(text.as_bytes())), "/data", &[], Some("/data"), &mut out).unwrap();
+        let docs: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        (docs[1..].iter().map(|v| (s(v, "op"), s(v, "path"), s(v, "to"))).collect(), docs[0]["lanes"].as_i64().unwrap())
+    }
+
+    const THREAD: &str = "child_stack=0x7f, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD, parent_tid=[0], tls=0x7f, child_tidptr=0x7f";
+
+    /// RC3 (2026-12-29): threads share one working directory (`CLONE_FS`), so one's `chdir` is
+    /// every one's, whether the trace had shown a directory before the clone or not; a process
+    /// has its own, and a thread that unshares it too.
+    #[test]
+    fn a_chdir_is_seen_by_the_threads_that_share_the_directory() {
+        let op = |o: &str, a: &str, b: &str| (o.to_string(), a.to_string(), b.to_string());
+        let t = format!(
+            "10 1.000000 clone({THREAD}) = 11 <0.000010>\n\
+             10 1.000100 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f) = 20 <0.000010>\n\
+             10 1.000200 chdir(\"/data/b\") = 0 <0.000010>\n\
+             11 1.000300 rename(\"t\", \"u\") = 0 <0.000010>\n\
+             20 1.000400 unlink(\"t\") = 0 <0.000010>\n\
+             10 1.000500 clone({THREAD} <unfinished ...>\n\
+             12 1.000600 chdir(\"../c\") = 0 <0.000010>\n\
+             10 1.000700 <... clone resumed>) = 12 <0.000200>\n\
+             11 1.000800 unlink(\"u\") = 0 <0.000010>\n\
+             12 1.000900 unshare(CLONE_FS) = 0 <0.000010>\n\
+             12 1.001000 chdir(\"/data/a\") = 0 <0.000010>\n\
+             11 1.001100 unlink(\"v\") = 0 <0.000010>\n\
+             12 1.001200 unlink(\"v\") = 0 <0.000010>\n"
+        );
+        assert_eq!(exported(&t).0, [op("rename", "b/t", "b/u"), op("unlink", "t", ""), op("unlink", "c/u", ""), op("unlink", "c/v", ""), op("unlink", "a/v", "")]);
+    }
+
     #[test]
     fn the_header_and_a_record_of_a_kind_not_known_are_skipped() {
         // DESIGN_REVIEW.md §3.98: a reader falls through a name it does not know, counted by name
@@ -3493,11 +3576,11 @@ mod tests {
     fn shares_files_reads_the_flags_argument_only() {
         let legacy = "child_stack=0x7f5c3a1fdfb0, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, parent_tid=[101], tls=0x7f5c3a1fe700, child_tidptr=0x7f5c3a1fe9d0";
         let clone3 = "{flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f5c3a1fe9d0, parent_tid=0x7f5c3a1fe9d0, exit_signal=0, stack=0x7f5c399fd000, stack_size=0x7fff00, tls=0x7f5c3a1fe6c0} => {parent_tid=[101]}, 88";
-        assert!(shares_files("clone", legacy));
-        assert!(shares_files("clone3", clone3));
-        assert!(!shares_files("clone", "child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f"));
-        assert!(!shares_files("clone", "child_stack=NULL, flags=CLONE_FILESYSTEM_X"));
-        assert!(!shares_files("fork", "flags=CLONE_FILES"));
+        assert!(shares("clone", legacy, "CLONE_FILES"));
+        assert!(shares("clone3", clone3, "CLONE_FILES"));
+        assert!(!shares("clone", "child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f", "CLONE_FILES"));
+        assert!(!shares("clone", "child_stack=NULL, flags=CLONE_FILESYSTEM_X", "CLONE_FILES"));
+        assert!(!shares("fork", "flags=CLONE_FILES", "CLONE_FILES"));
     }
 
     #[test]
@@ -3591,11 +3674,11 @@ mod tests {
         );
         assert_eq!(events("[{data=0x1, obj=0x2, res=4096, res2=0}, {data=0x3, obj=0x4, res=-5}]"), vec![("0x1".to_string(), 4096), ("0x3".to_string(), -5)]);
         assert_eq!(iov_lens("[{iov_base=\"\", iov_len=3}, {iov_base=\"\", iov_len=4}]"), 7);
-        assert!(shares_files("clone3", "{flags=CLONE_VM|CLONE_FILES, exit_signal=0}"));
-        assert!(!shares_files("clone", "child_stack=NULL, flags=CLONE_VM, x=CLONE_FILES"));
-        assert!(!shares_files("fork", "flags=CLONE_FILES"));
-        assert!(!shares_files("clone", "xflags=CLONE_FILES"));
-        assert!(!shares_files("clone", "flags=CLONE_FILESX"));
+        assert!(shares("clone3", "{flags=CLONE_VM|CLONE_FILES, exit_signal=0}", "CLONE_FILES"));
+        assert!(!shares("clone", "child_stack=NULL, flags=CLONE_VM, x=CLONE_FILES", "CLONE_FILES"));
+        assert!(!shares("fork", "flags=CLONE_FILES", "CLONE_FILES"));
+        assert!(!shares("clone", "xflags=CLONE_FILES", "CLONE_FILES"));
+        assert!(!shares("clone", "flags=CLONE_FILESX", "CLONE_FILES"));
         assert_eq!(errno_name(2), "ENOENT");
         assert_eq!(errno_name(99), "E99");
     }
