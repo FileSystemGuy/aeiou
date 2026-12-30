@@ -597,7 +597,9 @@ each is a recorded decision and the golden tests pin them.
   `exec::simulate` runs it on a simulated clock and storage (`tests/exec.rs`). Under `aeiou run`
   on the event loops (`uring.rs`, `aio.rs`) an instance whose body has a timeline is one task
   holding the planner, pulled 10 s of planned time ahead of the wall clock, and the executor,
-  planned time 0 the loop's start; each executor lane is a task, made when it first has a record
+  planned time 0 ~~the loop's start~~ once every timeline of the loop has planned its first 10 s
+  (2026-12-29, RC2: planning them was the first ops' lateness, 200 to 500 ms for one op each
+  250 µs, and the run invalid); each executor lane is a task, made when it first has a record
   and freed when the lane ends, with its own open files (an op on a file another lane opened
   fails as not open), issuing through the loop's engine as an actor's op; a timer wakes the task
   for the next planned op. Under a blocking backend (`sync`, `posix-aio`, `mmap`; step 4,

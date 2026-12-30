@@ -1463,3 +1463,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** D and the sum of latency and lateness differed by 9.8 ms over a run before;
   equal to the nanosecond on five backends after. Five writes of 128 MiB are valid 10 of 10
   times, as before.
+
+## 139. Under the event loops a timeline's clock ran while its first 10 s was planned
+
+- **Where:** `runner/aeiou/src/uring.rs`, `TlDrive::start`.
+- **Found by:** Review of a timeline's start.
+- **Defect:** The start was taken when the driver was made, before the planning, so the first
+  ops were late.
+- **Fix:** It is taken when the first plan is ready.
+- **Evidence:** The clock was set at creation before; after the planning now.

@@ -435,12 +435,13 @@ enum Prog {
 use crate::exec::HORIZON_NS;
 
 /// A timeline's run on this loop: the planner, the executor, the planner's next event, the
-/// wall-clock instant of planned time 0, each executor lane's task, and the timer set.
+/// wall-clock instant of planned time 0 (`None` until its first horizon is planned), each
+/// executor lane's task, and the timer set.
 struct TlDrive {
     plan: crate::plan::Plan<'static, 'static>,
     ex: crate::exec::Exec,
     ahead: Option<crate::plan::Planned>,
-    t0: Instant,
+    start: Option<Instant>,
     lanes: Vec<Option<usize>>,
     keep: usize,
     timer: Option<Instant>,
@@ -451,22 +452,20 @@ struct TlDrive {
     feed: crate::order::Feed,
     /// The op around the timeline now in flight, by `seq`: nothing else issues, or is pulled.
     around: Option<u64>,
-    /// An event of the timeline itself was pulled: `t0` is set, and moves no more.
-    begun: bool,
+    /// The first horizon is planned: the clock starts at this task's next step, so every
+    /// timeline of the loop has planned its own by then.
+    planned: bool,
 }
 
 impl TlDrive {
     /// Record `seq` completed at `at` after `ns` of its own latency, answering `answer`: the
-    /// executor and the plan's feed told; time zero is after the last op before the timeline.
+    /// executor and the plan's feed told. An op before the timeline is before time zero.
     fn completed(&mut self, seq: u64, at: Instant, ns: u64, answer: Option<&str>) -> Result<()> {
-        let now = at.saturating_duration_since(self.t0).as_nanos() as i64;
+        let now = self.start.map_or(0, |t0| at.saturating_duration_since(t0).as_nanos() as i64);
         self.ex.complete(seq, now - ns as i64, now);
         self.feed.completed(&mut self.plan, seq, now, answer)?;
         if self.around == Some(seq) {
             self.around = None;
-            if !self.begun {
-                self.t0 = Instant::now();
-            }
         }
         Ok(())
     }
@@ -1298,23 +1297,27 @@ impl<E: Engine> Loop<E> {
         }
     }
 
+    /// The task of an instance's main line, or of its timeline.
+    fn add_instance(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64) -> usize {
+        let a = ActorState::new(&self.sh, template, actor, true, None, 0);
+        let body = &model.ast.actors[template].body;
+        if crate::ast::body_has_timeline(body) {
+            let mut plan = crate::plan::Plan::new(model, template, actor, count);
+            plan.order_from_run();
+            let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
+            let mut ex = crate::exec::Exec::new();
+            ex.configure(&self.sh.opts.timeline);
+            let d = TlDrive { plan, ex, ahead: None, start: None, lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, planned: false };
+            return self.add_task(Prog::Tl(Box::new(d)), a, None, Role::Main, true);
+        }
+        let mut vm = Vm::new(model, template, actor, count);
+        vm.start(body);
+        self.add_task(Prog::Vm(vm), a, None, Role::Main, true)
+    }
+
     pub(crate) fn run(&mut self, model: &'static Model<'static>, insts: Vec<(&'static str, i64, i64)>) -> Result<()> {
         for (template, actor, count) in insts {
-            let a = ActorState::new(&self.sh, template, actor, true, None, 0);
-            let body = &model.ast.actors[template].body;
-            if crate::ast::body_has_timeline(body) {
-                let mut plan = crate::plan::Plan::new(model, template, actor, count);
-                plan.order_from_run();
-                let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
-                let mut ex = crate::exec::Exec::new();
-                ex.configure(&self.sh.opts.timeline);
-                let d = TlDrive { plan, ex, ahead: None, t0: Instant::now(), lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, begun: false };
-                self.add_task(Prog::Tl(Box::new(d)), a, None, Role::Main, true);
-                continue;
-            }
-            let mut vm = Vm::new(model, template, actor, count);
-            vm.start(body);
-            self.add_task(Prog::Vm(vm), a, None, Role::Main, true);
+            self.add_instance(model, template, actor, count);
         }
         let r = self.serve();
         self.sh.coord.unsubscribe(self.efd.as_raw_fd());
@@ -1488,7 +1491,10 @@ impl<E: Engine> Loop<E> {
             if d.around.is_some() {
                 return Ok(()); // its completion steps this task again
             }
-            let now = d.t0.elapsed().as_nanos() as i64;
+            if d.planned && d.start.is_none() {
+                d.start = Some(Instant::now());
+            }
+            let now = d.start.map_or(0, |t0| t0.elapsed().as_nanos() as i64);
             if d.timer.is_some_and(|w| w <= Instant::now()) {
                 d.timer = None;
             }
@@ -1509,7 +1515,6 @@ impl<E: Engine> Loop<E> {
                     }
                     p => p,
                 };
-                d.begun = true;
                 match &p {
                     crate::plan::Planned::Compute { ns, .. } => t.io.a.computed((*ns).max(0) as u64),
                     _ => {}
@@ -1523,6 +1528,13 @@ impl<E: Engine> Loop<E> {
                 self.issue_x(id, r)?;
                 continue; // done inline, or in flight and left to its completion
             }
+            // planned time 0 is once the first horizon is planned, as under the thread backends:
+            // planning it is aeiou's time, and was every early op's lateness (2026-12-29, RC2)
+            let Some(t0) = d.start else {
+                d.planned = true;
+                self.ready(id);
+                return Ok(());
+            };
             if d.plan.paths() >= d.keep {
                 let (plan, ex) = (&mut d.plan, &d.ex);
                 plan.retire(|s| ex.done(s));
@@ -1582,7 +1594,7 @@ impl<E: Engine> Loop<E> {
                 let wake = [d.ex.next_wake(), walk, d.ahead.as_ref().and_then(crate::exec::due_at).map(|at| at.saturating_sub(HORIZON_NS))].into_iter().flatten().min();
                 match wake {
                     Some(w) => {
-                        let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
+                        let at = t0 + Duration::from_nanos(w.max(0) as u64);
                         if d.timer.is_none_or(|x| at < x) {
                             d.timer = Some(at);
                             self.timers.push(Reverse((at, id)));
@@ -1603,7 +1615,7 @@ impl<E: Engine> Loop<E> {
                 let Prog::Tl(d) = &mut t.prog else { unreachable!() };
                 let walk = if d.ahead.is_none() && !d.plan.ended() && !d.stopping { d.plan.waiting().flatten() } else { None };
                 if let Some(w) = [d.ex.next_wake(), walk, d.ahead.as_ref().and_then(crate::exec::due_at).map(|at| at.saturating_sub(HORIZON_NS))].into_iter().flatten().min() {
-                    let at = d.t0 + Duration::from_nanos(w.max(0) as u64);
+                    let at = t0 + Duration::from_nanos(w.max(0) as u64);
                     if d.timer.is_none_or(|x| at < x) {
                         d.timer = Some(at);
                         self.timers.push(Reverse((at, id)));
@@ -2651,5 +2663,42 @@ mod tests {
         }
         assert_eq!(seen[..4], seen[4..], "rotated");
         assert_eq!(seen[..4].iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "through four chunks");
+    }
+
+    /// A timeline's clock starts once its first horizon is planned, and every timeline's of the
+    /// loop (RC2 review: it started before, so planning a dense first 10 s made its first ops
+    /// late, 200 to 500 ms, and the run invalid).
+    #[test]
+    fn a_timelines_clock_starts_once_its_first_horizon_is_planned() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+        let stat = format!(r#"{{"stat":{{"file":{FILE}}}}}"#);
+        // an op before the timeline: it is before time zero too
+        let m = crate::testing::model(&doc(2, &format!(r#"[{stat},{{"timeline":{{"name":"tl","body":[{{"loop":{{"index":"i","to":50,"body":[{stat},{{"compute":{{"ns":1000}}}}]}}}}]}}}}]"#)), 1);
+        let mut l = super::Loop::with(sh, 0, Fake::new()).unwrap();
+        for i in 0..2 {
+            l.add_instance(m, "a", i, 2);
+        }
+        let start = |l: &super::Loop<Fake>, i: usize| match &l.tasks[i].prog {
+            super::Prog::Tl(d) => (d.start, d.ex.idle()),
+            _ => unreachable!(),
+        };
+        // the op before each timeline goes out, and comes back
+        for i in 0..2 {
+            l.step(i).unwrap();
+            assert_eq!(start(&l, i), (None, true));
+            let mut out = Vec::new();
+            l.io.wait(Duration::ZERO, &mut out).unwrap();
+            assert_eq!(out.len(), 1);
+            l.complete(out[0].0 as usize, super::Completion::Kernel(0), Instant::now()).unwrap();
+        }
+        for i in 0..2 {
+            l.step(i).unwrap();
+            assert_eq!(start(&l, i), (None, false), "the horizon is planned, the clock not started");
+        }
+        let planned = Instant::now();
+        for i in 0..2 {
+            l.step(i).unwrap();
+            assert!(start(&l, i).0.is_some_and(|t| t >= planned));
+        }
     }
 }
