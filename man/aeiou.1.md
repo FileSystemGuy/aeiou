@@ -537,7 +537,9 @@ turns it off, and the last one on the line wins.
 - **--ranks** *N*
 
   Hosts the datagen is spread over: each claims runs of every dataset's ids from
-  rank 0, and each `array` file is written by one of them. Default 1. *Layered.*
+  rank 0, and each `array` file is written by one of them. A dataset's root must be the same
+  storage on every host: one where it is not is named, and nothing is written. Default 1.
+  *Layered.*
 - **--coordinator** *HOST:PORT*
 
   With `--ranks` above 1, required: the coordinator's address. Rank 0 listens on it

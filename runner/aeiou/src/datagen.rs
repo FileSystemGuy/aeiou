@@ -2039,6 +2039,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         Some(st) => crate::state::plan(loaded, cfg, model, &place, ranks, rank, st.rotate, &talk, &watch, log)?,
         None => None,
     };
+    let dirs: Vec<_> = checked.iter().filter(|c| c.4.is_none()).map(|c| (format!("dataset `{}`", c.1), c.3.clone())).collect();
+    crate::state::one_place(&dirs, ranks, rank, &talk, &watch)?;
     // the space, on rank 0 (the roots are the shared storage under test), and on a host with a
     // state root of its own: a refusal reaches every rank as the empty-root checks below do
     for line in check_space(loaded, model, opts, &kept, planned.as_ref().map_or(&[], |p| &p.needs), opts.ignore_space)? {
@@ -2070,6 +2072,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             let mut entries = entries.with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?;
             // a claim is no entry: whose it is, is asked when this datagen takes its own
             entries.retain(|e| !e.file_name().to_string_lossy().starts_with(CLAIM));
+            // rank 0's probe, there for an instant (`one_place`), or one a killed datagen left
+            entries.retain(|e| !e.file_name().to_string_lossy().starts_with(crate::state::PROBE));
             // what a datagen killed as it wrote its manifest left: removed below, once it is too
             // old to be another's in hand
             let ages: Vec<_> = entries.iter().filter_map(|e| Some((e.path(), payload::temporary_age(&e.path())?))).collect();
@@ -2337,6 +2341,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         writeln!(log, "start gate: {} host(s) ready ({})", names.len(), names.join(", "))?;
         log.flush()?;
         if rank != 0 {
+            // rank 0's manifest, written before the gate, is there or this is another store (RC5)
+            for p in &plans {
+                if let Some((store, rest)) = &p.object {
+                    if store.get(&crate::payload::join_key(rest, payload::MANIFEST_NAME))?.is_none() {
+                        bail!("dataset `{}`: {} on rank {rank} ({host}) has no manifest of rank 0's: the hosts write one corpus together, so each needs the same bucket and server (AWS_ENDPOINT_URL, --endpoint)", p.name, store.show(rest));
+                    }
+                }
+            }
             take_headers(&mut plans, &shared)?;
         }
     }

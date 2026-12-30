@@ -2037,6 +2037,35 @@ fn a_stop_ends_a_host_whose_store_does_not_answer() {
     assert!(late.is_empty(), "{}", late.join("\n"));
 }
 
+/// A host given another bucket, or another server, than rank 0 ends the datagen as failed on every
+/// host, and writes nothing (RC5: each wrote its share, and rank 0's manifest said `complete`).
+#[test]
+fn hosts_of_two_places_in_a_store_make_no_corpus() {
+    let m = minio("hosts_of_two_places_in_a_store_make_no_corpus");
+    let dir = tmpdir("twoplaces");
+    let ast = object_variant("file_per_sample", &["train"], &dir);
+    let coord = format!("127.0.0.1:{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+    let hosts: Vec<Child> = ["pa", "pb"]
+        .iter()
+        .enumerate()
+        .map(|(r, at)| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.args(["datagen", ast.to_str().unwrap(), "--root", dir.to_str().unwrap(), "--endpoint", &format!("train=s3://bench/{at}")]).args(crate::common::file_per_sample_args());
+            c.args(["--param", "samples=40", "--param", "sample_median=1000", "--ranks", "2", "--rank", &r.to_string(), "--coordinator", &coord]);
+            c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &m.url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+            c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    for (r, c) in hosts.into_iter().enumerate() {
+        let o = c.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(1) && err.contains("s3://bench/pb on rank 1 (") && err.contains("has no manifest of rank 0's"), "rank {r}: {err}");
+    }
+    let doc: serde_json::Value = serde_json::from_slice(&curl(&m, "/bench/pa/.aeiou-dataset.json", &[]).stdout).unwrap();
+    assert_eq!(doc["state"], "writing");
+    assert!(!String::from_utf8_lossy(&curl(&m, "/bench?list-type=2&prefix=pb/", &[]).stdout).contains("<Key>"));
+}
+
 /// A writer that panics ends the datagen as failed on every host, with its message (RC4 review:
 /// the host stayed, waiting for its own watch, and every other host with it).
 #[test]

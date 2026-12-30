@@ -1521,6 +1521,10 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   and recorded are the contents the projection counts (§3.74); each content is the bytes of
   its file offset, as before, so the dataset id is unchanged.
 - **The manifest from the start, and progress (2026-10-12, `DESIGN_REVIEW.md` §3.70).**
+  On several hosts a dataset's root must be one place to them all (since 2026-12-30, RC5): before the
+  gate rank 0 leaves a probe, `.aeiou-state-probe-ID`, in the root or the nearest directory above
+  that exists, and a host that does not see it has every host refuse, nothing written; in an object
+  store a host that finds no manifest of rank 0's after the gate fails the datagen.
   Rank 0 writes each manifest before the start gate (after its root's emptiness check and
   the containers' headers): `state: writing`, the normative part, the provenance known so
   far, and `progress.unfinished` every id; the other ranks' emptiness check ignores the

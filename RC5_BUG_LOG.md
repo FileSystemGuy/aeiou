@@ -1745,3 +1745,21 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Its definition is compared by value, as a run's is.
 - **Evidence:** state::a_state_is_reset_beside_a_dataset, its new part: `is not empty: it holds
   this dataset, complete` without the fix; passes.
+
+## 150. Hosts whose dataset root was not one place made a corpus that said complete
+
+- **Where:** runner/aeiou/src/state.rs, datagen.rs; runner/REFERENCE.md; man/aeiou.1.md
+- **Found by:** Siblings of RC2 68 and RC4 83; each datagen option given to one of two hosts
+- **Defect:** With a mount missing on one host, or another path or bucket given to it, each host
+  wrote its share to its own place, every one exited 0, and rank 0's manifest said `complete`
+  over 39 files of 40.
+- **Fix:** Before the gate, once every host is there, each looks for a probe rank 0 leaves in
+  the root, or in the nearest directory above that exists, and all refuse, naming the host. In
+  an object store a host that finds no manifest of rank 0's after the gate fails the datagen
+  before it writes.
+- **Evidence:** coord::hosts_whose_roots_are_not_one_place_write_nothing and
+  object::hosts_of_two_places_in_a_store_make_no_corpus: every host exited 0 without the fix;
+  pass. Two existing tests changed: one had used two roots to make a host fail, the other plays
+  a host by hand and now takes part in three more rounds. A probe left by a killed datagen does
+  not make a root `not empty`
+  (coord::a_datagen_killed_as_it_waits_for_its_hosts_leaves_no_probe, red without that part).

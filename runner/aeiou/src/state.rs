@@ -953,6 +953,52 @@ fn new_fill(several: bool) -> Value {
     json!({"id": id, "start": unix_ns().to_string(), "probe": several.then(|| format!("{PROBE}{id}"))})
 }
 
+/// The directory `up` levels above `dir`, `.` where a relative one has no more.
+fn above(dir: &Path, up: usize) -> PathBuf {
+    let a = dir.ancestors().nth(up).unwrap_or(Path::new(""));
+    if a.as_os_str().is_empty() { ".".into() } else { a.into() }
+}
+
+/// Refuse, on every host alike, a root that is not one directory to them all: each would write its
+/// share where the others' is not, under one manifest that says the dataset is whole (RC5: a mount
+/// missing on one host). Rank 0 leaves a probe there, or, making nothing, in the nearest directory
+/// above that exists, for the instant the others look. `roots` by what names each in the refusal.
+pub fn one_place(roots: &[(String, PathBuf)], ranks: i64, rank: i64, talk: &dyn Talk, watch: &Watch) -> Result<()> {
+    if ranks <= 1 {
+        return Ok(());
+    }
+    // every host is here before the probe is: one stopped as it waits for them leaves none
+    if round(talk, watch, ranks, json!({}))?.is_none() {
+        return Ok(());
+    }
+    let mut probes = Probes::default();
+    let mut left = Value::Null;
+    if rank == 0 {
+        let name = format!("{PROBE}{:016x}", crate::claim::random());
+        let ups: Vec<usize> = roots.iter().map(|(_, d)| (0..).find(|u| above(d, *u).is_dir() || d.ancestors().nth(*u).is_none()).unwrap_or(0)).collect();
+        let mut at: Vec<PathBuf> = roots.iter().zip(&ups).map(|((_, d), u)| above(d, *u)).collect();
+        at.sort();
+        at.dedup();
+        probes.place(&at, &name)?;
+        left = json!({"name": name, "up": roots.iter().zip(ups).map(|((r, _), u)| (r.clone(), json!(u))).collect::<serde_json::Map<_, _>>()});
+    }
+    let Some(docs) = round(talk, watch, ranks, json!({"left": left}))? else { return Ok(()) };
+    let left = &docs[&0]["left"];
+    let name = left["name"].as_str().unwrap_or_default();
+    let missed: Vec<String> = roots
+        .iter()
+        .filter(|(r, d)| !left["up"][r.as_str()].as_u64().is_some_and(|u| above(d, u as usize).join(name).exists()))
+        .map(|(r, d)| format!("{r}: {} on rank {rank} ({}) is not the directory rank 0 has there", d.display(), crate::run::hostname()))
+        .collect();
+    let Some(docs) = round(talk, watch, ranks, json!({"missed": missed}))? else { return Ok(()) };
+    probes.looked();
+    let missed: Vec<&str> = docs.values().flat_map(|d| d["missed"].as_array().into_iter().flatten()).filter_map(|m| m.as_str()).collect();
+    if !missed.is_empty() {
+        bail!("{}: the hosts write one corpus together, so each needs the same storage at its root (a mount missing there?)", missed.join("; "));
+    }
+    Ok(())
+}
+
 /// The probe's prefix (`.aeiou`, so no workload's name, V13).
 pub const PROBE: &str = ".aeiou-state-probe-";
 

@@ -755,6 +755,53 @@ fn datagen_ranks(root: &PathBuf, params: &[&str], ranks: i64, extra: impl Fn(i64
     }).collect()
 }
 
+/// A host whose root is not rank 0's storage is refused with every other, before a file is written
+/// (RC5: each wrote its share to its own, and the manifest said `complete` over a part), whether the
+/// roots are there or not; and nothing is left at them.
+#[test]
+fn hosts_whose_roots_are_not_one_place_write_nothing() {
+    for made in [false, true] {
+        let (one, other) = (tmpdir("dg-place-0"), tmpdir("dg-place-1"));
+        if made {
+            std::fs::create_dir_all(one.join("train")).unwrap();
+            std::fs::create_dir_all(other.join("train")).unwrap();
+        }
+        let outs = datagen_ranks(&one, &["samples=40"], 2, |r| if r == 1 { vec!["--endpoint".into(), format!("train={}", other.join("train").display())] } else { vec![] });
+        for (rank, (ok, out, e)) in outs.iter().enumerate() {
+            assert!(!ok && e.contains(&format!("dataset `train`: {} on rank 1 (", other.join("train").display())) && e.contains("is not the directory rank 0 has there"), "rank {rank}: {out}{e}");
+        }
+        for root in [&one, &other] {
+            let left: Vec<_> = std::fs::read_dir(if made { root.join("train") } else { root.to_path_buf() }).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+    }
+}
+
+/// The probe is there only once every host is: rank 0 killed as it waits for them leaves its root as
+/// it found it, and one left by a kill in that instant does not make the root `not empty`.
+#[test]
+fn a_datagen_killed_as_it_waits_for_its_hosts_leaves_no_probe() {
+    let root = tmpdir("dg-probe");
+    let train = root.join("train");
+    std::fs::create_dir(&train).unwrap();
+    let start = |more: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&*root).args(["--param", "samples=40"]).args(more);
+        c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let mut c = start(&["--ranks", "2", "--rank", "0", "--coordinator", &format!("127.0.0.1:{}", free_port())]);
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(c.stdout.take().unwrap()));
+    assert!(lines.any(|l| l.unwrap().contains("connected as rank 0")));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    c.kill().unwrap();
+    c.wait().unwrap();
+    let left: Vec<_> = std::fs::read_dir(&train).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+    std::fs::write(train.join(".aeiou-state-probe-0123456789abcdef"), b"").unwrap();
+    let o = start(&[]).wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
 #[test]
 fn datagen_on_two_processes_end_to_end() {
     let root = tmpdir("dg-e2e");
@@ -1545,17 +1592,14 @@ fn a_subset_runs_whole_directories_of_the_corpus() {
 /// three writes under a dataset directory it cannot create in; rank 1 only hears of it.
 #[test]
 fn a_failing_datagen_host_fails_the_others_with_its_reason() {
-    use std::os::unix::fs::PermissionsExt;
-    let (root, elsewhere) = (tmpdir("dg-fail"), tmpdir("dg-fail-ro"));
-    let ro = elsewhere.join("train");
-    std::fs::create_dir(&ro).unwrap();
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let root = tmpdir("dg-fail");
     let port = free_port();
     let mut children = Vec::new();
     for rank in 0..3i64 {
-        let at = if rank == 2 { &*elsewhere } else { &*root };
-        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-        c.arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(at);
+        // rank 2 may write no file past 1 KiB
+        let mut c = Command::new("bash");
+        c.args(["-c", if rank == 2 { "trap '' XFSZ; ulimit -f 1; exec \"$@\"" } else { "exec \"$@\"" }, "sh", env!("CARGO_BIN_EXE_aeiou")]);
+        c.arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&*root);
         c.args(["--param", "samples=4000", "--param", "files_per_directory=50", "--writers", "2"]);
         c.args(["--ranks", "3", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]);
         children.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
@@ -1564,11 +1608,10 @@ fn a_failing_datagen_host_fails_the_others_with_its_reason() {
         }
     }
     let outs: Vec<_> = children.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
     for (rank, o) in outs.iter().enumerate() {
         let (stdout, stderr) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         assert_eq!(o.status.code(), Some(1), "rank {rank}:\n{stdout}\n{stderr}");
-        assert!(stderr.contains("dg-fail-ro/train/0") && stderr.contains("Permission denied"), "rank {rank}: {stderr}");
+        assert!(stderr.contains("dg-fail/train/") && stderr.contains("File too large"), "rank {rank}: {stderr}");
         assert!(!stdout.lines().any(|l| l.starts_with("stopped") || l.starts_with("all 3 ranks stopped")), "rank {rank}: {stdout}");
         if rank != 2 {
             // the failing host is named

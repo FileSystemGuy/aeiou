@@ -143,6 +143,12 @@ fn a_part_stopped_short_is_never_a_complete_corpus() {
                 let hosts = aeiou::datagen::Hosts { tcp: &t, server: Some(&server) };
                 aeiou::datagen::datagen(&loaded, &cfg, &params, &model, &opts, Some(&hosts), &mut Vec::new()).map(|_| ())
             });
+            // the three rounds that find the hosts' roots one place, rank 1 missing none
+            for (n, mine) in [(1, serde_json::json!({"halted": false})), (2, serde_json::json!({"left": null, "halted": false})), (3, serde_json::json!({"missed": [], "halted": false}))] {
+                put(&mut raw, &[serde_json::json!({"Done": mine}).to_string()]);
+                let all = next(&mut raw).unwrap();
+                assert!(all.contains("Judge") && all.contains(&format!("\"round\":{n}")), "{all}");
+            }
             put(&mut raw, &["\"Ready\"".into()]);
             assert!(next(&mut raw).unwrap().contains("Start"));
             // rank 1 takes a run it never writes, and rank 0 writes the others
