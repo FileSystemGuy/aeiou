@@ -1359,3 +1359,16 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The first is an fstat, the second is no file.
 - **Evidence:** a_statx_of_no_path_is_an_fstat_and_a_memfd_is_no_file failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 116. a NUL in a trace's path crashed digest.
+
+- **Where:** trace.rs no_nul; export.rs, digest.rs, strace.rs
+- **Found by:** Review F8, then every other way a path enters: rename targets, `creates`, the
+  runner's loader, an strace's text
+- **Defect:** The digest marks a template's fields with a NUL, so one in a path crashed it;
+  metrics and the runner took the path.
+- **Fix:** An exported file's path, rename target, or `creates` holding a NUL is refused with
+  its line by every reader; in an strace's text the path ends there, as the kernel's does.
+- **Evidence:** an_exported_path_with_a_nul_is_refused_with_its_line,
+  a_path_outside_root_is_refused_at_load_and_nothing_outside_is_touched failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

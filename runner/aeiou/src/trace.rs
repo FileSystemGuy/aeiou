@@ -929,6 +929,7 @@ pub fn load_all(ast: &Ast, dir: &Path) -> Result<HashMap<String, Arc<TraceFile>>
 /// changed (`changes`).
 fn check_path(name: &str, line: usize, p: &str, root_ok: bool) -> Result<()> {
     use std::path::Component;
+    no_nul(p).map_err(|e| anyhow!("trace `{name}`: line {line}: {e}"))?;
     let mut below = false;
     for c in Path::new(p).components() {
         match c {
@@ -945,6 +946,27 @@ fn check_path(name: &str, line: usize, p: &str, root_ok: bool) -> Result<()> {
         bail!("trace `{name}`: line {line}: path `{p}` is --root itself, and the trace changes it");
     }
     Ok(())
+}
+
+/// A name no file can have: one with a NUL, which ends a path in every call, and which the digest
+/// marks its fields with (2026-12-30, RC5).
+pub(crate) fn no_nul(p: &str) -> Result<()> {
+    if p.contains('\0') {
+        bail!("path {p:?} holds a NUL: no file has such a name");
+    }
+    Ok(())
+}
+
+impl LineOp {
+    /// The paths the op names (a group names none).
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        let (a, b) = match self {
+            LineOp::Open { path, .. } | LineOp::Stat { path, .. } | LineOp::Access { path, .. } | LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } | LineOp::Mkdir { path, .. } | LineOp::Rmdir { path, .. } => (Some(path), None),
+            LineOp::Rename { path, to, .. } => (Some(path), Some(to)),
+            _ => (None, None),
+        };
+        a.into_iter().chain(b).map(String::as_str)
+    }
 }
 
 /// `check_path` for every path one line names (a group's members each).

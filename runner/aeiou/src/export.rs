@@ -1087,6 +1087,7 @@ pub fn metrics_of_file(input: impl BufRead, block: Option<u64>) -> Result<Value>
         // read as the runner reads the file (`trace::TraceFile::load`), from the line's own
         // text, so a repeated key or a lone surrogate is refused as the runner refuses it
         let l: Line = serde_json::from_str(line).map_err(|e| anyhow!("line {no}: {e}"))?;
+        l.op.paths().try_for_each(crate::trace::no_nul).with_context(|| format!("line {no}"))?;
         fm.line(&l).with_context(|| format!("line {no}"))
     })?;
     // the source is the strace's: a file of it is a `trace`

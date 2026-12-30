@@ -302,7 +302,11 @@ fn a_path_outside_root_is_refused_at_load_and_nothing_outside_is_touched() {
     std::fs::write(d.join("outside/victim"), b"precious").unwrap();
     std::fs::write(d.join("outside/victimdir/keep"), b"precious").unwrap();
     let victim = d.join("outside/victim");
-    let cases: [(&str, &str); 5] = [
+    let cases: [(&str, &str); 7] = [
+        // a NUL, where the kernel would end the path (RC5)
+        (r#"{"aeiou_trace":1,"lanes":1,"creates":[]}
+{"lane":0,"op":"rename","path":"a","to":"b\u0000c"}"#, "line 2: path \"b\\0c\" holds a NUL"),
+        (r#"{"aeiou_trace":1,"lanes":1,"creates":["b\u0000c"]}"#, "line 1: path \"b\\0c\" holds a NUL"),
         // `..` in creates: --clean-namespaces would remove it, the open would truncate it
         (r#"{"aeiou_trace":1,"lanes":1,"creates":["../outside/victimdir"]}
 {"lane":0,"op":"stat","path":"x"}"#, "line 1: path `../outside/victimdir` has a `..` component"),

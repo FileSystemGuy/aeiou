@@ -213,7 +213,13 @@ pub fn fd_path(raw: &str) -> String {
         }
     }
     let raw = raw.strip_suffix(" (deleted)").unwrap_or(raw);
-    unescape(raw)
+    no_more_at_a_nul(unescape(raw))
+}
+
+/// A path as the kernel takes it: a NUL ends it (one is in no strace, but in a text it may be; RC5).
+fn no_more_at_a_nul(mut p: String) -> String {
+    p.truncate(p.find('\0').unwrap_or(p.len()));
+    p
 }
 
 /// A quoted string argument, unescaped; `None` if `tok` is not one.
@@ -1598,7 +1604,7 @@ impl Tracer {
 
     /// `resolve`, with nothing noted.
     fn resolved(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
-        let path = path?;
+        let path = no_more_at_a_nul(path?);
         if path.starts_with('/') {
             return Some(path);
         }

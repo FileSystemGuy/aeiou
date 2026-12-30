@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -2915,6 +2915,7 @@ impl Reader {
                     Ok(_) => bail!("line {no}: {e}"),
                 },
             };
+            ev.path.iter().chain(&ev.to).try_for_each(|p| crate::trace::no_nul(p)).with_context(|| format!("line {no}"))?;
             self.d.event(&ev);
             // the metrics read the line as the runner does; a line it refuses is counted, not read
             match serde_json::from_str::<Line>(line) {

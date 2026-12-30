@@ -2241,6 +2241,34 @@ fn the_trace_tool_names_what_is_wrong_with_a_record_and_a_root() {
     }
 }
 
+/// A path with a NUL in an exported file is refused with its line, by `metrics` and `digest`
+/// (RC5: the digest, which marks a path's numbers with one, panicked).
+#[test]
+fn an_exported_path_with_a_nul_is_refused_with_its_line() {
+    let d = tmp("nul");
+    let f = d.join("t.jsonl");
+    for line in [
+        r#"{"lane":0,"t":0,"dur":1,"op":"stat","path":"a\u0000b","ret":0}"#,
+        r#"{"lane":0,"t":0,"dur":1,"op":"rename","path":"a","to":"b\u0000c","ret":0}"#,
+        r#"{"lane":0,"t":0,"dur":1,"op":"open","fd":0,"path":"a\u0000b","flags":["RDONLY"],"ret":0}"#,
+    ] {
+        std::fs::write(&f, format!("{{\"aeiou_trace\":1,\"root\":\"/d\",\"lanes\":1}}\n{line}\n")).unwrap();
+        for args in [&["metrics", s(&f)][..], &["digest", "--no-questions", s(&f)]] {
+            let o = tool(args);
+            let (_, err) = text(&o);
+            assert_eq!(o.status.code(), Some(1), "{args:?} {line}: {err}");
+            assert!(err.contains("line 2") && err.contains("holds a NUL"), "{args:?} {line}: {err}");
+        }
+    }
+    // in an strace, the kernel's: a path ends there
+    let t = strace_of(&[r#"openat(AT_FDCWD</d>, "a1\0b2", O_RDONLY) = 4</d/a1\0b2>"#, r#"newfstatat(AT_FDCWD</d>, "c\x003", {}, 0) = 0"#]);
+    std::fs::write(&f, t).unwrap();
+    let o = tool(&["digest", "--no-questions", "--root", "/d", "-o", s(&d.join("d.json")), s(&f)]);
+    assert!(o.status.success(), "{}", text(&o).1);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join("d.json")).unwrap()).unwrap();
+    assert_eq!((&v["templates"].as_array().unwrap().len(), v.to_string().contains("\\u0000")), (&2, false), "{}", v["templates"]);
+}
+
 /// The directory a trace names at `AT_FDCWD</d>` is the relative paths' of the calls that take no
 /// directory (`rename`, `unlink`, `mkdir`, `stat`), before any `chdir` (RC5: they were skipped, so
 /// a checkpoint written in the working directory and renamed there was never renamed).
