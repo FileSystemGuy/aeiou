@@ -1303,3 +1303,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The name is resolved by the descriptor table, as strace -yy prints it.
 - **Evidence:** a_file_opened_through_proc_self_fd_has_its_own_name failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 111. eBPF: an openat2 with RESOLVE_IN_ROOT was named as the host's file.
+
+- **Where:** ebpf_text.rs, in_root
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** An openat2 with RESOLVE_IN_ROOT of an absolute path was named as the host's file,
+  under no root.
+- **Fix:** Its `/`, and a `..` past it, are the directory it is opened from.
+- **Evidence:** an_openat2_in_a_root_of_its_own_is_of_a_file_there failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

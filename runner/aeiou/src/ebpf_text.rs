@@ -1551,7 +1551,8 @@ impl<W: Write> Text<W> {
                 if slot != 0 {
                     a.push(format!("file_slot={slot}"));
                 }
-                let path = str_of(blobs, 0).and_then(|s| self.resolve(h.pid, h.tid, &task, dfd, &s)).map(|s| self.opened(s, of, h.ts));
+                let resolve = if opcode == IORING_OP_OPENAT2 { u64c(at("open", "resolve")) } else { 0 };
+                let path = str_of(blobs, 0).map(|s| in_root(s, resolve)).and_then(|s| self.resolve(h.pid, h.tid, &task, dfd, &s)).map(|s| self.opened(s, of, h.ts));
                 open = Some((path, of, slot));
             }
             19 => {
@@ -1832,7 +1833,8 @@ impl<W: Write> Text<W> {
                     "openat" => (a[0], str_of(&p.blobs, 1), a[2]),
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
-                let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
+                let resolve = if c.name == "openat2" { blob(&p.blobs, 2).filter(|b| b.len() >= 24).map_or(0, |b| u64_at(b, 16)) } else { 0 };
+                let path = path.map(|s| in_root(s, resolve)).and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
                 self.takes(task, ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 path
             }
@@ -2193,6 +2195,18 @@ fn annotation(p: &str) -> String {
         }
     }
     s
+}
+
+/// `path` as an `openat2` of this `resolve` takes it: under `RESOLVE_IN_ROOT` its `/`, and a `..`
+/// past it, are the directory it is opened from (RC5).
+fn in_root(path: String, resolve: u64) -> String {
+    if resolve & 0x10 == 0 {
+        return path;
+    }
+    match crate::strace::normpath(&format!("/{path}")).trim_start_matches('/') {
+        "" => ".".into(),
+        p => p.into(),
+    }
 }
 
 /// `/proc/self` and `/proc/thread-self` as the traced thread's own, and `/dev/fd`, a link there.
@@ -3062,6 +3076,23 @@ mod tests {
         let (t, _) = text(&r);
         let got: Vec<&str> = t.lines().filter_map(|l| l.split_once(", O_RDONLY) = ")).map(|(_, r)| r.split(" <").next().unwrap()).collect();
         assert_eq!(got, ["7</w/d/a>", "8</w/d/a>", "8</w/d/a>", "8</w/d/a>", "8</w/d/a>", "9</w/d>", "8</w/d/b>", "8</w/c>", "8</proc/10/fd/99>"], "{t}");
+    }
+
+    /// `RESOLVE_IN_ROOT` takes the directory for `/` (RC5: `/a` was the host's, under no root).
+    #[test]
+    fn an_openat2_in_a_root_of_its_own_is_of_a_file_there() {
+        let how = |resolve: u64| [0u64.to_le_bytes(), 0u64.to_le_bytes(), resolve.to_le_bytes()].concat();
+        let mut r = exec(S);
+        r.push(enter(S + 10, 10, 10, "openat", [AT_FDCWD as u64, 1, 0, 0, 0, 0], &[(1, STR, b"/w/d")]));
+        r.push(exit(S + 11, 10, 10, "openat", 7, &[]));
+        for (i, (n, resolve)) in [(&b"/a"[..], 0x10u64), (b"../../b/c", 0x10), (b"/", 0x10), (b"/a", 0)].into_iter().enumerate() {
+            let t = S + 1000 * (i as u64 + 1);
+            r.push(enter(t, 10, 10, "openat2", [7, 1, 1, 24, 0, 0], &[(1, STR, n), (2, BYTES, &how(resolve))]));
+            r.push(exit(t + 1, 10, 10, "openat2", 8, &[]));
+        }
+        let (t, _) = text(&r);
+        let got: Vec<&str> = t.lines().filter(|l| l.contains("openat2(")).map(|l| l.rsplit_once(") = ").unwrap().1.split(" <").next().unwrap()).collect();
+        assert_eq!(got, ["8</w/d/a>", "8</w/d/b/c>", "8</w/d>", "8</a>"], "{t}");
     }
 
     /// A close and an open of one submission: the open is given the closed descriptor, and its
