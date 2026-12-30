@@ -91,6 +91,24 @@ fn the_estimate_matches_the_counted_peak() {
     assert!(r.counters.open_files_peak >= 1 && r.counters.open_files_peak <= need.open_files, "io_uring peak {}", r.counters.open_files_peak);
 }
 
+/// A loader declared again in each iteration of a loop replaces the last one, whose workers have
+/// ended (RC5: each iteration's were added to the need, so 50 epochs of 3 workers counted 150).
+#[test]
+fn a_loader_in_a_loop_is_counted_once() {
+    let doc = r#"{"ast": "0.36", "name": "epochs", "datasets": {"d": {"pattern": "d/{id}", "layout": "whole", "access": "indexed", "count": 1, "size": {"const": 4096}, "seed": 7}},
+        "actors": {"gpu": {"body": [{"loop": {"index": "e", "to": 50, "body": [
+            {"loader": {"name": "q", "index": "b", "workers": 3, "prefetch": 1, "batches": 6, "body": [
+                {"let": {"name": "f", "value": {"file": {"dataset": "d", "id": 0}}}}, {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}},
+                {"read": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}},
+            {"loop": {"index": "s", "to": 6, "body": [{"take": {"channel": "q"}}]}}]}}]}}}"#;
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(doc).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(2, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    let need = limits::estimate(model, &opts(&PathBuf::from("/nonexistent"), BackendKind::Sync)).unwrap();
+    assert_eq!((need.open_files, need.contexts), (2 * 3, 2 * (1 + 3)));
+}
+
 /// DiskANN search at its default size: the budget ends inside the first search thread, the
 /// estimate says so, and the fork structure still gives one open file per instance (the
 /// search threads share the descriptor their process opened; since the 2026-10-02 trace)

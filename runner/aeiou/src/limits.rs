@@ -91,6 +91,7 @@ impl<'e> Walk<'e> {
     fn context<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
         let mut own: u64 = 0; // files this context has opened and not closed
         let mut beside = Peak::default(); // loader workers, live until the context ends
+        let mut loaders: std::collections::HashMap<&str, Peak> = Default::default();
         let mut peak = Peak { files: 0, threads: 1, parts: 0 };
         let mut uploads = self.uploads();
         loop {
@@ -166,9 +167,12 @@ impl<'e> Walk<'e> {
                             // the first batch of every worker stands for its later ones
                             let n = workers.min(batches).max(0);
                             let sum = self.subs(&snap, (0..n).collect(), n as u64)?;
-                            beside.files += sum.files;
-                            beside.threads += sum.threads;
-                            beside.parts += sum.parts;
+                            // one declared again (a loop's next iteration) takes the last one's
+                            // place, whose workers have ended (`Runner::retire_loader`)
+                            let was = loaders.insert(name, sum).unwrap_or_default();
+                            beside.files = beside.files + sum.files - was.files;
+                            beside.threads = beside.threads + sum.threads - was.threads;
+                            beside.parts = beside.parts + sum.parts - was.parts;
                             peak.parts = peak.parts.max(held + beside.parts);
                             peak.files = peak.files.max(own + beside.files);
                             peak.threads = peak.threads.max(1 + beside.threads);

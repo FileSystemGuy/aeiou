@@ -2771,7 +2771,8 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   the result is multiplied by the instances the host runs. A context counts its own opens
   less its closes. The sub-actors of a `parallel` are all live at once, so their peaks add,
   on top of what the forking line holds. A `loader`'s workers live beside the line that
-  forked them until it ends; the first batch of each worker stands for its later ones.
+  forked them until it ends, or until a loop's next iteration declares the loader again
+  (2026-12-30, RC5: every epoch's workers were added to the last's); the first batch of each worker stands for its later ones.
   When the budget ends inside a fork, the sub-actors walked are scaled to the fork's width,
   and the line says `estimate from the first 1048576 ops`. What the walk cannot see: opens
   that come after the budget, instances that differ from the first, and opens the abstract

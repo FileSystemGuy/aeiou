@@ -546,3 +546,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The POSIX loops' pool, which picks by size and keeps to its target, serves both.
 - **Evidence:** object::small_reads_before_large_ones_leave_the_async_buffers_at_their_target:
   426 MiB resident before, under its bound of 250 MiB after, on MinIO.
+
+## 48. The limits check added a loader's workers at each iteration of its loop
+
+- **Where:** runner/aeiou/src/limits.rs; runner/REFERENCE.md
+- **Found by:** While fixing the entry after this one
+- **Defect:** A loader declared again replaces the last one, whose workers have ended, but 50
+  epochs of 3 workers were counted as 150 threads and files, so a run that fits could be
+  refused.
+- **Fix:** Workers are counted by the loader's name.
+- **Evidence:** limits::a_loader_in_a_loop_is_counted_once: 300 files and 302 contexts before, 6
+  and 8 after.
