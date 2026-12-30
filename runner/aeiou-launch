@@ -11,7 +11,7 @@
 # written), `n[1,3,5-7]`, `n[1-4]-ib`, `r[1-2]n[1-4]` (the shell's own `n{1..4}` works too, expanded before this
 # script runs). The i-th host is rank i; HOST0:PORT (default 7311) is the coordinator address
 # rank 0 listens on and every rank connects to, so HOST0 must be reachable from the others
-# under that name. Each host's output is prefixed with its rank, a whole line at a time; the
+# under that name (without the login of a `user@host`). Each host's output is prefixed with its rank, a whole line at a time; the
 # exit status is non-zero if any rank's is (3 when the only one is a run that did not pass,
 # rank 0's verdict on a lock's constraint). Ctrl-C (SIGINT) or SIGTERM here is sent to every
 # rank's command over its ssh session's stdin (below); then the ranks are waited for and the
@@ -38,8 +38,8 @@ $USAGE
 
 Arguments:
   [HOSTS]...  The hosts, one rank each, the command line's then the file's; the first is rank 0 and the
-              coordinator (HOST0:PORT), so it must be reachable from the others under that name. A name may
-              carry bracket ranges as pdsh writes them: n[1-4], n[01-10] (zero-padded), n[1,3,5-7], n[1-4]-ib,
+              coordinator (HOST0:PORT), so it must be reachable from the others under that name. A name may be
+              user@host, as ssh takes it (the coordinator's address is the host alone), and may carry bracket ranges as pdsh writes them: n[1-4], n[01-10] (zero-padded), n[1,3,5-7], n[1-4]-ib,
               r[1-2]n[1-4]
   <ARGS>...   After --: the \`aeiou run\`, \`aeiou datagen\`, \`aeiou-datagen\`, or \`aeiou-trace capture\` command
               line every host runs (--ranks, --rank, --coordinator are appended; after \`capture\` for a capture,
@@ -138,8 +138,11 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$hostfile" ]; then
     [ -r "$hostfile" ] || usage_error "cannot read the host file '$hostfile'"
+    # a file edited on Windows ends each line in a carriage return, which is no part of a name
+    cr=$(printf '\r')
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%%#*}
+        line=${line%"$cr"}
         for w in $line; do
             expand_host "$w"
         done
@@ -185,7 +188,8 @@ for a in "$@"; do
 done
 set -- $hosts
 ranks=$#
-host0=$1
+# the login of `user@host` is ssh's
+host0=${1#*@}
 rsh=${AEIOU_RSH:-ssh}
 tmp=$(mktemp -d) || exit 1
 # A rank's ssh reads its stdin from a FIFO held open by a holder, which writes INT on SIGUSR1

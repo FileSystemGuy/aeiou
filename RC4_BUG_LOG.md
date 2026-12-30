@@ -810,3 +810,14 @@ number is not here until the user has accepted it.
   does nothing; the test found it.
 - **Evidence:** a_run_from_an_empty_root_is_reset, one host, two on a shared root, and two on
   their own, twice each: failed before, passes after.
+
+## 64. aeiou-launch could not start a run on user@host
+
+- **Where:** runner/aeiou-launch
+- **Found by:** Launching with user@host, and with a host file written on Windows.
+- **Defect:** The coordinator's address was user@host:PORT, which no rank can resolve; a host
+  file with CRLF line ends gave hosts whose names end in a carriage return.
+- **Fix:** The user part is left out of the coordinator's address and of %h, and the carriage
+  return is dropped.
+- **Evidence:** Two new tests in test_launch.py failed on the old script and pass on the new
+  one.

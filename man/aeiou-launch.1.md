@@ -20,7 +20,8 @@ aeiou-launch --help
 the `aeiou run`, `aeiou datagen`, `aeiou-datagen`, or `aeiou-trace capture` command line given after `--` on every
 host named, rank 0 first, appending `--ranks`, `--rank`, and `--coordinator` to each: the *i*-th host is rank
 *i*, and `HOST0:PORT` is the coordinator address rank 0 listens on and every rank connects
-to, so the first host must be reachable from the others under that name. Each host's output
+to, so the first host must be reachable from the others under that name. A host may be written
+`user@host`, as **ssh**(1) takes it; the login is no part of the coordinator's address. Each host's output
 is prefixed with its rank and host, a line at a time as it arrives, every line whole even when
 the output is a file or a pipe. The exit status is non-zero if any rank's is.
 

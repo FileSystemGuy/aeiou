@@ -76,6 +76,23 @@ def test_a_host_file_s_ranges_are_never_file_names(tmp_path):
     assert r.returncode == 2 and "bad bracket range '*' in host 'n[*]'" in r.stderr, r.stderr
 
 
+def test_a_login_in_a_host_s_name_is_ssh_s_alone(tmp_path):
+    """RC4 review: `user@host`, as ssh takes it, went into the coordinator's address too, which no resolver knows."""
+    code, lines, err = launch(tmp_path, "me@n[1-2]", "you@n3", "--", "aeiou", "run")
+    assert code == 0, err
+    assert [l.split("]")[0] for l in lines] == ["[0 me@n1", "[1 me@n2", "[2 you@n3"]
+    assert all("--coordinator n1:7311" in l for l in lines), lines
+
+
+def test_a_host_file_with_crlf_line_ends(tmp_path):
+    """RC4 review: each name kept its carriage return, and the failure to resolve it looked right on a terminal."""
+    f = tmp_path / "hosts"
+    f.write_bytes(b"n1 n2\r\nn3\r\n\r\n# a comment\r\nn4\r")
+    code, lines, err = launch(tmp_path, "-f", str(f), "--", "aeiou", "run")
+    assert code == 0, err
+    assert [l.split("]")[0] for l in lines] == ["[0 n1", "[1 n2", "[2 n3", "[3 n4"]
+
+
 def test_help(tmp_path):
     r = subprocess.run([str(LAUNCH), "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stderr == ""
