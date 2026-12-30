@@ -1754,6 +1754,19 @@ impl ActorState {
         self.cur_cpu = now;
     }
 
+    /// An op of phase `phase` is about to be issued: called before its bytes are made, so the
+    /// phase's first op is in its CPU (RC4: the switch came once that op had completed).
+    pub(crate) fn enter(&mut self, phase: Option<&str>) {
+        if self.phase_cpu && phase != self.cur_phase.as_deref() {
+            self.switch_phase(phase);
+        }
+    }
+
+    /// The thread leaves the phase it is in, whose CPU is counted to here.
+    fn leave_phase(&mut self) {
+        self.enter(None);
+    }
+
     /// A sub-actor's state: sees the files this one has open at the fork, and has its forks.
     pub(crate) fn child(&self, sh: &Shared, threads: u64) -> ActorState {
         let mut a = ActorState::new(sh, self.template, self.actor, false, Some(self.fds.freeze()), threads);
@@ -1850,9 +1863,6 @@ impl ActorState {
             _ => {}
         }
         self.st.fingerprint = self.st.fingerprint.wrapping_add(op_hash(op, ctx));
-        if self.phase_cpu && ctx.phase != self.cur_phase.as_deref() {
-            self.switch_phase(ctx.phase);
-        }
         if let Some(p) = ctx.phase {
             // the phase's entry found by its name, made once (no allocation an op)
             if !self.st.phases.contains_key(p) {
@@ -2025,9 +2035,7 @@ impl ActorState {
     /// What every actor hands to the run when it ends: for a main line its barrier departures,
     /// its take record, and its statistics (a sub-actor's statistics go to its parent).
     pub(crate) fn finish_shared(&mut self, sh: &Shared) {
-        if self.phase_cpu && self.cur_phase.is_some() {
-            self.switch_phase(None);
-        }
+        self.leave_phase();
         if self.main {
             // the last step has its compute and no next step to be delayed
             if let Some(s) = self.step.take() {
@@ -2629,6 +2637,7 @@ impl Sink<'static, 'static> for Runner {
             return Err(self.sh.abort_error());
         }
         self.a.check_align(&self.sh, op)?;
+        self.a.enter(ctx.phase);
         let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, op);
         self.a.settle(op, ctx, r, ns)
     }
@@ -4278,6 +4287,7 @@ impl Runner {
         }
         let o = &b.op;
         self.a.check_align(&self.sh, o)?;
+        self.a.enter(ctx.phase);
         let key: Arc<str> = Arc::from(o.path);
         let table = &tables.opens;
         tables.before(tf, g, o.path, &self.sh.aborted)?;
@@ -4531,6 +4541,7 @@ fn lane_thread(mut sink: Runner, (reads, writes): (bool, bool), jobs: mpsc::Rece
                         }
                         let op = r.op();
                         sink.a.check_align(&sink.sh, &op)?;
+                        sink.a.enter(r.ctx().phase);
                         let (res, ns) = issue_timed(&mut *sink.be, &sink.sh, &mut sink.a, &mut sink.rbuf, &mut sink.wbuf, &op);
                         (at, took) = (Instant::now(), ns);
                         answer = answer_of(&res);
@@ -4675,6 +4686,7 @@ impl Runner {
                         feed.issued(r);
                         let op = r.op();
                         self.a.check_align(&self.sh, &op)?;
+                        self.a.enter(r.ctx().phase);
                         let (res, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, &op);
                         let answer = answer_of(&res);
                         self.a.settle(&op, &r.ctx(), res, ns)?;

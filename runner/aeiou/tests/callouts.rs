@@ -304,6 +304,42 @@ fn a_phase_s_cpu_is_its_instances_thread_time() {
     }
 }
 
+/// RC4: a phase's first op is in its CPU. The switch came after that op had completed, so a phase
+/// of one large write showed none and the phase before it had it all; a `parallel`'s sub-actor,
+/// whose thread begins in no phase, lost it.
+#[test]
+fn a_phase_s_first_op_is_in_its_cpu() {
+    let file = |k: Value| json!({"object": {"namespace": "w", "fields": {"k": k}}});
+    let open = |k: Value| json!({"open": {"file": file(k), "flags": ["WRONLY", "CREAT"]}});
+    let big = |k: Value| json!({"phase": {"name": "big", "body": [{"write": {"file": file(k), "len": 64 << 20}}]}});
+    let close = |k: Value| json!({"close": {"file": file(k)}});
+    let doc = |body: Value| json!({"ast": "0.36", "name": "first_op",
+        "namespaces": {"w": {"pattern": "f.{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 3}},
+        "actors": {"gpu": {"count": 1, "body": body}}});
+    let s = json!({"index": "s"});
+    for (tag, body) in [
+        ("alone", json!([{"phase": {"name": "small", "body": [open(json!(0))]}}, big(json!(0)), close(json!(0))])),
+        ("parallel", json!([{"parallel": {"index": "s", "width": 3, "body": [open(s.clone()), big(s.clone()), close(s)]}}])),
+    ] {
+        let t = crate::common::tmpdir("callouts", &format!("first-op-{tag}"));
+        let root = t.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let ast = write(&t, &doc(body));
+        let res = crate::common::results("callouts", &format!("first-op-{tag}"));
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--posix", "sync"]).arg("--root").arg(&root).arg("--results").arg(res.prefix()).output().unwrap();
+        assert!(o.status.success(), "{tag}: {}", out(&o));
+        let r = res.json();
+        let ph = &r["result"]["phases"];
+        let cpu = |p: &str| ph[p]["cpu_user_ns"].as_u64().unwrap() + ph[p]["cpu_sys_ns"].as_u64().unwrap();
+        // the making of the bytes alone is that much CPU, all of it the phase's
+        let fill = r["result"]["fill"]["ns"].as_u64().unwrap();
+        assert!(fill > 1_000_000 && cpu("big") > 5_000_000, "{tag}: {fill} ns of making: {ph}");
+        if tag == "alone" {
+            assert!(cpu("small") < cpu("big") / 2, "{tag}: {ph}");
+        }
+    }
+}
+
 /// RC3 review: a run whose one namespace is at the root and whose other is in a directory of it
 /// was refused of an empty root, and with `--clean-namespaces` ended on the manifest of the one
 /// whose directory it had removed. Both roots get their manifests.

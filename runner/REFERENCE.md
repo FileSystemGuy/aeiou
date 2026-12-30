@@ -2807,8 +2807,9 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
 
 - **Each phase's CPU (2026-12-14, brief item 88's A4).** `cpu_user_ns` and `cpu_sys_ns` of
   a phase are its instances' thread time while their ops were in it (`getrusage(RUSAGE_THREAD)`
-  read when an instance's ops move from one phase to another and at its end): the time from
-  one phase's ops to the next's goes to the earlier phase, a barrier's wait and a compute's
+  read as an instance's op of another phase is about to be issued, before its bytes are made
+  (2026-12-30, RC4: once that op had completed, so a phase's first op was in the phase before),
+  and at its end): the time from one phase's ops to the next's goes to the earlier phase, a barrier's wait and a compute's
   sleep cost none. Where an instance has a thread of its own (`sync`, `posix-aio`, `mmap`, and
   their sub-actors); an event loop's thread is every instance's, so under `io_uring` and
   `libaio`, and any run under `--s3 async` (2026-12-29), the fields are absent. The text's phase line ends `cpu=USER+SYS s`.
