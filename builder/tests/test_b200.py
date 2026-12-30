@@ -1433,6 +1433,25 @@ def test_stop_ends_no_process_but_its_own(node):
         other.wait()
 
 
+def test_stop_says_when_it_ends_nothing_and_asks_for_root(node):
+    """Typed in another directory it ended nothing in silence, exit 0, `all` running on; and as another user it waited
+    for ever for a process it had not been able to end."""
+    tmp, env = node
+    p = _started(tmp, dict(env, SEEDS="1", CORPUS="0", LOAD_ARGS=LONG), "floor-1", "b200_load.py run")
+    try:
+        r = _sh(dict(env, OUT=str(tmp / "elsewhere")), "stop")
+        assert r.returncode == 0 and "nothing ended" in r.stderr and str(tmp / "elsewhere") in r.stderr and p.poll() is None, r.stderr
+        assert not (tmp / "elsewhere").exists()
+        who = tmp / "path" / "id"
+        who.write_text("#!/bin/sh\necho 1000\n")
+        r = _sh(env, "stop")
+        assert r.returncode == 1 and "run as root" in r.stderr and p.poll() is None, r.stderr
+        who.write_text("#!/bin/sh\necho 0\n")
+    finally:
+        r = _sh(env, "stop")
+    assert r.returncode == 0 and "ending process %d" % p.pid in r.stderr and p.wait(timeout=60) == 143 and not _left(tmp)
+
+
 def test_a_capture_is_waited_for_while_it_writes_its_trace_and_ended_when_it_hangs(node):
     """The trace is written after the engine has ended, tens of gigabytes: no fixed time, only one without progress."""
     tmp, env = node

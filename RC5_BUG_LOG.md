@@ -379,3 +379,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Before: floor-1 is done without stack.pid, and fails 26 s later with no such
   reason without vllm.pid or server.pid. After: FAILED at once with the reason, nothing left,
   for each of the 3.
+
+## 34. b200.sh stop ended nothing in silence, and as another user waited for ever
+
+- **Where:** kit/b200.sh (stop), kit/B200.md
+- **Found by:** Review: `stop` typed in another directory; the other user by reading
+- **Defect:** It looked at another OUT and ended with 0 while `all` ran on; without root its
+  kill failed and its wait had no end.
+- **Fix:** It asks for root, and says which OUT it looked at when nothing is at work there.
+- **Evidence:** Before: exit 0 and no word. After: the message; exit 1 for a user who is not
+  root (a stand-in `id`).

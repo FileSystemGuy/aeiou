@@ -347,9 +347,15 @@ work() { # COMMAND...: in the background, waited for
     return $back
 }
 stop() {
+    [ "$(id -u)" = 0 ] || { echo "b200.sh stop: run as root, as b200.sh itself is: another user cannot end its processes" >&2; exit 1; }
+    set -- "$OUT"/*/stack.pid "$OUT/work.pid" "$OUT/driver.pid"
+    for f in "$@"; do [ ! -f "$f" ] || set -- found; done
+    [ "$1" = found ] || {
+        echo "b200.sh stop: no b200.sh is at work on OUT, $OUT: nothing ended. One on another OUT is ended with its own: OUT=DIR sh b200.sh stop, or from the directory of its b200.env" >&2; return 0; }
     q=$(pid_in "$OUT/driver.pid") && {
         echo "b200.sh stop: ending process $q, its phase, and the engine" >&2
-        kill "$q"; while pid_in "$OUT/driver.pid" > /dev/null; do sleep 1; done
+        kill "$q" || exit 1
+        while pid_in "$OUT/driver.pid" > /dev/null; do sleep 1; done
     }
     halt
 }
