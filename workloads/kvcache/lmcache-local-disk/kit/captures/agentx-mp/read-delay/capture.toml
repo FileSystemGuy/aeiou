@@ -16,4 +16,6 @@
 #   (--metrics-block 3145728). The paths in the records are the lab's scratch directories.
 # What it is evidence of: how the calls and the order of requests change with the latency of a
 # load, and how much they change between two runs with none. No abstract was fitted to its counts.
+# Until 2026-12-30 the library also delayed the first `read` of a pipe or a socket that was given the
+# descriptor of a stored chunk file; how many of the server's these runs delayed was not recorded.
 raw_trace = "not retained"

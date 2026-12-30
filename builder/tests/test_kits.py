@@ -2116,6 +2116,13 @@ def test_read_delay_sleeps_once_before_the_first_read_of_a_file_under_a_root(tmp
     assert re.fullmatch(r"pid \d+ files 2 slept_ns 400000000\n", (tmp_path / "log").read_text())
     assert all(f < 0.1 for _, f, _ in run(None, root / "a") + run(0, root / "a"))
     assert (tmp_path / "log").read_text().count("\n") == 1      # nothing delayed, nothing logged
+    # a file written and closed unread leaves no delay to what next has its descriptor, a pipe or a socket (RC4)
+    code = ("import os, sys, time\n"
+            "fd = os.open(sys.argv[1], os.O_WRONLY); os.write(fd, b'x'); os.close(fd)\n"
+            "r, w = os.pipe(); assert r == fd; os.write(w, b'y')\n"
+            "t = time.monotonic(); os.read(r, 1); print('pipe', round(time.monotonic() - t, 3), 0)\n")
+    ((_, piped, _),) = run(200, root / "a")
+    assert piped < 0.1
 
 
 def test_two_servers_merge_joins_the_servers_calls_on_their_directories_into_one_timeline(monkeypatch, tmp_path):

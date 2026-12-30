@@ -1243,3 +1243,17 @@ number is not here until the user has accepted it.
   at once, and a workers x prefetch past 2^63-1, by name.
 - **Evidence:** bounds::a_run_of_more_sub_actors_than_a_host_starts_is_refused_before_the_gate,
   four documents under two backends; the unfixed binary aborts on two of them.
+
+## 99. read_delay.c delayed a pipe or a socket that got a stored file's descriptor
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/read_delay.c, opened() and new close();
+  captures/agentx-mp/read-delay/capture.toml
+- **Found by:** Running the library under a script that writes and closes a file under a root,
+  then reads a pipe.
+- **Defect:** A descriptor opened under a root stayed marked until a read, so a chunk stored and
+  closed left its mark, and the first read of the pipe, eventfd, or socket given that number
+  next slept and was counted as a file.
+- **Fix:** The library interposes close and forgets the file there. The captures made with the
+  old library say so; how many of their reads were hit was not recorded.
+- **Evidence:** The kit's read_delay test reads a pipe on a written file's descriptor: 0.2 s
+  before, under 0.1 s after.

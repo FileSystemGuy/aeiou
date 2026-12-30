@@ -9,9 +9,11 @@
  * READ_DELAY_MS milliseconds (0 or unset: none) are slept once per open file, before its
  * first `read` of more than zero bytes: LMCache's `fs_native` adapter opens a chunk file and
  * reads it whole, so the sleep is the latency of one load, whatever the number of `read`
- * calls it takes. Only `open` (with `open64`) and `read` are interposed, the two the adapter's
+ * calls it takes. Only `open` (with `open64`) and `read` are interposed for it, the two the adapter's
  * library imports (`lmcache_fs`, LMCache 0.5.5); a file opened another way (`openat`, `fopen`)
- * is not delayed, and neither is a `stat` or a `write`. At exit the
+ * is not delayed, and neither is a `stat` or a `write`. `close` is, to forget a file closed unread,
+ * a store's: until 2026-12-30 the first `read` of a pipe or a socket given its descriptor next was
+ * delayed and counted in its place. At exit the
  * count of delayed files and the nanoseconds slept are appended to READ_DELAY_LOG.
  * It changes when a read returns and nothing else: a solution could do the same under the
  * unmodified application, which is the suite's test for what belongs to the storage.
@@ -83,6 +85,13 @@ ssize_t read(int fd, void *buf, size_t count) {
         files++; slept_ns += delay_ns;
     }
     return real(fd, buf, count);
+}
+
+int close(int fd) {
+    static int (*real)(int);
+    if (!real) real = dlsym(RTLD_NEXT, "close");
+    if (fd >= 0 && fd < FDS) pending[fd] = 0;      /* before the descriptor can be another's */
+    return real(fd);
 }
 
 __attribute__((destructor)) static void report(void) {
