@@ -1370,3 +1370,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Each template is divided by its own and summed.
 - **Evidence:** "2 actors, up to 16.00 KiB" for a host with 18 and 144 KiB before; the host's
   own after.
+
+## 130. `aeiou cases NAME` printed commands that could not run
+
+- **Where:** `runner/aeiou/src/cases.rs`.
+- **Found by:** Typing them.
+- **Defect:** It printed `datagen` for cases with nothing to make, left out `--results` where a
+  run needs it, and never named the run whose output a case reads.
+- **Fix:** The commands are made from the case's abstracts.
+- **Evidence:** A test types every command of all 38 cases; the four checkpoint loads were run
+  whole after the saves it prints. `parquet/imagenet-rows` still fails in datagen, for a reason
+  of its own kept for a decision.

@@ -3734,9 +3734,16 @@ has no lock to run, and no row.
   or the case alone when one matches; several refused with each, none with the names near
   it), and prints its records' paths, its attributes in the dictionary's order, per run what
   it does and is, its attributes, and what its lock fixes (`locked`), leaves to a run
-  (`defaults`), and requires of a submission (`required`), then the `datagen` and `run`
-  commands at its first GPU count (`--case-run` for a lock of several runs, `--param NAME=VALUE`
-  for each required value). *NAME* with `--where` on the command line is a usage error.
+  (`defaults`), and requires of a submission (`required`), then the
+  commands that make its data and run it at its first GPU count (`--case-run` for a lock of several
+  runs, `--param NAME=VALUE` for each required value, the identity options' flags likewise, and the
+  listing's `--workloads` when it was given). Each is one that runs as printed, DIR, PREFIX, and
+  the values filled in (RC2 review, 2026-12-29; `listing::commands`, held over every committed case
+  by `every_command_printed_is_one_that_runs`): `datagen` where a corpus or a state is still to
+  make, so once for a writer and its reader and not at all for an abstract that has neither;
+  `--results PREFIX` for a timeline of `order: run`; and for namespaces that are `input`, first the
+  run that writes them, the lock's own or that of the case whose run writes the same patterns and
+  shares the most values, with `--param` for those it does not share. *NAME* with `--where` on the command line is a usage error.
 - **The vocabulary** is the help's: `aeiou cases --help` reads the index of `--workloads` (or
   the default's) when it prints, every attribute with its values and no meanings, which
   `CATALOG.md` gives; with no index it says why.

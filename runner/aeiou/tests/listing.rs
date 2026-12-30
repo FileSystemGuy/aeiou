@@ -165,6 +165,8 @@ fn cases_name_shows_one_and_how_to_run_it() {
     let (code, out, err) = aeiou(&["cases", "sift1m-ivf1024-pq32"]);
     assert_eq!(code, 0, "{err}");
     let name = "faiss-ivf-ondisk/sift1m-ivf1024-pq32";
+    // the listing's own --workloads (`aeiou` above gives it), without which the case is not found
+    let tree = format!(" --workloads {}", crate::common::workloads().display());
     for want in [
         format!("case {name}"),
         "  lock         vector-search/faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/case.lock.json".to_string(),
@@ -173,8 +175,8 @@ fn cases_name_shows_one_and_how_to_run_it() {
         "run faiss_ivf_ondisk".to_string(),
         "  locked       none".to_string(),
         "  required     none".to_string(),
-        format!("  aeiou datagen --case {name} --root DIR"),
-        format!("  aeiou run --case {name} --replicas 1 --root DIR"),
+        format!("  aeiou datagen --case {name}{tree} --root DIR"),
+        format!("  aeiou run --case {name} --replicas 1{tree} --root DIR"),
     ] {
         assert!(out.lines().any(|l| l == want), "no line {want:?} in:\n{out}");
     }
@@ -186,7 +188,7 @@ fn cases_name_shows_one_and_how_to_run_it() {
     assert_eq!(code, 0, "{err}");
     for run in ["lmcache_shared_fs", "lmcache_shared_fs_reader"] {
         assert!(out.lines().any(|l| l == format!("run {run}")), "{out}");
-        assert!(out.contains(&format!("aeiou run --case lmcache-shared-fs/sharegpt-chat --case-run {run} --replicas 1 --root DIR")), "{out}");
+        assert!(out.contains(&format!("aeiou run --case lmcache-shared-fs/sharegpt-chat --case-run {run} --replicas 1{tree} --root DIR")), "{out}");
     }
     // the JSON form: the catalog's row
     let (_, out, _) = aeiou(&["cases", "--json", "sift1m-ivf1024-pq32"]);
@@ -194,6 +196,67 @@ fn cases_name_shows_one_and_how_to_run_it() {
     let row = index()["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).cloned().unwrap();
     assert_eq!(doc["case"], row);
     assert_eq!(doc["lock"][0]["required"], serde_json::json!([]));
+}
+
+/// The commands of a case, as `aeiou cases` prints them.
+fn commands(case: &str) -> Vec<String> {
+    let (code, out, err) = aeiou(&["cases", case]);
+    assert_eq!(code, 0, "{case}: {err}");
+    let tree = format!(" --workloads {}", crate::common::workloads().display());
+    out.split_once("\ncommands\n").unwrap().1.lines().map(|l| l.trim_start().replace(&tree, "")).collect()
+}
+
+/// Every command printed for every committed case is typed as it stands, and gets as far as
+/// what only the storage can lack: a run to its root, made up here under /proc where nothing can
+/// be made, with its corpus or the run it reads not there, or past everything its command line
+/// decides to a workload id it is not (a KV case's root is reached after its history's walk, tens of
+/// seconds); a datagen past its options (RC2
+/// review, C4: the KV cases' runs lacked --results, the shared KV store's reader wrote its
+/// writer's corpus over, and nothing said a restore needs a save).
+#[test]
+fn every_command_printed_is_one_that_runs() {
+    let tree = crate::common::workloads().display().to_string();
+    let res = crate::common::results("listing", "typed");
+    let no_id = format!(" --expect-workload-id {}", "0".repeat(64));
+    let index = index();
+    let all = names(&index["cases"].as_array().unwrap().iter().collect::<Vec<_>>());
+    let of = |case: &String| {
+        let lines = commands(&case);
+        assert!(lines.iter().any(|l| l.starts_with(&format!("aeiou run --case {case} "))), "{case}: {lines:?}");
+        for line in lines.iter().filter(|l| !l.starts_with('#')) {
+            let datagen = line.starts_with("aeiou datagen ");
+            // a rank past the hosts: refused once every other option has been taken
+            let typed = line.replace("DIR", "/proc/aeiou-none").replace("PREFIX", res.prefix().to_str().unwrap()).replacen("aeiou", "\"$AEIOU\"", 1) + if datagen { " --rank 5 --ranks 2 --coordinator h:1" } else { &no_id };
+            let o = Command::new("sh").args(["-c", &format!("{typed} --workloads '{tree}'")]).env("AEIOU", env!("CARGO_BIN_EXE_aeiou")).env_remove("AEIOU_CONFIG").output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            let (code, want) = if datagen { (2, ["--rank 5 of --ranks 2"; 2]) } else { (1, ["/proc/aeiou-none", "does not match the expected"]) };
+            assert!(o.status.code() == Some(code) && want.iter().any(|w| err.contains(w)), "{case}: {line}\n{err}");
+        }
+    };
+    // four at a time: the KV cases take seconds each
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            let (all, of) = (&all, &of);
+            s.spawn(move || all.iter().skip(k).step_by(4).for_each(of));
+        }
+    });
+}
+
+/// What a case's commands say of its data: nothing to make where its abstract has no dataset
+/// and no state; one datagen for a lock's writer and reader; and the run whose output a case
+/// reads before its own, with this case's values where they are not that run's.
+#[test]
+fn a_cases_commands_make_what_it_reads() {
+    let c = |case: &str| commands(case);
+    assert_eq!(c("dcp-save/four-items"), ["aeiou run --case dcp-save/four-items --replicas 2 --root DIR"]);
+    let before = "# ckpt, ckpt_meta: read as a run of dcp_save left it under DIR, which is run first";
+    assert_eq!(c("dcp-load/four-items"), [before, "aeiou run --case dcp-save/four-items --replicas 2 --root DIR", "aeiou run --case dcp-load/four-items --replicas 2 --root DIR"]);
+    assert_eq!(c("dcp-load/small-last-6-items")[1], "aeiou run --case dcp-save/toy-6-items --replicas 2 --param meta_bytes=2606 --root DIR");
+    assert!(c("dcp-load/mixed-9-items")[1].contains(" --param 'item_bytes=[16777216,") && c("dcp-load/mixed-9-items")[1].contains(" --param items=9 "));
+    let kv = "--case lmcache-shared-fs/chat-64-slots --case-run lmcache_shared_fs";
+    assert_eq!(c("lmcache-shared-fs/chat-64-slots"), [format!("aeiou datagen {kv} --root DIR"), format!("aeiou run {kv} --replicas 1 --root DIR"), format!("aeiou run {kv}_reader --replicas 1 --root DIR")]);
+    let kv = "--case lmcache-local-disk/agentx-scout-b200 --replicas 1 --root DIR";
+    assert_eq!(c("agentx-scout-b200"), [format!("aeiou datagen {kv}"), format!("aeiou run {kv} --results PREFIX")]);
 }
 
 /// A name that matches several cases, or none, is a usage error: several listed as

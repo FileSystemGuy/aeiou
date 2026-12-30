@@ -242,7 +242,8 @@ attribute of the catalog's dictionary, curated, derived, or measured. A case has
 when it or its mechanism records it, or when any of its runs derives or measures it.
 `aeiou cases NAME` shows one case: where its records are, its attributes, per run what it
 does and what it is, what its lock fixes, leaves to a run, and requires of a submission,
-and the `datagen` and `run` commands that run it at its first GPU count. `aeiou cases
+and the commands that make its data and run it at its first GPU count, the run whose output it
+reads among them. `aeiou cases
 --help` gives every attribute and its values; what each means is in `CATALOG.md`.
 
 ## OPTIONS

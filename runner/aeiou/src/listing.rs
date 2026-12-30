@@ -3,12 +3,13 @@
 //! under `workloads/`. The runner reads that one file and never the records, so the catalog's
 //! derivations (the API, writes, inputs, status, and the measured classes) have one author.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
-use crate::case::{Lock, LOCK_FILE};
+use crate::case::{Lock, LockRun, LOCK_FILE};
 use crate::eval::State;
 
 /// The catalog's index, beside `CATALOG.md` in `workloads/`.
@@ -251,8 +252,8 @@ fn listed(names: &[String], what: &str) -> String {
 
 /// One case: where its records are, its attributes (in the dictionary's order), and per run
 /// what it does, what it is, its attributes, and what its lock fixes, leaves, and requires;
-/// then the commands that write its data and run it at its first GPU count.
-pub fn render_one(case: &Value, lock: &Lock, index: &Index) -> String {
+/// then `commands`, what makes its data and runs it (`commands`).
+pub fn render_one(case: &Value, lock: &Lock, index: &Index, commands: &[String]) -> String {
     let n = name(case);
     let tags = |a: &Value| {
         index
@@ -267,15 +268,13 @@ pub fn render_one(case: &Value, lock: &Lock, index: &Index) -> String {
             .join(" ")
     };
     let row = |label: &str, value: &str| format!("  {label:<13}{value}\n");
-    let g = gpus(case);
     let mut out = format!("case {n}\n");
     out += &row("dir", str_of(case, "dir"));
     out += &row("lock", str_of(case, "lock"));
     out += &row("description", str_of(case, "description"));
-    out += &row("replicas", &g.iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
+    out += &row("replicas", &gpus(case).iter().map(i64::to_string).collect::<Vec<_>>().join(", "));
     out += &row("attributes", &tags(&case["attributes"]));
     let runs = case["runs"].as_array().cloned().unwrap_or_default();
-    let mut commands = Vec::new();
     for r in &runs {
         let ast = str_of(r, "ast");
         let (locked, defaults, required) = states(lock, ast);
@@ -286,17 +285,142 @@ pub fn render_one(case: &Value, lock: &Lock, index: &Index) -> String {
         out += &row("locked", &listed(&locked, ""));
         out += &row("defaults", &listed(&defaults, "a run may give another with --param NAME=VALUE"));
         out += &row("required", &listed(&required, "a submission gives each with --param NAME=VALUE"));
-        let which = if runs.len() > 1 { format!(" --case-run {ast}") } else { String::new() };
-        let params: String = required.iter().map(|k| format!(" --param {k}=VALUE")).collect();
-        commands.push(format!("  aeiou datagen --case {n}{which}{params} --root DIR"));
-        commands.push(format!("  aeiou run --case {n}{which} --replicas {}{params} --root DIR", g.first().copied().unwrap_or(1)));
     }
     out += "commands\n";
     for c in commands {
-        out += &c;
-        out += "\n";
+        out += &format!("  {c}\n");
     }
     out
+}
+
+/// What the abstract of a lock's run has on the storage and needs of its command line, as far
+/// as the commands that run it go.
+struct Needs {
+    /// The patterns of its datasets, which datagen writes.
+    datasets: BTreeSet<String>,
+    /// Whether datagen makes a state (contract 0.38), of the run's replicas and seed.
+    state: bool,
+    /// The patterns it reads as another run left them (`input`), by namespace, and those it writes.
+    reads: BTreeMap<String, String>,
+    writes: BTreeSet<String>,
+    /// A timeline of `order: run`, whose run writes its order under `--results`.
+    run_order: bool,
+}
+
+fn needs(run: &LockRun, workloads: &Path) -> Result<Needs> {
+    let ast = crate::load(&workloads.join(&run.abstract_rel))?.ast;
+    let input = |n: &crate::ast::Namespace| n.input.unwrap_or(false);
+    Ok(Needs {
+        datasets: ast.datasets.values().map(|d| d.pattern.clone()).collect(),
+        state: ast.namespaces.values().any(|n| n.state.unwrap_or(false)),
+        reads: ast.namespaces.iter().filter(|(_, n)| input(n)).map(|(k, n)| (k.clone(), n.pattern.clone())).collect(),
+        writes: ast.namespaces.values().filter(|n| !input(n)).map(|n| n.pattern.clone()).collect(),
+        run_order: ast.has_run_order(),
+    })
+}
+
+/// An argument as a shell takes it: quoted where it has anything a shell reads.
+fn quoted(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_=./:,+@%".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// The commands that make a case's data and run it, in the order they are typed, DIR, PREFIX,
+/// VALUE, and SEED the reader's to give (RC2 review, C4: some failed as printed). `datagen` only
+/// where a corpus or a state is still to make; a run whose namespaces are another run's output
+/// (`input`) after that run, which is the lock's own or another case's, with the parameters both
+/// have at this case's values; `--results` where the run does not start without it. `given`, the
+/// `--workloads` this listing was read under, goes on every command.
+pub fn commands(case: &Value, lock: &Lock, index: &Index, workloads: &Path, given: Option<&Path>) -> Result<Vec<String>> {
+    let replicas = gpus(case).first().copied().unwrap_or(1);
+    let tree = given.map(|d| format!(" --workloads {}", quoted(&d.display().to_string()))).unwrap_or_default();
+    let mut runs: Vec<(&LockRun, Needs)> = lock.runs.iter().map(|r| Ok((r, needs(r, workloads)?))).collect::<Result<_>>()?;
+    // the writer first, whatever the lock's order
+    runs.sort_by_key(|(_, n)| !n.reads.is_empty());
+    let (mut made, mut written) = (BTreeSet::new(), BTreeSet::new());
+    let mut out = Vec::new();
+    for (run, n) in &runs {
+        let missing: Vec<(&str, &str)> = n.reads.iter().filter(|(_, p)| !written.contains(*p)).map(|(k, p)| (k.as_str(), p.as_str())).collect();
+        if !missing.is_empty() {
+            let what = missing.iter().map(|m| m.0).collect::<Vec<_>>().join(", ");
+            match writer(run, n, index, workloads, &lock.name)? {
+                Some((from, writer, wn, params)) => {
+                    out.push(format!("# {what}: read as a run of {} left it under DIR, which is run first", writer.name));
+                    of_run(&mut out, &from, &writer, &wn, &mut made, replicas, &params, &tree);
+                }
+                None => {
+                    let patterns: Vec<&str> = missing.iter().map(|m| m.1).collect();
+                    out.push(format!("# {what}: read as the run that wrote it left it under DIR ({}); no case here writes it", patterns.join(", ")));
+                }
+            }
+        }
+        of_run(&mut out, lock, run, n, &mut made, replicas, "", &tree);
+        written.extend(n.writes.iter().cloned());
+    }
+    Ok(out)
+}
+
+/// The commands of one run of a lock.
+#[allow(clippy::too_many_arguments)]
+fn of_run(out: &mut Vec<String>, lock: &Lock, run: &LockRun, n: &Needs, made: &mut BTreeSet<String>, replicas: i64, params: &str, tree: &str) {
+    let which = if lock.runs.len() > 1 { format!(" --case-run {}", run.name) } else { String::new() };
+    let required = |m: &BTreeMap<String, crate::case::Entry>| -> Vec<String> { m.iter().filter(|(_, e)| e.0 == State::Required).map(|(k, _)| k.clone()).collect() };
+    let mut params = params.to_string();
+    for k in required(&run.params) {
+        params += &format!(" --param {k}=VALUE");
+    }
+    let options = required(&run.run);
+    let seed = if options.iter().any(|k| k == "seed") { " --seed SEED" } else { "" };
+    if n.state || n.datasets.iter().any(|d| !made.contains(d)) {
+        let at = if n.state { format!(" --replicas {replicas}") } else { String::new() };
+        out.push(format!("aeiou datagen --case {}{which}{at}{seed}{params}{tree} --root DIR", lock.name));
+        made.extend(n.datasets.iter().cloned());
+    }
+    let given: String = options.iter().map(|k| if k == "seed" { seed.to_string() } else { format!(" --{} VALUE", k.replace('_', "-")) }).collect();
+    let results = if n.run_order { " --results PREFIX" } else { "" };
+    out.push(format!("aeiou run --case {}{which} --replicas {replicas}{given}{params}{tree} --root DIR{results}", lock.name));
+}
+
+/// The case whose run writes what `reader` reads: of the runs that write every one of its
+/// input patterns the one with the most of the reader's own values, the case of the same name
+/// before another; with it a `--param` for each parameter both have whose value there is
+/// another, so that what it leaves is what this case reads.
+fn writer(reader: &LockRun, n: &Needs, index: &Index, workloads: &Path, name: &str) -> Result<Option<(Lock, LockRun, Needs, String)>> {
+    let same = |full: &str| full.rsplit('/').next() == name.rsplit('/').next();
+    let mut best: Option<((usize, bool), (Lock, LockRun, Needs, String))> = None;
+    for case in &index.cases {
+        // a case that cannot be read is no writer, and its own listing says why
+        let Ok(lock) = lock_of(case, workloads) else { continue };
+        for run in &lock.runs {
+            // by the patterns in its text first: reading every abstract whole takes seconds
+            let text = std::fs::read_to_string(workloads.join(&run.abstract_rel)).unwrap_or_default();
+            if !n.reads.values().all(|p| text.contains(&Value::String(p.clone()).to_string())) {
+                continue;
+            }
+            let Ok(w) = needs(run, workloads) else { continue };
+            if !n.reads.values().all(|p| w.writes.contains(p)) {
+                continue;
+            }
+            let mut params = String::new();
+            let mut differ = 0;
+            for (k, (state, v)) in &reader.params {
+                if let (Some((theirs, there)), Some(v)) = (run.params.get(k), v) {
+                    if there.as_ref() != Some(v) && *theirs != State::Locked && *state != State::Required {
+                        differ += 1;
+                        params += &format!(" --param {}", quoted(&format!("{k}={v}")));
+                    }
+                }
+            }
+            let rank = (differ, !same(&lock.name));
+            if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+                best = Some((rank, (lock.clone(), run.clone(), w, params)));
+            }
+        }
+    }
+    Ok(best.map(|(_, b)| b))
 }
 
 /// The vocabulary for `aeiou cases --help`: every attribute and its values, without their
@@ -339,10 +463,10 @@ mod tests {
         assert_eq!(states(&lock, "b"), (vec![], vec![], vec![]));
         let case = serde_json::json!({"name": "m/c", "dir": "k/m/cases/c", "lock": "k/m/cases/c/case.lock.json", "description": "k/m/cases/c/DESCRIPTION.md",
             "replicas": [8, 16], "attributes": {"kind": "use", "phase": ["training", "inference"]}, "runs": [{"ast": "a", "does": "d", "is": "i", "attributes": {}}]});
-        let out = render_one(&case, &lock, &index(&[("phase", &["training", "inference"]), ("kind", &["use"])]));
+        let out = render_one(&case, &lock, &index(&[("phase", &["training", "inference"]), ("kind", &["use"])]), &["aeiou run --root DIR".into()]);
         for want in ["  replicas     8, 16", "  attributes   phase=training,inference kind=use", "  locked       seed_bytes",
                      "  required     step_time (a submission gives each with --param NAME=VALUE)",
-                     "  aeiou run --case m/c --replicas 8 --param step_time=VALUE --root DIR"] {
+                     "  aeiou run --root DIR"] {
             assert!(out.lines().any(|l| l == want), "no {want:?} in:\n{out}");
         }
         assert_eq!(gpus_shown(&[8, 16]), "8 or 16 replicas");

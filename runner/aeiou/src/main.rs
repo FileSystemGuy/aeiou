@@ -1255,8 +1255,9 @@ fn cases_cmd(a: CasesArgs, config: Option<&Path>) -> Result<()> {
             let doc = serde_json::json!({"options": l.json(), "workloads": workloads.display().to_string(), "case": case, "lock": runs});
             writeln!(out, "{}", serde_json::to_string_pretty(&doc)?)?;
         } else {
+            let commands = listing::commands(case, &lock, &index, &workloads, a.workloads.as_deref())?;
             l.print(&mut out)?;
-            write!(out, "{}", listing::render_one(case, &lock, &index))?;
+            write!(out, "{}", listing::render_one(case, &lock, &index, &commands))?;
         }
         return Ok(());
     }
