@@ -686,6 +686,15 @@ fn shape(doc: &Value, t: &Value) -> (Vec<(String, i64)>, Vec<String>) {
     (fields_of(t), kinds)
 }
 
+/// `--pair`'s `A=B` cut where A has the left and B the right, a template's text having an `=` of
+/// its own where a directory is `key=value`; at the first `=` when no cut names two templates.
+fn cut_pair(a: &Value, b: &Value, p: &str) -> (String, String) {
+    let has = |d: &Value, x: &str| d["templates"].as_array().is_some_and(|t| t.iter().any(|t| text_of(t) == x));
+    let cuts = || p.match_indices('=').map(|(i, _)| (&p[..i], &p[i + 1..]));
+    let (x, y) = cuts().find(|(x, y)| has(a, x) && has(b, y)).or_else(|| cuts().next()).unwrap_or((p, ""));
+    (x.to_string(), y.to_string())
+}
+
 /// The structure of digest `a` (the application's) against digest `b` (the run's): templates
 /// paired by `pairs` (A's text, B's text), then by identical text, then by shape where one of
 /// each side has it.
@@ -825,7 +834,8 @@ pub struct Opts {
     pub selfs: Vec<String>,
     pub only: Vec<String>,
     /// Templates paired by hand, A's text and B's.
-    pub pairs: Vec<(String, String)>,
+    /// `--pair`'s values, `A=B` each.
+    pub pairs: Vec<String>,
     /// The comparison as one JSON document (`aeiou_compare: 1`) instead of the text.
     pub json: bool,
 }
@@ -921,7 +931,10 @@ pub fn run(o: &Opts, out: &mut String) -> Result<i32> {
         return Err(anyhow!("block sizes differ ({} and {}): reuse distance and block popularity are not comparable", py(&block(nums[0])), py(&block(nums[1]))));
     }
     let structure = match (is_digest(&docs[0]), is_digest(&docs[1])) {
-        (true, true) => Some(structure(&docs[0], &docs[1], &o.pairs)?),
+        (true, true) => {
+            let pairs: Vec<(String, String)> = o.pairs.iter().map(|p| cut_pair(&docs[0], &docs[1], p)).collect();
+            Some(structure(&docs[0], &docs[1], &pairs)?)
+        }
         _ if !o.pairs.is_empty() => return Err(anyhow!("--pair pairs the templates of two digests, and {} a metrics document", if is_digest(&docs[0]) { "B is" } else { "A is" })),
         _ => None,
     };
@@ -1109,6 +1122,7 @@ mod tests {
         assert_eq!(tolerance_class("reuse: first touches / block reads"), "reuse");
         assert_eq!(tolerance_class("ops: read / all ops"), "ops");
     }
+
     /// An entry whose rows an earlier one of its list judges, or are not judged at all, still
     /// matches rows, and no note says it matches none (2026-12-30, RC5).
     #[test]

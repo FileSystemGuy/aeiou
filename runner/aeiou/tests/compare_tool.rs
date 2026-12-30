@@ -267,6 +267,17 @@ fn a_template_paired_by_hand_twice_is_refused() {
     assert_eq!(compare(&a, &b, &["--pair", st, "--pair", st]).0, 0);
 }
 
+/// A template's own `=` (`year=2020/`, a partition's directory) is part of its name: the pair is
+/// cut where both sides are templates the digests have.
+#[test]
+fn a_template_with_an_equals_sign_can_be_paired() {
+    let d = crate::common::tmpdir("compare-tool", "pair-equals");
+    let (x, y) = (names("part=x", 28), names("part=y", 28));
+    let (a, b) = (digest(&d, "a", &reads(100, &x, false), &[]), digest(&d, "b", &reads(100, &y, false), &[]));
+    let (code, doc) = json_of(&a, &b, &["--pair", "part=x/{a:03}.npz=part=y/{a:03}.npz"]);
+    assert_eq!((code, &doc["structure"]["pairs"][0]["by"]), (0, &json!("--pair")), "{doc}");
+}
+
 /// A reader of standard error that goes away (`2>&1 | head`) is no failure either (stage B,
 /// 2026-12-17: `compare`'s closing line to a closed pipe panicked, status 101): the tool says
 /// what it can, keeps its own status, and with standard output gone too exits a quiet 141.

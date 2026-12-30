@@ -851,7 +851,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 
   Pair *A*'s template *A* with *B*'s template *B*, written as the digests write them
   (`train/{a:05}.npz`), when neither their text nor their shape pairs them. Repeatable, a
-  template in one pair only; two digests only.
+  template in one pair only; two digests only. An `=` in a template's own text
+  (`year=2020/{a:05}.npz`) is part of it.
 - **--json**
 
   Print the comparison as one JSON document (`aeiou_compare: 1`): `a` and `b` (path and

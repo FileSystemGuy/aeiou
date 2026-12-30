@@ -897,7 +897,7 @@ fn compare_cmd(a: CompareArgs) -> Result<()> {
     let mut pairs = Vec::new();
     for p in &a.pair {
         match p.split_once('=') {
-            Some((x, y)) if !x.is_empty() && !y.is_empty() => pairs.push((x.to_string(), y.to_string())),
+            Some((x, y)) if !x.is_empty() && !y.is_empty() => pairs.push(p.clone()),
             _ => return Err(usage::err(format!("--pair {p}: give A's template and B's as A=B"))),
         }
     }

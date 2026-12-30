@@ -238,3 +238,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Refused in the same words. The man page and reference now say --pair goes before
   identical text, as it does.
 - **Evidence:** Red: exit 0 and no word. Green.
+
+## 21. `compare --pair` could not name a template with an `=` in it
+
+- **Where:** runner/aeiou/src/compare.rs (cut_pair), bin/aeiou_trace.rs
+- **Found by:** Review, second pass: the structure half of compare
+- **Defect:** A=B was cut at its first =, so a template under a partition's directory
+  (year=2020/) could not be paired.
+- **Fix:** Cut where A has the left and B the right.
+- **Evidence:** Red: A has no template `year`. Green.
