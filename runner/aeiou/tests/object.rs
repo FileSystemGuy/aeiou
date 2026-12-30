@@ -1543,3 +1543,41 @@ fn a_plain_http_endpoint_needs_aws_allow_http_and_says_so() {
         assert_eq!(o.status.code(), Some(2), "a usage error");
     }
 }
+
+/// With no credentials in the environment the engine asks the instance metadata service, which
+/// takes 17 s to fail off EC2: it says so at once, naming the variables (RC3 review).
+#[test]
+fn no_credentials_is_said_at_once() {
+    use std::io::{BufRead, BufReader};
+    let dir = tmpdir("nocred");
+    let ast = on_objects(&dir, "nocred", &put_object(4096));
+    let run = |key: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", "o=s3://bench/n"]).env_remove("AEIOU_CONFIG");
+        for (k, _) in std::env::vars().filter(|(k, _)| k.starts_with("AWS_")) {
+            c.env_remove(k);
+        }
+        // the metadata service of this test: nothing listens there
+        c.env("AWS_ENDPOINT_URL", "http://127.0.0.1:9").env("AWS_ALLOW_HTTP", "true").env("AWS_METADATA_ENDPOINT", "http://127.0.0.1:9");
+        if let Some(k) = key {
+            c.env("AWS_ACCESS_KEY_ID", k).env("AWS_SECRET_ACCESS_KEY", "x");
+        }
+        let mut child = c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        // what it says before the first request can have failed ten times
+        let (tx, rx) = std::sync::mpsc::channel();
+        let err = child.stderr.take().unwrap();
+        std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l))));
+        let t0 = Instant::now();
+        let mut said = Vec::new();
+        while let Ok(l) = rx.recv_timeout(Duration::from_secs(3).saturating_sub(t0.elapsed())) {
+            said.push(l);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        said.join("\n")
+    };
+    let what = "no S3 credentials in the environment (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY): asking the instance metadata service";
+    let said = run(None);
+    assert_eq!(said.matches(what).count(), 1, "{said}");
+    assert!(!run(Some(USER)).contains("credentials"));
+}

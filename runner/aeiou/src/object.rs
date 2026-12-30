@@ -988,6 +988,27 @@ mod imp {
         matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes" | "y")
     }
 
+    /// Once a process, on stderr: the environment names no credentials, so the engine's first
+    /// request asks the instance metadata service, which is right on EC2 and elsewhere is 17 s of
+    /// silence and an error that names no variable (2026-12-29, RC3 review). The sources of
+    /// `AmazonS3Builder::build`, in its order.
+    fn say_no_credentials(b: &AmazonS3Builder) {
+        use AmazonS3ConfigKey as K;
+        static SAID: std::sync::Once = std::sync::Once::new();
+        let has = |k: K| b.get_config_value(&k).is_some();
+        let named = has(K::AccessKeyId)
+            || has(K::SecretAccessKey)
+            || (has(K::WebIdentityTokenFile) && has(K::RoleArn))
+            || has(K::ContainerCredentialsRelativeUri)
+            || (has(K::ContainerCredentialsFullUri) && has(K::ContainerAuthorizationTokenFile));
+        let unsigned = b.get_config_value(&K::SkipSignature).is_some_and(|v| yes(&v));
+        if !named && !unsigned {
+            SAID.call_once(|| {
+                crate::eprintln_or_drop!("note: no S3 credentials in the environment (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY): asking the instance metadata service, which answers on EC2 alone; elsewhere the first request fails after some 20 s");
+            });
+        }
+    }
+
     /// A server's URL as a message or a report shows it: no user, password, or query, where a
     /// URL may carry a secret.
     fn bare_url(url: &str) -> String {
@@ -1053,6 +1074,7 @@ mod imp {
                     anyhow::bail!("{var} is plain HTTP ({}), which the engine uses only with AWS_ALLOW_HTTP=true", bare_url(&url));
                 }
             }
+            say_no_credentials(&b);
             let place = (b.get_config_value(&AmazonS3ConfigKey::Endpoint).unwrap_or_default(), bucket.to_string());
             // `object_store` deletes one object by a bulk `DeleteObjects` (`POST /BUCKET?delete`)
             // unless told not to; an application's delete of an object is a `DELETE` (RC3 review)

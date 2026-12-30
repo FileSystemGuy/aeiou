@@ -3513,7 +3513,9 @@ the environment (`AmazonS3Builder::from_env`: `AWS_ENDPOINT_URL`, `AWS_ACCESS_KE
 `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ALLOW_HTTP`), path-style unless
 `AWS_VIRTUAL_HOSTED_STYLE_REQUEST` is set. An `http://` endpoint without
 `AWS_ALLOW_HTTP=true` is refused when the endpoint is parsed, naming the variable (2026-12-29,
-RC3: the first request failed as a "builder error"). `Place::object` and `Endpoints::object` give the
+RC3: the first request failed as a "builder error"). With no credentials in the environment
+`object_store` asks the instance metadata service, right on EC2 and elsewhere 17 s of silence
+before an error; a note on stderr says so at once, naming the variables (2026-12-29, RC3). `Place::object` and `Endpoints::object` give the
 store and the key below its prefix for a path, and every place that would touch a file
 system for a path asks them first: the driver (`issue_blocking` routes an object path to
 `object::issue` before the run's API sees it, whatever the API), the manifest check

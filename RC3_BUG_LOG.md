@@ -368,3 +368,12 @@ user has accepted it.
 - **Defect:** Nothing named the variable that was missing.
 - **Fix:** Refused before the run, naming it.
 - **Evidence:** `HTTP error: builder error` before; exit 2 and the variable after.
+
+## 37. A run with no S3 credentials was silent for 17 s and named no variable
+
+- **Where:** `runner/aeiou/src/object.rs`, `say_no_credentials`.
+- **Found by:** The same first use.
+- **Defect:** The engine asked the cloud's metadata service, ten tries, then gave an error about
+  169.254.169.254.
+- **Fix:** A note at once says what is asked and which variables are not set.
+- **Evidence:** No note before; within 3 s after.
