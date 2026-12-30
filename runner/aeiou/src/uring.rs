@@ -2128,11 +2128,11 @@ impl TraceInst {
             let (done, mdone) = self.done[d.path];
             if d.mutating { done >= d.k } else { mdone >= d.mk }
         };
-        tf.deps[g].as_ref().map_or(true, ok) && tf.deps2.get(&g).map_or(true, ok)
+        tf.deps(g).iter().all(ok)
     }
 
     fn completed(&mut self, tf: &TraceFile, g: usize) {
-        for d in tf.deps[g].iter().chain(tf.deps2.get(&g)) {
+        for d in tf.deps(g) {
             self.done[d.path].0 += 1;
             if d.mutating {
                 self.done[d.path].1 += 1;

@@ -2990,7 +2990,11 @@ application). Two orders cross lanes, both the trace's:
   writable open, a `rename` on both its paths, `unlink`, `mkdir`, `rmdir`) waits for every
   earlier op on that path, and a reading op (an open to read, `read`, `fstat`, `stat`,
   `readdir`, `lseek`, `fadvise`, `ioctl`) waits for every earlier changing op on it. Reads
-  never wait for reads. Ops on a path the trace never changes carry no wait at all. Found
+  never wait for reads. Ops on a path the trace never changes carry no wait at all, unless
+  below a directory it changes: a `mkdir` that made one, and a `rename` or `rmdir` of one, wait
+  for every earlier op below it, and an op that names a path below it waits for the earlier of
+  those (since 2026-12-29: an op waited on its own path alone, so a lane created a file in a
+  directory another lane had not made yet). Found
   necessary by the first write-then-read trace (a KV cache: a lane opened a chunk another
   lane had not created yet); the design had only the open table.
 

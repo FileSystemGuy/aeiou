@@ -640,3 +640,13 @@ user has accepted it.
   its new name was taken as input data that must exist.
 - **Fix:** A rename moves the names under it.
 - **Evidence:** `ckpt/a: No such file` before, exit 0 after.
+
+## 67. A replayed trace did not order an op after the making of the directory above it
+
+- **Where:** `trace.rs` `path_order`, `run.rs`, `uring.rs`.
+- **Found by:** A trace whose first lane is slow.
+- **Defect:** Only ops on one path waited for each other, so a file could be opened before
+  another lane's `mkdir`. A `rename f f` waited for itself for ever.
+- **Fix:** An op waits for the last `mkdir`, `rename`, or `rmdir` above it; fingerprints do not
+  move.
+- **Evidence:** ENOENT, and a hang ended at 15 s, before; exit 0 both after.

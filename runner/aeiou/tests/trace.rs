@@ -122,10 +122,10 @@ fn loads_against_its_sha256_and_indexes_lanes_opens_and_dependencies() {
     assert_eq!(tf.peak_open, 2);
     // path order: the reader's open of out/final waits for the rename (a changing op before it)
     let g_open_final = tf.lines[14].g0;
-    let dep = tf.deps[g_open_final].expect("out/final is a path the trace changes");
-    assert!(!dep.mutating && dep.mk == 1, "{dep:?}");
+    let dep = tf.deps(g_open_final);
+    assert!(matches!(dep, [d] if !d.mutating && d.mk == 1), "out/final is a path the trace changes: {dep:?}");
     // reads of a never-changed path carry no dependency
-    assert!(tf.deps[tf.lines[2].g0].is_none());
+    assert!(tf.deps(tf.lines[2].g0).is_empty());
 
     // a changed file is refused by its hash
     let text = std::fs::read_to_string(d.join("t.jsonl")).unwrap() + "\n";
@@ -796,6 +796,7 @@ fn a_renamed_directory_takes_its_files_with_it() {
 {"lane":0,"op":"open","fd":3,"path":"new/sub/x","flags":["RDONLY"]}
 {"lane":0,"op":"read","fd":3,"len":4096,"ret":70}
 {"lane":0,"op":"close","fd":3}
+{"lane":0,"op":"rename","path":"new","to":"new"}
 "#;
     let d = tmpdir("dir-rename");
     let p = abstract_with(&d, lines, Some(1));
@@ -813,6 +814,66 @@ fn a_renamed_directory_takes_its_files_with_it() {
         let rep = run::run(model, opts(&root, be, false)).unwrap();
         assert_eq!(rep.stats.fingerprint, dry.total.fingerprint);
     }
+}
+
+/// RC3 (2026-12-29): an op waits for the directories above it, as it does for its own path: one
+/// made, renamed, or removed by another lane, and those wait for what came before them below.
+/// Lane 1's times are all zero and lane 0 is held back, so without the order it runs ahead.
+#[test]
+fn ops_below_a_directory_wait_for_the_lane_that_makes_moves_or_removes_it() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":2,"creates":["d.tmp","d.tmp/a","d"]}
+{"lane":0,"t":60000000,"op":"mkdir","path":"d.tmp"}
+{"lane":1,"t":0,"op":"mkdir","path":"d.tmp","ret":"EEXIST"}
+{"lane":1,"t":0,"op":"open","fd":0,"path":"d.tmp/a","flags":["WRONLY","CREAT"],"mode":420}
+{"lane":1,"t":30000000,"op":"write","fd":0,"len":500,"ret":500}
+{"lane":1,"t":0,"op":"close","fd":0}
+{"lane":0,"t":60000000,"op":"rename","path":"d.tmp","to":"d"}
+{"lane":1,"t":0,"op":"stat","path":"d.tmp/a","ret":"ENOENT"}
+{"lane":1,"t":0,"op":"open","fd":1,"path":"d/a","flags":["RDONLY"]}
+{"lane":1,"t":0,"op":"read","fd":1,"len":500,"ret":500}
+{"lane":1,"t":0,"op":"close","fd":1}
+{"lane":1,"t":30000000,"op":"unlink","path":"d/a"}
+{"lane":0,"t":60000000,"op":"rmdir","path":"d"}
+{"lane":1,"t":0,"op":"open","fd":2,"path":"d/b","flags":["RDONLY"],"ret":"ENOENT"}
+{"lane":1,"t":0,"op":"stat","path":"alone"}
+"#;
+    let d = tmpdir("dir-order");
+    let p = abstract_with(&d, lines, Some(1));
+    let (loaded, model) = leaked(&p, 1);
+    let tf = loaded.traces.get("t.jsonl").unwrap();
+    let g = |i: usize| tf.lines[i].g0;
+    // the open of d/a waits for the rename; a path in no directory the trace changes for nothing
+    assert!(tf.deps(g(7)).iter().any(|x| tf.changed[x.path] == "d/" && !x.mutating && x.mk == 1), "{:?}", tf.deps(g(7)));
+    assert!(tf.deps(g(13)).is_empty());
+    let dry = dryrun::run(model, 1, None).unwrap();
+    for be in [BackendKind::Sync, BackendKind::Uring] {
+        let root = d.join(format!("root-{}", be.describe()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("alone"), "x").unwrap();
+        for scale in [1.0, 0.0] {
+            let mut o = opts(&root, be, true);
+            o.time_scale = scale;
+            let rep = run::run(model, o).unwrap_or_else(|e| panic!("{} at {scale}: {e:#}", be.describe()));
+            assert_eq!(rep.stats.fingerprint, dry.total.fingerprint);
+        }
+    }
+}
+
+/// RC3 (2026-12-29): a rename of a path to itself, which the kernel takes, waited for itself.
+#[test]
+fn a_rename_to_itself_is_one_op_on_the_path() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1,"creates":[]}
+{"lane":0,"op":"rename","path":"f","to":"f"}
+{"lane":0,"op":"stat","path":"f"}
+"#;
+    let d = tmpdir("self-rename");
+    let p = abstract_with(&d, lines, Some(1));
+    let (loaded, _) = leaked(&p, 1);
+    let tf = loaded.traces.get("t.jsonl").unwrap();
+    assert_eq!(tf.deps(0).len(), 1, "{:?}", tf.deps(0));
+    assert_eq!((tf.deps(0)[0].k, tf.deps(1)[0].mk), (0, 1));
 }
 
 /// The errno a trace (or an abstract's `expect`) names is matched by its number, whatever the

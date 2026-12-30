@@ -14,7 +14,9 @@
 //! allocate, a sync or close of a writable open, a rename, an unlink, a mkdir, a rmdir)
 //! waits for every earlier op on that path and a reading op (an open to read, a read, a
 //! stat, a listing) waits for every earlier changing op on it: **path order**, computed
-//! here as a dependency per op (`Dep`) and kept by `run.rs`. Reads never wait for reads, so
+//! here as dependencies per op (`Dep`) and kept by `run.rs`; and the same of a directory the
+//! trace makes, renames, or removes: that op waits for every earlier op below the directory,
+//! and an op below it waits for the earlier of those. Reads never wait for reads, so
 //! the concurrency of readers is the trace's. Every wait is for something earlier in the
 //! trace, so the lanes cannot deadlock.
 //!
@@ -139,8 +141,10 @@ pub struct Line {
     pub no: usize,
 }
 
-/// Path order for one op (`deps`, by op ordinal): `path` is the id of a path the trace
-/// changes; `k` the op's index among that path's ops, `mk` the changing ops before it.
+/// Path order for one op (`TraceFile::deps`): `path` is the id of a path the trace changes, or
+/// of what is below a directory it makes, renames, or removes (`dir/`), which such an op changes
+/// and an op on a path below uses; `k` the op's index among those on it, `mk` the changing ones
+/// before it.
 #[derive(Debug, Clone, Copy)]
 pub struct Dep {
     pub path: usize,
@@ -276,6 +280,36 @@ impl Names {
     }
 }
 
+/// The ids of `Dep::path`, in the order the paths are first met.
+#[derive(Default)]
+struct PathIds {
+    ids: HashMap<String, usize>,
+    paths: Vec<String>,
+    /// Per path met, the ids of what is below each directory above it that the trace changes.
+    above: Vec<Vec<usize>>,
+}
+
+impl PathIds {
+    fn id(&mut self, p: &str) -> usize {
+        if let Some(i) = self.ids.get(p) {
+            return *i;
+        }
+        self.paths.push(p.to_string());
+        self.above.push(Vec::new());
+        self.ids.insert(p.to_string(), self.paths.len() - 1);
+        self.paths.len() - 1
+    }
+
+    fn path(&mut self, p: &str, dirs: &HashSet<&str>) -> usize {
+        let new = !self.ids.contains_key(p);
+        let i = self.id(p);
+        if new {
+            self.above[i] = p.match_indices('/').map(|(j, _)| &p[..j]).filter(|d| dirs.contains(d)).map(|d| self.id(&format!("{d}/"))).collect();
+        }
+        i
+    }
+}
+
 /// A loaded trace file.
 #[derive(Debug)]
 pub struct TraceFile {
@@ -299,11 +333,11 @@ pub struct TraceFile {
     pub peak_open: u64,
     /// Ops in the file, members of a group counted each.
     pub ops: u64,
-    /// Path order per op ordinal: `None` for an op on a path the trace never changes.
-    pub deps: Vec<Option<Dep>>,
-    /// A rename's second dependency (its destination), by op ordinal.
-    pub deps2: HashMap<usize, Dep>,
-    /// Every path the file names (`Dep::path` indexes it).
+    /// Path order, op by op, and where each op's begins (`deps`).
+    deps: Vec<Dep>,
+    dep_at: Vec<usize>,
+    /// Every path the file names, and `dir/` for what is below a directory it changes
+    /// (`Dep::path` indexes it).
     pub changed: Vec<String>,
 }
 
@@ -347,7 +381,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), inputs: Vec::new(), peak_open: 0, ops: 0, deps: Vec::new(), deps2: HashMap::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), inputs: Vec::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -499,74 +533,106 @@ impl TraceFile {
         self.lanes.len()
     }
 
+    /// What op `g` (its ordinal) waits for under path order: nothing for an op on a path the
+    /// trace never changes, below no directory it changes.
+    pub fn deps(&self, g: usize) -> &[Dep] {
+        &self.deps[self.dep_at[g]..self.dep_at[g + 1]]
+    }
+
     /// Path order (module doc): which ops change which paths, and what each op waits for.
     fn path_order(&mut self) {
-        let mut ids: HashMap<String, usize> = HashMap::new();
-        let mut paths: Vec<String> = Vec::new();
-        let mut intern = |p: &str| -> usize {
-            if let Some(i) = ids.get(p) {
-                return *i;
+        // the directories the trace makes, renames, or removes, with a path it names below them
+        let mut dirs: HashSet<&str> = HashSet::new();
+        let mut above: HashSet<&str> = HashSet::new();
+        for line in &self.lines {
+            let (a, b, moves) = match &line.op {
+                LineOp::Mkdir { path, .. } | LineOp::Rmdir { path, .. } => (path, None, true),
+                LineOp::Rename { path, to, .. } => (path, Some(to), true),
+                LineOp::Open { path, .. } | LineOp::Stat { path, .. } | LineOp::Access { path, .. } | LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } => (path, None, false),
+                _ => continue,
+            };
+            for p in [Some(a), b].into_iter().flatten() {
+                above.extend(p.match_indices('/').map(|(i, _)| &p[..i]));
+                if moves {
+                    dirs.insert(p);
+                }
             }
-            paths.push(p.to_string());
-            ids.insert(p.to_string(), paths.len() - 1);
-            paths.len() - 1
-        };
+        }
+        dirs.retain(|d| above.contains(d));
+        let mut ids = PathIds::default();
         let mut writable = vec![false; self.opens.len()];
-        // per op: the paths it touches and whether it changes each (a rename touches two)
-        let mut touched: Vec<[Option<(usize, bool)>; 2]> = Vec::with_capacity(self.ops as usize);
+        // per op: what it touches, whether it changes it, and whether it is through an open
+        let mut touched: Vec<(usize, bool, bool)> = Vec::new();
+        let mut at: Vec<usize> = vec![0];
         for line in &self.lines {
             let members: Vec<&LineOp> = match &line.op {
                 LineOp::Submit { ops } => ops.iter().collect(),
                 op => vec![op],
             };
             for op in members {
-                let one = |p: &str, m: bool, intern: &mut dyn FnMut(&str) -> usize| [Some((intern(p), m)), None];
-                let t = match op {
+                // its paths, whether it changes them, and whether it changes what is below them
+                // (a directory made that was there is not made)
+                let (p, to, changes, tree) = match op {
                     LineOp::Open { fd, path, flags, .. } => {
                         writable[*fd] = flags.iter().any(|f| matches!(f, OpenFlag::WRONLY | OpenFlag::RDWR));
-                        one(path, flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)), &mut intern)
+                        (path, None, flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)), false)
                     }
-                    LineOp::Write { fd, .. } | LineOp::Ftruncate { fd, .. } | LineOp::Fallocate { fd, .. } => one(&self.opens[*fd].path, true, &mut intern),
-                    LineOp::Close { fd, .. } | LineOp::Fsync { fd, .. } | LineOp::Fdatasync { fd, .. } => one(&self.opens[*fd].path, writable[*fd], &mut intern),
-                    LineOp::Read { fd, .. } | LineOp::Lseek { fd, .. } | LineOp::Fstat { fd, .. } | LineOp::Readdir { fd, .. } | LineOp::Ioctl { fd, .. } | LineOp::Fadvise { fd, .. } => one(&self.opens[*fd].path, false, &mut intern),
-                    LineOp::Stat { path, .. } | LineOp::Access { path, .. } => one(path, false, &mut intern),
-                    LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } | LineOp::Mkdir { path, .. } | LineOp::Rmdir { path, .. } => one(path, true, &mut intern),
-                    LineOp::Rename { path, to, .. } => [Some((intern(path), true)), Some((intern(to), true))],
-                    LineOp::Submit { .. } => [None, None],
+                    LineOp::Write { fd, .. } | LineOp::Ftruncate { fd, .. } | LineOp::Fallocate { fd, .. } => (&self.opens[*fd].path, None, true, false),
+                    LineOp::Close { fd, .. } | LineOp::Fsync { fd, .. } | LineOp::Fdatasync { fd, .. } => (&self.opens[*fd].path, None, writable[*fd], false),
+                    LineOp::Read { fd, .. } | LineOp::Lseek { fd, .. } | LineOp::Fstat { fd, .. } | LineOp::Readdir { fd, .. } | LineOp::Ioctl { fd, .. } | LineOp::Fadvise { fd, .. } => (&self.opens[*fd].path, None, false, false),
+                    LineOp::Stat { path, .. } | LineOp::Access { path, .. } => (path, None, false, false),
+                    LineOp::Unlink { path, .. } | LineOp::Truncate { path, .. } => (path, None, true, false),
+                    LineOp::Mkdir { path, ret, .. } => (path, None, true, matches!(ret, Ret::Int(_))),
+                    LineOp::Rmdir { path, .. } => (path, None, true, true),
+                    LineOp::Rename { path, to, .. } => (path, Some(to), true, true),
+                    LineOp::Submit { .. } => unreachable!("a group holds no group"),
                 };
-                touched.push(t);
+                let from = touched.len();
+                // each once, changed when any of the op's names says so
+                let mut touch = |i: usize, m: bool| match touched[from..].iter_mut().find(|t| t.0 == i) {
+                    Some(t) => t.1 |= m,
+                    None => touched.push((i, m, op.fd().is_some())),
+                };
+                for p in [Some(p), to].into_iter().flatten() {
+                    let i = ids.path(p, &dirs);
+                    touch(i, changes);
+                    ids.above[i].iter().for_each(|&d| touch(d, false));
+                    if tree && dirs.contains(p.as_str()) {
+                        touch(ids.id(&format!("{p}/")), true);
+                    }
+                }
+                at.push(touched.len());
             }
         }
-        let mut is_changed = vec![false; paths.len()];
-        for t in &touched {
-            for (p, m) in t.iter().flatten() {
-                if *m {
-                    is_changed[*p] = true;
-                }
+        let paths = ids.paths;
+        let mut last = vec![None; paths.len()];
+        for g in 0..at.len() - 1 {
+            for (p, _, _) in touched[at[g]..at[g + 1]].iter().filter(|t| t.1) {
+                last[*p] = Some(g);
             }
         }
         let mut count = vec![0usize; paths.len()];
         let mut mcount = vec![0usize; paths.len()];
-        let mut deps = Vec::with_capacity(touched.len());
-        let mut second = HashMap::new();
-        for (g, t) in touched.iter().enumerate() {
-            let mut d = [None, None];
-            for (slot, (p, m)) in t.iter().flatten().enumerate() {
-                if is_changed[*p] {
-                    d[slot] = Some(Dep { path: *p, k: count[*p], mk: mcount[*p], mutating: *m });
+        let mut deps = Vec::new();
+        let mut dep_at = vec![0];
+        for g in 0..at.len() - 1 {
+            for &(p, m, open) in &touched[at[g]..at[g + 1]] {
+                let Some(l) = last[p] else { continue };
+                // through an open, what is below a directory is reached whatever is done to the
+                // directory: only a later change of it waits for the op
+                if open && !m && l < g && paths[p].ends_with('/') {
+                    continue;
                 }
-                count[*p] += 1;
-                if *m {
-                    mcount[*p] += 1;
+                deps.push(Dep { path: p, k: count[p], mk: mcount[p], mutating: m });
+                count[p] += 1;
+                if m {
+                    mcount[p] += 1;
                 }
             }
-            deps.push(d[0]);
-            if let Some(x) = d[1] {
-                second.insert(g, x);
-            }
+            dep_at.push(deps.len());
         }
         self.deps = deps;
-        self.deps2 = second;
+        self.dep_at = dep_at;
         self.changed = paths;
     }
 

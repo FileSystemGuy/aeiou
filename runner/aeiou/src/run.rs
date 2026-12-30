@@ -4227,22 +4227,11 @@ pub(crate) struct TraceTables {
 impl TraceTables {
     /// Path order before op `g`: wait for what it depends on.
     fn before(&self, tf: &crate::trace::TraceFile, g: usize, path: &str, aborted: &AtomicBool) -> Result<()> {
-        if let Some(d) = &tf.deps[g] {
-            self.paths.wait(d, path, aborted)?;
-        }
-        if let Some(d) = tf.deps2.get(&g) {
-            self.paths.wait(d, path, aborted)?;
-        }
-        Ok(())
+        tf.deps(g).iter().try_for_each(|d| self.paths.wait(d, path, aborted))
     }
 
     fn after(&self, tf: &crate::trace::TraceFile, g: usize) {
-        if let Some(d) = &tf.deps[g] {
-            self.paths.complete(d);
-        }
-        if let Some(d) = tf.deps2.get(&g) {
-            self.paths.complete(d);
-        }
+        tf.deps(g).iter().for_each(|d| self.paths.complete(d));
     }
 }
 
