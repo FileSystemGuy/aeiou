@@ -2521,7 +2521,11 @@ fn saves_of(touches: &[&Touch]) -> Vec<Save> {
 /// What the trace deleted of this template's saves: nothing (`kept`), only saves an already
 /// stable later one replaced (`keeps` N, the most it held at once after a deletion), or a save
 /// before the next was stable (`unsafe`). A path the trace never wrote is a save from before it.
-fn retention_of(tp: &Template, saves: &[Save]) -> Value {
+/// Undecided where saves so near one another that a burst holds several may have been that next
+/// one: other files of the deleted file's burst were opened after it closed, and closed before
+/// its deletion (RC5: saves a pause shorter than a save apart, each deleted after the next, were
+/// one burst, and `unsafe`).
+fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
     let mut save_of: HashMap<u32, i64> = HashMap::default();
     for (i, sv) in saves.iter().enumerate() {
         for p in &sv.paths {
@@ -2529,7 +2533,18 @@ fn retention_of(tp: &Template, saves: &[Save]) -> Value {
         }
     }
     let ends: Vec<i64> = saves.iter().map(|s| s.last).collect();
-    let (mut deleted, mut unsafe_, mut held) = (0u64, 0u64, 0usize);
+    // of each burst its opens as they began, each with the first end of it and those after it
+    let mut opens: Vec<Vec<(i64, i64)>> = vec![vec![]; saves.len()];
+    let mut closed: HashMap<u32, i64> = HashMap::default();
+    for u in touches {
+        opens[save_of[&u.path] as usize].push((u.first, u.last));
+        closed.entry(u.path).and_modify(|e| *e = (*e).max(u.last)).or_insert(u.last);
+    }
+    for o in &mut opens {
+        o.sort_unstable();
+        (1..o.len()).rev().for_each(|i| o[i - 1].1 = o[i - 1].1.min(o[i].1));
+    }
+    let (mut deleted, mut unsafe_, mut untold, mut held) = (0u64, 0u64, 0u64, 0usize);
     let mut dead: HashSet<usize> = HashSet::default();
     let mut removes = tp.removes.clone();
     removes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| tp.paths[a.1 as usize].cmp(&tp.paths[b.1 as usize])));
@@ -2537,7 +2552,8 @@ fn retention_of(tp: &Template, saves: &[Save]) -> Value {
         let k = save_of.get(&p).copied().unwrap_or(-1);
         deleted += 1;
         if !((k + 1) as usize..saves.len()).any(|j| ends[j] <= t) {
-            unsafe_ += 1;
+            let after = closed.get(&p).zip(opens.get(k as usize)).is_some_and(|(&end, o)| o.get(o.partition_point(|x| x.0 < end)).is_some_and(|x| x.1 <= t));
+            if after { untold += 1 } else { unsafe_ += 1 }
         }
         if k >= 0 {
             dead.insert(k as usize);
@@ -2550,6 +2566,10 @@ fn retention_of(tp: &Template, saves: &[Save]) -> Value {
     if unsafe_ > 0 {
         return json!({"verdict": "unsafe", "deleted": deleted, "unsafe": unsafe_,
                       "note": "an earlier save deleted before the next was stable, which contradicts what a checkpoint is for"});
+    }
+    if untold > 0 {
+        return json!({"verdict": "undecided", "consistent": ["keeps", "unsafe"], "deleted": deleted, "unsafe": 0, "untold": untold,
+                      "settles": "a trace whose saves are further apart than one lasts: files were written between a deleted one and its deletion with no such pause, and whether they were the next save's their times do not say"});
     }
     json!({"verdict": "keeps", "n": held, "deleted": deleted, "unsafe": 0})
 }
@@ -2607,7 +2627,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     // it took holds one save, the one before gone only as the next, whole, took its name
     let mine: HashSet<u32> = per_path.keys().copied().collect();
     let over: Vec<(usize, u32)> = tp.over.iter().filter(|(p, _)| mine.contains(p)).map(|(_, to)| *to).collect();
-    let mut retention = retention_of(tp, &saves);
+    let mut retention = retention_of(tp, &saves, &touches);
     if retention["deleted"] == 0 && !over.is_empty() {
         retention = json!({"verdict": "keeps", "n": 1, "deleted": over.len(), "unsafe": 0});
     }
@@ -3546,6 +3566,9 @@ fn kind_lines(s: &Value) -> Vec<String> {
             if rt["verdict"] == "keeps" {
                 line += &format!(" {}", rt["n"]);
             }
+            if rt["verdict"] == "undecided" {
+                line += &format!(" ({} file(s) deleted after others of the same burst were written); settles: {}", rt["untold"], py(&rt["settles"]));
+            }
             if rt["unsafe"].as_u64().unwrap_or(0) > 0 {
                 line += &format!(" ({} file(s) deleted before the next save was stable)", rt["unsafe"]);
             }
@@ -4192,6 +4215,44 @@ mod tests {
             let v: Vec<usize> = (0..4000).map(|_| if r(2) == 0 { r(100) } else { r(1000) }).collect();
             assert_eq!(skew_of(&v)["verdict"], "skewed", "seed {seed}: {}", skew_of(&v));
         }
+    }
+
+    /// The same bytes again are a size per path only where a size drawn at each open would
+    /// seldom agree so (RC5, 2026-12-30): of two sizes in even parts, one repeat agrees half the time.
+    #[test]
+    fn a_deletion_among_saves_too_near_to_tell_apart_is_not_unsafe() {
+        // six saves of two files, each deleted once the next is written, a pause of a file's length
+        // between saves: one burst (RC5: `unsafe`, 10 file(s) deleted before the next was stable)
+        let save = |calls: &mut Vec<(u32, String)>, s: usize, pause: usize| {
+            for r in 0..2 {
+                calls.push((100, open_w(&format!("c/s{s}/r{r}.pt"), 3, "")));
+                calls.extend((0..4).map(|_| (100, format!("write(3</d/c/s{s}/r{r}.pt>, \"x\"..., 4096) = 4096"))));
+                calls.push((100, format!("close(3</d/c/s{s}/r{r}.pt>) = 0")));
+            }
+            calls.extend((0..pause).map(|_| (100, "stat(\"/d/other\", {}) = 0".to_string())));
+        };
+        let gone = |calls: &mut Vec<(u32, String)>, s: usize| calls.extend((0..2).map(|r| (100, format!("unlink(\"/d/c/s{s}/r{r}.pt\") = 0"))));
+        let of = |pause: usize| {
+            let mut calls = vec![];
+            for s in 0..6 {
+                save(&mut calls, s, pause);
+                if s > 0 {
+                    gone(&mut calls, s - 1);
+                }
+            }
+            bulk_sites(&calls)[0]["retention"].clone()
+        };
+        let r = of(3);
+        assert_eq!((&r["verdict"], &r["untold"], &r["unsafe"]), (&json!("undecided"), &json!(10), &json!(0)), "{r}");
+        assert_eq!(of(60), json!({"verdict": "keeps", "n": 1, "deleted": 10, "unsafe": 0}));
+        // deleted before anything else was written: unsafe, near or far
+        let mut calls = vec![];
+        for s in 0..3 {
+            save(&mut calls, s, 3);
+            gone(&mut calls, s);
+        }
+        let r = bulk_sites(&calls)[0]["retention"].clone();
+        assert_eq!(r["verdict"], "unsafe", "{r}");
     }
 
     #[test]

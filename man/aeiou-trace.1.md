@@ -304,7 +304,8 @@ another name and renamed over the one before it, `replaced`, is not either), the
 *retention*, from its unlinks: `kept` (nothing deleted), `keeps` N (saves deleted only once
 a later one was stable; N the most held after a deletion, and 1 where each save replaced the
 one before it by a rename), or `unsafe` (a save deleted
-before the next was stable); *label*, `checkpoint` or `output`, which a rewrite or a read
+before the next was stable), undecided where saves so near one another that a burst holds
+several may have been the later one; *label*, `checkpoint` or `output`, which a rewrite or a read
 after the first write decides as `output` and nothing in a trace decides as `checkpoint`,
 with the evidence that supports it listed; and *size*. A *within* site is one open read at
 eight or more offsets in more than one run (an index traversal), or, where the template has

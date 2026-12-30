@@ -1128,3 +1128,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The unit test failed before (traced, write_then_read) and passes after
   (undecided, no_read_after_write). One golden digest, two keys read and then written in one
   open, updated.
+
+## 95. A checkpoint's deletions were called unsafe where its saves were too near one another to tell apart
+
+- **Where:** runner/aeiou/src/digest.rs, retention_of
+- **Found by:** Digests of simulated checkpoints: ranks, files, saves kept, and the pause
+  between saves varied.
+- **Defect:** Saves a pause shorter than a save apart are read as one burst. Each file deleted
+  after the next save was written was then deleted before any later burst, and the digest said
+  `unsafe`, which contradicts a checkpoint, in every such trace.
+- **Fix:** Undecided where other files of the deleted file's burst were opened after it closed
+  and were closed before its deletion, with what would settle it.
+- **Evidence:** The unit test failed before and passes after; the two simulated checkpoints with
+  short pauses, unsafe in 12 of 12 seeds before, are undecided, and the six others are
+  unchanged.
