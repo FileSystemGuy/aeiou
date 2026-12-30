@@ -73,7 +73,6 @@ def session(requests, T):
             for gc, tc in who[path[d - 1]].items():
                 if gc in seen:
                     continue
-                seen.add(gc)
                 if gc == g:
                     c = "own"
                 elif gc in anc:
@@ -81,6 +80,8 @@ def session(requests, T):
                 else:
                     c = "finished" if end[gc] <= (start[g] if g != -1 else t) else "concurrent"
                 depth.setdefault(c, d)
+                if c != "concurrent" or gc not in anc:       # an enclosing agent's earlier requests may share less
+                    seen.add(gc)
             if "own" in depth:
                 break
         m1 = depth.get("own", 0)

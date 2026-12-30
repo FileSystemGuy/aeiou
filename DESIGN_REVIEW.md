@@ -14318,9 +14318,14 @@ branch running beside it.
 | | Blocks | Own agent | Ancestor adds | Finished branch adds | Concurrent branch adds | Shared with nothing |
 |---|---|---|---|---|---|---|
 | Main agent, 56,798 requests | 278.3 M | 98.76 % | 0 | 0.009 % | 0.003 % (13 requests) | 1.2 % |
-| Sub-agents, 42,029 requests | 59.8 M | 93.94 % | 0.12 % | 1.28 % | 0.76 % (865 requests) | 3.9 % |
+| Sub-agents, 42,029 requests | 59.8 M | 93.94 % | ~~0.12 %~~ 0.55 % | ~~1.28 %~~ 1.08 % | ~~0.76 %~~ 0.52 % (865 requests) | 3.9 % |
 
-All together a concurrent branch supplies 0.14 % of the blocks and a finished one 0.23 %. Of the
+*(Corrected 2026-12-30, RC4: where an enclosing agent had sent the prefix's start before the spawn
+and more of it after, the script credited the start to a finished branch or one running beside; it
+is the ancestor's. Struck numbers below and above are the ones before; own, the total shared, and what
+follows from them did not move.)*
+
+All together a concurrent branch supplies ~~0.14 %~~ 0.09 % of the blocks and a finished one ~~0.23 %~~ 0.20 %. Of the
 865 sub-agent requests that take from a concurrent branch, 511 are a group's first request (30 %
 of the groups), a median of 316 blocks of a 525-block prompt, the size of a shared tools and
 system prompt; the other 354 share nothing with their own group before (another model, or a
@@ -14344,7 +14349,7 @@ these blocks are shared, whichever request arrives first computing them and the 
 them; (2) the task its parent wrote for it, its own, every block from here on its own; (3) its
 own history, replies and tool results, appended turn by turn, the part that grows. The parent's
 conversation is not in it; a forked sub-agent, which opens with the parent's whole chain, is the
-exception (the table's "ancestor adds", 0.12 % of the sub-agents' blocks). Position decides what
+exception (the table's "ancestor adds", ~~0.12 %~~ 0.55 % of the sub-agents' blocks). Position decides what
 is shared: a key covers everything before its block, so the common text is shared only because
 it comes first. The main agent's chain has the same shape, with its own opening, the abstract's
 other fixed prefix. Where intermediate results do move (up to the parent as a tool result, down
@@ -14352,7 +14357,7 @@ in the task a parent writes for a later sub-agent, sideways through a file one w
 another reads), they land in the middle or at the tail of the receiver's chain, past what is its
 own, and so make no shared key: for the cache they are not there. Not explained: 354 of the 865
 requests that take from a concurrent branch are not their group's first, and a few share far
-more than a system prompt (90th percentile 2,050 blocks, the largest 13,511); 0.08 % of the
+more than a system prompt (90th percentile ~~2,050~~ 1,572 blocks, the largest ~~13,511~~ 2,536); ~~0.08 %~~ 0.04 % of the
 blocks. ~~The script needs a test in `builder/tests/test_kits.py` before it is committed.~~ Tested
 the same day (`test_prefix_source_credits_a_shared_prefix_to_own_ancestor_finished_and_concurrent_in_layers`,
 one session with every class, each row derived by hand), the script made functions for it, the
@@ -14513,7 +14518,7 @@ lane after the request that spawns the batch, so entries a lane reads were all s
 began. *The form proposed was `x @ i`* and it cannot be used: a lane's prompt is carried by
 `prev`, and `@` may not reach a binding that reads `prev` (V31). Groups (contract 0.17) do it
 with no change to the contract or the runner. *Dropped, with the numbers:* a sub-agent's blocks
-from a sub-agent already finished (1.28% in the corpus) and from one running beside it (0.76%);
+from a sub-agent already finished (~~1.28%~~ 1.08% in the corpus) and from one running beside it (~~0.76%~~ 0.52%);
 the shared tools-and-system prefix is kept. *What moved,* old to new, one GPU:
 
 | case, seed | files written | chunks read | fingerprint |

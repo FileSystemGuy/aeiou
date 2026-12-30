@@ -620,9 +620,10 @@ chunk file 3,145,728 bytes with no header; G3 a 2 GB directory, G4 6 GB):
   session had sent, a sub-agent's beside it included. Each agent's prompts are a timeline group
   of their own (the session, the batch, the member), and the main agent's count is taken on its
   own lane at the spawn, so nothing a lane asks for depends on when a lane beside it ran. The
-  corpus (`kit/prefix_source.py`): a sub-agent's blocks are 93.94% its own and 0.12% an
-  ancestor's; the 1.28% from a sub-agent already finished and the 0.76% from one running are
-  not modelled. Both abstracts drew another sample (the cases' READMEs); no contract change.
+  corpus (`kit/prefix_source.py`): a sub-agent's blocks are 93.94% its own and ~~0.12%~~ 0.55% an
+  ancestor's; the ~~1.28%~~ 1.08% from a sub-agent already finished and the ~~0.76%~~ 0.52% from one running are
+  not modelled (corrected 2026-12-30: the script credited an ancestor's part to the others).
+  Both abstracts drew another sample (the cases' READMEs); no contract change.
 - *The main agent's shared prefix and its prefix breaks* (brief item 74, 2026-12-07 and 12-08;
   `DESIGN_REVIEW.md` §3.100, "Item 74: the main agent's shared prefix and its prefix breaks"): the
   main agent's shared prefix is `mb` blocks, its tools and system prompt, the same in every

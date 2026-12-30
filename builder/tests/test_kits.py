@@ -2080,6 +2080,13 @@ def test_prefix_source_credits_a_shared_prefix_to_own_ancestor_finished_and_conc
     assert (T["main", "requests"], T["main", "blocks"], T["main", "own"], T["main", "req_nothing_shared"]) == (6, 23, 10, 3)
     assert (T["sub", "ancestor"], T["sub", "finished"], T["sub", "concurrent"], T["sub", "req_concurrent"], T["sub", "req_concurrent_only"]) == (21, 1, 4, 3, 1)
     assert ps.measure(p)[1]["sessions"] == 2
+    # an enclosing agent that sent the prefix's start before the spawn and the whole after it is both: what it had sent
+    # is the ancestor's, and only the rest a concurrent branch's (RC4: the whole was the concurrent one's)
+    both = [_preq(0, [1, 2, 3]), {"type": "subagent", "requests": [_preq(1, [7]), _preq(3, [1, 2, 3, 4, 5, 6])]}, _preq(2, [1, 2, 3, 4, 5])]
+    q = tmp_path / "both.jsonl"
+    q.write_text(json.dumps({"requests": both}) + "\n")
+    r = ps.measure(q)[0][-1]
+    assert (r.own, r.ancestor, r.finished, r.concurrent) == (0, 3, 0, 2)
     out = _run(KV / "prefix_source.py", p)
     assert out.returncode == 0, out.stderr
     assert "('sub', 'concurrent') 4" in out.stdout and "sessions 2" in out.stdout
