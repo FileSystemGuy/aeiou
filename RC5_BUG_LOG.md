@@ -704,3 +704,19 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** options::a_coordinator_and_no_ranks_is_refused fails before (the run went on)
   and passes after; capture's refusal is in
   trace_tool::an_option_of_the_trace_tool_with_no_effect_says_so.
+
+## 60. an option that changed nothing gave the run another workload id
+
+- **Where:** runner/aeiou/src/main.rs run_checked (time_scale, rank_rotate)
+- **Found by:** The workload id of runs with one fingerprint, each identity option given a value
+  that has no effect.
+- **Defect:** --time-scale on an abstract with no compute and no trace, and --rank-rotate K
+  where K is 0 modulo the hosts (any K on one host), gave the same run another id, so equal
+  results did not compare.
+- **Fix:** The canonical value goes into the identity (1; K modulo the hosts) and a warning says
+  so. A warning, not RC3 107's refusal, since the QUICKSTART and the kits give --time-scale 0 to
+  any abstract. Defaults keep their ids and no committed lock holds either option, so no
+  published number moves.
+- **Evidence:** options::a_time_scale_of_no_compute_is_the_workload_at_1 and
+  cases::a_rotation_that_rotates_nothing_is_the_same_workload fail before (another id) and pass
+  after.

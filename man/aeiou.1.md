@@ -692,7 +692,8 @@ turns it off, and the last one on the line wins.
 - **--time-scale** *X*
 
   Multiply every `compute` sleep by *X*; 0 runs the I/O back to back. Default 1.
-  Refused for an abstract with a `timeline`, whose planned clock is the workload.
+  Refused for an abstract with a `timeline`, whose planned clock is the workload. For one
+  with no `compute` it changes nothing: the run is the workload at 1, and a warning says so.
   *Layered.*
 
 **io_uring**
@@ -773,6 +774,7 @@ turns it off, and the last one on the line wins.
 - **--rank-rotate** *K*
 
   Run the GPU range of rank `(rank + K) mod ranks`, so each host reads what another wrote.
+  *K* is taken modulo the ranks; with one rank it changes nothing, and a warning says so.
   Default 0. *Layered.*
 
 **Checks**

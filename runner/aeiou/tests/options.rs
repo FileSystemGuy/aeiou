@@ -654,6 +654,25 @@ fn a_dry_run_writes_over_no_file_it_reads_and_no_output_of_its_own() {
     assert_eq!(run(&[("--metrics-json", &new)]).0, Some(0), "its own output, again");
 }
 
+/// RC5: `--time-scale` of an abstract with no compute gave the same run another identity. Taken, since
+/// `--time-scale 0` is given to any abstract, as the workload at 1, and said.
+#[test]
+fn a_time_scale_of_no_compute_is_the_workload_at_1() {
+    let d = tmpdir("still");
+    let run = |ast: &str, scale: &str| {
+        let res = crate::common::results("options", &format!("still-{ast}-{scale}"));
+        let p = d.join(format!("{ast}.ast.json"));
+        let body = if ast == "c" { r#"{"compute": {"ns": 1000}}"# } else { r#"{"barrier": {"scope": "global"}}"# };
+        std::fs::write(&p, format!(r#"{{"ast": "0.36", "name": "{ast}", "actors": {{"gpu": {{"body": [{body}]}}}}}}"#)).unwrap();
+        let (ok, text, err) = out(Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&p).args(["--replicas", "1", "--no-drop-caches", "--time-scale", scale]).arg("--root").arg(d.join("root")).arg("--results").arg(res.prefix()).env_remove("AEIOU_CONFIG"));
+        assert!(ok, "{text}{err}");
+        (res.json()["options"]["time_scale"].as_f64().unwrap(), text.contains(&format!("--time-scale {scale} changes nothing: the abstract has no compute to scale; the run is the workload at 1")))
+    };
+    assert_eq!(run("b", "0"), (1.0, true));
+    assert_eq!(run("b", "1"), (1.0, false));
+    assert_eq!(run("c", "0"), (0.0, false));
+}
+
 /// RC5: an address and no `--ranks` was taken in silence, so each host of a run started by hand did
 /// the whole workload alone and called it good. The launcher gives `--ranks 1` for one host.
 #[test]

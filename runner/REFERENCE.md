@@ -3642,6 +3642,11 @@ timeline, `--stale-window` with none of `order: run` (a lock's stays, out of the
 follows; and, the command line's alone, `--expect-dataset-id` with no dataset and `dry-run`'s
 `--instances` with no measured group in a timeline, refused. `--defer-taskrun` against `--sqpoll` is checked after that.
 
+Two identity options that change nothing are taken at the value that says so, with a warning, so
+the workload keeps one id (2026-12-30, RC5): `--time-scale` of an abstract with no `compute` and no
+`trace` is the default's (`--time-scale 0` is given to any abstract, to run its I/O back to back),
+and `--rank-rotate` is taken modulo the ranks. A lock's own value is the lock's, and is left.
+
 **Values.** An empty value from the environment or the file (`AEIOU_ROOT=`, `root = ""`,
 `AEIOU_CONFIG=`) is a usage error naming the variable or key, as `--root ""` is clap's; an
 empty root had been the working directory. Arguments and variables are read as the process

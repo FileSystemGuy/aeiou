@@ -2007,6 +2007,23 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             _ => case_holds(case, name, &a.rank_rotate, Some(0), &from)?,
         }
     }
+    // a workload has one id: a value that scales or rotates nothing is the default (or the lock's),
+    // said and not refused, `--time-scale 0` being given to any abstract to run its I/O back to back
+    // (RC5 review: each gave another workload id to the same run). A lock's own value is the lock's.
+    let compute = !loaded.traces.is_empty() || loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Compute { .. }));
+    let still = a.time_scale;
+    if !compute && layers.given("time-scale") {
+        a.time_scale = case_value(a.case.as_ref(), "time_scale", None, Some(1.0))?.unwrap_or(1.0);
+        if a.time_scale != still {
+            layers.warnings.push(format!("--time-scale {still} changes nothing: the abstract has no compute to scale; the run is the workload at {}", a.time_scale));
+        }
+    }
+    if layers.given("rank-rotate") {
+        if a.ranks == 1 && a.rank_rotate != 0 {
+            layers.warnings.push(format!("--rank-rotate {} changes nothing: one host has no other's range to run", a.rank_rotate));
+        }
+        a.rank_rotate = a.rank_rotate.rem_euclid(a.ranks);
+    }
     for name in a.hooks.keys() {
         if !loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Hook { name: h, .. } if h == name)) {
             aeiou::usage!("--hook {name}: the abstract calls out no hook `{name}`");

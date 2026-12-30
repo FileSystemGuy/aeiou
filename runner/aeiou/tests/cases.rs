@@ -1369,3 +1369,25 @@ fn a_lock_judges_a_lower_layers_value_only_where_the_run_uses_it_and_names_the_l
     let (code, _, err) = run(("AEIOU_THREADS", "1"), &["--time-scale", "0.5"]);
     assert!(code == 2 && err.contains("locks time_scale at 1") && !err.contains("from env"), "{err}");
 }
+
+/// RC5: `--rank-rotate 1` of one host, and `--rank-rotate 2` of two, gave the run another workload id.
+/// (`--time-scale` of an abstract with no compute: `tests/options.rs`.)
+#[test]
+fn a_rotation_that_rotates_nothing_is_the_same_workload() {
+    let t = tree(json!({"k": {"default": 2}}), json!({}));
+    let r = t.root.display().to_string();
+    assert_eq!(t.aeiou("datagen", &["--root", &r]).0, 0);
+    let run = |more: &[&str]| {
+        let (code, out, err) = t.aeiou("run", &[&["--replicas", "1", "--root", &r, "--no-drop-caches"], more].concat());
+        assert_eq!(code, 0, "{more:?}: {err}");
+        out
+    };
+    let own = id_of(&run(&[]));
+    for k in ["1", "2", "-1"] {
+        let out = run(&["--rank-rotate", k]);
+        assert_eq!(id_of(&out), own, "{k}");
+        assert!(out.contains(&format!("WARNING: --rank-rotate {k} changes nothing: one host has no other's range to run")), "{out}");
+    }
+    // a scale of compute there is stays another workload
+    assert_ne!(id_of(&run(&["--time-scale", "0"])), own);
+}
