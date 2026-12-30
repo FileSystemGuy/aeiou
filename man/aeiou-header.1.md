@@ -73,5 +73,6 @@ aeiou-header --format "$(jq -c .datasets.train.format train.ast.json)" --rows 16
 
 **aeiou**(1), **aeiou-datagen**(1), **aeiou-abstract**(7).
 
-The decision and its reasoning: `DESIGN_REVIEW.md` §3.70 (revised 2026-10-12); the HDF5
+The documents named here are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not in the release
+tarball. The decision and its reasoning: `DESIGN_REVIEW.md` §3.70 (revised 2026-10-12); the HDF5
 format class: `builder/REFERENCE.md` §6.

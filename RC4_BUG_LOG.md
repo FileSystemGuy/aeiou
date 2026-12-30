@@ -883,3 +883,14 @@ number is not here until the user has accepted it.
   below the block.
 - **Fix:** The block says it, with the sudo line that finds the binary and --no-drop-caches.
 - **Evidence:** By reading; the_guides_commands_have_every_value_they_need passes.
+
+## 70. No shipped page said what the lines of a run's report mean
+
+- **Where:** man/aeiou.1.md, THE RUN'S REPORT; the last section of every page
+- **Found by:** Looking up step delay, stall/take, io-time, and tasks peak in the tarball's
+  pages.
+- **Defect:** The terms were in no page, and the pages cited files by path that the tarball does
+  not hold.
+- **Fix:** Aeiou(1) gives each line's meaning and unit, and every page that cites such files
+  says they are in the repository, with its address.
+- **Evidence:** tests/man.rs and test_man.py pass.

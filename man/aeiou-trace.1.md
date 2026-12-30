@@ -1257,6 +1257,7 @@ aeiou-trace metrics /local/cap-n1/trace.txt --root /mnt/data -o n1.metrics.json
 **aeiou-abstract**(7), **strace**(1). `CAPTURE.md`, the trace owner's guide in the release
 tarball.
 
-The reference: `builder/REFERENCE.md` §7 (the tool, the tolerances, the capture kits),
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `builder/REFERENCE.md` §7 (the tool, the tolerances, the capture kits),
 `runner/REFERENCE.md` §10 (the definitions of the metrics) and §13 (the `trace` node and
 its file).

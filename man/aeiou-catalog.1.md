@@ -240,6 +240,7 @@ aeiou-catalog describe --params-file cases/npy-8mib/params.json --no-shapes npy_
 
 **aeiou**(1), **aeiou-build**(1), **aeiou-params**(1), **aeiou-trace**(1).
 
-The layout and the reasoning: `workloads/README.md`, `DESIGN_REVIEW.md` §3.66 (the
+The documents named here are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not in the release
+tarball. The layout and the reasoning: `workloads/README.md`, `DESIGN_REVIEW.md` §3.66 (the
 descriptions: §3.76); the tool:
 `builder/REFERENCE.md` §8. `python -m aeiou.catalog` is the same program.

@@ -204,6 +204,7 @@ aeiou-launch -f hosts -- aeiou-datagen workloads/input-pipeline/stream/tfrecord/
 **aeiou**(1), **aeiou-build**(1), **aeiou-launch**(1), **aeiou-params**(1), **aeiou-config**(5),
 **aeiou-abstract**(7).
 
-The reference: `builder/REFERENCE.md` §6 (the format classes and this tool),
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `builder/REFERENCE.md` §6 (the format classes and this tool),
 `runner/REFERENCE.md` §5 (the payload and the manifest), `schema/README.md` §2 (the
 container layout) and §6 (the manifest).

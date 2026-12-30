@@ -224,5 +224,6 @@ The last line turns off, for this run, the cold requirement the file turned on.
 
 **aeiou**(1), **aeiou-datagen**(1), **aeiou-launch**(1).
 
-The reference: `runner/REFERENCE.md` §14 (the layers) and §15 (usage errors);
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `runner/REFERENCE.md` §14 (the layers) and §15 (usage errors);
 `DESIGN_REVIEW.md` §3.60 for the reasoning.

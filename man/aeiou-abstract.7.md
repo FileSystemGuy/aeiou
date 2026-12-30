@@ -378,7 +378,8 @@ a namespace root may not lie inside a dataset root.
 **aeiou**(1), **aeiou-build**(1), **aeiou-params**(1), **aeiou-datagen**(1),
 **aeiou-trace**(1).
 
-The reference: `schema/README.md` (the contract: form, vocabulary, rules, positional
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `schema/README.md` (the contract: form, vocabulary, rules, positional
 semantics, manifests, parameter files, version history); `runner/REFERENCE.md` §2 (the
 hash functions, the permutation, the `consume` position, `x @ i`, the fingerprint);
 `builder/REFERENCE.md` §1 (the authoring API); `ABSTRACTS.md` (the workloads as written and

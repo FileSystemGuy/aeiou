@@ -167,5 +167,6 @@ if __name__ == "__main__":
 **aeiou**(1), **aeiou-params**(1), **aeiou-datagen**(1), **aeiou-trace**(1),
 **aeiou-abstract**(7).
 
-The reference: `builder/REFERENCE.md` (writing an abstract, §1; the discipline, §2; what
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `builder/REFERENCE.md` (writing an abstract, §1; the discipline, §2; what
 fails where, §3; reproducible builds, §4). The committed scripts: `workloads/**/*.py`, outside the `kit/` directories.

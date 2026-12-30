@@ -237,5 +237,6 @@ aeiou-params lock workloads/input-pipeline/map/npy-per-sample/cases/unet3d-h100 
 **aeiou**(1), **aeiou-build**(1), **aeiou-datagen**(1), **aeiou-trace**(1),
 **aeiou-abstract**(7).
 
-The reference: `schema/README.md` §8 (the form and the rules), `builder/REFERENCE.md` §5
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `schema/README.md` §8 (the form and the rules), `builder/REFERENCE.md` §5
 (the tool). `python -m aeiou.params` is the same program.

@@ -1086,6 +1086,91 @@ summed over instances. Histograms of bytes use quarter-octave buckets.
 say that the parameters in effect leave the workload nothing to do, as a step count or a batch of
 0 does. The abstract declares no bound for them, so the run is not refused.
 
+In the order printed, each line where the run has it. With several hosts each host prints its own
+report, and rank 0 the sum of all under `--- all N hosts`, whose fingerprint is the one to compare.
+
+- **elapsed** *S* **threads** *N*
+
+  Seconds from the start gate to the last op of this host, and the runner's threads.
+- **ops** … **read** … **written** … (*N* ops/s, …/s read, …/s written)
+
+  What was issued, in binary units (`MiB` is 2^20 bytes), and the same over `elapsed`.
+- **by kind:** *KIND*=*N* …
+
+  The operations of each kind.
+- **measured groups** (D: sum/p50/p90/p99/max; …)
+
+  A `group` the abstract measures: D is its duration, `n` its judged instances, `window p99` the
+  worst ten-minute window's, `p99 bound (95 %)` the value the true p99 is under at 95 %
+  confidence, `added` what an instance took past its D on the demand clock, and `late` the share
+  of D that is this host's lateness and not the storage's.
+- **count** *NAME*, **recompute**, **caches at W**, **caches at the end**
+
+  A timeline's own tallies: what a `count` statement counted; the compute that replaced data
+  storage did not give; and how full each emulated cache was, in bytes or, of a cache that is
+  counted, in entries (blocks or chunks), when the measured window opened (W) and at the end.
+- **timeline edge waits**, **timeline series**, **timeline staging**, **timeline evictions**
+
+  Ops that waited for another lane's; the peaks over the run's seconds; the emulated staging
+  buffer's peak and the drops the application would have made; and the eviction batches, those past the next
+  batch's planned start apart.
+- **timeline lateness**
+
+  How long after an op was ready the runner handed it over: the host's fault, not the storage's. A
+  high one means that this client is overloaded.
+- **timeline lag**
+
+  How far behind its plan each lane ended: the storage was slower than the planned times.
+- **latency** (mean/p50/p99/max; …)
+
+  Each kind's time from the call to its answer, as the application sees it.
+- **phase** *NAME* **ops**= **read**= **written**= **io-time**= [**wall**=] [**cpu**=]
+
+  The same per phase the abstract names. `io-time` is the ops' latencies summed over every thread,
+  so it passes `elapsed` where ops overlap; `wall` is the phase's first op to its last; `cpu` the
+  threads' user and system time.
+- **result.emit.** *NAME* **=** *V*, **hook** *NAME* **calls**= **time**=
+
+  A value the abstract computes, and the commands bound with **--hook**.
+- **compute** … **io-time** … **barriers** *N* (**waited** …) **takes** *N* **puts** *N* **expected-errors** *N*
+
+  `compute`: the emulated compute, before **--time-scale**. `barriers`: the barriers passed and the time spent in
+  them, summed over the instances. `takes`, `puts`: items taken from and put into channels (a batch from a loader is
+  one take). `expected-errors`: calls that failed as the abstract says they may, such as an `ENOENT`
+  of a probed name; any other failure stops the run.
+- **write buffers made:** *BYTES* in *TIME*
+
+  The data generated to be written: this host's CPU, in no operation's latency.
+- **host: tasks peak** … **open files peak** … **io-wq workers peak** … **cpu** … **maxrss** … **faults** …
+
+  The runner's process: its most threads and its most open files at once, the kernel's `io_uring`
+  worker threads, its CPU time, its largest resident memory, and its page faults.
+- **mount** …, **rpcs** *N*: *CALL*=*N* (*T* rtt) …
+
+  The mount holding the storage under test, and on NFS the calls sent over the run with their mean round trip,
+  those of every process on this host.
+- **barrier releases** *N*
+
+  Several hosts: the time a barrier's release takes from rank 0 to a host.
+- **object retries** *N*
+
+  Requests to an object store that were sent again.
+- **takes:** *N* per instance …; **stall/take**; **busy**
+
+  An instance is an emulated GPU, and a take its wait for the next batch: `stall/take` is
+  that wait, `busy` the compute's share of compute and wait (1.000: storage never held the GPU up). The table gives both by
+  steps, so that the start, when the loader is filling, can be left out.
+- **step compute**, **step delay**, **slowest delays**
+
+  A step runs from one take to the next. Its compute is as slept, so a spread there is this host's; its
+  delay is from the end of its compute to the next batch in hand (a barrier's wait included), the
+  storage's part of the step.
+- **fingerprint** *HEX*, **demand** *HEX*
+
+  What was executed, whatever its order: equal to `aeiou dry-run`'s with the same options (of a
+  timeline ordered by the run, to `aeiou dry-run --order`'s of that run), and checked by
+  **--expect-fingerprint**. `demand` is a timeline's demand, checked by **--expect-demand**.
+
 *Percentiles.* Those of op latencies, stalls, step computes and delays, lateness, and barrier
 releases come from histograms of four buckets a factor of two, and each is its bucket's lower
 edge: at most the true one, and at most a fifth under it. Means and maxima are exact, and so are
@@ -1302,7 +1387,8 @@ aeiou dry-run workloads/model-loading/safetensors-load/safetensors_load.ast.json
 **aeiou-build**(1), **aeiou-params**(1), **aeiou-datagen**(1), **aeiou-header**(1), **aeiou-trace**(1),
 **aeiou-launch**(1), **aeiou-config**(5), **aeiou-abstract**(7).
 
-The reference: `runner/REFERENCE.md` (the definitions the runner fixes, §2; `aeiou run`,
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `runner/REFERENCE.md` (the definitions the runner fixes, §2; `aeiou run`,
 §4; the payload and manifest, §5; the coordinator, §6; the backends, §8 and §9; the
 metrics, §10; the limits, §11; the JSON report, §12; the `trace` node, §13; the option
 layers, §14; usage errors, §15; the object engine, §16).

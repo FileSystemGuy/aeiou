@@ -147,5 +147,6 @@ aeiou-launch -f hosts.txt -- aeiou run safetensors_load.ast.json --replicas 1600
 
 **aeiou**(1), **aeiou-datagen**(1), **aeiou-params**(1), **aeiou-config**(5), **pdsh**(1).
 
-The reference: `runner/REFERENCE.md` §6 (the coordinator), §14 (the option layers across
+The documents named here and above by a path are in the repository, <https://github.com/FileSystemGuy/aeiou>, and not
+in the release tarball. The reference: `runner/REFERENCE.md` §6 (the coordinator), §14 (the option layers across
 hosts).
