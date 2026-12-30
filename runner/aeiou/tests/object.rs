@@ -1495,3 +1495,27 @@ fn a_folder_marker_is_the_directory_it_marks() {
     let out = ok(&aeiou(Some(&m), &[&["run", ast, "--replicas", "1"][..], &at, &params].concat()));
     assert!(out.contains("readdir=1"), "{out}");
 }
+
+/// A thread that writes small objects holds one part buffer, and the limits check says what the
+/// writers hold together: each took two, and no line said so (RC3 review: 836 MiB for 64).
+#[test]
+fn a_writer_of_small_objects_holds_one_part_buffer_and_the_limits_say_so() {
+    let m = minio("a_writer_of_small_objects_holds_one_part_buffer_and_the_limits_say_so");
+    let dir = tmpdir("writers");
+    let ast = dir.join("writers.ast.json");
+    std::fs::write(
+        &ast,
+        format!(
+            r#"{{"ast": "0.36", "name": "writers",
+                "namespaces": {{"o": {{"pattern": "o/f{{a}}", "fields": {{"a": "int"}}, "size": "as_written", "seed": 1, "protocol": "s3"}}}},
+                "actors": {{"gpu": {{"body": [{{"let": {{"name": "f", "value": {{"object": {{"namespace": "o", "fields": {{"a": {{"actor": "id"}}}}}}}}}}}}, {}]}}}}}}"#,
+            put_object(4096)
+        ),
+    )
+    .unwrap();
+    let (o, res) = run_at(&m, &m.url, &dir, &ast, "w", &["--replicas", "16"]);
+    let out = ok(&o);
+    assert!(out.contains("limits: part buffers of the objects written at once ~128.00 MiB; memory available "), "{out}");
+    let rss = res.json()["result"]["counters"]["maxrss_bytes"].as_u64().unwrap();
+    assert!(rss < 210 << 20, "{} MiB resident for 16 writers of 4 KiB", rss >> 20);
+}

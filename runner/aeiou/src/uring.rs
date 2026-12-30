@@ -977,9 +977,6 @@ impl Objects {
         use crate::object::{Sink, Step};
         // the buffer is the runner's, taken before the op's clock starts
         let sink = (op.kind == OpKind::Read).then(|| Sink::Owned(self.buffer(op.issue_len() as usize), op.issue_len() as usize));
-        if op.kind == OpKind::Write {
-            crate::object::reserve(op.len as u64);
-        }
         // and a write's bytes made, as on POSIX (`run::issue_timed`)
         let made = (op.kind == OpKind::Write).then(|| crate::object::make(&mut t.a, op));
         t.started = Instant::now();

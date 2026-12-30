@@ -131,7 +131,7 @@ impl Handle {
     }
 }
 
-pub use imp::{block, quiesce, reserve, set_threads, spawn, threads, Parts, Reader, Spawned, Store, Upload};
+pub use imp::{block, quiesce, set_threads, spawn, threads, Parts, Reader, Spawned, Store, Upload};
 
 /// The requests of the process's engine that the store or the connection failed in a way
 /// `object_store` sends again (`runner/REFERENCE.md` §16, *Timeouts and retries*), by cause:
@@ -552,9 +552,10 @@ mod imp {
 
     /// The part buffers of this thread's uploads (an actor's thread, or an event loop's):
     /// buffers of the run's part size, filled by the writes and handed to the store, each
-    /// coming back here when the store lets go of it. A write fills a buffer the runner
-    /// allocated and faulted before the op's clock started (`reserve`), as a POSIX write's
-    /// comes from the pre-faulted ring (`run::Ring`): an op is charged only its API.
+    /// coming back here when the store lets go of it. A write's bytes are made before the op's
+    /// clock (`make`), and a buffer the pool lacks is allocated and faulted there, one when the
+    /// write needs one (`limits.rs` estimates them), as a POSIX write's comes from the
+    /// pre-faulted ring (`run::Ring`): an op is charged only its API.
     type Pool = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
 
     thread_local! {
@@ -596,20 +597,6 @@ mod imp {
         let home = POOL.with(|p| p.clone());
         let v = home.lock().unwrap().pop();
         Part { v: v.filter(|v| v.len() == n).unwrap_or_else(|| new_part(n)), len: 0, home }
-    }
-
-    /// Before the clock of a write of `len` bytes to an object: this thread's pool holds the
-    /// part buffers it can fill.
-    pub fn reserve(len: u64) {
-        let n = super::part_size() as usize;
-        let want = (len as usize).div_ceil(n) + 1;
-        POOL.with(|p| {
-            let mut p = p.lock().unwrap();
-            p.retain(|v| v.len() == n);
-            while p.len() < want {
-                p.push(new_part(n));
-            }
-        });
     }
 
     /// The parts a write filled, to `send` before it returns.
@@ -1341,30 +1328,29 @@ mod imp {
         /// A part that cannot be made (a container writer that drifted from its layout, a
         /// datagen stopping) sends nothing more and is never completed: the upload is
         /// aborted, so no object is left with zeros where the part was (RC1 review).
-        /// A write fills part buffers made before its clock (`reserve`), and a part the store
-        /// has let go of is filled again: no allocation or page fault inside a write's latency
-        /// (RC1 review).
+        /// A write takes the part buffers its bytes need and no more (RC3 review: a second one was
+        /// made for every writing thread, 8 MiB resident beside an object of 4 KiB), and a part the
+        /// store has let go of is filled again (RC1 review).
         #[test]
-        fn a_part_buffer_is_made_before_the_write_and_filled_again() {
+        fn a_write_takes_the_part_buffers_it_needs_and_they_are_filled_again() {
             let n = super::super::part_size() as usize;
             let s3 = AmazonS3Builder::new().with_bucket_name("b").with_region("us-east-1").with_endpoint("http://127.0.0.1:9").with_allow_http(true).build().unwrap();
             let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part: n, buf: None, written: 0, multi: None, parts: 0 };
             let pooled = || POOL.with(|p| p.lock().unwrap().iter().map(|v| v.as_ptr() as usize).collect::<Vec<_>>());
-            reserve(n as u64 + 1);
-            let made = pooled();
-            assert_eq!(made.len(), 3);
-            let parts = up.fill(0, n as u64 + 1, &mut |_, b| b.fill(7)).unwrap();
-            assert_eq!(parts.0.len(), 1);
-            // the full part and the one being filled are the pool's, not new
-            assert_eq!(pooled().len(), 1);
-            assert!(made.contains(&(parts.0[0].as_ref()[0].as_ptr() as usize)));
-            assert!(made.contains(&(up.buf.as_ref().unwrap().v.as_ptr() as usize)));
-            // the store done with the part, it is back
+            up.fill(0, 4096, &mut |_, b| b.fill(7)).unwrap();
+            let first = up.buf.as_ref().unwrap().v.as_ptr() as usize;
+            assert!(pooled().is_empty(), "one buffer for 4 KiB, and none beside it");
+            // to the end of the part, and one byte of a second
+            let parts = up.fill(4096, n as u64 - 4095, &mut |_, b| b.fill(7)).unwrap();
+            assert_eq!((parts.0.len(), pooled().len()), (1, 0));
+            assert_eq!(parts.0[0].as_ref()[0].as_ptr() as usize, first);
+            let made = [first, up.buf.as_ref().unwrap().v.as_ptr() as usize];
+            // the store done with the part, it is back, and the next one filled
             drop(parts);
-            assert_eq!(pooled().len(), 2);
-            assert!(pooled().iter().all(|p| made.contains(p)));
-            reserve(1);
-            assert_eq!(pooled().len(), 2, "no buffer made where the pool has them");
+            assert_eq!(pooled(), [first]);
+            let parts = up.fill(n as u64 + 1, n as u64, &mut |_, b| b.fill(7)).unwrap();
+            assert!(pooled().is_empty() && made.contains(&(up.buf.as_ref().unwrap().v.as_ptr() as usize)));
+            drop(parts);
             // the last part, handed to the store on another thread (a worker under `--s3 async`,
             // which runs the close) and let go of there, is back in the pool it was taken from
             let up = std::thread::spawn(move || {
@@ -1372,7 +1358,7 @@ mod imp {
                 assert_eq!(POOL.with(|p| p.lock().unwrap().len()), 0, "nothing takes a part from a worker's pool");
             });
             up.join().unwrap();
-            assert_eq!(pooled().len(), 3);
+            assert_eq!(pooled().len(), 2);
             assert!(pooled().iter().all(|p| made.contains(p)));
         }
 
@@ -1514,8 +1500,6 @@ mod imp {
     pub fn quiesce(_: std::time::Duration) -> bool {
         true
     }
-
-    pub fn reserve(_: u64) {}
 
     pub enum Parts {}
 

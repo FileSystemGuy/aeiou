@@ -119,6 +119,12 @@ fn what_does_not_fit_names_its_limit() {
     let l = Limits { need: Need { lane_buffers: 16 << 30, ..Default::default() }, memory: Some(8 << 30), ..fits.clone() };
     assert!(l.problems().iter().any(|s| s.contains("16.00 GiB of buffers") && s.contains("8.00 GiB of memory available")), "{:?}", l.problems());
     assert_eq!(l.lines().len(), 3);
+    // the part buffers of objects written at once, alone and beside the lanes'
+    let l = Limits { need: Need { object_parts: 13 << 30, ..Default::default() }, memory: Some(8 << 30), ..fits.clone() };
+    assert!(l.problems().iter().any(|s| s.contains("13.00 GiB of part buffers") && s.contains("8.00 GiB of memory available: lower `--object-part-mib`")), "{:?}", l.problems());
+    assert_eq!(l.lines().len(), 3);
+    let l = Limits { need: Need { object_parts: 5 << 30, lane_buffers: 5 << 30, ..Default::default() }, memory: Some(8 << 30), ..fits.clone() };
+    assert!(l.problems().iter().any(|s| s.contains("5.00 GiB of part buffers") && s.contains("(and 5.00 GiB for timeline lanes)")), "{:?}", l.problems());
 }
 
 /// A timeline's lanes are what the estimate counts: under a backend that gives each live lane a

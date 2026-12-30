@@ -2566,6 +2566,10 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   whose buffers would take the lanes' past what was available when it began is that run's error,
   whether or not `--ignore-limits` was given: 40,000 short lanes had ended in the kernel's OOM
   killer.
+- **Object part buffers** (2026-12-29, RC3). Each object being written holds the part buffers
+  its writes fill (`--object-part-mib`, one for a small object), under either S3 API; the walk
+  adds up those of the objects open for writing at once, a line of its own, held with the lanes'
+  buffers against the same memory.
 - **Refusal, and the override.** Anything that does not fit refuses the run with the
   limit and the way to raise it. `--ignore-limits` starts anyway and prints the problem as
   `limits: IGNORED:`; the estimate can be high (the slack; opens expected to fail). An
@@ -3555,7 +3559,10 @@ run records as created are the ones it opened with `CREAT` or renamed to, as und
 `--object-part-mib` (default 8, 5 to 5120, S3's bounds on a part; `run` only, layered,
 refused without an object name) sets the part size; `aeiou datagen` keeps 8 MiB. Memory: part
 buffers in a pool per actor thread (or event loop), made and pre-faulted before a write's
-clock starts (`object::reserve`, as `run::Ring` is for a POSIX write) and filled again once
+clock starts (`object::make`, ~~`object::reserve`,~~ as `run::Ring` is for a POSIX write), one
+for each part the write fills or begins (2026-12-29, RC3: one more was made for every writing
+thread, whatever it wrote), so at least one part for each object being written, which the
+limits check holds against the host's memory (§11), and filled again once
 the store lets go of them (2026-10-15: each part was a new, zero-filled allocation inside the
 write's latency, charging the backend more than its API), each back in the pool of the thread
 that took it, on whichever thread the store lets go of it (2026-12-29, RC3: under `--s3 async`

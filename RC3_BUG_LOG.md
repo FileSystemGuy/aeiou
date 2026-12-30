@@ -350,3 +350,13 @@ user has accepted it.
   left it, and `readdir` counted it, which failed a run on a right corpus.
 - **Fix:** It is the directory it marks; one below a namespace's root is refused by name.
 - **Evidence:** `is not empty (1 objects, e.g. .../mk/mk)` before; passes after.
+
+## 35. Every thread writing objects held a part buffer more than it used
+
+- **Where:** `runner/aeiou/src/object.rs`; `limits.rs` `Uploads`.
+- **Found by:** Review of the object engine against a real MinIO: memory against writers.
+- **Defect:** Two parts of 8 MiB a thread even for a 4 KiB object, and the limits check counted
+  none.
+- **Fix:** One, and the limits check holds the parts against the memory available: a run can now
+  be refused for it (`--ignore-limits`).
+- **Evidence:** 64 writers: 697 MiB before, 451 after, and a `limits:` line.

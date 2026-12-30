@@ -9,7 +9,8 @@
 //! sub-actors of a `parallel` are all live at once, a `loader`'s workers live beside the
 //! line that forked them), and the result is multiplied by the instances this host runs.
 //! A `timeline`'s contexts are its executor lanes, each from a lead before its first op to its
-//! end (`Walk::timeline`), and what their buffers take is held against the host's memory.
+//! end (`Walk::timeline`), and what their buffers take is held against the host's memory, as
+//! are the part buffers of the objects being written at once (`Uploads`).
 //! Opens that come later than the budget, or that differ between instances, are not seen;
 //! the measured peak is in the report (`HostCounters::open_files_peak`).
 
@@ -29,15 +30,48 @@ pub const BUDGET: u64 = 1 << 20;
 struct Peak {
     files: u64,
     threads: u64,
+    /// Part buffers of the objects being written at once (`Uploads`).
+    parts: u64,
 }
 
-struct Walk<'o> {
+/// The objects a context is writing, each with the part buffers it takes: those the bytes of one
+/// write fill or begin, held until they are sent, one for a small object.
+struct Uploads<'e> {
+    endpoints: &'e crate::endpoint::Endpoints,
+    part: u64,
+    open: std::collections::HashMap<String, u64>,
+    /// What they take together.
+    held: u64,
+}
+
+impl Uploads<'_> {
+    /// Note `op`; `held` after it.
+    fn note(&mut self, op: &Op) -> u64 {
+        match op.kind {
+            OpKind::Write if op.len > 0 && self.endpoints.object(op.path).is_some() => {
+                let took = (op.offset.max(0) as u64 % self.part).saturating_add(op.len as u64).div_ceil(self.part);
+                let held = self.open.entry(op.path.to_string()).or_default();
+                self.held += took.saturating_sub(*held);
+                *held = took.max(*held);
+            }
+            OpKind::Close if self.held > 0 => self.held -= self.open.remove(op.path).unwrap_or(0),
+            _ => {}
+        }
+        self.held
+    }
+}
+
+struct Walk<'e> {
     left: u64,
     truncated: bool,
-    opts: &'o RunOpts,
+    opts: &'e RunOpts,
 }
 
-impl Walk<'_> {
+impl<'e> Walk<'e> {
+    fn uploads(&self) -> Uploads<'e> {
+        Uploads { endpoints: &self.opts.endpoints, part: crate::object::part_size(), open: Default::default(), held: 0 }
+    }
+
     /// An op no run can do whole, refused here where the plan is walked anyway: a read or write
     /// over what one call moves. An object's and a mapping's read are no such call.
     fn possible(&self, op: &Op) -> Result<()> {
@@ -56,7 +90,8 @@ impl Walk<'_> {
     fn context<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
         let mut own: u64 = 0; // files this context has opened and not closed
         let mut beside = Peak::default(); // loader workers, live until the context ends
-        let mut peak = Peak { files: 0, threads: 1 };
+        let mut peak = Peak { files: 0, threads: 1, parts: 0 };
+        let mut uploads = self.uploads();
         loop {
             if self.left == 0 {
                 self.truncated = true;
@@ -75,6 +110,7 @@ impl Walk<'_> {
                 None => Step::End,
                 Some(Event::Op(op, _)) => {
                     self.possible(&op)?;
+                    peak.parts = peak.parts.max(uploads.note(&op) + beside.parts);
                     match op.kind {
                         OpKind::Open => Step::Open,
                         OpKind::Close => Step::Close,
@@ -104,12 +140,14 @@ impl Walk<'_> {
                 }
                 Step::Other => self.left -= 1,
                 Step::Fork(kind) => {
+                    let held = uploads.held;
                     let snap = vm.snapshot();
                     vm.accept_fork();
                     match kind {
                         ForkKind::Parallel { width, .. } => {
                             let sum = self.subs(&snap, (0..width.max(0)).collect(), width.max(0) as u64)?;
                             peak.files = peak.files.max(own + beside.files + sum.files);
+                            peak.parts = peak.parts.max(held + beside.parts + sum.parts);
                             // sub-actor 0 runs on the forking thread
                             peak.threads = peak.threads.max(sum.threads + beside.threads);
                         }
@@ -119,6 +157,8 @@ impl Walk<'_> {
                             let sum = self.subs(&snap, (0..n).collect(), n as u64)?;
                             beside.files += sum.files;
                             beside.threads += sum.threads;
+                            beside.parts += sum.parts;
+                            peak.parts = peak.parts.max(held + beside.parts);
                             peak.files = peak.files.max(own + beside.files);
                             peak.threads = peak.threads.max(1 + beside.threads);
                         }
@@ -137,7 +177,8 @@ impl Walk<'_> {
     fn timeline<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
         let notes = crate::vm::Notes::default();
         vm.note_lanes(notes.clone());
-        let (mut own, mut files) = (0u64, 0u64);
+        let (mut own, mut files, mut parts) = (0u64, 0u64, 0u64);
+        let mut uploads = self.uploads();
         let mut lanes: std::collections::HashMap<(u8, i64, i64), (i64, i64)> = Default::default();
         loop {
             let ev = vm.next_at()?;
@@ -152,6 +193,7 @@ impl Walk<'_> {
                 None => break,
                 Some((Event::Op(op, _), at)) => {
                     self.possible(&op)?;
+                    parts = parts.max(uploads.note(&op));
                     (op.kind, at)
                 }
                 Some((Event::Fork(_), _)) => {
@@ -185,7 +227,7 @@ impl Walk<'_> {
             held += d;
             most = most.max(held);
         }
-        Ok(Peak { files, threads: 1 + most as u64 })
+        Ok(Peak { files, threads: 1 + most as u64, parts })
     }
 
     /// The sum over the sub-actors at `indices`, scaled to `width` when the budget ends first.
@@ -205,11 +247,13 @@ impl Walk<'_> {
             let p = self.context(&mut vm)?;
             sum.files += p.files;
             sum.threads += p.threads;
+            sum.parts += p.parts;
             walked += 1;
         }
         if walked > 0 && walked < width {
             sum.files = (sum.files * width).div_ceil(walked);
             sum.threads = (sum.threads * width).div_ceil(walked);
+            sum.parts = (sum.parts * width).div_ceil(walked);
         }
         Ok(sum)
     }
@@ -226,6 +270,10 @@ pub struct Need {
     /// lanes hold none).
     #[serde(default)]
     pub lane_buffers: u64,
+    /// Bytes of the part buffers of the objects written at once (`object.rs`), under either
+    /// S3 API.
+    #[serde(default)]
+    pub object_parts: u64,
     /// The budget ended before a walked instance did.
     pub truncated: bool,
 }
@@ -258,6 +306,7 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
         let p = p.with_context(|| format!("actor `{name}` instance {lo}"))?;
         need.open_files += p.files * n;
         need.contexts += p.threads * n;
+        need.object_parts += p.parts * n * crate::object::part_size();
         need.truncated |= w.truncated;
     }
     Ok(need)
@@ -338,6 +387,9 @@ impl Limits {
         if self.need.lane_buffers > 0 {
             v.push(format!("limits: timeline lanes' buffers ~{}; memory available {}", hb(self.need.lane_buffers), self.memory.map_or("?".into(), hb)));
         }
+        if self.need.object_parts > 0 {
+            v.push(format!("limits: part buffers of the objects written at once ~{}; memory available {}", hb(self.need.object_parts), self.memory.map_or("?".into(), hb)));
+        }
         v
     }
 
@@ -376,6 +428,11 @@ impl Limits {
         }
         if let Some(m) = self.memory.filter(|m| self.need.lane_buffers > *m) {
             out.push(format!("about {} of buffers needed for timeline lanes, a thread each, {} of memory available: lower `--buffer-mib`, or use an event-loop backend (`io_uring`, `libaio`)", hb(self.need.lane_buffers), hb(m)));
+        }
+        let held = self.need.lane_buffers + self.need.object_parts;
+        if let Some(m) = self.memory.filter(|m| self.need.object_parts > 0 && held > *m) {
+            let lanes = if self.need.lane_buffers > 0 { format!(" (and {} for timeline lanes)", hb(self.need.lane_buffers)) } else { String::new() };
+            out.push(format!("about {} of part buffers needed for the objects written at once{lanes}, {} of memory available: lower `--object-part-mib` (5 at least), or spread the writers over more hosts", hb(self.need.object_parts), hb(m)));
         }
         out
     }
