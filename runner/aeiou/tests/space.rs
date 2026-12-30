@@ -62,6 +62,9 @@ fn put(dir: &Path, doc: &Value) -> String {
 
 const MIB: u64 = 1 << 20;
 
+/// 64 TiB an instance, in writes one call can move.
+const BIG: [&str; 4] = ["--param", "n=65536", "--param", "len=1073741824"];
+
 /// A run that cannot fit is refused before the gate, with nothing written, saying what it would
 /// write, what is free, how the number was made, and the way past; one that fits says the same and
 /// has it in the report. `--ignore-space` is the command line's alone, as datagen's is.
@@ -72,11 +75,9 @@ fn a_run_that_does_not_fit_is_refused_before_a_byte() {
     let root = dir.join("root");
     std::fs::create_dir_all(&root).unwrap();
     let r = root.to_str().unwrap();
-    // 2 instances of 4 writes of 1 PiB
-    let big = format!("len={}", 1u64 << 50);
-    let (code, _, err) = aeiou(&["run", &a, "--replicas", "2", "--root", r, "--param", &big]);
+    let (code, _, err) = aeiou(&[&["run", &a, "--replicas", "2", "--root", r], &BIG[..]].concat());
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("space: namespace `out`: 8.00 PiB to write, ") && err.contains(" free: the run does not fit (every write counted") && err.contains("--ignore-space runs anyway"), "{err}");
+    assert!(err.contains("space: namespace `out`: 128.00 TiB to write, ") && err.contains(" free: the run does not fit (every write counted") && err.contains("--ignore-space runs anyway"), "{err}");
     assert!(!root.join("out").join("f0").exists());
     let res = crate::common::results("space", "fits");
     let (code, out, err) = aeiou(&["run", &a, "--replicas", "2", "--root", r, "--results", res.prefix().to_str().unwrap()]);
@@ -99,8 +100,7 @@ fn the_hosts_shares_are_summed() {
     assert!(got[0].1.contains("space: namespace `out`: 12.00 MiB to write") && got[0].1.contains("this host's instances write 8.00 MiB"), "{}", got[0].1);
     assert!(!got[1].1.contains("to write,") && got[1].1.contains("this host's instances write 4.00 MiB"), "{}", got[1].1);
     // the refusal reaches both; --clean-namespaces empties what the first run left
-    let big = format!("len={}", 1u64 << 50);
-    let got = crate::state::on_two_hosts("run", &[&args[..], &["--clean-namespaces", "--param", &big]].concat(), &|_| vec![]);
+    let got = crate::state::on_two_hosts("run", &[&args[..], &["--clean-namespaces"], &BIG[..]].concat(), &|_| vec![]);
     assert!(got.iter().all(|(ok, out)| !ok && out.contains("the run does not fit")), "{got:?}");
 }
 
@@ -241,9 +241,8 @@ fn ignore_space_counts_nothing_and_says_so() {
         assert_eq!(got[0].1.contains("at least 4.00 MiB to write in the part of the plan walked, 1 of 2 instance(s) to the end"), ignoring == 1, "{got:?}");
     }
     // the part rank 0 counted does not fit: refused on both, the one that ignores it too
-    let big = format!("len={}", 1u64 << 50);
-    let got = crate::state::on_two_hosts("run", &[&args[..], &["--param", &big]].concat(), &|r| if r == 1 { vec!["--ignore-space".into()] } else { vec![] });
-    assert!(got.iter().all(|(ok, out)| !ok && out.contains("at least 4.00 PiB to write") && out.contains("the run does not fit")), "{got:?}");
+    let got = crate::state::on_two_hosts("run", &[&args[..], &BIG[..]].concat(), &|r| if r == 1 { vec!["--ignore-space".into()] } else { vec![] });
+    assert!(got.iter().all(|(ok, out)| !ok && out.contains("at least 64.00 TiB to write") && out.contains("the run does not fit")), "{got:?}");
 }
 
 /// A write the storage took part of is a short write, never a corpus that does not match, and the

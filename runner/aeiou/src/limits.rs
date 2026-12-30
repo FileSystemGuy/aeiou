@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::dryrun::human_bytes as hb;
 use crate::eval::Model;
 use crate::run::{gpu_range, RunOpts};
-use crate::vm::{actor_counts, Event, ForkKind, OpKind, Snapshot, Vm};
+use crate::vm::{actor_counts, Event, ForkKind, Op, OpKind, Snapshot, Vm};
 
 /// Ops walked per template for the estimate.
 pub const BUDGET: u64 = 1 << 20;
@@ -31,12 +31,27 @@ struct Peak {
     threads: u64,
 }
 
-struct Walk {
+struct Walk<'o> {
     left: u64,
     truncated: bool,
+    opts: &'o RunOpts,
 }
 
-impl Walk {
+impl Walk<'_> {
+    /// An op no run can do whole, refused here where the plan is walked anyway: a read or write
+    /// over what one call moves. An object's and a mapping's read are no such call.
+    fn possible(&self, op: &Op) -> Result<()> {
+        let bytes = match op.kind {
+            OpKind::Read if !self.opts.backend.mmap() => op.bytes,
+            OpKind::Write => op.len,
+            _ => return Ok(()),
+        };
+        match crate::run::over_one_call(op.kind, bytes) {
+            Some(e) if self.opts.endpoints.object(op.path).is_none() => bail!("{}: {e}", op.path),
+            _ => Ok(()),
+        }
+    }
+
     /// Walk the body the VM has started; `Peak` of this context with its sub-actors.
     fn context<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
         let mut own: u64 = 0; // files this context has opened and not closed
@@ -58,11 +73,14 @@ impl Walk {
             }
             let step = match vm.next()? {
                 None => Step::End,
-                Some(Event::Op(op, _)) => match op.kind {
-                    OpKind::Open => Step::Open,
-                    OpKind::Close => Step::Close,
-                    _ => Step::Other,
-                },
+                Some(Event::Op(op, _)) => {
+                    self.possible(&op)?;
+                    match op.kind {
+                        OpKind::Open => Step::Open,
+                        OpKind::Close => Step::Close,
+                        _ => Step::Other,
+                    }
+                }
                 Some(Event::Control(..)) | Some(Event::Span(_)) => continue,
                 Some(Event::Fork(k)) => Step::Fork(k),
                 Some(Event::Trace(t, _)) => Step::Trace(t.lanes() as u64, t.peak_open, t.ops),
@@ -132,7 +150,10 @@ impl Walk {
             }
             let (kind, at) = match ev {
                 None => break,
-                Some((Event::Op(op, _), at)) => (op.kind, at),
+                Some((Event::Op(op, _), at)) => {
+                    self.possible(&op)?;
+                    (op.kind, at)
+                }
                 Some((Event::Fork(_), _)) => {
                     vm.inline_fork();
                     continue;
@@ -217,7 +238,7 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
         if hi <= lo {
             continue;
         }
-        let mut w = Walk { left: BUDGET, truncated: false };
+        let mut w = Walk { left: BUDGET, truncated: false, opts };
         let body = &model.ast.actors[name].body;
         let n = (hi - lo) as u64;
         let mut vm = Vm::new(model, name, lo, count);

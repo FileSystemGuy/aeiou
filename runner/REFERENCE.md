@@ -1990,7 +1990,10 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   back, so 400 reads of 400 sizes held 1.9 GiB, where `sync` held 27 MiB). An SQE's length is 32 bits, so a read or write
   is issued at no more than `MAX_RW_COUNT` (`INT_MAX` rounded down to a page), the most the
   kernel moves in one `pread`, `pwrite`, or AIO request: an op over it moves what it moves
-  under `sync`, never its length modulo 4 GiB (2026-10-14). A loop that ends with requests
+  under `sync`, never its length modulo 4 GiB (2026-10-14). One whose bytes are over it can
+  never be whole, so a run is refused before the gate where the walk of §11 meets one, and
+  else fails at it, naming the limit (2026-12-29, RC3: the write was called a quota or a
+  file-size limit); a read under `mmap` and an object's ops are no such call. A loop that ends with requests
   still in the kernel (an actor failed, the run was aborted) cancels them
   (`IORING_OP_ASYNC_CANCEL`) and reaps their completions before it frees their buffers:
   closing a ring only begins the kernel's teardown, and a request still running would write

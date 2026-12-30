@@ -157,3 +157,34 @@ fn a_timelines_lanes_and_their_buffers_are_estimated() {
     let rss = doc["result"]["counters"]["maxrss_bytes"].as_u64().unwrap_or_else(|| panic!("{}", doc["result"]["counters"]));
     assert!(rss < 26 * 8 << 20, "{rss} bytes resident: a lane that neither reads nor writes holds buffers");
 }
+
+/// One call moves at most `MAX_RW_COUNT` (2 GiB less a page), so a read or write of more can never
+/// be whole: refused before the run, naming the op, whatever `--ignore-limits` says (2026-12-29,
+/// RC3: it ran, and the short write was called a quota). A read under `mmap` is no such call.
+/// Nothing is issued here.
+#[test]
+fn an_op_over_what_one_call_moves_is_refused_before_the_run() {
+    let doc = |op: &str, flags: &str, len: i64| format!(r#"{{"ast": "0.36", "name": "big",
+        "datasets": {{"d": {{"pattern": "d/f{{id:04}}", "layout": "whole", "access": "indexed", "count": 1, "size": {{"const": 4294967296}}, "seed": 7}}}},
+        "namespaces": {{"n": {{"pattern": "n/{{k}}", "fields": {{"k": "int"}}, "size": 4294967296, "seed": 1}}}},
+        "actors": {{"gpu": {{"body": [{{"let": {{"name": "f", "value": {file}}}}}, {{"open": {{"file": {{"ref": "f"}}, "flags": [{flags}]}}}},
+            {{"{op}": {{"file": {{"ref": "f"}}, "len": {len}}}}}, {{"close": {{"file": {{"ref": "f"}}}}}}]}}}}}}"#,
+        file = if op == "read" { r#"{"file": {"dataset": "d", "id": 0}}"# } else { r#"{"object": {"namespace": "n", "fields": {"k": 1}}}"# });
+    let most = (i32::MAX as i64) & !4095;
+    let root = PathBuf::from("/nonexistent");
+    for (op, flags) in [("write", r#""WRONLY","CREAT""#), ("read", r#""RDONLY""#)] {
+        for (len, backend, fits) in [(most, BackendKind::Sync, true), (most + 1, BackendKind::Sync, false), (3 << 30, BackendKind::Uring, false), (3 << 30, BackendKind::Mmap, op == "read")] {
+            let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc(op, flags, len)).unwrap()));
+            let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+            let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+            let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+            match limits::check(model, &opts(&root, backend), 0, true) {
+                Ok(_) => assert!(fits, "{op} of {len} under {backend:?} was let through"),
+                Err(e) => {
+                    let e = format!("{e:#}");
+                    assert!(!fits && e.contains(&format!("a {op} of {len} bytes")) && e.contains("at most 2147479552 bytes"), "{op} of {len} under {backend:?}: {e}");
+                }
+            }
+        }
+    }
+}

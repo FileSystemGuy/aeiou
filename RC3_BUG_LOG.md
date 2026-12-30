@@ -88,3 +88,13 @@ user has accepted it.
   file), such a constraint is refused as the lock is read, and the report says the lag is not
   measured (null).
 - **Evidence:** Exit 0 and `0ns` before; exit 2 with the reason, and `not measured`, after.
+
+## 8. A write longer than one call moves was called a quota or a file-size limit
+
+- **Where:** `run.rs` `settle`, `over_one_call`; `limits.rs`.
+- **Found by:** Reading round 1's own message for a short write.
+- **Defect:** Linux moves at most 2 GiB less a page a call, so a longer write is always short;
+  the run blamed the file system, and a longer read the corpus.
+- **Fix:** Refused before the run where the limits walk meets it, else the failure names the
+  kernel's limit.
+- **Evidence:** A 2,147,479,553-byte write was let through before and is refused after.

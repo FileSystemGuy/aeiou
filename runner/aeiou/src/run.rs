@@ -1880,6 +1880,9 @@ impl ActorState {
                     OpKind::Read | OpKind::Write => {
                         // a write is checked as its length, a trace's short one included
                         let want = if op.kind == OpKind::Write { op.len } else { op.bytes };
+                        if let Some(e) = over_one_call(op.kind, want).filter(|_| n == crate::uring::rw_len(want)) {
+                            bail!("{}: off={} len={}: {e}", where_(), op.offset, op.len);
+                        }
                         if n != want && op.kind == OpKind::Write {
                             bail!("{}: off={} len={}: a {}, {n} of {want} bytes taken", where_(), op.offset, op.len, crate::space::SHORT_WRITE);
                         }
@@ -2153,6 +2156,13 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             be.readdir(&fd).map(|n| n as i64)
         }
     }
+}
+
+/// Of a read or write of `want` bytes, the kernel's limit per call where it is over it: such an op
+/// never moves them all, whatever the storage, so it is no short write (`space::explain`).
+pub(crate) fn over_one_call(kind: OpKind, want: i64) -> Option<String> {
+    let most = crate::uring::rw_len(want);
+    (want > most).then(|| format!("a {} of {want} bytes, and one call moves at most {most} bytes (Linux's MAX_RW_COUNT) on any storage: split it", kind.name()))
 }
 
 /// The `O_DIRECT` rounding of an unaligned `[offset, offset + len)`: aligned `[lo, hi)`.
@@ -4754,6 +4764,15 @@ mod tests {
         s.lateness.add(50_000_000);
         let e = lateness_failure(&s).unwrap();
         assert!(e.starts_with("the host's lateness p99 was ") && e.contains("over 101 timeline ops, past 10 ms"), "{e}");
+    }
+
+    /// An op over what one call moves is told from a write the storage cut short (2026-12-29,
+    /// RC3): `space::explain` leaves its message alone.
+    #[test]
+    fn an_op_over_the_kernels_limit_per_call_is_not_the_storages_short_write() {
+        assert_eq!(super::over_one_call(OpKind::Write, 2_147_479_552), None);
+        let e = super::over_one_call(OpKind::Write, 1 << 31).unwrap();
+        assert!(e.starts_with("a write of 2147483648 bytes") && e.contains("at most 2147479552 bytes") && !e.contains(crate::space::SHORT_WRITE), "{e}");
     }
 
     /// The pages of `[ptr, ptr + len)` the kernel has resident, by `mincore`.
