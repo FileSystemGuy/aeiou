@@ -1265,7 +1265,12 @@ fn original_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
 fn find_program(name: &str) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     if name.contains('/') {
-        return Ok(PathBuf::from(name));
+        let p = PathBuf::from(name);
+        let m = std::fs::metadata(&p).map_err(|e| anyhow!("{name}: {}", crate::ebpf_text::errno_message(e.raw_os_error().unwrap_or(0))))?;
+        if !m.is_file() || m.permissions().mode() & 0o111 == 0 {
+            bail!("{name}: not a file that can be executed");
+        }
+        return Ok(p);
     }
     let path = original_env().into_iter().find(|(k, _)| k == "PATH").map(|(_, v)| v).unwrap_or_else(|| "/usr/bin:/bin".into());
     for d in std::env::split_paths(&path) {
@@ -2335,7 +2340,10 @@ mod tests {
     #[test]
     fn the_command_is_found_as_execvp_finds_it_in_the_users_environment() {
         assert_eq!(find_program("/bin/sh").unwrap(), PathBuf::from("/bin/sh"));
-        assert_eq!(find_program("./x").unwrap(), PathBuf::from("./x"));
+        for (not, why) in [("./no-such-program-aeiou", "./no-such-program-aeiou: No such file or directory"), ("/etc/passwd", "/etc/passwd: not a file that can be executed"), ("/usr/", "/usr/: not a file")] {
+            let e = find_program(not).unwrap_err().to_string();
+            assert!(e.starts_with(why), "{e}");
+        }
         let sh = find_program("sh").unwrap();
         assert!(sh.is_absolute() && sh.ends_with("sh"), "{}", sh.display());
         assert!(find_program("no-such-program-aeiou").unwrap_err().to_string().contains("not found on the PATH"));

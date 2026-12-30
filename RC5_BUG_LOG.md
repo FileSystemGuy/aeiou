@@ -1569,3 +1569,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Documented, with what to do. No check added: what the application will set itself is
   not known before it starts.
 - **Evidence:** Documentation; the man tests.
+
+## 135. A command path that is not there made a directory of nothing
+
+- **Where:** capture.rs find_program
+- **Found by:** Fixing: output directories tried in every state
+- **Defect:** Only a bare name was looked for first; ./no-such ran strace, said the trace was
+  incomplete and to find a disk with room.
+- **Fix:** A path that is not there or no executable file is refused before anything is made.
+  Under eBPF such a command now exits 1, not 127.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library. Green.

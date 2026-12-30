@@ -395,11 +395,16 @@ fn a_command_that_cannot_be_executed_says_why() {
     std::fs::write(&script, "echo hello\n").unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for (tag, prog, why) in [("a", "./nope-aeiou", "No such file or directory"), ("b", s(&script), "Exec format error"), ("c", s(&root), "Permission denied")] {
-        let o = capture(&exe, &["--source", "ebpf", "--root", s(&root), "-o", s(&t.join(tag)), "--", prog]);
-        assert_eq!(o.status.code(), Some(127), "{}", text(&o));
-        assert!(text(&o).contains(&format!("aeiou-trace capture: {prog}: cannot be executed: {why}\n")), "{}", text(&o));
-        assert_eq!(record(&t.join(tag))["exit"]["status"], 127);
+    let run = |tag: &str, prog: &str| capture(&exe, &["--source", "ebpf", "--root", s(&root), "-o", s(&t.join(tag)), "--", prog]);
+    let o = run("b", s(&script));
+    assert_eq!(o.status.code(), Some(127), "{}", text(&o));
+    assert!(text(&o).contains(&format!("aeiou-trace capture: {}: cannot be executed: Exec format error\n", s(&script))), "{}", text(&o));
+    assert_eq!(record(&t.join("b"))["exit"]["status"], 127);
+    // one that is not there, or no file: seen before anything is made
+    for (prog, why) in [("./nope-aeiou", "No such file or directory"), (s(&root), "not a file that can be executed")] {
+        let o = run("a", prog);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(text(&o).contains(&format!("{prog}: {why}")) && !t.join("a").exists(), "{}", text(&o));
     }
 }
 

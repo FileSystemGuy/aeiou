@@ -527,10 +527,12 @@ fn a_mistyped_command_takes_no_directory_and_a_relative_root_is_said() {
     let (root, out) = (d.join("data"), d.join("cap"));
     std::fs::create_dir(&root).unwrap();
     let run = |cmd: &[&str]| start(Path::new(bin()), "strace", &root, &out, &["--requests", "none"], cmd).wait_with_output().unwrap();
-    let o = run(&["no-such-program-aeiou", "x"]);
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o).1);
-    assert!(text(&o).1.contains("no-such-program-aeiou: not found on the PATH"), "{}", text(&o).1);
-    assert!(!out.exists());
+    for (name, why) in [("no-such-program-aeiou", "not found on the PATH"), ("/no/such/program", "No such file or directory"), ("/etc/passwd", "not a file that can be executed")] {
+        let o = run(&[name, "x"]);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o).1);
+        assert!(text(&o).1.contains(&format!("{name}: {why}")), "{}", text(&o).1);
+        assert!(!out.exists());
+    }
     let o = run(&["sh", "-c", "true"]);
     assert!(o.status.success(), "{}", text(&o).1);
     let o = Command::new(bin()).arg("digest").arg(&out).args(["--root", "data", "--no-questions"]).output().unwrap();
