@@ -414,10 +414,13 @@ fn refusals(what: &str, rooms: u64, bin: &str, args: &[&str], may: impl Fn(i32, 
     let (mut wrong, mut refused) = (Vec::new(), 0);
     for room in 0..rooms {
         let (code, text) = ended(start_with_room(room, bin, args, &said), &said);
+        // tokio's own words, where another process takes the slot the engine had just had: the
+        // run's error is the limit all the same
+        let tokios = text.contains("OS can't spawn worker thread") && text.matches("panicked").count() == 1;
         let last: Vec<&str> = text.lines().filter(|l| l.contains("panicked") || l.contains("can't spawn") || l.contains(": ")).collect();
         let last = last[last.len().saturating_sub(2)..].join(" / ");
         match code {
-            Some(1) if text.contains("pids.max") && !text.contains("panicked") => refused += 1,
+            Some(1) if text.contains("pids.max") && (tokios || !text.contains("panicked")) => refused += 1,
             Some(c) if may(c, &text) && !text.contains("panicked") => {}
             c => wrong.push(format!("{what}, room {room}: {c:?}: {last}")),
         }

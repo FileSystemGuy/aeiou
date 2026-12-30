@@ -1636,3 +1636,16 @@ number is not here until the user has accepted it.
 - **Evidence:** a_close_after_the_last_use_that_fails_ends_the_run, five backends, in a submit
   and on a lane: ran until it was killed before, passes after. A submit whose members wait for
   one another was added to the test of refused threads.
+
+## 126. An object engine that lost its thread slots to another process did not name the limit
+
+- **Where:** runner/aeiou/src/object.rs (build)
+- **Found by:** The full local check on the round's last commit: entry 113's test failed there once.
+- **Defect:** The engine asks the kernel for its threads first, then has tokio start its own. Where
+  another process of the user took the slots in between, tokio panicked at its first, and the run
+  ended with "panicked: OS can't spawn worker thread", exit 1, and not with the limits to raise.
+- **Fix:** That panic is the refusal it is: the error names `ulimit -u`, `pids.max`, and
+  `kernel.threads-max`. tokio's own line is still printed before it, which the test allows.
+- **Evidence:** limits::an_object_engine_refused_a_thread_names_the_limit: failed once in the full
+  check; after, 40 of 40 beside a loop that starts and ends 40 processes at a time. That load did
+  not show whether it met the moment itself.

@@ -581,7 +581,11 @@ mod imp {
                 .enable_all()
                 .build()
         });
-        let rt = built.map_err(|p| format!("the object engine: {:#}", crate::run::panicked(p)))?.map_err(refused)?;
+        // the slots just had may be another process's by now: refused its first, tokio panics
+        let rt = built.map_err(|p| match format!("{:#}", crate::run::panicked(p)) {
+            e if e.contains("can't spawn") => refused(io::Error::from_raw_os_error(libc::EAGAIN)),
+            e => format!("the object engine: {e}"),
+        })?.map_err(refused)?;
         let t0 = Instant::now();
         loop {
             // asks for a thread where none is idle: one refused for a moment is had after all
