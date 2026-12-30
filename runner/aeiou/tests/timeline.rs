@@ -894,3 +894,42 @@ fn a_prev_of_a_loop_around_the_fork_is_refused_before_any_op() {
     // bound before the fork, it is read as any value is
     assert_eq!(walk(forked(json!({"ref": "y"}))), ["d/0", "d/1", "d/10", "d/11", "d/20", "d/21"]);
 }
+
+/// The time aeiou takes to make a write's bytes inside a measured group is the host's lateness,
+/// not the storage's time: a group that is one write has a D of the write's own latency and its
+/// lateness, to the nanosecond, on every backend (RC2 review: the op was taken as issued when it
+/// was handed over, before its bytes were made, so a quarter of the D of a 128 MiB write was the
+/// host's, in no number of the report). The lateness and D are parts of one interval, so the sum
+/// holds whatever the host's load.
+#[test]
+fn a_groups_d_is_its_ops_latency_and_its_lateness() {
+    let rf = |n: &str| json!({"ref": n});
+    let body = json!([{"parallel": {"index": "k", "width": 2, "body": [{"loop": {"index": "q", "to": 4, "body": [
+        {"compute": {"ns": 20_000_000}},
+        {"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": {"add": [{"mul": [{"index": "k"}, 10]}, {"index": "q"}]}}}}}},
+        {"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}},
+        {"group": {"name": crate::common::gname(), "measure": "store", "body": [{"write": {"file": rf("f"), "len": 4 << 20}}]}},
+        {"close": {"file": rf("f")}}]}}]}}]);
+    let text = json!({"ast": "0.36", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4 << 20, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "body": body}}]}}}).to_string();
+    let dir = crate::common::tmpdir("timeline", "partition");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
+    for posix in ["sync", "posix-aio", "mmap", "io_uring", "libaio"] {
+        let root = dir.join(posix);
+        std::fs::create_dir_all(&root).unwrap();
+        let res = crate::common::results("timeline", posix);
+        // validity is not the matter: a loaded host is late, and says so
+        std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()])
+            .output().unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
+        let g = &doc["result"]["timeline"]["groups"]["store"];
+        let w = &doc["result"]["latency"]["write"];
+        assert_eq!((&g["count"], &w["count"]), (&json!(8), &json!(8)), "{posix}: {g} {w}");
+        let ns = |v: &Value| v.as_i64().unwrap_or_else(|| panic!("{posix}: {v} of {g} {w}"));
+        assert_eq!(ns(&g["sum_ns"]), ns(&w["sum_ns"]) + ns(&g["late_sum_ns"]), "{posix}: D is the write's latency and the lateness: {g} {w}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

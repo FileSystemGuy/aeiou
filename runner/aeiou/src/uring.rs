@@ -456,11 +456,11 @@ struct TlDrive {
 }
 
 impl TlDrive {
-    /// Record `seq` completed, answering `answer`: the executor and the plan's feed told; time
-    /// zero is after the last op before the timeline.
-    fn completed(&mut self, seq: u64, answer: Option<&str>) -> Result<()> {
-        let now = self.t0.elapsed().as_nanos() as i64;
-        self.ex.complete(seq, now);
+    /// Record `seq` completed at `at` after `ns` of its own latency, answering `answer`: the
+    /// executor and the plan's feed told; time zero is after the last op before the timeline.
+    fn completed(&mut self, seq: u64, at: Instant, ns: u64, answer: Option<&str>) -> Result<()> {
+        let now = at.saturating_duration_since(self.t0).as_nanos() as i64;
+        self.ex.complete(seq, now - ns as i64, now);
         self.feed.completed(&mut self.plan, seq, now, answer)?;
         if self.around == Some(seq) {
             self.around = None;
@@ -1469,7 +1469,7 @@ impl<E: Engine> Loop<E> {
                 t.prog = Prog::XLane { coord, rec: None };
                 t.wait = Wait::None;
                 if let Prog::Tl(d) = &mut self.tasks[coord].prog {
-                    d.completed(seq, answer.as_deref())?;
+                    d.completed(seq, found, ns, answer.as_deref())?;
                 }
                 self.ready(coord);
             }
@@ -1644,12 +1644,13 @@ impl<E: Engine> Loop<E> {
         io.a.check_align(&sh, &op)?;
         match issue(&mut self.io, &mut self.objects, &sh, io, &op)? {
             Issued::Done(res, ns) => {
+                let at = Instant::now();
                 let answer = crate::run::answer_of(&res);
                 io.a.settle(&op, &r.ctx(), res, ns)?;
                 let seq = r.seq;
                 *prog = Prog::XLane { coord, rec: None };
                 let Prog::Tl(d) = &mut self.tasks[coord].prog else { unreachable!() };
-                d.completed(seq, answer.as_deref())?;
+                d.completed(seq, at, ns, answer.as_deref())?;
                 Ok(true)
             }
             Issued::Pending => {

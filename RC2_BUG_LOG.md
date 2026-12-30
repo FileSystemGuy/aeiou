@@ -1450,3 +1450,16 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** An op takes the smallest free buffer that holds it, and free ones are given back
   above the target.
 - **Evidence:** 400 reads of 400 sizes held 1.89 GiB before and 19 MiB after.
+
+## 138. The making of a write's bytes was in a measured group's D and in no lateness
+
+- **Where:** `runner/aeiou/src/exec.rs`, `complete`; `run.rs`; `uring.rs`.
+- **Found by:** Review of what a group's time holds.
+- **Defect:** The time from an op being due to its call held the generating of its data, which
+  is the host's work.
+- **Fix:** A group's lateness holds it, and the report gives it as a number of its own. The 10
+  ms limit judges what it judged before, without it (a commit after this one puts that back):
+  whether it should make a run invalid is left open, dated, in `DESIGN_REVIEW.md`.
+- **Evidence:** D and the sum of latency and lateness differed by 9.8 ms over a run before;
+  equal to the nanosecond on five backends after. Five writes of 128 MiB are valid 10 of 10
+  times, as before.

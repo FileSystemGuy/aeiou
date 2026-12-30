@@ -279,7 +279,7 @@ impl SeriesRow {
 struct SeriesAcc {
     run: BTreeMap<i64, SeriesRow>,
     planned: BTreeMap<i64, SeriesRow>,
-    info: HashMap<u64, (i64, OpKind, i64, bool, i64)>,
+    info: HashMap<u64, (i64, OpKind, i64, bool)>,
     open_planned: BTreeMap<i64, usize>,
 }
 
@@ -363,6 +363,8 @@ pub struct Exec {
     /// In flight: lane, the bytes it holds in a staging and whose, and whether it is a submitted
     /// write (in its workers' backlog).
     flight: HashMap<u64, (usize, i64, Option<usize>, bool)>,
+    /// When each op in flight could issue: its lateness is counted from there (`complete`).
+    ready: HashMap<u64, i64>,
     /// Writes staged at their submission, not yet issued.
     staged: HashMap<u64, i64>,
     /// The writes of the bodies whose gates have not opened, by gate, with their workers.
@@ -402,7 +404,7 @@ pub struct Exec {
 
 impl Exec {
     pub fn new() -> Self {
-        Exec { lanes: Vec::new(), outstanding: HashSet::new(), flight: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
+        Exec { lanes: Vec::new(), outstanding: HashSet::new(), flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
     }
 
     fn lane(&mut self, l: usize) -> &mut Lane {
@@ -711,10 +713,6 @@ impl Exec {
                     if !r.fed {
                         lane.l = lane.l.max(ready - r.plan);
                     }
-                    self.stats.lateness.add((now - ready).max(0) as u64);
-                    for s in &mut lane.spans {
-                        s.late += (now - ready).max(0);
-                    }
                     if let (false, Some(c), None) = (lane.queue, self.ceiling_ns, self.stats.ceiling) {
                         if lane.l > c {
                             self.stats.ceiling = Some((now, l, lane.l));
@@ -726,10 +724,6 @@ impl Exec {
                         self.stats.edge_waits += 1;
                         self.stats.edge_wait_ns += ready - own;
                     }
-                    if now > ready {
-                        self.stats.late += 1;
-                        self.stats.late_max_ns = self.stats.late_max_ns.max(now - ready);
-                    }
                     self.stats.issued += 1;
                     if !lane.issued && !lane.queue {
                         self.live += 1;
@@ -737,14 +731,13 @@ impl Exec {
                     lane.issued = true;
                     if let Some(acc) = &mut self.series {
                         let creates = r.kind == OpKind::Open && r.aux & (1 << 3) != 0;
-                        acc.info.insert(r.seq, (r.plan, r.kind, if r.kind == OpKind::Read { r.bytes } else { r.len }, creates, now));
+                        acc.info.insert(r.seq, (r.plan, r.kind, if r.kind == OpKind::Read { r.bytes } else { r.len }, creates));
                         for (planned, s) in [(false, sec(now)), (true, sec(r.plan))] {
                             let row = acc.row(planned, s);
                             if ready > own {
                                 row.edge_waits += 1;
                                 row.edge_wait_ns += ready - own;
                             }
-                            row.lateness_max_ns = row.lateness_max_ns.max(now - ready);
                         }
                     }
                     // a write's bytes were staged at its submission; a load's, a read in a span
@@ -766,6 +759,7 @@ impl Exec {
                         },
                     };
                     self.flight.insert(r.seq, held_with(l, held));
+                    self.ready.insert(r.seq, ready);
                     out.push(r);
                     return;
                 }
@@ -911,11 +905,24 @@ impl Exec {
         }
     }
 
-    /// Record `seq` completed at `now`.
-    pub fn complete(&mut self, seq: u64, now: i64) {
+    /// Record `seq` completed at `now`, issued at `issued`: the start of its latency, so what a
+    /// measured group's D holds is its ops' latencies, the lateness of each, and the waits between
+    /// them. From when the op could issue to `issued` is its **lateness**, the host's: the driver
+    /// reaching it, a thread waking, a write's bytes made (2026-12-29, RC2: it was counted to
+    /// when `poll` handed the op over, and the rest was in D and in no number).
+    pub fn complete(&mut self, seq: u64, issued: i64, now: i64) {
         self.outstanding.remove(&seq);
+        let late = self.ready.remove(&seq).map_or(0, |ready| (issued - ready).max(0));
+        if let Some(&(l, ..)) = self.flight.get(&seq) {
+            self.stats.lateness.add(late as u64);
+            self.stats.late += (late > 0) as u64;
+            self.stats.late_max_ns = self.stats.late_max_ns.max(late);
+            for s in &mut self.lanes[l].spans {
+                s.late += late;
+            }
+        }
         if let Some(acc) = &mut self.series {
-            if let Some((plan, kind, bytes, creates, issued)) = acc.info.remove(&seq) {
+            if let Some((plan, kind, bytes, creates)) = acc.info.remove(&seq) {
                 if let Some(n) = acc.open_planned.get_mut(&sec(plan)) {
                     *n -= 1;
                     if *n == 0 {
@@ -926,6 +933,7 @@ impl Exec {
                     let row = acc.row(planned, s);
                     *row.ops.entry(kind.name()).or_default() += 1;
                     row.creates += creates as u64;
+                    row.lateness_max_ns = row.lateness_max_ns.max(late);
                     match kind {
                         OpKind::Read => row.read_bytes += bytes,
                         OpKind::Write => {
@@ -1362,8 +1370,8 @@ pub fn simulate_with(plan: &mut Plan, horizon: i64, opts: &TimelineOpts, mut lat
             // what is in flight completes; nothing more issues
             let Some(Reverse((t, seq))) = flight.pop() else { break };
             now = t.max(now);
-            ex.complete(seq, now);
             let i = issued.remove(&seq).expect("an op in flight was issued");
+            ex.complete(seq, out[i].issued, now);
             out[i].completed = now;
             continue;
         }
@@ -1381,8 +1389,8 @@ pub fn simulate_with(plan: &mut Plan, horizon: i64, opts: &TimelineOpts, mut lat
                 break;
             }
             flight.pop();
-            ex.complete(seq, now);
             let i = issued.remove(&seq).expect("an op in flight was issued");
+            ex.complete(seq, out[i].issued, now);
             out[i].completed = now;
         }
         if plan.paths() >= keep {
@@ -1450,8 +1458,8 @@ pub fn simulate_fed_answering(
                     break;
                 }
                 flight.pop();
-                ex.complete(seq, now);
                 let i = issued.remove(&seq).expect("an op in flight was issued");
+                ex.complete(seq, out[i].issued, now);
                 out[i].completed = now;
                 let r = out[i].record.clone();
                 let a = answer(&r);
@@ -1461,7 +1469,7 @@ pub fn simulate_fed_answering(
             for r in ex.poll(now) {
                 let lat = latency(&r, now).max(0);
                 if lat == 0 {
-                    ex.complete(r.seq, now);
+                    ex.complete(r.seq, now, now);
                     let a = answer(&r);
                     fed(plan, &mut log, &r, now, a)?;
                     out.push(Simulated { record: r, issued: now, completed: now });
@@ -1547,13 +1555,13 @@ mod tests {
         let r = ex.poll(0);
         assert_eq!(r.len(), 1);
         assert!(ex.take_ended().is_empty(), "lane 1 has an op in flight");
-        ex.complete(r[0].seq, 1);
+        ex.complete(r[0].seq, 0, 1);
         // lane 1 ends; its parent joins it, submits, and ends; the worker lane does not
         let r = ex.poll(1);
         assert_eq!(r.len(), 1);
         assert_eq!(ex.take_ended(), [1, 0]);
         assert!(ex.take_ended().is_empty());
-        ex.complete(r[0].seq, 2);
+        ex.complete(r[0].seq, 1, 2);
         assert!(ex.poll(2).is_empty());
         assert!(ex.take_ended().is_empty());
         assert!(ex.idle());
@@ -1572,9 +1580,9 @@ mod tests {
         assert_eq!(ex.stats.staging[0].drops, [(-1, 8192)]);
         let r = ex.poll(0);
         assert_eq!(r.len(), 1);
-        ex.complete(r[0].seq, 5);
+        ex.complete(r[0].seq, 0, 5);
         let r = ex.poll(5);
-        ex.complete(r[0].seq, 9);
+        ex.complete(r[0].seq, 5, 9);
         assert_eq!(ex.stats.staging[0].held, 0);
         assert!(ex.idle());
     }

@@ -684,7 +684,13 @@ each is a recorded decision and the golden tests pin them.
   the gate after the run as made before it (`gate::BEFORE`), so a state's file the run removes or
   finds is an answer some order explains. The state itself is §5's.
 - **Validity and stopping** (2026-11-14, step 5). Every timeline op's **lateness**, its issue
-  less its `ready` (the host's, never the system under test's), is a histogram; a run whose
+  less its `ready` (the host's, never the system under test's), is a histogram. Its issue is
+  where its latency starts, so a write's bytes being made, and a lane's thread waking, are in its
+  lateness, and a measured group's D is, to the nanosecond, its ops' latencies, their lateness,
+  and the waits between them (2026-12-29, RC2: the lateness ended where the executor handed the
+  op over, and the rest was in D and in no number: a quarter of the D of a 128 MiB write. A
+  timeline of large writes, whose bytes take over 10 ms to make, now says it is late, and is
+  invalid by the rule below); a run whose
   lateness p99 passes 10 ms (`exec::LATENESS_P99_MAX_NS`, the user's choice) is invalid, exit 1:
   the host could not issue the plan on time. Not for a run of an abstract whose timeline
   declares a `window` (contract 0.37, question 8 of the note): its case's lateness budget, a
@@ -711,8 +717,8 @@ each is a recorded decision and the golden tests pin them.
   JSON line a second of **run time**, by when its ops completed, and a line a second of
   **planned time**, by when they were planned (`exec::SeriesRow`): `clock`, `actor`, `s`, `ops`
   by kind, `creates` (opens with `O_CREAT`), `read_bytes`, `write_bytes`, `writes`, `write_ns`,
-  `write_max_ns` (each write's issue to completion), `edge_waits`, `edge_wait_ns`,
-  `lateness_max_ns`; a run second also `live_lanes` (body lanes that have issued and not ended,
+  `write_max_ns` (each write's latency, since 2026-12-29; its hand-over to completion before), `edge_waits`, `edge_wait_ns`,
+  `lateness_max_ns` (of the ops completed in it); a run second also `live_lanes` (body lanes that have issued and not ended,
   and worker and eviction lanes with an op in flight or due, the most sampled in it), `staging`
   (each workers' held bytes, the most sampled), `backlog` (each workers' writes submitted and
   not yet written, `{writes, bytes}`, the most of each sampled), `evict_queued` (eviction ops of
