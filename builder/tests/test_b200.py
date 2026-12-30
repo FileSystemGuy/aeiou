@@ -1355,3 +1355,31 @@ def test_the_run_across_nodes_gives_up_on_one_that_has_gone(node):
     said = (tmp / "aeiou" / "bin" / "rsh").read_text().splitlines()
     assert "suite: done" in r.stderr and len(said) == 2, r.stderr
     assert all(x.startswith("ssh ") and all(o in x for o in ("BatchMode=yes", "ConnectTimeout=", "ServerAliveInterval=")) for x in said), said
+
+
+def test_a_download_that_stalls_fails_its_phase(node):
+    """curl's --retry acts on a transfer that has ended: one that stands still held the first phase, and the day."""
+    import socket
+    tmp, env = node
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(20)
+        kept = []
+
+        def serve():
+            while True:
+                try:
+                    c, _ = s.accept()
+                except OSError:
+                    return
+                kept.append(c)
+                c.recv(4096)
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nabc")
+        threading.Thread(target=serve, daemon=True).start()
+        env.update(CORPUS_URL="http://127.0.0.1:%d/t.jsonl" % s.getsockname()[1], NET_S="1", no_proxy="127.0.0.1")
+        t0 = time.monotonic()
+        r = subprocess.run(["timeout", "60", "sh", str(SH), "corpus"], env=env, capture_output=True, text=True)
+        assert "corpus: FAILED" in r.stderr and time.monotonic() - t0 < 50, r.stderr
+        assert len(kept) > 1                            # tried again before it was given up
+        for c in kept:
+            c.close()

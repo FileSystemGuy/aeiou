@@ -338,3 +338,14 @@ number is not here until the user has accepted it.
 - **Evidence:** Four tests. On the old code: the silent engine never ended (stopped by hand
   after 10 minutes), the silent port never ended (cut at 90 s), the sweep sent 192 requests and
   more where one is right, the ssh options were empty. All pass now.
+
+## 28. a corpus download that stood still held b200.sh's first phase for ever
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, ph_corpus
+- **Found by:** A server that sends three bytes and stops.
+- **Defect:** Curl --retry acts only on a transfer that has ended, so a stalled download held
+  the first phase for ever.
+- **Fix:** Connect limit of 30 s; a transfer under 0.2 MB/s for 120 s is ended and tried again,
+  three times.
+- **Evidence:** test_a_download_that_stalls_fails_its_phase: cut at 60 s before, FAILED within
+  13 s after.

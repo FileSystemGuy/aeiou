@@ -430,7 +430,8 @@ phase() { # NAME HOURS FUNC ARGS...
 }
 
 ph_corpus() { # DIR
-    x curl -fL --retry 3 -o "$1/traces.jsonl" "$CORPUS_URL" && x "$PY" "$KIT/read_agentx.py" "$1/traces.jsonl" -o "$1/trace.jsonl"
+    # given up, and tried again, when it brings under 0.2 MB a second for NET_S seconds: --retry alone waits on one that stands still
+    x curl -fL --retry 3 --connect-timeout 30 --speed-limit 200000 --speed-time "${NET_S:-120}" -o "$1/traces.jsonl" "$CORPUS_URL" && x "$PY" "$KIT/read_agentx.py" "$1/traces.jsonl" -o "$1/trace.jsonl"
 }
 
 ph_compute() { # DIR
