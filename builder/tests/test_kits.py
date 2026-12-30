@@ -2580,8 +2580,8 @@ CONTEST = IO500 / "kit" / "contest.py"
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 def test_vector_search_reads_what_an_unequal_split_leaves():
-    """FAISS's prefetch threads take a slice's batch × nprobe lists among them: every list is read, whether or not the
-    threads divide them."""
+    """FAISS's prefetch threads take a slice's batch × nprobe lists among them, and DiskANN's node cache its last
+    submit's rest: every list and node is read once, whether or not the threads or the batch divide them."""
     vs = WL / "vector-search"
 
     def reads(mechanism, ast, case, **over):
@@ -2594,6 +2594,8 @@ def test_vector_search_reads_what_an_unequal_split_leaves():
     faiss = [reads("faiss-ivf-ondisk", "faiss_ivf_ondisk.ast.json", "sift1m-ivf1024-pq32", batch=1, nprobe=n, calls=1, threads=1)
              for n in (32, 48, 7)]
     assert [n - faiss[0] for n in faiss] == [0, 2 * 16, 2 * (7 - 32)]       # a list's ids and its codes, a read each
+    disk = [reads("diskann-search", "diskann_search.ast.json", "sift1m-cache", node_cache=n, queries=1) for n in (8, 13, 5)]
+    assert [n - disk[0] for n in disk] == [0, 5, -3]
 
 
 def _contest():

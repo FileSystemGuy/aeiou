@@ -377,7 +377,7 @@
           "loop": {
             "index": "cl",
             "to": {
-              "div": [
+              "ceil_div": [
                 {
                   "param": "node_cache"
                 },
@@ -391,7 +391,28 @@
                 "parallel": {
                   "index": "cb",
                   "width": {
-                    "param": "cache_batch"
+                    "min": [
+                      {
+                        "param": "cache_batch"
+                      },
+                      {
+                        "sub": [
+                          {
+                            "param": "node_cache"
+                          },
+                          {
+                            "mul": [
+                              {
+                                "index": "cl"
+                              },
+                              {
+                                "param": "cache_batch"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
                   },
                   "body": [
                     {
@@ -608,11 +629,11 @@
   "provenance": {
     "generator": {
       "script": "diskann_search.py",
-      "sha256": "a4d0d773c953f9a2439fea1d2751cb1e493539d5ca7dbdf74df224bc175f7b86",
-      "builder_version": "0.7.0",
-      "git": "66798330987a-dirty"
+      "sha256": "bab2201a4900de3f6baedbb7487949dea5d6ac12b98e5192b7845731fe9ed6fe",
+      "builder_version": "0.10.0",
+      "git": "5b544bf61bf5-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "710bd909717f83d2169f4e261b7ea32024edd166aacdde119138a21886966d54"
+    "ast_sha256": "b201f8028e336d1897d48410e5c934f85ef538eb2b5ae1eabf01eb39676162d2"
   }
 }

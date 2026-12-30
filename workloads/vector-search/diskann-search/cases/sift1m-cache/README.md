@@ -11,8 +11,8 @@ Its CPU (`rerank`) is not fitted per case: 0.5 ms a query, the traces' user time
 At 1 replica (`shape.json`, seeds 1 to 3): one process loads a 30.5 MiB PQ file, opens a 781 MiB
 index of 200,001 sectors `O_DIRECT`, and fills its node cache with 10,765 sector reads, eight to a
 submit; then one thread runs 1,000 queries, every query 24 to 30 rounds of four 4 KiB reads over
-the whole index (the cache holds the entry rounds): 115,416 ops, 115,407 of them reads, 3 each of
-`open`, `lseek`, `close`; 481.3 MiB read, nothing written. 22.6 % of the bytes read are
+the whole index (the cache holds the entry rounds): 115,481 ops, 115,472 of them reads, 3 each of
+`open`, `lseek`, `close`; 481.6 MiB read, nothing written. 22.5 % of the bytes read are
 re-reads; the most accessed 1 % of bytes take 2.9 % of the accesses.
 
 Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at

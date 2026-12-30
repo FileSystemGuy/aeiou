@@ -62,6 +62,7 @@ fn hashes_match_check_py() {
     // 2026-12-04: contract 0.40, `sites: "binding"` (brief item 91), the six abstracts that draw regenerated, their
     // draws named by their bindings and so drawn anew: diskann_search, faiss_ivf_ondisk, and the two shared-store ones here
     // 2026-12-29: faiss_ivf_ondisk, every list read when its prefetch threads do not divide them, no fingerprint here moved
+    // and diskann_search, the last submit of its node cache's load no longer left out
     let want = [
         // 2026-10-23: the job's and the model's values required (its unsettled case four-items), `buf` and `meta_buf`
         // the st_blksize of its input namespaces (contract 0.12), DESIGN_REVIEW §3.78
@@ -89,7 +90,7 @@ fn hashes_match_check_py() {
         ("diskann_build", "1cc2ae9ea21d0743df4e86daed484069fa94a459b1204eb69af1ccb6b6d75c4b"),
         // 2026-10-23: the index (as diskann_build names it, its sectors derived), the search's configuration, its
         // load, and its CPU required (the traced examples sift1m-nocache and sift1m-cache), DESIGN_REVIEW §3.78
-        ("diskann_search", "710bd909717f83d2169f4e261b7ea32024edd166aacdde119138a21886966d54"),
+        ("diskann_search", "b201f8028e336d1897d48410e5c934f85ef538eb2b5ae1eabf01eb39676162d2"),
         // 2026-10-15 (RC1 review): a step takes the shards whose first sample is in its batch, for
         // any batch and samples_per_file, in place of `every(samples_per_file div batch)`; the
         // fingerprints where batch divides samples_per_file unchanged; the three again 2026-10-22, the job's and the GPU's

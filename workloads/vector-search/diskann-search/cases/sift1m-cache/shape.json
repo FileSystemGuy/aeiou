@@ -4,9 +4,9 @@
   "runs": [
     {
       "ast": "diskann_search",
-      "ast_sha256": "79a45f18ca156ea428c50b7a59aa38488bb103483cfbeaba98fe48fa369ed422",
+      "ast_sha256": "0bb295306a7d98c44b29070c4866d69e21df92b7625d3b5272d3fb4ce75cc373",
       "params": "case.lock.json",
-      "params_sha256": "0369e33694aa85495353f197e1d43fe4b92c533fa890d19eec1e4fabe6cda91c",
+      "params_sha256": "7f648e789c70ad56384e2204e3a42c30bca490a8f4a89d809622893d3a1a7232",
       "replicas": 1,
       "seeds": [
         1,
@@ -20,16 +20,16 @@
       },
       "stable": true,
       "moving": [],
-      "fingerprint": "0677a5b46305dddd",
+      "fingerprint": "1772e2d52a5cd159",
       "demand": null,
-      "ops": 115476,
+      "ops": 115481,
       "counts": {
         "close": 3,
         "lseek": 3,
         "open": 3,
-        "read": 115467
+        "read": 115472
       },
-      "bytes_read": 504948743,
+      "bytes_read": 504969223,
       "bytes_written": 0,
       "datasets": [
         {
@@ -78,8 +78,8 @@
           "class": "read-only"
         },
         "metadata": {
-          "value": 5.19215e-05,
-          "spread": 1.25702e-07,
+          "value": 5.19193e-05,
+          "spread": 1.25691e-07,
           "class": "none"
         },
         "reads_own_writes": {
@@ -88,13 +88,13 @@
           "class": "no"
         },
         "reread": {
-          "value": 0.225051,
-          "spread": 0.00230939,
+          "value": 0.225066,
+          "spread": 0.00229309,
           "class": "some"
         },
         "skew": {
-          "value": 0.0287381,
-          "spread": 0.000212687,
+          "value": 0.0287374,
+          "spread": 0.000213164,
           "class": "uniform"
         }
       }

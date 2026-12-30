@@ -982,8 +982,9 @@ fn the_diskann_build_case_is_the_run_its_trace_fitted() {
 #[test]
 fn the_diskann_search_cases_are_the_runs_their_traces_fitted() {
     // fingerprints drawn anew 2026-12-04, when contract 0.40 named the draws by their bindings (brief item 91)
+    // sift1m-cache's again 2026-12-29: the last submit of its node cache's load, 5 reads, had been left out
     let w = crate::common::workloads().display().to_string();
-    for (case, fp, ops) in [("sift1m-nocache", "1ba55b89b5338ee6", "109980"), ("sift1m-cache", "0677a5b46305dddd", "115476")] {
+    for (case, fp, ops) in [("sift1m-nocache", "1ba55b89b5338ee6", "109980"), ("sift1m-cache", "1772e2d52a5cd159", "115481")] {
         let (code, out, err) = aeiou(&["dry-run", "--case", case, "--workloads", &w, "--replicas", "1", "--seed", "1"]);
         assert_eq!(code, 0, "{err}");
         assert!(line(&out, "case ").contains(&format!("/{case}  run diskann_search")), "{out}");

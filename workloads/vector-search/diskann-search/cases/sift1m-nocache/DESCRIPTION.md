@@ -58,8 +58,8 @@ The API the traced application used: `posix` libaio; a run under another backend
 - `read` `f`: 8.0 KiB (`stream`) at the file position.
 - `close` `f`.
 - `open` `f` (RDONLY|DIRECT).
-- 0 times (`node_cache div cache_batch`), `cl` = 0 to -1:
-  - 8 (`cache_batch`) in parallel, `cb` = 0 onward, joined at the end:
+- 0 times (`⌈node_cache / cache_batch⌉`), `cl` = 0 to -1:
+  - `min(cache_batch, node_cache − cl × cache_batch)` in parallel, `cb` = 0 onward, joined at the end:
     - `n` is a sample of `index` drawn with replacement, uniform over the ids.
     - `read` `f`: 4 KiB (`sector`) at offset `offset(n)`.
 - 2 (`threads`) in parallel, `th` = 0 onward, joined at the end:

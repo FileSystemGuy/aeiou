@@ -1631,3 +1631,17 @@ from the tag. A fix that moves a published number is not here until the user has
   not move.
 - **Evidence:** `test_vector_search_reads_what_an_unequal_split_leaves` fails before and passes
   after.
+
+## 156. `diskann-search`'s node cache left out its last submit, 5 of its 10,765 reads
+
+- **Where:** `workloads/vector-search/diskann-search/diskann_search.py`.
+- **Found by:** Review of the workloads, the case's README against its plan.
+- **Defect:** The loop ran `node_cache div cache_batch` submits of 8, 10,760 reads of the 10,765
+  the parameters hold.
+- **Fix:** The last submit is the rest. This moves published numbers, accepted by the user on
+  2026-12-29: sift1m-cache's fingerprint 0677a5b46305dddd to 1772e2d52a5cd159, ops 115,476 to
+  115,481, bytes read 504,948,743 to 504,969,223, lock 0369e336 to 7f648e78, workload id
+  f6158c2e to 55d56326; sift1m-nocache's lock 2fba5514 to bd173f59 and workload id c10a6ccb to
+  e27e5ae9 alone.
+- **Evidence:** `test_vector_search_reads_what_an_unequal_split_leaves` fails before and passes
+  after.

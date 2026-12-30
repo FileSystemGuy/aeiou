@@ -13,7 +13,7 @@ sectors derived), the search's configuration, its load, and its CPU are required
 (DESIGN_REVIEW.md §3.78, 2026-10-23): the traced examples sift1m-nocache and sift1m-cache give
 them, and the billion-point stand-in the defaults held until then is no case.
 """
-from aeiou import ceil_div, const, Dist, draw, KiB, max_, Workload
+from aeiou import ceil_div, const, Dist, draw, KiB, max_, min_, Workload
 
 w = Workload("diskann_search", posix="libaio",   # DiskANN on Linux: io_submit on an O_DIRECT descriptor
              doc="Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query.")
@@ -64,8 +64,8 @@ with w.actor("gpu") as gpu:
     gpu.read(f, P.stream)
     gpu.close(f)
     gpu.open(f, "RDONLY|DIRECT")                                         # one descriptor for every search thread
-    with gpu.loop("cl", P.node_cache // P.cache_batch) as cl:            # the node cache's load
-        with gpu.parallel("cb", P.cache_batch) as cb:
+    with gpu.loop("cl", ceil_div(P.node_cache, P.cache_batch)) as cl:    # the node cache's load, its last submit the rest
+        with gpu.parallel("cb", min_(P.cache_batch, P.node_cache - cl * P.cache_batch)) as cb:
             n = cb.let("n", index.pick())
             cb.read(f, P.sector, offset=n.offset)
     with gpu.parallel("th", P.threads) as thread:
