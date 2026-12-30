@@ -2300,17 +2300,24 @@ pub(crate) fn round_out(offset: i64, len: i64) -> (i64, i64) {
 /// Sizes the ring `issue_blocking` takes `op`'s buffer from, before the op's clock starts: a
 /// ring is allocated, grown, and pre-faulted by the runner, never inside the op's latency.
 fn reserve(sh: &Shared, rbuf: &mut Ring, wbuf: &mut Ring, op: &Op) -> std::io::Result<()> {
+    let (read, write) = ring_need(&sh.opts, op);
+    rbuf.ensure(read)?;
+    wbuf.ensure(write)
+}
+
+/// The bytes `op` takes of its thread's read ring, and of its write ring.
+pub(crate) fn ring_need(opts: &RunOpts, op: &Op) -> (usize, usize) {
     match op.kind {
         OpKind::Read => {
             let len = op.issue_len();
             // what `issue_blocking` asks for (an object read's is not rounded: at most a page more)
-            let len = if sh.opts.backend.direct() { let (lo, hi) = round_out(op.offset, len); hi - lo } else { len };
-            rbuf.ensure(len as usize)
+            let len = if opts.backend.direct() { let (lo, hi) = round_out(op.offset, len); hi - lo } else { len };
+            (len as usize, 0)
         }
         // an object's write fills the engine's part buffers (`object::make`)
-        OpKind::Write if sh.opts.endpoints.object(op.path).is_some() => Ok(()),
-        OpKind::Write => wbuf.ensure(op.len as usize),
-        _ => Ok(()),
+        OpKind::Write if opts.endpoints.object(op.path).is_some() => (0, 0),
+        OpKind::Write => (0, op.len as usize),
+        _ => (0, 0),
     }
 }
 

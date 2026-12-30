@@ -557,3 +557,16 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Workers are counted by the loader's name.
 - **Evidence:** limits::a_loader_in_a_loop_is_counted_once: 300 files and 302 contexts before, 6
   and 8 after.
+
+## 49. The limits check counted no buffer of a thread but a timeline lane's
+
+- **Where:** runner/aeiou/src/limits.rs, run.rs, main.rs; man/aeiou.1.md; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC2 145, RC4 87)
+- **Defect:** A parallel of 400 threads took 6.29 GiB of buffers and no line said so; with
+  --buffer-mib 64 it needed 50 GiB, had 26, and began.
+- **Fix:** The rings each thread holds at once are added up as the run takes them and held
+  against the memory available, under the refusal and --ignore-limits the lanes have; a new line
+  states them. Up to 16 more instances are looked at before the first one's need refuses a run.
+- **Evidence:** The same run now says 6.25 GiB and is measured at 6.29; at 64 MiB it is refused.
+  limits::the_threads_buffers_are_estimated_as_they_are_held tests the byte either side of the
+  limit.

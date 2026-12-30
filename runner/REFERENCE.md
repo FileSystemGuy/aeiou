@@ -2762,6 +2762,7 @@ the user the same day (decided 2026-10-01).**
 ```
 limits: open files ~32 (+21 of the process); RLIMIT_NOFILE soft 1048576 (raised from 1024) hard 1048576
 limits: threads ~39; RLIMIT_NPROC soft 127569 hard 127569, kernel.threads-max 255139; mappings ~112, vm.max_map_count 1048576
+limits: threads' buffers ~256.00 MiB; memory available 26.11 GiB
 …
 host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
 ```
@@ -2807,6 +2808,18 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   whose buffers would take the lanes' past what was available when it began is that run's error,
   whether or not `--ignore-limits` was given: 40,000 short lanes had ended in the kernel's OOM
   killer.
+- **The other threads' memory** (2026-12-30, RC5: 400 sub-actors of a `parallel` took 6.3 GiB, and
+  no line said so, whatever the host had). Under a thread-per-actor backend every thread that
+  reads holds a read ring, and every one that writes a write ring, of `--buffer-mib` or its largest
+  op, to its end (§4). The walk above adds them up as they are held: a `parallel`'s
+  threads are kept between forks, so two forks one after the other hold the wider's; a loader's
+  workers to its end; a trace's lanes together, and the widest `submit`'s members beside them, of
+  their op's size; an object's write none (its part buffers, below). A thread that only stats holds
+  none. The sum is the line `limits: threads' buffers`, held with the lanes' against the same
+  memory, refused past it and started over by `--ignore-limits` as the rest. Where the first
+  instance's times the instances would not fit, up to 16 more are walked and the first is counted
+  once, so a run whose first instance alone writes a large checkpoint is not refused for it. The
+  event loops' pools (§8) are not in it: how many ops are in flight at once is the run's.
 - **Object part buffers** (2026-12-29, RC3). Each object being written holds the part buffers
   its writes fill (`--object-part-mib`, one for a small object), under either S3 API; the walk
   adds up those of the objects open for writing at once, a line of its own, held with the lanes'

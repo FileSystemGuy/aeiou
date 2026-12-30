@@ -829,8 +829,9 @@ struct RunCmd {
     clean_namespaces: bool,
     #[arg(long = "no-clean-namespaces", hide = true, overrides_with_all = ["no_clean_namespaces", "clean_namespaces"])]
     no_clean_namespaces: bool,
-    /// Start even when the estimated open files, threads, or mappings exceed this host's
-    /// limits (RLIMIT_NOFILE, RLIMIT_NPROC, kernel.threads-max, vm.max_map_count).
+    /// Start even when the estimated open files, threads, mappings, or threads' buffers exceed
+    /// this host's limits (RLIMIT_NOFILE, RLIMIT_NPROC, kernel.threads-max, vm.max_map_count,
+    /// the memory available).
     #[arg(long = "[no-]ignore-limits", alias = "ignore-limits", overrides_with_all = ["ignore_limits", "no_ignore_limits"], help_heading = "Checks")]
     ignore_limits: bool,
     #[arg(long = "no-ignore-limits", hide = true, overrides_with_all = ["no_ignore_limits", "ignore_limits"])]

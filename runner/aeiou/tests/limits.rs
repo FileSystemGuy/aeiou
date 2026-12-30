@@ -76,10 +76,10 @@ fn the_estimate_matches_the_counted_peak() {
     run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
     let o = opts(&root, BackendKind::Sync);
     let need = limits::estimate(model, &o).unwrap();
-    assert_eq!(need, Need { open_files: 3 * 3, contexts: 3 * (1 + 3), truncated: false, ..Default::default() });
+    assert_eq!(need, Need { open_files: 3 * 3, contexts: 3 * (1 + 3), thread_buffers: 3 * 3 << 20, truncated: false, ..Default::default() });
     let l = limits::check(model, &o, 0, false).unwrap();
     assert!(l.fds_needed > need.open_files && l.nofile_soft == l.nofile_hard, "{l:?}");
-    assert_eq!(l.lines().len(), 2);
+    assert_eq!(l.lines().len(), 3);
 
     let r = run::run(model, o).unwrap();
     assert!(r.counters.open_files_peak >= 1 && r.counters.open_files_peak <= need.open_files, "peak {} of {}", r.counters.open_files_peak, need.open_files);
@@ -109,6 +109,58 @@ fn a_loader_in_a_loop_is_counted_once() {
     assert_eq!((need.open_files, need.contexts), (2 * 3, 2 * (1 + 3)));
 }
 
+/// Every thread's buffer rings are estimated as the run holds them (RC5: a `parallel` of 400 took
+/// 6.3 GiB, and neither a line nor the check knew of it): here one fork of 24 threads, whose pool
+/// a later one of 9 uses again, two of whose threads fork in turn, and 6 threads that only stat.
+/// What does not fit is refused, to the byte; and where only the first of many instances writes,
+/// it is counted once.
+#[test]
+fn the_threads_buffers_are_estimated_as_they_are_held() {
+    use serde_json::{json, Value};
+    let dir = tmpdir("rings");
+    let object = |k: Value| json!({"object": {"namespace": "o", "fields": {"k": k}}});
+    let fork = |index: &str, width: Value, body: Value| json!({"parallel": {"index": index, "width": width, "body": body}});
+    let io = |k: Value, len: i64| vec![json!({"let": {"name": "f", "value": object(k)}}), json!({"open": {"file": {"ref": "f"}, "flags": ["RDWR", "CREAT"]}}),
+        json!({"write": {"file": {"ref": "f"}, "len": len, "offset": 0}}), json!({"read": {"file": {"ref": "f"}, "len": len, "offset": 0}}), json!({"close": {"file": {"ref": "f"}}})];
+    let doc = |body: Vec<Value>| json!({"ast": "0.36", "name": "rings", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}}, "actors": {"a": {"body": body}}}).to_string();
+    let wide = io(json!({"index": "p"}), 4096);
+    let mut deep = io(json!({"add": [100, {"index": "q"}]}), 3 << 20);
+    deep[0]["let"]["name"] = json!("g");
+    for op in deep.iter_mut().skip(1) {
+        let op = op.as_object_mut().unwrap().values_mut().next().unwrap();
+        op["file"] = json!({"ref": "g"});
+    }
+    deep.push(fork("r", json!({"cond": {"if": {"lt": [{"index": "q"}, 2]}, "then": 3, "else": 0}}), json!([{"let": {"name": "h", "value": object(json!({"add": [{"add": [200, {"index": "q"}]}, {"mul": [10, {"index": "r"}]}]}))}},
+        {"open": {"file": {"ref": "h"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "h"}, "len": 10}}, {"close": {"file": {"ref": "h"}}}])));
+    let stats = fork("s", json!(6), json!([{"stat": {"file": object(json!(0))}}]));
+    let ast = dir.join("rings.ast.json");
+    std::fs::write(&ast, doc(vec![fork("p", json!(24), json!(wide)), fork("q", json!(9), json!(deep)), stats])).unwrap();
+    let res = common::results("limits", "rings");
+    let r = std::process::Command::new(AEIOU).args(["run", ast.to_str().unwrap(), "--replicas", "1", "--posix", "sync", "--no-drop-caches", "--buffer-mib", "2", "--root"]).arg(dir.join("root"))
+        .args(["--results", res.prefix().to_str().unwrap()]).env_remove("AEIOU_CONFIG").output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let report = res.json();
+    let mib = 1u64 << 20;
+    // 24 threads of two rings, 9 of them grown to 3 MiB, and the four more that write under two
+    let need = report["limits"]["checked"]["need"]["thread_buffers"].as_u64().unwrap();
+    assert_eq!(need, 15 * 4 * mib + 9 * 6 * mib + 4 * 2 * mib, "{}", report["limits"]["checked"]["need"]);
+    let rss = report["result"]["counters"]["maxrss_bytes"].as_u64().unwrap();
+    assert!(rss > need && rss < need + 100 * mib, "{} MiB resident, {} estimated", rss / mib, need / mib);
+    let has = |memory: u64| Limits { need: Need { thread_buffers: need, ..Default::default() }, memory: Some(memory), nofile_soft: 1, nproc_soft: u64::MAX, ..Default::default() }.problems();
+    assert!(has(need).is_empty(), "{:?}", has(need));
+    assert!(has(need - 1)[0].contains("122.00 MiB of buffers needed for the run's threads, a ring each for its reads and for its writes") && has(need - 1)[0].contains("lower `--buffer-mib`"), "{:?}", has(need - 1));
+
+    // 4,096 instances, the first alone writing a 2 GiB block: no 8 TiB
+    let most = (i32::MAX as i64) & !4095;
+    let first = json!({"cond": {"if": {"eq": [{"actor": "id"}, 0]}, "then": io(json!(0), most)}});
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc(vec![first])).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(4096, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    let need = |b: BackendKind| limits::estimate(model, &opts(&PathBuf::from("/nonexistent"), b)).unwrap().thread_buffers;
+    assert_eq!((need(BackendKind::Sync), need(BackendKind::Uring)), (2 * most as u64, 0));
+}
+
 /// DiskANN search at its default size: the budget ends inside the first search thread, the
 /// estimate says so, and the fork structure still gives one open file per instance (the
 /// search threads share the descriptor their process opened; since the 2026-10-02 trace)
@@ -117,7 +169,7 @@ fn a_loader_in_a_loop_is_counted_once() {
 fn a_truncated_walk_scales_by_the_fork_width() {
     let (_, _, model) = leaked_model("diskann_search", config(2, 1, &crate::common::DISKANN_SEARCH));
     let need = limits::estimate(model, &opts(&PathBuf::from("/nonexistent"), BackendKind::Sync)).unwrap();
-    assert_eq!(need, Need { open_files: 2, contexts: 2 * 32 * 4, truncated: true, ..Default::default() });
+    assert_eq!(need, Need { open_files: 2, contexts: 2 * 32 * 4, thread_buffers: 2 * (0x7fff_f000 + (31 * 4 + 3 << 20)), truncated: true, ..Default::default() });
     // host 1 of 2 runs one of the two instances
     let mut o = opts(&PathBuf::from("/nonexistent"), BackendKind::Sync);
     (o.ranks, o.rank) = (2, 1);

@@ -10,7 +10,8 @@
 //! line that forked them), and the result is multiplied by the instances this host runs.
 //! A `timeline`'s contexts are its executor lanes, each from a lead before its first op to its
 //! end (`Walk::timeline`), and what their buffers take is held against the host's memory, as
-//! are the part buffers of the objects being written at once (`Uploads`).
+//! are the buffer rings of every other thread, by the ops it issues (`Held`), and the part
+//! buffers of the objects being written at once (`Uploads`).
 //! Opens that come later than the budget, or that differ between instances, are not seen;
 //! the measured peak is in the report (`HostCounters::open_files_peak`).
 
@@ -20,11 +21,86 @@ use serde::{Deserialize, Serialize};
 use crate::ast::MAX_MEMBERS;
 use crate::dryrun::human_bytes as hb;
 use crate::eval::Model;
-use crate::run::{gpu_range, RunOpts};
+use crate::run::{gpu_range, memory_available, ring_need, RunOpts};
+use crate::backend::ALIGN;
+use crate::trace::TraceFile;
 use crate::vm::{actor_counts, Event, ForkKind, Op, OpKind, Snapshot, Vm};
 
 /// Ops walked per template for the estimate.
 pub const BUDGET: u64 = 1 << 20;
+
+/// The instances walked for their buffers when the first one's, times the instances, would not fit:
+/// a run is not refused for what one instance alone reads or writes.
+const INSTANCES: u64 = 16;
+
+/// The buffer rings a thread has taken, and those of the threads its `parallel`s run on, one pool
+/// for each depth of fork (`run::Pool`): kept until the thread ends.
+#[derive(Debug, Clone, Default)]
+struct Held {
+    read: u64,
+    write: u64,
+    pools: Vec<Vec<Held>>,
+}
+
+impl Held {
+    /// An op needs `read` bytes of the one ring and `write` of the other: a ring is taken at its
+    /// first byte, `ring` of them or the op's, and grown to the largest op.
+    fn op(&mut self, (read, write): (usize, usize), ring: usize) {
+        let grown = |held: u64, need: usize| if need == 0 { held } else { held.max(need.max(ring).next_multiple_of(ALIGN) as u64) };
+        (self.read, self.write) = (grown(self.read, read), grown(self.write, write));
+    }
+
+    /// The same thread, or the one of the same place in a pool, has held `o` too.
+    fn join(&mut self, o: Held, depth: usize) {
+        (self.read, self.write) = (self.read.max(o.read), self.write.max(o.write));
+        for (d, p) in o.pools.into_iter().enumerate() {
+            self.pool(d + depth, p);
+        }
+    }
+
+    /// The pool of forks at `depth` has run sub-actors that held `subs`.
+    fn pool(&mut self, depth: usize, subs: Vec<Held>) {
+        if self.pools.len() <= depth {
+            self.pools.resize_with(depth + 1, Vec::new);
+        }
+        let pool = &mut self.pools[depth];
+        for (k, o) in subs.into_iter().enumerate() {
+            match pool.get_mut(k) {
+                Some(t) => t.join(o, 0),
+                None => pool.push(o),
+            }
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.pools.iter().flatten().fold(self.read + self.write, |n, t| n.saturating_add(t.bytes()))
+    }
+}
+
+/// What the lanes of a trace hold, each a thread to the trace's end, and the members of the widest
+/// `submit`, whose threads take no more than their op.
+fn traced(t: &TraceFile, opts: &RunOpts) -> u64 {
+    let mut widest = 0u64;
+    let mut held = 0u64;
+    for lane in &t.lanes {
+        let mut h = Held::default();
+        for line in lane.iter().map(|&i| &t.lines[i]) {
+            if let crate::trace::LineOp::Submit { ops } = &line.op {
+                let mut group = 0u64;
+                for op in ops {
+                    let mut m = Held::default();
+                    m.op(ring_need(opts, &t.build(op, |_| 0).op), ALIGN);
+                    group = group.saturating_add(m.bytes());
+                }
+                widest = widest.max(group);
+            } else {
+                h.op(ring_need(opts, &t.build(&line.op, |_| 0).op), opts.buffer_bytes);
+            }
+        }
+        held = held.saturating_add(h.bytes());
+    }
+    held.saturating_add(widest)
+}
 
 /// What one context and everything it forks holds at its peak.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -33,6 +109,8 @@ struct Peak {
     threads: u64,
     /// Part buffers of the objects being written at once (`Uploads`).
     parts: u64,
+    /// Bytes of the buffer rings its threads hold (`Held`), none under an event loop.
+    rings: u64,
 }
 
 /// The objects a context is writing, each with the part buffers it takes: those the bytes of one
@@ -87,12 +165,15 @@ impl<'e> Walk<'e> {
         }
     }
 
-    /// Walk the body the VM has started; `Peak` of this context with its sub-actors.
-    fn context<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
+    /// Walk the body the VM has started; `Peak` of this context with its sub-actors, and what its
+    /// own thread is left holding (`Peak::rings` counts that too).
+    fn context<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<(Peak, Held)> {
+        let mut rings = Held::default();
+        let threads = !self.opts.event_loop();
         let mut own: u64 = 0; // files this context has opened and not closed
         let mut beside = Peak::default(); // loader workers, live until the context ends
         let mut loaders: std::collections::HashMap<&str, Peak> = Default::default();
-        let mut peak = Peak { files: 0, threads: 1, parts: 0 };
+        let mut peak = Peak { threads: 1, ..Default::default() };
         let mut uploads = self.uploads();
         loop {
             if self.left == 0 {
@@ -106,14 +187,17 @@ impl<'e> Walk<'e> {
                 Other,
                 Fork(ForkKind<'a>),
                 /// A `trace` node: its lanes and their `submit`s' members are threads at once beside
-                /// the actor's own, its peak of open descriptors, its ops.
-                Trace(u64, u64, u64),
+                /// the actor's own, its peak of open descriptors, its ops, their rings' bytes.
+                Trace(u64, u64, u64, u64),
             }
             let step = match vm.next()? {
                 None => Step::End,
                 Some(Event::Op(op, _)) => {
                     self.possible(&op)?;
                     peak.parts = peak.parts.max(uploads.note(&op) + beside.parts);
+                    if threads {
+                        rings.op(ring_need(self.opts, &op), self.opts.buffer_bytes);
+                    }
                     match op.kind {
                         OpKind::Open => Step::Open,
                         OpKind::Close => Step::Close,
@@ -122,11 +206,12 @@ impl<'e> Walk<'e> {
                 }
                 Some(Event::Control(..)) | Some(Event::Span(_)) => continue,
                 Some(Event::Fork(k)) => Step::Fork(k),
-                Some(Event::Trace(t, _)) => Step::Trace((t.lanes() + t.members()) as u64, t.peak_open, t.ops),
+                Some(Event::Trace(t, _)) => Step::Trace((t.lanes() + t.members()) as u64, t.peak_open, t.ops, if threads { traced(&t, self.opts) } else { 0 }),
             };
             match step {
                 Step::End => break,
-                Step::Trace(threads, files, ops) => {
+                Step::Trace(threads, files, ops, held) => {
+                    peak.rings = peak.rings.max(rings.bytes().saturating_add(beside.rings).saturating_add(held));
                     self.left = self.left.saturating_sub(ops);
                     peak.files = peak.files.max(own + beside.files + files);
                     peak.threads = peak.threads.max(1 + threads + beside.threads);
@@ -153,7 +238,13 @@ impl<'e> Walk<'e> {
                     match kind {
                         ForkKind::Parallel { index, width } => {
                             at_once(format!("parallel `{index}`: width"), width)?;
-                            let sum = self.subs(&snap, (0..width.max(0)).collect(), width.max(0) as u64)?;
+                            let (sum, buffers) = self.subs(&snap, (0..width.max(0)).collect(), width.max(0) as u64)?;
+                            // sub-actor 0 holds what this thread does, the others a pool's threads
+                            let mut buffers = buffers.into_iter();
+                            if let Some(first) = buffers.next() {
+                                rings.join(first, 1);
+                                rings.pool(0, buffers.collect());
+                            }
                             peak.files = peak.files.max(own + beside.files + sum.files);
                             peak.parts = peak.parts.max(held + beside.parts + sum.parts);
                             // sub-actor 0 runs on the forking thread
@@ -166,13 +257,15 @@ impl<'e> Walk<'e> {
                             }
                             // the first batch of every worker stands for its later ones
                             let n = workers.min(batches).max(0);
-                            let sum = self.subs(&snap, (0..n).collect(), n as u64)?;
+                            let (sum, _) = self.subs(&snap, (0..n).collect(), n as u64)?;
                             // one declared again (a loop's next iteration) takes the last one's
                             // place, whose workers have ended (`Runner::retire_loader`)
                             let was = loaders.insert(name, sum).unwrap_or_default();
                             beside.files = beside.files + sum.files - was.files;
                             beside.threads = beside.threads + sum.threads - was.threads;
                             beside.parts = beside.parts + sum.parts - was.parts;
+                            beside.rings = (beside.rings - was.rings).saturating_add(sum.rings);
+                            peak.rings = peak.rings.max(rings.bytes().saturating_add(beside.rings));
                             peak.parts = peak.parts.max(held + beside.parts);
                             peak.files = peak.files.max(own + beside.files);
                             peak.threads = peak.threads.max(1 + beside.threads);
@@ -181,7 +274,8 @@ impl<'e> Walk<'e> {
                 }
             }
         }
-        Ok(peak)
+        peak.rings = peak.rings.max(rings.bytes().saturating_add(beside.rings));
+        Ok((peak, rings))
     }
 
     /// Walk an instance whose body is a timeline. A lane holds a thread from
@@ -242,12 +336,14 @@ impl<'e> Walk<'e> {
             held += d;
             most = most.max(held);
         }
-        Ok(Peak { files, threads: 1 + most as u64, parts })
+        Ok(Peak { files, threads: 1 + most as u64, parts, rings: 0 })
     }
 
-    /// The sum over the sub-actors at `indices`, scaled to `width` when the budget ends first.
-    fn subs<'m, 'a: 'm>(&mut self, snap: &Snapshot<'m, 'a>, indices: Vec<i64>, width: u64) -> Result<Peak> {
+    /// The sum over the sub-actors at `indices`, scaled to `width` when the budget ends first, and
+    /// what the thread of each holds, the last one walked standing for those not.
+    fn subs<'m, 'a: 'm>(&mut self, snap: &Snapshot<'m, 'a>, indices: Vec<i64>, width: u64) -> Result<(Peak, Vec<Held>)> {
         let mut sum = Peak::default();
+        let mut held = Vec::new();
         let mut walked = 0u64;
         let mut vm = Vm::resume(snap.clone());
         for k in indices {
@@ -259,18 +355,24 @@ impl<'e> Walk<'e> {
                 vm.resume_from(snap);
             }
             vm.start_sub(k);
-            let p = self.context(&mut vm)?;
+            let (p, h) = self.context(&mut vm)?;
             sum.files += p.files;
             sum.threads += p.threads;
             sum.parts += p.parts;
+            sum.rings = sum.rings.saturating_add(p.rings);
+            held.push(h);
             walked += 1;
         }
         if walked > 0 && walked < width {
             sum.files = (sum.files * width).div_ceil(walked);
             sum.threads = (sum.threads * width).div_ceil(walked);
             sum.parts = (sum.parts * width).div_ceil(walked);
+            sum.rings = sum.rings.saturating_mul(width) / walked;
+            if let Some(last) = held.last().cloned() {
+                held.resize(width as usize, last);
+            }
         }
-        Ok(sum)
+        Ok((sum, held))
     }
 }
 
@@ -285,6 +387,10 @@ pub struct Need {
     /// lanes hold none).
     #[serde(default)]
     pub lane_buffers: u64,
+    /// Bytes of the buffer rings the other threads hold at once (0 on event loops, whose ops in
+    /// flight share a pool).
+    #[serde(default)]
+    pub thread_buffers: u64,
     /// Bytes of the part buffers of the objects written at once (`object.rs`), under either
     /// S3 API.
     #[serde(default)]
@@ -316,9 +422,23 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
             }
             p
         } else {
-            w.context(&mut vm)
+            w.context(&mut vm).map(|p| p.0)
         };
         let p = p.with_context(|| format!("actor `{name}` instance {lo}"))?;
+        let mut rings = p.rings.saturating_mul(n);
+        // before the first instance's ops may have the run refused, others are asked
+        if n > 1 && memory_available().is_some_and(|m| rings > m) {
+            let (asked, mut sum) = ((n - 1).min(INSTANCES), 0u64);
+            for k in 0..asked {
+                let id = lo + 1 + (k as i128 * (n - 1) as i128 / asked as i128) as i64;
+                let mut vm = Vm::new(model, name, id, count);
+                vm.start(body);
+                let (p, _) = Walk { left: BUDGET, truncated: false, opts }.context(&mut vm).with_context(|| format!("actor `{name}` instance {id}"))?;
+                sum = sum.saturating_add(p.rings);
+            }
+            rings = p.rings.saturating_add((sum as u128 * (n - 1) as u128 / asked as u128).min(u64::MAX as u128) as u64);
+        }
+        need.thread_buffers = need.thread_buffers.saturating_add(rings);
         need.open_files += p.files * n;
         need.contexts += p.threads * n;
         need.object_parts += p.parts * n * crate::object::part_size();
@@ -426,6 +546,9 @@ impl Limits {
         if self.need.lane_buffers > 0 {
             v.push(format!("limits: timeline lanes' buffers ~{}; memory available {}", hb(self.need.lane_buffers), self.memory.map_or("?".into(), hb)));
         }
+        if self.need.thread_buffers > 0 {
+            v.push(format!("limits: threads' buffers ~{}; memory available {}", hb(self.need.thread_buffers), self.memory.map_or("?".into(), hb)));
+        }
         if self.need.object_parts > 0 {
             v.push(format!("limits: part buffers of the objects written at once ~{}; memory available {}", hb(self.need.object_parts), self.memory.map_or("?".into(), hb)));
         }
@@ -465,12 +588,22 @@ impl Limits {
                 ));
             }
         }
-        if let Some(m) = self.memory.filter(|m| self.need.lane_buffers > *m) {
-            out.push(format!("about {} of buffers needed for timeline lanes, a thread each, {} of memory available: lower `--buffer-mib`, or use an event-loop backend (`io_uring`, `libaio`)", hb(self.need.lane_buffers), hb(m)));
+        let buffers = self.need.lane_buffers.saturating_add(self.need.thread_buffers);
+        if let Some(m) = self.memory.filter(|m| buffers > *m) {
+            let whose = match (self.need.lane_buffers, self.need.thread_buffers) {
+                (_, 0) => "timeline lanes, a thread each",
+                (0, _) => "the run's threads, a ring each for its reads and for its writes",
+                _ => "timeline lanes and the run's other threads",
+            };
+            out.push(format!("about {} of buffers needed for {whose}, {} of memory available: lower `--buffer-mib`, or use an event-loop backend (`io_uring`, `libaio`)", hb(buffers), hb(m)));
         }
-        let held = self.need.lane_buffers + self.need.object_parts;
+        let held = buffers.saturating_add(self.need.object_parts);
         if let Some(m) = self.memory.filter(|m| self.need.object_parts > 0 && held > *m) {
-            let lanes = if self.need.lane_buffers > 0 { format!(" (and {} for timeline lanes)", hb(self.need.lane_buffers)) } else { String::new() };
+            let lanes = match (self.need.lane_buffers, self.need.thread_buffers) {
+                (0, 0) => String::new(),
+                (l, 0) => format!(" (and {} for timeline lanes)", hb(l)),
+                _ => format!(" (and {} for the threads' own)", hb(buffers)),
+            };
             out.push(format!("about {} of part buffers needed for the objects written at once{lanes}, {} of memory available: lower `--object-part-mib` (5 at least), or spread the writers over more hosts", hb(self.need.object_parts), hb(m)));
         }
         out
@@ -506,7 +639,7 @@ pub fn measure(model: &Model<'_>, opts: &RunOpts, loops: u64) -> Result<Limits> 
         threads_max: sysctl("/proc/sys/kernel/threads-max"),
         maps_needed,
         max_map_count: sysctl("/proc/sys/vm/max_map_count"),
-        memory: crate::run::memory_available(),
+        memory: memory_available(),
     })
 }
 

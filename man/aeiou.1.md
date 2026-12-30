@@ -821,7 +821,7 @@ turns it off, and the last one on the line wins.
   `--root` of its own. On several hosts only rank 0 does it.
 - **--[no-]ignore-limits**
 
-  Start even when the estimated open files, threads, mappings, or timeline lanes' buffers
+  Start even when the estimated open files, threads, mappings, or threads' buffers
   exceed this host's limits (`RLIMIT_NOFILE`, `RLIMIT_NPROC`, `kernel.threads-max`,
   `vm.max_map_count`, the memory available); the problem is printed as `limits: IGNORED:`.
 - **--[no-]ignore-space**
