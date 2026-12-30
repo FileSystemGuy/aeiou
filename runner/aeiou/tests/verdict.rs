@@ -168,6 +168,31 @@ fn a_window_lost_by_one_instance_of_two_is_not_lost() {
     assert_eq!((code, &rep["result"]["timeline"]["stopped"], &rep["result"]["ops"]), (3, &json!(true), &json!(1)), "{out}");
 }
 
+/// The constraints known after the run are judged and reported whatever `--lag-ceiling` says: one
+/// that makes the run invalid makes it so past the ceiling too (exit 1), and one that does not is
+/// in the report beside it (RC4: the ceiling's exit 3 came first and no constraint was judged).
+#[test]
+fn the_lag_ceiling_hides_no_constraint() {
+    let mut lane = Vec::new();
+    for k in 0..40 {
+        let f = json!({"ref": format!("f{k}")});
+        lane.extend([json!({"let": {"name": format!("f{k}"), "value": {"object": {"namespace": "kv", "fields": {"key": k}}}}}),
+            json!({"group": {"name": format!("g{k}"), "measure": "m", "body": [{"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": 1}}, {"close": {"file": f}}]}})]);
+    }
+    let doc = kv("0.37", json!([{"timeline": {"name": "tl", "window": {"warmup": 0, "measured": 5_000_000_000u64}, "body": lane}}]));
+    let ceiling = ["--lag-ceiling", "0.0000001"];
+    let (code, out, rep) = run("ceiling-fail", &doc, json!([c("group.m.late_p99_s", "lt", json!(0))]), &ceiling);
+    assert_eq!((code, &rep["constraints"][0]["passed"]), (3, &json!(false)), "{out}");
+    assert!(out.contains("past --lag-ceiling") && out.contains("group.m.late_p99_s lt 0"), "{out}");
+    let (code, out, rep) = run("ceiling-pass", &doc, json!([c("elapsed_s", "ge", json!(0))]), &ceiling);
+    assert_eq!((code, &rep["constraints"][0]["passed"]), (3, &json!(true)), "{out}");
+    let mut budget = c("elapsed_s", "lt", json!(0));
+    budget["invalid"] = json!(true);
+    let (code, out, rep) = run("ceiling-invalid", &doc, json!([budget]), &ceiling);
+    assert_eq!((code, &rep["verdict"]["ok"]), (1, &json!(false)), "{out}");
+    assert!(out.contains("make it invalid: elapsed_s lt 0"), "{out}");
+}
+
 /// The threads at once are the live ones: a loop of loaders makes two workers each time round,
 /// and the last's have ended, while `threads` counts every one made.
 #[test]

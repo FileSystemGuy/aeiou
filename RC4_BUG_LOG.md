@@ -72,3 +72,13 @@ number is not here until the user has accepted it.
   timeline; the maximum is watched as before. A stopped run never passes (exit 3).
 - **Evidence:** verdict::a_window_lost_by_one_instance_of_two_is_not_lost: failed before, passes
   after.
+
+## 6. Past --lag-ceiling no constraint was judged, so an invalid run was only one that did not pass
+
+- **Where:** main.rs, the verdict after the run; REFERENCE 2
+- **Found by:** A run past the ceiling with a constraint marked invalid.
+- **Defect:** The verdict returned at the ceiling before the constraints known after the run
+  were judged.
+- **Fix:** They are judged and reported whatever the ceiling says; one that makes the run
+  invalid (exit 1) wins over what did not pass (exit 3).
+- **Evidence:** verdict::the_lag_ceiling_hides_no_constraint: failed before, passes after.

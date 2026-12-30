@@ -2763,6 +2763,7 @@ fn run_connected(
             writeln!(out, "certain failure: {why}{}", if report.stats.stopped { "; the run stopped there" } else { "" })?;
         }
         if let Some((at, l)) = report.stats.lag_ceiling {
+            // judged after this, the constraints may still make the run invalid (`with_constraints`)
             return Err(run::DidNotPass(format!("a lane's lag reached {:.3} s, past --lag-ceiling {:.3} s, at {:.3} s into the timeline", l as f64 / 1e9, opts.timeline.lag_ceiling_ns.unwrap_or(0) as f64 / 1e9, at as f64 / 1e9)).into());
         }
         // short of its plan, it did not pass, whatever its constraints find of the part that ran (RC4)
@@ -2808,6 +2809,23 @@ fn run_connected(
         all.extend(aeiou::case::results(report, &wanted));
         judge_case(c, aeiou::case::When::After, &all, &aeiou::case::absent(report, &wanted, &all), out, doc)
     };
+    // both, a valid run's constraints judged and reported whether or not it passed so far: one
+    // that makes the run invalid wins over what did not pass (RC4: past --lag-ceiling none was judged)
+    let judge = |out: &mut dyn Write, doc: &mut aeiou::report::Doc, report: &Report, finished: f64| -> Result<()> {
+        match verdict(out, report, finished) {
+            Ok(()) => after(out, doc, report),
+            Err(e) => {
+                let Some(run::DidNotPass(first)) = e.downcast_ref::<run::DidNotPass>() else { return Err(e) };
+                match after(out, doc, report) {
+                    Ok(()) => Err(e),
+                    Err(c) => match c.downcast_ref::<run::DidNotPass>() {
+                        Some(run::DidNotPass(more)) => Err(run::DidNotPass(format!("{first}; {more}")).into()),
+                        None => Err(c),
+                    },
+                }
+            }
+        }
+    };
     match (tcp, server) {
         (None, _) => {
             memory(out, doc, vec![run::host_facts()])?;
@@ -2818,8 +2836,7 @@ fn run_connected(
                 v.name(&aeiou::gate::paths_of(&report.stats.mutations, &v.unnamed()));
                 answers(out, doc, &v, &aeiou::gate::Clocks::default(), opts.stale_window_ns)?;
             }
-            verdict(out, &report, finished)?;
-            after(out, doc, &report)
+            judge(out, doc, &report, finished)
         }
         (Some(t), None) => {
             t.report(&report)?;
@@ -2902,7 +2919,7 @@ fn run_connected(
             let end = |ok, error| s.end(aeiou::coord::End { ok, fingerprint: merged.stats.fingerprint, error, stopped: merged.stats.stopped });
             // the other hosts hear the verdict once the constraints known after the run are
             // judged too: one marked `invalid` makes the run invalid on every host (RC2)
-            match judged.and_then(|()| verdict(out, &merged, finished)).and_then(|()| after(out, doc, &merged)) {
+            match judged.and_then(|()| judge(out, doc, &merged, finished)) {
                 Ok(()) => {
                     end(true, None);
                     Ok(())

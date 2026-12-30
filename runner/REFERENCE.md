@@ -750,7 +750,8 @@ each is a recorded decision and the golden tests pin them.
   is in flight complete; under `continue` it goes on. Judged on the whole run's report before the
   fingerprint: a would-be drop or the lateness, invalid (exit 1); the ceiling crossed, not passed
   (exit 3, `run::DidNotPass`); a lost constraint fails with the constraints after the run (exit
-  3), and a stopped run never passes. Its fingerprint is not judged, its op set being part of the plan's.
+  3), and a stopped run never passes. The constraints are judged and reported past the ceiling too,
+  and one with `invalid = true` that fails is exit 1 there as elsewhere (2026-12-30, RC4). Its fingerprint is not judged, its op set being part of the plan's.
   Its answers and changes of names go to the gate after the run as any instance's do (2026-12-29,
   RC2: they were lost, and another instance's true answer was then one no order explains, an
   invalid run), and its order log ends at the last op fed without a gap. The text
