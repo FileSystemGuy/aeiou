@@ -219,7 +219,10 @@ pub struct Plan {
 pub struct Exporter {
     root: String,
     plan: Option<Plan>,
+    /// The lane of each task, and how many lanes there are: another task of an ended one's
+    /// number is a lane of its own (`lane_ended`).
     lanes: HashMap<i64, usize>,
+    nlanes: usize,
     opens: Vec<Open>,
     t0: Option<f64>,
     pub(crate) notes: BTreeMap<String, Value>,
@@ -261,6 +264,7 @@ impl Exporter {
             root: format!("{}/", root.trim_end_matches('/')),
             plan: None,
             lanes: HashMap::new(),
+            nlanes: 0,
             opens: Vec::new(),
             t0: None,
             notes: BTreeMap::new(),
@@ -333,8 +337,15 @@ impl Exporter {
     }
 
     fn lane(&mut self, tid: i64) -> usize {
-        let n = self.lanes.len();
-        *self.lanes.entry(tid).or_insert(n)
+        *self.lanes.entry(tid).or_insert_with(|| {
+            self.nlanes += 1;
+            self.nlanes - 1
+        })
+    }
+
+    /// The task `tid` has ended.
+    pub fn lane_ended(&mut self, tid: i64) {
+        self.lanes.remove(&tid);
     }
 
     /// The path below the root (the root itself is `.`): never absolute, never empty, no `..`,
@@ -713,7 +724,7 @@ impl Exporter {
             "aeiou_trace": TRACE_FORMAT,
             "source": source,
             "root": root,
-            "lanes": self.lanes.len(),
+            "lanes": self.nlanes,
             "lines": self.events - self.submits.iter().filter(|(i, n)| (0..**n).all(|j| self.dropped.contains(&(**i, j)))).count(),
             "opens": self.opens.len(),
             "creates": self.creates,

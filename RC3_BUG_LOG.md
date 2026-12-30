@@ -667,3 +667,13 @@ user has accepted it.
   source had it right.
 - **Fix:** Threads made with CLONE_FS share one directory, and `unshare` parts them.
 - **Evidence:** `rename a/t` before, `b/t` after.
+
+## 70. The strace reader kept every ended process, and a reused pid took over its state
+
+- **Where:** `strace.rs` `forget`, `export.rs`, `ebpf_text.rs`.
+- **Found by:** Reading; a trace whose pids come round.
+- **Defect:** A new process with an old number began in the old one's directory with its files,
+  and memory grew with every process.
+- **Fix:** Its state goes at its exit, once its unfinished calls are done.
+- **Evidence:** Both unlinks named `a/t` before, `a/t` and `t` after; the digest of 40,000
+  processes 291 MB before, 44 after, the same document.

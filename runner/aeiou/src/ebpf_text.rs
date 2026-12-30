@@ -819,6 +819,7 @@ impl<W: Write> Text<W> {
                 };
                 self.w.write_all(format!("{} {} +++ {how} +++\n", h.tid, self.when(h.ts)).as_bytes())?;
                 self.gone.insert(h.tid);
+                self.let_go(h.pid, h.tid);
                 Ok(())
             }
             Rec::Fork { h, child, thread } => {
@@ -839,6 +840,18 @@ impl<W: Write> Text<W> {
     /// `exec`s the command (what came before is the capture's own, as under strace).
     fn silent(&self, tid: u32) -> bool {
         !self.execd && tid == self.seed
+    }
+
+    /// What an ended thread held goes, unless a request it submitted is in flight (an open's
+    /// completion puts its descriptor there) or, the process's first thread, others that share
+    /// its descriptors go on: a kernel thread's requests are found through it (`uring_task`).
+    fn let_go(&mut self, pid: u32, tid: u32) {
+        for t in [tid, pid] {
+            let shared = |k: &Task| Rc::strong_count(&k.files) > 1;
+            if self.gone.contains(&t) && self.tasks.get(&t).is_some_and(|k| t != pid || !shared(k)) && !self.reqs.values().any(|r| r.tid == t) {
+                self.tasks.remove(&t);
+            }
+        }
     }
 
     fn call(&self, nr: u32) -> Option<Call> {
@@ -2992,6 +3005,36 @@ mod tests {
             let reads: Vec<&str> = text.lines().filter_map(|l| l.split_once("op=IORING_OP_READ, ")?.1.split_once(", off=")).map(|(f, _)| f).collect();
             assert_eq!(reads, ["fd=7</w/a>, fixed=0</w/a>", "fd=7</w/b>, fixed=0</w/b>", "fd=7</w/c>, fixed=0</w/c>"], "{text}");
         }
+    }
+
+    /// RC3 (2026-12-29): a thread's end takes its descriptors with it, but a process's first
+    /// thread that ends before the others leaves them theirs, and an open in flight its place.
+    #[test]
+    fn an_ended_threads_descriptors_go_with_it() {
+        let us = |n: u64| S + n * 1000;
+        let hdr = json!({"arch": crate::ebpf::ARCH, "seed": 10, "cwd": "/w", "inherited": [], "uring": layout()});
+        let mut t = Text::new(&hdr, Vec::new());
+        let feed = |t: &mut Text<Vec<u8>>, r: &[Vec<u8>]| r.iter().for_each(|b| t.record(decode(b).unwrap()).unwrap());
+        feed(&mut t, &exec(S));
+        for i in 0..100u32 {
+            let at = us(100 + 10 * i as u64);
+            feed(&mut t, &[
+                enter(at, 10, 10, "clone", [libc::SIGCHLD as u64, 0, 0, 0, 0, 0], &[]),
+                other(FORK, at + 1, 10, 10, 100 + i, 0, 0),
+                exit(at + 2, 10, 10, "clone", 100 + i as i64, &[]),
+                other(GONE, at + 3, 100 + i, 100 + i, 0, 0, 0),
+            ]);
+        }
+        assert_eq!(t.tasks.keys().copied().collect::<Vec<_>>(), [10]);
+        feed(&mut t, &[
+            enter(us(2000), 10, 10, "clone", [0x3d0f00, 0x1000, 0, 0, 0, 0], &[]),
+            other(FORK, us(2001), 10, 10, 11, 1, 0),
+            exit(us(2002), 10, 10, "clone", 11, &[]),
+            other(GONE, us(2003), 10, 10, 0, 0, 0),
+        ]);
+        assert!(t.tasks.contains_key(&10) && t.tasks.contains_key(&11));
+        feed(&mut t, &[other(GONE, us(2004), 10, 11, 0, 0, 0)]);
+        assert!(t.tasks.is_empty(), "{:?}", t.tasks.keys());
     }
 
     #[test]

@@ -26,7 +26,7 @@
 //! descriptor, per thread, and per path under the roots, never per call.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufRead;
 use std::rc::{Rc, Weak};
 
@@ -1002,6 +1002,17 @@ pub struct Tracer {
     parent: HashMap<i64, i64>,
     instance_of: HashMap<i64, Option<i64>>,
     cwds: HashMap<i64, Cwd>,
+    /// The nodes a task of has been seen (a capture set's pids name theirs).
+    nodes: HashSet<i64>,
+    /// The tasks whose clone the trace has shown return, until they end.
+    cloned: HashSet<i64>,
+    /// Tasks that ended before the trace showed the clone that made them return, each with the
+    /// tasks whose clones were unfinished then: that return makes no task (`ended`).
+    unborn: HashMap<i64, Vec<i64>>,
+    /// Tasks that ended with requests in flight, kept until those are done (`forget`).
+    ending: HashSet<i64>,
+    /// How many tables of tasks no clone was shown for are kept (`forget`).
+    kept: i64,
     /// The names in their directories, by path: those an open holds and those of a file whose
     /// size is known or that has another name, the others dropped when there are twice as many
     /// as at the last look (`name`).
@@ -1085,6 +1096,11 @@ impl Tracer {
             parent: HashMap::new(),
             instance_of: HashMap::new(),
             cwds: HashMap::new(),
+            nodes: HashSet::new(),
+            cloned: HashSet::new(),
+            unborn: HashMap::new(),
+            ending: HashSet::new(),
+            kept: 0,
             names: BTreeMap::new(),
             names_kept: 0,
             gone: Vec::new(),
@@ -1447,6 +1463,68 @@ impl Tracer {
     fn set_table(&mut self, tid: i64, t: Table) {
         if self.tables.insert(tid, t).is_none() {
             self.order.push(tid);
+            self.nodes.insert(node(tid));
+        }
+    }
+
+    /// `tid` has ended (`+++ exited`, `+++ killed`): what is kept of it goes, or, with requests
+    /// of its own in flight (an `io_uring` or a POSIX AIO request ends after the thread that
+    /// issued it), goes when the last is done.
+    fn ended(&mut self, tid: i64) {
+        for l in self.unborn.values_mut() {
+            l.retain(|p| *p != tid);
+        }
+        if !self.cloned.remove(&tid) {
+            // the clone that made it may return after this, and makes nothing then
+            let by: Vec<i64> = self.pending.iter().filter(|(p, c)| CLONES.contains(&c.0.as_str()) && **p != tid && node(**p) == node(tid)).map(|(p, _)| *p).collect();
+            if !by.is_empty() {
+                self.unborn.insert(tid, by);
+            }
+        }
+        self.unborn.retain(|_, l| !l.is_empty());
+        self.pending.remove(&tid);
+        self.closing.remove(&tid);
+        self.renamed.remove(&tid);
+        self.serving.remove(&tid);
+        if self.in_flight(tid) {
+            self.ending.insert(tid);
+        } else {
+            self.forget(tid);
+        }
+    }
+
+    fn in_flight(&self, tid: i64) -> bool {
+        self.uring.values().any(|u| u.tid == tid) || self.paio.values().any(|p| p.tid == tid)
+    }
+
+    /// Those ended whose last request is done.
+    fn forget_done(&mut self) {
+        if !self.ending.is_empty() {
+            let done: Vec<i64> = self.ending.iter().copied().filter(|t| !self.in_flight(*t)).collect();
+            done.into_iter().for_each(|t| self.forget(t));
+        }
+    }
+
+    /// The table, the directory, and the lane of a task that has ended, so another of its
+    /// number begins with its own parent's. Its place in the tree is kept where instances are
+    /// told by it (`--instance-root`), and the table of a task no clone was shown for where
+    /// another thread sharing it, its clone not shown either, may look for it (`file`).
+    fn forget(&mut self, tid: i64) {
+        self.ending.remove(&tid);
+        self.cwds.remove(&tid);
+        if let Some(t) = self.tables.remove(&tid) {
+            self.order.retain(|x| *x != tid);
+            if !self.parent.contains_key(&tid) && Rc::strong_count(&t) == 1 && !t.borrow().is_empty() {
+                self.kept += 1;
+                self.tables.insert(-self.kept, t);
+                self.order.push(-self.kept);
+            }
+        }
+        if self.instance_roots.is_empty() {
+            self.parent.remove(&tid);
+        }
+        if let Some(ex) = self.export.as_mut() {
+            ex.lane_ended(tid);
         }
     }
 
@@ -1479,7 +1557,7 @@ impl Tracer {
             return t;
         }
         // the first process of a node (a capture set's node's root; one trace's first) needs no clone
-        if self.tables.keys().any(|k| node(*k) == node(tid)) {
+        if self.nodes.contains(&node(tid)) {
             self.note("threads_without_clone", 1);
         }
         let t: Table = Rc::new(RefCell::new(HashMap::new()));
@@ -1502,6 +1580,13 @@ impl Tracer {
             t.borrow_mut().extend(entries);
         }
         self.set_table(child, t.clone());
+        if !self.instance_roots.is_empty() && self.parent.contains_key(&child) {
+            // another task had this number: its children's instances are told by it, not by this one
+            let its: Vec<i64> = self.parent.iter().filter(|(_, p)| **p == child).map(|(t, _)| *t).collect();
+            its.into_iter().for_each(|t| {
+                self.instance(t);
+            });
+        }
         self.parent.insert(child, parent);
         self.instance_of.remove(&child);
         let cwd = self.cwds.entry(parent).or_default().clone();
@@ -1532,6 +1617,10 @@ impl Tracer {
         let mut seen = std::collections::HashSet::new();
         while let Some(x) = t {
             if self.instance_roots.contains(&x) || !seen.insert(x) {
+                break;
+            }
+            if let Some(i) = self.instance_of.get(&x) {
+                t = *i;
                 break;
             }
             t = self.parent.get(&x).copied();
@@ -1674,7 +1763,17 @@ impl Tracer {
                 m.end_context(tid);
             }
             self.end_chain(tid);
+            if body.starts_with("+++ exited") || body.starts_with("+++ killed") {
+                self.ended(tid);
+            } else if let Some(n) = body.strip_prefix("+++ superseded by execve in pid ").and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<i64>().ok()) {
+                // the thread that called it goes on as this one, its process's first
+                self.ended(node(tid) * crate::capset::PIDS_A_RANK + n);
+            }
             return;
+        }
+        if self.ending.contains(&tid) && !body.starts_with("aeiou_") && !body.starts_with("---") {
+            // its number is another's already
+            self.forget(tid);
         }
         if let Some(r) = body.strip_prefix("--- aeiou: trace format ") {
             // the eBPF source's header: the format's version and the record kinds it may hold
@@ -2233,8 +2332,22 @@ impl Tracer {
         let when: When = (tid, issued, done);
         let err = err.as_deref();
         if CLONES.contains(&name) {
-            if ret > 0 {
+            let unborn = ret > 0 && self.unborn.get(&ret).is_some_and(|by| by.contains(&tid));
+            for by in self.unborn.values_mut() {
+                by.retain(|p| *p != tid);
+            }
+            self.unborn.retain(|_, by| !by.is_empty());
+            if unborn {
+                if !self.instance_roots.is_empty() {
+                    self.parent.insert(ret, tid);
+                    self.instance_of.remove(&ret);
+                }
+            } else if ret > 0 {
+                if self.ending.contains(&ret) {
+                    self.forget(ret);
+                }
                 self.child(tid, ret, name, &a.join(", "));
+                self.cloned.insert(ret);
             }
             return Ok(());
         }
@@ -2267,7 +2380,9 @@ impl Tracer {
             return Ok(());
         }
         if name == "aeiou_uring_cqe" {
-            return self.uring_cqe(tid, a, ret, ret_path, done, err);
+            let r = self.uring_cqe(tid, a, ret, ret_path, done, err);
+            self.forget_done();
+            return r;
         }
         if name == "aeiou_aio_issue" {
             let args = keyed(a);
@@ -2285,7 +2400,9 @@ impl Tracer {
         }
         if let Some(id) = self.serving.remove(&tid) {
             if matches!(name, "pread64" | "pwrite64" | "read" | "write" | "fsync" | "fdatasync") {
-                return self.paio_served(&id, ret, done, err);
+                let r = self.paio_served(&id, ret, done, err);
+                self.forget_done();
+                return r;
             }
         }
         match name {
@@ -2315,6 +2432,7 @@ impl Tracer {
                         self.paio_not_done(p, why);
                     }
                 }
+                self.forget_done();
                 return Ok(());
             }
             "aeiou_aio_suspend" => return Ok(()),
@@ -3145,6 +3263,99 @@ mod tests {
              12 1.001200 unlink(\"v\") = 0 <0.000010>\n"
         );
         assert_eq!(exported(&t).0, [op("rename", "b/t", "b/u"), op("unlink", "t", ""), op("unlink", "c/u", ""), op("unlink", "c/v", ""), op("unlink", "a/v", "")]);
+    }
+
+    /// RC3 (2026-12-29): a task's end takes what the reader keeps of it, so another of its number
+    /// has its own parent's directory and descriptors and a lane of its own; one that ended
+    /// before the trace showed its clone return is not made again by that return; its threads,
+    /// which go on, keep what they shared; and what it had in flight is still counted.
+    #[test]
+    fn a_task_that_ended_leaves_nothing_to_the_next_of_its_number() {
+        let op = |o: &str, a: &str, b: &str| (o.to_string(), a.to_string(), b.to_string());
+        let fork = "clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f";
+        let t = format!(
+            "10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n\
+             10 1.000100 {fork}) = 50 <0.000010>\n\
+             50 1.000200 chdir(\"/data/a\") = 0 <0.000010>\n\
+             50 1.000300 unlink(\"t\") = 0 <0.000010>\n\
+             50 1.000400 +++ exited with 0 +++\n\
+             10 1.000500 {fork}) = 50 <0.000010>\n\
+             50 1.000600 unlink(\"t\") = 0 <0.000010>\n\
+             50 1.000700 chdir(\"/data/a\") = 0 <0.000010>\n\
+             50 1.000800 +++ killed by SIGKILL +++\n\
+             10 1.000900 {fork} <unfinished ...>\n\
+             50 1.001000 chdir(\"/data/b\") = 0 <0.000010>\n\
+             50 1.001100 unlink(\"t\") = 0 <0.000010>\n\
+             50 1.001200 +++ exited with 0 +++\n\
+             10 1.001300 <... clone resumed>) = 50 <0.000400>\n\
+             10 1.001400 {fork} <unfinished ...>\n\
+             50 1.001500 unlink(\"w\") = 0 <0.000010>\n\
+             10 1.001600 <... clone resumed>) = 50 <0.000200>\n\
+             50 1.001700 unlink(\"x\") = 0 <0.000010>\n"
+        );
+        let (ops, lanes) = exported(&t);
+        assert_eq!(ops, [op("open", "f", ""), op("unlink", "a/t", ""), op("unlink", "t", ""), op("unlink", "b/t", ""), op("unlink", "w", ""), op("unlink", "x", "")]);
+        assert_eq!(lanes, 5, "the first process, and each of the four children");
+
+        // the first thread ends, the others keep the table and the directory they shared
+        let t = format!(
+            "10 1.000000 chdir(\"/data/b\") = 0 <0.000010>\n\
+             10 1.000100 openat(AT_FDCWD</data/b>, \"f\", O_RDONLY) = 3</data/b/f> <0.000010>\n\
+             10 1.000200 clone({THREAD}) = 11 <0.000010>\n\
+             10 1.000300 +++ exited with 0 +++\n\
+             11 1.000400 read(3</data/b/f>, \"\"..., 4096) = 4096 <0.000010>\n\
+             11 1.000500 unlink(\"t\") = 0 <0.000010>\n"
+        );
+        assert_eq!(exported(&t), (vec![op("open", "b/f", ""), op("read", "", ""), op("unlink", "b/t", "")], 2));
+
+        // a ring's fsync and close of a thread that ended with them in flight
+        let o = Opts { roots: vec!["/data".into()], ..Opts::default() };
+        let mut t = Tracer::new(&o, true, None);
+        for l in [
+            format!("10 1.000000 clone({THREAD}) = 11 <0.000010>"),
+            "11 1.000100 openat(AT_FDCWD</data>, \"f\", O_WRONLY) = 3</data/f> <0.000010>".into(),
+            "11 1.000200 aeiou_uring_sqe(ring=4, id=1, op=IORING_OP_FSYNC, fd=3</data/f>, fsync_flags=0, user_data=0x0) = 0".into(),
+            "11 1.000300 +++ exited with 0 +++".into(),
+            "11 1.000400 aeiou_uring_cqe(ring=4, id=1, user_data=0x0, flags=0) = 0".into(),
+        ] {
+            t.line(&l);
+        }
+        assert!(t.tables.contains_key(&10) && !t.tables.contains_key(&11) && t.ending.is_empty());
+        t.finish().unwrap();
+        let doc = metrics_document(&t, &o);
+        assert_eq!(doc["total"]["counts"]["fsync"], 1, "{}", doc["total"]);
+        assert_eq!(doc["notes"].get("threads_without_clone"), None, "{}", doc["notes"]);
+
+        // many short processes: nothing is left of those that ended
+        let mut t = Tracer::new(&o, true, None);
+        t.line("10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>");
+        for p in 100..1100 {
+            t.line(&format!("10 1.000100 {fork}) = {p} <0.000010>"));
+            t.line(&format!("{p} 1.000200 read(3</data/f>, \"\"..., 10) = 10 <0.000010>"));
+            t.line(&format!("{p} 1.000300 +++ exited with 0 +++"));
+        }
+        assert_eq!([t.tables.len(), t.order.len(), t.cwds.len(), t.parent.len(), t.cloned.len(), t.unborn.len()], [1, 1, 1, 0, 0, 0]);
+    }
+
+    /// An instance is told by the tree above a task, of tasks that have ended too, and never by
+    /// another task of an ended one's number.
+    #[test]
+    fn instances_are_told_through_tasks_that_ended() {
+        let o = Opts { roots: vec!["/data".into()], instance_roots: vec![20], ..Opts::default() };
+        let mut t = Tracer::new(&o, true, None);
+        for l in [
+            "10 1.000000 fork() = 20 <0.000010>",
+            "20 1.000100 fork( <unfinished ...>",
+            "30 1.000200 fork() = 40 <0.000010>",
+            "30 1.000300 +++ exited with 0 +++",
+            "20 1.000400 <... fork resumed>) = 30 <0.000300>",
+            // another task has 30's number, and is not under the root 20
+            "10 1.000500 fork() = 30 <0.000010>",
+            "40 1.000600 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>",
+        ] {
+            t.line(l);
+        }
+        assert_eq!((t.instance(40), t.instance(30)), (Some(20), None));
     }
 
     #[test]
