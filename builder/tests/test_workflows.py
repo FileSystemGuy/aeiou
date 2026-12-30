@@ -41,7 +41,9 @@ TOOLS = {
     "path/file": [("*", "a: x86-64\nb: x86-64\nc: x86-64\nd: x86-64")],
     "path/man": [("*", "NAME")],
     "path/uv": [("venv*", "made"), ("pip*requirements*", "ok"), ("pip*--no-deps*", "ok")],
-    "venv/aeiou-build": [("--help", "help")],
+    "venv/aeiou-build": [("--help", "help"), ("--hermetic*", "wrote")],
+    "venv/aeiou-params": [("defaults*", "{}"), ("check*", "ok")],
+    "venv/aeiou-catalog": [("describe*", "prose")],
     "venv/python": [("*contest.py --help", "help")],
 }
 CALLS = [(tool, words) for tool, says in TOOLS.items() for words, _ in says]
@@ -50,7 +52,7 @@ CALLS = [(tool, words) for tool, says in TOOLS.items() for words, _ in says]
 def smoke(tmp_path, fail=None, lines=1, tail=""):
     """The smoke step over stand-ins: `fail` one (tool, words) to exit 1 after printing what it always
     prints, `lines` how many times each prints it, `tail` what `bin/aeiou` carries at its end."""
-    d = tmp_path / "aeiou-0-x86_64-linux"
+    checkout, d = tmp_path / "checkout", tmp_path / "checkout" / "aeiou-0-x86_64-linux"
     for sub in ("bin", "wheel", "workloads/benchmarks/io500/suite", "share/man/man1"):
         (d / sub).mkdir(parents=True)
     (d / "wheel" / "python-version").write_text("3\n")
@@ -69,16 +71,19 @@ def smoke(tmp_path, fail=None, lines=1, tail=""):
             said = "\n".join([text] * (1 if tool == "path/file" else lines))     # `file`'s lines are counted
             body += f"cat <<'X' || exit 9\n{said}\nX\n"
             body += f"exit {int((tool, words) == fail)};;\n"
+        if tool.startswith("venv/"):     # what the wheel lacks it would find in a checkout it is run under
+            body = body.replace("\n", f"\ncase \"$PWD/\" in {checkout}/*) echo \"$0: run under the checkout\" >&2; exit 7;; esac\n", 1)
         body += "esac\necho \"no stand-in for $0 $*\" >&2\nexit 8\n" + (tail if tool == "bin/aeiou" else "")
         p = where[tool.split("/")[0]] / tool.split("/")[1]
         p.write_text(body)
         p.chmod(0o755)
-    subprocess.run(["tar", "czf", d.name + ".tar.gz", d.name], cwd=tmp_path, check=True)
+    subprocess.run(["tar", "czf", d.name + ".tar.gz", d.name], cwd=checkout, check=True)
     text = RELEASE.read_text(encoding="utf-8")
     script = tmp_path / "step.sh"
     script.write_text(steps(text)["Smoke-test the tarball"].replace("${{ matrix.arch }}", "x86_64"))
-    env = dict(os.environ, DIST=d.name, PATH=f"{path}:/usr/bin:/bin")
-    return subprocess.run([*shell(text), str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    (tmp_path / "tmp").mkdir()
+    env = dict(os.environ, DIST=d.name, PATH=f"{path}:/usr/bin:/bin", TMPDIR=str(tmp_path / "tmp"))
+    return subprocess.run([*shell(text), str(script)], cwd=checkout, env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_the_smoke_test_passes_over_tools_that_work(tmp_path):

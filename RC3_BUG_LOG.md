@@ -498,3 +498,14 @@ user has accepted it.
 - **Defect:** So an `x @ i` that begins under 0 passed, and the walk refused it.
 - **Fix:** Judged by its `from`; `answered` and key ranges too.
 - **Evidence:** Passed before, refused after.
+
+## 51. The release's wheel held no schema, so it could build no abstract
+
+- **Where:** `builder/pyproject.toml`, `.github/workflows/release.yml`.
+- **Found by:** Review of the Python tools, the wheel built and used outside the checkout.
+- **Defect:** `aeiou-build`, `aeiou-params`, and `aeiou-catalog` need `schema/`, in neither the
+  wheel nor the tarball; the smoke test asked for `--help` alone. v0.10.0's has this.
+- **Fix:** The schema goes into the wheel as it is built, and the smoke test builds, checks, and
+  describes a small abstract outside the checkout.
+- **Evidence:** `cannot find schema/abstract-ast.schema.json` before; the step's own lines pass
+  over the wheel after. The workflow itself has not run.

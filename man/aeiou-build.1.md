@@ -91,8 +91,8 @@ and `ns` are units).
 
 - **AEIOU_SCHEMA_DIR**
 
-  The directory holding `abstract-ast.schema.json`, `params.schema.json`, and `check.py`,
-  when the package is not run from the repository.
+  The directory holding `abstract-ast.schema.json`, `params.schema.json`, and `check.py`, in
+  place of the one the package finds: the repository's, or in a release's wheel its own.
 
 ## FILES
 

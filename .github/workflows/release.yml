@@ -144,9 +144,10 @@ jobs:
 
       - name: Smoke-test the tarball
         run: |
-          mkdir smoke
-          tar xzf "$DIST.tar.gz" -C smoke
-          cd "smoke/$DIST"
+          # outside the checkout, as a user unpacks it: the wheel finds the schema of a checkout it is run under
+          smoke=$(mktemp -d)
+          tar xzf "$DIST.tar.gz" -C "$smoke"
+          cd "$smoke/$DIST"
           bin/aeiou --version
           bin/aeiou-trace --version
           # all three built for this architecture (file(1) says x86-64 for x86_64)
@@ -176,6 +177,16 @@ jobs:
           uv pip install -q --python .venv/bin/python --no-deps wheel/*.whl
           .venv/bin/aeiou-build --help > ../build-help.txt
           head -2 ../build-help.txt
+          # and authors: a small abstract built, its defaults written and checked, described, and read by the runner
+          mkdir ../author
+          printf '%s\n' 'from aeiou import Workload, const' "w = Workload('tiny')" "n = w.param('n', 10)" \
+            "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=n, size=const(1), seed=1)" \
+            "with w.actor('a') as a:" "    a.stat(a.let('f', ds.pick()))" > ../author/tiny.py
+          .venv/bin/aeiou-build --hermetic --twice ../author/tiny.py
+          .venv/bin/aeiou-params defaults ../author/tiny.ast.json -o ../author/tiny.params.json
+          .venv/bin/aeiou-params check ../author/tiny.ast.json ../author/tiny.params.json
+          .venv/bin/aeiou-catalog describe ../author/tiny.ast.json --no-shapes > ../author/tiny.md
+          bin/aeiou check ../author/tiny.ast.json
           # IO500's contest package, Python's standard library alone, beside the suite it runs
           .venv/bin/python -I workloads/benchmarks/io500/kit/contest.py --help > ../contest-help.txt
           head -2 ../contest-help.txt

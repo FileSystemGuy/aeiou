@@ -434,7 +434,9 @@ those belong in one place.
 
 The builder keeps no second copy of the rules: `validate()` loads `schema/abstract-ast.schema.json`
 and `schema/check.py` from the repository (or `$AEIOU_SCHEMA_DIR`) and runs them on the emitted
-dict. The Rust validator must reject everything they reject.
+dict. The wheel carries `schema/` inside the package, copied when it is built (`pyproject.toml`,
+force-include; 2026-12-29: before that a release's `aeiou-build` refused every script unless
+`$AEIOU_SCHEMA_DIR` was set). The Rust validator must reject everything they reject.
 
 ## 4. Reproducible builds
 

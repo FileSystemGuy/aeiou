@@ -162,7 +162,8 @@ every missing argument listed at once.
   unless the last is set.
 - **AEIOU_SCHEMA_DIR**
 
-  The directory holding the schemas, when the package is not run from the repository.
+  The directory holding the schemas, in place of the one the package finds: the
+  repository's, or in a release's wheel its own.
 
 ## FILES
 

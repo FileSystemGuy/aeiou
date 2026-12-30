@@ -1,8 +1,9 @@
 """Validation against the published schema and the semantic rules of schema/README.md.
 
 The schema and the reference checker live in `schema/` at the repository root; the builder
-loads them from there (or from $AEIOU_SCHEMA_DIR). They are the runner's contract and the
-builder does not keep a second copy.
+loads them from there, or from $AEIOU_SCHEMA_DIR. They are the runner's contract and the
+repository holds no second copy: the wheel carries them inside the package, copied when it is
+built (pyproject.toml), and `schema_dir` finds them there first.
 """
 from __future__ import annotations
 

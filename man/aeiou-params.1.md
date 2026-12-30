@@ -189,7 +189,8 @@ whose lock is missing or stale.
 
 - **AEIOU_SCHEMA_DIR**
 
-  The directory holding the schemas, when the package is not run from the repository.
+  The directory holding the schemas, in place of the one the package finds: the
+  repository's, or in a release's wheel its own.
 
 ## FILES
 
