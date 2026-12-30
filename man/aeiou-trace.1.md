@@ -432,7 +432,8 @@ line above), `requests.jsonl` no header that carries one (Object requests, below
 `capture.json` the command line with the value of every option or variable named as a secret
 (an option `password=X`, or `token` followed by `X`, written with its dashes, or
 `AWS_SECRET_ACCESS_KEY=X`; a name holding password, passwd,
-secret, token, key, credential, auth, signature, session, or cookie), of a header
+secret, token, key, credential, auth, signature, session, or cookie, or, since 2026-12-30,
+whose last word is pass, pwd, passphrase, sig, hmac, or bearer: `DB_PASS=X`), of a header
 (`Authorization: X`, also joined to an option's name by `=`), and the password of every URL (`scheme://user:password@host`, in
 `--endpoint` too) and what signs a presigned one (`X-Amz-Signature`, `X-Amz-Credential`, a
 SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed; a secret passed by position is not recognized, and `--argv none` keeps the

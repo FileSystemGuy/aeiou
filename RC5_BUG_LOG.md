@@ -1259,3 +1259,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The shared-refusals test failed before; test_builder.py and test_checkers.py 280
   passed after; every committed abstract still passes; the runner refuses all three (area run
   636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 107. aeiou-trace capture wrote a secret under a short name into its record.
+
+- **Where:** capture.rs, SECRET_LAST
+- **Found by:** Review F4: the names of common secrets put through the redaction
+- **Defect:** `--pass X`, `DB_PASS`, `PASSPHRASE`, `SIG`, `HMAC`, `BEARER` and the like were not
+  taken for secrets, so the record of a capture held them.
+- **Fix:** A name whose last word is one of them is redacted; `PWD` alone is the directory. The
+  man page lists them.
+- **Evidence:** a_secret_under_a_short_name_is_redacted failed before for that reason, passes
+  after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

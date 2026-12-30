@@ -149,9 +149,15 @@ fn plain_name(name: &str) -> bool {
     name.len() - bare.len() <= 2 && !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-/// A `plain_name` holding a word of `aeiou_interpose::secret::WORDS`.
+/// The short words that name a secret as a name's last one (`--pass`, `DB_PASS`), and are parts
+/// of names that do not (`--bypass`, `--compass`).
+const SECRET_LAST: [&str; 6] = ["pass", "pwd", "passphrase", "sig", "hmac", "bearer"];
+
+/// A `plain_name` holding a word of `aeiou_interpose::secret::WORDS`, or whose last word is one
+/// of `SECRET_LAST`; `PWD` alone is the shell's directory.
 fn secret_name(name: &str) -> bool {
-    plain_name(name) && aeiou_interpose::secret::secret_word(name.as_bytes())
+    let last = name.rsplit(['_', '.', '-']).next().unwrap_or(name);
+    plain_name(name) && (aeiou_interpose::secret::secret_word(name.as_bytes()) || (name != "PWD" && SECRET_LAST.iter().any(|w| last.eq_ignore_ascii_case(w))))
 }
 
 /// `u`, a URL or a text with URLs in it (a script's), with each one's password
@@ -189,7 +195,7 @@ fn scrub_arg(a: &str) -> String {
 
 /// The command line as a record keeps it (brief item 62): the value of a `NAME=value`, a
 /// `--NAME=value`, a header's `NAME: value`, or the argument after a `--NAME` (unless itself an
-/// option) whose name holds a word of `aeiou_interpose::secret::WORDS`, and a URL's password and
+/// option) whose name is a secret's (`secret_name`), and a URL's password and
 /// signature (`scrub_url`), replaced by `<redacted>`; and the indices replaced. A `NAME=value`
 /// whose own name says nothing has its value read the same way (`--header=Authorization: X`,
 /// `--env=API_KEY=X`). By name and pattern alone: a secret passed by position is not found
@@ -2534,5 +2540,23 @@ mod tests {
         let (got, at) = scrub_argv(&argv);
         assert_eq!(got, ["curl", "--header=Authorization: <redacted>", "--header=X-Api-Key:<redacted>", "-H", "Cookie: <redacted>", "--env=API_KEY=<redacted>", "--header=Range: bytes=0-9", "--time=12:30", "--mount=/a:/b"]);
         assert_eq!(at, [1, 2, 4, 5]);
+    }
+
+    /// The short names of a secret, as a name's last word: `pass` is not a word a name may hold
+    /// (`--bypass`), so `--pass X` and `DB_PASS=X` were kept (RC5).
+    #[test]
+    fn a_secret_under_a_short_name_is_redacted() {
+        for (argv, want) in [
+            (vec!["--pass", "ZZ"], vec!["--pass", REDACTED]),
+            (vec!["-pwd=ZZ"], vec!["-pwd=<redacted>"]),
+            (vec!["DB_PASS=ZZ", "MYSQL_PWD=ZZ"], vec!["DB_PASS=<redacted>", "MYSQL_PWD=<redacted>"]),
+            (vec!["--key.passphrase", "ZZ", "--sig", "ZZ"], vec!["--key.passphrase", REDACTED, "--sig", REDACTED]),
+            (vec!["--hmac=ZZ", "--bearer", "ZZ"], vec!["--hmac=<redacted>", "--bearer", REDACTED]),
+            // not one's: the shell's directory, a word that ends so, one further on
+            (vec!["PWD=/data", "--bypass", "a", "--compass=n", "--pass-count=2"], vec!["PWD=/data", "--bypass", "a", "--compass=n", "--pass-count=2"]),
+        ] {
+            let of = |v: &[&str]| std::iter::once("x").chain(v.iter().copied()).map(String::from).collect::<Vec<_>>();
+            assert_eq!(scrub_argv(&of(&argv)).0, of(&want));
+        }
     }
 }
