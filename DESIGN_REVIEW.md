@@ -10171,6 +10171,14 @@ completions' results. `capture.rs`: `capture.json`'s `aio` (`traced`, `why`, `co
 the source line, `not_seen` (strace's line on libaio's completions, new, left out where they are
 traced; the fallback's own). A trace without the records reads as before.
 
+*Corrected (2026-12-29, the second release-candidate review).* A completion that interrupted
+`aio_complete`'s program recording another was lost, and the capture said complete: the kernel
+does not run a BPF program already running on the CPU (`bpf_prog_info.recursion_misses` counted
+as many as were lost in each run that lost any, 1 of 520 and 5 of 640 runs of direct requests,
+before and after the chunks of `io_submit`, at a load of 40 to 60). A second program, `aio_complete_nested`, is on the same function after it, and
+the first of the two to take the request out of `AIO_REQS` records it. What is lost all the same
+is said: `losses.skipped`, `losses.untraced_aio`, and the conversion's `aio_completions_lost`.
+
 *Found at the grant: the application's `struct iocb`'s address is no key (the user agreed
 the change 2026-11-04, "proceed").* As first built, the completion named its request by
 `ki_res.obj` and the probe of `io_submit` copied each request's address; a context filter

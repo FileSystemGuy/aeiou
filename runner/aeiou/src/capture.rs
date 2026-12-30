@@ -1863,6 +1863,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             stop.store(true, Ordering::SeqCst);
             let reading = reader.join().map_err(|_| anyhow!("the reader thread panicked"))?;
             let losses = p.losses()?;
+            let skipped = p.skipped();
             let at_end = p.traced_at_end()?;
             drop(p);
             let mut tail = crate::ebpf_text::not_written_gap(&reading.lost);
@@ -1877,7 +1878,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                 say(&format!("WARNING: {}: {e:#}", trace.display()));
                 crate::ebpf_text::Stats { error: Some(format!("{e:#}")), ..Default::default() }
             });
-            let rec = crate::ebpf::losses_record(&losses, &reading, o.buffer, &stats.windows);
+            let rec = crate::ebpf::losses_record(&losses, &skipped, &reading, o.buffer, &stats.windows);
             Some((rec, reading, stats, at_end))
         }
         _ => None,

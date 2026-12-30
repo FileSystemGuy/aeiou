@@ -958,3 +958,21 @@ from the tag. A fix that moves a published number is not here until the user has
   (EFAULT, the application's own) is not counted.
 - **Evidence:** `a_path_not_copied_is_a_loss_unless_the_call_failed_for_it` fails before and
   passes after.
+
+## 86. A libaio completion could be missing from a capture that said it was complete
+
+- **Where:** `runner/capture-ebpf/src/main.rs`; `runner/aeiou/src/ebpf_text.rs`; `ebpf.rs`,
+  `incomplete_because`.
+- **Found by:** `libaio_completions_are_traced_and_read_as_the_calls_they_do` failed once in
+  this review's own runs; its command repeated some 500 times under load on the commits before
+  and after.
+- **Defect:** The kernel does not run a probe that is already running on the CPU, so a
+  completion that interrupted the recording of another was never recorded, and the converter
+  freed its request without counting it.
+- **Fix:** A second program on the same function records what the first is not run for; a
+  completion lost all the same, a request the probes' table refused, and any other skipped probe
+  make the capture incomplete, with the reason.
+- **Evidence:** 1 of 520 captures lost a completion on the commit before this review's other
+  eBPF fixes and 5 of 640 after them, the kernel's own count of skipped runs equal to the losses
+  each time; none of 400 with the fix. The unit test of that order fails before and passes
+  after.

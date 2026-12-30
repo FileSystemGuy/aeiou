@@ -395,6 +395,9 @@ pub struct Stats {
     pub aio_completions_unmatched: u64,
     pub aio_completed_in_submit: u64,
     pub aio_in_flight_at_end: u64,
+    /// Requests whose completion was not recorded: the kernel, which frees a request once it has
+    /// completed, gave its address to another, or every process had ended (which waits for them).
+    pub aio_completions_lost: u64,
     /// POSIX AIO's requests (DESIGN_REVIEW.md §3.98 "Phase 4 step 4"): written, served by a
     /// helper's call, served by one that would have served another too (the earlier issued
     /// taken), refused at once, canceled, done with no `aio_return` (their `aiocb` issued again,
@@ -437,6 +440,7 @@ impl Stats {
             "aio_completions_unmatched": self.aio_completions_unmatched,
             "aio_completed_in_submit": self.aio_completed_in_submit,
             "aio_in_flight_at_end": self.aio_in_flight_at_end,
+            "aio_completions_lost": self.aio_completions_lost,
             "posix_aio_requests": self.posix_aio_requests,
             "posix_aio_served": self.posix_aio_served,
             "posix_aio_ambiguous": self.posix_aio_ambiguous,
@@ -993,6 +997,7 @@ impl<W: Write> Text<W> {
                 None => {
                     if let Some(old) = self.aios.insert(req, rq) {
                         // its completion lost: the number is free again
+                        self.stats.aio_completions_lost += 1;
                         self.free_ids.push(Reverse(old.id));
                     }
                 }
@@ -1259,6 +1264,10 @@ impl<W: Write> Text<W> {
         self.flush_runs()?;
         self.cut()?;
         self.stats.uring_in_flight_at_end += self.reqs.len() as u64;
+        if self.tasks.keys().all(|t| self.gone.contains(t)) {
+            // a process ends once the kernel has completed its requests
+            self.stats.aio_completions_lost += self.aios.values().filter(|r| !r.quiet).count() as u64;
+        }
         self.stats.aio_in_flight_at_end += self.aios.values().filter(|r| !r.quiet).count() as u64;
         self.stats.aio_completions_unmatched += self.issued.drain().map(|(_, v)| v.iter().filter(|i| i.1.is_some()).count() as u64).sum::<u64>();
         let mut left: Vec<(u32, Pending)> = self.pending.drain().collect();
@@ -2977,6 +2986,47 @@ mod tests {
         assert!(of(-(libc::EFAULT as i64), &[]).is_empty(), "the application's own bad address");
         let lost = of(3, &[]);
         assert!(lost.len() == 1 && lost[0].starts_with("1 path(s) not copied"), "{lost:?}");
+    }
+
+    /// A completion the probes missed is counted, and the capture is not complete: seen where the
+    /// kernel's request is another's (the records in the order of a run that lost one: a burst of
+    /// completions with one short, then its address issued again), and at the end where every
+    /// process has ended (RC2 review).
+    #[test]
+    fn a_libaio_completion_not_recorded_is_a_loss() {
+        let of = |reissued: bool, answered: bool, ended: bool| {
+            let two = iocbs(&[(0, 1, 4096, 0), (0, 4, 4096, 4096)]);
+            let mut r = exec(S);
+            r.extend([
+                enter(3 * S, 10, 10, "io_submit", [0xc, 2, 0xd, 0, 0, 0], &[(2, BYTES, &two)]),
+                aio_issue(3 * S + 1, 10, 0x1000),
+                aio_issue(3 * S + 2, 10, 0x4000),
+                exit(3 * S + 3, 10, 10, "io_submit", 2, &[]),
+                aio_done(4 * S, 0x1000, 0xc, 1, 4096),
+            ]);
+            if answered {
+                r.push(aio_done(4 * S + 1, 0x4000, 0xc, 4, 4096));
+            }
+            if reissued {
+                r.extend([
+                    enter(5 * S, 10, 10, "io_submit", [0xc, 1, 0xd, 0, 0, 0], &[(2, BYTES, &two[..IOCB_SIZE])]),
+                    aio_issue(5 * S + 1, 10, 0x4000),
+                    exit(5 * S + 2, 10, 10, "io_submit", 1, &[]),
+                    aio_done(6 * S, 0x4000, 0xc, 1, 4096),
+                ]);
+            }
+            if ended {
+                r.push(other(GONE, 7 * S, 10, 10, 0, 0, 0));
+            }
+            let (_, st) = text_with(&r, json!({"aio": {"traced": true, "layout": {"complete": "aio_complete", "fsync": true}}}));
+            (st.aio_completions_lost, st.aio_in_flight_at_end, crate::ebpf::incomplete_because(&json!({}), &st.json()))
+        };
+        assert_eq!(of(true, true, true), (0, 0, vec![]));
+        let (lost, left, why) = of(true, false, false);
+        assert_eq!((lost, left), (1, 0));
+        assert!(why.len() == 1 && why[0].starts_with("1 libaio request(s) whose completion was not recorded"), "{why:?}");
+        assert_eq!((of(false, false, true).0, of(false, false, true).1), (1, 1), "a process waits for its requests as it ends");
+        assert_eq!(of(false, false, false), (0, 1, vec![]), "still in flight");
     }
 
     #[test]

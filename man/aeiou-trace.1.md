@@ -1089,7 +1089,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   dropped`) and `cache_drop`; `losses` (`events`, 0 under strace, which slows the application instead; under eBPF
   `per_cpu`, `windows`, each `cpu`, `events`, `first_ns` and `last_ns` on the monotonic clock,
   `buffer`, `suggested_buffer` when any was lost, and `untraced_processes`, children the full
-  tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
+  tree could not hold, `untraced_rings`, `untraced_aio`, `skipped` (the times the kernel did not run a
+  probe since it was running on that CPU already, by its name; since 2026-12-29), and `unidentified`, records of threads whose ids could
   not be read, and `not_written`, records the reader had no room for, with `not_written_why`);
   `complete`, false when any event was lost, any process untraced, any
   path or element of a call's array not copied, or any request left out, and under strace when it wrote
@@ -1103,7 +1104,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   make the capture incomplete); under eBPF `reader` (`records`, `bytes`, `seconds`,
   `peak_records_per_s`, `peak_bytes_per_s`, `file`) and `conversion` (`records`, `calls`,
   `exits_without_entry`, `entries_without_exit`, `descriptors_unresolved`,
-  `vectored_aio_left_out`, `array_elements_not_copied`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
+  `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);

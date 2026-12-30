@@ -383,4 +383,6 @@ pub struct Loss {
     /// Records of traced threads whose ids in the command's PID namespace could not be read (0 in
     /// their heads): whose calls they are is not known.
     pub unidentified: u64,
+    /// libaio requests `AIO_REQS` could not hold: their completions are not traced.
+    pub aio: u64,
 }

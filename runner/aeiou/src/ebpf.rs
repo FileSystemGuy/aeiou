@@ -5,7 +5,9 @@
 //! architecture and what each argument is.
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::Write;
+use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -486,14 +488,16 @@ pub fn aio_layout(btf: &Btf, cfg: &mut Config) -> std::result::Result<Value, Str
     Ok(json!({"complete": complete, "fsync": fsync}))
 }
 
-/// libaio's programs (`aio_layout`): the issue's, of the function of its name, and the
-/// completion's.
-fn aio_programs(l: &Value) -> Vec<String> {
-    let mut v = vec!["aio_prep_rw".to_string()];
+/// libaio's programs (`aio_layout`), each with its function: the issue's, of the function of its
+/// name, and the completion's two, the second for a completion that interrupts the first.
+fn aio_programs(l: &Value) -> Vec<(String, String)> {
+    let mut v = vec![("aio_prep_rw".to_string(), "aio_prep_rw".to_string())];
     if l["fsync"] == true {
-        v.push("aio_fsync".into());
+        v.push(("aio_fsync".into(), "aio_fsync".into()));
     }
-    v.push(l["complete"].as_str().unwrap_or("aio_complete").to_string());
+    let complete = l["complete"].as_str().unwrap_or("aio_complete");
+    v.push((complete.into(), complete.into()));
+    v.push((format!("{complete}_nested"), complete.into()));
     v
 }
 
@@ -671,11 +675,11 @@ fn load_faults(bpf: &mut aya::Ebpf) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// libaio's programs, each an `fentry` of the function of its name.
-fn load_aio(bpf: &mut aya::Ebpf, functions: &[String]) -> std::result::Result<(), String> {
+/// libaio's programs, each an `fentry` of its function.
+fn load_aio(bpf: &mut aya::Ebpf, programs: &[(String, String)]) -> std::result::Result<(), String> {
     let btf = aya::Btf::from_sys_fs().map_err(|e| format!("the kernel's BTF: {e}"))?;
-    for f in functions {
-        let p: &mut aya::programs::FEntry = bpf.program_mut(f).expect("a program of the object").try_into().map_err(|e| format!("{e}"))?;
+    for (name, f) in programs {
+        let p: &mut aya::programs::FEntry = bpf.program_mut(name).expect("a program of the object").try_into().map_err(|e| format!("{e}"))?;
         p.load(f, &btf).map_err(|e| format!("the kernel would not load a program on {f}'s entry: {e}"))?;
     }
     Ok(())
@@ -806,8 +810,8 @@ impl Probes {
         if let Ok(l) = &layouts.aio {
             let functions = aio_programs(l);
             let r = (|| -> std::result::Result<(), String> {
-                for f in &functions {
-                    let p: &mut aya::programs::FEntry = bpf.program_mut(f).expect("a program").try_into().map_err(|e| format!("{e}"))?;
+                for (name, f) in &functions {
+                    let p: &mut aya::programs::FEntry = bpf.program_mut(name).expect("a program").try_into().map_err(|e| format!("{e}"))?;
                     fa.push(p.attach().map_err(|e| format!("attaching to {f}'s entry: {e}"))?);
                 }
                 Ok(())
@@ -898,6 +902,14 @@ impl Probes {
         Ok(m.get(&0, 0)?.iter().copied().collect())
     }
 
+    /// The times the kernel did not run each program because it was running on that CPU already
+    /// (`bpf_prog_info.recursion_misses`, Linux 5.12), an interrupt's call inside a thread's: it
+    /// says nothing to the program, so no `Loss` counts them. Those with none left out. Any
+    /// process's calls count, this capture's or not.
+    pub fn skipped(&self) -> BTreeMap<String, u64> {
+        self.bpf.programs().filter_map(|(name, p)| Some((name.to_string(), recursion_misses(p.fd().ok()?.as_fd())?))).filter(|(_, n)| *n > 0).collect()
+    }
+
     /// The processes still in the tree, read after the command has ended: any left behind it
     /// (a daemon it started), since an exited one leaves.
     pub fn traced_at_end(&self) -> Result<usize> {
@@ -908,6 +920,24 @@ impl Probes {
     pub fn attached(&self) -> usize {
         self.links
     }
+}
+
+/// `recursion_misses` of a program (`BPF_OBJ_GET_INFO_BY_FD`; aya's `ProgramInfo` keeps the field
+/// to itself), or `None` on a kernel whose `struct bpf_prog_info` ends before it.
+fn recursion_misses(fd: std::os::fd::BorrowedFd<'_>) -> Option<u64> {
+    const BPF_OBJ_GET_INFO_BY_FD: libc::c_int = 15;
+    // where the kernel's ABI has it in `struct bpf_prog_info` (`linux/bpf.h`)
+    const AT: usize = 208;
+    #[repr(C)]
+    struct Attr {
+        fd: u32,
+        len: u32,
+        info: u64,
+    }
+    let mut info = [0u64; 32];
+    let mut a = Attr { fd: fd.as_raw_fd() as u32, len: AT as u32 + 8, info: info.as_mut_ptr() as u64 };
+    let r = unsafe { libc::syscall(libc::SYS_bpf, BPF_OBJ_GET_INFO_BY_FD, &mut a as *mut Attr, std::mem::size_of::<Attr>()) };
+    (r == 0 && a.len as usize >= AT + 8).then(|| info[AT / 8])
 }
 
 /// What the reader did: records and bytes, and its busiest second.
@@ -1055,7 +1085,7 @@ fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: Records, sto
 /// last time on the monotonic clock, and a `--buffer` that would have held the reader's busiest
 /// second's bytes for the longest stretch of losses (at least twice this one), a power of two;
 /// and the processes of the command the full tree could not hold (`untraced_processes`).
-pub fn losses_record(losses: &[Loss], reading: &Reading, buffer: u64, windows: &[(u32, u64, u64, u64)]) -> Value {
+pub fn losses_record(losses: &[Loss], skipped: &BTreeMap<String, u64>, reading: &Reading, buffer: u64, windows: &[(u32, u64, u64, u64)]) -> Value {
     let total: u64 = losses.iter().map(|l| l.total).sum();
     let longest = windows.iter().map(|w| w.3.saturating_sub(w.2)).max().unwrap_or(0) as f64 / 1e9;
     let need = (reading.peak_bytes_per_s as f64 * longest.max(1.0)) as u64;
@@ -1071,6 +1101,8 @@ pub fn losses_record(losses: &[Loss], reading: &Reading, buffer: u64, windows: &
         "untraced_rings": losses.iter().map(|l| l.rings).sum::<u64>(),
         "not_written": reading.lost.records,
         "not_written_why": reading.lost.why,
+        "skipped": skipped,
+        "untraced_aio": losses.iter().map(|l| l.aio).sum::<u64>(),
         "unidentified": losses.iter().map(|l| l.unidentified).sum::<u64>(),
     })
 }
@@ -1094,6 +1126,14 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(u, format!("{u} process(es) of the command not traced: the probes' table of {TREE_PROCESSES} live processes was full"));
     let r = n(losses, "untraced_rings");
     say(r, format!("{r} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"));
+    let t = n(losses, "untraced_aio");
+    say(t, format!("{t} libaio request(s) whose completions were not traced: the probes' table of requests in flight refused them"));
+    // libaio's completions have a second program for what the first is not run for, and the
+    // converter counts one lost to both
+    for (name, k) in losses["skipped"].as_object().into_iter().flatten().filter(|(p, _)| !p.starts_with("aio_complete")) {
+        let k = k.as_u64().unwrap_or(0);
+        say(k, format!("the probe {name} was not run {k} time(s), being interrupted on that CPU: calls of the command may be missing"));
+    }
     let i = n(losses, "unidentified");
     say(i, format!("{i} record(s) of threads whose ids in the command's PID namespace could not be read, written as thread 0's"));
     let b = n(conversion, "bytes_not_read");
@@ -1105,6 +1145,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(p, format!("{p} path(s) not copied: unreadable to the probe at the call and at its return, printed as an address"));
     let a = n(conversion, "array_elements_not_copied");
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
+    let c = n(conversion, "aio_completions_lost");
+    say(c, format!("{c} libaio request(s) whose completion was not recorded: their results and end times are not known"));
     let v = n(conversion, "vectored_aio_left_out");
     say(v, format!("{v} vectored libaio request(s) (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV) left out: their iovec arrays are not copied"));
     why
@@ -1274,7 +1316,7 @@ mod tests {
     fn the_loss_record_suggests_a_buffer_and_the_box_says_what_to_do() {
         let l = [Loss { total: 0, ..Default::default() }, Loss { total: 7, pending: 0, first: 1, last: 2, ..Default::default() }];
         let r = Reading { peak_bytes_per_s: 600 << 20, ..Default::default() };
-        let rec = losses_record(&l, &r, 256 << 20, &[(1, 7, 1_000_000_000, 3_500_000_000)]);
+        let rec = losses_record(&l, &BTreeMap::new(), &r, 256 << 20, &[(1, 7, 1_000_000_000, 3_500_000_000)]);
         assert_eq!(rec["events"], 7);
         assert_eq!(rec["per_cpu"][0]["cpu"], 1);
         // 600 MiB/s for 2.5 s is 1.5 GiB: 2 GiB
@@ -1284,7 +1326,7 @@ mod tests {
         let b = loss_box(&rec, &because(&rec));
         assert!(b.contains("THE TRACE IS INCOMPLETE: 7 event(s) lost") && b.contains("--buffer 2GiB") && b.contains("--source strace"), "{b}");
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));
-        let none = losses_record(&[Loss::default()], &r, 256 << 20, &[]);
+        let none = losses_record(&[Loss::default()], &BTreeMap::new(), &r, 256 << 20, &[]);
         assert_eq!(none["events"], 0);
         assert_eq!(none["untraced_processes"], 0);
         assert!(none["suggested_buffer"].is_null());
@@ -1292,7 +1334,7 @@ mod tests {
         assert_eq!(because(&rec).len(), 1);
 
         // a child the full tree could not hold: incomplete, and the box says so, with no event lost
-        let full = losses_record(&[Loss { untraced: 2, ..Default::default() }, Loss { untraced: 1, ..Default::default() }], &r, 256 << 20, &[]);
+        let full = losses_record(&[Loss { untraced: 2, ..Default::default() }, Loss { untraced: 1, ..Default::default() }], &BTreeMap::new(), &r, 256 << 20, &[]);
         assert_eq!(full["events"], 0);
         assert_eq!(full["untraced_processes"], 3);
         assert_eq!(because(&full).len(), 1);
@@ -1302,10 +1344,17 @@ mod tests {
         assert!(b.lines().all(|l| l.chars().count() == b.lines().next().unwrap().chars().count()));
 
         // a ring the full table of rings could not hold: its completions are not traced
-        let rings = losses_record(&[Loss { rings: 1, ..Default::default() }], &r, 256 << 20, &[]);
+        let rings = losses_record(&[Loss { rings: 1, ..Default::default() }], &BTreeMap::new(), &r, 256 << 20, &[]);
         assert_eq!(rings["untraced_rings"], 1);
         assert_eq!(because(&rings).len(), 1);
-        let nameless = losses_record(&[Loss { unidentified: 4, ..Default::default() }], &r, 256 << 20, &[]);
+        let refused = losses_record(&[Loss { aio: 3, ..Default::default() }], &BTreeMap::new(), &r, 256 << 20, &[]);
+        assert!(incomplete_because(&refused, &json!({}))[0].starts_with("3 libaio request(s) whose completions were not traced"));
+        // a program the kernel did not run: another process's completion under a program with a
+        // second beside it is no loss
+        let skipped = BTreeMap::from([("aio_complete".to_string(), 4), ("aio_prep_rw".to_string(), 2)]);
+        let l2 = losses_record(&[Loss::default()], &skipped, &r, 256 << 20, &[]);
+        assert_eq!((&l2["skipped"]["aio_complete"], incomplete_because(&l2, &json!({}))), (&json!(4), vec!["the probe aio_prep_rw was not run 2 time(s), being interrupted on that CPU: calls of the command may be missing".to_string()]));
+        let nameless = losses_record(&[Loss { unidentified: 4, ..Default::default() }], &BTreeMap::new(), &r, 256 << 20, &[]);
         assert!(because(&nameless)[0].starts_with("4 record(s) of threads whose ids"));
         let b = loss_box(&rings, &because(&rings));
         assert!(b.contains("1 io_uring ring(s) of the command whose completions were not traced"), "{b}");
@@ -1353,7 +1402,7 @@ mod tests {
         w.flush();
         assert_eq!((w.lost.records, w.lost.why.is_some()), (1, true));
         std::fs::remove_file(&t).unwrap();
-        let l = losses_record(&[Loss::default()], &Reading { lost: w.lost, ..Default::default() }, 256 << 20, &[]);
+        let l = losses_record(&[Loss::default()], &BTreeMap::new(), &Reading { lost: w.lost, ..Default::default() }, 256 << 20, &[]);
         let why = incomplete_because(&l, &json!({"bytes_not_read": 7, "error": "no room"}));
         assert!(why[0].starts_with("1 record(s) not written to syscalls.bin: ") && why[1].starts_with("7 byte(s)") && why[2].contains("no room"), "{why:?}");
         assert!(loss_box(&l, &why).contains("1. -o on a disk with room"));
@@ -1428,7 +1477,8 @@ mod tests {
         let mut c = Config::default();
         let l = aio_layout(&btf, &mut c).unwrap();
         assert_eq!(l, json!({"complete": "aio_complete", "fsync": true}));
-        assert_eq!(aio_programs(&l), ["aio_prep_rw", "aio_fsync", "aio_complete"]);
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(p, f)| (p.to_string(), f.to_string())).collect::<Vec<_>>();
+        assert_eq!(aio_programs(&l), pairs(&[("aio_prep_rw", "aio_prep_rw"), ("aio_fsync", "aio_fsync"), ("aio_complete", "aio_complete"), ("aio_complete_nested", "aio_complete")]));
         assert_eq!(c.aio, 1);
         assert!(c.ki_ctx_off > 0 && c.ki_res_off > 0 && c.ki_ctx_off != c.ki_res_off && c.ctx_user_id_off > 0, "{c:?}");
         let changed = |f: &dyn Fn(&mut Btf)| {
@@ -1446,7 +1496,7 @@ mod tests {
         });
         let l = r.unwrap();
         assert_eq!((&l, on), (&json!({"complete": "aio_complete_rw", "fsync": false}), 1));
-        assert_eq!(aio_programs(&l), ["aio_prep_rw", "aio_complete_rw"]);
+        assert_eq!(aio_programs(&l), pairs(&[("aio_prep_rw", "aio_prep_rw"), ("aio_complete_rw", "aio_complete_rw"), ("aio_complete_rw_nested", "aio_complete_rw")]));
         let (r, on) = changed(&|b| {
             func(b, "aio_complete", "x");
             func(b, "aio_complete_rw", "y");

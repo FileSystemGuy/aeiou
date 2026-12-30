@@ -789,7 +789,11 @@ fn aio_issue(req: *const u8) -> i32 {
         return 0;
     }
     let key = req as u64;
-    let _ = AIO_REQS.insert(&key, &1, 0);
+    if AIO_REQS.insert(&key, &1, 0).is_err() {
+        if let Some(loss) = LOSSES.get_ptr_mut(0) {
+            unsafe { (*loss).aio += 1 };
+        }
+    }
     aio_emit(cfg, AIO_ISSUE, req, 0)
 }
 
@@ -798,6 +802,18 @@ fn aio_issue(req: *const u8) -> i32 {
 /// posts it: kept when the request is one a traced thread issued.
 #[fentry(function = "aio_complete")]
 pub fn aio_complete(ctx: FEntryContext) -> i32 {
+    let req: *const u8 = ctx.arg(0);
+    let Some(cfg) = CONFIG.get(0) else { return 0 };
+    let res = unsafe { bpf_probe_read_kernel(req.add(cfg.ki_res_off as usize + 16) as *const i64) }.unwrap_or(0);
+    aio_done(cfg, req, res)
+}
+
+/// `aio_complete`'s once more, on the same function after it: the kernel does not run a program
+/// that is running on the CPU already, and says so to no one, so a completion an interrupt posts
+/// while `aio_complete`'s records another (a burst, on a busy host) was lost. Each program is
+/// guarded alone, so one of the two runs; the first to take the request out of `AIO_REQS` records.
+#[fentry(function = "aio_complete")]
+pub fn aio_complete_nested(ctx: FEntryContext) -> i32 {
     let req: *const u8 = ctx.arg(0);
     let Some(cfg) = CONFIG.get(0) else { return 0 };
     let res = unsafe { bpf_probe_read_kernel(req.add(cfg.ki_res_off as usize + 16) as *const i64) }.unwrap_or(0);
@@ -822,6 +838,15 @@ fn aio_done(cfg: &Config, req: *const u8, res: i64) -> i32 {
     }
     let _ = AIO_REQS.remove(&key);
     aio_emit(cfg, AIO_DONE, req, res)
+}
+
+/// `aio_complete_rw`'s once more, as `aio_complete_nested`.
+#[fentry(function = "aio_complete_rw")]
+pub fn aio_complete_rw_nested(ctx: FEntryContext) -> i32 {
+    let req: *const u8 = ctx.arg(0);
+    let res: i64 = ctx.arg(1);
+    let Some(cfg) = CONFIG.get(0) else { return 0 };
+    aio_done(cfg, req, res)
 }
 
 /// An `AioRec` of `req`, built on this program's stack: an interrupt's completion must not
