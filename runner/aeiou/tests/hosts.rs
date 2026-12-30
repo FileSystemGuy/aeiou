@@ -240,3 +240,33 @@ fn the_hosts_left_by_rank_0_name_the_coordinator() {
         outs.into_iter().for_each(|h| drop(h.join()));
     }
 }
+
+/// A process too many (a rank started twice, a second run on the port) hears at once that the
+/// hosts are all there, and the run it is no part of goes on (RC3: refused the connection, it
+/// tried for 120 s).
+#[test]
+fn a_process_too_many_is_told_and_the_run_goes_on() {
+    let server = Server::start("127.0.0.1:0", 2).unwrap();
+    let (t0, t1) = (tcp(&server, 0).unwrap(), tcp(&server, 1).unwrap());
+    std::thread::sleep(Duration::from_millis(200));
+    let t = Instant::now();
+    for rank in [1, 5] {
+        let mut raw = TcpStream::connect(server.addr).expect("the coordinator listens on");
+        put(&mut raw, &[hello(rank)]);
+        let m = next(&mut raw).expect("a Stop");
+        assert!(m.contains("Stop") && m.contains("its 2 hosts are all connected") && m.contains("rank 1 is host1"), "{m}");
+    }
+    let e = format!("{:#}", tcp(&server, 1).err().expect("refused"));
+    assert!(e.contains("refused rank 1") && e.contains("all connected"), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    // the run is none the wiser: the gate opens, and rank 0's end waits for its own hosts alone
+    let gate = std::thread::scope(|s| {
+        let h = s.spawn(|| t1.ready());
+        (t0.ready(), h.join().unwrap())
+    });
+    assert!(gate.0.is_ok() && gate.1.is_ok(), "{gate:?}");
+    std::thread::scope(|s| {
+        s.spawn(|| server.finish(true, 7, None));
+        assert_eq!(t1.result().unwrap(), (true, 7, None));
+    });
+}

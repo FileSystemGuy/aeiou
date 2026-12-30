@@ -1811,7 +1811,7 @@ fn a_host_that_connects_after_rank_0_failed_hears_why() {
 }
 
 /// The coordinator's CPU time counts its threads that have ended: here all of them (the accept
-/// thread ends once the last host is in, a connection's with the run), as in a run, where one
+/// thread ends with the server, a connection's with the run), as in a run, where one
 /// alive at the first reading and gone at the last took its time with it.
 #[test]
 fn the_coordinators_cpu_time_keeps_its_ended_threads() {

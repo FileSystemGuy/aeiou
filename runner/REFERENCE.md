@@ -1754,7 +1754,10 @@ building it is `DESIGN_REVIEW.md` §3.25.
   sends anything else, or sends nothing for 30 s first (a port probe, a launcher's readiness
   check) is dropped with a line on rank 0's stderr, and the server accepts until every rank
   has said `Hello` or the connect window ends (2026-10-14: every connection counted, so a
-  probe failed the run and closed the port on the real hosts). *Sending never blocks
+  probe failed the run and closed the port on the real hosts). Once every rank has, it listens
+  on to its end, looking once a second whether that has come, only to tell a process too many (a
+  rank started twice, another run on the port) that the hosts are all connected, and which; the
+  run goes on (2026-12-29, RC3: the port was closed, and that process tried for 120 s). *Sending never blocks
   (2026-12-29, RC2):* what a socket does not take at once waits, in order, for a thread that
   lives until it is gone, so a host that reads slowly or not at all holds up neither the thread
   that sends to it nor the server's lock. A message still arriving counts as hearing from the

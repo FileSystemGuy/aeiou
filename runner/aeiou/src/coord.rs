@@ -1016,7 +1016,7 @@ struct SState {
     identity: Option<(i64, String, String, Value)>,
     /// The ranks whose `Hello` was accepted: what the accept loop counts (a connection that
     /// never sends one is no host).
-    said_hello: HashSet<i64>,
+    said_hello: BTreeMap<i64, String>,
     hosts: BTreeMap<i64, String>,
     /// Each host's options block, from its `Hello`.
     layers: BTreeMap<i64, Value>,
@@ -1459,16 +1459,31 @@ impl Drop for Server {
     }
 }
 
+/// Every host's Hello is in.
+fn all_here(s: &SState, ranks: i64) -> bool {
+    s.said_hello.len() as i64 >= ranks
+}
+
+/// To the server's end: a process that comes once every host has is told so (`serve`; RC3: the
+/// listener was closed, and it tried for `CONNECT_WINDOW`).
 fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
+    use std::os::fd::AsRawFd;
     let deadline = Instant::now() + CONNECT_WINDOW;
     loop {
-        {
-            // done once every rank's Hello is accepted: a connection that sends none (a port
-            // probe, a launcher's readiness check) is no host and does not count
-            // (one that comes after a failure still hears why)
+        // a connection that sends no Hello (a port probe, a launcher's readiness check) is no host
+        // and does not count (one that comes after a failure still hears why)
+        let all = {
             let s = st.m.lock().unwrap();
-            if s.gone || s.said_hello.len() as i64 >= ranks {
+            if s.gone {
                 return;
+            }
+            all_here(&s, ranks)
+        };
+        if all {
+            // the run is on: asleep until somebody comes, but for a look at `gone`
+            let mut p = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut p, 1, timing().2.as_millis() as i32) } <= 0 {
+                continue;
             }
         }
         match listener.accept() {
@@ -1480,14 +1495,19 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
                     .expect("spawn coordinator connection thread");
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
-                if Instant::now() >= deadline {
+                if !all && Instant::now() >= deadline {
                     let mut s = st.m.lock().unwrap();
+                    if all_here(&s, ranks) {
+                        continue;
+                    }
                     let n = s.said_hello.len();
                     st.fail(&mut s, format!("coordinator: {n} of {ranks} hosts connected within {CONNECT_WINDOW:?}"));
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // every host is here: the run needs no other
+            Err(_) if all => return,
             Err(e) => {
                 let mut s = st.m.lock().unwrap();
                 st.fail(&mut s, format!("coordinator: accept: {e}"));
@@ -1529,6 +1549,20 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
             return;
         }
     };
+    if let Msg::Hello { rank, host, .. } = &hello {
+        // one too many is no host of this run, which goes on without a word of it on the others
+        let s = st.m.lock().unwrap();
+        if all_here(&s, st.ranks) {
+            let who: Vec<String> = s.said_hello.iter().take(8).map(|(r, h)| format!("rank {r} is {h}")).collect();
+            let more = if s.said_hello.len() > who.len() { ", …" } else { "" };
+            let reason = format!("its {} hosts are all connected ({}{more}); give another run a --coordinator port of its own", st.ranks, who.join(", "));
+            drop(s);
+            crate::eprintln_or_drop!("coordinator: refused {host} ({peer}) as rank {rank}: every host is connected");
+            let _ = send(&writer, &Msg::Stop { reason });
+            writer.until(0, Some(Instant::now() + LAST_WORDS));
+            return;
+        }
+    }
     let mut live = Liveness { last: Instant::now(), writer: writer.clone() };
     let mut who = peer.to_string();
     let mut rank = None;
@@ -1593,7 +1627,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         let mut s = st.m.lock().unwrap();
         let refusal = if ranks != st.ranks {
             Some(format!("{who}: --ranks {ranks}, the coordinator was started for {}", st.ranks))
-        } else if rank < 0 || rank >= st.ranks || s.said_hello.contains(&rank) {
+        } else if rank < 0 || rank >= st.ranks || s.said_hello.contains_key(&rank) {
             Some(format!("{who}: rank {rank} is out of range or already connected"))
         } else {
             match &s.identity {
@@ -1613,7 +1647,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         if s.identity.is_none() {
             s.identity = Some((rank, host.clone(), hash, identity));
         }
-        s.said_hello.insert(rank);
+        s.said_hello.insert(rank, host.clone());
         st.cv.notify_all();
         // rank 0 may still be reading what Welcome carries; keep the host alive meanwhile (and
         // since nothing reads its socket here, its silence says nothing)

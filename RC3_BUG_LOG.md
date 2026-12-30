@@ -762,3 +762,12 @@ user has accepted it.
 - **Fix:** The coordinator's address is named.
 - **Evidence:** `run aborted: connection closed` before; `coordinator ADDR: connection closed`
   after.
+
+## 80. A process too many heard `Connection refused` for 120 s
+
+- **Where:** `coord.rs`, `accept_loop`, `serve`.
+- **Found by:** One rank started twice.
+- **Defect:** Rank 0 closed its port once its hosts were in, so the surplus one tried until its
+  time was out.
+- **Fix:** The port stays, and it is refused at once with who is connected; the run goes on.
+- **Evidence:** 120 s before, 0.06 s after.
