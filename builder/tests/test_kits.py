@@ -2895,7 +2895,7 @@ FAKE_MPIRUN = "#!/bin/sh\nshift 4\nexec \"$@\"\n"
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 @pytest.mark.parametrize("hosts", ["localhost", "localhost,127.0.0.1"])
-def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, hosts):
+def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, capsys, hosts):
     """A whole contest on this host, and on two of its names (RC4: aeiou's arm stopped at ior-hard's
     read-back on any two hosts): IO500 (a fake writing its result files), the unverified IO500
     (the fake rebuilt), and `aeiou run` of `suite` at the fake's counts; two rounds, the
@@ -2937,6 +2937,14 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, hosts):
         md = (out / "contest.md").read_text()
         assert "| ior-easy-write | GiB/s | 1.5 [1.5, 1.5] |" in md and "| formula |" in md and "client CPU" in md
         assert not data.exists() or not any(data.iterdir())
+        # a second contest in the same directory took the first's report for its own arm's, whichever of the two a
+        # glob gave first (RC4 review): refused before any arm, the build of the unverified IO500 kept
+        (out / "contest.json").unlink()
+        capsys.readouterr()
+        assert c.main(["--io500", str(src), "--config", str(ini), "--aeiou", str(RUNNER_BIN), "--ranks-per-host", "2",
+                       "--rounds", "1", "--mpirun", str(launcher), "--make", str(make), "-o", str(out)]) == 1
+        said = capsys.readouterr()
+        assert "holds an earlier contest (round-1, round-2)" in said.err and "round 1:" not in said.out, said
         assert not pathlib.Path(f"{data}.results").exists()  # IO500's result directory, apart, removed after (G31)
         # an arm that fails stops the contest with its log named
         launcher.write_text("#!/bin/sh\nexit 3\n")

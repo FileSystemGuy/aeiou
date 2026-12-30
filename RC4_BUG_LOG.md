@@ -927,3 +927,15 @@ number is not here until the user has accepted it.
 - **Fix:** The message names the options given that leave calls out.
 - **Evidence:** nothing_counted_is_a_failure_naming_why_and_writes_nothing: its new cases failed
   before, pass after.
+
+## 74. contest.py took an earlier contest's report for its own aeiou arm's
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py, preflight; QUICKSTART.md
+- **Found by:** Reading run_arm, then two contests in one directory with stand-ins.
+- **Defect:** The output directory is meant to be used again, as the rebuilt IO500 is kept in
+  it, and the arm's report was the first that a glob of run-*/report.json gave: the earlier
+  contest's or this one's.
+- **Fix:** A directory that holds an earlier contest's rounds is refused before any arm, with
+  the other checks.
+- **Evidence:** test_contest_runs_every_arm_and_reports_them: a second contest in the directory
+  ran before, is refused after; the 17 contest tests pass.

@@ -263,6 +263,7 @@ Before anything runs, the script checks:
 
 - ssh reaches every host without a prompt;
 - both binaries are on every host;
+- the output directory holds no earlier contest's rounds (the rebuilt IO500 in it is used again);
 - on several hosts, the data and output directories are the same on every one;
 - the output directory is on another file system than the data directory (the link probe
   aeiou's own check of its results makes), so the aeiou arm is not refused after the others ran;

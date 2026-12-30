@@ -361,6 +361,10 @@ def unfollowed(cfg, extended, ranks):
 def preflight(args, hosts, datadir, out, problems=()):
     """Every check before an arm starts, over `problems` already found; all of them in one refusal."""
     problems = list(problems)
+    # the unverified build is kept in it from one contest to the next, never an arm's results beside another's
+    earlier = sorted(p.name for p in out.glob("round-*"))
+    if earlier:
+        problems.append(f"{out}: holds an earlier contest ({', '.join(earlier)}): move those directories away, or give -o another")
     for h in hosts:
         if not is_local(h):
             r = subprocess.run(on(h, ["true"]), capture_output=True, text=True)
