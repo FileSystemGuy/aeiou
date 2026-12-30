@@ -176,3 +176,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Red: [[1, 2]] for [[2, 1]]. Green (in the area's 176 runner tests, all passing).
   Committed shapes: every one but agentx-scout-b200 re-measured with the fixed runner, see the
   last section.
+
+## 15. the metrics' depth ran on across a loader's batches
+
+- **Where:** runner/aeiou/src/metrics.rs (own_turn, a worker's end of batch)
+- **Found by:** Review, this area: a loader against the same written out with a put
+- **Defect:** A chain of parallels ends at a put, and a loader's batch did not end it: depth 6
+  for six batches of one.
+- **Fix:** The chain ends at a batch's end.
+- **Evidence:** Red: depth {6: 1} for {1: 6}. Green. Committed shapes: every one but
+  agentx-scout-b200 re-measured with the fixed runner, see the last section.

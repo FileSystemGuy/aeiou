@@ -437,3 +437,14 @@ fn a_sub_actor_reads_the_file_its_parent_has_open() {
     let m = of(json!({"a": {"body": [par("x", json!([open, io("write")])), unlink, open, io("write"), par("y", json!([io("read"), io("read")])), close]}}), None);
     assert_eq!(m["popularity_objects"]["counts"], json!([[3, 1], [1, 1]]), "{m}");
 }
+
+/// The dependent chain of forks ends with a loader worker's batch, whose end gives the batch to
+/// the channel as a `put` does (2026-12-30, RC5: it ran on over the worker's batches).
+#[test]
+fn a_loader_batch_ends_a_chain_of_forks() {
+    use serde_json::json;
+    let m = of(json!({"a": {"body": [
+        {"loader": {"name": "q", "index": "b", "workers": 1, "prefetch": 1, "batches": 6, "body": [{"parallel": {"index": "k", "width": 2, "body": [{"stat": {"file": obj(1)}}]}}]}},
+        {"loop": {"index": "s", "to": 6, "body": [{"take": {"channel": "q"}}]}}]}}), None);
+    assert_eq!((&m["fan_out"], &m["depth"]), (&json!({"2": 6}), &json!({"1": 6})), "{m}");
+}

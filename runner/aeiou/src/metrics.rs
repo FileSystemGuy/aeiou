@@ -1087,6 +1087,8 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                             return Ok(false);
                         }
                         let b = *b;
+                        // the batch goes to the channel here, a control as a `put` is
+                        self.end_chain(m);
                         self.vm.start_sub(b);
                     }
                     _ => return Ok(false),

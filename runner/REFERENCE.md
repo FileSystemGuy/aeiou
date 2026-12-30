@@ -2680,7 +2680,7 @@ alone it is in the inline order (found 2026-10-08).
 | run length | a run is the consecutive ops of one kind by one sequential context (a main line, one sub-actor, or, since 2026-12-30, RC5, one of a timeline's executor lanes, which all shared their actor's runs until then, so lanes in turn cut each other's) on one path, each starting at the offset where the previous ended; it ends at a gap, at `close` of the path, or with the context. Histograms of bytes per run and ops per run, and the bytes in runs of two or more ops |
 | popularity (blocks, `--metrics-block`; objects) | accesses per block (block accesses) and per object (data ops; an object is a file's data, above), over all instances, as counts of counts; the text report gives the share of accesses going to the most popular 0.1 %, 1 %, and 10 % |
 | fan-out | the width of every `parallel`; a timeline's forks, whose lanes start at planned times, are not counted, here or in the depth |
-| depth | consecutive `parallel`s issued by one context with no op and no control (`compute`, `barrier`, `put`, `take`) of its own between them: the dependent rounds of a beam search |
+| depth | consecutive `parallel`s issued by one context with no op and no control (`compute`, `barrier`, `put`, `take`, and since 2026-12-30, RC5, the end of a loader worker's batch, which gives it to the channel) of its own between them: the dependent rounds of a beam search |
 
 Histograms of bytes use quarter-octave buckets (a bucket's lower bound keeps the value's
 top three bits, so powers of two are exact and a bound is at most 25 % low); the quantiles
