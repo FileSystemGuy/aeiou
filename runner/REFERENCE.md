@@ -692,6 +692,9 @@ each is a recorded decision and the golden tests pin them.
   fingerprint: a would-be drop or the lateness, invalid (exit 1); the ceiling crossed, not passed
   (exit 3, `run::DidNotPass`); a lost constraint fails with the constraints after the run (exit
   3). A stopped run's fingerprint is not judged, its op set being part of the plan's. The text
+  Its answers and changes of names go to the gate after the run as any instance's do (2026-12-29,
+  RC2: they were lost, and another instance's true answer was then one no order explains, an
+  invalid run), and its order log ends at the last op fed without a gap. The text
   report adds `timeline lateness (…)` and `certain failure: … ; the run stopped there`; the JSON
   report's `timeline` adds `lateness` (a histogram), `lateness_p99_max_ns`,
   `lag_ceiling_crossed`, `certain_failure`, and `stopped`. Stopping is per host: another host's

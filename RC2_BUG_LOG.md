@@ -565,3 +565,13 @@ from the tag. A fix that moves a published number is not here until the user has
   a name, and a port was not looked at.
 - **Fix:** Every range is expanded; a bad range or port is a usage error, exit 2.
 - **Evidence:** Two tests of test_launch.py fail before; all pass after.
+
+## 49. An instance stopped at a certain failure lost its answers and made the run invalid
+
+- **Where:** `runner/aeiou/src/order.rs`, `Writer::stop` and `Feed::stop`; `run.rs`; `uring.rs`.
+- **Found by:** Review of the gate after the run.
+- **Defect:** An instance stopped early did not hand its answers and changes of names over, so
+  other instances' answers that rested on them were judged illegal.
+- **Fix:** It hands over what it has.
+- **Evidence:** `a_stopped_instances_changes_are_judged_with` said "1 illegal", the run invalid,
+  before (sync, one host); it passes after for sync and io_uring, one host and two.

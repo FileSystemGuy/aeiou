@@ -4534,6 +4534,11 @@ impl Runner {
             if stopping {
                 if ex.in_flight() == 0 {
                     self.sh.put_series(&label, ex.series_rows(now, None, true))?;
+                    // the ops it issued are judged with the other instances' (RC2)
+                    feed.stop(&plan)?;
+                    let (file, changes) = feed.take_gate(self.sh.opts.rank)?;
+                    self.a.st.answer_files.extend(file);
+                    self.a.st.mutations.extend(changes);
                     return Ok(());
                 }
             } else if ended && ex.idle() {

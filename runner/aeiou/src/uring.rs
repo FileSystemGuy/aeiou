@@ -1482,6 +1482,11 @@ impl<E: Engine> Loop<E> {
             let label = format!("{}#{}", t.io.a.template, t.io.a.actor);
             self.sh.put_series(&label, d.ex.series_rows(now, lead, false))?;
             if d.stopping && d.ex.in_flight() == 0 {
+                // the ops it issued are judged with the other instances' (RC2)
+                d.feed.stop(&d.plan)?;
+                let (file, changes) = d.feed.take_gate(self.sh.opts.rank)?;
+                t.io.a.st.answer_files.extend(file);
+                t.io.a.st.mutations.extend(changes);
                 return self.end_tl(id);
             }
             if recs.is_empty() {

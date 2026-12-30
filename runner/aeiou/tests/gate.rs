@@ -248,3 +248,48 @@ fn an_illegal_answer_of_another_hosts_name_is_printed_with_its_path() {
         assert!(lines.iter().any(|l| l.starts_with("  illegal: stat `kv/1` answered absent at ") && l.contains(&format!(" on rank {rank}: it surely existed from "))), "{lines:?}");
     }
 }
+
+/// A lock beside its abstract in `dir`, with the constraints `cons`, of an abstract of two
+/// instances in timelines of run order: instance 0 makes `kv/1` in the measured group `slow`;
+/// instance 1, 400 ms on, `stat`s `kv/1` (present) and `kv/2` (absent).
+fn case(dir: &std::path::Path, cons: Value) -> [String; 4] {
+    let f = json!({"ref": "made"});
+    let object = |key: i64| json!({"object": {"namespace": "kv", "fields": {"key": key}}});
+    let stat = |key: i64| json!({"stat": {"file": object(key), "expect": ["ENOENT"]}});
+    let lane = json!([{"compute": {"ns": 50_000_000}},
+        {"cond": {"if": {"eq": [{"actor": "id"}, 0]}, "then": [
+            {"let": {"name": "made", "value": object(1)}},
+            {"group": {"name": "g", "measure": "slow", "body": [{"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": 1}}, {"close": {"file": f}}]}}]}},
+        {"demand": {"values": {"lane": {"actor": "id"}}}},
+        {"cond": {"if": {"eq": [{"actor": "id"}, 1]}, "then": [{"compute": {"ns": 400_000_000}}, stat(1), stat(2)]}}]);
+    let text = json!({"ast": "0.36", "name": "gate", "params": {},
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"gpu": {"body": [{"timeline": {"name": "tl", "order": "run", "body": lane}}]}}}).to_string();
+    std::fs::write(dir.join("gate.ast.json"), &text).unwrap();
+    let lock = json!({"lock_version": 1, "name": "toy/job", "constraints": cons,
+        "runs": [{"name": "gate", "abstract": "gate.ast.json", "ast_sha256": aeiou::load_str(&text).unwrap().sha256, "params": {}, "run": {}}]});
+    std::fs::write(dir.join("job.lock.json"), lock.to_string()).unwrap();
+    ["--case-file".into(), dir.join("job.lock.json").display().to_string(), "--workloads".into(), dir.display().to_string()]
+}
+
+fn strs(a: &[String]) -> Vec<&str> {
+    a.iter().map(String::as_str).collect()
+}
+
+/// An instance that stops at a certain failure (a watched constraint already lost) leaves its
+/// answers and its changes of names to the gate: another instance's true answer of the name it
+/// made is explained, and the run is one that did not pass, never an invalid one. Under the
+/// blocking backend and an event loop, on one host and two.
+#[test]
+fn a_stopped_instances_changes_are_judged_with() {
+    for (posix, ranks) in [("sync", 1), ("sync", 2), ("io_uring", 1), ("io_uring", 2)] {
+        let tag = format!("stopped-{posix}-{ranks}");
+        let dir = crate::common::tmpdir("gate", &tag);
+        let lock = case(&dir, json!([{"text": "max", "expr": {"le": [{"result": "group.slow.max_s"}, 0.0]}}]));
+        let r = ranks_of(&dir, &crate::common::results("gate", &tag), ranks, &[], &[&strs(&lock)[..], &["--posix", posix]].concat());
+        let (status, out) = &r[0];
+        assert!(out.contains("the run stopped there"), "{tag}: {out}");
+        assert!(out.contains("answers judged 2: 2 legal"), "{tag}: {out}");
+        assert_eq!(*status, Some(3), "{tag}: {out}");
+    }
+}

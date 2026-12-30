@@ -71,6 +71,11 @@ impl Writer {
         Ok(())
     }
 
+    /// The run stopped before its plan ended: the log is as far as it goes without a gap.
+    pub fn stop(mut self) -> Result<()> {
+        self.out.flush().with_context(|| format!("the order log: {}", self.file.display()))
+    }
+
     /// The log is whole: every op planned was fed. `planned`: how many were.
     pub fn finish(mut self, planned: u64) -> Result<()> {
         if !self.held.is_empty() || self.next != planned {
@@ -134,15 +139,26 @@ impl Feed {
 
     /// The timeline ended with every op issued: the log is whole, or the run failed.
     pub fn finish(&mut self, plan: &crate::plan::Plan) -> Result<()> {
-        // the names the history left at time zero were made before the run, as far as the
-        // gate after it is concerned (a state's files, brief item 59)
-        if let Some(g) = &mut self.gate {
-            g.mutations.extend(plan.alive().map(|name| crate::gate::Mutation { name, path: String::new(), creates: true, issued: crate::gate::BEFORE, done: crate::gate::BEFORE, rank: 0 }));
-        }
+        self.alive(plan);
         match self.writer.take() {
             Some(w) => w.finish(plan.fed()),
             None if plan.fed() > 0 => bail!("the order log: {} fed ops planned and none completed", plan.fed()),
             None => Ok(()),
+        }
+    }
+
+    /// The timeline stopped at a certain failure, nothing in flight: its answers and changes
+    /// of names are the gate's as any run's are, and its log holds what was fed.
+    pub fn stop(&mut self, plan: &crate::plan::Plan) -> Result<()> {
+        self.alive(plan);
+        self.writer.take().map_or(Ok(()), Writer::stop)
+    }
+
+    fn alive(&mut self, plan: &crate::plan::Plan) {
+        // the names the history left at time zero were made before the run, as far as the
+        // gate after it is concerned (a state's files, brief item 59)
+        if let Some(g) = &mut self.gate {
+            g.mutations.extend(plan.alive().map(|name| crate::gate::Mutation { name, path: String::new(), creates: true, issued: crate::gate::BEFORE, done: crate::gate::BEFORE, rank: 0 }));
         }
     }
 }
