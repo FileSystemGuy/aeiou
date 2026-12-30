@@ -3415,6 +3415,17 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
     let mut checks = Vec::new();
     for (rel, names) in by_root {
         let dir = root.at(&rel);
+        // a mark there: what the manifest beside it says was so before, or is not yet (a root this
+        // very run also writes to has, or is about to have, rank 0's)
+        let ours = output_roots(ast)?.contains(&rel);
+        let at = root.object(&rel).map_or_else(|| At::Dir(dir.clone()), |(store, rest)| At::Key(store, rest.trim_matches('/').to_string()));
+        if !ours && at.document(NAMESPACE_STARTED)?.is_some_and(|m| m["complete"] != true) {
+            let what = format!("input namespace(s) {} at {}", names.join(", "), at.show_root());
+            match claim::in_use(&at, NAMESPACE_STARTED)? {
+                Some(why) => bail!("{what}: {why}"),
+                None => bail!("{what}: the last run that wrote or was emptying this root did not come to its end ({NAMESPACE_STARTED} is there), so what it holds is not whole: write it again, that run with --clean-namespaces"),
+            }
+        }
         let m = match root.object(&rel) {
             Some((store, rest)) => NamespaceManifest::read_object(&store, &rest),
             None => NamespaceManifest::read(&dir),
@@ -3563,7 +3574,8 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
     // every root is judged before anything is deleted, so a run that is refused deletes nothing
     enum Stale {
         Keys(Arc<crate::object::Store>, String, Vec<String>),
-        Files(Vec<PathBuf>),
+        /// The entries, and the manifests of runs among them and below them.
+        Files(Vec<PathBuf>, Vec<PathBuf>),
     }
     let mut found: Vec<(&String, String, Stale)> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -3631,9 +3643,9 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
         leftovers(&dir, &real, &dataset_roots, &below.collect::<Vec<_>>(), &mut stale)?;
         if !stale.is_empty() {
             let entries = format!("{} entries, e.g. {}", stale.len(), stale[0].display());
-            let mut foreign = None;
+            let (mut foreign, mut manifests) = (None, Vec::new());
             for p in &stale {
-                foreign = foreign_manifest(name, p)?;
+                foreign = foreign_manifest(name, p, &mut manifests)?;
                 if foreign.is_some() {
                     break;
                 }
@@ -3645,7 +3657,7 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
                 signed = signed || d.join(payload::NAMESPACE_MANIFEST_NAME).exists() || marks.sign(name, At::Dir(d.to_path_buf()))?;
             }
             judge_leftovers(name, &dir.display().to_string(), &entries, foreign.map(|p| p.display().to_string()), signed, clean)?;
-            found.push((name, rel, Stale::Files(stale)));
+            found.push((name, rel, Stale::Files(stale, manifests)));
         }
     }
     // from here to each root's being empty its mark is a run's sign: a clean that is stopped, or that
@@ -3656,8 +3668,12 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
     let mut cleaned = Vec::new();
     for (name, rel, stale) in found {
         match stale {
+            // the manifests first, so none says for a moment, or after a kill for good, that what
+            // is left of its files is all of them (RC5)
             Stale::Keys(store, rest, stale) => {
-                store.delete_all(&stale)?;
+                let (manifests, others): (Vec<String>, Vec<String>) = stale.iter().cloned().partition(|k| k.rsplit('/').next() == Some(payload::NAMESPACE_MANIFEST_NAME));
+                store.delete_all(&manifests)?;
+                store.delete_all(&others)?;
                 // a key that ends in `/` below the root lists under a name the engine cannot
                 // delete it by, and a delete of a missing key is no error
                 let gone: std::collections::HashSet<String> = stale.into_iter().collect();
@@ -3665,8 +3681,8 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
                     bail!("namespace `{name}` root {}: {} is still there after its DELETE, so the root is not empty: a key that ends in `/`, a folder a console made, is one the object engine cannot name; delete it with the store's own tools", store.show(&rest), store.show(k));
                 }
             }
-            Stale::Files(stale) => {
-                for p in stale {
+            Stale::Files(stale, manifests) => {
+                for p in manifests.into_iter().chain(stale) {
                     let gone = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
                     match gone {
                         // one already gone is cleaned: an NFS client's second try of an unlink that
@@ -3720,13 +3736,17 @@ fn live_below(name: &str, at: &At, file: &str) -> Result<()> {
 }
 
 /// The first manifest of `FOREIGN` at `p` or below it; refused where another command is at work
-/// below it. Links are not followed: a delete removes the link alone.
-fn foreign_manifest(name: &str, p: &std::path::Path) -> Result<Option<PathBuf>> {
+/// below it. Links are not followed: a delete removes the link alone. The manifests of runs met on
+/// the way are added to `runs`.
+fn foreign_manifest(name: &str, p: &std::path::Path, runs: &mut Vec<PathBuf>) -> Result<Option<PathBuf>> {
     let claimed = |p: &std::path::Path| match p.file_name().and_then(|n| n.to_str()) {
         Some(f @ (NAMESPACE_STARTED | CLAIM)) => live_below(name, &At::Dir(p.parent().unwrap_or(p).to_path_buf()), f),
         _ => Ok(()),
     };
     claimed(p)?;
+    if p.file_name().is_some_and(|n| n == payload::NAMESPACE_MANIFEST_NAME) {
+        runs.push(p.to_path_buf());
+    }
     if p.file_name().is_some_and(|n| FOREIGN.iter().any(|(m, _)| n == *m)) {
         return Ok(Some(p.to_path_buf()));
     }
@@ -3738,6 +3758,9 @@ fn foreign_manifest(name: &str, p: &std::path::Path) -> Result<Option<PathBuf>> 
         for e in std::fs::read_dir(&d).with_context(|| format!("{}", d.display()))? {
             let e = e?;
             claimed(&e.path())?;
+            if e.file_name() == payload::NAMESPACE_MANIFEST_NAME {
+                runs.push(e.path());
+            }
             if FOREIGN.iter().any(|(m, _)| e.file_name() == *m) {
                 return Ok(Some(e.path()));
             }
@@ -3810,8 +3833,9 @@ impl Marks {
 
     /// The root's manifest is written: its mark goes.
     fn done(&mut self, rel: &str) {
-        self.leave(rel, Leave::Nothing);
-        self.0.retain(|(r, _)| r != rel);
+        if let Some(i) = self.0.iter().position(|(r, _)| r == rel) {
+            self.0.remove(i).1.finish();
+        }
     }
 }
 

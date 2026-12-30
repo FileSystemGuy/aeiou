@@ -342,7 +342,7 @@ smaller declared count.
 of each namespace there, the abstract's name and hash, the seed, the parameters with the run's `replicas` and `gpus`,
 each rank's host and GPU range, start and finish times, and the bytes written (no list of
 the objects since 2026-12-14: their names are the plan's). A run declaring the namespace
-`input` requires it, refuses on a differing definition (and, for `same_run`, on a differing
+`input` requires it, refuses a root that holds the mark below, refuses on a differing definition (and, for `same_run`, on a differing
 seed, instance count, or common parameter), reports the write-to-read gap (`--max-gap`), and
 warns when this host wrote part of the GPU range it is about to run (`--require-cold` refuses;
 `--rank-rotate` avoids it).

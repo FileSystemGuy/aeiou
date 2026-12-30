@@ -653,6 +653,67 @@ fn a_root_a_run_is_at_work_on_is_no_other_run_s() {
     assert!(!ok && text.contains("was taken over while it was at work") && !root.join(".aeiou-namespace.json").exists(), "{text}");
 }
 
+/// An input root with a mark at it is refused, whatever its manifest says: the run that was emptying
+/// it was killed on the way (RC5 review: the old manifest stood over what was left, and the reader
+/// passed the gate and died of a missing file), is at work, or did not come to its end. And a clean
+/// deletes the manifests before anything they speak of.
+#[test]
+fn an_input_root_with_a_mark_is_not_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = crate::common::tmpdir("callouts", "halfgone");
+    let mut d = doc(&[("sync", "run")]);
+    d["namespaces"]["w"].as_object_mut().unwrap().remove("content");
+    let ast = write(&t, &d);
+    let dir = t.join("reader");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut d = doc(&[]);
+    d["namespaces"]["w"]["input"] = json!(true);
+    d["namespaces"]["w"].as_object_mut().unwrap().remove("content");
+    let body = d.pointer_mut("/actors/gpu/body/1/phase/body").unwrap();
+    body[1]["open"]["flags"] = json!(["RDONLY"]);
+    let read = body[2]["loop"]["body"][0]["write"].take();
+    body[2]["loop"]["body"][0] = json!({"read": read});
+    let reader = write(&dir, &d);
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let go = |ast: &Path, more: &[&str]| {
+        let o = aeiou().arg("run").arg(ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    let (sign, manifest) = (root.join(".aeiou-namespace.started"), root.join(".aeiou-namespace.json"));
+    assert!(go(&ast, &[]).0);
+    let (ok, text) = go(&reader, &[]);
+    assert!(ok, "{text}");
+    // killed as it emptied the root
+    std::fs::write(&sign, "ior_toy").unwrap();
+    let (ok, text) = go(&reader, &[]);
+    assert!(!ok && text.contains("did not come to its end") && text.contains("--clean-namespaces"), "{text}");
+    // a mark that could not be removed from beside its manifest says that it is done
+    std::fs::write(&sign, r#"{"complete": true}"#).unwrap();
+    assert!(go(&reader, &[]).0);
+    std::fs::write(&sign, "").unwrap();
+    // SAFETY: no arguments, no side effects
+    if unsafe { libc::geteuid() } != 0 {
+        // whatever the order of the listing: directories that cannot be emptied, all about it
+        let mode = |m: u32| (0..16).for_each(|i| std::fs::set_permissions(root.join(format!("d{i}")), PermissionsExt::from_mode(m)).unwrap());
+        for i in 0..16 {
+            std::fs::create_dir_all(root.join(format!("d{i}"))).unwrap();
+            std::fs::write(root.join(format!("d{i}/x")), "").unwrap();
+        }
+        mode(0o555);
+        let (ok, text) = go(&ast, &["--clean-namespaces"]);
+        let left = manifest.exists();
+        mode(0o755);
+        assert!(!ok && !left && sign.exists(), "{text}");
+    }
+    assert!(go(&ast, &["--clean-namespaces"]).0);
+    let run = HeldRun::begin(&ast, &{ std::fs::remove_dir_all(&root).unwrap(); std::fs::create_dir_all(&root).unwrap(); root.clone() }, t.join("go"));
+    let (ok, text) = go(&reader, &[]);
+    assert!(!ok && text.contains("in use by `aeiou run` on "), "{text}");
+    assert!(run.end().0);
+    assert!(go(&reader, &[]).0);
+}
+
 /// A root above or below one a run is at work on is not that run's to lose either (RC5 review): a
 /// clean of the outer took the inner's files for leftovers, and a run in a directory of the outer's
 /// took the outer's mark for a dead run's sign.

@@ -1041,7 +1041,9 @@ and GPU id range, start and finish times, ~~the count of objects created, and th
 objects with the GPU id that created each (omitted above 100 000 objects)~~ and the bytes
 written; since manifest version 2 (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths") no count or list of
 the objects, whose names are the plan's. A run that
-declares a namespace `input` (V14) requires the manifest at its root, refuses on a differing
+declares a namespace `input` (V14) requires the manifest at its root, refuses a root where the
+mark of a run that has not ended well stands beside it (`.aeiou-namespace.started`, 2026-12-30),
+refuses on a differing
 definition (and, for a `same_run` namespace, on a seed, an instance count, or a common
 parameter that differs from the writer's, V15), reports the write-to-read gap (`--max-gap` makes a long one an error), and ~~counts
 the input objects it opens on the host that wrote them (`--require-cold` makes any such read

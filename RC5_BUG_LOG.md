@@ -1664,3 +1664,14 @@ A fix that moves a published number is not here until the user has accepted it.
   live.
 - **Evidence:** Test a_clean_leaves_a_live_run_above_or_below_alone fails on 0.10.1's binary,
   passes now.
+
+## 143. a --clean-namespaces killed halfway left the old manifest over what was left of the files.
+
+- **Where:** runner/aeiou/src/run.rs prepare_marked, check_input_namespaces
+- **Found by:** Reviewer lifecycle, L6: nsclean.py, SIGKILL during a clean of 20,000 files
+- **Defect:** The old manifest stayed over what was left (6 of 8 tries); a reader passed the
+  gate and died of a missing file.
+- **Fix:** The manifests are deleted first, files and keys; a run refuses an input root that
+  holds a mark (one lookup more a root, before the gate).
+- **Evidence:** Test an_input_root_with_a_mark_is_not_whole fails on 0.10.1's binary, passes
+  now. nsclean.py after: 8 of 8 kills leave no manifest, and the reader is refused.

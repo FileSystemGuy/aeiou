@@ -1223,7 +1223,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   list makes every host read what another host wrote (`DESIGN_REVIEW.md` §3.24). `--ranks`
   above 1 needs `--coordinator` (§6).
 - **Input namespaces** (`input: true`, V14). The run requires `.aeiou-namespace.json` at the
-  root (`schema/README.md` §6), refuses a differing definition (for a namespace declared
+  root (`schema/README.md` §6), refuses a root that holds the mark `.aeiou-namespace.started` (2026-12-30,
+  RC5: a run is at work there, or the last one, or a `--clean-namespaces`, did not come to its
+  end, so what is there is not whole whatever a manifest says; one read more a root on every host, before the
+  gate; a clean deletes the manifests before anything else), refuses a differing definition (for a namespace declared
   `same_run`, V15, also a `--seed`, a `--replicas`, or a parameter common to both abstracts that
   differs from the writer's, each difference named), never empties the root,
   prints who wrote it and how long ago (`--max-gap` makes a longer gap an error), and ~~counts

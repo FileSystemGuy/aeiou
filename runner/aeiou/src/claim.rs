@@ -56,6 +56,11 @@ impl At {
         }
     }
 
+    /// The claim or mark `name` as a document, null where it is none.
+    pub fn document(&self, name: &str) -> Result<Option<Value>> {
+        Ok(self.read(name)?.map(|s| serde_json::from_slice(&s.raw).unwrap_or_default()))
+    }
+
     /// Whether the file `name` is there.
     pub fn has(&self, name: &str) -> Result<bool> {
         Ok(self.read(name)?.is_some())
@@ -335,6 +340,15 @@ impl Claim {
     /// Whether a mark was there before this one (a run's sign).
     pub fn followed(&self) -> bool {
         self.before.is_some()
+    }
+
+    /// Give up a mark whose root has its manifest. Where it cannot be removed (a store that takes no
+    /// `DELETE`) it is made to say so: beside the manifest it is no sign of a run that died.
+    pub fn finish(mut self) {
+        self.leave = Leave::Nothing;
+        if self.end().is_err() {
+            let _ = self.at.put(self.name, (json!({"aeiou_claim": 1, "complete": true}).to_string() + "\n").as_bytes());
+        }
     }
 
     /// Give it up; one that is no longer this process's is left alone.
