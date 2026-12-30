@@ -1092,14 +1092,15 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   tree could not hold, `untraced_rings`, and `unidentified`, records of threads whose ids could
   not be read, and `not_written`, records the reader had no room for, with `not_written_why`);
   `complete`, false when any event was lost, any process untraced, any
-  element of a call's array not copied, or any request left out, and under strace when it wrote
+  path or element of a call's array not copied, or any request left out, and under strace when it wrote
   anything to its own standard error (all it says of a trace it could not write) or its trace
   does not end with the last process's end, `incomplete_because` saying which;
   while the capture runs, and when it was killed, the record has `in_progress` (`pid`,
   `started_ticks`, `host`, `began`), `complete` false, and what was known at the start alone
   (since 2026-12-29);
   under eBPF `processes_traced_at_end`, the processes still in the tree when the command has
-  ended (0: every one has left it); `paths_not_copied`; under eBPF `reader` (`records`, `bytes`, `seconds`,
+  ended (0: every one has left it); `paths_not_copied`, those the probe could not read though the kernel did (since 2026-12-29 they
+  make the capture incomplete); under eBPF `reader` (`records`, `bytes`, `seconds`,
   `peak_records_per_s`, `peak_bytes_per_s`, `file`) and `conversion` (`records`, `calls`,
   `exits_without_entry`, `entries_without_exit`, `descriptors_unresolved`,
   `vectored_aio_left_out`, `array_elements_not_copied`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced

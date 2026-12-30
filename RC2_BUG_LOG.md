@@ -946,3 +946,15 @@ from the tag. A fix that moves a published number is not here until the user has
   strace it goes to them.
 - **Evidence:** About 60 s, the daemon's whole life, before under both sources; the test passes
   after.
+
+## 85. A path the eBPF probe could not read was counted, and the capture still said complete
+
+- **Where:** `runner/aeiou/src/ebpf_text.rs`, `paths_not_copied`; `ebpf.rs`,
+  `incomplete_because`.
+- **Found by:** Found beside the arrays cut at 32, in the same counters.
+- **Defect:** A path unreadable at the call and at its return is printed as an address, so its
+  file is not known; it was counted, and `complete` stayed true.
+- **Fix:** It makes the capture incomplete; a call the kernel itself failed for that address
+  (EFAULT, the application's own) is not counted.
+- **Evidence:** `a_path_not_copied_is_a_loss_unless_the_call_failed_for_it` fails before and
+  passes after.

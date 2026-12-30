@@ -364,6 +364,8 @@ pub struct Stats {
     pub calls: u64,
     /// The losses' windows: CPU, records lost, first and last on the monotonic clock.
     pub windows: Vec<(u32, u64, u64, u64)>,
+    /// Paths the probe could read neither at the call nor at its return, of calls the kernel did
+    /// not fail for it (`EFAULT`).
     pub paths_not_copied: u64,
     pub exits_without_entry: u64,
     pub entries_without_exit: u64,
@@ -834,7 +836,6 @@ impl<W: Write> Text<W> {
             self.execd = true;
         }
         let silent = self.silent(h.tid) || c.quiet;
-        self.stats.paths_not_copied += blobs.iter().filter(|b| b.1 == STR_FAULT).count() as u64;
         let mut line = String::new();
         let mut serves = None;
         if !silent {
@@ -915,9 +916,12 @@ impl<W: Write> Text<W> {
             if (*what == STR || *what == STR_CUT) && (*arg as usize) < 6 {
                 if let Some(b) = p.blobs.iter_mut().find(|b| b.0 == *arg && b.1 == STR_FAULT) {
                     *b = (*arg, *what, data.clone());
-                    self.stats.paths_not_copied -= 1;
                 }
             }
+        }
+        // one the kernel could not read either is the application's own bad address
+        if ret != -(libc::EFAULT as i64) {
+            self.stats.paths_not_copied += p.blobs.iter().filter(|b| b.1 == STR_FAULT).count() as u64;
         }
         let task = self.task(h.tid);
         if let Some(r) = p.serves.and_then(|k| self.paio_reqs.get_mut(&k)) {
@@ -2953,6 +2957,26 @@ mod tests {
         assert_eq!(st.paths_not_copied, 0, "retried at the exit");
         assert_eq!(st.descriptors_unresolved, 1, "the read of a closed descriptor");
         assert_eq!(st.exits_without_entry, 0);
+    }
+
+    /// A path the probe could read neither at the call nor at its return is a loss, unless the
+    /// kernel could not read it either (`EFAULT`) (RC2 review, C6's sibling).
+    #[test]
+    fn a_path_not_copied_is_a_loss_unless_the_call_failed_for_it() {
+        let of = |ret: i64, again: &[(u8, u8, &[u8])]| {
+            let r = vec![
+                enter(1, 10, 10, "execve", [0; 6], &[(0, STR, b"/bin/app")]),
+                exit(2, 10, 10, "execve", 0, &[]),
+                enter(3, 10, 10, "openat", [(-100i64) as u64, 0x7f00, 0, 0, 0, 0], &[(1, STR_FAULT, b"")]),
+                exit(4, 10, 10, "openat", ret, again),
+            ];
+            let (_, st) = text_of(&r, layout());
+            crate::ebpf::incomplete_because(&json!({}), &st.json())
+        };
+        assert!(of(3, &[(1, STR, b"/w/d")]).is_empty());
+        assert!(of(-(libc::EFAULT as i64), &[]).is_empty(), "the application's own bad address");
+        let lost = of(3, &[]);
+        assert!(lost.len() == 1 && lost[0].starts_with("1 path(s) not copied"), "{lost:?}");
     }
 
     #[test]

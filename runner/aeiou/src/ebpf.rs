@@ -1101,6 +1101,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     if let Some(e) = conversion["error"].as_str() {
         say(1, format!("trace.txt could not be written: {e} (aeiou-trace capture --convert writes it from {FILE})"));
     }
+    let p = n(conversion, "paths_not_copied");
+    say(p, format!("{p} path(s) not copied: unreadable to the probe at the call and at its return, printed as an address"));
     let a = n(conversion, "array_elements_not_copied");
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
     let v = n(conversion, "vectored_aio_left_out");
