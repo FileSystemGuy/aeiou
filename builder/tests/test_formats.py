@@ -233,6 +233,25 @@ def _geometry(klass, access, size, sizes):
     return FileGeometry(Framing.from_spec(klass.spec(access, size)["framing"], len(sizes), ev), sizes)
 
 
+def test_a_parquet_footer_is_padded_to_any_size():
+    """A footer a pad's length prefix steps over (128 and 16,385 bytes past the one with no pad)
+    is made all the same (RC3: the dataset was refused), as pyarrow writes it."""
+    import io
+    p = formats.parquet(rows_per_group=8)
+    sizes = [10] * 8
+
+    def footer(pad):
+        out = io.BytesIO()
+        p._write(out, 0, sizes, lambda g, group: memoryview(bytes(sum(group))), pad)
+        return int.from_bytes(out.getvalue()[-8:-4], "little")
+    natural = footer(formats.parquet_pad(0))
+    for lack in (1, 127, 128, 129, 130, 16384, 16385, 16386):
+        assert footer(formats.parquet_pad(lack)) == natural + lack, lack
+    for lack in (*range(300), *range(16300, 16500)):
+        key, n = formats.parquet_pad(lack)
+        assert len(key) - len("aeiou.pad") + n + formats.varint_len(n) - 1 == lack
+
+
 def test_streamed_hdf5_and_parquet_are_the_files_the_libraries_write(tmp_path):
     """The writers stream (DESIGN_REVIEW.md §3.69): HDF5 as libhdf5's header then the rows,
     Parquet a row group at a time; each file is byte for byte the one the library writes

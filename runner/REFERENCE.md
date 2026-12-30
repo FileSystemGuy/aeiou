@@ -1717,8 +1717,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   group per column one PLAIN, uncompressed page (the header in thrift's compact protocol,
   an empty statistics struct), a binary row its 4-byte length and then the payload in place,
   a fixed column's values the Python writer's; the footer (`FileMetaData`) made at the end
-  from the chunks as written and padded with the key `aeiou.pad` to the layout's size, then
-  its length and `PAR1`. Each chunk's header and each row group's offset is checked against
+  from the chunks as written and padded with the key `aeiou.pad` (`aeiou.pad.` where the pad's
+  length prefix steps over the size: 128 or 16,385 bytes, refused until 2026-12-29) to the layout's
+  size, then its length and `PAR1`. Each chunk's header and each row group's offset is checked against
   the layout. Byte for byte pyarrow's file with the class's options but for `created_by`,
   `aeiou datagen parquet writer`, which `format.writer` names too. Without the feature,
   every format class is refused. A corpus with both kinds is written by both tools, each dataset by

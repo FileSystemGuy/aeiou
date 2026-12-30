@@ -66,6 +66,17 @@ def varint_len(v: int) -> int:
     return n
 
 
+def parquet_pad(lack: int) -> tuple:
+    """The key and the length of a pad that adds `lack` bytes to a Parquet footer with an empty
+    one: its length prefix grows a byte at 128 and at 16,384, so of a pad under one key no length
+    adds 128 bytes, or 16,385; there the key is a byte longer (2026-12-29). As the runner's
+    `parquet_pad` (`formats.rs`)."""
+    pad = lack
+    while pad + varint_len(pad) - 1 > lack:
+        pad -= 1
+    return ("aeiou.pad" if pad + varint_len(pad) - 1 == lack else "aeiou.pad."), pad
+
+
 def expected_sample_bytes(size, params: dict | None) -> float:
     """The mean of a size distribution, with parameter references resolved to their defaults:
     what a class needs to place a framing constant in the right band."""
@@ -666,7 +677,7 @@ class Parquet(FormatClass):
                 arrays.append(pa.array(arr))
         return pa.Table.from_arrays(arrays, schema=schema)
 
-    def _write(self, out, first_id, sizes, data, pad: int):
+    def _write(self, out, first_id, sizes, data, pad: tuple):
         """Write the file one row group at a time, `data(first, group)` giving the sample bytes
         of the group of sizes `group` from the file's sample `first`, end to end; returns the
         footer's metadata as the writer wrote it."""
@@ -676,7 +687,7 @@ class Parquet(FormatClass):
         for g in range(0, len(sizes), self.rows):
             group = sizes[g:g + self.rows]
             w.write_table(self._group(schema, first_id + g, group, data(g, group)), row_group_size=self.rows)
-        w.add_key_value_metadata({"aeiou.pad": "p" * pad})
+        w.add_key_value_metadata({pad[0]: "p" * pad[1]})
         w.close()
         return w.writer.metadata
 
@@ -687,13 +698,10 @@ class Parquet(FormatClass):
         it to the size the framing declares."""
         zeros = bytes(max(sum(sizes[g:g + self.rows]) for g in range(0, len(sizes), self.rows)))
         sink = Sink()
-        self._write(sink, first_id, sizes, lambda g, group: memoryview(zeros)[:sum(group)], 0)
+        self._write(sink, first_id, sizes, lambda g, group: memoryview(zeros)[:sum(group)], parquet_pad(0))
         footer0 = int.from_bytes(sink.tail[:4], "little")
         target = geo.framing.file_footer - 8 + geo.framing.file_footer_per_unit * geo.units
-        pad = target - footer0
-        for _ in range(4):
-            pad = target - footer0 - (varint_len(pad) - 1)
-        if pad < 0:
+        if target < footer0:
             raise BuildError(f"the natural footer ({footer0} bytes) exceeds the declared {target}: raise the class's footer margins")
         b = next(c for c, (_, t) in enumerate(self.columns) if t == "binary")
 
@@ -705,7 +713,7 @@ class Parquet(FormatClass):
                 out += payload(at + 4, s)
                 at += 4 + s
             return out
-        return self._write(out, first_id, sizes, data, pad)
+        return self._write(out, first_id, sizes, data, parquet_pad(target - footer0))
 
     def check_file(self, name, written, sizes, geo, m):
         """`m`: the footer's metadata as the writer wrote it."""

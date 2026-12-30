@@ -444,3 +444,14 @@ user has accepted it.
   root could not be marked.
 - **Fix:** Taken back on any return before the start gate.
 - **Evidence:** `.aeiou-state.dirty` left before, gone after.
+
+## 45. A Parquet dataset whose footer lacked 128 bytes could not be written
+
+- **Where:** `runner/aeiou/src/formats.rs`, `builder/aeiou/formats.py`, `parquet_pad`.
+- **Found by:** Second reading of the planner and the state and of the containers; the footer's
+  sizes tried in turn.
+- **Defect:** The filler's own length takes a second byte at 128, so that one length had no
+  form, with ordinary columns.
+- **Fix:** A form for every length, in both writers.
+- **Evidence:** `no pad makes a 520-byte Parquet footer` before; 600 sizes in turn, and pyarrow
+  reads the files, after.

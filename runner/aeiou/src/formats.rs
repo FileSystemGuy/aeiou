@@ -471,8 +471,8 @@ struct Chunk {
 }
 
 /// The thrift `FileMetaData` of a file of these chunks (row group by row group), with the
-/// key `aeiou.pad` holding `pad` bytes, as pyarrow writes it but for `created_by`.
-fn parquet_footer(columns: &[(String, PqType)], chunks: &[Chunk], pad: usize, created_by: &str) -> Vec<u8> {
+/// key `pad.0` holding `pad.1` bytes, as pyarrow writes it but for `created_by`.
+fn parquet_footer(columns: &[(String, PqType)], chunks: &[Chunk], pad: (&str, usize), created_by: &str) -> Vec<u8> {
     let mut t = Thrift::new();
     t.i32(1, 2);
     t.list(2, columns.len() + 1, T_STRUCT);
@@ -543,10 +543,10 @@ fn parquet_footer(columns: &[(String, PqType)], chunks: &[Chunk], pad: usize, cr
     }
     t.list(5, 1, T_STRUCT);
     t.begin(None);
-    t.binary(1, b"aeiou.pad");
+    t.binary(1, pad.0.as_bytes());
     t.field(2, T_BINARY);
-    t.varint(pad as u64);
-    t.out.resize(t.out.len() + pad, b'p');
+    t.varint(pad.1 as u64);
+    t.out.resize(t.out.len() + pad.1, b'p');
     t.end();
     t.binary(6, created_by.as_bytes());
     t.list(7, columns.len(), T_STRUCT);
@@ -560,26 +560,32 @@ fn parquet_footer(columns: &[(String, PqType)], chunks: &[Chunk], pad: usize, cr
     t.out
 }
 
+/// The key and the length of a pad that adds `lack` bytes to a footer with an empty one: its length
+/// prefix grows a byte at 128 and at 16,384, so of a pad under one key no length adds 128 bytes, or
+/// 16,385; there the key is a byte longer (2026-12-29). As `formats.py`'s `parquet_pad`.
+fn parquet_pad(lack: u64) -> (&'static str, usize) {
+    let prefix = |n: u64| (64 - (n | 1).leading_zeros() as u64).div_ceil(7);
+    let mut pad = lack;
+    while pad + prefix(pad) - 1 > lack {
+        pad -= 1;
+    }
+    (if pad + prefix(pad) - 1 == lack { "aeiou.pad" } else { "aeiou.pad." }, pad as usize)
+}
+
 /// The footer padded to `target` bytes (the layout's, without the length and `PAR1`), then
 /// its length and `PAR1`.
 fn parquet_tail(columns: &[(String, PqType)], chunks: &[Chunk], target: u64) -> Result<Vec<u8>> {
-    let natural = parquet_footer(columns, chunks, 0, PARQUET_CREATED_BY).len() as u64;
+    let natural = parquet_footer(columns, chunks, parquet_pad(0), PARQUET_CREATED_BY).len() as u64;
     if natural > target {
         bail!("the Parquet footer ({natural} bytes) exceeds the layout's {target}: the format class's footer margins are too small");
     }
-    let mut pad = target - natural;
-    for _ in 0..4 {
-        let mut f = parquet_footer(columns, chunks, pad as usize, PARQUET_CREATED_BY);
-        let len = f.len() as u64;
-        if len == target {
-            f.extend_from_slice(&(len as u32).to_le_bytes());
-            f.extend_from_slice(b"PAR1");
-            return Ok(f);
-        }
-        // the pad's length prefix grew a byte
-        pad = (pad + target).checked_sub(len).ok_or_else(|| anyhow!("no pad makes a {target}-byte Parquet footer"))?;
+    let mut f = parquet_footer(columns, chunks, parquet_pad(target - natural), PARQUET_CREATED_BY);
+    if f.len() as u64 != target {
+        bail!("a Parquet footer of {} bytes, padded to be {target}", f.len());
     }
-    bail!("no pad makes a {target}-byte Parquet footer")
+    f.extend_from_slice(&(target as u32).to_le_bytes());
+    f.extend_from_slice(b"PAR1");
+    Ok(f)
 }
 
 /// Where a Parquet stream is.
@@ -928,10 +934,13 @@ mod tests {
         let want = unhex_test(concat!(
             "1504197c35001806736368656d61150c0015022500180161251e4cac1308110000001502250018016225164cac1308120000001502250018016325204cac131011000000150c250018016900150825001801640015022500180165001608191c196c26001c1502192506001918016115001608164616462608491c15001500150200000026001c150219250600191801621500160816461646264e491c15001500150200000026001c150219250600191801631500160816461646269401491c15001500150200000026001c150c1925060019180169150016081664166426da01491c150015001502003c161e1906190600000026001c15081925060019180164150016081646164626be02491c15001500150200000026001c150219250600191801651500160816461646268403491c15001500150200000016c2031608260816c20300191c18096165696f752e7061641803707070001820706172717565742d6370702d6172726f772076657273696f6e2032352e302e31196c1c00001c00001c00001c00001c00001c0000",
             "008f01000050415231"));
-        let f = parquet_footer(&cols, &chunks, 3, "parquet-cpp-arrow version 25.0.1");
+        let f = parquet_footer(&cols, &chunks, ("aeiou.pad", 3), "parquet-cpp-arrow version 25.0.1");
         assert_eq!(hex(&f), hex(&want[..want.len() - 8]));
-        // padded to a size: the pad takes up the length of created_by and of its own prefix
-        for target in [f.len() as u64, f.len() as u64 + 200, f.len() as u64 + 20000] {
+        // padded to a size: the pad takes up the length of created_by and of its own prefix, at
+        // every size, those a longer prefix steps over among them (128 and 16,385 past the footer
+        // with no pad, RC3)
+        let natural = parquet_footer(&cols, &chunks, parquet_pad(0), PARQUET_CREATED_BY).len() as u64;
+        for target in (natural..natural + 300).chain(natural + 16300..natural + 16500) {
             let t = parquet_tail(&cols, &chunks, target).unwrap();
             assert_eq!(t.len() as u64, target + 8);
             assert_eq!(&t[t.len() - 8..t.len() - 4], &(target as u32).to_le_bytes());
