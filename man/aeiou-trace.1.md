@@ -419,7 +419,7 @@ line above), `requests.jsonl` no header that carries one (Object requests, below
 (an option `password=X`, or `token` followed by `X`, written with its dashes, or
 `AWS_SECRET_ACCESS_KEY=X`; a name holding password, passwd,
 secret, token, key, credential, auth, signature, session, or cookie), of a header
-(`Authorization: X`), and the password of every URL (`scheme://user:password@host`, in
+(`Authorization: X`, also joined to an option's name by `=`), and the password of every URL (`scheme://user:password@host`, in
 `--endpoint` too) and what signs a presigned one (`X-Amz-Signature`, `X-Amz-Credential`, a
 SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed; a secret passed by position is not recognized, and `--argv none` keeps the
 program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`. It needs

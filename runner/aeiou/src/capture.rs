@@ -143,13 +143,15 @@ pub fn strace_line() -> Vec<String> {
 pub const REDACTED: &str = "<redacted>";
 
 /// `name` an option's or a variable's name (`--NAME`, `NAME`; letters, digits, `_.-`), not a
-/// script's text, holding a word of `aeiou_interpose::secret::WORDS`.
-fn secret_name(name: &str) -> bool {
+/// script's text.
+fn plain_name(name: &str) -> bool {
     let bare = name.trim_start_matches('-');
-    if name.len() - bare.len() > 2 || bare.is_empty() || !bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
-        return false;
-    }
-    aeiou_interpose::secret::secret_word(bare.as_bytes())
+    name.len() - bare.len() <= 2 && !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+/// A `plain_name` holding a word of `aeiou_interpose::secret::WORDS`.
+fn secret_name(name: &str) -> bool {
+    plain_name(name) && aeiou_interpose::secret::secret_word(name.as_bytes())
 }
 
 /// `u`, a URL or a text with URLs in it (a script's), with each one's password
@@ -168,11 +170,30 @@ pub fn scrub_url(u: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| REDACTED.to_string())
 }
 
+/// One argument, or the value of one, as `scrub_argv` keeps it.
+fn scrub_arg(a: &str) -> String {
+    if let Some((name, value)) = a.split_once('=') {
+        if secret_name(name) {
+            return format!("{name}={REDACTED}");
+        }
+        if plain_name(name) {
+            return format!("{name}={}", scrub_arg(value));
+        }
+    }
+    // a header, with the space after its colon or without
+    match a.split_once(':') {
+        Some((name, value)) if !value.starts_with("//") && secret_name(name) => format!("{name}:{}{REDACTED}", if value.starts_with(' ') { " " } else { "" }),
+        _ => scrub_url(a),
+    }
+}
+
 /// The command line as a record keeps it (brief item 62): the value of a `NAME=value`, a
 /// `--NAME=value`, a header's `NAME: value`, or the argument after a `--NAME` (unless itself an
 /// option) whose name holds a word of `aeiou_interpose::secret::WORDS`, and a URL's password and
-/// signature (`scrub_url`), replaced by `<redacted>`; and the indices replaced. By name and
-/// pattern alone: a secret passed by position is not found (`--argv none`).
+/// signature (`scrub_url`), replaced by `<redacted>`; and the indices replaced. A `NAME=value`
+/// whose own name says nothing has its value read the same way (`--header=Authorization: X`,
+/// `--env=API_KEY=X`). By name and pattern alone: a secret passed by position is not found
+/// (`--argv none`).
 pub fn scrub_argv(argv: &[String]) -> (Vec<String>, Vec<usize>) {
     let mut out = Vec::with_capacity(argv.len());
     let mut at = Vec::new();
@@ -183,11 +204,7 @@ pub fn scrub_argv(argv: &[String]) -> (Vec<String>, Vec<usize>) {
         } else if value_next && !a.starts_with('-') {
             REDACTED.to_string()
         } else {
-            match (a.split_once('='), a.split_once(": ")) {
-                (Some((name, _)), _) if secret_name(name) => format!("{name}={REDACTED}"),
-                (_, Some((name, _))) if secret_name(name) => format!("{name}: {REDACTED}"),
-                _ => scrub_url(a),
-            }
+            scrub_arg(a)
         };
         value_next = i > 0 && a.starts_with('-') && !a.contains('=') && secret_name(a);
         if s != *a {
@@ -2427,5 +2444,10 @@ mod tests {
         assert_eq!(got, ["curl".to_string(), clean.into(), format!("--url={clean}"), format!("curl -o x '{clean}' && curl \"http://u:<redacted>@h/é?sig=<redacted>\""), "Authorization: <redacted>".into(), "Range: bytes=0-9".into()]);
         assert_eq!(at, [1, 2, 3, 4]);
         assert_eq!(scrub_url("http://u:p'w@h/"), "http://u:<redacted>@h/");
+        // a header or a variable as an option's value, its name in the value (RC3)
+        let argv = ["curl", "--header=Authorization: Bearer ZZ3", "--header=X-Api-Key:ZZ4", "-H", "Cookie: ZZ5", "--env=API_KEY=ZZ6", "--header=Range: bytes=0-9", "--time=12:30", "--mount=/a:/b"].map(String::from);
+        let (got, at) = scrub_argv(&argv);
+        assert_eq!(got, ["curl", "--header=Authorization: <redacted>", "--header=X-Api-Key:<redacted>", "-H", "Cookie: <redacted>", "--env=API_KEY=<redacted>", "--header=Range: bytes=0-9", "--time=12:30", "--mount=/a:/b"]);
+        assert_eq!(at, [1, 2, 4, 5]);
     }
 }

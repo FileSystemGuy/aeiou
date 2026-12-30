@@ -650,3 +650,11 @@ user has accepted it.
 - **Fix:** An op waits for the last `mkdir`, `rename`, or `rmdir` above it; fingerprints do not
   move.
 - **Evidence:** ENOENT, and a hang ended at 15 s, before; exit 0 both after.
+
+## 68. A secret header given as `--header=Authorization: X` was kept in capture.json
+
+- **Where:** `capture.rs`, `scrub_arg`.
+- **Found by:** Reading round 1's fix of the same.
+- **Defect:** The header was looked for in an argument of its own only; `--env=API_KEY=X` too.
+- **Fix:** Both forms are redacted.
+- **Evidence:** `Bearer ZZ3` kept before, redacted after.
