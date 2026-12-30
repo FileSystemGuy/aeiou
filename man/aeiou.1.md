@@ -1142,7 +1142,8 @@ empties namespace roots: `--root` is the storage under test, shared by every hos
 - **130**, **143**
 
   Stopped by Ctrl-C (`SIGINT`, 130) or `SIGTERM` (143, what Slurm, systemd, docker, and
-  `timeout` send) on this host. `run` stops its actors, prints `interrupted (SIGINT)` (or
+  `timeout` send) on this host. `run` stops its actors, one that computes within 50 ms (since
+  2026-12-29; it slept its compute out before), prints `interrupted (SIGINT)` (or
   `SIGTERM`), and writes its JSON report with that as the error; the other hosts of the
   run fail with the interrupted rank and the reason and exit 1. `datagen` stops every host,
   and the manifest records what is finished; a host stopped by another host's signal exits

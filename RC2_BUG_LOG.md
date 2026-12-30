@@ -1499,3 +1499,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It is kept until that op is done.
 - **Evidence:** After 1,500 other paths the op was planned 0.5 s too early before; in order
   after.
+
+## 143. SIGTERM, Ctrl-C, or another actor's failure waited for the rest of a compute
+
+- **Where:** `runner/aeiou/src/run.rs`, `sleep_until`.
+- **Found by:** Review of the waits.
+- **Defect:** A compute was one sleep.
+- **Fix:** The wait ends when the run is told to stop.
+- **Evidence:** 10 s after a SIGTERM before, 53 ms after.

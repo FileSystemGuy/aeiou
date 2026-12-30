@@ -1394,11 +1394,18 @@ impl FdTable {
     }
 }
 
-/// Sleep until `d`, a `compute`'s deadline (`ActorState::pace`).
-pub(crate) fn sleep_until(d: Instant) {
-    let now = Instant::now();
-    if d > now {
-        std::thread::sleep(d - now);
+/// Sleep until `d`, a `compute`'s deadline (`ActorState::pace`), looking at `aborted` every
+/// `POLL`; `false` when the run was told to stop first.
+pub(crate) fn sleep_until(d: Instant, aborted: &AtomicBool) -> bool {
+    loop {
+        if aborted.load(Ordering::Relaxed) {
+            return false;
+        }
+        let now = Instant::now();
+        if d <= now {
+            return true;
+        }
+        std::thread::sleep((d - now).min(POLL));
     }
 }
 
@@ -2543,7 +2550,10 @@ impl Sink<'static, 'static> for Runner {
                 let scaled = (ns as f64 * self.sh.opts.time_scale) as u64;
                 if scaled > 0 {
                     self.a.compute_begin();
-                    sleep_until(self.a.pace(scaled));
+                    let d = self.a.pace(scaled);
+                    if !sleep_until(d, &self.sh.aborted) {
+                        return Err(self.sh.abort_error());
+                    }
                     self.a.compute_end();
                 }
                 self.a.computed(ns);
@@ -2583,6 +2593,10 @@ impl Sink<'static, 'static> for Runner {
                 self.a.st.puts += 1;
             }
             Control::Take { channel } => {
+                // a batch already there is taken without a wait, which would have looked
+                if self.sh.aborted.load(Ordering::Relaxed) {
+                    return Err(self.sh.abort_error());
+                }
                 let ch = self.inst.channels.lock().unwrap().get(channel).cloned().ok_or_else(|| anyhow!("take on undeclared channel `{channel}` (a loader declares one under its name)"))?;
                 let t = Instant::now();
                 ch.take(&self.sh, &self.a.fork).with_context(|| {

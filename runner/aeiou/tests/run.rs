@@ -1843,3 +1843,33 @@ fn a_handle_a_sub_actor_never_closes_is_closed_when_it_ends() {
         }
     }
 }
+
+/// A run told to stop (SIGTERM, Ctrl-C, another host's failure: one flag) while an actor computes
+/// stops then, under every kind of backend, not when the compute ends (RC2 review: under the
+/// thread backends an actor slept out this compute and every later one, 16 s of a run's rest,
+/// past a scheduler's kill grace, and the report was lost).
+#[test]
+fn a_stop_does_not_wait_for_a_compute() {
+    let ast = r#"{"ast":"0.36","name":"long","datasets":{"d":{"pattern":"d/f{id:04}","layout":"whole","access":"indexed","count":1,"size":{"const":4096},"seed":7}},
+        "actors":{"gpu":{"count":1,"body":[{"loop":{"index":"i","to":3,"body":[{"compute":{"ns":10000000000}}]}}]}}}"#;
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(ast).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    let root = tmpdir("stop-compute");
+    for backend in [BackendKind::Sync, BackendKind::Uring] {
+        let mut o = opts(&root, backend);
+        o.time_scale = 1.0;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let coord = std::sync::Arc::new(aeiou::coord::Local::new(&run::participants(model, &o).unwrap()));
+        let flag = stop.clone();
+        let h = std::thread::spawn(move || run::run_with(model, o, coord, flag).map(|_| ()).map_err(|e| format!("{e:#}")));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let t = std::time::Instant::now();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let r = h.join().unwrap();
+        // the first compute alone has over 9 s left
+        assert!(t.elapsed() < std::time::Duration::from_secs(8), "{backend:?}: stopped {:?} after it was told", t.elapsed());
+        assert!(r.as_ref().is_err_and(|e| e.contains("run aborted")), "{backend:?}: {r:?}");
+    }
+}
