@@ -614,3 +614,16 @@ number is not here until the user has accepted it.
 - **Evidence:** Passes after (an_input_listed_in_creates_is_neither_refused_nor_removed,
   a_path_the_trace_found_there_is_no_create); before: creates held latest and old; the run
   refused the input as one it creates.
+
+## 47. An eBPF capture's descriptors, working directories, and mappings kept a renamed file's old name
+
+- **Where:** ebpf_text.rs (apply, renamed, real_dir)
+- **Found by:** Random programs captured with eBPF against their own logs: 12 of 27 with renames
+  differed, none without.
+- **Defect:** The converter had no arm for rename: calls after a checkpoint published by a
+  directory rename were placed under the old name and lost their opens.
+- **Fix:** A successful rename (exchange too) moves every descriptor, directory, registered
+  file, and mapping at or below the name; a file unlinked or renamed over moves no more. A
+  directory gone since is resolved by the part still there.
+- **Evidence:** Passes after (a_rename_moves_what_is_open_below_it); before:
+  write(3</w/ck.tmp/part> for write(3</w/ck/part.0>.

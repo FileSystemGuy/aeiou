@@ -161,6 +161,8 @@ struct Fd {
     /// The `io_uring` ring it is (`Text::rings`' key), carried by a `dup` and a fork as the
     /// kernel's descriptor is, so a number means the ring its own process has there.
     ring: Option<u64>,
+    /// Its name was removed, or another file renamed over it: a rename of the name is not its.
+    gone: bool,
 }
 
 /// An `io_uring` ring (`io_uring_setup`'s, by its `io_ring_ctx`'s address): its descriptor,
@@ -633,7 +635,7 @@ impl<W: Write> Text<W> {
         for d in hdr["inherited"].as_array().cloned().unwrap_or_default() {
             let (Some(fd), Some(target)) = (d["fd"].as_i64(), d["target"].as_str()) else { continue };
             // a pipe's or socket's name too (`pipe:[123]`), as -yy prints it
-            files.insert(fd, Fd { path: (!target.is_empty()).then(|| target.to_string()), cloexec: false, ring: None });
+            files.insert(fd, Fd { path: (!target.is_empty()).then(|| target.to_string()), cloexec: false, ring: None, gone: false });
         }
         let seed = hdr["seed"].as_u64().unwrap_or(0) as u32;
         let paio = (hdr["posix_aio"]["traced"] == json!(true)).then(|| hdr["posix_aio"]["layout"]["libraries"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default());
@@ -757,7 +759,7 @@ impl<W: Write> Text<W> {
                         self.rings.insert(ring, Ring { fd: Some(ret), fixed: HashMap::new() });
                         // before the call's own exit or after it, both probes being on it
                         let task = self.uring_task(&h);
-                        task.files.borrow_mut().entry(ret).or_insert(Fd { path: Some(ANON_INODE.into()), cloexec: true, ring: None }).ring = Some(ring);
+                        task.files.borrow_mut().entry(ret).or_insert(Fd { path: Some(ANON_INODE.into()), cloexec: true, ring: None, gone: false }).ring = Some(ring);
                         self.made.insert(h.tid, (ret, ring));
                     }
                 } else if nr == NR_IO_URING_REGISTER {
@@ -1610,7 +1612,7 @@ impl<W: Write> Text<W> {
             ret = errno_text(-res);
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
-                task.files.borrow_mut().insert(res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None });
+                task.files.borrow_mut().insert(res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 if let Some(p) = &path {
                     ret = format!("{res}<{}>", annotation(p));
                 }
@@ -1801,6 +1803,7 @@ impl<W: Write> Text<W> {
         }
         let a = &p.args;
         let fd_path = |t: &Task, fd: u64| t.files.borrow().get(&(fd as i32 as i64)).and_then(|f| f.path.clone());
+        let fd_gone = |t: &Task, fd: u64| t.files.borrow().get(&(fd as i32 as i64)).is_some_and(|f| f.gone);
         let fd_ring = |t: &Task, fd: u64| t.files.borrow().get(&(fd as i32 as i64)).and_then(|f| f.ring);
         match c.name {
             "open" | "creat" | "openat" | "openat2" => {
@@ -1811,22 +1814,22 @@ impl<W: Write> Text<W> {
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
                 let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None });
+                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 path
             }
             "dup" | "dup2" | "dup3" => {
                 let path = fd_path(task, a[0]);
                 let cloexec = c.name == "dup3" && a[2] & libc::O_CLOEXEC as u64 != 0;
-                let ring = fd_ring(task, a[0]);
-                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec, ring });
+                let (ring, gone) = (fd_ring(task, a[0]), fd_gone(task, a[0]));
+                task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec, ring, gone });
                 path
             }
             "fcntl" => {
                 let cmd = a[1] as i32;
                 if cmd == libc::F_DUPFD || cmd == libc::F_DUPFD_CLOEXEC {
                     let path = fd_path(task, a[0]);
-                    let ring = fd_ring(task, a[0]);
-                    task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC, ring });
+                    let (ring, gone) = (fd_ring(task, a[0]), fd_gone(task, a[0]));
+                    task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: cmd == libc::F_DUPFD_CLOEXEC, ring, gone });
                     return path;
                 }
                 if cmd == libc::F_SETFD {
@@ -1859,13 +1862,29 @@ impl<W: Write> Text<W> {
                 for d in blob(xblobs, arg).unwrap_or(&[]).chunks_exact(4) {
                     // SOCK_CLOEXEC is O_CLOEXEC
                     let kind = if c.name == "socketpair" { SOCKET } else { PIPE };
-                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None });
+                    task.files.borrow_mut().insert(u32_at(d, 0) as i32 as i64, Fd { path: Some(kind.into()), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 }
                 None
             }
             "chdir" => {
                 if let Some(d) = str_of(&p.blobs, 0).and_then(|s| self.resolve(pid, tid, task, AT_FDCWD as u64, &s)).map(|s| self.opened(s, 0, p.ts)) {
                     *task.cwd.borrow_mut() = d;
+                }
+                None
+            }
+            "rename" | "renameat" | "renameat2" => {
+                let ((d, p1), (e, q)) = if c.name == "rename" { ((AT_FDCWD as u64, 0), (AT_FDCWD as u64, 1)) } else { ((a[0], 1), (a[2], 3)) };
+                let mut at = |d: u64, i: u8| str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s));
+                if let (Some(from), Some(to)) = (at(d, p1), at(e, q)) {
+                    const EXCHANGE: u64 = 2;
+                    self.renamed(&from, &to, c.name == "renameat2" && a[4] & EXCHANGE != 0);
+                }
+                None
+            }
+            "unlink" | "rmdir" | "unlinkat" => {
+                let (d, i) = if c.name == "unlinkat" { (a[0], 1) } else { (AT_FDCWD as u64, 0) };
+                if let Some(at) = str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s)) {
+                    self.tables().iter().for_each(|t| t.borrow_mut().values_mut().filter(|f| f.path.as_ref() == Some(&at)).for_each(|f| f.gone = true));
                 }
                 None
             }
@@ -1910,11 +1929,60 @@ impl<W: Write> Text<W> {
                     let kind = if matches!(c.name, "socket" | "accept" | "accept4") { SOCKET } else { ANON_INODE };
                     let ring = self.made.remove(&tid).filter(|m| c.name == "io_uring_setup" && m.0 == ret).map(|m| m.1);
                     // the kernel makes a ring's descriptor close on exec, whatever it is asked
-                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: c.name == "io_uring_setup", ring });
+                    task.files.borrow_mut().insert(ret, Fd { path: Some(kind.into()), cloexec: c.name == "io_uring_setup", ring, gone: false });
                 }
                 None
             }
             _ => None,
+        }
+    }
+
+    /// Every descriptor table there is, each once.
+    fn tables(&self) -> Vec<Files> {
+        let mut seen = HashSet::new();
+        self.tasks.values().filter(|t| seen.insert(Rc::as_ptr(&t.files))).map(|t| t.files.clone()).collect()
+    }
+
+    /// `from` renamed `to` (`exchange`: each to the other): what is open, mapped, or a working
+    /// directory there, or below it, goes by its new name from here, as `-yy` prints it: the
+    /// kernel's descriptors hold the file, not the name (2026-12-30).
+    fn renamed(&mut self, from: &str, to: &str, exchange: bool) {
+        if from == to {
+            return;
+        }
+        let new = |p: &str| {
+            let n = crate::strace::moved(p, from, to);
+            if exchange { n.or_else(|| crate::strace::moved(p, to, from)) } else { n }
+        };
+        for t in self.tables() {
+            for f in t.borrow_mut().values_mut() {
+                let Some(p) = f.path.as_deref() else { continue };
+                if !exchange && p == to {
+                    f.gone = true;
+                } else if let Some(n) = new(p).filter(|_| !f.gone) {
+                    f.path = Some(n);
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        for c in self.tasks.values().map(|t| &t.cwd).filter(|c| seen.insert(Rc::as_ptr(c))) {
+            let n = new(&c.borrow());
+            if let Some(n) = n {
+                *c.borrow_mut() = n;
+            }
+        }
+        let mut seen = HashSet::new();
+        for m in self.tasks.values().map(|t| &t.maps).filter(|m| seen.insert(Rc::as_ptr(m))) {
+            for (_, p, _) in m.borrow_mut().0.values_mut() {
+                if let Some(n) = new(p) {
+                    *p = n;
+                }
+            }
+        }
+        for (_, p) in self.rings.values_mut().flat_map(|r| r.fixed.values_mut()) {
+            if let Some(n) = p.as_deref().and_then(&new) {
+                *p = Some(n);
+            }
         }
     }
 
@@ -1949,7 +2017,15 @@ impl<W: Write> Text<W> {
         match self.real.get(dir) {
             Some(r) => r.clone(),
             None => {
-                let r = std::fs::canonicalize(dir).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| dir.to_string());
+                // of a directory gone or renamed since, the part still there
+                let r = match (std::fs::canonicalize(dir), dir.rsplit_once('/')) {
+                    (Ok(p), _) => p.to_string_lossy().into_owned(),
+                    (Err(_), Some((up, name))) if !up.is_empty() => match self.real_dir(up).as_str() {
+                        "/" => format!("/{name}"),
+                        up => format!("{up}/{name}"),
+                    },
+                    _ => dir.to_string(),
+                };
                 self.real.insert(dir.to_string(), r.clone());
                 r
             }
@@ -3101,6 +3177,66 @@ mod tests {
         assert!(t.tasks.contains_key(&10) && t.tasks.contains_key(&11));
         feed(&mut t, &[other(GONE, us(2004), 10, 11, 0, 0, 0)]);
         assert!(t.tasks.is_empty(), "{:?}", t.tasks.keys());
+    }
+
+    /// 2026-12-30 (RC4): a descriptor, a directory descriptor, a working directory, and a mapping
+    /// go by their files' new names after a rename of them or of a directory above, as strace's
+    /// `-yy` prints them: under the old ones a checkpoint published by a rename lost its opens. A
+    /// file renamed over, or whose name was removed, moves with no later rename of that name.
+    #[test]
+    fn a_rename_moves_what_is_open_below_it() {
+        let mut r = exec(S);
+        let mut ts = 2 * S;
+        let mut call = |name: &str, args: [u64; 6], paths: &[(u8, &str)], ret: i64| {
+            ts += 10;
+            let blobs: Vec<(u8, u8, &[u8])> = paths.iter().map(|(a, p)| (*a, STR, p.as_bytes())).collect();
+            r.push(enter(ts, 10, 10, name, args, &blobs));
+            r.push(exit(ts + 5, 10, 10, name, ret, &[]));
+        };
+        let creat = (libc::O_CREAT | libc::O_WRONLY) as u64;
+        call("openat", [FDCWD, 1, creat, 0o644, 0, 0], &[(1, "ck.tmp/part")], 3);
+        call("chdir", [1, 0, 0, 0, 0, 0], &[(0, "/w/ck.tmp")], 0);
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "part"), (1, "part.0")], 0);
+        call("renameat", [FDCWD, 1, FDCWD, 2, 0, 0], &[(1, "/w/ck.tmp"), (3, "/w/ck")], 0);
+        call("write", [3, 0, 7, 0, 0, 0], &[], 7);
+        call("openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, "/w/ck")], 4);
+        call("dup", [4, 0, 0, 0, 0, 0], &[], 5);
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/ck"), (1, "/w/ck-1")], 0);
+        call("openat", [5, 1, 0, 0, 0, 0], &[(1, "part.0")], 6);
+        call("access", [1, 0, 0, 0, 0, 0], &[(0, "part.0")], 0);
+        // a failed one moves nothing, nor one of a name that only begins the same
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/ck-1"), (1, "/w/no")], -2);
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/ck"), (1, "/w/no")], 0);
+        call("fsync", [6, 0, 0, 0, 0, 0], &[], 0);
+        // renamed over, then the name renamed: the old file is not at it
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/new"), (1, "/w/ck-1/part.0")], 0);
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/ck-1/part.0"), (1, "/w/moved")], 0);
+        call("fdatasync", [6, 0, 0, 0, 0, 0], &[], 0);
+        // exchanged
+        call("openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, "/w/x/f")], 7);
+        call("openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, "/w/y/f")], 8);
+        call("renameat2", [FDCWD, 1, FDCWD, 2, 2, 0], &[(1, "/w/x"), (3, "/w/y")], 0);
+        call("close", [7, 0, 0, 0, 0, 0], &[], 0);
+        call("close", [8, 0, 0, 0, 0, 0], &[], 0);
+        // removed, made again, and that one renamed
+        call("openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, "/w/z")], 7);
+        call("unlinkat", [FDCWD, 1, 0, 0, 0, 0], &[(1, "/w/z")], 0);
+        call("openat", [FDCWD, 1, creat, 0o644, 0, 0], &[(1, "/w/z")], 8);
+        call("rename", [1, 2, 0, 0, 0, 0], &[(0, "/w/z"), (1, "/w/z.1")], 0);
+        call("close", [7, 0, 0, 0, 0, 0], &[], 0);
+        call("close", [8, 0, 0, 0, 0, 0], &[], 0);
+        let (t, _) = text(&r);
+        for want in [
+            "write(3</w/ck/part.0>", "openat(5</w/ck-1>, \"part.0\", O_RDONLY) = 6</w/ck-1/part.0>", "access(\"part.0\"", "fsync(6</w/ck-1/part.0>)", "fdatasync(6</w/ck-1/part.0>)", "close(7</w/y/f>)", "close(8</w/x/f>)", "close(7</w/z>)", "close(8</w/z.1>)",
+        ] {
+            assert!(t.contains(want), "{want}\n{t}");
+        }
+        // as the reader has it: one file under two opens, none synthesized
+        let mut out = Vec::new();
+        crate::export::strace(&|| Ok(Box::new(t.as_bytes())), "/w", &[], None, &mut out).unwrap();
+        let lines: Vec<Value> = std::str::from_utf8(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(lines[0]["notes"].get("opens_synthesized").is_none(), "{}\n{t}", lines[0]);
+        assert_eq!(lines.iter().find(|l| l["op"] == "access").unwrap()["path"], "ck-1/part.0", "{t}");
     }
 
     /// RC3 (2026-12-29): an open through a symbolic link is of the file it leads to, as strace

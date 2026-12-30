@@ -761,7 +761,7 @@ fn grown(size: &Option<Size>, off: i64, n: i64) {
 }
 
 /// `path`, below `from`, as it is with `from` renamed `to`; `None` when it is not below it.
-fn moved(path: &str, from: &str, to: &str) -> Option<String> {
+pub(crate) fn moved(path: &str, from: &str, to: &str) -> Option<String> {
     path.strip_prefix(from).filter(|r| r.is_empty() || r.starts_with('/')).map(|r| format!("{to}{r}"))
 }
 
