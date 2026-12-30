@@ -26,11 +26,31 @@ def requests(items, node=0, parent=None, count=None):
 
 
 def convert(path, out):
+    """Writes `out`, whole or not at all: OUT.part until the last session is read. (sessions, requests)."""
+    part = pathlib.Path(str(out) + ".part")
+    try:
+        got = _convert(path, part)
+        part.replace(out)
+        return got
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _sessions(f, path):
+    for i, line in enumerate(f):
+        try:
+            s = json.loads(line)
+            s["hash_id_scope"], s["block_size"], s["requests"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise SystemExit("read_agentx.py: %s:%d: not a session of the corpus (%s: %s): is the file whole?" % (path, i + 1, type(e).__name__, e))
+        yield i, s
+
+
+def _convert(path, out):
     sessions = total = 0
     head = None
     with open(path) as f, open(out, "w") as o:
-        for i, line in enumerate(f):
-            s = json.loads(line)
+        for i, s in _sessions(f, path):
             scope = {"local": "session", "global": "trace"}[s["hash_id_scope"]]
             h = prompt_trace.header({"file": pathlib.Path(path).name, "reader": "read_agentx.py"}, s["block_size"], scope)
             if head is None:
@@ -44,6 +64,8 @@ def convert(path, out):
                                     "service_s": r.get("api_time"), "in_tokens": r.get("in"), "out_tokens": r.get("out"),
                                     "model": r.get("model"), "blocks": r.get("hash_ids")}, separators=(",", ":")) + "\n")
             sessions += 1
+    if not sessions:
+        raise SystemExit("read_agentx.py: %s: no session in it" % path)
     return sessions, total
 
 

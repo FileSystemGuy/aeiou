@@ -983,7 +983,7 @@ def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     r = _sh(env, "corpus")
     assert r.returncode == 1 and "corpus: FAILED" in r.stderr
     assert (tmp / "out" / "corpus" / "FAILED").read_text().strip() != "0"
-    (tmp / "src.jsonl").write_text("")
+    (tmp / "src.jsonl").write_text('{"hash_id_scope": "local", "block_size": 64, "requests": []}\n')       # none is refused (RC5)
     env.update(CORPUS_URL="file://%s/src.jsonl" % tmp)
     r = _sh(env, "corpus")
     assert "corpus: done" in r.stderr and not (tmp / "out" / "corpus" / "FAILED").exists()

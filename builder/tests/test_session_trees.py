@@ -69,6 +69,20 @@ def test_the_agentx_reader_writes_the_common_prompt_trace(tmp_path, kit):
     assert head == lines[0] and [(s, len(q)) for s, q in sessions] == [("s0", 15), ("s1", 2)]
 
 
+@pytest.mark.parametrize("tail, said", [('{"id": "s2", "requests": [{"t"', "traces.jsonl:3: "), ('{"id": "s2", "requests": []}\n', "traces.jsonl:3: "),
+                                        (None, "traces.jsonl: no session")])
+def test_the_agentx_reader_stopped_part_way_leaves_no_trace_to_fit(tmp_path, tail, said):
+    """A download cut short left the sessions before the cut under the output's name, which `trees.py fit` took for the
+    corpus (RC5): the file is there whole or not at all, one of before kept, and the line that does not read is named."""
+    corpus, out = _agentx(tmp_path, [_session(), _session()] if tail else []), tmp_path / "trace.jsonl"
+    with open(corpus, "a") as f:
+        f.write(tail or "")
+    out.write_text("before")
+    r = _run("read_agentx.py", corpus, "-o", out)
+    assert r.returncode == 1 and said in r.stderr and "Traceback" not in r.stderr, r.stderr
+    assert out.read_text() == "before" and sorted(p.name for p in tmp_path.iterdir()) == ["trace.jsonl", "traces.jsonl"]
+
+
 def test_the_agentx_reader_keeps_a_nested_sub_agent_s_parent_and_leaves_what_is_not_recorded_null(tmp_path):
     q = _q(0, [1], 2)
     del q["api_time"]

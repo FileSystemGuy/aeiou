@@ -907,3 +907,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Distinct seeds are counted, and a repeated seed, unlike windows, and unlike seeds of
   matched sides are refused with exit 2
 - **Evidence:** The test failed before (did not raise), passes after
+
+## 76. read_agentx.py stopped part way left a trace that trees.py fitted as the whole corpus
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/read_agentx.py (`convert`)
+- **Found by:** A corpus whose fourth line is cut: exit 1, then `trees.py fit` on what was left:
+  exit 0, 3 trees
+- **Defect:** It wrote straight to the output's name
+- **Fix:** It writes OUT.part and renames it at the end, and names the line that does not parse
+- **Evidence:** The test failed before, passes after; 40 session-tree tests passed
