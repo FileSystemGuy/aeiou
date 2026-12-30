@@ -252,6 +252,14 @@ stop() {
     halt
 }
 
+# Says which of DIR's engine processes has ended; 1 when none has
+ended_in() { # DIR
+    for q in vllm server stack; do
+        [ ! -f "$1/$q.pid" ] || pid_in "$1/$q.pid" > /dev/null || {
+            say "$q ended under the load: $1/stack.log, $1/server.log, $1/vllm.log"; return 0; }
+    done
+    return 1
+}
 # COMMAND, the load on DIR's engine, ended with the engine when one of its processes ends under it
 load() { # DIR COMMAND...
     d=$1; shift
@@ -260,15 +268,12 @@ load() { # DIR COMMAND...
     "$@" &
     l=$!; began=$(born "$l")
     while [ -n "$began" ] && [ "$(born "$l")" = "$began" ]; do
-        for q in vllm server stack; do
-            [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
-                say "$q ended under the load: $d/stack.log, $d/server.log, $d/vllm.log"
-                # shellcheck disable=SC2046
-                signal KILL $(tree "$l"); wait "$l"; return 1; }
-        done
+        # shellcheck disable=SC2046
+        ended_in "$d" && { signal KILL $(tree "$l"); wait "$l"; return 1; }
         sleep 2
     done
-    wait "$l"
+    # refused at every connection, a load may fail sooner than it is looked at: the engine's end is still the reason
+    wait "$l" || { back=$?; ended_in "$d"; return $back; }
 }
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }

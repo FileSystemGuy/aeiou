@@ -1390,3 +1390,12 @@ from the tag. A fix that moves a published number is not here until the user has
   could be written after that, a second count, or fail on the file already closed.
 - **Fix:** The row and the count are one step, and none is written once the run is over.
 - **Evidence:** The row was written before; none after, and the request is in the counts once.
+
+## 132. An engine that died under a B200 load was not named when the load failed first
+
+- **Where:** `kit/b200.sh`, `load`.
+- **Found by:** The kit's test of a dying engine failed on a quiet machine.
+- **Defect:** Refused at every connection the load ended within the two seconds between looks at
+  the engine, and the phase failed with no reason said.
+- **Fix:** The engine is looked at once more when a load fails.
+- **Evidence:** The test failed 3 of 4 times before, and passed 8 of 8 after.
