@@ -465,8 +465,9 @@ runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 t
   on such an object is allowed only through the handle binding those writes used, which pins
   it to the creator's position. Elsewhere a reader states its length. `fstat` results are
   never consumed by the abstract.
-  Where every instance writes the same object, each at offsets or lengths of its own or in append,
-  no instance knows its size, so the runner refuses
+  Where other instances or lanes write the same object, its size is the end of the furthest write
+  of any of them that the abstract shows; where every instance writes it and that end is not
+  shown (an append, a truncation, or a position that differs between them), the runner refuses
   `size`, `until_eof`, and `lseek` from `END` on it, and a read that states its length returns
   all of it (2026-12-30, RC4; `runner/REFERENCE.md` §2, "File positions").
 - **V5 Finite and timing-free by construction.** Every loop bound, width, repeat, and

@@ -486,7 +486,7 @@ pub enum HVal {
     /// A namespace object with its formatted path and computed size (`None` = as_written), and,
     /// when its namespace's content reads them (contract 0.42), its integer fields' values in
     /// the namespace's field order.
-    Object { ns: usize, path: Arc<str>, size: Option<i64>, ints: Option<Arc<[i64]>> },
+    Object { ns: usize, path: Arc<str>, size: Option<i64>, ints: Option<Arc<[i64]>>, others: crate::writers::Others },
 }
 
 impl<'a> Value<'a> {
@@ -1426,8 +1426,8 @@ pub struct Model<'a> {
     pub param_dists: HashMap<usize, RDist<'a>>,
     /// The `trace` nodes' files (`Loaded::traces`); set by the caller after `build_model`.
     pub traces: HashMap<String, std::sync::Arc<crate::trace::TraceFile>>,
-    /// Each namespace's writers (`writers.rs`), read off the document at the first question.
-    pub writers: std::sync::OnceLock<Vec<crate::writers::Writers>>,
+    /// The writes of its `as_written` namespaces (`writers.rs`), read off the document.
+    pub writers: crate::writers::Writers<'a>,
     /// The datasets' projections, once `project::project_all` has summed them.
     pub projected: std::sync::OnceLock<Vec<crate::project::Projection>>,
 }
@@ -1443,11 +1443,6 @@ impl<'a> Model<'a> {
             self.datasets[i].cap_inventory();
             self.projected = Default::default();
         }
-    }
-
-    /// Who may write the objects of namespace `ns`.
-    pub fn writers(&self, ns: usize) -> crate::writers::Writers {
-        self.writers.get_or_init(|| crate::writers::of(self))[ns]
     }
 
     pub fn namespace(&self, name: &str) -> Result<usize> {
@@ -1706,7 +1701,9 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
     }
     drop(vm);
 
-    Ok(Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new(), writers: Default::default(), projected: Default::default() })
+    let mut model = Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new(), writers: Default::default(), projected: Default::default() };
+    model.writers = crate::writers::of(&model);
+    Ok(model)
 }
 
 #[cfg(test)]

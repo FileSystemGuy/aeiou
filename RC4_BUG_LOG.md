@@ -1571,3 +1571,24 @@ number is not here until the user has accepted it.
   removed by 2b247529 and still named.
 - **Fix:** The words are back, and the comments name eval::Scale.
 - **Evidence:** Documents and comments only.
+
+## 122. A read that ends at its own file's end was planned whole when anything else wrote the namespace, and the run stopped there
+
+- **Where:** runner/aeiou/src/writers.rs (writers, others), vm.rs (Node::Read, size_of, Lseek);
+  REFERENCE 2, schema/README V4
+- **Found by:** Round 3's fixes read as a whole, then a rank's data file beside rank 0's
+  metadata file run under the binary of before and after.
+- **Defect:** Round 3's own (39aa04a0): a namespace two statements write under different names
+  was taken for one of several writers, so a read clipped by its own file's end was planned to
+  return all it asked for. A run that had always passed ended in 'a short read, 451424 of
+  1048576 bytes'.
+- **Fix:** Writers are judged an object at a time: which writes of the document can name it, by
+  the ranges of the instances and indices narrowed by its fields and the conditions, and where
+  the furthest one of another walk ends. That is its size. What is not shown to write the same
+  object counts for nothing, as before 39aa04a0, nor does a write past a later barrier. ior-hard
+  on several hosts is read to its true end.
+- **Evidence:** Five tests of tests/writers.rs, one of 400 drawn abstracts judged by the writes
+  of every instance walked: failed before, pass after. Outside the suite, over 5,000 drawn
+  abstracts on the final code: none that the binary of before round 3 planned right is planned
+  wrong. 39 plans of the catalog's cases (all but Scout's, whose abstract has no as_written
+  object) are unchanged; ior-hard runs on 1, 2, and 3 hosts under five backends.
