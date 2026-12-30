@@ -1229,3 +1229,11 @@ from the tag. A fix that moves a published number is not here until the user has
   silence.
 - **Fix:** OUT is made absolute, and a file that grows is packed as it was.
 - **Evidence:** No archive and no message before; the archive after.
+
+## 114. `b200.sh stop` killed the suite's run across nodes without letting it end the other nodes' part
+
+- **Where:** `kit/b200.sh`, `stop`.
+- **Found by:** Walking the kit with several hosts.
+- **Defect:** `aeiou-launch` was killed outright.
+- **Fix:** It is told to end, and given the time to end the others.
+- **Evidence:** The other hosts' part ran on before; ends after, on stand-ins.

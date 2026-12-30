@@ -681,11 +681,16 @@ def test_all_interrupted_in_any_phase_leaves_nothing_running_and_goes_on_when_ru
     if phase == "suite":
         slow["LOAD_ARGS"] = env["LOAD_ARGS"]
         aeiou = tmp / "aeiou" / "bin" / "aeiou"
-        aeiou.write_text(FAKE_AEIOU.replace("what=$1;", 'what=$1; [ "$1" = run ] && [ -n "$FAKE_SLOW" ] && sleep 100;'))
+        aeiou.write_text(FAKE_AEIOU.replace("what=$1;", 'what=$1; [ "$1" = run ] && [ -n "$FAKE_SLOW" ] && { '
+                                                  'trap \'echo termed > "$0.termed"; exit 1\' TERM; '
+                                                  'sh -c \'trap "echo early > \\"$0.early\\"; exit" TERM; sleep 100 & wait\' "$0" & wait; };'))
         slow["FAKE_SLOW"] = "1"
     p = _started(tmp, slow, phase, sign)
     p.send_signal(getattr(signal, "SIG" + how))
     p.wait(timeout=60)
+    if phase == "suite":                                # asked to end first: aeiou-launch and `aeiou run` end other hosts' then
+        assert (tmp / "aeiou" / "bin" / "aeiou.termed").exists()
+        assert not (tmp / "aeiou" / "bin" / "aeiou.early").exists()     # nor before that what it runs, ssh to the other hosts
     again = how == "KILL"
     if not again:
         r = _sh(slow, "stop")

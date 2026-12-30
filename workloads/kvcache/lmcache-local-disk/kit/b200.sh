@@ -201,6 +201,19 @@ halt() {
         # the phase and its load, not the engine, which is ended in its own order below
         keep=" "; for f in "$OUT"/*/stack.pid; do s=$(pid_in "$f") && keep="$keep$(tree "$s" | tr '\n' ' ')"; done
         mine=; for e in $(tree "$w"); do case "$keep" in *" $e "*) ;; *) mine="$mine $e" ;; esac; done
+        # the phase and the commands it called asked first, not what those started: aeiou-launch ends its other hosts'
+        # processes through the ssh sessions under it; then all ended
+        for e in $mine; do
+            up=$(sed 's/.*) //' "/proc/${e%:*}/stat" 2>/dev/null | awk '{print $2}')
+            [ "${e%:*}" != "$w" ] && [ "$up" != "$w" ] || asked="${asked:-} $e"
+        done
+        # shellcheck disable=SC2086
+        signal TERM $asked
+        n=0; while [ -n "$mine" ] && [ $n -lt 20 ]; do
+            sleep 1; n=$((n + 1)); was=$mine; mine=      # what still runs of them, and what it has started since
+            for e in $was; do [ "$(born "${e%:*}")" != "${e#*:}" ] || mine="$mine $(tree "${e%:*}" | tr '\n' ' ')"; done
+            mine=$(for e in $mine; do echo "$e"; done | sort -u | tr '\n' ' '); mine=${mine% }
+        done
         # shellcheck disable=SC2086
         signal KILL $mine
     }
