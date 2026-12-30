@@ -1550,7 +1550,12 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   ops planned before zero (a window's history, §2) leave in it, as a run of the whole history on
   ideal storage would have left it. *The table.* Datagen walks the plan of the actor instances
   this host runs (`run::gpu_range`, the run's own split) with a sink whose `history` applies each
-  op to a table of the files alive at zero: an `open` with `O_CREAT` adds one (size 0, its seed the
+  op to a table of the files alive at zero (**since 2026-12-29** the histories of all instances
+  merged by planned time: of a name several instances use, the last op of any of them that made or
+  removed it, of two at one instant the one that made it; the hosts of a shared root settle such
+  names between them, by hash, before the gate, and a name an instance's own history leaves and
+  another's removes is in the manifest's `gone`, which `aeiou run` takes from the changes its gate
+  counts as made before the run): an `open` with `O_CREAT` adds one (size 0, its seed the
   op's), `O_TRUNC`, a `truncate`, or an `ftruncate` sets its size, a `write` or a `fallocate` of
   mode 0 extends it, each the file's mtime, a `read` its atime, an `unlink` removes it, a `rename`
   moves it, a `mkdir`/`rmdir` a directory, and each change of a name its directory's mtime. A

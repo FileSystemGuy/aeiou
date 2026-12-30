@@ -19570,3 +19570,30 @@ decided:
 Why none of it was seen: the abstract's tests stop at the plan and at simulated storage, and the
 runner's run toy timelines. The case itself, shortened to a 10 s window with chunks of 64 bytes a
 rank and a G3 that evicts, now goes through dry-run, datagen, run, gate, and reset in CI.
+
+**The state at time zero has one definition (2026-12-29, the RC2 review; brief item 59).** Datagen
+applied the instances' histories one after another to one table, while the gate after the run took
+each instance's own files alive at zero as made before it. For instances that share names the two
+differ: a fresh state of two instances on one host held three files where two hosts made six, and
+the run started from it was invalid ("unlink `kv/102` answered absent: it surely existed").
+
+- **Decided: the histories of all instances merged by planned time**, for datagen and the gate
+  alike, whatever the number of hosts: a name is there when the last op of any instance that made
+  or removed it made it. It is what the application's own run up to time zero would leave on ideal
+  storage, and it does not depend on how the instances are divided. Of two ops on a name at one
+  planned instant the one that makes it is taken as the last, since planned time does not order
+  them. The other course, the union of what each instance's own history leaves, needs no exchange
+  between hosts, but keeps files that another instance had evicted.
+- **Its limit:** an op does what it does in its own instance's history, so a rename whose source
+  only another instance made moves nothing, and a write to a file another instance made is not in
+  its size.
+- **How:** each instance's table keeps when each name was last made and the names it removed; the
+  hosts of a shared root exchange both by hash, 32 characters a name, at most about 16 MiB a round. A
+  name one instance's history leaves and another's removes is in the manifest's `gone`, and a run
+  drops it from the changes its gate counts as made before time zero. The run's own table stays the
+  8 bytes a name agreed on 2026-12-04.
+- **What moved:** the files of a state with a history and several instances that share names, and no
+  published number: the three cases with a declared state, `agentx-scout-b200`, `agentx-tiered`, and
+  `agentx-tiered-g4`, have `history_s`, `history_full_s`, and `history_cache_s` 0, so an empty state at time zero. The
+  manifest's `aeiou_state` is 2; a state an earlier aeiou made for several instances with a history
+  is refused by `aeiou run` and made again by `aeiou datagen`.

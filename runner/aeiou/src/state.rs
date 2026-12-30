@@ -70,7 +70,8 @@ use crate::vm::{actor_counts, Op, OpCtx, OpKind, Sink};
 
 pub const MANIFEST: &str = ".aeiou-state.json";
 pub const DIRTY: &str = ".aeiou-state.dirty";
-const FORMAT: u64 = 1;
+/// 2 since 2026-12-29: instances that share names are merged by planned time (`Table::absorb`).
+const FORMAT: u64 = 2;
 
 /// The roots of the abstract's state namespaces, each once, sorted.
 pub fn roots(ast: &crate::ast::Ast) -> Result<Vec<String>> {
@@ -106,6 +107,8 @@ pub struct Ent {
     pub mtime: i64,
     pub atime: i64,
     pub seed: u64,
+    /// The planned time of the op that last made the name: an open with `O_CREAT`, or a rename.
+    pub at: i64,
 }
 
 /// The files and directories of the state roots alive at time zero.
@@ -115,6 +118,12 @@ pub struct Table {
     /// A directory changed in the history (a file made or removed in it, or itself made): its
     /// planned mtime.
     pub dirs: HashMap<String, i64>,
+    /// Kept where other instances may use the same names: the names (`gate::name_of`) the history
+    /// removed, each at the planned time of its last removal.
+    dead: Option<HashMap<u64, i64>>,
+    /// The names an instance's own history leaves alive and another's removes later: not in the
+    /// state, though that instance's run counts them made before it.
+    gone: HashSet<u64>,
 }
 
 impl Table {
@@ -125,9 +134,14 @@ impl Table {
         match op.kind {
             OpKind::Open if inside(path) => {
                 let flags = crate::backend::open_flags(op.aux);
-                if flags & libc::O_CREAT != 0 && !self.files.contains_key(path) {
-                    self.files.insert(path.to_string(), Ent { size: 0, mtime: plan, atime: plan, seed: op.seed });
-                    self.dir_changed(path, plan, roots);
+                if flags & libc::O_CREAT != 0 {
+                    match self.files.get_mut(path) {
+                        Some(e) => e.at = plan,
+                        None => {
+                            self.files.insert(path.to_string(), Ent { size: 0, mtime: plan, atime: plan, seed: op.seed, at: plan });
+                            self.dir_changed(path, plan, roots);
+                        }
+                    }
                 }
                 if flags & libc::O_TRUNC != 0 {
                     if let Some(e) = self.files.get_mut(path) {
@@ -167,16 +181,18 @@ impl Table {
                 if self.files.remove(path).is_some() {
                     self.dir_changed(path, plan, roots);
                 }
+                self.removed(path, plan);
             }
             OpKind::Rename => {
                 let to = op.path2.unwrap_or_default();
                 let e = if inside(path) { self.files.remove(path) } else { None };
                 if inside(path) {
                     self.dir_changed(path, plan, roots);
+                    self.removed(path, plan);
                 }
                 if inside(to) {
                     if let Some(e) = e {
-                        self.files.insert(to.to_string(), e);
+                        self.files.insert(to.to_string(), Ent { at: plan, ..e });
                     }
                     self.dir_changed(to, plan, roots);
                 }
@@ -188,9 +204,54 @@ impl Table {
             OpKind::Rmdir if inside(path) => {
                 self.dirs.remove(path);
                 self.dir_changed(path, plan, roots);
+                self.removed(path, plan);
             }
             _ => {}
         }
+    }
+
+    fn removed(&mut self, path: &str, plan: i64) {
+        if let Some(d) = &mut self.dead {
+            d.insert(crate::gate::name_of(path), plan);
+        }
+    }
+
+    /// Take in another instance's table: of a name both hold, the one made later (of two made at
+    /// once, this one, the lower instance's).
+    fn absorb(&mut self, o: Table) {
+        for (p, e) in o.files {
+            match self.files.get_mut(&p) {
+                Some(x) if x.at >= e.at => {}
+                Some(x) => *x = e,
+                None => drop(self.files.insert(p, e)),
+            }
+        }
+        for (d, t) in o.dirs {
+            let x = self.dirs.entry(d).or_insert(t);
+            *x = t.max(*x);
+        }
+        if let (Some(mine), Some(theirs)) = (&mut self.dead, o.dead) {
+            for (n, t) in theirs {
+                let x = mine.entry(n).or_insert(t);
+                *x = t.max(*x);
+            }
+        }
+    }
+
+    /// Every instance absorbed: a name one of them removed after it was last made is not there.
+    fn bury(&mut self) {
+        let Some(dead) = &self.dead else { return };
+        let gone = &mut self.gone;
+        let mut alive = |p: &String, at: i64| {
+            let n = crate::gate::name_of(p);
+            let there = dead.get(&n).is_none_or(|t| *t <= at);
+            if !there {
+                gone.insert(n);
+            }
+            there
+        };
+        self.files.retain(|p, e| alive(p, e.at));
+        self.dirs.retain(|p, t| alive(p, *t));
     }
 
     fn dir_changed(&mut self, child: &str, plan: i64, roots: &[String]) {
@@ -267,14 +328,30 @@ fn split_of(state: &Value, shared: bool, mine: Split) -> Split {
 }
 
 /// The table this host's instances leave at time zero, and, with `named`, the paths in the roots
-/// their ops from zero on name in the plan (ideal storage's walk).
-pub fn canonical(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, mut named: Option<&mut HashSet<String>>) -> Result<Table> {
-    let mut table = Table::default();
+/// their ops from zero on name in the plan (ideal storage's walk). **The state at time zero** is
+/// what the histories of all instances leave when merged by planned time (`DESIGN_REVIEW.md` §3.100,
+/// 2026-12-29): of each name, the last op of any instance that made or removed it (of two at one
+/// planned instant, the one that made it), each op doing what it does in its own instance's history. Instances on other hosts: `reconcile`.
+pub fn canonical(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, named: Option<&mut HashSet<String>>) -> Result<Table> {
+    left_by(model, roots, (ranks, rank, rotate), named, shares_names(model)?)
+}
+
+/// `canonical`; with `several` false, every name any instance's own history leaves alive.
+fn left_by(model: &Model<'_>, roots: &[String], (ranks, rank, rotate): Split, mut named: Option<&mut HashSet<String>>, several: bool) -> Result<Table> {
+    let mut table = Table { dead: several.then(HashMap::new), ..Table::default() };
     for (template, actor, count) in instances(model, ranks, rank, rotate)? {
-        let sink = Walk { table: &mut table, roots, named: named.as_deref_mut() };
-        crate::vm::run_actor(model, template, actor, count, sink)?;
+        let mut one = Table { dead: several.then(HashMap::new), ..Table::default() };
+        crate::vm::run_actor(model, template, actor, count, Walk { table: &mut one, roots, named: named.as_deref_mut() })?;
+        table.absorb(one);
     }
+    table.bury();
     Ok(table)
+}
+
+/// Whether instances may use each other's names before time zero: there is a history, and more than
+/// one instance.
+fn shares_names(model: &Model<'_>) -> Result<bool> {
+    Ok(crate::vm::window_history(model)? > 0 && actor_counts(model)?.iter().map(|(_, n)| n).sum::<i64>() > 1)
 }
 
 /// The log of a run ended (the run stopped early): the walk stops where it does.
@@ -393,7 +470,7 @@ fn state_of_run(m: &Value) -> &Value {
 }
 
 /// What `held` keeps of a state's manifest: its plan, and which host's files these are.
-const HELD: [&str; 5] = ["plan", "ranks", "rank_rotate", "rank", "shared"];
+const HELD: [&str; 6] = ["aeiou_state", "plan", "ranks", "rank_rotate", "rank", "shared"];
 
 pub fn inspect(dir: &Path) -> Result<Found> {
     let mpath = dir.join(MANIFEST);
@@ -534,9 +611,78 @@ fn put_names(names: impl Iterator<Item = u64>) -> Value {
     json!(s)
 }
 
+/// Names in one order, so a manifest is the same however it was made.
+fn put_sorted(names: &HashSet<u64>) -> Value {
+    let mut v: Vec<u64> = names.iter().copied().collect();
+    v.sort_unstable();
+    put_names(v.into_iter())
+}
+
 fn take_names(v: &Value) -> Result<Vec<u64>> {
     let s = v.as_str().unwrap_or_default();
     s.as_bytes().chunks(16).map(|c| Ok(u64::from_str_radix(std::str::from_utf8(c)?, 16)?)).collect()
+}
+
+/// Finish `t`, this host's instances' table, on the roots the hosts share (`in_shared`), by the
+/// other hosts' instances: a name another host's made later is that host's (of two made at once, the
+/// lower rank's), one another host's removed later is not there. The hosts exchange the names their
+/// tables hold and removed, by hash with the planned time, a part of the hash space at a time as
+/// `agree` does; nothing, but for one short round, without a history that several instances share.
+/// `None` when the datagen is stopping.
+fn reconcile(talk: &dyn Talk, watch: &Watch, ranks: i64, rank: i64, in_shared: &dyn Fn(&str) -> bool, t: &mut Table, a_round: u64) -> Result<Option<()>> {
+    let name = crate::gate::name_of;
+    let dead = t.dead.take().unwrap_or_default();
+    // (a removed name's root is not known by its hash: every one is told)
+    let n = dead.len() + t.files.keys().chain(t.dirs.keys()).filter(|p| in_shared(p)).count();
+    let Some(docs) = round(talk, watch, ranks, json!({"held": n}))? else { return Ok(None) };
+    let total: u64 = docs.values().map(|d| d["held"].as_u64().unwrap_or(0)).sum();
+    let parts = total.div_ceil(a_round / 2);
+    let pairs = |v: Vec<u64>| v.chunks_exact(2).map(|c| (c[0], c[1] as i64)).collect::<Vec<_>>();
+    for part in 0..parts {
+        let here = |n: u64| n % parts == part;
+        let alive = t.files.iter().map(|(p, e)| (p, e.at)).chain(t.dirs.iter().map(|(p, at)| (p, *at))).filter(|(p, _)| in_shared(p)).map(|(p, at)| (name(p), at));
+        let told = json!({
+            "alive": put_names(alive.filter(|(n, _)| here(*n)).flat_map(|(n, at)| [n, at as u64])),
+            "dead": put_names(dead.iter().filter(|(n, _)| here(**n)).flat_map(|(n, at)| [*n, *at as u64])),
+        });
+        let Some(docs) = round(talk, watch, ranks, told)? else { return Ok(None) };
+        // of each name: when it was last made and by the lowest rank that did then, last removed
+        let (mut made, mut removed): (HashMap<u64, (i64, i64)>, HashMap<u64, i64>) = Default::default();
+        for (r, d) in &docs {
+            for (n, at) in pairs(take_names(&d["alive"])?) {
+                let x = made.entry(n).or_insert((at, -r));
+                *x = (at, -r).max(*x);
+            }
+            for (n, at) in pairs(take_names(&d["dead"])?) {
+                let x = removed.entry(n).or_insert(at);
+                *x = at.max(*x);
+            }
+        }
+        let there = |n: u64| made.get(&n).is_some_and(|(at, _)| removed.get(&n).is_none_or(|t| t <= at));
+        let gone = &mut t.gone;
+        t.files.retain(|p, _| {
+            let n = name(p);
+            if !here(n) || !in_shared(p) {
+                return true;
+            }
+            if !there(n) {
+                gone.insert(n);
+            }
+            there(n) && made[&n].1 == -rank
+        });
+        t.dirs.retain(|p, _| {
+            let n = name(p);
+            let keep = !here(n) || !in_shared(p) || there(n);
+            if !keep {
+                gone.insert(n);
+            }
+            keep
+        });
+        // one of this host's instances lost the name to another of them, and a third's, on another
+        // host, made it again
+        t.gone.retain(|n| !here(*n) || !there(*n));
+    }
+    Ok(Some(()))
 }
 
 /// On the roots the hosts share (`in_shared`), agree on what goes: of `gone`, the paths this host
@@ -947,12 +1093,22 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
     let unlogged = |dirty: &Value| planned || marked_run(dirty).1.is_none();
     let here = found.iter().any(|(_, f, s)| matches!(f, Found::Manifest { m, dirty: Some(d) } if unlogged(d) && state_of_run(m)["plan"] == ident && split_of(state_of_run(m), *s, mine) == mine));
     let mut names = HashSet::new();
-    let want = canonical(model, &roots, ranks, rank, rotate, here.then_some(&mut names))?;
+    let any_shared = found.iter().any(|(_, _, s)| *s);
+    let shared_dirs: Vec<bool> = found.iter().map(|(_, _, s)| *s).collect();
+    let in_shared = |p: &str| roots.iter().zip(&shared_dirs).any(|(r, s)| *s && root_of(&roots, p) == Some(r.as_str()));
+    let mut want = canonical(model, &roots, ranks, rank, rotate, here.then_some(&mut names))?;
+    if any_shared && reconcile(talk, watch, ranks, rank, &in_shared, &mut want, NAMES_A_ROUND)?.is_none() {
+        return Ok(None);
+    }
+    want.dead = None;
     if here {
         ran_names.insert((ident.to_string(), mine), names);
     }
     // each root's belief and its named paths
+    // (the tables of the states of a shared root, one manifest to every host, are finished by all of
+    // them together, in its order)
     let mut olds: HashMap<(String, Split), Table> = HashMap::new();
+    let mut finished: HashSet<(String, Split)> = HashSet::from([(ident.to_string(), mine)]);
     let mut have = Table::default();
     let mut named = HashSet::new();
     for (r, (dir, f, shared)) in roots.iter().zip(&found) {
@@ -963,17 +1119,24 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
         }
         for state in states_of(m) {
             let (plan, split) = (&state["plan"], split_of(state, *shared, mine));
-            let key = (plan.to_string(), split);
+            // what an earlier aeiou made of instances that share names is in no table: every name an
+            // instance's own history leaves is believed to be there, and no file as it should be
+            let earlier = state["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model_of_plan(loaded, plan)?)?;
+            let key = (format!("{plan}{}", if earlier { " earlier" } else { "" }), split);
             if !olds.contains_key(&key) {
-                let t = if *plan == ident && split == mine {
+                let t = if *plan == ident && split == mine && !earlier {
                     want.clone()
                 } else {
                     let om = model_of_plan(loaded, plan).with_context(|| format!("state root {}", dir.display()))?;
-                    canonical(om, &roots, split.0, split.1, split.2, None)?
+                    left_by(om, &roots, split, None, !earlier && shares_names(om)?)?
                 };
                 olds.insert(key.clone(), t);
             }
+            if *shared && !earlier && finished.insert(key.clone()) && reconcile(talk, watch, ranks, rank, &in_shared, olds.get_mut(&key).unwrap(), NAMES_A_ROUND)?.is_none() {
+                return Ok(None);
+            }
             let old = &olds[&key];
+            let unfinished = unfinished || earlier;
             for (p, e) in old.files.iter().filter(|(p, _)| root_of(&roots, p) == Some(r.as_str())) {
                 if unfinished {
                     named.insert(p.clone());
@@ -1103,11 +1266,13 @@ impl Planned {
             let (files, bytes) = want.count(roots, r);
             let fp = want.fingerprint(roots, r);
             let d = done.get(r.as_str()).cloned().unwrap_or_default();
+            let mut m = base(r, false);
+            m["gone"] = json!(put_sorted(&want.gone));
             let dj = json!({"written": d.written, "bytes_written": d.bytes, "unlinked": d.unlinked, "retimed": d.retimed});
             if rank != 0 && !shared {
-                settle(dir, base(r, false), end, vec![host_record(rank)], files, bytes, fp, &dj)?;
+                settle(dir, m, end, vec![host_record(rank)], files, bytes, fp, &dj)?;
             }
-            parts.push(json!({"root": r, "dir": dir, "shared": shared, "files": files, "bytes": bytes, "fingerprint": fp.to_string(), "done": dj, "end": end.to_string()}));
+            parts.push(json!({"root": r, "dir": dir, "gone": put_sorted(&want.gone), "shared": shared, "files": files, "bytes": bytes, "fingerprint": fp.to_string(), "done": dj, "end": end.to_string()}));
         }
         Ok(json!({"host": host_record(rank), "roots": parts, "fill": self.fill}))
     }
@@ -1151,7 +1316,10 @@ pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i6
         let dj = json!({"written": sum("written"), "bytes_written": sum("bytes_written"), "unlinked": sum("unlinked"), "retimed": sum("retimed")});
         let end = with.iter().filter_map(|v| v["end"].as_str().and_then(|s| s.parse::<i128>().ok())).max().unwrap_or_else(unix_ns);
         let rank = (shared == Some(false)).then_some(0);
-        settle(&dir, manifest(&ident, r, fill, ranks, rotate, rank, shared), end, hosts_of, files, bytes, fp, &dj)?;
+        let mut m = manifest(&ident, r, fill, ranks, rotate, rank, shared);
+        let gone = with.iter().map(|v| take_names(&v["gone"])).collect::<Result<Vec<_>>>()?;
+        m["gone"] = json!(put_sorted(&gone.into_iter().flatten().collect()));
+        settle(&dir, m, end, hosts_of, files, bytes, fp, &dj)?;
         let whose = match shared {
             Some(true) => format!("shared by all {ranks} hosts"),
             Some(false) => "rank 0's own; each other host wrote its own".to_string(),
@@ -1196,6 +1364,8 @@ pub struct Root {
     /// The sha256 of its manifest's canonical JSON, the state's identity in the run's report
     /// (P7 (g)); `None` for an empty root.
     pub manifest_sha256: Option<String>,
+    /// The manifest's `gone` (`less_gone`).
+    pub gone: Vec<u64>,
 }
 
 /// At `aeiou run`'s gate, on each host (`rank` of `ranks`, rotated by `rotate`): each state root
@@ -1214,7 +1384,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
     for r in &roots {
         let dir = place.endpoints.path(place.root, r);
         match inspect(&dir)? {
-            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true), manifest_sha256: None }),
+            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true), manifest_sha256: None, gone: vec![] }),
             Found::Empty => bail!("state root {}: empty, and this plan's state at time zero is not: run `aeiou datagen` with this abstract and these options first", dir.display()),
             Found::Unknown(n) => bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display()),
             // a shared root's marker is rank 0's to judge, as rank 0 alone writes it: another
@@ -1227,6 +1397,9 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
             Found::Manifest { m, .. } => {
                 if m["status"] != "complete" {
                     bail!("state root {}: its datagen did not finish ({}): run `aeiou datagen` again", dir.display(), m["status"]);
+                }
+                if m["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model)? {
+                    bail!("state root {}: made by an earlier aeiou, whose state of several instances that share names is not this one's: run `aeiou datagen` with this abstract and these options", dir.display());
                 }
                 if m["plan"] != ident {
                     let mut diffs = Vec::new();
@@ -1251,7 +1424,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
                         );
                     }
                 }
-                out.push(Root { dir, fill: Some(m["fill"].clone()), shared, manifest_sha256: Some(crate::canon::sha256_hex(&m)) });
+                out.push(Root { dir, fill: Some(m["fill"].clone()), shared, gone: take_names(&m["gone"])?, manifest_sha256: Some(crate::canon::sha256_hex(&m)) });
             }
         }
     }
@@ -1260,6 +1433,16 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
         bail!("the state roots were made by {} datagens, not one (fill ids {}): run `aeiou datagen` over all of them", ids.len(), ids.into_iter().collect::<Vec<_>>().join(", "));
     }
     Ok(out)
+}
+
+/// The changes of names a run gives the gate after it, by the state it began from: a name an
+/// instance's own history leaves alive and another's removed later (the manifest's `gone`) was not
+/// there, so it is not a change made before the run.
+pub fn less_gone(roots: &[Root], changes: &mut Vec<crate::gate::Mutation>) {
+    let gone: HashSet<u64> = roots.iter().flat_map(|r| r.gone.iter().copied()).collect();
+    if !gone.is_empty() {
+        changes.retain(|m| m.issued != crate::gate::BEFORE || !gone.contains(&m.name));
+    }
 }
 
 /// The fill ids a host's check found, for the run's identity: equal on every host.
@@ -1322,7 +1505,7 @@ mod tests {
     #[test]
     fn hosts_unlink_only_what_none_of_them_wants() {
         let paths = |v: &[&str]| v.iter().map(|p| p.to_string()).collect::<Vec<_>>();
-        let table = |v: &[&str]| Table { files: v.iter().map(|p| (p.to_string(), Ent { size: 1, mtime: -1, atime: -1, seed: 0 })).collect(), dirs: HashMap::new() };
+        let table = |v: &[&str]| Table { files: v.iter().map(|p| (p.to_string(), Ent { size: 1, mtime: -1, atime: -1, seed: 0, at: -1 })).collect(), ..Table::default() };
         // by host: its table, what its run named, what it would unlink
         let hosts = [
             (table(&["s/a", "s/b", "p/x"]), paths(&["s/c", "s/d", "s/z", "p/y"]), paths(&["s/c", "s/d", "s/z", "s/e", "p/y"])),

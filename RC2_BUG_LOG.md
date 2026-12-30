@@ -822,3 +822,18 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A line with no newline is where the log was cut, for a reset and for `dry-run
   --order`.
 - **Evidence:** "answered E, which it does not expect" before; 30 of 30 after.
+
+## 74. Instances that share names had two states at time zero, datagen's and the gate's
+
+- **Where:** `runner/aeiou/src/state.rs`, `absorb`, `reconcile`; `main.rs`; `DESIGN_REVIEW.md`
+  §3.100, the note of 2026-12-29.
+- **Found by:** Review of the gate against datagen.
+- **Defect:** Datagen applied the instances' histories one after another, the gate took each
+  instance's own, so a run from a fresh state was invalid ("it surely existed"), and one host
+  made another state than two.
+- **Fix:** One definition, the histories merged by planned time, whatever the hosts. The
+  manifest is `aeiou_state: 2`; an older state of several instances with a history is made
+  again.
+- **Evidence:** 3 files on one host where the state is 6 before; one, two, three, and five
+  instances on one to three hosts agree with an independent merge after. No committed number
+  moves: every committed case has a history of 0 s.

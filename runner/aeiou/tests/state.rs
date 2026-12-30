@@ -61,6 +61,101 @@ fn looking() -> Value {
     d
 }
 
+/// The toy whose instances share their keys, instance `id` two steps ahead of the one before, and so
+/// remove files the other made: each one's own files at time zero are not the state's.
+fn sharing() -> Value {
+    let s = doc().to_string();
+    let own = r#"{"mul":[{"actor":"id"},1000]}"#;
+    let (step, ahead) = (r#"{"mod":[{"index":"i"},5]}"#, r#"{"mod":[{"add":[{"index":"i"},{"mul":[{"actor":"id"},2]}]},5]}"#);
+    assert!(s.contains(own) && s.contains(step) && s.contains(r#"{"unlink":{"file""#));
+    serde_json::from_str(&s.replace(own, "0").replace(step, ahead).replace(r#"{"unlink":{"file""#, r#"{"unlink":{"expect":["ENOENT"],"file""#)).unwrap()
+}
+
+/// The makes and removals of names in the histories of all instances, by planned time.
+#[derive(Default)]
+struct Merged {
+    now: i64,
+    all: Vec<(i64, i64, usize, bool, String)>,
+}
+
+impl<'m, 'a> aeiou::vm::Sink<'m, 'a> for &mut Merged {
+    fn op(&mut self, _: &aeiou::vm::Op, _: &aeiou::vm::OpCtx) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn history(&mut self, op: &aeiou::vm::Op, plan: i64) -> anyhow::Result<()> {
+        let n = self.all.len();
+        match op.kind {
+            aeiou::vm::OpKind::Open => self.all.push((plan, self.now, n, true, op.path.to_string())),
+            aeiou::vm::OpKind::Unlink => self.all.push((plan, self.now, n, false, op.path.to_string())),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The state of instances that share names is what their histories leave merged by planned time, on
+/// one host and on several of one root, whatever it held before; the run started from it is valid,
+/// its gate taking the same files as made before it; and it is reset (RC2 review, coord 5: a fresh
+/// state made the run invalid, "unlink kv/102 answered absent: it surely existed").
+#[test]
+fn instances_that_share_names_have_one_state() {
+    let d = sharing();
+    for n in [1, 2, 3, 5] {
+        let p = plan_of(&d, n, &[]);
+        let mut m = Merged::default();
+        for a in 0..n {
+            m.now = a;
+            aeiou::vm::run_actor(p.model, "gpu", a, n, &mut m).unwrap();
+        }
+        // of two instances' ops on a name at one instant, the one that makes it is the last
+        m.all.sort_by_key(|(plan, actor, n, made, _)| (*plan, *made, *actor, *n));
+        let mut want = HashSet::new();
+        for (.., made, path) in m.all {
+            if made { want.insert(path); } else { want.remove(&path); }
+        }
+        let t = table(&p);
+        assert_eq!(t.files.keys().cloned().collect::<HashSet<_>>(), want, "{n} instances");
+        // the hosts of one root make the same state, moving it from the one they made before
+        let root = common_tmp("sharing");
+        for (ranks, other) in [(2, None), (3, Some(4)), (1, None), (2, Some(3))] {
+            if let Some(o) = other {
+                hosts(&plan_of(&d, o, &[("bias", "3")]), &root, ranks).unwrap();
+            }
+            hosts(&p, &root, ranks).unwrap();
+            holds(&root, &t);
+            assert_eq!(manifest(&root)["files"], want.len());
+        }
+        // one an earlier aeiou made is no run's to start from, and is written again whole
+        let mut old = manifest(&root);
+        old["aeiou_state"] = json!(1);
+        std::fs::write(root.join("kv").join(state::MANIFEST), old.to_string()).unwrap();
+        let endpoints = aeiou::endpoint::Endpoints::default();
+        let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+        let checked = || state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().map(|e| format!("{e:#}"));
+        assert_eq!(checked().is_some_and(|e| e.contains("made by an earlier aeiou")), n > 1, "{:?}", checked());
+        let lines = make(&p, &root);
+        assert!(lines[0].contains(&format!("{} written", if n > 1 { want.len() } else { 0 })), "{lines:?}");
+        holds(&root, &t);
+    }
+    let dir = common_tmp("sharingrun");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000"];
+    let t = table(&plan_of(&d, 2, &[("unit", "1000000")]));
+    let res = crate::common::results("state", "sharing");
+    let prefix = res.prefix();
+    let run = [&args[..], &["--results", prefix.to_str().unwrap()]].concat();
+    for _ in 0..2 {
+        ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        holds(&root, &t);
+        ok(&aeiou(&[&["run"], &run[..]].concat()));
+        all_ok(&two("datagen", &args, &|_| vec![]));
+        holds(&root, &t);
+        all_ok(&two("run", &run, &|_| vec![]));
+    }
+}
+
 fn plan_of(doc: &Value, replicas: i64, params: &[(&str, &str)]) -> Plan {
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc.to_string()).unwrap_or_else(|e| panic!("{e:#}"))));
     let cfg: &'static Config = Box::leak(Box::new(Config { seed: 1, replicas, overrides: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sets: vec![], st_blksize: Default::default(), hosts: 1 }));
@@ -638,7 +733,7 @@ fn the_table_applies_each_kind_of_op() {
     t.apply(&op(Fallocate, "s/d/a", None, 4096, 4096, 0), -70, &roots);
     t.apply(&op(Fallocate, "s/d/a", None, 0, 1 << 20, 1), -69, &roots); // KEEP_SIZE: no change
     t.apply(&op(Read, "s/d/a", None, 0, 10, 0), -60, &roots);
-    assert_eq!(t.files["s/d/a"], state::Ent { size: 8192, mtime: -70, atime: -60, seed: 9 });
+    assert_eq!(t.files["s/d/a"], state::Ent { size: 8192, mtime: -70, atime: -60, seed: 9, at: -90 });
     t.apply(&op(Ftruncate, "s/d/a", None, 0, 100, 0), -50, &roots);
     t.apply(&op(Rename, "s/d/a", Some("s/d/b"), 0, 0, 0), -40, &roots);
     assert!(!t.files.contains_key("s/d/a") && t.files["s/d/b"].size == 100);

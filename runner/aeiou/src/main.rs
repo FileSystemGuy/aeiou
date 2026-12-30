@@ -2501,6 +2501,9 @@ fn run_connected(
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
     let mut report = run::run_with(model, opts.clone(), coord, aborted)?;
     report.cold = vec![cold];
+    if let Some(roots) = STATE_ROOTS.get() {
+        aeiou::state::less_gone(roots, &mut report.stats.mutations);
+    }
     let finished = started + since.elapsed().as_secs_f64();
     doc.started = Some(started);
     doc.finished = Some(finished);
