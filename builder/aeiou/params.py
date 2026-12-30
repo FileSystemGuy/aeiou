@@ -154,8 +154,10 @@ def load(path) -> dict:
     return doc
 
 
-def check(ast: dict, pset: dict, *, ast_sha256: str | None = None, name: str = "params") -> list[str]:
-    """The runner's rules, as a list of errors (empty when the set fits the abstract)."""
+def check(ast: dict, pset: dict, *, ast_sha256: str | None = None, name: str = "params", alone: bool = True) -> list[str]:
+    """The runner's rules, as a list of errors (empty when the set fits the abstract). `alone`:
+    the set is all a run is given, so the rules over several values are judged too; a fragment
+    of a use case is judged with the others, once they are resolved (`lock.resolve_run`)."""
     from .validate import _load
     _, chk = _load()
     # the runner refuses a value past the contract's 64-bit integers before anything else
@@ -199,7 +201,7 @@ def check(ast: dict, pset: dict, *, ast_sha256: str | None = None, name: str = "
         v, x = keep_int(pname, decl, v)
         errors += [f"{name}: {m}" for m in x]
         given[pname] = v
-    if not errors:
+    if not errors and alone:
         errors += given_rules(ast, given, name=name)
     return errors
 

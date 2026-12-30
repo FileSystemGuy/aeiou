@@ -431,7 +431,7 @@ def resolve_run(ast: dict, ast_rel: str, ast_sha: str, fragments: list, workload
     run_given: dict[str, tuple[str, object, str]] = {}
     for f in fragments:
         pset = P.load(f)
-        errors = P.check(ast, pset, ast_sha256=ast_sha, name=f.name)
+        errors = P.check(ast, pset, ast_sha256=ast_sha, name=f.name, alone=False)
         if errors:
             raise BuildError("\n  ".join(errors))
         rel = _rel(f, workloads)
@@ -444,6 +444,12 @@ def resolve_run(ast: dict, ast_rel: str, ast_sha: str, fragments: list, workload
                     raise BuildError(f"{table} `{k}`: {into[k][2]} sets {json.dumps(_entry(*into[k][:2]))}, {rel} sets "
                                      f"{json.dumps(_entry(state, v))}; fragments of one use case agree (DESIGN_REVIEW.md §3.78 point 5)")
                 into[k] = (state, v, rel)
+    # each value fits its parameter; what holds of several together, of the case's, whose fragments
+    # may each give a part (RC4: each was judged with the abstract's defaults for the rest)
+    errors = P.given_rules(ast, {k: v for k, (state, v, _) in given.items() if state != "required"},
+                           name=" + ".join(sorted({rel for _, _, rel in given.values()})) or ast["name"])
+    if errors:
+        raise BuildError("\n  ".join(errors))
     for k, (state, v, rel) in given.items():
         states[k], sources[k] = (state, v), rel
     run = {k: (state, v) for k, (state, v, _) in run_given.items()}

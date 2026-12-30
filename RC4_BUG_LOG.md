@@ -137,3 +137,14 @@ number is not here until the user has accepted it.
 - **Defect:** shape.json's floor was matched by abstract and replicas alone.
 - **Fix:** A run of any other value has no floor, and says which parameter differs.
 - **Evidence:** cases::a_run_of_other_values_has_no_floor: failed before, passes after.
+
+## 12. A use case's fragments were each judged with the abstract's defaults for what the others give
+
+- **Where:** lock.py, resolve_run; params.py, check
+- **Found by:** Two fragments giving a distribution's minimum and maximum.
+- **Defect:** Two that fit together were refused, and two that do not made a lock the runner
+  refused.
+- **Fix:** The rules over several values are judged once, on the case's values.
+- **Evidence:**
+  test_lock.py::test_a_rule_over_several_values_is_judged_of_the_case_not_of_a_fragment: failed
+  before, passes after.

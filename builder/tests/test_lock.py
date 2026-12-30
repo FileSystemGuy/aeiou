@@ -154,6 +154,24 @@ def test_fragments_that_disagree_are_refused_naming_both(tmp_path):
         _lock(case)
 
 
+def test_a_rule_over_several_values_is_judged_of_the_case_not_of_a_fragment(tmp_path):
+    """RC4: each fragment was judged with the abstract's defaults for what the others give, so two
+    that fit together were refused, and two that do not made a lock the runner refused."""
+    ast = {"ast": "0.36", "name": "t", "params": {"lo": {"default": 1}, "hi": {"default": 10}}, "actors": {"gpu": {"count": 1, "body": [
+        {"compute": {"ns": {"draw": {"normal": {"mean": 25, "sd": 1, "min": {"param": "lo"}, "max": {"param": "hi"}}}}}}]}}}
+    a, b = tmp_path / "a.params.json", tmp_path / "b.params.json"
+
+    def resolve(lo, hi, files):
+        for f, k, v in ((a, "lo", lo), (b, "hi", hi)):
+            f.write_text(json.dumps({"params_version": 2, "abstract": "t", "params": {k: {"locked": v}}}))
+        return lock.resolve_run(ast, "t.ast.json", "0" * 64, files, tmp_path, {})["params"]
+
+    for files in ([a, b], [b, a]):
+        assert resolve(20, 30, files) == {"lo": {"locked": 20}, "hi": {"locked": 30}}
+        with pytest.raises(BuildError, match=r"a.params.json \+ b.params.json: invalid with the parameters given.*min 8 is above max 3"):
+            resolve(8, 3, files)
+
+
 def test_the_rules_freeze_by_state_and_copy_their_constraints_in(tmp_path):
     case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}, "step_time": {"default": 323000000}},
                                                  "run": {"posix": {"default": "sync"}}}})
