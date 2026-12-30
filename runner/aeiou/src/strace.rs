@@ -1816,6 +1816,8 @@ impl Tracer {
 
     pub fn line(&mut self, line: &str) {
         let line = line.strip_suffix('\n').unwrap_or(line);
+        // a trace that went through a tool that ends lines `\r\n`; strace prints no bare `\r`
+        let line = line.strip_suffix('\r').unwrap_or(line);
         let (tid, ts_text, body) = prefix(line);
         let mut ts = None;
         if let Some(t) = ts_text {

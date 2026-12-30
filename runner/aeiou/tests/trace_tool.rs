@@ -1937,3 +1937,17 @@ fn text_that_only_looks_like_a_call_and_strace_y_are_read() {
         assert!(o.status.success(), "{:?}", text(&o));
     }
 }
+
+/// A trace that went through a tool that writes CRLF line ends reads as it was: every call an
+/// `<unfinished ...>` line began was dropped, unsaid.
+#[test]
+fn crlf_line_ends_lose_no_call() {
+    let t = "10 1.000000 openat(AT_FDCWD</d>, \"a\", O_RDONLY) = 3</d/a> <0.000010>\n\
+             10 1.100000 read(3</d/a>,  <unfinished ...>\n\
+             11 1.200000 access(\"/d/q\", R_OK) = 0 <0.000010>\n\
+             10 1.300000 <... read resumed>\"\"..., 100) = 100 <0.200000>\n";
+    let (lf, _) = exported("lf", t.as_bytes(), "/d");
+    let (crlf, _) = exported("crlf", t.replace('\n', "\r\n").as_bytes(), "/d");
+    assert_eq!(lf[1..], crlf[1..]);
+    assert_eq!(lf.len(), 4);
+}

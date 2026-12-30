@@ -682,3 +682,12 @@ number is not here until the user has accepted it.
 - **Fix:** The return is looked for after the `(`, and the name `-Y` prints is read past.
 - **Evidence:** Passes after (text_that_only_looks_like_a_call_and_strace_y_are_read); before:
   panicked at strace.rs:1928: byte range starts at 13 but ends at 4.
+
+## 53. A trace with CRLF line ends lost every unfinished call, unsaid
+
+- **Where:** strace.rs, line
+- **Found by:** A CRLF copy of a trace: 170 of 173 ops.
+- **Defect:** Only the newline was cut off, so no line ended with `<unfinished ...>`.
+- **Fix:** The carriage return is cut off too.
+- **Evidence:** Passes after (crlf_line_ends_lose_no_call); before: the CRLF export lacked the
+  read.
