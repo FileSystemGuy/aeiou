@@ -1123,3 +1123,13 @@ user has accepted it.
 - **Fix:** Each is asked only while such a phase is to come; blanks about the seeds are dropped,
   and no seed at all is refused.
 - **Evidence:** Two new tests fail before, pass after.
+
+## 118. The names a fed walk keeps cost its planner a fifth more time
+
+- **Where:** `runner/aeiou/src/vm.rs`, `Names`.
+- **Found by:** Timing the fix of bug 95 before it was pushed.
+- **Defect:** Every submitted body's whole starting state was copied, though few are ever read.
+- **Fix:** What a body leaves as it was is counted, not copied, and the `prev` slots are shared
+  until changed. Three hundred random timelines, each run to its end, show no lane left waiting.
+- **Evidence:** User time of the KV abstract's fed walk, median of 6: 4.56 s before bug 95's
+  fix, 5.63 with it, 4.49 now.

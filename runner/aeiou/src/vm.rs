@@ -1055,7 +1055,7 @@ struct TlRun<'m, 'a> {
     /// the order started: the executor issues them one after another, so the first alone is
     /// walked, the next from the later of its own clock and the first's end.
     chains: HashMap<Exec, std::collections::VecDeque<usize>>,
-    names: Names<'m, 'a>,
+    names: Names<'a>,
 }
 
 /// Under run order, the names the submitted bodies and the eviction lanes not yet ended make and
@@ -1065,9 +1065,9 @@ struct TlRun<'m, 'a> {
 /// (`TlRun::unmade`), and an op waits for the lane that makes its file (`TlRun::awaits`). A lane
 /// is read, its body walked aside, only when one of the two asks.
 #[derive(Default)]
-struct Names<'m, 'a> {
+struct Names<'a> {
     /// The lanes not yet ended, by index.
-    lanes: HashMap<usize, Unended<'m, 'a>>,
+    lanes: HashMap<usize, Unended<'a>>,
     /// Those not yet read: the submitted bodies, and the eviction lanes.
     unread: [Vec<usize>; 2],
     /// The submitted bodies not yet ended, by the planned time each was submitted at.
@@ -1080,25 +1080,39 @@ struct Names<'m, 'a> {
     /// The lanes an op waits for, each with the lanes that wait, and every lane that waits.
     waits: HashMap<usize, Vec<usize>>,
     stalled: std::collections::HashSet<usize>,
-    /// The name a lane made last, which its own `rename` then moves.
-    last: HashMap<usize, u64>,
 }
 
 /// A lane of `Names`: what a walk of its body starts from.
-struct Unended<'m, 'a> {
-    from: BodyFrom<'m, 'a>,
+struct Unended<'a> {
+    from: BodyFrom<'a>,
     /// The planned time it began at.
     at: i64,
     /// The names it makes and those it removes, once read.
     names: Option<(Vec<u64>, Vec<u64>)>,
     /// No eviction lane before it removes a name it makes: it may begin.
     clear: bool,
+    /// The name it made last, which its own `rename` then moves.
+    last: u64,
 }
 
-enum BodyFrom<'m, 'a> {
-    Submitted(Box<(Snapshot<'m, 'a>, HashMap<usize, PrevSlot<'a>>, Vec<(Arc<Seq>, i64, Arc<Vec<u64>>)>)>),
+enum BodyFrom<'a> {
+    Submitted(Box<Submitted<'a>>),
     /// The cache of `TlRun::evict`, and the victim.
     Evicted(usize, i64),
+}
+
+/// Where a submitted body began, kept beside its lane at every submission and used at few: what
+/// its walk leaves as it was, the first frames, scopes, and phases of its lane, is not copied but
+/// counted, and what it may change is shared until it does (RC3: a copy of it all was a fifth
+/// more of the planner's time).
+struct Submitted<'a> {
+    body: &'a [Node],
+    frames: usize,
+    scopes: usize,
+    phases: usize,
+    open: HashMap<Arc<str>, FileState>,
+    written: HashMap<Arc<str>, i64>,
+    prevs: Arc<HashMap<usize, PrevSlot<'a>>>,
 }
 
 /// The name an op makes, and the one it needs there: none when it expects ENOENT, its absence
@@ -1117,7 +1131,7 @@ fn makes_needs(op: &Op) -> (Option<u64>, Option<u64>) {
 
 impl<'m, 'a> TlRun<'m, 'a> {
     /// Under run order, lane `l`, a submitted body or an eviction lane, is not ended.
-    fn unended(&mut self, l: usize, from: BodyFrom<'m, 'a>) {
+    fn unended(&mut self, l: usize, from: BodyFrom<'a>) {
         if self.fed {
             let evicted = matches!(from, BodyFrom::Evicted(..));
             self.names.evictions += evicted as usize;
@@ -1126,7 +1140,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             if !evicted {
                 self.names.bodies.insert((at, l));
             }
-            self.names.lanes.insert(l, Unended { from, at, names: None, clear: evicted });
+            self.names.lanes.insert(l, Unended { from, at, names: None, clear: evicted, last: 0 });
         }
     }
 
@@ -1134,14 +1148,16 @@ impl<'m, 'a> TlRun<'m, 'a> {
     /// given to `see`: walked aside, issuing nothing. They are a function of where the body
     /// stands (V35, V36) but for an `answer`'s choice, so both bodies of one are walked: a wait
     /// for a name it then does not make only ends later.
-    fn walk_aside(&self, from: &BodyFrom<'m, 'a>, mut see: impl FnMut(&Op)) {
+    /// `l` is the lane whose body it is.
+    fn walk_aside(&self, l: usize, from: &BodyFrom<'a>, mut see: impl FnMut(&Op)) {
         for hit in [false, true] {
             let mut vm = match from {
                 BodyFrom::Submitted(b) => {
-                    let mut vm = Vm::resume(b.0.clone());
-                    vm.prev_slots = b.1.clone();
-                    vm.key_memo = b.2.clone();
-                    vm.start(b.0.body);
+                    let v = self.lanes[l].vm.as_ref().expect("a lane of `Names` has not ended");
+                    let mut vm = Vm::resume(Vm::snapshot_of(v.model, v.template, v.actor, v.actor_count, &v.frames[..b.frames], &v.scopes[..b.scopes], &v.phases[..b.phases], &b.open, &b.written, v.at_shared(), b.body));
+                    vm.prev_slots = b.prevs.clone();
+                    vm.key_memo = v.key_memo.clone();
+                    vm.start(b.body);
                     vm
                 }
                 BodyFrom::Evicted(i, victim) => {
@@ -1177,7 +1193,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
     fn read_names(&mut self, l: usize) {
         let Some(u) = self.names.lanes.get(&l).filter(|u| u.names.is_none()) else { return };
         let (mut made, mut gone) = (Vec::new(), Vec::new());
-        self.walk_aside(&u.from, |op| {
+        self.walk_aside(l, &u.from, |op| {
             let (makes, needs) = makes_needs(op);
             made.extend(makes);
             gone.extend(needs.filter(|_| matches!(op.kind, OpKind::Unlink | OpKind::Rmdir)));
@@ -1208,7 +1224,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
         }
         self.read_bodies();
         let mut found = false;
-        self.walk_aside(&BodyFrom::Evicted(i, k), |op| {
+        self.walk_aside(0, &BodyFrom::Evicted(i, k), |op| {
             found |= matches!(op.kind, OpKind::Unlink | OpKind::Rmdir) && self.names.made.contains_key(&crate::gate::name_of(op.path));
         });
         found
@@ -1224,13 +1240,15 @@ impl<'m, 'a> TlRun<'m, 'a> {
             return None;
         }
         let class = self.lanes[l].class;
-        let (makes, needs) = makes_needs(&self.lanes[l].vm.as_ref().unwrap().current().0);
-        let needs = needs.filter(|n| self.names.last.get(&l) != Some(n));
-        if let Some(n) = makes {
-            self.names.last.insert(l, n);
+        let mut begins = false;
+        let (makes, mut needs) = makes_needs(&self.lanes[l].vm.as_ref().unwrap().current().0);
+        if class == 2 {
+            let u = self.names.lanes.get_mut(&l).unwrap();
+            begins = !u.clear;
+            needs = needs.filter(|n| *n != u.last);
+            u.last = makes.unwrap_or(u.last);
         }
         let before = |v: Option<&Vec<usize>>| v.into_iter().flatten().copied().filter(|b| class == 1 || *b < l).max();
-        let begins = class == 2 && !self.names.lanes[&l].clear;
         if self.names.evictions > 0 && (begins || class == 1 && makes.is_some()) {
             for e in std::mem::take(&mut self.names.unread[1]) {
                 self.read_names(e);
@@ -1257,7 +1275,6 @@ impl<'m, 'a> TlRun<'m, 'a> {
     /// Lane `l` ended at `end`: its names are as it left them, and the lanes that waited for it
     /// go on from there.
     fn named(&mut self, l: usize, end: i64) {
-        self.names.last.remove(&l);
         let Some(u) = self.names.lanes.remove(&l) else { return };
         self.names.evictions -= matches!(u.from, BodyFrom::Evicted(..)) as usize;
         self.names.bodies.remove(&(u.at, l));
@@ -1544,7 +1561,8 @@ pub struct Vm<'m, 'a> {
     /// The tally of the timelines this walk has finished (`Tally`).
     tally: Tally,
     /// The values of the `let`s a `prev` reads, by definition.
-    prev_slots: HashMap<usize, PrevSlot<'a>>,
+    /// Shared with the bodies the lane submits until one of them changes it.
+    prev_slots: Arc<HashMap<usize, PrevSlot<'a>>>,
     /// The chunk keys of the sequences this walk asked of last, by sequence and `per`.
     key_memo: Vec<(Arc<Seq>, i64, Arc<Vec<u64>>)>,
     /// While a tier's `order` is computed: the entry's values `cached` reads.
@@ -1627,7 +1645,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             demand: (0, 0),
             groups: BTreeMap::new(),
             tally: Tally::default(),
-            prev_slots: HashMap::default(),
+            prev_slots: Arc::default(),
             key_memo: Vec::new(),
             cached: None,
             tier_state: None,
@@ -1685,7 +1703,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             demand: (0, 0),
             groups: BTreeMap::new(),
             tally: Tally::default(),
-            prev_slots: HashMap::default(),
+            prev_slots: Arc::default(),
             key_memo: Vec::new(),
             cached: None,
             tier_state: None,
@@ -1742,7 +1760,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         self.gstack.clear();
         self.keyed.clear();
         self.tlrun = None;
-        self.prev_slots.clear();
+        self.prev_slots = Arc::default();
         self.key_memo.clear();
         self.victim = None;
     }
@@ -2091,7 +2109,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
                     let memo = vm.key_memo.clone();
-                    let from = run.fed.then(|| BodyFrom::Submitted(Box::new((snap.clone(), prevs.clone(), memo.clone()))));
+                    let from = run.fed.then(|| BodyFrom::Submitted(Box::new(Submitted { body, frames: vm.frames.len(), scopes: vm.scopes.len(), phases: vm.phases.len(), open: vm.open.clone(), written: vm.written.clone(), prevs: prevs.clone() })));
                     let mut kid = Vm::resume(snap);
                     kid.key_memo = memo;
                     kid.tl = Some(run.shared.clone());
@@ -3077,14 +3095,15 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let idx = self.frames[depth - 1].idx;
         let outer: Vec<i64> = (0..depth - 1).map(|i| self.frames[i].idx).collect();
         let key = def as *const ExprLike as usize;
-        match self.prev_slots.get_mut(&key) {
+        let slots = Arc::make_mut(&mut self.prev_slots);
+        match slots.get_mut(&key) {
             Some(s) if s.outer == outer && s.cur.0 != idx => {
                 let old = std::mem::replace(&mut s.cur, (idx, v));
                 s.prev = Some(old);
             }
             Some(s) if s.outer == outer => s.cur = (idx, v),
             _ => {
-                self.prev_slots.insert(key, PrevSlot { outer, cur: (idx, v), prev: None });
+                slots.insert(key, PrevSlot { outer, cur: (idx, v), prev: None });
             }
         }
     }
