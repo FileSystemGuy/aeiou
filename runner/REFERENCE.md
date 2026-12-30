@@ -3581,7 +3581,9 @@ run**, on the merged report. Each verdict is printed (`constraint at the gate: p
 = …)`) and recorded in the report's `constraints`. A failure at resolve or the gate is an
 invalid run (exit 1); a failure after the run is a valid run that **did not pass**: the
 report is written with every verdict and no error, and the exit status is 3 (rank 0 alone;
-the other hosts exit 0, and `aeiou-launch` exits 3 when no rank failed otherwise).
+the other hosts exit 0, and `aeiou-launch` exits 3 when no rank failed otherwise). One marked
+`invalid` that fails after the run makes it an invalid run on every host (exit 1; until
+2026-12-29, RC2, the others had been told the run was valid before it was judged).
 
 **Step times** (2026-10-22, `DESIGN_REVIEW.md` §3.78 point 15; `run::StepTimes`). A step of
 an instance that takes is what follows a `take`, to its next: its **compute** is the time its

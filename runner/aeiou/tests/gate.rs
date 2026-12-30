@@ -293,3 +293,23 @@ fn a_stopped_instances_changes_are_judged_with() {
         assert_eq!(*status, Some(3), "{tag}: {out}");
     }
 }
+
+/// A constraint known after the run, failed: marked `invalid` it makes the run invalid, exit 1
+/// and a report that says so on every host; not marked, the run is valid and did not pass, exit
+/// 3 on rank 0 alone and no error in any report.
+#[test]
+fn a_constraint_failed_after_the_run_is_one_verdict_on_every_host() {
+    for (invalid, codes) in [(true, [1, 1]), (false, [3, 0])] {
+        let tag = format!("after-{invalid}");
+        let dir = crate::common::tmpdir("gate", &tag);
+        let lock = case(&dir, json!([{"text": "late", "expr": {"le": [{"result": "group.slow.p99_s"}, 0.0]}, "invalid": invalid}]));
+        let res = crate::common::results("gate", &tag);
+        let r = ranks_of(&dir, &res, 2, &[], &strs(&lock));
+        assert_eq!([r[0].0, r[1].0], codes.map(Some), "{tag}: {}\n{}", r[0].1, r[1].1);
+        for f in ["report.json", "rank-1.report.json"] {
+            let doc: Value = serde_json::from_slice(&std::fs::read(res.run().join(f)).unwrap()).unwrap();
+            assert_eq!(doc["verdict"]["ok"], !invalid, "{tag} {f}: {}", doc["verdict"]);
+        }
+        assert_eq!(r[1].1.contains("constraint(s) not met after the run that make it invalid: late"), invalid, "{tag}: {}", r[1].1);
+    }
+}

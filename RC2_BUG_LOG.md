@@ -575,3 +575,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It hands over what it has.
 - **Evidence:** `a_stopped_instances_changes_are_judged_with` said "1 illegal", the run invalid,
   before (sync, one host); it passes after for sync and io_uring, one host and two.
+
+## 50. A constraint that made a run invalid was told to rank 0 alone
+
+- **Where:** `runner/aeiou/src/main.rs`.
+- **Found by:** Review of the verdict's order.
+- **Defect:** Rank 0 sent the verdict before it judged the constraints known only after the run,
+  so the other hosts reported a good run.
+- **Fix:** The verdict is sent after them.
+- **Evidence:** The hosts' exit codes and reports disagreed before and agree after. Exit 3, a
+  valid run that did not pass, stays rank 0's alone, as documented.

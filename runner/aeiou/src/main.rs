@@ -2643,9 +2643,13 @@ fn run_connected(
             };
             match judged.and_then(|()| verdict(out, &merged)) {
                 Ok(()) => {
-                    // a run that did not pass is a valid run: the other hosts pass, rank 0 says why
-                    s.finish(true, merged.stats.fingerprint, None);
-                    after(out, doc, &merged)
+                    // the other hosts hear the verdict once the constraints known after the run
+                    // are judged too: one marked `invalid` makes the run invalid on every host
+                    // (RC2); a run that did not pass is a valid run: they pass, rank 0 says why
+                    let r = after(out, doc, &merged);
+                    let invalid = r.as_ref().err().filter(|e| e.downcast_ref::<run::DidNotPass>().is_none()).map(|e| format!("{e:#}"));
+                    s.finish(invalid.is_none(), merged.stats.fingerprint, invalid);
+                    r
                 }
                 Err(e) => {
                     s.finish(false, merged.stats.fingerprint, Some(format!("{e:#}")));
