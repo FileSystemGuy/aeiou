@@ -800,6 +800,9 @@ fn check(root: &str, format: &str) -> Result<String> {
     if root.is_empty() {
         bail!("an object log needs --root BUCKET[/PREFIX]");
     }
+    if let Some((_, rest)) = root.split_once("://") {   // a bucket's name has no colon
+        bail!("--root {root}: an object log's root is BUCKET[/PREFIX], not the endpoint's URL{}", if root.starts_with("s3://") { format!(": --root {rest}") } else { String::new() });
+    }
     Ok(root.to_string())
 }
 

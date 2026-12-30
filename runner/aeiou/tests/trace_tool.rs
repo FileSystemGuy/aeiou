@@ -217,6 +217,12 @@ fn object_logs_take_one_bucket_root() {
     let o = tool(&["metrics", s(&f), "--root", "no-such-bucket"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(text(&o).1.contains("no request under --root no-such-bucket ("), "{}", text(&o).1);
+    // the endpoint's URL, as the capture took it, is no bucket's name (RC5: "no request under" it, and no more)
+    for sub in ["metrics", "digest"] {
+        let o = tool(&[sub, s(&f), "--root", "s3://a-bucket/files", "-o", "/dev/null"]);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(text(&o).1.contains("--root s3://a-bucket/files: an object log's root is BUCKET[/PREFIX], not the endpoint's URL: --root a-bucket/files"), "{sub}: {}", text(&o).1);
+    }
 
     let d = tmp("objectlog");
     let out = d.join("t.jsonl");

@@ -1163,3 +1163,13 @@ A fix that moves a published number is not here until the user has accepted it.
   ends at 1.20 claimed 1.20.0, and one that begins at 3.0.0 did not claim 3.0.
 - **Fix:** Trailing zeros count for nothing in the comparison.
 - **Evidence:** The test failed before (no record for 3.0) and passes after.
+
+## 98. An object log given the endpoint's URL as its root said only that nothing matched
+
+- **Where:** runner/aeiou/src/objectlog.rs, check
+- **Found by:** A run on MinIO captured and exported.
+- **Defect:** The capture takes --endpoint s3://BUCKET and the other tools --root BUCKET; with
+  --root s3://BUCKET they said `no request under --root` and not why.
+- **Fix:** Refused with the form the root takes and the root to give.
+- **Evidence:** The test's new lines failed before (`no request under --root s3://bkt`, nothing
+  more) and pass after, for metrics and digest.

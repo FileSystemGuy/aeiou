@@ -667,7 +667,7 @@ directory it filters (`list_prefix_partial`), and a listing without a delimiter,
 answers with every key below the prefix where the engine lists one level, counted under
 `list_recursive`; a multipart upload an open
 at its start, a write per part, and a close at its completion. A lane is a client host,
-since the log knows no thread; `--root` is `BUCKET[/PREFIX]`, one, and requests outside it
+since the log knows no thread; `--root` is `BUCKET[/PREFIX]`, one, no `s3://` before it, and requests outside it
 are counted and left out, as are the requests with no call of the engine behind them
 (bucket operations, copies), by name under `notes`. The exported trace file of an object
 log is an ordinary trace file: the `trace` node runs it against the declared endpoint.
