@@ -1498,3 +1498,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library: (note, warning) = (false,
   true) for a single capture. Green over a capture and a set, whole and not. Every committed
   capture is complete: no committed file moves.
+
+## 128. strace -yy made each new connection cost milliseconds
+
+- **Where:** capture.rs strace_line, and every line documented
+- **Found by:** Review: a client of a connection a request
+- **Defect:** For a socket's address, which no reader uses, strace lists every TCP socket of the
+  host at each new one.
+- **Fix:** -y in the line. History: -yy was taken on 2026-10-01 for the path behind descriptors
+  (DESIGN_REVIEW 3.42), which -y prints too; an SCM_RIGHTS descriptor is known by its path;
+  fd_arg drops what -yy adds. The one capture of both compared line by line differs in socket
+  and device descriptions alone.
+- **Evidence:** 300 connections, before 5.39 ms each, after 1.68 (review, quiet: 19 against 3.3;
+  87 against 4.5 with 20,000 idle sockets). The line's unit test; the readers' tests of -yy text
+  stay and pass.

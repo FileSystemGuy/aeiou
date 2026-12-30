@@ -3421,7 +3421,7 @@ pub fn nothing_counted(roots: &[String], narrowed: &[&str], seen: Seen) -> Strin
     let why = if seen.calls > 0 {
         "check --root{} against the paths the trace shows"
     } else {
-        "not an strace (strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,... -o FILE)"
+        "not an strace (strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,... -o FILE)"
     };
     format!("no call under --root {} ({} line(s) read, {} parsed as strace calls): {}", roots.join(", "), seen.lines, seen.calls, why.replace("{}", &given))
 }

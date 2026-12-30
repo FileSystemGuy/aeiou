@@ -40,7 +40,7 @@ after checking the node, and keeps the record of the capture beside the trace; o
 with
 
 ```
-strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>
+strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>
 ```
 
 Start the command under `strace`, never attach to it running (`strace -p`): a descriptor
@@ -51,8 +51,10 @@ Add `%network` to `-e trace=` when the application passes descriptors over a soc
 `-f` follows threads and children; `--seccomp-bpf` (strace 5.3 and later) stops a thread only
 at the calls traced, where `strace -f` otherwise stops it at every call, traced or not (3.6
 times slower without it on a microbenchmark, `DESIGN_REVIEW.md` §3.96; the trace is the same,
-and where the filter cannot be installed `strace` proceeds without it); `-yy` puts the path behind every descriptor on the
-line, which is how a call is known to be on the storage under test; `%process` records the
+and where the filter cannot be installed `strace` proceeds without it); `-y` puts the path behind every descriptor on the
+line (not `-yy`, which adds a socket's addresses, that no reader uses, by asking the kernel for
+all of the host's sockets at each new one, and on NFS a GETATTR at each READ; a trace made with
+it reads the same), which is how a call is known to be on the storage under test; `%process` records the
 `clone`s, so descriptor tables and process trees are followed; the AIO calls are named
 because `strace` classes none of them in `%desc`, and without them every libaio read and
 write is lost (a context `io_setup` made and no `io_submit` named is noted,
@@ -69,7 +71,7 @@ one at 32 elements and the requests of a larger `io_submit`, the results of an
 whole, and `-s 0` no call's bytes (a read's, a write's, a `sendto`'s: `""...`), where strace
 otherwise prints the first 32 of each, so neither a password on a command line, a token in
 the environment, nor a credentials file read, nor a header sent, reaches the trace; no reader
-uses either (paths, `-yy`'s, and arrays are printed whole). A trace that prints them is
+uses either (paths, `-y`'s, and arrays are printed whole). A trace that prints them is
 noted (`execve_arguments_printed`, `buffer_contents_printed`, counted by call, with
 `trace_may_hold_secrets` saying not to send it), and `metrics` and `digest` warn on standard
 error once their output is written; the trace's digest holds none of it. `-ttt -T` are needed
@@ -98,7 +100,7 @@ incomplete: its calls are counted from position 0, `export` writes an open of it
 use (`"synthesized": true`, its flags `RDONLY`, `WRONLY`, or `RDWR` as the calls on it read
 and write) so a `trace` node replays them, the header lists each such open
 (`missing_opens`), and `export`, `digest`, and `metrics` print a warning on standard error
-naming them, and go on. A descriptor with no path to open (a trace without `-yy`) is left
+naming them, and go on. A descriptor with no path to open (a trace without `-y`) is left
 out, noted by name; after an `fchdir` to one, relative paths are left out too, as they are
 where the trace has named no working directory (`relative_paths_skipped`; `-y` names it at
 `AT_FDCWD`, and since 2026-12-30 it is the directory of the calls that print none, `rename("a", "b")`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
@@ -385,7 +387,7 @@ comparison after the fit and a re-run with answers read it again.
 Start *COMMAND* under a trace and write the capture directory (`-o DIR`): `trace.txt`, the
 strace text every other subcommand reads (`aeiou-trace metrics DIR/trace.txt --root ...`),
 and `capture.json`, the record of what was captured and how (FILES). The source is strace,
-`strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=...,%network,... -o DIR/trace.txt --
+`strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=...,%network,... -o DIR/trace.txt --
 COMMAND`, the line above with `%network` always (an owner cannot know whether descriptors
 pass over a socket), or eBPF (below); `--source auto` takes eBPF where this binary can load
 its probes and strace elsewhere, and says why. The command
@@ -422,7 +424,7 @@ one at its return. A probe cannot make the application wait, so it costs a fract
 strace's stop per call, and a ring buffer (`--buffer`, 256 MiB by default) holds the records
 until a reader thread copies them to `DIR/syscalls.bin`; when the buffer is full the records
 are lost, counted per CPU with their times. After the command, the records are converted to
-`trace.txt` in strace's own lines (`-f -ttt -T -yy`: unfinished and resumed calls, each
+`trace.txt` in strace's own lines (`-f -ttt -T -y`: unfinished and resumed calls, each
 descriptor's path from the opens, `dup`s, forks, `chdir`s, and `exec`s before it, `+++` lines
 at each thread's end), so every subcommand reads it unchanged; what the readers never use is
 printed as the address strace prints when it cannot read a buffer (a read's bytes, a `stat`'s
@@ -1244,7 +1246,7 @@ Measure a trace of the application, measure the abstract at its fitted parameter
 the abstract against three other seeds of itself:
 
 ```
-strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt python train.py /mnt/data/train
+strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt python train.py /mnt/data/train
 aeiou-trace metrics trace.txt --root /mnt/data -o trace.metrics.json
 aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed 1 --metrics-json abstract.metrics.json
 for s in 2 3 4; do aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --seed $s --metrics-json self$s.json; done

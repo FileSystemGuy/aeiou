@@ -9685,6 +9685,15 @@ Not built in phase 3: the `sudo -n` helper (phase 3b); the request heads by upro
 faults, and `io_uring` (phase 4); aarch64 run only in the release's build (its tests run when
 an aarch64 CI job exists).
 
+*(2026-12-30: the strace line has `-y`, no longer `-yy`. `-yy` was taken on 2026-10-01 for the
+path behind each descriptor (§3.42), which `-y` prints too; what `-yy` adds, a socket's protocol
+and addresses and a device's numbers, no reader ever used (`fd_arg` drops them; a descriptor
+received by `SCM_RIGHTS` is known by its path, which both print). It cost the application: for a
+socket's address strace 6.8 asks the kernel for every TCP socket of the host, once for each new
+one. One request a connection, `-y` against `-yy`: 3.3 and 19 ms on a quiet host, 4.5 and 87
+with 20,000 idle sockets. And it is `-yy` that put a GETATTR beside each READ on NFS (§3.53).
+Traces made with `-yy` read the same.)*
+
 ### 3.97 No secret in a capture: capture less, not scrub after (brief item 62; designed and approved by the user 2026-11-04, built the same day)
 
 **How it came up.** Queued by the user on 2026-11-03 (brief item 62). A capture is sent to

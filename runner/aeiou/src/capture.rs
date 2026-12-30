@@ -135,9 +135,12 @@ pub const NOT_SEEN_EBPF: [&str; 4] = [
 /// `-e verbose=!execve,execveat` prints execve's argument list and environment as their
 /// addresses (as the eBPF converter does) and `-s 0` no call's bytes, so neither a secret in
 /// them nor anything a read or a write carries reaches the trace (brief item 62,
-/// `DESIGN_REVIEW.md` §3.97); paths, `-yy`'s, and arrays are printed whole.
+/// `DESIGN_REVIEW.md` §3.97); paths, `-y`'s, and arrays are printed whole. `-y` and not
+/// `-yy` (since 2026-12-30): for a socket's address, which no reader uses, strace asks the kernel
+/// for all of the host's sockets, at each new one, 19 ms a connection against 3, and 87 beside
+/// 20,000 idle sockets; and `-yy` looks at each descriptor it prints, a GETATTR a READ on NFS.
 pub fn strace_line() -> Vec<String> {
-    ["strace", "-f", "--seccomp-bpf", "-ttt", "-T", "-yy", "-v", "-e", "verbose=!execve,execveat", "-s", "0", "-e", TRACE_SET].iter().map(|s| s.to_string()).collect()
+    ["strace", "-f", "--seccomp-bpf", "-ttt", "-T", "-y", "-v", "-e", "verbose=!execve,execveat", "-s", "0", "-e", TRACE_SET].iter().map(|s| s.to_string()).collect()
 }
 
 pub const REDACTED: &str = "<redacted>";
@@ -2037,7 +2040,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         "not_seen": not_seen,
         "requests": requests,
         "anchors": anchors,
-        "mountstats": "not taken: a traced run's wire counts are not the application's (strace -yy adds a GETATTR to each READ); take them from an untraced run",
+        "mountstats": "not taken: a traced run's wire counts are not the application's (the tracer's own calls are among them, and the application is slower); take them from an untraced run",
         "clock": clock,
         "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
         "waivers": waivers,
@@ -2547,6 +2550,8 @@ mod tests {
     fn the_strace_line_prints_no_argument_list_environment_or_bytes() {
         let l = strace_line();
         assert_eq!(&l[..3], ["strace", "-f", "--seccomp-bpf"]);
+        // paths, and not -yy: it lists every socket of the host at each new connection
+        assert!(l.contains(&"-y".to_string()) && !l.contains(&"-yy".to_string()), "{l:?}");
         // -v for whole arrays, but execve's lists as addresses and every string's bytes cut at 0
         for w in [["-v", "-e"], ["-e", "verbose=!execve,execveat"], ["-s", "0"], ["-e", TRACE_SET]] {
             assert!(l.windows(2).any(|p| p == w), "{w:?}: {l:?}");

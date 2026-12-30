@@ -764,7 +764,7 @@ text, says `"source": "ebpf"`; the digest's notes add `capture`, the source and 
 capture waived. A record of another trace says nothing of it.
 
 ```
-strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>
+strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>
 aeiou-trace metrics trace.txt --root /mnt/data [--exclude GLOB]… [--metrics-block BYTES]
             [--instance-root PID]… [--chain-gap-us US] [--cwd DIR] -o trace.metrics.json
 aeiou dry-run x.ast.json --replicas 1 --params-file fitted.params.json --metrics-json abstract.metrics.json
@@ -778,7 +778,8 @@ descriptor an open at its first use, `"synthesized": true`, and every tool readi
 that the trace is incomplete, naming the opens, `DESIGN_REVIEW.md` §3.92); `%network` where
 descriptors pass over a socket; `-f` (threads and children), `--seccomp-bpf` (a thread stopped
 only at the calls traced, not at every call; the same trace, 3.6 times faster on a
-microbenchmark, `DESIGN_REVIEW.md` §3.96), `-yy` (the path behind every descriptor,
+microbenchmark, `DESIGN_REVIEW.md` §3.96), `-y` (the path behind every descriptor; not `-yy`, whose socket
+addresses no reader uses and cost milliseconds a connection, though its traces read the same,
 which is how a call is known to be on the storage under test), `%process` (the `clone`s,
 so descriptor tables and process trees are followed; without it a thread that uses a
 descriptor it did not open is attached to the table that has that descriptor and path, and
@@ -820,7 +821,7 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   file description, tracked from `open`, `lseek`, and the bytes each call moved, shared by
   `dup`ed descriptors, by threads, and across `fork`, and kept whatever the file's name
   does while it is open: a rename of it, of a directory above it, or over it, an exchange, an
-  unlink (2026-12-29, RC2 review: the name `-yy` prints after a rename was taken for a file
+  unlink (2026-12-29, RC2 review: the name `-y` prints after a rename was taken for a file
   the trace showed no open of, at position 0). A file renamed out of the roots is outside them
   from there on, whether the trace prints its descriptors' paths or not; one opened outside
   and renamed in gets a synthesized open, its calls exported positioned. An `O_APPEND` write goes to the end

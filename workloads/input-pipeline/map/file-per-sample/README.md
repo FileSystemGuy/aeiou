@@ -74,7 +74,7 @@ stands behind its values, and it waits for a use case, a real job on an accelera
 ```
 C=cases/imagefolder-jpeg                              # from this directory
 python kit/mkcorpus.py /srv/export/corpus 3200        # behind the server
-strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%network,%process,io_setup,io_submit,io_getevents,io_pgetevents,io_destroy -o trace.txt \
+strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%network,%process,io_setup,io_submit,io_getevents,io_pgetevents,io_destroy -o trace.txt \
     python kit/train.py /mnt/nfs/corpus/train 16 2 2  # through the mount
 aeiou-trace metrics trace.txt --root /mnt/nfs/corpus -o $C/captures/2026-10-01/trace.metrics.json
 aeiou dry-run file_per_sample.ast.json --replicas 1 \

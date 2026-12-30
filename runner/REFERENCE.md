@@ -3190,7 +3190,7 @@ both sides. It is never CLOSED (`PROJECT_BRIEF.md` §8), it declares no dataset 
 namespace, and it is one process of the application on one host.
 
 ```
-strace -f --seccomp-bpf -ttt -T -yy -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>        # the application
+strace -f --seccomp-bpf -ttt -T -y -v -e 'verbose=!execve,execveat' -s 0 -e trace=%file,%desc,%process,sync,msync,madvise,munmap,mremap,mlock,mlock2,io_setup,io_submit,io_getevents,io_pgetevents,io_cancel,io_destroy -o trace.txt <command>        # the application
 aeiou-trace export trace.txt --root /mnt/data -o app.jsonl                       # prints the sha256
 # in the abstract: w.trace("app.jsonl", "<sha256>") in an actor with count=1
 aeiou dry-run app.ast.json --replicas 1 --metrics-json node.json     # equals `aeiou-trace metrics trace.txt`
@@ -3405,7 +3405,7 @@ memory).
 
 ### The capture's text and its `aeiou_` records (2026-11-04)
 
-The trace an `aeiou-trace capture` writes (`trace.txt`) is strace's text, `-f -ttt -T -yy`,
+The trace an `aeiou-trace capture` writes (`trace.txt`) is strace's text, `-f -ttt -T -y`,
 extended by records strace never prints (`DESIGN_REVIEW.md` §3.98), so the strace source's
 trace is a subset of the eBPF source's and every reader takes either. A trace that holds them
 begins with a header line every strace reader skips:
@@ -3418,7 +3418,7 @@ A record keeps strace's line form, `TID TIME NAME(ARGS) = RET`, with no `<durati
 `aeiou_fault`'s; its name
 begins `aeiou_`; every argument is `key=value`, in the order the record kind gives, never read by
 position; a value is an integer, a hexadecimal `0x...`, a flag set as strace prints one
-(`O_RDONLY|O_CLOEXEC`), a C-escaped quoted string, a descriptor as `-yy` prints it (`7</d/a>`,
+(`O_RDONLY|O_CLOEXEC`), a C-escaped quoted string, a descriptor as `-y` prints it (`7</d/a>`,
 `AT_FDCWD</w>`), or `?` for what the trace cannot know. A reader skips a record of a kind it
 does not know, noted by name (`not_counted:aeiou_KIND`), and notes a header of a format newer
 than its own (`trace_format_newer`). Format 1's kinds, written by the eBPF source when the

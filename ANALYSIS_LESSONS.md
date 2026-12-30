@@ -21,7 +21,9 @@ never deleted, so the next reader sees that it was tried.
 `strace -yy` looks at every descriptor it prints, and on NFS that adds about one GETATTR per
 READ: the `np.load` capture gave 561 READs and 559 GETATTRs under `-f -yy`, against 561 and 10
 untraced (2026-10-02). The same thing explained extra WRITEs on the LMCache shared-store pair
-(235 traced, 188 untraced). Say which run each count came from. *DR §3.53, §3.44.*
+(235 traced, 188 untraced). Say which run each count came from. *DR §3.53, §3.44.* Since
+2026-12-30 the capture's line has `-y`, which gives the same paths without them (561 and 6 in
+the same table), and without `-yy`'s listing of every socket of the host at each new connection.
 
 1.2. **Run strace with `--seccomp-bpf`.** Without it, a DiskANN build with 20 OpenMP threads did
 1/16 of its PQ training in 20 minutes; with it, the whole build took 407 s, against 161 s
