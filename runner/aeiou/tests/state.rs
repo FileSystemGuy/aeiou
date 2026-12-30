@@ -1426,3 +1426,26 @@ fn a_state_moved_to_another_compression_is_written_again() {
     holds(&moved, &table(&p));
 }
 
+/// A dirty state an earlier aeiou made of instances that share names is reset, the run's order log
+/// gone or cut (RC3 review: "no entry found for key").
+#[test]
+fn a_dirty_state_of_an_earlier_aeiou_is_reset() {
+    let p = plan_of(&sharing(), 2, &[]);
+    let root = common_tmp("earlierdirty");
+    let run = common_tmp("earlierrun");
+    std::fs::create_dir_all(run.join("order")).unwrap();
+    for a in 0..2 {
+        std::fs::write(aeiou::order::path(&run.join("order"), "gpu", a), format!("aeiou-order 2 gpu {a}\n0")).unwrap();
+    }
+    for dir in ["/nowhere", run.to_str().unwrap()] {
+        make(&p, &root);
+        let mut old = manifest(&root);
+        old["aeiou_state"] = json!(1);
+        std::fs::write(root.join("kv").join(state::MANIFEST), old.to_string()).unwrap();
+        std::fs::write(root.join("kv").join(state::DIRTY), json!({ "run": dir }).to_string()).unwrap();
+        make(&p, &root);
+        holds(&root, &table(&p));
+        assert!(!root.join("kv").join(state::DIRTY).exists());
+    }
+}
+

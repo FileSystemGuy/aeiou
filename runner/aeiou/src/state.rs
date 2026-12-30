@@ -916,6 +916,17 @@ fn model_of_plan<'a>(loaded: &'a crate::Loaded, plan: &Value) -> Result<&'a Mode
     Ok(model)
 }
 
+/// Whether `state` is what an earlier aeiou made of instances that share names, which is in no table:
+/// every name an instance's own history leaves is believed to be there, and no file as it should be.
+fn made_earlier(loaded: &crate::Loaded, state: &Value) -> Result<bool> {
+    Ok(state["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model_of_plan(loaded, &state["plan"])?)?)
+}
+
+/// `plan`'s key of the table of what `state` left, of the instances of `split`.
+fn table_key(state: &Value, split: Split, earlier: bool) -> (String, Split) {
+    (format!("{}{}", state["plan"], if earlier { " earlier" } else { "" }), split)
+}
+
 /// The run's directory a dirty marker names, and its order log.
 fn marked_run(dirty: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
     let run = dirty["run"].as_str().map(PathBuf::from);
@@ -1119,10 +1130,8 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
         }
         for state in states_of(m) {
             let (plan, split) = (&state["plan"], split_of(state, *shared, mine));
-            // what an earlier aeiou made of instances that share names is in no table: every name an
-            // instance's own history leaves is believed to be there, and no file as it should be
-            let earlier = state["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model_of_plan(loaded, plan)?)?;
-            let key = (format!("{plan}{}", if earlier { " earlier" } else { "" }), split);
+            let earlier = made_earlier(loaded, state)?;
+            let key = table_key(state, split, earlier);
             if !olds.contains_key(&key) {
                 let t = if *plan == ident && split == mine && !earlier {
                     want.clone()
@@ -1153,6 +1162,7 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
             let ran = &state_of_run(m)["plan"];
             let split = split_of(state_of_run(m), *shared, mine);
             let key = (ran.to_string(), split);
+            let old = &olds[&table_key(state_of_run(m), split, made_earlier(loaded, state_of_run(m))?)];
             let mut logged = None;
             if let (false, Some(o)) = (planned, &order) {
                 logged = Some(named_by_run(model_of_plan(loaded, ran)?, &roots, split.0, split.1, split.2, o)?);
@@ -1171,7 +1181,7 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
                         "state root {}: the order log of the run that changed it does not tell all it did ({why}): every path the plan names is checked too, and a path only that run named past its log stays, read by nothing",
                         dir.display()
                     )?;
-                    names.iter().chain(&ran_names[&key]).chain(olds[&key].files.keys()).cloned().collect()
+                    names.iter().chain(&ran_names[&key]).chain(old.files.keys()).cloned().collect()
                 }
                 None if planned => ran_names[&key].clone(),
                 None => {
@@ -1181,7 +1191,7 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
                         dir.display(),
                         run.map(|r| r.join("order").display().to_string()).unwrap_or_else(|| "a directory the marker does not name".into())
                     )?;
-                    ran_names[&key].iter().chain(olds[&key].files.keys()).cloned().collect()
+                    ran_names[&key].iter().chain(old.files.keys()).cloned().collect()
                 }
             };
             named.extend(paths.into_iter().filter(|p| root_of(&roots, p) == Some(r.as_str())));

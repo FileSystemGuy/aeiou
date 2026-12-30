@@ -418,3 +418,12 @@ user has accepted it.
 - **Fix:** A change of it rewrites every file. A root an older aeiou mislabelled cannot be told:
   empty it, or move it to a third ratio and back.
 - **Evidence:** `0 written, 3 given their times only` before; the bytes of a fresh root after.
+
+## 42. Datagen panicked on a dirty state an earlier aeiou made
+
+- **Where:** `state.rs`, `made_earlier`, `table_key`.
+- **Found by:** Second reading of the planner and the state, states of v0.10.0 reset by main.
+- **Defect:** Round 1's bug 74's fix changed the table's keys, and the reset looked an old one
+  up: `no entry found for key`, exit 101.
+- **Fix:** An earlier manifest is known and made again.
+- **Evidence:** The panic before; reset, with the log gone or cut, after.
