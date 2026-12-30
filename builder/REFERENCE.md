@@ -1258,8 +1258,8 @@ summed over the values in order, where the Python summed over a set in its hash 
 two can differ in the last bit (held to 1e-12); a document of neither kind is refused naming
 both; and an object log's metrics are described as one (`minio-audit log of BUCKET/PREFIX`),
 where the Python described them as a dry run's with every field `None`. **The structure**, when
-both are digests, is new (§3.89's design, built as designed): templates paired by identical
-text, then `--pair A=B`, then shape (fields' kinds and widths, and the kinds of site) where
+both are digests, is new (§3.89's design, built as designed): templates paired by
+`--pair A=B` (a template in one pair, else refused), then identical text, then shape (fields' kinds and widths, and the kinds of site) where
 one template of each side has it; per pair the fields, per site and phase its kind and every
 verdict (a side's undecided verdict not compared, its owner's asserted answer compared in its
 place and labelled an assertion), the op kinds, the kinds of its `space` where either side

@@ -687,7 +687,7 @@ fn shape(doc: &Value, t: &Value) -> (Vec<(String, i64)>, Vec<String>) {
 }
 
 /// The structure of digest `a` (the application's) against digest `b` (the run's): templates
-/// paired by identical text, then by `pairs` (A's text, B's text), then by shape where one of
+/// paired by `pairs` (A's text, B's text), then by identical text, then by shape where one of
 /// each side has it.
 pub fn structure(a: &Value, b: &Value, pairs: &[(String, String)]) -> Result<Structure> {
     let empty = Vec::new();
@@ -706,6 +706,9 @@ pub fn structure(a: &Value, b: &Value, pairs: &[(String, String)]) -> Result<Str
         }
         if !tb.iter().any(|t| text_of(t) == y) {
             return Err(anyhow!("--pair {x}={y}: B has no template `{y}`"));
+        }
+        if pairs.iter().find(|(k, _)| k == x).is_some_and(|(_, first)| first != y) {
+            return Err(anyhow!("--pair {x}={y}: A's `{x}` is paired twice"));
         }
     }
     let mut partner: Vec<Option<(usize, &'static str)>> = vec![None; ta.len()];

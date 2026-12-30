@@ -228,3 +228,13 @@ A fix that moves a published number is not here until the user has accepted it.
   it at, as export does.
 - **Evidence:** Red: distinct bytes 1400 for 2400; 15 of 60 random abstracts differed. Green;
   150 of 150 agree. No committed abstract appends.
+
+## 20. `compare --pair` given one template of A twice dropped the second without a word
+
+- **Where:** runner/aeiou/src/compare.rs (structure)
+- **Found by:** Review, second pass: the structure half of compare
+- **Defect:** A template of A given two of B's was compared with the first, the second dropped
+  without a word; B's given twice was refused.
+- **Fix:** Refused in the same words. The man page and reference now say --pair goes before
+  identical text, as it does.
+- **Evidence:** Red: exit 0 and no word. Green.

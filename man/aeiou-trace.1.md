@@ -206,7 +206,7 @@ a backend issues the abstract's calls.
 **Structure**, when both are digests, by equality. *B*'s own I/O is set aside first and
 listed: a name beginning `.aeiou` (no workload name may, V13) and a template of the root that
 is only stats; the runner's checks before the gate (a `stat` of a dataset's file) are not, and
-show on an strace of `aeiou run`. Templates pair by identical text, then by `--pair`, then by
+show on an strace of `aeiou run`. Templates pair by `--pair`, then by identical text, then by
 shape (the same fields with the same kinds and widths, and the same kinds of site) where one
 template of each side has it. A template of *A* that nothing pairs is a difference; one of *B*
 is listed. Per pair, each aspect is `same`, `DIFFERENT`, `not compared`, or `shown`: the fields
@@ -850,8 +850,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - **--pair** *A*`=`*B*
 
   Pair *A*'s template *A* with *B*'s template *B*, written as the digests write them
-  (`train/{a:05}.npz`), when neither their text nor their shape pairs them. Repeatable; two
-  digests only.
+  (`train/{a:05}.npz`), when neither their text nor their shape pairs them. Repeatable, a
+  template in one pair only; two digests only.
 - **--json**
 
   Print the comparison as one JSON document (`aeiou_compare: 1`): `a` and `b` (path and

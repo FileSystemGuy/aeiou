@@ -250,6 +250,23 @@ fn templates_pair_by_text_then_by_hand_then_by_shape() {
     assert_eq!((code, err.as_str()), (1, "aeiou-trace compare: --pair pairs the templates of two digests, and B is a metrics document\n"));
 }
 
+/// A template of A given two of B's is refused, as one of B's given twice is: the second was
+/// dropped without a word.
+#[test]
+fn a_template_paired_by_hand_twice_is_refused() {
+    let d = crate::common::tmpdir("compare-tool", "pair-twice");
+    let (sn, t, v) = (names("s", 28), names("t", 28), names("v", 28));
+    let a = digest(&d, "a", &reads(100, &sn, false), &[]);
+    let mut theirs = reads(100, &t, false);
+    theirs.extend(reads(100, &v, false));
+    let b = digest(&d, "b", &theirs, &[]);
+    let (st, sv) = ("s/{a:03}.npz=t/{a:03}.npz", "s/{a:03}.npz=v/{a:03}.npz");
+    let (code, out, err) = compare(&a, &b, &["--pair", st, "--pair", sv]);
+    assert_eq!((code, err.as_str()), (1, "aeiou-trace compare: --pair s/{a:03}.npz=v/{a:03}.npz: A's `s/{a:03}.npz` is paired twice\n"), "{out}");
+    // the same pair said twice is one
+    assert_eq!(compare(&a, &b, &["--pair", st, "--pair", st]).0, 0);
+}
+
 /// A reader of standard error that goes away (`2>&1 | head`) is no failure either (stage B,
 /// 2026-12-17: `compare`'s closing line to a closed pipe panicked, status 101): the tool says
 /// what it can, keeps its own status, and with standard output gone too exits a quiet 141.
