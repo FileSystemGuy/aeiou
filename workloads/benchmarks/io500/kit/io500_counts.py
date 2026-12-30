@@ -136,14 +136,26 @@ FIND_NAMES = {"ior_easy": (("transfers", "transfers"), ("xfer", "xfer")), "ior_h
               "mdtest_easy": (("easy_items", "items"),), "mdtest_hard": (("hard_items", "items"),)}
 
 
-def counts(res):
-    """{abstract: values} and the ranks, over the phases that ran."""
+# the phases a suite's counts come from, {the abstract whose counts they are: the phase as IO500 names it}
+STANDARD = {"ior_easy": "ior-easy", "ior_hard": "ior-hard", "mdtest_easy": "mdtest-easy", "mdtest_hard": "mdtest-hard",
+            "find": "find", "ior_easy_rnd4k": "ior-rnd4K-easy-read"}
+SUITES = {"suite": STANDARD, "suite_extended": {**STANDARD, "md_workbench": "mdworkbench", "find_easy": "find-easy", "find_hard": "find-hard"}}
+
+
+def writes(res):
+    """{abstract: values} and {phase: ranks} of the phases that write, those that ran."""
     got, ranks = {}, {}
     for phase, read in (("ior-easy", ior), ("ior-hard", ior), ("mdtest-easy", mdtest), ("mdtest-hard", mdtest),
                         ("md-workbench", lambda res, _: mdworkbench(res))):
         r = read(res, phase)
         if r is not None:
             ranks[phase], got[phase.replace("-", "_")] = r
+    return got, ranks
+
+
+def counts(res):
+    """{abstract: values} and the ranks, over the phases that ran."""
+    got, ranks = writes(res)
     if not got:
         raise Refused(f"{res}: no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result file")
     for csv, ast, needs in FINDS:
@@ -160,9 +172,9 @@ def counts(res):
         ranks["ior-rnd4K-easy-read"] = int(_one(t, r"^tasks\s*:\s*(\d+)", name, "'tasks'").group(1))
         reads = int(_one(t, r"stonewalling pairs accessed min: \d+ max: (\d+)", name, "'stonewalling pairs accessed'").group(1))
         got["ior_easy_rnd4k"] = {**got["ior_easy"], "reads": reads}
-    if all(k in got for k in ("ior_easy", "ior_hard", "mdtest_easy", "mdtest_hard", "find", "ior_easy_rnd4k")):
+    if all(k in got for k in STANDARD):
         got["suite"] = {**got["find"], "reads": got["ior_easy_rnd4k"]["reads"]}
-        if all(k in got for k in ("md_workbench", "find_easy", "find_hard")):
+        if all(k in got for k in SUITES["suite_extended"]):
             mdw = got["md_workbench"]
             got["suite_extended"] = {**got["suite"], "precreate": mdw["precreate"], "per_round": mdw["per_round"]}
     if len(set(ranks.values())) > 1:

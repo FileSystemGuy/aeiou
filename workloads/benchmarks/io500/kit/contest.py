@@ -121,16 +121,34 @@ def io500_config(base, resultdir, *, counts=None):
     c["global"]["timestamp-datadir"] = "FALSE"
     if counts is not None:
         c["debug"]["stonewall-time"] = str(UNREACHED)
-        c["ior-easy"]["blockSize"] = str(counts["transfers"] * counts["xfer"])
-        c["ior-easy"]["transferSize"] = str(counts["xfer"])
-        c["ior-hard"]["segmentCount"] = str(counts["segments"])
-        c["mdtest-easy"]["n"] = str(counts["easy_items"])
-        c["mdtest-hard"]["n"] = str(counts["hard_items"])
+        if "transfers" in counts:                 # a phase the configuration switches off has no count (arm_counts)
+            c["ior-easy"]["blockSize"] = str(counts["transfers"] * counts["xfer"])
+            c["ior-easy"]["transferSize"] = str(counts["xfer"])
+        for section, key, name in (("ior-hard", "segmentCount", "segments"), ("mdtest-easy", "n", "easy_items"), ("mdtest-hard", "n", "hard_items")):
+            if name in counts:
+                c[section][key] = str(counts[name])
         if "precreate" in counts:
             c["mdworkbench"]["precreatePerSet"] = str(counts["precreate"])
             c["mdworkbench"]["filesPerProc"] = str(counts["per_round"])
         c["ior-rnd4K-easy-read"]["run"] = "FALSE"
     return c
+
+
+def arm_counts(results, extended, aeiou):
+    """The counts the other arms run, from the result files of IO500's first round. aeiou's suite needs every
+    phase of the mode; without its arm, the counts of the phases that ran, a phase switched off being off in both."""
+    if aeiou:
+        name = "suite_extended" if extended else "suite"
+        got, _ = io500_counts.counts(results)
+        if name not in got:
+            lacking = [phase for k, phase in io500_counts.SUITES[name].items() if k not in got]
+            raise Refused(f"{results}: no result file of {', '.join(lacking)}: the aeiou arm's {name} needs every phase's")
+        return got[name]
+    got, _ = io500_counts.writes(results)
+    counts = {name: got[k][src] for k, names in io500_counts.FIND_NAMES.items() if k in got for name, src in names}
+    if extended and "md_workbench" in got:
+        counts.update({k: got["md_workbench"][k] for k in ("precreate", "per_round")})
+    return counts
 
 
 def parse_summary(text):
@@ -320,6 +338,8 @@ def unfollowed(cfg, extended, ranks):
     for s in ["global", *parents, *phases]:
         check(s, "api" if s == "global" else "API", lambda v: v.upper() == "POSIX",
               "it runs POSIX with none of its options, buffered, under the API the suite declares (`sync`)")
+    for s in (*parents, *phases):
+        check(s, "run", truthy, "the suite runs every phase")
     check("global", "io-buffers-on-gpu", off, "its buffers are the host's memory")
     check("global", "dataPacketType", lambda v: v == "timestamp", "it writes IOR's `timestamp` words")
     check("ior-easy", "filePerProc", truthy, "it writes a file a rank")
@@ -330,6 +350,7 @@ def unfollowed(cfg, extended, ranks):
     if "mdworkbench" in parents:
         check("mdworkbench", "waitingTime", lambda v: float(v) == 0, "it never waits between operations")
     for s in (p for p in phases if p in FIND):
+        check(s, "external-script", lambda v: False, "it walks as pfind does, and is sized from pfind's result file")
         check(s, "nproc", lambda v: int(v) == ranks, f"every one of its ranks walks, {ranks} here")
         check(s, "pfind-parallelize-single-dir-access-using-hashing", off, "one rank reads a directory")
     return out
@@ -545,8 +566,7 @@ def main(argv=None):
                 print(f"round {k + 1}: {arm}", flush=True)
                 got[arm] = run_arm(a, arm, hosts, a.out / f"round-{k + 1}" / arm, cfg, extended, counts, datadir, binaries)
                 if counts is None and arm == "io500":
-                    c, _ = io500_counts.counts(a.out / f"round-{k + 1}" / arm / "results")
-                    counts = c["suite_extended" if extended else "suite"]
+                    counts = arm_counts(a.out / f"round-{k + 1}" / arm / "results", extended, "aeiou" in arms)
             rounds.append(got)
         summary = summarize(rounds, extended)
         meta = {"mode": a.mode, "hosts": hosts, "ranks": len(hosts) * a.ranks_per_host, "rounds": a.rounds, "counts": counts,

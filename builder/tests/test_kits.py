@@ -3063,6 +3063,43 @@ def test_contest_refuses_the_settings_aeious_arm_cannot_follow_before_any_arm(tm
     assert c.unfollowed(c.read_ini(tmp_path / "x.ini"), True, 2) == []
 
 
+def test_contest_refuses_a_phase_switched_off_before_any_arm(tmp_path, monkeypatch, capsys):
+    """The suite runs every phase of its mode, so with the aeiou arm `run = FALSE` on one, or a find by an external
+    script (which leaves no find.csv), is refused before IO500's arm runs; a phase of the other mode may be off."""
+    data = f"[global]\ndatadir = {tmp_path / 'data'}\n"
+    rc, ran = _contest_main(tmp_path, monkeypatch, data + "[find]\nrun = FALSE\n[ior-easy]\nrun = 0\n[mdtest-hard-read]\nrun = false\n")
+    err = capsys.readouterr().err
+    assert (rc, ran) == (1, [])
+    for s in ("[find] run = FALSE", "[ior-easy] run = 0", "[mdtest-hard-read] run = false"):
+        assert f"{s}: the aeiou arm cannot follow it: the suite runs every phase" in err, err
+    rc, ran = _contest_main(tmp_path, monkeypatch, data + "[find]\nexternal-script = /opt/find.sh\n")
+    assert (rc, ran) == (1, []) and "[find] external-script = /opt/find.sh: the aeiou arm" in capsys.readouterr().err
+    rc, ran = _contest_main(tmp_path, monkeypatch, data + "[find-easy]\nrun = FALSE\n[mdworkbench]\nrun = FALSE\n", results=RESULTS)
+    assert rc == 0 and ran == [("io500", None), ("io500-unverified", COUNTS), ("aeiou", COUNTS)], capsys.readouterr().err
+
+
+def test_contest_without_aeious_arm_takes_the_counts_of_the_phases_that_ran(tmp_path, monkeypatch, capsys):
+    """IO500's two arms alone do the same work whatever is off: the unverified arm is set at the counts there are."""
+    config = f"[global]\ndatadir = {tmp_path / 'data'}\n[find]\nrun = FALSE\n[ior-easy]\nrun = FALSE\n"
+    some = {k: v for k, v in RESULTS.items() if not k.startswith(("ior-easy", "ior-rnd4K", "find"))}
+    left = {"segments": 3, "easy_items": 4, "hard_items": 5}
+    for results in (some, {**some, "find.csv": RESULTS["find.csv"]}):       # find may walk what the other writes left
+        rc, ran = _contest_main(tmp_path, monkeypatch, config, "--arms", "io500,io500-unverified", results=results)
+        assert (rc, ran) == (0, [("io500", None), ("io500-unverified", left)]), capsys.readouterr().err
+        shutil.rmtree(tmp_path / "out")
+    c = _contest()
+    u = c.io500_config(c.read_ini(tmp_path / "x.ini"), "/res", counts=left)
+    assert u["ior-hard"]["segmentCount"] == "3" and "blockSize" not in u["ior-easy"] and u["ior-easy"]["run"] == "FALSE"
+
+
+def test_contest_names_the_phases_that_left_no_counts(tmp_path, monkeypatch, capsys):
+    """An IO500 arm that ran without one of its phases (whatever the reason) stops the contest with the phases named."""
+    some = {k: v for k, v in RESULTS.items() if not k.startswith(("ior-rnd4K", "find"))}
+    rc, ran = _contest_main(tmp_path, monkeypatch, f"[global]\ndatadir = {tmp_path / 'data'}\n", results=some)
+    err = capsys.readouterr().err
+    assert rc == 1 and [x[0] for x in ran] == ["io500"] and "no result file of find, ior-rnd4K-easy-read" in err, err
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):

@@ -267,8 +267,8 @@ Before anything runs, the script checks:
   aeiou's own check of its results makes), so the aeiou arm is not refused after the others ran;
 - when the aeiou arm runs, the configuration holds no setting that arm cannot follow. It runs the
   suite's own calls, IO500's defaults: POSIX with no options, a file a rank in ior-easy, and so on.
-  An `API` with options (`POSIX --posix.odirect`) or `filePerProc = FALSE` would have the arms do
-  different work, so each such setting is named and refused. Without the aeiou arm nothing is.
+  An `API` with options (`POSIX --posix.odirect`), `filePerProc = FALSE`, or a phase switched off
+  (`run = FALSE`) would have the arms do different work, so each such setting is named and refused. Without the aeiou arm nothing is.
 
 It reports every problem at once and asks nothing. The output directory gets `contest.md` and
 `contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and

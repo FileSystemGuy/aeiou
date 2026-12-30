@@ -251,3 +251,13 @@ user has accepted it.
   with buffered aeiou, though the guide says that all do the same work.
 - **Fix:** Each is named and refused before any arm starts, when the aeiou arm is one of them.
 - **Evidence:** IO500's arm had started in the new test before; nothing starts after.
+
+## 25. A phase switched off in the configuration ended `contest.py` in a traceback after IO500's whole first arm
+
+- **Where:** `workloads/benchmarks/io500/kit/` `contest.py` `arm_counts`, `io500_counts.py`
+  `writes`.
+- **Found by:** The contest run with stand-in arms.
+- **Defect:** `run = FALSE` for a phase ended in `KeyError: 'suite'`.
+- **Fix:** Refused before any arm with the aeiou arm; without it the phases that ran are
+  counted.
+- **Evidence:** Three new tests fail before and pass after.
