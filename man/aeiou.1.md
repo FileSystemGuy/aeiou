@@ -894,7 +894,8 @@ turns it off, and the last one on the line wins.
   sees the one directory (rank 0 writes `gate.token` there and gives its value with the
   coordinator's welcome; each host reads it back and writes `rank-`*R*`.ready`, which rank 0
   reads before the gate opens), and on every host that the directory is apart from the
-  storage under test, against `--root` and each `--endpoint` directory: a file made in the
+  storage under test, against `--root` (unless endpoints place every dataset and namespace, which leaves
+  nothing of the run under it) and each `--endpoint` directory: a file made in the
   directory is linked into each root, and `EXDEV` says another file system (the WG's
   `mlpstorage` probe), a link made or one device (`st_dev`, as a bind mount shows) the same
   one, which refuses the run, as does any other error, since it cannot verify. The same mount

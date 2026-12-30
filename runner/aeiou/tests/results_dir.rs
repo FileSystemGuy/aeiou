@@ -73,6 +73,24 @@ fn results_on_the_storage_under_test_refuse_the_run() {
     assert!(std::fs::read_dir(&run).unwrap().all(|e| !e.unwrap().file_name().to_str().unwrap().starts_with(".aeiou-sep-")));
 }
 
+/// With every name placed by an endpoint nothing of the run is under `--root`, so results on its
+/// file system are apart from the storage under test: a run of S3 names alone was refused them
+/// (RC3 review).
+#[test]
+fn a_root_that_holds_nothing_of_the_run_is_not_probed() {
+    let dir = crate::common::tmpdir("results", "unused");
+    let ast = plain(&dir);
+    let elsewhere = crate::common::results("results", "unused");
+    let at = format!("kv={}", elsewhere.prefix().display());
+    let (code, text, err) = out(aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--endpoint", &at, "--root"]).arg(dir.join("root")).arg("--results").arg(dir.join("res")));
+    assert_eq!(code, Some(0), "{text}\n{err}");
+    assert!(text.contains("apart from the storage under test (1 root(s) checked)"), "{text}");
+    // the endpoint's own file system is still refused them
+    let (code, _, err) = out(aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--clean-namespaces", "--endpoint", &at, "--root"]).arg(dir.join("root")).arg("--results").arg(elsewhere.prefix().with_file_name("res")));
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("must be apart from the storage under test: --endpoint kv ("), "{err}");
+}
+
 /// Two hosts: rank 0 makes the directory and gives it with its token; both hosts' verdicts are
 /// in rank 0's report. A host given --results when rank 0 was not, or not when rank 0 was, is
 /// refused: every host gives it or none does.

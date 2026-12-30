@@ -246,6 +246,18 @@ impl Endpoints {
         Some((store.clone(), rest.to_string()))
     }
 
+    /// Every dataset and namespace of `ast` is placed by an endpoint, so nothing of a run is under
+    /// `--root`: an op names a file or a directory of one of them. Not said of an abstract with a
+    /// `trace` node, whose paths are its file's.
+    pub fn place_all(&self, ast: &Ast) -> Result<bool> {
+        for name in ast.datasets.keys().chain(ast.namespaces.keys()) {
+            if lookup(ast, name)?.is_none_or(|(_, root)| self.placement(&root).is_none()) {
+                return Ok(false);
+            }
+        }
+        Ok(!ast.any_node(&|n| matches!(n, crate::ast::Node::Trace { .. })))
+    }
+
     /// Some name is placed in an object store.
     pub fn any_object(&self) -> bool {
         self.placed.iter().any(|p| p.store.is_some())

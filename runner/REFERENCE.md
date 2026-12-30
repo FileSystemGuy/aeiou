@@ -2660,8 +2660,9 @@ a random token in `gate.token` and gives its value and the directory with `Welco
 reads the token back (another or none: the directory is not shared, the run refused), checks
 the directory apart from the storage under test, and writes its verdict in `rank-R.ready`;
 rank 0, once every host is ready, reads every host's file where it wrote it, and a missing one
-fails the run before `Start`. Apart, each host for itself, against `--root` and each
-`--endpoint` directory (a root not made yet by its nearest existing ancestor, on whose file
+fails the run before `Start`. Apart, each host for itself, against `--root` (not when the
+endpoints place every dataset and namespace, so that it holds nothing of the run: 2026-12-29,
+RC3; a `trace` node's abstract always) and each `--endpoint` directory (a root not made yet by its nearest existing ancestor, on whose file
 system it would be made): a file made with `O_EXCL` in the run's directory is `link()`ed into
 the root and both removed; `EXDEV`, apart; a link made, the same file system; one `st_dev`,
 the same (a bind mount, across which `link()` gives `EXDEV`); any other error refuses, since

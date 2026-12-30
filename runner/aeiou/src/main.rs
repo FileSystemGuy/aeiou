@@ -2398,14 +2398,14 @@ fn results_given(a: &RunOptions, t: &Tcp) -> Result<()> {
     }
 }
 
-/// The roots of the storage under test this host uses: `--root`, and each endpoint's directory
-/// (an object store's none, recorded as not probed).
-fn sut_roots(opts: &RunOpts) -> Vec<(String, Option<PathBuf>)> {
-    let mut v = vec![("--root".to_string(), Some(opts.root.clone()))];
+/// The roots of the storage under test this host uses: `--root`, unless the endpoints place every
+/// name elsewhere, and each endpoint's directory (an object store's none, recorded as not probed).
+fn sut_roots(ast: &aeiou::ast::Ast, opts: &RunOpts) -> Result<Vec<(String, Option<PathBuf>)>> {
+    let mut v = if opts.endpoints.place_all(ast)? { Vec::new() } else { vec![("--root".to_string(), Some(opts.root.clone()))] };
     for p in opts.endpoints.placed() {
         v.push((format!("--endpoint {}", p.names.join(",")), p.store.is_none().then(|| p.dir.clone())));
     }
-    v
+    Ok(v)
 }
 
 /// The gate's check of the space the run needs (`aeiou::space`): every host adds up what its own
@@ -2473,9 +2473,9 @@ fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<
 /// The gate's check of the run's directory on this host (`aeiou::results`): apart from every
 /// root of the storage under test, and, with several hosts, this host's verdict in its ready
 /// file for rank 0 to read before the gate opens.
-fn results_gate(a: &RunOptions, opts: &RunOpts, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
+fn results_gate(a: &RunOptions, ast: &aeiou::ast::Ast, opts: &RunOpts, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
     let Some(dir) = RUN_DIR.get() else { return Ok(()) };
-    let v = aeiou::results::probe_apart(dir, &sut_roots(opts), &run::hostname(), a.rank)?;
+    let v = aeiou::results::probe_apart(dir, &sut_roots(ast, opts)?, &run::hostname(), a.rank)?;
     for w in v["warnings"].as_array().into_iter().flatten() {
         writeln!(out, "results: WARNING: {}", w.as_str().unwrap_or_default())?;
     }
@@ -2591,7 +2591,7 @@ fn run_connected(
     }
     // the run's directory, on every host before the gate: apart from the storage under test,
     // and with several hosts this host's verdict where rank 0 reads it before the gate opens
-    results_gate(a, &opts, out, doc)?;
+    results_gate(a, &loaded.ast, &opts, out, doc)?;
     out.flush()?;
     // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
     // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)

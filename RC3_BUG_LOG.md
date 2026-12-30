@@ -386,3 +386,12 @@ user has accepted it.
   region were not.
 - **Fix:** Both are in the report and the text, without credentials.
 - **Evidence:** Absent before, there after.
+
+## 39. A run with nothing under `--root` was refused `--results` on its file system
+
+- **Where:** `main.rs` `sut_roots`, `endpoint.rs`.
+- **Found by:** Review of the object engine against a real MinIO, every name placed on S3.
+- **Defect:** `--root` was always taken as storage under test.
+- **Fix:** Not when every dataset and namespace has an endpoint; an abstract with a `trace` is
+  still held to it.
+- **Evidence:** Refused before, by hand on the old build; a new test passes after.
