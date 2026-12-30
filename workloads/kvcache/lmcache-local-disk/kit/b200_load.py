@@ -610,20 +610,30 @@ def compute(a):
     def heard(err, what):
         if err and TIMED_OUT in err:                # the next would wait as long: the engine hangs
             raise Hung('%s had no answer in %g s' % (what, a.timeout))
-    pts, rows, decode, stopped = [], [], {}, None
+    pts, rows, decode, stopped, failed = [], [], {}, None, []
     try:
         sweep(a, prompt, one, heard, pts, rows, decode)
     except Hung as e:
         stopped = str(e)
         print('b200_load.py: compute stopped: %s' % stopped, file=sys.stderr)
+    tried = {}
+    for r in rows:
+        what = 'the decode of a batch of %d' % r['batch'] if r['what'] == 'decode' else 'the prefill of %d tokens after %d held' % (r['new'], r['held'])
+        tried.setdefault(what, []).append(r['err'])
+    for what, errs in tried.items():
+        bad = [e for e in errs if e]
+        if bad:
+            print('b200_load.py: %s: %d of %d failed: %s' % (what, len(bad), len(errs), bad[0]), file=sys.stderr)
+        if len(bad) == len(errs):
+            failed.append(what)
     f = fit_prefill(pts)
-    out = dict(b200_load=1, what='compute', url=a.url, model=a.model, stopped=stopped, points=rows, decode=decode,
+    out = dict(b200_load=1, what='compute', url=a.url, model=a.model, stopped=stopped, failed=failed, points=rows, decode=decode,
                fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
     if P:
         out['case'] = {k: P[k] for k in ('prefill_a_ns', 'prefill_b_ns', 'prefill_c_fs', 'decode_ns')}
     json.dump(out, open(a.out, 'w'), indent=1)
     print(json.dumps(dict(fit=out['fit'], decode=decode, case=out.get('case'))))
-    return 0 if f and not stopped else 1
+    return 0 if f and not stopped and not failed else 1
 
 
 def sweep(a, prompt, one, heard, pts, rows, decode):
@@ -632,7 +642,7 @@ def sweep(a, prompt, one, heard, pts, rows, decode):
         for _ in range(a.repeats):
             first, _, usage, err = one(prompt(n)[1])
             rows.append(dict(what='prefill', new=n, held=0, ttft=first, err=err))
-            if first is not None:
+            if err is None:
                 pts.append((n, 0, first))
     for k in a.contexts:
         for n in a.news:
@@ -643,11 +653,12 @@ def sweep(a, prompt, one, heard, pts, rows, decode):
                 first, _, usage, err = one(prompt(n, base)[1])
                 rows.append(dict(what='prefill', new=n, held=k_held, ttft=first, err=err,
                                  cached=((usage or {}).get('prompt_tokens_details') or {}).get('cached_tokens')))
-                if first is not None:
+                if err is None:
                     pts.append((n, k_held, first))
     for b in a.batches:
         decode[str(b)] = decode_of(a, b, lambda: prompt(1024)[1])
-        rows.append(dict(what='decode', batch=b, ok=decode[str(b)]['ok']))
+        d = decode[str(b)]                          # no median for want of a whole batch is a result, with its reason; failed requests are none
+        rows.append(dict(what='decode', batch=b, ok=d['ok'], err=d['why'] if d['ok'] < d['requests'] else None))
         heard(decode[str(b)].get('why'), 'a decode batch of %d' % b)
 
 

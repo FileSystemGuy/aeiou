@@ -500,6 +500,23 @@ class _Stepper:
         self.srv.shutdown()
 
 
+@pytest.mark.parametrize("args, fail, what", [
+    ("--lengths 64,128,256,512 --contexts 128 --batches 1", lambda b: len(b["prompt"]) == 512, "the prefill of 512 tokens after 0 held"),
+    ("--lengths 64,128,256 --contexts 128 --batches 1,2", lambda b: b["max_tokens"] == 258, "the decode of a batch of 2")])
+def test_compute_with_a_length_or_a_batch_that_never_worked_has_failed(load, engine, tmp_path, capsys, args, fail, what):
+    """The constants were fitted from the prompts that worked, the decode left null, and the phase was done for good."""
+    engine.fail = fail
+    out = tmp_path / "compute.json"
+    base = ["compute", "--url", engine.url, "--vocab", "5000", "--news", "64", "--repeats", "2", "-o", str(out)] + args.split()
+    assert load.main(base) == 1
+    got = json.loads(out.read_text())
+    assert got["failed"] == [what] and got["fit"] is not None and what + ": " in capsys.readouterr().err
+    n, was = [0], engine.fail                               # one try of several: said, and the rest stands
+    engine.fail = lambda b: was(b) and "decode" not in what and n.__setitem__(0, n[0] + 1) is None and n[0] == 1
+    assert load.main(base) == 0
+    assert json.loads(out.read_text())["failed"] == [] and ("1 of 2 failed" in capsys.readouterr().err) == ("prefill" in what)
+
+
 def test_compute_with_no_answer_fits_nothing(load, tmp_path):
     out = tmp_path / "compute.json"
     rc = load.main(["compute", "--url", "http://127.0.0.1:9", "--timeout", "2", "--lengths", "64", "--contexts", "", "--batches", "1",

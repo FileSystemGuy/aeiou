@@ -284,3 +284,15 @@ A fix that moves a published number is not here until the user has accepted it.
   b200.sh's probe go direct.
 - **Fix:** The sampling goes direct too.
 - **Evidence:** Before: the test finds 0 samples with http_proxy at a dead port. After: 1 of 1.
+
+## 25. The B200 compute phase was done though no request of a length or a batch had worked
+
+- **Where:** kit/b200_load.py (compute, sweep)
+- **Found by:** Reviewer sibtools (F9) and this review: an engine failing one prompt length
+- **Defect:** A failed prefill was left out of the fit, and a decode batch whose requests failed
+  gave a null, both with exit 0, so `all` never tried again.
+- **Fix:** Every failure is said. One at every try of a length, a context, or a batch fails the
+  phase and is named in `failed`. A batch that answered but never streamed whole stays a result
+  with its reason.
+- **Evidence:** Before: exit 0 in both new tests. After: exit 1, the length and the batch named;
+  one try failed of two still gives exit 0 and a line.
