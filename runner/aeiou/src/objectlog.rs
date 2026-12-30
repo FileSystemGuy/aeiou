@@ -283,11 +283,14 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let Some(status) = doc["status"].as_i64().filter(|s| !crate::requests::informational(*s)) else { return Ok(None) };
     let req = |k: &str| doc["request"].get(k).and_then(Value::as_str);
     let resp = |k: &str| doc["response"].get(k).and_then(Value::as_str);
+    // to a proxy a client names the store in the target itself (`http://HOST/b/k`)
+    let named = target.split_once("://").filter(|(s, _)| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c)));
+    let (authority, target) = named.map_or(("", target), |(_, r)| r.split_at(r.find(['/', '?']).unwrap_or(r.len())));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     // the API's name some SDKs add to every target (`x-id=DeleteObject`) asks for nothing
     let query = &query.split('&').filter(|p| p.split('=').next() != Some("x-id")).collect::<Vec<_>>().join("&");
     let path = unquote(path.split('#').next().unwrap_or(""), false);
-    let host = req("host").unwrap_or("");
+    let host = if authority.is_empty() { req("host").unwrap_or("") } else { authority };
     let name = host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|c| c.is_ascii_digit()) { h } else { host });
     let virtual_bucket = name.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && (rest.starts_with("s3.") || rest.starts_with("s3-"))).map(|(b, _)| b.to_string());
     let path = path.trim_start_matches('/');
@@ -954,6 +957,13 @@ mod tests {
         assert_eq!((r.bucket.as_str(), r.key.as_str(), r.offset, r.length, r.size, r.tx, r.host.as_str()), ("data", "k/x", Some(10), Some(10), Some(100), 10, "7/8"));
         let r = library_request(&lib("GET", "/b/k%2Fx", Some(200), h.clone(), json!({"content-length": "4"})), 2).unwrap().unwrap();
         assert_eq!((r.bucket.as_str(), r.key.as_str(), r.size, r.offset), ("b", "k/x", Some(4), None));
+        // through a proxy the target is absolute, its authority the store; a key may hold `://`
+        for (t, host) in [("http://s:9000/b/k/x", "s:9000"), ("http://data.s3.amazonaws.com/k/x?a=1", "proxy"), ("/b/s3://y", "s")] {
+            let r = library_request(&lib("GET", t, Some(200), json!({"host": host}), json!({})), 2).unwrap().unwrap();
+            let want = if t.contains("data.") { ("data", "k/x") } else if t.starts_with("/b") { ("b", "s3://y") } else { ("b", "k/x") };
+            assert_eq!((r.bucket.as_str(), r.key.as_str()), want, "{t}");
+        }
+        assert_eq!(library_request(&lib("GET", "http://s:9000", Some(200), h.clone(), json!({})), 2).unwrap().unwrap().op, "ListObjects");
         // a PUT's bytes: the decoded length of an aws-chunked body, else its length
         let r = library_request(&lib("PUT", "/b/k", Some(200), json!({"content-length": "120", "x-amz-decoded-content-length": "100"}), json!({})), 2).unwrap().unwrap();
         assert_eq!((r.rx, r.tx), (100, 0));

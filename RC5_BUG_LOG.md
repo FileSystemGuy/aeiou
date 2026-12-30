@@ -1512,3 +1512,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** 300 connections, before 5.39 ms each, after 1.68 (review, quiet: 19 against 3.3;
   87 against 4.5 with 20,000 idle sockets). The line's unit test; the readers' tests of -yy text
   stay and pass.
+
+## 129. Requests sent through an HTTP proxy were under no bucket
+
+- **Where:** aeiou/src/objectlog.rs library_request
+- **Found by:** Review: curl -x
+- **Defect:** The bucket of http://HOST/b/k was "http:".
+- **Fix:** Scheme and host are left out of the target.
+- **Evidence:** Curl -x, before: no request under --root b (1 request(s) read); after: 1 read of
+  5000 bytes. Unit test.
