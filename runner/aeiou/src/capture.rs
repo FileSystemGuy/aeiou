@@ -2134,7 +2134,7 @@ fn waited<T>(rank: i64, wait: impl FnOnce() -> Result<T>, leave: impl Fn(&str) +
     let over = AtomicBool::new(false);
     let (r, left) = std::thread::scope(|s| {
         let over = &over;
-        let watch = s.spawn(move || {
+        let watch = std::thread::Builder::new().spawn_scoped(s, move || {
             let t0 = Instant::now();
             let mut said = false;
             while !over.load(Ordering::SeqCst) {
@@ -2151,9 +2151,12 @@ fn waited<T>(rank: i64, wait: impl FnOnce() -> Result<T>, leave: impl Fn(&str) +
             }
             None
         });
+        if let Err(e) = &watch {
+            say(&format!("waiting for the other ranks' captures; no signal but KILL ends the wait: {}", crate::run::refused_thread("the watch for one", std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0)))));
+        }
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(wait)).unwrap_or_else(|p| Err(crate::run::panicked(p)));
         over.store(true, Ordering::SeqCst);
-        (r, watch.join().ok().flatten())
+        (r, watch.ok().and_then(|w| w.join().ok().flatten()))
     });
     match (r, left) {
         (Err(_), Some(why)) => Err(anyhow!("{why}")),
@@ -2578,5 +2581,25 @@ mod tests {
         c.wait().unwrap();
         assert_eq!(named, b"s\xffp\n");
         assert!(started.is_some() && children.contains(&(c.id() as i32)), "{started:?} {children:?}");
+    }
+
+    /// A wait on the other ranks goes on where the kernel refuses the thread that would end it at
+    /// a signal (RC5: a panic, once this rank's capture was written). `RLIMIT_NPROC` binds no root.
+    #[test]
+    fn a_wait_goes_on_without_the_thread_the_kernel_refuses() {
+        // SAFETY: no arguments, no side effects
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let mut had = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `had` outlives both calls; the limit is this test's process's, put back after
+        let r = unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NPROC, &mut had), 0);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NPROC, &libc::rlimit { rlim_cur: 0, ..had }), 0);
+            let r = std::panic::catch_unwind(|| waited(0, || Ok(7), |_| ()));
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NPROC, &had), 0);
+            r
+        };
+        assert_eq!(r.expect("no panic").unwrap(), 7);
     }
 }

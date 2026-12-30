@@ -1383,3 +1383,12 @@ A fix that moves a published number is not here until the user has accepted it.
   path as it is.
 - **Evidence:** a_path_s_control_characters_are_escaped_in_the_report failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 118. capture panicked where the kernel refused the thread that watches the clock.
+
+- **Where:** capture.rs, waited
+- **Found by:** Review F12: RLIMIT_NPROC of 0, as RC4 86's tests do
+- **Defect:** Capture panicked where the kernel refused the thread that watches the clock.
+- **Fix:** It says so and waits without the watch.
+- **Evidence:** a_wait_goes_on_without_the_thread_the_kernel_refuses failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
