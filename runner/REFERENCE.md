@@ -1156,7 +1156,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   `storage_reported` (§12) beside the parameters in effect. A value given in a parameter file
   or with `--param` replaces it, as any default.
 - **Startup.** Every dataset's manifest must match the resolved definition (§5); the ids are
-  printed and may be pinned with `--expect-dataset-id`. Namespace roots are created and must
+  printed and may be pinned with `--expect-dataset-id`. Numbers are compared by value (`payload::same`):
+  a corpus made before 2026-12-30 with an integer given for a float parameter (`100`, now `100.0`)
+  carries another id than one made since and is accepted, its own id the one printed and pinned; so
+  are such a namespace's manifest and a state's (RC4). Namespace roots are created and must
   be empty; `--clean-namespaces` empties them, leaving a dataset root or an input namespace
   root that lies inside one alone, wherever its endpoint places it (a directory, or a prefix
   of the same bucket; 2026-10-15, RC1 review) and however the two are spelled: directories are

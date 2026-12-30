@@ -3212,7 +3212,7 @@ pub fn subsets(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized
         let Some(param) = raw.get("param").and_then(|p| p.as_str()).filter(|_| raw.as_object().map(|o| o.len()) == Some(1)) else {
             bail!("{at}: its count is not a parameter, so a run cannot ask for fewer");
         };
-        if with_count(&want, corpus) != m.dataset {
+        if !payload::same(&with_count(&want, corpus), &m.dataset) {
             let mut lines = Vec::new();
             payload::diff(&with_count(&want, corpus), &m.dataset, "", &mut lines);
             bail!("{at}: the definition differs from the corpus's in more than its count (abstract vs manifest):\n  {}", lines.join("\n  "));
@@ -3262,11 +3262,11 @@ pub fn check_datasets_subset(loaded: &crate::Loaded, cfg: &Config, root: &(impl 
         if let Some(s) = &subset {
             want = with_count(&want, s.corpus);
         }
-        if m.dataset != want {
+        if !payload::same(&m.dataset, &want) {
             let mut lines = Vec::new();
             payload::diff(&want, &m.dataset, "", &mut lines);
             let (asked, held) = (want["count"].as_i64().unwrap_or(-1), m.dataset["count"].as_i64().unwrap_or(-1));
-            let hint = match with_count(&want, held) == m.dataset {
+            let hint = match payload::same(&with_count(&want, held), &m.dataset) {
                 true if asked < held => "\n  (only the count differs, and it is smaller: `--subset` runs the corpus's first ids)".to_string(),
                 true => format!("\n  (only the count differs, and it is larger than the corpus: run with a count of {held}, or `aeiou datagen --grow {asked} {}` writes the rest)", dir.display()),
                 false => String::new(),
@@ -3324,7 +3324,7 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
             let Some(have) = m.namespaces.get(name) else {
                 bail!("input namespace `{name}` at {}: the manifest (written by `{}`) has no namespace of that name; it has {}", dir.display(), m.abstract_name, m.namespaces.keys().cloned().collect::<Vec<_>>().join(", "));
             };
-            if *have != want {
+            if !payload::same(have, &want) {
                 let mut lines = Vec::new();
                 payload::diff(&want, have, "", &mut lines);
                 bail!("input namespace `{name}` at {}: this abstract's definition differs from the writer's (`{}`): \n  {}", dir.display(), m.abstract_name, lines.join("\n  "));
@@ -3345,7 +3345,7 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
             if let (Some(mine), Some(theirs)) = (mine.as_object(), m.params.as_object()) {
                 for (k, v) in mine {
                     if let Some(w) = theirs.get(k) {
-                        if crate::canon::canonical(v) != crate::canon::canonical(w) {
+                        if !payload::same(v, w) {
                             lines.push(format!("parameter `{k}`: {} here, {} in the writer", String::from_utf8_lossy(&crate::canon::canonical(v)), String::from_utf8_lossy(&crate::canon::canonical(w))));
                         }
                     }

@@ -1516,3 +1516,20 @@ number is not here until the user has accepted it.
 - **Evidence:** an_array_default_with_a_fraction_is_of_floats (Rust and Python) failed before
   and pass after; datagen of such an abstract exits 0. One golden's expected message changed
   (its array default is [1, 2.5]).
+
+## 117. A corpus made earlier with an integer for a float parameter was refused
+
+- **Where:** payload.rs, same and diff; run.rs; datagen.rs; state.rs; REFERENCE 4, schema/README
+  6
+- **Found by:** A corpus of the old binary with --param s=100 given to the new one.
+- **Defect:** Since an integer given for a float parameter is that float, the definition says
+  100.0 where the manifest says 100, and the two were compared as text: size.normal.sd: 100.0 vs
+  100.
+- **Fix:** A dataset's definition, a namespace's, its writer's parameters under same_run, and a
+  state's plan are compared number by number, by value. Numbers of different value never are
+  one, an integer past 2^53 and the float nearest it included. No id changes: such a corpus
+  keeps its own.
+- **Evidence:** a_manifest_s_numbers_are_compared_by_value failed before and passes after (run,
+  --subset, grow, shrink, a second datagen, same_run). a_state_s_plan_is_compared_by_value
+  passes after; the binary before refused the same case by hand, made for another plan
+  (params.f: 100 vs 100.0).

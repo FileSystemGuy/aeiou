@@ -574,6 +574,97 @@ fn an_array_default_with_a_fraction_is_of_floats() {
     assert!(Params::new(&ints.ast, &cfg).err().unwrap().to_string().contains("w[1]: the default is an integer, the value 2.5 is not"));
 }
 
+/// A manifest that differs from the definition only in how an equal number is written is of the same
+/// data (RC4: since an integer given for a float parameter is that float, a corpus made before with
+/// `s=100` was refused, `100.0 vs 100`).
+#[test]
+fn a_manifest_s_numbers_are_compared_by_value() {
+    use aeiou::payload::diff;
+    let differs = |a: &str, b: &str| {
+        let mut out = vec![];
+        diff(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap(), "", &mut out);
+        !out.is_empty()
+    };
+    for (a, b, want) in [
+        (r#"{"x": [100, {"y": 0}]}"#, r#"{"x": [100.0, {"y": -0.0}]}"#, false),
+        ("9007199254740992", "9007199254740992.0", false),
+        // the float nearest an integer past 2^53 is another number
+        ("9007199254740993", "9007199254740992.0", true),
+        ("9223372036854775807", "9223372036854775808.0", true),
+        ("18446744073709551615", "18446744073709551616.0", true),
+        ("-9223372036854775808", "-9223372036854775808.0", false),
+        ("100", "100.5", true),
+        ("1", "true", true),
+        ("1", "\"1\"", true),
+    ] {
+        assert_eq!((differs(a, b), differs(b, a)), (want, want), "{a} {b}");
+    }
+
+    let dir = tmpdir("by-value");
+    let root = dir.join("root");
+    let params = json!({"s": {"default": 90.5}, "n": {"default": 8}});
+    let ds = json!({"d": {"layout": "whole", "access": "map", "pattern": "d/f{id:04}", "count": {"param": "n"}, "size": {"normal": {"mean": 5000, "sd": {"param": "s"}, "min": 1}}, "seed": 1}});
+    let read = json!([{"let": {"name": "f", "value": {"file": {"dataset": "d", "id": 0}}}}, {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": 100}}, {"close": {"file": {"ref": "f"}}}]);
+    let object = |ns: &str| json!({"object": {"namespace": ns, "fields": {"i": {"actor": "id"}}}});
+    let ns = |more: Value| {
+        let mut o = json!({"pattern": "o/{i}", "fields": {"i": "int"}, "size": "as_written", "seed": 1});
+        o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"o": o})
+    };
+    let file = |name: &str, d: Value| {
+        std::fs::write(dir.join(name), d.to_string()).unwrap();
+        dir.join(name)
+    };
+    let reader = file("r.ast.json", json!({"ast": "0.36", "name": "r", "params": params, "datasets": ds, "actors": {"gpu": {"body": read}}}));
+    let writes = file("w.ast.json", json!({"ast": "0.36", "name": "w", "params": params, "namespaces": ns(json!({})),
+        "actors": {"gpu": {"body": [{"open": {"file": object("o"), "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": object("o"), "len": 10}}, {"close": {"file": object("o")}}]}}}));
+    let same_run = file("s.ast.json", json!({"ast": "0.36", "name": "s", "params": params, "namespaces": ns(json!({"input": true, "same_run": true})),
+        "actors": {"gpu": {"body": [{"open": {"file": object("o"), "flags": ["RDONLY"]}}, {"read": {"file": object("o"), "len": 10}}, {"close": {"file": object("o")}}]}}}));
+    let aeiou = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let ok = |args: &[&str]| {
+        let (ok, out, err) = aeiou(args);
+        assert!(ok, "{args:?}: {err}");
+        out
+    };
+    let (r, w, s, at) = (reader.to_str().unwrap(), writes.to_str().unwrap(), same_run.to_str().unwrap(), root.to_str().unwrap());
+    // what the runner wrote before the two were one
+    let earlier = |manifest: &str| {
+        let p = root.join(manifest);
+        let t = std::fs::read_to_string(&p).unwrap();
+        assert!(t.contains("100.0"), "{t}");
+        std::fs::write(&p, t.replace("100.0", "100")).unwrap();
+    };
+    let run = |ast: &str, more: &[&str]| aeiou(&[&["run", ast, "--root", at, "--replicas", "1", "--no-drop-caches", "--param", "s=100"], more].concat());
+    ok(&["datagen", r, "--root", at, "--param", "s=100"]);
+    earlier("d/.aeiou-dataset.json");
+    let (good, _, err) = run(r, &[]);
+    assert!(good, "{err}");
+    let (good, _, err) = run(r, &["--param", "n=4", "--subset"]);
+    assert!(good, "{err}");
+    let (_, _, err) = run(r, &["--param", "n=4"]);
+    assert!(err.contains("only the count differs, and it is smaller") && !err.contains("size.normal.sd"), "{err}");
+    let (good, _, err) = aeiou(&["datagen", r, "--root", at, "--param", "s=100"]);
+    assert!(!good && err.contains("it holds this dataset, complete"), "{err}");
+    let d = root.join("d");
+    for (op, n) in [("--grow", "12"), ("--shrink", "6")] {
+        ok(&["datagen", op, n, d.to_str().unwrap()]);
+        let (good, _, err) = run(r, &["--param", &format!("n={n}")]);
+        assert!(good, "{op}: {err}");
+    }
+    // another value is another dataset
+    let o = aeiou(&["run", r, "--root", at, "--replicas", "1", "--no-drop-caches", "--param", "n=6", "--param", "s=100.5"]);
+    assert!(!o.0 && o.2.contains("size.normal.sd: 100.5 vs 100"), "{}", o.2);
+
+    let (good, _, err) = run(w, &[]);
+    assert!(good, "{err}");
+    earlier("o/.aeiou-namespace.json");
+    let (good, _, err) = run(s, &[]);
+    assert!(good, "{err}");
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]

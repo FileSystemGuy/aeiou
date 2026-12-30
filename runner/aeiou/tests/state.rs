@@ -714,6 +714,32 @@ fn a_run_from_an_empty_root_is_reset() {
     }
 }
 
+/// A state whose plan writes an equal number another way is that plan's (`payload::same`): one made
+/// with an integer for a float parameter before the two were one (RC4), run and reset.
+#[test]
+fn a_state_s_plan_is_compared_by_value() {
+    let dir = common_tmp("by-value");
+    let mut d = doc();
+    d["params"]["f"] = json!({"default": 0.5});
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let res = crate::common::results("state", "by-value");
+    let prefix = res.prefix();
+    let common = [a, "--root", r, "--replicas", "1", "--param", "unit=1000000", "--param", "f=100"];
+    let run = || aeiou(&[&["run"], &common[..], &["--no-drop-caches", "--results", prefix.to_str().unwrap()]].concat());
+    ok(&aeiou(&[&["datagen"], &common[..]].concat()));
+    let at = root.join("kv").join(state::MANIFEST);
+    let mut m = manifest(&root);
+    assert_eq!(m["plan"]["params"]["f"].to_string(), "100.0");
+    m["plan"]["params"]["f"] = json!(100);
+    std::fs::write(&at, m.to_string()).unwrap();
+    ok(&run());
+    ok(&aeiou(&[&["datagen"], &common[..]].concat()));
+    ok(&run());
+}
+
 /// The state is the seed's (it is in the plan's identity), so `aeiou datagen` takes `--seed` as
 /// `aeiou run` does: a run at a seed other than the state's is refused, and one at the state's
 /// goes (found 2026-12-29: `QUICKSTART.md`'s datagen and `run --seed 1` could not follow each other).

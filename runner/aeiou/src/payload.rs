@@ -802,7 +802,30 @@ fn substitute(v: &Value, values: &BTreeMap<String, Value>) -> Result<Value> {
     })
 }
 
-/// Field-by-field differences between two JSON values, as `path: a != b` lines.
+/// Whether two JSON values are one but for how an equal number is written, `100` and `100.0`
+/// (`schema/README.md` §6, "Numbers by value"): a manifest's definition against a run's. Numbers of
+/// two values never are, an integer past 2^53 and the float nearest it among them.
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let int = |n: &serde_json::Number| n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from));
+            // (no saturation: a JSON number past i128 is in neither range)
+            let whole = |f: f64| (f.fract() == 0.0 && f.abs() < 1e30).then_some(f as i128);
+            match (int(x), int(y)) {
+                (Some(x), Some(y)) => x == y,
+                (Some(i), None) => y.as_f64().and_then(whole) == Some(i),
+                (None, Some(i)) => x.as_f64().and_then(whole) == Some(i),
+                (None, None) => x == y,
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, a)| y.get(k).is_some_and(|b| same(a, b))),
+        _ => a == b,
+    }
+}
+
+/// Field-by-field differences between two JSON values, as `path: a != b` lines, numbers by value
+/// (`same`).
 pub fn diff(a: &Value, b: &Value, path: &str, out: &mut Vec<String>) {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -823,7 +846,7 @@ pub fn diff(a: &Value, b: &Value, path: &str, out: &mut Vec<String>) {
             }
         }
         _ => {
-            if a != b {
+            if !same(a, b) {
                 out.push(format!("{path}: {a} vs {b}"));
             }
         }

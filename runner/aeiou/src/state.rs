@@ -1443,7 +1443,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
                 if m["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model)? {
                     bail!("state root {}: made by an earlier aeiou, whose state of several instances that share names is not this one's: run `aeiou datagen` with this abstract and these options", dir.display());
                 }
-                if m["plan"] != ident {
+                if !crate::payload::same(&m["plan"], &ident) {
                     let mut diffs = Vec::new();
                     crate::payload::diff(&m["plan"], &ident, "", &mut diffs);
                     bail!("state root {}: made for another plan ({}): run `aeiou datagen` with this abstract and these options, which writes only the difference", dir.display(), diffs.join("; "));

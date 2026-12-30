@@ -977,6 +977,11 @@ Reasoning in `DESIGN_REVIEW.md` §3.21.
 - **Identity.** The SHA-256 of the canonical form of the normative content is the dataset id.
   `aeiou run` prints it with every result, next to the AST hash and the parameters in effect;
   a result is those three things.
+- **Numbers by value.** A manifest's definition is compared with a run's number by number: `100`
+  and `100.0` are one, two that differ in value never are, integers past 2^53 included. A corpus
+  made before 2026-12-30 with an integer given for a float parameter (§8) therefore carries
+  another dataset id than one made since and is accepted as the same dataset, its id printed as
+  its manifest has it; a namespace's manifest and a state's plan are compared the same way.
 - **Atomicity.** ~~Written last, to a temporary name and renamed, so a datagen that did not
   finish leaves no manifest and a run refuses.~~ Since 2026-10-12 (`DESIGN_REVIEW.md` §3.70,
   `manifest_version` 2) written first and rewritten as the corpus is written, each time to a

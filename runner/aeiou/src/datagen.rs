@@ -1446,7 +1446,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
 /// One that is complete and the very dataset asked for (`want`) is said to be.
 fn unfinished_corpus(name: &str, root: &str, m: Option<Manifest>, want: &Value) -> Result<()> {
     match m {
-        Some(m) if m.state == payload::STATE_COMPLETE && m.dataset == *want => {
+        Some(m) if m.state == payload::STATE_COMPLETE && payload::same(&m.dataset, want) => {
             bail!("dataset `{name}`: {root} is not empty: it holds this dataset, complete, so there is nothing to write; datasets are read-only, remove it first to have it written again")
         }
         Some(m) if m.state != payload::STATE_COMPLETE => bail!(
