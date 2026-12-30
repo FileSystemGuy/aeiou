@@ -593,8 +593,12 @@ impl Metrics {
     /// it, move to a key no file has, still touched when they were and never touched again.
     pub fn ended(&mut self, file: u64, from: u64, to: Option<u64>) {
         if from == 0 && to.is_none() {
-            let k = self.fresh();
-            self.data_keys.insert(file, k);
+            // of data no op of this walk touched nothing ends, and the file stays the one another
+            // instance's walk knows (2026-12-30, RC5)
+            if self.objects.contains_key(&self.data_key(file)) {
+                let k = self.fresh();
+                self.data_keys.insert(file, k);
+            }
             return;
         }
         let to = to.unwrap_or(u64::MAX);

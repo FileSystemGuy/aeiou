@@ -155,3 +155,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Red: [[1, 8]] for [[4, 2]]. Green, and equal to the emitted trace; 90 random
   timelines agree. Committed shapes: every one but agentx-scout-b200 re-measured with the fixed
   runner, see the last section.
+
+## 13. a file made with O_TRUNC and read by another instance was two objects
+
+- **Where:** runner/aeiou/src/metrics.rs (Metrics::ended)
+- **Found by:** Review, this area: the same oracle, several instances
+- **Defect:** A truncate to nothing gave the file a key of its maker's walk alone, so its
+  readers in other instances found another object.
+- **Fix:** A file this walk has not touched keeps its key.
+- **Evidence:** Red: [[3, 1], [1, 1]] for [[4, 1]]. Green. Committed shapes: every one but
+  agentx-scout-b200 re-measured with the fixed runner, see the last section.

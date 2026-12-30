@@ -400,3 +400,21 @@ fn a_timelines_lanes_have_runs_of_their_own() {
         assert_eq!(m["run_length"]["read"]["multi_op_bytes"], json!(32768), "{m}");
     }
 }
+
+/// An open that truncates a file its walk has touched no data of ends nothing, so what one
+/// instance made so and others read is one object, as it is in the trace the dry run emits
+/// (2026-12-30, RC5: the writer's data took a key of its walk's own, two objects in the merge).
+#[test]
+fn a_file_made_with_trunc_is_the_one_its_readers_read() {
+    use serde_json::json;
+    let one = |flags: serde_json::Value, op: &str| json!([{"open": {"file": obj(1), "flags": flags}}, {op: {"file": obj(1), "offset": 0, "len": 4096}}, {"close": {"file": obj(1)}}]);
+    let w = one(json!(["WRONLY", "CREAT", "TRUNC"]), "write");
+    let m = of(json!({"a": {"count": 1, "body": w}, "b": {"count": 3, "body": one(json!(["RDONLY"]), "read")}}), None);
+    assert_eq!(m["popularity_objects"]["counts"], json!([[4, 1]]), "{m}");
+    assert_eq!(m["popularity_bytes"]["counts"], json!([[4, 4096]]), "{m}");
+    // written twice by one walk, it holds new data the second time
+    let twice: Vec<_> = w.as_array().unwrap().iter().chain(w.as_array().unwrap()).cloned().collect();
+    let m = of(json!({"a": {"count": 1, "body": twice}}), None);
+    assert_eq!(m["popularity_objects"]["counts"], json!([[1, 2]]), "{m}");
+    assert_eq!(m["reuse_extents"]["first_touch"], json!({"read": 0, "write": 8192}), "{m}");
+}
