@@ -423,7 +423,7 @@ those belong in one place.
 
 ## 3. What fails where
 
-| At construction (Python traceback) | At `build()` / `write()` (schema + `schema/check.py`) |
+| At construction (one line, with the script's line; a traceback when the script is run by `python` itself) | At `build()` / `write()` (schema + `schema/check.py`) |
 |---|---|
 | Python control flow over a node; `/`; callables or foreign objects in a node | every rule in `schema/README.md` §4, on the emitted AST, with JSON-pointer paths |
 | unknown flag, errno, ioctl, whence, unit; duplicate flag; `replicas`, `gpus`, or an author's `tp` or `pp` as a param (the builder declares `tp` and `pp`, contract 0.32) | unresolved names (a `ref` never bound, an unknown dataset) |

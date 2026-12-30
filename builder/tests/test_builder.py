@@ -643,6 +643,29 @@ def test_a_script_that_exits_is_a_failure_and_the_others_are_built(tmp_path, fla
                     "FAIL text.py: line 2: the script exited (sys.exit: my own check failed), so nothing it made is written"], r.stderr
 
 
+@pytest.mark.parametrize("flags", [(), ("--hermetic",), ("--twice",)])
+def test_a_failed_script_is_one_line_with_the_author_s_line(tmp_path, flags):
+    """A builder's error named no line of the script, and a child's exception was twelve lines of the
+    tool's own traceback where the page promises one (RC4)."""
+    cls = _class_tree(tmp_path, "def deep(actor, f):\n    actor.open(f, 'RDNLY')\n")
+    head = ("from aeiou import Workload, const\nfrom shared import deep\nw = Workload('w')\nP = w.params(n=4)\n"
+            "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=5, size=const(1), seed=1)\n"
+            "with w.actor('a') as a:\n    f = a.let('f', ds.pick())\n")
+    flag = "open: unknown flag 'RDNLY'; known: "
+    cases = {"build": ("    a.open(f, 'RDNLY')\n", f"line 8: {flag}"),
+             "deep": ("    deep(a, f)\n", f"line 2 of shared.py, called from line 8: {flag}"),
+             "loop": ("    for i in range(P.n):\n        pass\n", "TypeError at line 8: "),
+             "raise": ("\nraise ValueError('mine')\n", "ValueError at line 9: mine\n"),
+             "syntax": ("    a.open(\n", "SyntaxError: '(' was never closed (syntax.py, line 8)\n")}
+    for name, (body, _) in cases.items():
+        (cls / "m" / f"{name}.py").write_text(head + body)
+    r = _run_cli([*flags, "-o", tmp_path, *(cls / "m" / f"{n}.py" for n in cases)])
+    lines = r.stderr.splitlines(keepends=True)
+    assert r.returncode == 1 and len(lines) == len(cases), r.stderr
+    for line, (name, (_, said)) in zip(lines, cases.items()):
+        assert line.startswith(f"FAIL {name}.py: {said}"), r.stderr
+
+
 def test_a_class_s_shared_module_is_imported_by_its_scripts(tmp_path):
     # A5 (G16, decided 2026-12-14): a class's `lib/`, beside its mechanisms, is on the script's
     # import path and readable under --hermetic; nothing else outside the script's directory is

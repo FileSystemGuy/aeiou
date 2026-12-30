@@ -45,6 +45,11 @@ def _run_script(script: pathlib.Path) -> list:
     except SystemExit as e:   # never the tool's own: the scripts after this one are still to build
         code = "" if e.code is None else f": {e.code}"
         raise BuildError(_at_line(e, script) + f"the script exited (sys.exit{code}), so nothing it made is written") from None
+    except BuildError as e:
+        raise BuildError(_at_line(e, script) + str(e)) from e
+    except Exception as e:
+        at = _authors_line(e, script)
+        raise BuildError(f"{type(e).__name__}{f' at {at}' if at else ''}: {e}") from e
     made = Workload._registry[before:]
     if not made:
         raise BuildError(f"{script}: no Workload was constructed")
@@ -128,8 +133,8 @@ def _child_main(argv=None):
                 out[wl.name] = wl.build()
         finally:
             sys.stdout.flush()
-    except BuildError as e:
-        to_parent.write(json.dumps({"error": str(e)}))
+    except Exception as e:
+        to_parent.write(json.dumps({"error": str(e) if isinstance(e, BuildError) else f"{type(e).__name__}: {e}"}))
         to_parent.close()
         sys.exit(1)
     to_parent.write(json.dumps(out, allow_nan=False))   # insertion order kept for the on-disk rendering
@@ -206,12 +211,8 @@ def main(argv=None) -> int:
             print(f"FAIL {script.name}: {e}", file=sys.stderr)
             status = 1
             continue
-        except Exception as e:  # the author's script raised: show where, keep going
-            import traceback
-            tb = traceback.extract_tb(e.__traceback__)
-            where = next((f for f in reversed(tb) if f.filename == str(script)), None)   # never a line of another file
-            at = f" at line {where.lineno}" if where else ""
-            print(f"FAIL {script.name}: {type(e).__name__}{at}: {e}", file=sys.stderr)
+        except Exception as e:  # not in the script's own code (`_run_script`): a script that does not parse
+            print(f"FAIL {script.name}: {type(e).__name__}: {e}", file=sys.stderr)
             status = 1
             continue
         out_dir = a.out or script.parent

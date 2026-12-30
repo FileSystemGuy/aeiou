@@ -1389,3 +1389,16 @@ number is not here until the user has accepted it.
   a child that ends without an answer is said to have.
 - **Evidence:** test_a_script_that_exits_is_a_failure_and_the_others_are_built in three modes,
   and two more: before, status 0 and no output, or a JSONDecodeError; after, 67 area tests pass.
+
+## 109. A failed script of aeiou-build named no line, or printed the tool's own traceback
+
+- **Where:** builder/aeiou/cli.py, _run_script, the child, and main
+- **Found by:** Comparing what each mode prints for the same broken script with what the manual
+  page promises
+- **Defect:** A builder's error gave no line of the script, and under --hermetic and --twice an
+  ordinary exception was the last twelve lines of the child's traceback, the tool's own frames
+  among them.
+- **Fix:** Every failure is one line with the author's file and line, in the script or in the
+  shared module and the script's call of it, in every mode.
+- **Evidence:** test_a_failed_script_is_one_line_with_the_author_s_line (five failures, three
+  modes): failed before; after, 265 tests of the builder, hermetic, usage, and man files pass.

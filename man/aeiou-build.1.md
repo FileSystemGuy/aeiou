@@ -119,7 +119,7 @@ and `ns` are units).
   `--twice`, two scripts authoring a `Workload` of one name, an abstract (`.ast.json`) given
   as a script, a committed case of a rebuilt abstract whose lock no longer resolves, or, under `--check`, a hash that differs from the committed file or no
   committed file. Each failure to build is one line on standard error,
-  `FAIL <script>: <reason>`, and the other scripts are still built: the reason is the builder's error, the validator's rule and JSON pointer, or, for
+  `FAIL <script>: <reason>`, and the other scripts are still built: the reason is the builder's error after the script's line it came from (`line 12:`, or `line 3 of MODULE, called from line 12:` in a class's shared module), the validator's rule and JSON pointer, or, for
   an exception the script raised, its type, the script's line it came from, and its
   message (no traceback); a script that exits (`sys.exit`, whatever its status) has failed too, and a script that does not exist is `no such file`.
 - **2**
