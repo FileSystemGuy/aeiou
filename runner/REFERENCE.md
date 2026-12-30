@@ -386,7 +386,8 @@ each is a recorded decision and the golden tests pin them.
   leaving a span waits for the bodies the span joined (`submit` with `join`) and goes on at
   the latest of their ends; a timed cache's tick is taken when the bound reaches it, not at
   the next lane's step. The executor adds no lag to a fed op (`Record::fed`): its plan already
-  holds what the run did. **The log** is one number an op of such a timeline, in planned
+  holds what the run did; nor to its lane's forks, submissions, joins, and measured groups
+  (2026-12-29, RC2: a group's wait for its bodies was added to what its lane did next). **The log** is one number an op of such a timeline, in planned
   order: the clock fed less the clock the op was planned at. A walk given it
   (`Vm::order_from_log`) feeds each op as it is planned and makes the walk of the run: the
   same ops at the same planned times, in the same order. The log's file (`order.rs`) is text,

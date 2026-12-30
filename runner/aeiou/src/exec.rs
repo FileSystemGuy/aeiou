@@ -143,6 +143,17 @@ struct Lane {
     batches: VecDeque<(i64, usize)>,
 }
 
+impl Lane {
+    /// Its lag is at least `by` from here on; never in a timeline of run order, whose planned
+    /// times hold what the run did before them (2026-12-29, RC2: a group's wait for its bodies
+    /// was counted again in what its lane did next).
+    fn lag(&mut self, fed: bool, by: i64) {
+        if !fed {
+            self.l = self.l.max(by);
+        }
+    }
+}
+
 /// An eviction batch (brief item 72 (7), the smoke run of 2026-11-14): its planned start, when it
 /// started (its tick, or the storing lane reaching it), its ops not yet completed, its last
 /// completion, and the next batch's planned start on the same lanes once pushed. Its duration
@@ -362,6 +373,8 @@ pub struct Exec {
     outstanding: HashSet<u64>,
     /// One past the last record pushed.
     next_seq: u64,
+    /// The timeline's order is the run's: its ops are fed (`Record::fed`).
+    fed: bool,
     /// In flight: lane, the bytes it holds in a staging and whose, and whether it is a submitted
     /// write (in its workers' backlog).
     flight: HashMap<u64, (usize, i64, Option<usize>, bool)>,
@@ -406,7 +419,7 @@ pub struct Exec {
 
 impl Exec {
     pub fn new() -> Self {
-        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
+        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, fed: false, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
     }
 
     fn lane(&mut self, l: usize) -> &mut Lane {
@@ -498,6 +511,7 @@ impl Exec {
                 let l = r.lane;
                 self.outstanding.insert(r.seq);
                 self.next_seq = self.next_seq.max(r.seq + 1);
+                self.fed |= r.fed;
                 if let Some(acc) = &mut self.series {
                     *acc.open_planned.entry(sec(r.plan)).or_default() += 1;
                 }
@@ -688,7 +702,8 @@ impl Exec {
         }
     }
 
-    /// Take lane `l` as far as it goes at `now`.
+    /// Take lane `l` as far as it goes at `now`. In a timeline of run order no lane carries a
+    /// lag (`Lane::lag`).
     fn advance(&mut self, l: usize, now: i64, out: &mut Vec<Record>) {
         loop {
             let lane = &mut self.lanes[l];
@@ -773,7 +788,7 @@ impl Exec {
                         return;
                     }
                     let gate = *gate;
-                    lane.l = lane.l.max(fire - plan);
+                    lane.lag(self.fed, fire - plan);
                     lane.q.pop_front();
                     self.gates[gate].0 = Some(fire);
                     let started = self.gates[gate].1.clone();
@@ -797,7 +812,7 @@ impl Exec {
                     lane.q.pop_front();
                     lane.gates_queued -= 1;
                     if fresh {
-                        lane.l = lane.l.max(t - plan);
+                        lane.lag(self.fed, t - plan);
                     }
                     lane.last = lane.last.max(t);
                 }
@@ -812,7 +827,7 @@ impl Exec {
                         return;
                     }
                     let Some(Item::Join { kids, .. }) = lane.q.pop_front() else { unreachable!() };
-                    lane.l = lane.l.max(fire - plan);
+                    lane.lag(self.fed, fire - plan);
                     lane.last = lane.last.max(fire);
                     lane.kids_done -= kids;
                     lane.kids_end = 0;
@@ -828,7 +843,7 @@ impl Exec {
                     }
                     lane.bodies_ended.swap_remove(i);
                     lane.q.pop_front();
-                    lane.l = lane.l.max(fire - plan);
+                    lane.lag(self.fed, fire - plan);
                     lane.last = lane.last.max(fire);
                 }
                 Item::Joined { parent, span } => {

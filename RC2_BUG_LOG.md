@@ -1507,3 +1507,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** A compute was one sleep.
 - **Fix:** The wait ends when the run is told to stop.
 - **Evidence:** 10 s after a SIGTERM before, 53 ms after.
+
+## 144. In a timeline of run order a group's wait for its bodies was counted again in what its lane did next
+
+- **Where:** `runner/aeiou/src/exec.rs`, `Lane::lag`.
+- **Found by:** Testing the nested groups.
+- **Defect:** The lane's lag was not brought up to date after the wait.
+- **Fix:** It is.
+- **Evidence:** The next op was planned 100 units late in the test before; on time after. The KV
+  abstracts' lanes had no such lag, so their times did not hold it.

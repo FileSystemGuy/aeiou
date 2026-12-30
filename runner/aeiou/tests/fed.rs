@@ -367,6 +367,10 @@ fn the_kv_abstract_under_run_order() {
     let (ops, st, log) = simulate_fed_answering(&mut p, &opts, slow, file_system()).unwrap_or_else(|e| panic!("{e:#}"));
     let ran = multiset(ops.iter().map(|o| &o.record));
     eprintln!("{} ops fed in {:.1} s; planned {:?}; run {:?}; lateness max {} ns", ops.len(), t0.elapsed().as_secs_f64(), by_kind(&planned), by_kind(&ran), st.late_max_ns);
+    // no lane carries a lag from one request to the next: its plan holds what the run did
+    let d: Vec<i64> = st.spans["ttft"].iter().map(|x| x.1).collect();
+    eprintln!("ttft: {} of them, D sum {} ms, max {} ms; lag max {} ms", d.len(), d.iter().sum::<i64>() / 1_000_000, d.iter().max().unwrap() / 1_000_000, st.body_lag.iter().max().unwrap() / 1_000_000);
+    assert_eq!(st.body_lag.iter().max(), Some(&0));
     // the log holds the timeline's ops: all but the node's `mkdir` of its G3 directory, before it
     let outside = ops.iter().filter(|o| o.record.kind == aeiou::vm::OpKind::Mkdir).count();
     assert_eq!(outside, 1);
@@ -766,7 +770,7 @@ fn a_groups_d_by_the_runs_log_ends_with_its_joined_bodies() {
 fn a_nested_groups_end_waits_in_the_walk_for_its_own_joined_bodies() {
     let joined = |id: i64| json!({"submit": {"workers": "w", "join": true, "body": [stat(json!(id))]}});
     let group = |name: &str, body: Value| json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}});
-    for (a, b, after_inner, after_outer) in [(100, 10, 10, 100)] {
+    for (a, b, after_inner, after_outer) in [(100, 10, 10, 100), (10, 100, 100, 101)] {
         let body = json!([group("outer", json!([joined(1), group("inner", json!([joined(2)])), stat(json!(4))])), stat(json!(3))]);
         let text = doc(Some("run"), body).replace("\"lanes\":1", "\"lanes\":2");
         let mut p = Plan::new(model_of(text), "gpu", 0, 1);
@@ -775,4 +779,19 @@ fn a_nested_groups_end_waits_in_the_walk_for_its_own_joined_bodies() {
         let at = |path: &str| ops.iter().find(|o| &*o.record.path == path).map(|o| (o.record.plan, o.issued)).unwrap();
         assert_eq!((at("d/4"), at("d/3")), ((after_inner, after_inner), (after_outer, after_outer)), "bodies of {a} and {b} ns");
     }
+}
+
+/// A lane of run order carries no lag: its plan holds what the run did before, so one group's
+/// wait for its bodies does not count again in the next group's launch, end, or wait.
+#[test]
+fn a_fed_lanes_wait_is_not_counted_twice() {
+    let joined = |id: i64| json!({"submit": {"workers": "w", "join": true, "body": [stat(json!(id))]}});
+    let group = |name: &str, body: Value| json!({"group": {"name": crate::common::gname(), "measure": name, "body": body}});
+    let body = json!([group("a", json!([joined(1)])), stat(json!(4)), group("b", json!([joined(2)])), group("c", json!([stat(json!(5))])), stat(json!(3))]);
+    let mut p = Plan::new(model_of(doc(Some("run"), body)), "gpu", 0, 1);
+    let lat = |r: &Record, _: i64| match &*r.path { "d/1" => 100, "d/2" => 10, _ => 1 };
+    let (ops, st, _) = simulate_fed(&mut p, &TimelineOpts { keep_going: true, ..Default::default() }, lat).unwrap_or_else(|e| panic!("{e:#}"));
+    let at = |path: &str| ops.iter().find(|o| &*o.record.path == path).map(|o| (o.record.plan, o.issued)).unwrap();
+    assert_eq!((at("d/4"), at("d/2"), at("d/5"), at("d/3")), ((100, 100), (101, 101), (111, 111), (112, 112)));
+    assert_eq!((st.spans["a"][0].1, st.spans["b"][0].1, st.spans["c"][0].1), (100, 10, 1));
 }
