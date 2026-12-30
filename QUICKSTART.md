@@ -281,7 +281,7 @@ It reports every problem at once and asks nothing. An `mpirun` of another MPI th
 starts each rank as a job of its own, which only IO500's result files tell: an IO500 arm is
 stopped as soon as they name another number of ranks than asked. The output directory gets `contest.md` and
 `contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and
-range for each arm, along with each arm's client CPU on every host. The formula row is IO500's
+range for each arm (written after every round, so a round that fails leaves the finished ones), along with each arm's client CPU on every host. The formula row is IO500's
 formula over that arm's phases: an IO500 score only for the `io500` arm.
 
 Compare the finds apart from the other phases. pfind balances its walk between ranks as it

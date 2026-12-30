@@ -19,7 +19,8 @@ Each phase is scored as IO500 scores it (GiB/s for IOR's, kIOPS for the rest), a
 phases by IO500's formula (the geometric mean of each group, the square root of their product):
 "the IO500 formula over aeiou's phases", never an IO500 score (D8). The client's CPU, user and
 system, is the difference of `/proc/stat` on every host around each arm, the same measure for
-every arm; aeiou's report adds each phase's. Writes OUT/contest.json and OUT/contest.md.
+every arm; aeiou's report adds each phase's. Writes OUT/contest.json and OUT/contest.md after every round,
+over the rounds finished, so a failure in a later one leaves them.
 
 Every invocation checks first, and asks nothing: ssh to each host in batch mode, the binaries on
 each, the data directory empty and the same directory on every host, OUT apart from it and, on
@@ -265,7 +266,9 @@ def on(host, argv):
 
 def cpu_seconds(host):
     """The host's CPU time so far, user and system, every CPU (`/proc/stat`'s first line)."""
-    r = subprocess.run(on(host, ["cat", "/proc/stat"]), capture_output=True, text=True, check=True)
+    r = subprocess.run(on(host, ["cat", "/proc/stat"]), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refused(f"{host}: its CPU time cannot be read: {r.stderr.strip()}")
     f = r.stdout.splitlines()[0].split()
     user, nice, system, irq, softirq = (int(f[i]) for i in (1, 2, 3, 6, 7))
     tick = os.sysconf("SC_CLK_TCK")
@@ -525,7 +528,10 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         if p.returncode != 0:
             raise Refused(f"{arm}: {' '.join(argv)} exited {p.returncode} (its output: {rdir / 'stdout.txt'})")
         check_ranks(arm, rdir / "results", asked)
-        phases, formulas = parse_summary((rdir / "results" / "result_summary.txt").read_text())
+        said = rdir / "results" / "result_summary.txt"
+        if not said.is_file():
+            raise Refused(f"{arm}: exited 0 and left no {said} (its output: {rdir / 'stdout.txt'})")
+        phases, formulas = parse_summary(said.read_text())
         result = {"phases": phases, "formula": formulas}
     else:
         hooks = drop_hook(cfg)
@@ -587,7 +593,7 @@ def summarize(rounds, extended):
 
 def markdown(summary, meta):
     lines = [f"# IO500 against aeiou, {meta['mode']} mode, {meta['ranks']} ranks on {len(meta['hosts'])} host(s)", "",
-             f"{meta['rounds']} round(s), each arm's median and [min, max]. The counts every arm but `io500` ran: "
+             f"{meta['rounds']} {'round(s)' if meta['rounds'] == meta['rounds_asked'] else 'of the %d round(s) asked' % meta['rounds_asked']}, each arm's median and [min, max]. The counts every arm but `io500` ran: "
              + ", ".join(f"{k} {v}" for k, v in meta["counts"].items()) + ". "
              "A formula row is IO500's formula over that arm's phases: an IO500 score only for the `io500` arm. "
              "The finds' rates differ by design (pfind steals work, aeiou's walk is a fixed partition, D2): compare them apart. "
@@ -608,6 +614,28 @@ def markdown(summary, meta):
     lines.append("| client CPU, every host | s | " + " | ".join(cell(summary[a]["cpu_s"]) for a in ARMS if a in summary) + " |")
     lines.append("| wall time of the arm | s | " + " | ".join(cell(summary[a]["wall_s"]) for a in ARMS if a in summary) + " |")
     return "\n".join(lines) + "\n"
+
+
+def write_report(out, meta, rounds, extended):
+    """contest.json and contest.md over the rounds finished, each whole or not there: after every round, so that
+    a later one's failure costs that round and no other."""
+    summary = summarize(rounds, extended)
+    for name, text in (("contest.json", json.dumps({"meta": meta, "rounds": rounds, "summary": summary}, indent=1) + "\n"),
+                       ("contest.md", markdown(summary, meta))):
+        part = out / f"{name}.part"
+        part.write_text(text)
+        part.replace(out / name)
+
+
+def stands(rounds, at, out, datadir):
+    """What a contest that ends at `at` (round, arm) leaves, for the person who starts the next."""
+    said = f"in round {at[0]}, {at[1]}; "
+    said += (f"round{'s 1 to' if rounds > 1 else ''} {rounds} stand{'' if rounds > 1 else 's'}: {out / 'contest.md'}" if rounds
+             else "no round was finished: nothing to compare")
+    for d in (datadir, pathlib.Path(results_of(datadir))):
+        if d.is_dir() and (left := sorted(p.name for p in d.iterdir())):
+            said += f"\n{d}: holds what the arm left ({', '.join(left[:10])}): empty it before another contest"
+    return said
 
 
 def main(argv=None):
@@ -641,6 +669,7 @@ def main(argv=None):
     a.workdir = a.io500                           # IO500 runs where its build is, as its own guide does
     hosts = [h for h in a.hosts.split(",") if h]
     extended = a.mode == "extended"
+    rounds, at, datadir = [], None, None
     try:
         cfg = read_ini(a.config)
         datadir = pathlib.Path(datadir_of(cfg))
@@ -659,25 +688,25 @@ def main(argv=None):
         binaries = {"io500": a.io500 / "io500"}
         if "io500-unverified" in arms:
             binaries["io500-unverified"] = patch_io500(a.io500, a.out / "io500-unverified", a.make)
-        rounds, counts = [], None
+        counts = None
         for k in range(a.rounds):
             order = arms[k % len(arms):] + arms[:k % len(arms)] if k else arms
             got = {}
             for arm in order:
                 print(f"round {k + 1}: {arm}", flush=True)
+                at = (k + 1, arm)
                 got[arm] = run_arm(a, arm, hosts, a.out / f"round-{k + 1}" / arm, cfg, extended, counts, datadir, binaries)
                 if counts is None and arm == "io500":
                     counts = arm_counts(a.out / f"round-{k + 1}" / arm / "results", extended, "aeiou" in arms)
             rounds.append(got)
-        summary = summarize(rounds, extended)
-        meta = {"mode": a.mode, "hosts": hosts, "ranks": len(hosts) * a.ranks_per_host, "rounds": a.rounds, "counts": counts,
-                "finished": datetime.datetime.now(datetime.timezone.utc).isoformat()}
-        (a.out / "contest.json").write_text(json.dumps({"meta": meta, "rounds": rounds, "summary": summary}, indent=1) + "\n")
-        (a.out / "contest.md").write_text(markdown(summary, meta))
+            write_report(a.out, {"mode": a.mode, "hosts": hosts, "ranks": len(hosts) * a.ranks_per_host, "rounds": len(rounds), "rounds_asked": a.rounds,
+                                 "counts": counts, "finished": datetime.datetime.now(datetime.timezone.utc).isoformat()}, rounds, extended)
         print((a.out / "contest.md").read_text())
         return 0
-    except (Refused, io500_counts.Refused) as e:
+    except (Refused, io500_counts.Refused, OSError) as e:
         print(f"contest.py: {e}", file=sys.stderr)
+        if at:
+            print(f"contest.py: {stands(len(rounds), at, a.out, datadir)}", file=sys.stderr)
         return 1
 
 

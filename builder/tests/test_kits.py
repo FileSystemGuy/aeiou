@@ -3330,6 +3330,58 @@ def test_contest_names_the_phases_that_left_no_counts(tmp_path, monkeypatch, cap
     assert rc == 1 and [x[0] for x in ran] == ["io500"] and "no result file of find, ior-rnd4K-easy-read" in err, err
 
 
+def test_contest_keeps_the_finished_rounds_when_a_later_one_fails(tmp_path, monkeypatch, capsys):
+    """contest.json was written after the last round alone: an arm failing in round 3 lost two rounds' hours (RC5)."""
+    c = _contest()
+    (tmp_path / "x.ini").write_text(f"[global]\ndatadir = {tmp_path / 'data'}\n")
+    ran, stop = [], c.Refused("aeiou: exited [1]")
+
+    def arm(args, name, hosts, rdir, *rest):
+        ran.append((rdir.parent.name, name))
+        if len(ran) == fails:
+            (tmp_path / "data").mkdir()
+            (tmp_path / "data" / "left").write_text("")
+            raise stop
+        return {"phases": {"find": (float(len(ran)), "kIOPS", 1.0)}, "formula": {}, "cpu_s": {"h": {"user": 1.0, "system": 1.0}}, "wall_s": 1.0}
+
+    monkeypatch.setattr(c, "preflight", lambda *a: None)
+    monkeypatch.setattr(c, "launches", lambda *a: None)
+    monkeypatch.setattr(c, "run_arm", arm)
+    monkeypatch.setattr(c.io500_counts, "writes", lambda d: ({}, None))
+    monkeypatch.setattr(c, "patch_io500", lambda *a: None)
+
+    def main(out):
+        ran.clear()
+        return c.main(["--io500", str(tmp_path), "--config", str(tmp_path / "x.ini"), "--aeiou", "/x", "--ranks-per-host", "1",
+                       "-o", str(tmp_path / out), "--arms", "io500,io500-unverified", "--rounds", "3"]), capsys.readouterr()
+
+    fails = 6
+    rc, said = main("two")
+    got = json.loads((tmp_path / "two" / "contest.json").read_text())
+    assert rc == 1 and len(got["rounds"]) == 2 and (got["meta"]["rounds"], got["meta"]["rounds_asked"]) == (2, 3)
+    assert got["summary"]["io500"]["phases"]["find"]["score"] == {"min": 1.0, "median": 2.5, "max": 4.0, "n": 2}
+    assert "2 of the 3 round(s) asked" in (tmp_path / "two" / "contest.md").read_text()
+    assert "aeiou: exited [1]" in said.err and "round 3, io500" in said.err and "rounds 1 to 2 stand" in said.err, said.err
+    assert f"{tmp_path / 'data'}: holds what the arm left (left)" in said.err, said.err
+    shutil.rmtree(tmp_path / "data")
+    fails, stop = 2, OSError(28, "No space left on device", "r")
+    rc, said = main("none")
+    assert rc == 1 and not (tmp_path / "none" / "contest.json").exists() and "no round was finished" in said.err, said.err
+    assert "No space left on device" in said.err
+    fails = 0
+    assert main("all")[0] == 0 and "3 round(s), each arm" in (tmp_path / "all" / "contest.md").read_text()
+
+
+def test_contest_names_an_arm_that_left_no_summary_or_a_host_it_lost(tmp_path, monkeypatch):
+    """Each was a traceback: IO500 exiting 0 with no result_summary.txt, and a host gone when its CPU is read."""
+    c = _contest()
+    with pytest.raises(c.Refused, match="io500: exited 0 and left no .*result_summary.txt"):
+        _io500_arm(tmp_path, c, "#!/bin/sh\n")
+    monkeypatch.setattr(c, "on", lambda host, argv: ["sh", "-c", "echo gone >&2; exit 255"])
+    with pytest.raises(c.Refused, match="n2: its CPU time cannot be read: gone"):
+        c.cpu_seconds("n2")
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):

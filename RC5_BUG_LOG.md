@@ -857,3 +857,14 @@ A fix that moves a published number is not here until the user has accepted it.
   directory below the mount
 - **Evidence:** The test failed before, passes after; 26 contest tests passed; the real mount is
   refused at once
+
+## 72. contest.py lost every finished round when a later one failed
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py (`write_report`, `stands`)
+- **Found by:** A stand-in IO500 that fails in round 2, and sibtools F6 (b): exit 1 and no
+  contest.json, round 1's three arms complete on disk
+- **Defect:** contest.json and contest.md were written once, after the last round; IO500 ending
+  without result_summary.txt was a traceback
+- **Fix:** Both files are written after each complete round, with the rounds done and asked for;
+  a failure says which rounds stand; the missing summary and a lost host are named
+- **Evidence:** 2 tests failed before (no contest.json), pass after; 28 contest tests passed
