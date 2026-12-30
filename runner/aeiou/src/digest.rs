@@ -294,6 +294,9 @@ fn field_name(i: usize) -> String {
 }
 
 const MARK: char = '\0';
+/// The mark of a temporary name's field (`split_tmp`), which no number's is: two of `MARK`, as no two
+/// fields of `split` meet. A name with a number there has another key.
+const TEXT_MARK: &str = "\0\0";
 
 /// The length of a UUID as text, `8-4-4-4-12` hex digits.
 const UUID: usize = 36;
@@ -363,7 +366,7 @@ fn split_tmp(path: &str) -> Option<(String, Vec<(bool, &str)>, Vec<bool>)> {
         key.push_str(&k);
         text.resize(text.len() + f.len(), false);
         fields.extend(f);
-        key.push(MARK);
+        key.push_str(TEXT_MARK);
     };
     for comp in path.split('/') {
         let (t, end) = (at + 3, at + 3 + TMP);
@@ -601,7 +604,7 @@ impl Template {
     fn name(&self) -> String {
         let fields = self.fields_over(0..self.paths.len() as u32);
         let mut out = String::new();
-        for (i, part) in self.key.split(MARK).enumerate() {
+        for (i, part) in self.key.replace(TEXT_MARK, "\0").split(MARK).enumerate() {
             if i > 0 {
                 out.push_str(&fields[i - 1].placeholder(i - 1));
             }
@@ -4454,6 +4457,66 @@ mod tests {
         assert_eq!(t.len(), 6);
         let f = &d["templates"][0]["fields"][0];
         assert_eq!((f["kind"].as_str(), f["width"].as_i64(), f["values"].as_i64()), (Some("text"), Some(8), Some(200)), "{f}");
+    }
+
+    /// The templates a digest makes of `names`, each opened and closed in order; every path is of
+    /// one template, the one its own key names.
+    fn templates_of(names: &[String]) -> Vec<(String, Vec<String>)> {
+        let text: String = names.iter().enumerate().map(|(i, p)| format!("1 {:.6} openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}> <0.000010>\n1 {:.6} close(3</d/{p}>) = 0 <0.000010>\n", 1e9 + i as f64 * 0.01, 1e9 + i as f64 * 0.01 + 0.001)).collect();
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        let mut seen = HashSet::default();
+        for t in &an.d.by_id {
+            for p in &t.paths {
+                assert!(seen.insert(p.clone()), "{p} is of two templates: {names:?}");
+                let (key, fields) = if t.text.is_empty() { split(p) } else { split_tmp(p).map(|(k, f, text)| { assert_eq!(text, t.text, "{p}: {names:?}"); (k, f) }).unwrap_or_default() };
+                assert!(key == t.key && fields.len() == t.kinds.len(), "{p} is not of `{}`: {names:?}", t.name());
+            }
+        }
+        assert_eq!(seen, names.iter().cloned().collect(), "{names:?}");
+        an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
+        an.d.by_id.iter().map(|t| (t.name(), t.paths.clone())).collect()
+    }
+
+    /// RC4: a numbered name beside two temporary ones (`tmp1.pt`, `tmpk3j9x_2a.pt`) had the key of
+    /// their template, so it was taken as one of its paths and ended the digest in a panic.
+    #[test]
+    fn a_numbered_name_beside_temporary_ones_is_its_own_template() {
+        for (names, want) in [
+            ("tmpk3j9x_2a.pt tmpq8w7e6r5.pt tmp1.pt", "tmp{a:s8}.pt=2 tmp{a}.pt=1"),
+            ("tmp7 tmpabcdefgh tmpxyzwvuts tmp7 tmp8", "tmp{a}=2 tmp{a:s8}=2"),
+            ("r/tmpk3j9x_2a/a r/tmpq8w7e6r5/a r/tmp1/a", "r/tmp{a:s8}/a=2 r/tmp{a}/a=1"),
+            // the temporary part in the first component or in the second
+            ("tmpabcdefgh/tmp7 tmpxyzwvuts/tmp8 tmp7/tmpabcdefgh tmp8/tmpxyzwvuts", "tmp{a:s8}/tmp{b}=2 tmp{a}/tmp{b:s8}=2"),
+        ] {
+            let names: Vec<String> = names.split(' ').map(String::from).collect();
+            let mut got: Vec<String> = templates_of(&names).into_iter().map(|(t, p)| format!("{t}={}", p.len())).collect();
+            let mut want: Vec<String> = want.split(' ').map(String::from).collect();
+            (got.sort(), want.sort());
+            assert_eq!(got, want, "{names:?}");
+        }
+    }
+
+    /// Whatever temporary, numbered, hexadecimal, and plain names a trace mixes, in any order.
+    #[test]
+    fn every_path_is_of_its_template() {
+        const PARTS: &[&str] = &["tmp1", "tmp7", "tmp12", "tmpabcdefgh", "tmpxyzwvuts", "tmpk3j9x_2a", "tmpq8w7e6r5", "tmpk4j9x_2a", "tmp12345678", "tmp23456789", "tmp1234567", "tmpdownloads",
+            "tmp_shard_1", "tmp_train_1", "tmp", "part-3", "part-04", "a", "b", "0123456789abcdef0", "tmp0123456789abcdef", "DEADBEEFDEADBEEF", "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "tmp________"];
+        const ENDS: &[&str] = &["", "", ".pt", ".7", ".incomplete", "x", "-1"];
+        const MIXES: usize = 1500;
+        let mut x = 11u64;
+        let mut pick = |n: usize| {
+            x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (x >> 33) as usize % n
+        };
+        for _ in 0..MIXES {
+            // few parts a mix, so names meet
+            let few: Vec<&str> = (0..2 + pick(4)).map(|_| PARTS[pick(PARTS.len())]).collect();
+            let ends: Vec<&str> = (0..1 + pick(2)).map(|_| ENDS[pick(ENDS.len())]).collect();
+            let names: Vec<String> = (0..1 + pick(12)).map(|_| (0..1 + pick(3)).map(|_| format!("{}{}", few[pick(few.len())], ends[pick(ends.len())])).collect::<Vec<_>>().join("/")).collect();
+            templates_of(&names);
+        }
     }
 
     /// A lane's phases are bounded by what it does, not by how often it turns from one thing to

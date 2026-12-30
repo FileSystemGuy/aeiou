@@ -1486,3 +1486,18 @@ number is not here until the user has accepted it.
   both cases still running after 60 s before, passes after. Whole aeiou test package on
   rc4-next5 plus these three commits: 1210 run, 1207 passed; the 3 that failed need the user's
   sudo password (capture_ebpf ... as_root).
+
+## 115. A digest ended in a panic where a numbered name stood beside temporary ones
+
+- **Where:** digest.rs, split_tmp and Template::name
+- **Found by:** A hostile reading of the merged fixes: tmp1.pt beside tmpk3j9x_2a.pt and
+  tmpq8w7e6r5.pt.
+- **Defect:** The random part of a temporary name (round 3's 5939d94d) was marked in a
+  template's key as a number is, so tmp1.pt had the key of the temporary names' template and was
+  taken as one of its paths: a panic at digest.rs:617 on a trace the digest took before.
+- **Fix:** The random part has a mark of its own. Two names with it in different components are
+  two templates too.
+- **Evidence:** a_numbered_name_beside_temporary_ones_is_its_own_template and
+  every_path_is_of_its_template (generated mixes of temporary, numbered, hexadecimal, and plain
+  names) failed before and pass after; the second also ran for 249 s, about half a million
+  mixes, with no failure. The digest's goldens are unchanged.
