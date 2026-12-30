@@ -2731,22 +2731,49 @@ fn lane_of(line: &str) -> Option<i64> {
     rest[..n].parse().ok()
 }
 
-/// Whether a path is the root itself or the runner's own: a name with a component beginning
-/// `.aeiou`, which no workload's name may (V13).
-fn runners_path(p: &str) -> bool {
-    p.is_empty() || p == "." || p.split('/').any(|c| c.starts_with(".aeiou"))
+/// Whether a path is the runner's own: a name with a component beginning `.aeiou`, which no
+/// workload's name may (V13).
+fn runners_name(p: &str) -> bool {
+    p.split('/').any(|c| c.starts_with(".aeiou"))
 }
 
-/// The first pass over a capture of `aeiou run` (G28): the lanes, and those that touch a path
-/// that is neither the root nor the runner's own, by name or through an open of it, whichever
-/// lane made that open.
+/// What a call says of whose lane it is on: the runner's, on a name of its own; nothing, on the
+/// root; what the runner does too, before the gate, to the workload's names, a stat of a file
+/// (a dataset's `st_blksize`) or a call on a directory (a namespace's root made, listed, and
+/// synced); or the workload's.
+#[derive(Clone, Copy, PartialEq)]
+enum Whose {
+    Runners,
+    Roots,
+    Either,
+    Workloads,
+}
+
+fn whose(op: &str, path: &str, flags: &Value) -> Whose {
+    if runners_name(path) {
+        Whose::Runners
+    } else if path.is_empty() || path == "." {
+        Whose::Roots
+    } else if matches!(op, "stat" | "mkdir") || (op == "open" && flags.as_array().is_some_and(|f| f.iter().any(|x| x == "DIRECTORY"))) {
+        Whose::Either
+    } else {
+        Whose::Workloads
+    }
+}
+
+/// The first pass over a capture of `aeiou run` (G28): the lanes, and whose each one's calls
+/// are, on a path or through an open of it, whichever lane made that open.
 #[derive(Default)]
 struct Survey {
     buf: Vec<u8>,
     lanes: BTreeSet<i64>,
+    /// The lanes with a call the runner never makes.
     working: HashSet<i64>,
-    /// By open id: whether its path is the workload's.
-    opens: Vec<bool>,
+    /// Those with a call either makes, and those with one on a name of the runner's own.
+    either: HashSet<i64>,
+    runners: HashSet<i64>,
+    /// By open id.
+    opens: Vec<Whose>,
 }
 
 impl Survey {
@@ -2759,27 +2786,35 @@ impl Survey {
             return;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
-        let named = ["path", "to"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).any(|p| !runners_path(p));
+        let op = v["op"].as_str().unwrap_or("");
         let id = |v: &Value| v.get("fd").and_then(Value::as_u64).map(|n| n as usize);
-        if v["op"] == "open" {
-            // ids are given in order
-            if id(&v) == Some(self.opens.len()) {
-                self.opens.push(named);
-            }
+        let mut calls: Vec<Whose> = ["path", "to"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).map(|p| whose(op, p, &v["flags"])).collect();
+        // ids are given in order
+        if let (Some(w), true) = (calls.first(), op == "open" && id(&v) == Some(self.opens.len())) {
+            self.opens.push(*w);
         }
-        let on = |v: &Value| id(v).and_then(|n| self.opens.get(n)).is_some_and(|w| *w);
-        if !known && (named || on(&v) || v.get("ops").and_then(Value::as_array).is_some_and(|ops| ops.iter().any(on))) {
-            self.working.insert(lane);
+        if known {
+            return;
+        }
+        let members = v.get("ops").and_then(Value::as_array).into_iter().flatten();
+        calls.extend(std::iter::once(&v).chain(members).filter_map(|m| self.opens.get(id(m)?).copied()));
+        for w in calls {
+            match w {
+                Whose::Runners => self.runners.insert(lane),
+                Whose::Either => self.either.insert(lane),
+                Whose::Workloads => self.working.insert(lane),
+                Whose::Roots => false,
+            };
         }
     }
 
-    /// The lanes of the runner's own: every call on the root or a `.aeiou` name; none when no
+    /// The lanes of the runner's own: every call on the root or a `.aeiou` name, or, of a lane
+    /// with one on such a name, one the runner makes on the workload's names too; none when no
     /// lane did the workload (a trace of nothing else is not the runner's to set aside).
     fn runners(&self) -> Vec<i64> {
-        if self.working.is_empty() {
-            return vec![];
-        }
-        self.lanes.iter().copied().filter(|l| !self.working.contains(l)).collect()
+        let own = |l: &i64| !self.working.contains(l) && (!self.either.contains(l) || self.runners.contains(l));
+        let set: Vec<i64> = self.lanes.iter().copied().filter(own).collect();
+        if set.len() == self.lanes.len() { vec![] } else { set }
     }
 }
 
@@ -2967,7 +3002,7 @@ impl Analysis {
             let n = self.runner_lanes.len();
             notes.insert(
                 "runner_lanes".into(),
-                json!(format!("{n} lane{} set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open; `metrics` counts them", if n == 1 { "" } else { "s" })),
+                json!(format!("{n} lane{} set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open, or, of a lane on such a name, a stat or a call on a directory; `metrics` counts them", if n == 1 { "" } else { "s" })),
             );
         }
         if let Some(m) = self.header.get("notes").and_then(Value::as_object) {

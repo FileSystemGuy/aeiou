@@ -687,3 +687,13 @@ user has accepted it.
   removed since is not, and the page says so.
 - **Evidence:** `no call under --root` before, the 3 calls after; not tried in a real capture as
   root.
+
+## 72. A digest of a captured `aeiou run` kept the runner's lane when it stat'ed a dataset's file
+
+- **Where:** `digest.rs`, `whose`.
+- **Found by:** The documented walk of a researcher: capture a run, compare it with its
+  abstract's digest.
+- **Defect:** For an abstract that reads the block size the runner's main thread looks at the
+  first file, and so counted as workload: `compare --judge` said not accepted.
+- **Fix:** A lane that touches the runner's own files is the runner's though it also stats.
+- **Evidence:** 3 lanes before, 2 after.

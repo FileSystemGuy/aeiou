@@ -714,7 +714,9 @@ command's working directory in the record (`command.cwd`) is the default `--cwd`
 When the record's command is `aeiou run` (`command.argv`), `digest` sets aside the runner's own
 lanes before the analysis: a lane whose every call is on the root or a `.aeiou` name, by path or
 through an open, whichever lane made it (the runner's empty check, its manifests, the root's
-fsync); the note `runner_lanes` says how many, and `metrics` counts their calls. A capture of anything else, `aeiou` doing something else among
+fsync), or, of a lane on a `.aeiou` name, a stat or a call on a directory (a dataset's first
+file for its `st_blksize`, a namespace's root made and listed); the note `runner_lanes` says how
+many, and `metrics` counts their calls. A capture of anything else, `aeiou` doing something else among
 them, keeps every lane; a capture of `--argv none`, which keeps the program's name alone, is not known to be one.
 
 A capture set's directory, rank 0's capture with its `capture-set.json` (several nodes, or one

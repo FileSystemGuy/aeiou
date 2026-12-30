@@ -749,6 +749,16 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
     line(100, "openat(AT_FDCWD</d>, \"/d\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d>");
     line(100, "getdents64(3</d>, 0x5 /* 2 entries */, 32768) = 48");
     line(100, "close(3</d>) = 0");
+    // a dataset's first file, whose st_blksize a parameter reads (RC3), after its manifest, and
+    // a namespace's root made and listed
+    line(100, "openat(AT_FDCWD</d>, \"/d/s/.aeiou-dataset.json\", O_RDONLY|O_CLOEXEC) = 3</d/s/.aeiou-dataset.json>");
+    line(100, "read(3</d/s/.aeiou-dataset.json>, \"\"..., 4096) = 100");
+    line(100, "close(3</d/s/.aeiou-dataset.json>) = 0");
+    line(100, "statx(AT_FDCWD</d>, \"/d/s/000.npz\", AT_STATX_SYNC_AS_STAT, STATX_ALL, {stx_mask=STATX_ALL, stx_size=4096}) = 0");
+    line(100, "mkdir(\"/d/out\", 0777) = 0");
+    line(100, "openat(AT_FDCWD</d>, \"/d/out\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d/out>");
+    line(100, "getdents64(3</d/out>, 0x5 /* 2 entries */, 32768) = 48");
+    line(100, "close(3</d/out>) = 0");
     // the actors: each reads its files
     for (tid, k) in [(101, 0), (102, 1), (101, 2), (102, 3)] {
         let p = format!("/d/s/{k:03}.npz");
@@ -778,7 +788,7 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
     let run = digest_of("run", serde_json::json!(["/opt/aeiou/bin/aeiou", "run", "x.ast.json", "--root", "/d"]));
     assert_eq!(lanes(&run), 2, "{}", run["lanes"]);
     assert!(names(&run).iter().all(|n| n != "." && !n.starts_with(".aeiou")), "{:?}", names(&run));
-    assert_eq!(run["notes"]["runner_lanes"], "1 lane set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open; `metrics` counts them");
+    assert_eq!(run["notes"]["runner_lanes"], "1 lane set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open, or, of a lane on such a name, a stat or a call on a directory; `metrics` counts them");
     // another program, or `aeiou` doing something else: the lane is the application's
     for (tag, argv) in [("app", serde_json::json!(["/usr/bin/python3", "train.py"])), ("dry", serde_json::json!(["aeiou", "dry-run", "x.ast.json"]))] {
         let doc = digest_of(tag, argv);
@@ -801,7 +811,7 @@ fn a_lane_on_another_lanes_open_is_the_workloads() {
         t += &format!("{tid} {at:.6} {call} <0.000010>\n");
     };
     let thread = "child_stack=0x7f, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD, parent_tid=[0], tls=0x7f, child_tidptr=0x7f";
-    for c in [101, 102, 103, 104] {
+    for c in [101, 102, 103, 104, 105] {
         line(100, &format!("clone({thread}) = {c}"));
     }
     line(100, "openat(AT_FDCWD</d>, \"/d\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d>");
@@ -812,6 +822,8 @@ fn a_lane_on_another_lanes_open_is_the_workloads() {
         line(103, &format!("io_submit(0x7f, 1, [{{aio_data=0, aio_lio_opcode=IOCB_CMD_PREAD, aio_fildes=4</d/index>, aio_buf=0x55, aio_nbytes=4096, aio_offset={}}}]) = 1", k * 65536));
         line(103, "io_getevents(0x7f, 1, 1, [{data=0, obj=0x55, res=4096, res2=0}], NULL) = 1");
     }
+    // one that only stats the workload's files, and none of the runner's: the workload's
+    line(105, "newfstatat(AT_FDCWD</d>, \"/d/index\", {st_mode=S_IFREG|0644, st_size=9}, 0) = 0");
     // a thread of the runner's own, on the root through its main thread's open
     line(104, "fsync(3</d>) = 0");
     line(101, "close(4</d/index>) = 0");
@@ -828,9 +840,9 @@ fn a_lane_on_another_lanes_open_is_the_workloads() {
     };
     let index = |doc: &Value| doc["templates"].as_array().unwrap().iter().find(|t| t["template"] == "index").unwrap().clone();
     let (run, app) = (digest_of("run", serde_json::json!(["aeiou", "run", "x.ast.json", "--root", "/d"])), digest_of("app", serde_json::json!(["python3", "x.py"])));
-    // `lanes` tells of the lanes that opened what they or others used, or submitted
+    // `lanes` tells of the lanes that opened what they or others used, or submitted, or stat'ed
     let lanes = |doc: &Value| doc["lanes"].as_array().unwrap().iter().map(|l| l["lane"].as_i64().unwrap()).collect::<Vec<_>>();
-    assert_eq!((lanes(&run), lanes(&app)), (vec![1, 3], vec![0, 1, 3]), "{}", app["lanes"]);
+    assert_eq!((lanes(&run), lanes(&app)), (vec![1, 3, 4], vec![0, 1, 3, 4]), "{}", app["lanes"]);
     assert_eq!(index(&run)["ops"], index(&app)["ops"]);
     assert!(run["notes"]["runner_lanes"].as_str().unwrap().starts_with("2 lanes "), "{}", run["notes"]);
 }
