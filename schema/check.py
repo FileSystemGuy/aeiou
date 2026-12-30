@@ -2379,6 +2379,12 @@ class Check:
         self.expr(a["n"], p + ["n"], scope)
         self.typed(a["n"], p + ["n"], scope)
 
+    def n_emit(self, a, p, scope):
+        """An `emit`'s value is an integer (V27); what clock it may read is V46's, judged over the
+        document. As the runner's `Node::Emit`; a name that is no identifier is the schema's."""
+        self.expr(a["value"], p + ["value"], scope)
+        self.typed(a["value"], p + ["value"], scope)
+
     def n_demand(self, a, p, scope):
         if self.timeline is None:
             self.err(p, "demand: outside a timeline, where no order follows the run (V37)")

@@ -1071,3 +1071,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Each is worked out once, and a name in its own definition is out of scope.
 - **Evidence:** The runner overflowed its stack and check.py its recursion before; refused
   after. A sum of 22 terms took check.py 16.3 s before, 0.03 s after.
+
+## 96. check.py, and so `aeiou-build`, did not look at an `emit`'s value
+
+- **Where:** `schema/check.py`, `n_emit`.
+- **Found by:** The same documents through both checkers.
+- **Defect:** The value was never walked.
+- **Fix:** It is, as in the runner.
+- **Evidence:** Four documents the runner refuses passed check.py before; the same message at
+  the same path after.
