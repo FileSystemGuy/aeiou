@@ -220,13 +220,15 @@ fn every_command_printed_is_one_that_runs() {
     let no_id = format!(" --expect-workload-id {}", "0".repeat(64));
     let index = index();
     let all = names(&index["cases"].as_array().unwrap().iter().collect::<Vec<_>>());
-    let of = |case: &String| {
+    let of = |k: usize, case: &String| {
+        // a prefix each: two runs of one within a millisecond are one directory, which the later refuses
+        let prefix = format!("{}{k}", res.prefix().to_str().unwrap());
         let lines = commands(&case);
         assert!(lines.iter().any(|l| l.starts_with(&format!("aeiou run --case {case} "))), "{case}: {lines:?}");
         for line in lines.iter().filter(|l| !l.starts_with('#')) {
             let datagen = line.starts_with("aeiou datagen ");
             // a rank past the hosts: refused once every other option has been taken
-            let typed = line.replace("DIR", "/proc/aeiou-none").replace("PREFIX", res.prefix().to_str().unwrap()).replacen("aeiou", "\"$AEIOU\"", 1) + if datagen { " --rank 5 --ranks 2 --coordinator h:1" } else { &no_id };
+            let typed = line.replace("DIR", "/proc/aeiou-none").replace("PREFIX", &prefix).replacen("aeiou", "\"$AEIOU\"", 1) + if datagen { " --rank 5 --ranks 2 --coordinator h:1" } else { &no_id };
             let o = Command::new("sh").args(["-c", &format!("{typed} --workloads '{tree}'")]).env("AEIOU", env!("CARGO_BIN_EXE_aeiou")).env_remove("AEIOU_CONFIG").output().unwrap();
             let err = String::from_utf8_lossy(&o.stderr);
             let (code, want) = if datagen { (2, ["--rank 5 of --ranks 2"; 2]) } else { (1, ["/proc/aeiou-none", "does not match the expected"]) };
@@ -237,7 +239,7 @@ fn every_command_printed_is_one_that_runs() {
     std::thread::scope(|s| {
         for k in 0..4 {
             let (all, of) = (&all, &of);
-            s.spawn(move || all.iter().skip(k).step_by(4).for_each(of));
+            s.spawn(move || all.iter().skip(k).step_by(4).for_each(|case| of(k, case)));
         }
     });
 }

@@ -1583,3 +1583,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The job names a runner that is not there.
 - **Evidence:** `test_the_abstracts_job_tests_no_build_the_checkout_already_has` fails before
   and passes after.
+
+## 152. The test of the printed commands failed when two of its runs began in one millisecond
+
+- **Where:** `runner/aeiou/tests/listing.rs`, `every_command_printed_is_one_that_runs`.
+- **Found by:** This review's own full check.
+- **Defect:** Its four threads gave their runs one `--results` prefix, whose directory is named
+  by the millisecond, and the runner rightly refuses to write over another's.
+- **Fix:** Each thread has its own prefix.
+- **Evidence:** It failed once in the full check, on that refusal; passes 12 of 12 after.
