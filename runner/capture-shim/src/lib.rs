@@ -199,7 +199,7 @@ mod hooks {
     use aeiou_interpose::elf::{self, Object};
     use aeiou_interpose::pool::Buffer;
     use aeiou_interpose::{next, Guard};
-    use libc::{c_char, c_int, iovec, msghdr, size_t, sockaddr, socklen_t, ssize_t};
+    use libc::{c_char, c_int, c_uint, iovec, msghdr, size_t, sockaddr, socklen_t, ssize_t};
     use std::cell::Cell;
     use std::ffi::{c_void, CStr};
     use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
@@ -543,7 +543,7 @@ mod hooks {
             }
         };
     }
-    hooked!(connect close dup dup2 dup3 fcntl fcntl64 write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
+    hooked!(connect close fclose close_range closefrom dup dup2 dup3 fcntl fcntl64 write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
 
     fn find(at: &AtomicPtr<c_void>, name: &str, own: *const c_void) -> *mut c_void {
         let p = CStr::from_bytes_with_nul(name.as_bytes()).map_or(std::ptr::null_mut(), |n| next(n, own));
@@ -553,6 +553,7 @@ mod hooks {
 
     /// The real definition of a hooked function of libc's, from `at::NAME`.
     macro_rules! real {
+        ($name:ident, fn($($t:ty),*)) => { real!($name, fn($($t),*) -> ()) };
         ($name:ident, fn($($t:ty),*) -> $r:ty) => {{
             let mut p = at::$name.load(Ordering::Relaxed);
             if p.is_null() {
@@ -649,6 +650,54 @@ mod hooks {
             mark(fd, false);
         }
         real!(close, fn(c_int) -> c_int).unwrap()(fd)
+    }
+
+    /// The descriptors from `first` to `last` closed in this process: none is a socket after it.
+    fn closed(first: usize, last: usize) {
+        let (words, last) = (first / 64..=last.min(MAX_FD - 1) / 64, last.min(MAX_FD - 1));
+        let of = |w: usize| (if w == first / 64 { u64::MAX << (first % 64) } else { u64::MAX }) & (if w == last / 64 { u64::MAX >> (63 - last % 64) } else { u64::MAX });
+        if first <= last && words.clone().any(|w| SOCKETS[w].load(Ordering::Relaxed) & of(w) != 0) && unsafe { libc::getpid() } as u32 == PID.load(Ordering::Relaxed) {
+            words.for_each(|w| {
+                SOCKETS[w].fetch_and(!of(w), Ordering::Relaxed);
+            });
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn fclose(f: *mut libc::FILE) -> c_int {
+        if !f.is_null() {
+            let e = errno();
+            if let Ok(fd) = usize::try_from(libc::fileno(f)) {
+                closed(fd, fd);
+            }
+            set_errno(e);
+        }
+        real!(fclose, fn(*mut libc::FILE) -> c_int).unwrap()(f)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn close_range(first: c_uint, last: c_uint, flags: c_int) -> c_int {
+        let r = match real!(close_range, fn(c_uint, c_uint, c_int) -> c_int) {
+            Some(f) => f(first, last, flags),
+            // a C library before it (glibc 2.34)
+            None => libc::syscall(libc::SYS_close_range, first, last, flags) as c_int,
+        };
+        // the descriptors stay with CLOEXEC, until an exec
+        if r == 0 && flags & libc::CLOSE_RANGE_CLOEXEC as c_int == 0 {
+            closed(first as usize, last as usize);
+        }
+        r
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn closefrom(first: c_int) {
+        closed(first.max(0) as usize, usize::MAX);
+        match real!(closefrom, fn(c_int)) {
+            Some(f) => f(first),
+            None => {
+                libc::syscall(libc::SYS_close_range, first.max(0), c_uint::MAX, 0);
+            }
+        }
     }
 
     /// After a call that made `new` a duplicate of `fd` (or failed, `new` negative): as much a

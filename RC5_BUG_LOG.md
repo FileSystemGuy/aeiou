@@ -1542,3 +1542,12 @@ A fix that moves a published number is not here until the user has accepted it.
   (older logs read as before); programs matched by id and path, then path.
 - **Evidence:** Before: 3 of 12 requests with no or another's answer, and "2 process(es) began
   without the library"; after: 12 of 12 right, no warning. Unit test.
+
+## 132. A socket closed by fclose, close_range, or closefrom stayed a socket
+
+- **Where:** capture-shim lib.rs closed
+- **Found by:** Review (c/stdio.c)
+- **Defect:** A file with the number next, written request-like bytes, was logged.
+- **Fix:** The three are hooked.
+- **Evidence:** The test's program, unfixed: GET /file logged after each; fixed: never.
+  close_range with CLOEXEC still a socket.

@@ -304,7 +304,7 @@ return 0; }";
 
 /// A C client's beginning: a listener of its own on a loopback port, `conn` a connection to it
 /// (its server's end in `*c`), and `H` a request's head.
-const LOOPBACK: &str = "#define _GNU_SOURCE\n#include <arpa/inet.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/mman.h>\n#include <sys/socket.h>\n#include <sys/uio.h>\n#include <unistd.h>\n\
+const LOOPBACK: &str = "#define _GNU_SOURCE\n#include <arpa/inet.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <linux/close_range.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/mman.h>\n#include <sys/socket.h>\n#include <sys/uio.h>\n#include <unistd.h>\n\
 static int lsn; static struct sockaddr_in a;\n\
 static void start(void) { socklen_t l = sizeof a; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001); lsn = socket(AF_INET, SOCK_STREAM, 0); if (bind(lsn, (void *)&a, l) || listen(lsn, 64) || getsockname(lsn, (void *)&a, &l)) exit(9); }\n\
 static int conn(int *c) { int s = socket(AF_INET, SOCK_STREAM, 0); if (connect(s, (void *)&a, sizeof a)) exit(8); *c = accept(lsn, 0, 0); return s; }\n\
@@ -393,4 +393,14 @@ for (how = 0; how < 5; how++) { int c; s = conn(&c); if (send(c, \"HTTP/1.1 200 
 printf(\"%d\\n\", bad); return bad; }";
     let want: Vec<String> = (0..5).flat_map(|k| [format!("GET /k{k} HTTP/1.1"), "HTTP/1.1 200 OK".into()]).collect();
     assert_eq!(alike("altstack", &format!("{GO}{body}")), want);
+}
+
+/// A socket closed by another call than `close`: a file that gets its number is no socket.
+#[test]
+fn a_socket_closed_by_any_of_libc_s_calls_is_one_no_more() {
+    let body = "int main(void) { start(); for (int how = 0; how < 3; how++) { int c, s = conn(&c); char h[99]; int n = sprintf(h, H(\"k%d\"), how); if (write(s, h, n) != n) return 1;\n\
+if (how == 0) fclose(fdopen(s, \"r+\")); else if (how == 1) { if (close_range(s, s, CLOSE_RANGE_CLOEXEC) || write(s, H(\"kept\"), 31) != 31) return 2; close_range(s, s, 0); } else { c = dup2(c, 300); closefrom(s); }\n\
+int f = memfd_create(\"f\", 0); if (f > s || dup2(f, s) != s || write(s, H(\"file\"), 31) != 31) return 3; printf(\"%d\\n\", fcntl(300, F_GETFD)); }\n\
+return 0; }";
+    assert_eq!(alike("closed", body), ["GET /k0 HTTP/1.1", "GET /k1 HTTP/1.1", "GET /kept HTTP/1.1", "GET /k2 HTTP/1.1"]);
 }
