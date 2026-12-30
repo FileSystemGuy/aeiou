@@ -198,10 +198,32 @@ pub fn read(buf: &[u8], mut f: impl FnMut(u16, &[u8])) -> Result<Reading, String
 mod tests {
     use super::*;
 
-    fn tmp(tag: &str) -> std::path::PathBuf {
+    /// A file's path, the file removed when this is dropped, on a failed test's unwind too.
+    struct Gone(std::path::PathBuf);
+
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    impl std::ops::Deref for Gone {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Gone {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    fn tmp(tag: &str) -> Gone {
         let p = std::env::temp_dir().join(format!("aeiou-interpose-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_file(&p);
-        p
+        Gone(p)
     }
 
     fn records(path: &Path) -> (Vec<(u16, Vec<u8>)>, Reading) {

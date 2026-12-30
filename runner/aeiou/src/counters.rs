@@ -702,6 +702,7 @@ device /dev/sde mounted on /mnt/aeiou-nfs/deeper\\040dir with fstype ext4
     #[test]
     fn read_ahead_kb_is_found_through_the_bdi_or_the_partition_s_disk() {
         let sys = std::env::temp_dir().join(format!("aeiou-sys-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&sys);
         let put = |rel: &str, v: &str| {
             let d = sys.join(rel);
             std::fs::create_dir_all(&d).unwrap();

@@ -327,11 +327,8 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("aeiou-results-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(tag: &str) -> crate::testing::Gone {
+        crate::testing::Gone::dir(&format!("results-{tag}"))
     }
 
     #[test]
@@ -437,6 +434,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&results).unwrap().count() + std::fs::read_dir(&root).unwrap().count(), 0);
         // /dev/shm is another file system than the temporary directory's, on the laptop and in CI
         let shm = PathBuf::from(format!("/dev/shm/aeiou-results-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&shm);
         std::fs::create_dir_all(&shm).unwrap();
         let v = probe_apart(&shm, &[("--root".into(), Some(root.clone())), ("cold".into(), None)], "h", 3).unwrap();
         assert_eq!(v["rank"], 3);

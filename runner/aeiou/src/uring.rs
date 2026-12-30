@@ -2791,6 +2791,7 @@ mod tests {
         for backend in [crate::backend::BackendKind::Uring, crate::backend::BackendKind::LibAio] {
             let sh = crate::testing::shared(&root, backend);
             let path = format!("aeiou-stamp-{}", std::process::id());
+            let _gone = crate::testing::Gone::at(&root.join(&path));
             std::fs::write(root.join(&path), [0u8; 4096]).unwrap();
             let mut io: Box<dyn Engine> = match backend.uring() {
                 true => Box::new(super::Loop::new(sh.clone(), 0, None).unwrap().0.io),

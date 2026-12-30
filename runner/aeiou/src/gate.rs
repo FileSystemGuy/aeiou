@@ -655,6 +655,7 @@ mod tests {
     #[test]
     fn a_recorders_answers_are_judged_from_its_file() {
         let dir = std::env::temp_dir().join(format!("aeiou-gate-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut r = Recorder::new(&dir, "node", 3, Given::default());
         let rec = |seq: u64, kind: OpKind, path: &str, path2: Option<&str>, aux: u64| Record {

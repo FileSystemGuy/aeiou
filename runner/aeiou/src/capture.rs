@@ -2253,6 +2253,7 @@ mod tests {
     fn a_root_the_application_removed_is_said_removed_and_an_unchanged_one_says_nothing() {
         // IO500 removes its data directory at its end (found 2026-12-14, brief item 88's A2)
         let d = std::env::temp_dir().join(format!("aeiou-capture-root-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(&d).unwrap();
         let path = d.to_str().unwrap().to_string();
         let mounts = mounts_now();
@@ -2313,6 +2314,7 @@ mod tests {
     #[test]
     fn a_trace_strace_did_not_end_is_said_so() {
         let t = std::env::temp_dir().join(format!("aeiou-ends-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&t);
         for (body, whole) in [
             ("7 1.5 exit_group(0) = ?\n7 1.6 +++ exited with 0 +++\n", true),
             ("7 1.6 +++ killed by SIGKILL (core dumped) +++\n", true),
@@ -2399,6 +2401,7 @@ mod tests {
     #[test]
     fn root_s_fault_around_is_one_page_for_the_capture_and_put_back_however_it_ends() {
         let d = std::env::temp_dir().join(format!("aeiou-fault-around-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("fault_around_bytes");
         std::fs::write(&f, "65536\n").unwrap();
@@ -2459,6 +2462,7 @@ mod tests {
     #[test]
     fn the_first_touch_check_maps_a_file_of_its_own_and_leaves_nothing() {
         let d = std::env::temp_dir().join(format!("aeiou-first-touch-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(&d).unwrap();
         // either answer is this host's; the check runs and leaves no file
         let seen = first_touch_faults(&d).unwrap();

@@ -1373,6 +1373,7 @@ mod tests {
     #[test]
     fn records_that_cannot_be_written_are_counted_and_the_file_ends_whole() {
         let t = std::env::temp_dir().join(format!("aeiou-records-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&t);
         let rec = |ts: u64, n: usize| {
             let mut b = vec![0u8; n];
             b[2..4].copy_from_slice(&(n as u16).to_le_bytes());
@@ -1455,6 +1456,7 @@ mod tests {
         let me = std::fs::read("/proc/self/exe").unwrap();
         assert!(elf_functions(&me, &["aio_read"]).unwrap().get("aio_read").is_none());
         let t = std::env::temp_dir().join(format!("aeiou-paio-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&t);
         std::fs::write(&t, &me).unwrap();
         let e = paio_layout_of(&[t.clone()]).unwrap_err();
         assert!(e.contains("defines no aio_read") && e.contains(t.to_str().unwrap()), "{e}");

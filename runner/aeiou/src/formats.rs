@@ -1127,6 +1127,7 @@ mod tests {
     #[test]
     fn header_tool_output_is_split_and_checked() {
         let dir = std::env::temp_dir().join(format!("aeiou-formats-unit-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let fmt = json!({"class": "hdf5", "framing": {"file_header": 4}});
         let got = run_header_tool(&fake_tool(&dir, "AAAABBBB", 0), &fmt, &[16, 6]).unwrap();

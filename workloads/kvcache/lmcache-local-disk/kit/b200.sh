@@ -343,8 +343,10 @@ nodes() { ( set -f; AEIOU_RSH=echo "$BIN/aeiou-launch" $HOSTS -- true ) | sort -
 # each one that does not answer in HOSTS_S seconds, or with this node's version; 1 when there is one
 answer() { # NODE...
     want=$("$BIN/aeiou" --version); n=0; off=0
-    got=$(timeout -k 5 "${HOSTS_S:-40}" \
+    t=$(mktemp -d) || return 1                                      # aeiou-launch's files, which a time run out leaves
+    got=$(TMPDIR=$t timeout -k 5 "${HOSTS_S:-40}" \
         "$BIN/aeiou-launch" "$@" -- sh -c '"$0" --version' "$BIN/aeiou" 2>&1 < /dev/null)
+    rm -rf "$t"
     for h in "$@"; do
         is=$(printf '%s\n' "$got" | awk -v p="[$n $h] " 'index($0, p) == 1 {l = substr($0, length(p) + 1)} END {print l}')
         case "$is" in

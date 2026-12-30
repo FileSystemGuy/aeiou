@@ -483,6 +483,7 @@ mod tests {
     #[test]
     fn an_index_of_another_shape_is_refused() {
         let dir = std::env::temp_dir().join(format!("aeiou-listing-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for text in [r#"{"catalog_version": 1, "attributes": {}, "cases": []}"#, r#"{"catalog_version": 1, "attributes": [{"values": []}], "cases": []}"#,
                      r#"{"catalog_version": 1, "attributes": [], "cases": [{"dir": "x"}]}"#, r#"{"attributes": [], "cases": []}"#] {

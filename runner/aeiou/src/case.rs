@@ -1142,6 +1142,7 @@ mod tests {
     #[test]
     fn the_floor_comes_from_the_shape_beside_the_lock() {
         let dir = std::env::temp_dir().join(format!("aeiou-floor-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let lock = |cs: Vec<Constraint>| Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null, constraints: cs };
         let c = |e: Value| Constraint { text: "c".into(), expr: e, names: vec![], doc: None, invalid: false };

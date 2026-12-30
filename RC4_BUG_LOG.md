@@ -1416,3 +1416,22 @@ number is not here until the user has accepted it.
   test_the_rules_freeze_by_state_and_copy_their_constraints_in: before, five were taken, two
   were tracebacks, one was refused in unclear words; after, all are refused and the 25 lock
   tests pass.
+
+## 111. The tests left files behind in /tmp, /dev/shm, and the build's directory, a failed one everything it made
+
+- **Where:** runner/aeiou/tests/common/mod.rs and capture_ebpf.rs, some twenty test modules of
+  runner/, the kit's b200.sh (check), dev.sh
+- **Found by:** Counting what each of 1066 Rust tests left in a temporary directory of its own,
+  and reading the tests' cleaning up
+- **Defect:** Two fixtures were written once a process and never removed (3400 directories in
+  target/tmp), some thirty tests cleaned up only on a last line a failure never reaches, the
+  eBPF tests kept 130 MB a build for good, and 130 MB a process where the grant is refused;
+  b200.sh's check left aeiou-launch's directory when a node hangs, and dev.sh its own when a
+  step fails.
+- **Fix:** One fixture file for all processes, put in place by a rename; a guard removes a
+  test's files on a failure's unwind too; the user's own copies and fixture directories unused
+  for a day are swept, never one a process runs; b200.sh and dev.sh remove theirs.
+- **Evidence:** The b200 test saw one directory left before and none after. 843 Rust tests with
+  a TMPDIR of their own pass and leave it empty; before, the parameter files and the order
+  directory stayed. The 24 eBPF tests that need no root pass, and tests of the guard, the shared
+  fixtures, and both sweeps pass.

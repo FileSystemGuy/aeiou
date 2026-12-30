@@ -1317,7 +1317,8 @@ fn a_state_s_progress_is_told() {
         assert!(lines.last().unwrap().contains(&format!(": {n}/{n} files, {} written, ", aeiou::dryrun::human_bytes(bytes))), "{out}");
     }
     // tmpfs takes O_DIRECT or not by its kernel: the note is there where it does not
-    let shm = std::path::PathBuf::from(format!("/dev/shm/aeiou-state-notes-{}", std::process::id()));
+    let held = crate::common::results("state", "notes");
+    let shm = held.prefix();
     std::fs::create_dir_all(&shm).unwrap();
     use std::os::unix::fs::OpenOptionsExt;
     let direct = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_DIRECT).open(shm.join("probe")).is_ok();

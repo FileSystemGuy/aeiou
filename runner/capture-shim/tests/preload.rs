@@ -66,12 +66,7 @@ os.waitpid(pid, 0)
 
 #[test]
 fn every_hooked_socket_call_records_its_head_and_each_process_its_start() {
-    let log = std::env::temp_dir().join(format!("aeiou-capture-shim-preload-{}", std::process::id()));
-    let _ = std::fs::remove_file(&log);
-    aeiou_interpose::log::create(&log, 1 << 20).unwrap();
-    let dir = std::env::temp_dir().join(format!("aeiou-capture-shim-preload-{}.d", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir(&dir).unwrap();
+    let (dir, log) = place("preload");
     let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
     let o = Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-days", "1", "-keyout"]).arg(&key).arg("-out").arg(&cert).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -96,8 +91,6 @@ fn every_hooked_socket_call_records_its_head_and_each_process_its_start() {
 
     let mut records = Vec::new();
     let r = aeiou_interpose::log::read(&std::fs::read(&log).unwrap(), |k, p| records.push(decode(k, p))).unwrap();
-    std::fs::remove_file(&log).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((r.dropped, r.torn), (0, 0));
     let parent = records.iter().find_map(|r| if let Record::Process { at, how: rec::LOADED, .. } = r { Some(at.pid) } else { None }).expect("the client's record");
     let child = records.iter().find_map(|r| if let Record::Process { at, how: rec::FORKED, ppid, .. } = r { Some((at.pid, *ppid)) } else { None }).expect("the fork's record");
@@ -134,14 +127,36 @@ fn cc(dir: &Path, out: &str, src: &str, args: &[&str]) -> PathBuf {
 
 const SHARED: [&str; 2] = ["-shared", "-fPIC"];
 
+/// A directory removed when this is dropped, on a failed test's unwind too.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Gone {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Gone {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// A log of its own and a directory for `tag`'s files, neither there before.
-fn place(tag: &str) -> (PathBuf, PathBuf) {
+fn place(tag: &str) -> (Gone, PathBuf) {
     let dir = std::env::temp_dir().join(format!("aeiou-capture-shim-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir(&dir).unwrap();
     let log = dir.join("requests.bin");
     aeiou_interpose::log::create(&log, 1 << 20).unwrap();
-    (dir, log)
+    (Gone(dir), log)
 }
 
 const SSL_FUNCTIONS: &str = "int SSL_read(void *s, void *b, int n) { return 0; } int SSL_write(void *s, const void *b, int n) { return 0; } int SSL_get_fd(void *s) { return -1; }\n\
@@ -184,7 +199,6 @@ pthread_t t; pthread_create(&t, 0, imports, 0); while (!started); go(); pthread_
         };
         assert!(status.success(), "run {i}: {status}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A libssl by its shape: an `SSL`'s second word is its own library's method table, and each
@@ -250,7 +264,6 @@ F(a, \"drop\")(NEW(a)); F(b, \"drop\")(NEW(b)); return 0; }";
     let plain = run(Some(hook));
     assert!(plain.starts_with("own 7 7\nnone 7 7\ntail 7\n"), "{plain}");
     assert_eq!(run(Some(both.into())), plain);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Four requests on one connection, a `vfork` child that closes it and runs a program before
@@ -287,7 +300,6 @@ return 0; }";
     .unwrap();
     let want: Vec<String> = (0..4).flat_map(|i| [format!("GET /k{i} HTTP/1.1"), "HTTP/1.1 200 OK".into()]).collect();
     assert_eq!(heads, want);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A C client's beginning: a listener of its own on a loopback port, `conn` a connection to it
@@ -317,7 +329,6 @@ fn alike(tag: &str, body: &str) -> Vec<String> {
         }
     })
     .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     heads
 }
 

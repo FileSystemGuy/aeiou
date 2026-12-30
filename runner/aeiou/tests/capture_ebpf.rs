@@ -47,8 +47,10 @@ fn privileged() -> PathBuf {
         })
     };
     if exe.exists() && granted() {
+        crate::common::used(&dir);
         return exe;
     }
+    sweep_copies(&std::env::temp_dir());
     std::fs::create_dir_all(&dir).unwrap();
     let part = dir.join(format!("aeiou-trace.{}", std::process::id()));
     std::fs::copy(bin(), &part).unwrap();
@@ -59,6 +61,9 @@ fn privileged() -> PathBuf {
     } else {
         Command::new("sudo").args(["-n", "setcap", "cap_bpf,cap_perfmon+ep"]).arg(&part).output().unwrap()
     };
+    if !o.status.success() {
+        let _ = std::fs::remove_file(&part);
+    }
     assert!(
         o.status.success(),
         "granting cap_bpf,cap_perfmon+ep to {}: {} (the eBPF tests need it: install tests/aeiou_grant_ebpf.py as it says, or run `sudo -v` first, or leave them out with AEIOU_WITHOUT=ebpf)",
@@ -67,6 +72,37 @@ fn privileged() -> PathBuf {
     );
     std::fs::rename(&part, &exe).unwrap();
     exe
+}
+
+/// Remove the copies of builds that no run has used for a day, 130 MB each (RC4: 65 of them after
+/// one), but for one a process runs. That is told by its command line, which any process may read
+/// where `/proc/PID/exe` of a binary with capabilities is refused.
+fn sweep_copies(tmp: &Path) {
+    let running: Vec<Vec<u8>> = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|p| std::fs::read(p.path().join("cmdline")).ok()).collect();
+    crate::common::sweep(tmp, |n| {
+        let ours = n.strip_prefix("aeiou-capture-ebpf-bin-").is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let at = tmp.join(n);
+        ours && !running.iter().any(|c| c.windows(s(&at).len()).any(|w| w == s(&at).as_bytes()))
+    });
+}
+
+#[test]
+fn a_sweep_of_copies_keeps_the_recent_and_the_running() {
+    let t = tmp("sweep");
+    let name = |k: usize| format!("aeiou-capture-ebpf-bin-{k:016x}");
+    for d in [name(1), name(2), name(3), "aeiou-capture-ebpf-bin-notes".into()] {
+        std::fs::create_dir(t.join(&d)).unwrap();
+        std::fs::copy("/bin/sleep", t.join(&d).join("aeiou-trace")).unwrap();
+        std::fs::File::open(t.join(&d)).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
+    }
+    crate::common::used(&t.join(name(2)));
+    let mut run = Command::new(t.join(name(3)).join("aeiou-trace")).arg("60").spawn().unwrap();
+    sweep_copies(&t);
+    run.kill().unwrap();
+    run.wait().unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(&*t).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, [name(2), name(3), "aeiou-capture-ebpf-bin-notes".into()]);
 }
 
 /// The checks a test on a shared machine waives (`tests/capture.rs`), and `fault-around`, which

@@ -376,6 +376,7 @@ mod tests {
     #[test]
     fn the_drop_writes_3_and_refuses_without_the_privilege() {
         let f = std::env::temp_dir().join(format!("aeiou-drop-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&f);
         std::fs::write(&f, "").unwrap();
         let d = drop_caches_at(&f).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "3\n");
@@ -390,6 +391,7 @@ mod tests {
     #[test]
     fn mincore_sees_what_was_just_written() {
         let f = std::env::temp_dir().join(format!("aeiou-mincore-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&f);
         std::fs::write(&f, vec![7u8; 3 * 4096 + 100]).unwrap();
         let (pages, resident) = file_residency(&f).unwrap().unwrap();
         assert_eq!(pages, 4);
@@ -425,6 +427,7 @@ mod tests {
         let params = crate::eval::Params::new(&loaded.ast, &cfg).unwrap();
         let model = crate::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
         let root = std::env::temp_dir().join(format!("aeiou-residency-other-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&root);
         std::fs::create_dir_all(root.join("d")).unwrap();
         // a file of root's that anyone may read
         std::os::unix::fs::symlink("/etc/passwd", root.join("d/0")).unwrap();
@@ -438,6 +441,7 @@ mod tests {
     fn a_large_file_is_sampled_in_windows_and_a_file_that_cannot_be_mapped_is_an_error() {
         // sparse: no data, so nothing resident, and the windows are what is examined
         let f = std::env::temp_dir().join(format!("aeiou-mincore-large-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&f);
         let file = std::fs::File::create(&f).unwrap();
         file.set_len(WHOLE + 3 * WINDOW + 4096).unwrap();
         std::os::unix::fs::FileExt::write_all_at(&file, &[1u8; 4096], 0).unwrap();
@@ -462,6 +466,7 @@ mod tests {
         let params = crate::eval::Params::new(&loaded.ast, &cfg).unwrap();
         let model = crate::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
         let root = std::env::temp_dir().join(format!("aeiou-residency-chunked-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&root);
         let _ = std::fs::remove_dir_all(&root);
         // file f's sampled chunk is f mod its 3 chunks
         for f in 0..3 {

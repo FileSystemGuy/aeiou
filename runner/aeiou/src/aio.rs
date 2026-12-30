@@ -401,6 +401,7 @@ mod tests {
     #[test]
     fn a_request_io_submit_refuses_completes_with_its_errno_and_the_rest_are_submitted() {
         let path = std::env::temp_dir().join(format!("aeiou-aio-refused-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&path);
         std::fs::write(&path, vec![5u8; 8192]).unwrap();
         let f = std::fs::File::open(&path).unwrap();
         let mut io = ctx(8);

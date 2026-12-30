@@ -181,7 +181,8 @@ fn a_meaningless_number_is_a_usage_error() {
 #[test]
 fn an_unknown_dataset_name_is_a_usage_error() {
     let ast = example("file_per_sample.ast.json");
-    let root = std::env::temp_dir().join(format!("aeiou-usage-dataset-{}", std::process::id()));
+    let tmp = crate::common::tmpdir("usage", "dataset");
+    let root = tmp.join("root");
     let r = root.to_str().unwrap();
     let gen = |extra: &[&str]| frame(&mut aeiou(&[&["datagen", &ast, "--root", r, "--param", "samples=4"], extra].concat()), "aeiou datagen").0;
     assert_eq!(gen(&["--dataset", "nosuch"]), "--dataset nosuch: the abstract has no dataset `nosuch` (its datasets: `train`)");
@@ -214,8 +215,7 @@ fn an_option_narrowing_an_absent_one_is_a_usage_error() {
         )
     );
     // with what they narrow they run; --metrics-json implies --metrics
-    let dir = std::env::temp_dir().join(format!("aeiou-usage-narrow-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::common::tmpdir("usage", "narrow");
     let json = dir.join("m.json");
     for extra in [
         &["--gpu", "1", "--steps", "0..1", "--limit", "2"][..],
@@ -227,7 +227,6 @@ fn an_option_narrowing_an_absent_one_is_a_usage_error() {
     }
     let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
     assert_eq!((doc["block"].as_u64(), doc.get("sample")), (Some(8192), None));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// RC4: `--gpu G` walked every instance, on one thread whatever it said, and held every line it was
@@ -306,7 +305,8 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     let small = ["--param", "samples=40", "--param", "steps=4", "--param", "batch=4", "--param", "workers=1", "--param", "prefetch=1"];
     assert_eq!(gone(&mut aeiou(&["check", &ast, &ast, &ast])), (Some(141), String::new()));
     assert_eq!(gone(&mut aeiou(&[&["dry-run", &ast, "--replicas", "2"], &small[..]].concat())), (Some(141), String::new()));
-    let root = std::env::temp_dir().join(format!("aeiou-usage-pipe-{}", std::process::id()));
+    let tmp = crate::common::tmpdir("usage", "pipe");
+    let root = tmp.join("root");
     let r = root.to_str().unwrap();
     assert_eq!(gone(&mut aeiou(&[&["datagen", &ast, "--root", r, "--replicas", "2"], &small[..]].concat())), (Some(141), String::new()));
     let res = crate::common::results("usage", "pipe");
@@ -324,7 +324,6 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     drop(err_r);
     let mut c = aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "0000000000000001"], &small[..]].concat());
     assert_eq!(c.stdout(Stdio::null()).stderr(Stdio::from(err_w)).status().unwrap().code(), Some(1));
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// No message of the crate's goes through a macro that panics on a closed pipe: `eprintln!`,

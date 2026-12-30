@@ -586,6 +586,7 @@ mod tests {
     #[test]
     fn a_process_still_running_after_the_capture_can_still_record() {
         let d = std::env::temp_dir().join(format!("aeiou-requests-running-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir(&d).unwrap();
         let log = d.join(LOG);
@@ -603,6 +604,7 @@ mod tests {
     #[test]
     fn a_log_s_odd_records_are_counted_and_kept_apart() {
         let d = std::env::temp_dir().join(format!("aeiou-requests-convert-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir(&d).unwrap();
         let log = d.join(LOG);
@@ -630,6 +632,7 @@ mod tests {
     /// The log of `records`, converted: the record's account, and the requests in order.
     fn converted(tag: &str, records: &[(u16, u64, Vec<u8>)]) -> (Value, Vec<Value>) {
         let d = std::env::temp_dir().join(format!("aeiou-requests-{tag}-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir(&d).unwrap();
         let log = d.join(LOG);
@@ -711,6 +714,7 @@ mod tests {
     #[test]
     fn an_informational_response_answers_no_request() {
         let d = std::env::temp_dir().join(format!("aeiou-requests-1xx-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir(&d).unwrap();
         let log = d.join(LOG);
@@ -764,6 +768,7 @@ mod tests {
     #[test]
     fn execs_are_read_from_an_strace_whole_or_resumed() {
         let d = std::env::temp_dir().join(format!("aeiou-requests-execs-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::write(
             &d,
             "10 1.0 execve(\"/usr/bin/env\", [\"env\"], 0x1 /* 3 vars */) = 0 <0.1>\n\

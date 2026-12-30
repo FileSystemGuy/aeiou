@@ -320,10 +320,8 @@ impl Reader {
 mod tests {
     use super::*;
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("aeiou-order-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+    fn dir(name: &str) -> crate::testing::Gone {
+        crate::testing::Gone::dir(&format!("order-{name}"))
     }
 
     /// Completions out of planned order are written in planned order, and read back so.
@@ -413,7 +411,8 @@ mod tests {
     /// made `order/` (GitHub issue 2: the run ended with ENOENT on its own answers file).
     #[test]
     fn an_answer_recorded_first_makes_the_directory() {
-        let d = dir("answer_first").join("run/order");
+        let base = dir("answer_first");
+        let d = base.join("run/order");
         assert!(!d.exists());
         let mut g = crate::gate::Recorder::new(&d, "node", 0, Default::default());
         g.put(&crate::gate::Answer { name: 7, kind: 0, present: true, kept: Default::default(), issued: 1, done: 2 }).unwrap_or_else(|e| panic!("{e:#}"));

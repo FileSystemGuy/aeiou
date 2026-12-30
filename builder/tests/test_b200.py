@@ -672,6 +672,8 @@ def node(tmp_path):
                COMPUTE_ARGS="--lengths 64,128,256 --contexts 128 --news 64 --batches 1,2 --repeats 1 --vocab 5000",
                LOAD_ARGS="--set warmup_s=1 --set measured_s=2 --set sessions_copy=1 --drain-s 5 --metrics-every 0 --vocab 5000")
     env.pop("HF_TOKEN", None)
+    (tmp_path / "temp").mkdir()
+    env["TMPDIR"] = str(tmp_path / "temp")
     env["MEM_ROOT"] = str(tmp_path / "mem")
     _memory(tmp_path / "mem", 2000)
     return tmp_path, env
@@ -745,6 +747,7 @@ def test_the_check_tries_every_node_of_hosts_as_aeiou_launch_reaches_it(node):
     assert r.returncode == 1 and time.monotonic() - t0 < 60 and not _left(tmp), (r.stderr, _left(tmp))
     for why in ("n1 does not answer.*Connection timed out", "n2 does not answer", "n3 has aeiou 0.0.1, this node aeiou 0.0.0", "n4 does not answer.*not found"):
         assert re.search("check: HOSTS: " + why, r.stderr), (why, r.stderr)
+    assert list((tmp / "temp").iterdir()) == []                 # aeiou-launch's own, which its time ran out on (RC4)
     r = _sh(bad, "suite")
     assert r.returncode == 1 and "nothing started" in r.stderr and not (tmp / "out" / "suite").exists(), r.stderr
     log.unlink()

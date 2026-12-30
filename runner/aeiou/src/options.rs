@@ -635,10 +635,8 @@ mod tests {
         p
     }
 
-    fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("aeiou-options-{}-{}", std::process::id(), rand_suffix()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp() -> crate::testing::Gone {
+        crate::testing::Gone::dir(&format!("options-{}", rand_suffix()))
     }
 
     fn rand_suffix() -> u64 {

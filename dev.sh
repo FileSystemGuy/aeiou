@@ -242,6 +242,7 @@ job_integration() {
     link_header
     # the Rust checker agrees with the reference checker on every committed AST
     out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT                                       # a step that fails ends the job where it stands
     "$PY/python" "$ROOT/schema/check.py" > "$out/py"
     (cd "$ROOT" && "$BIN" check $(find workloads -name '*.ast.json' | LC_ALL=C sort)) > "$out/rs.all"
     sed '1,/^$/d' "$out/rs.all" > "$out/rs"                          # past the options block
@@ -274,6 +275,7 @@ cov() {
     py_sync
     link_header
     out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT                                       # a step that fails ends the job where it stands
     # the CLI subprocesses measured too (coverage's patch = subprocess), the scripts and kits under workloads/
     cat > "$out/rc" <<EOF
 [run]

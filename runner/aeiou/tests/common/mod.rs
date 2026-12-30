@@ -125,13 +125,8 @@ pub fn sets_for(name: &str) -> Vec<aeiou::eval::ParamSet> {
 /// The same as `--param NAME=VALUE` arguments, for every old default `given` (NAME=VALUE) does not name,
 /// and `--params-file` of the old `tp`.
 pub fn safetensors_args(given: &[&str]) -> Vec<String> {
-    // written once a process: another test of it may be reading the file
     static FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    let path = FILE.get_or_init(|| {
-        let path = std::env::temp_dir().join(format!("aeiou-safetensors-tp-{}.params.json", std::process::id()));
-        std::fs::write(&path, SAFETENSORS_TP).unwrap();
-        path
-    });
+    let path = FILE.get_or_init(|| fixture("safetensors-tp.params.json", SAFETENSORS_TP.as_bytes()));
     SAFETENSORS.iter().filter(|(k, _)| !given.iter().any(|g| g.split_once('=').map(|(n, _)| n) == Some(*k)))
         .flat_map(|(k, v)| ["--param".to_string(), format!("{k}={v}")])
         .chain(["--params-file".to_string(), path.display().to_string()]).collect()
@@ -203,13 +198,70 @@ pub fn file_per_sample_doc() -> serde_json::Value {
 pub fn file_per_sample_as_it_was() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fixture-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("file_per_sample.ast.json");
-        std::fs::write(&path, serde_json::to_vec(&file_per_sample_doc()).unwrap()).unwrap();
-        path
+        fixture("file_per_sample.ast.json", &serde_json::to_vec(&file_per_sample_doc()).unwrap())
     })
     .clone()
+}
+
+/// The file `name` of `bytes` in the build's own directory, one for every test process: the same bytes
+/// from each, put there whole by a rename, so none reads another's half-written (RC4: a copy a process
+/// had been left there, 3400 of them, and in /tmp).
+fn fixture(name: &str, bytes: &[u8]) -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    sweep(base, |n| n.strip_prefix("fixture-").is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())));
+    let dir = base.join("fixtures");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (path, part) = (dir.join(name), dir.join(format!("{name}.{}", std::process::id())));
+    std::fs::write(&part, bytes).unwrap();
+    std::fs::rename(&part, &path).unwrap();
+    path
+}
+
+/// Remove this user's directories in `dir` that `ours` names and nothing has used for a day (their
+/// modification time, which who uses one sets).
+pub fn sweep(dir: &Path, ours: impl Fn(&str) -> bool) {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: no arguments, no side effects
+    let me = unsafe { libc::geteuid() };
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_str().is_some_and(&ours)) {
+        let old = |m: &std::fs::Metadata| m.is_dir() && m.uid() == me && m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 86_400);
+        // (of the entry itself, never of what a link leads to)
+        if std::fs::symlink_metadata(e.path()).is_ok_and(|m| old(&m)) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Set `dir`'s modification time to now: `sweep` keeps it a day longer.
+pub fn used(dir: &Path) {
+    let _ = std::fs::File::open(dir).and_then(|d| d.set_modified(std::time::SystemTime::now()));
+}
+
+#[test]
+fn a_sweep_takes_only_old_directories_of_the_name() {
+    let t = tmpdir("common", "sweep");
+    let day = std::time::Duration::from_secs(90_000);
+    for name in ["ours-1", "ours-2", "ours-3", "other-1"] {
+        std::fs::create_dir(t.join(name)).unwrap();
+        std::fs::write(t.join(name).join("x"), "x").unwrap();
+        std::fs::File::open(t.join(name)).unwrap().set_modified(std::time::SystemTime::now() - day).unwrap();
+    }
+    std::os::unix::fs::symlink(t.join("other-1"), t.join("ours-link")).unwrap();
+    used(&t.join("ours-2"));
+    std::fs::write(t.join("ours-3").join("y"), "y").unwrap();
+    sweep(&t, |n| n.starts_with("ours-"));
+    let mut left: Vec<String> = std::fs::read_dir(&*t).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["other-1", "ours-2", "ours-3", "ours-link"]);
+    assert!(t.join("other-1/x").exists());
+}
+
+#[test]
+fn every_process_shares_one_fixture() {
+    let p = file_per_sample_as_it_was();
+    assert_eq!(p, Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixtures/file_per_sample.ast.json"));
+    let args = safetensors_args(&[]);
+    assert_eq!(Path::new(args.last().unwrap()), Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixtures/safetensors-tp.params.json"));
 }
 
 /// Set (to anything but empty or `0`) to keep every test's scratch directory and print where it

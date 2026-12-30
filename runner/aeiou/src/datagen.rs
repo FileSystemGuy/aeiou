@@ -2683,6 +2683,7 @@ mod tests {
         let buf = Aligned::new();
         assert!(buf.len() == BLOCK as usize && buf.iter().all(|b| *b == 0));
         let path = std::env::temp_dir().join(format!("aeiou-datagen-stopped-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&path);
         let f = File::create(&path).unwrap();
         let mode = Mode::sharing(&Arc::new(AtomicBool::new(true)));
         let (mut filler, mut buf) = (Filler::new(1), Aligned::new());

@@ -2751,6 +2751,7 @@ mod tests {
         // one directory per call: tests run in parallel, and records alike in size are not the same records
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let d = std::env::temp_dir().join(format!("aeiou-ebpf-text-{}-{}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(&d).unwrap();
         let bin = d.join("syscalls.bin");
         let mut f = MAGIC.to_vec();
@@ -3256,6 +3257,7 @@ mod tests {
     #[test]
     fn an_open_through_a_link_is_of_its_target() {
         let d = std::env::temp_dir().join(format!("aeiou-ebpf-links-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(d.join("store")).unwrap();
         std::fs::create_dir_all(d.join("cache")).unwrap();
         let d = d.canonicalize().unwrap();
@@ -3548,6 +3550,7 @@ mod tests {
     #[test]
     fn the_records_file_is_checked() {
         let d = std::env::temp_dir().join(format!("aeiou-ebpf-text-bad-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
         std::fs::create_dir_all(&d).unwrap();
         let bin = d.join("syscalls.bin");
         std::fs::write(&bin, b"NOTMAGIC{}\n").unwrap();

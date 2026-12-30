@@ -1124,6 +1124,7 @@ mod tests {
     #[test]
     fn a_close_returns_the_error_of_close() {
         let path = std::env::temp_dir().join(format!("aeiou-close-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&path);
         let f = Arc::new(OpenFile::from(OwnedFd::from(std::fs::File::create(&path).unwrap())));
         let other = f.clone();
         let raw = f.as_raw_fd();
@@ -1140,6 +1141,7 @@ mod tests {
     #[test]
     fn a_mapping_belongs_to_the_open_file_and_a_grown_file_is_mapped_again() {
         let path = std::env::temp_dir().join(format!("aeiou-openfile-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&path);
         std::fs::write(&path, vec![7u8; 8192]).unwrap();
         let stats = Arc::new(MmapStats::default());
         let make = || BackendKind::Mmap.make(MmapMode::Fault, MmapConsume::Copy, &stats);
@@ -1180,6 +1182,7 @@ mod tests {
         // after the abstract's own, and again at every read past the mapping (each
         // `until_eof` read's last two): syscalls the application never issues, timed as reads
         let path = std::env::temp_dir().join(format!("aeiou-mmap-sized-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&path);
         std::fs::write(&path, vec![7u8; 8192]).unwrap();
         let stats = Arc::new(MmapStats::default());
         let mut be = BackendKind::Mmap.make(MmapMode::Fault, MmapConsume::Copy, &stats);
@@ -1221,11 +1224,8 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("aeiou-backend-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn scratch(tag: &str) -> crate::testing::Gone {
+        crate::testing::Gone::dir(&format!("backend-{tag}"))
     }
 
     fn bits(flags: &[OpenFlag]) -> u64 {
