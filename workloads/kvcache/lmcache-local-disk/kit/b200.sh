@@ -23,11 +23,12 @@
 #   SEEDS     the floor's seeds, the first run early and the rest last (default "1 2 3 4 5 6")
 #   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
 #   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
+#   SUITE     0 to leave the suite out (default 1): it runs the case whole, over an hour, whatever LOAD_ARGS says
 #   HOSTS     hosts for the suite's run across nodes with aeiou-launch (default none: this node alone); each needs
 #             the release at the same AEIOU path and ssh from this node without a password
 #   RESULTS_SHARED   with HOSTS: a directory every host shares, not on G4_DIR's file system (aeiou run's check)
 #   VLLM_ARGS, SERVER_ARGS   more flags of `vllm serve` and of `lmcache server`
-#   COMPUTE_ARGS, LOAD_ARGS  more flags of `b200_load.py compute` and `run` (a short try: LOAD_ARGS="--set measured_s=300")
+#   COMPUTE_ARGS, LOAD_ARGS  more flags of `b200_load.py compute` and `run` (B200.md's short try)
 #   PORT, SPORT, PROM        vLLM's port, LMCache's, LMCache's metrics' (defaults 8000, 5555, 9400)
 #   TRACE_GB  the room a floor run's trace needs on OUT, in GB (default 75: about 1.5 h of engine at 50 GB an hour)
 #   READY_S   seconds to wait for the engine to load (default 3600)
@@ -36,7 +37,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
 case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name on PATH
 # the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
-SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS CORPUS_URL HOSTS RESULTS_SHARED
+SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED
     VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S POLL_S ROOM_S DRY"
 if [ -f "$ENVF" ]; then
     for v in $SETTINGS; do eval "[ -z \"\${$v+x}\" ] || given_$v=\$$v"; done
@@ -59,6 +60,7 @@ G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
 SEEDS=${SEEDS:-1 2 3 4 5 6}
 BUDGET_H=${BUDGET_H:-0}
 CORPUS=${CORPUS:-1}
+SUITE=${SUITE:-1}
 CORPUS_URL=${CORPUS_URL:-https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl}
 HOSTS=${HOSTS:-}
 VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
@@ -503,7 +505,7 @@ check() {
     grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"
     [ "$(free_gb "$OUT")" -ge "$(traces_need)" ] ||
         say "check: warning: OUT has $(free_gb "$OUT") GB free, the traces still to come need about $(traces_need): the floor runs past it will be skipped"
-    why=$(lacks suite | tr '\n' ' '); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
+    why=; [ "$SUITE" = 0 ] || why=$(lacks suite | tr '\n' ' '); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
     mkdir -p "$G3"
     x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
     date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/check/DONE"
@@ -520,7 +522,7 @@ all() {
     phase "floor-$first" 1.7 ph_floor "$first" fit g3
     [ "$CORPUS" = 1 ] && phase "floor-corpus-$first" 1.7 ph_floor "$first" corpus g3
     phase "floor-g4-$first" 1.7 ph_floor "$first" fit g4
-    phase suite 2.0 ph_suite
+    [ "$SUITE" = 0 ] || phase suite 2.0 ph_suite
     for s in $SEEDS; do [ "$s" = "$first" ] || phase "floor-$s" 1.7 ph_floor "$s" fit g3; done
     [ "$DRY" = 1 ] || work pack_traces
     status

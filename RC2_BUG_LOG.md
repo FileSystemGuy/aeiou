@@ -1254,3 +1254,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The dry run wrote its marks in the real OUT.
 - **Fix:** It writes none there.
 - **Evidence:** `out/compute` existed after a dry run before; not after.
+
+## 117. `B200.md`'s short try ran the whole suite, and its twelve hours were seventeen
+
+- **Where:** `kit/B200.md`; `kit/b200.sh`, `SUITE`.
+- **Found by:** Adding up the script's own estimates.
+- **Defect:** No setting left the suite out, and the total was written by hand.
+- **Fix:** `SUITE=0` leaves it out, the short try uses it, and the guide says 17 hours.
+- **Evidence:** The short try listed corpus and suite before; neither after.

@@ -780,6 +780,24 @@ def test_results_on_the_storage_under_test_are_said_before_anything_runs(node):
     assert r.returncode == 1 and "RESULTS_SHARED is not a directory" in r.stderr
 
 
+def test_the_short_try_of_b200_md_is_short_and_its_hours_are_the_script_s(node):
+    """B200.md's short try leaves the suite out, a run of an hour whatever LOAD_ARGS says, and the hours it gives for
+    the whole are the phases' own."""
+    tmp, env = node
+    text = (KV / "B200.md").read_text()
+    line = re.search(r"^(OUT=\S+-try .*?) sh b200\.sh all", text, re.M | re.S).group(1).replace("\\\n", " ")
+    said = subprocess.run(["sh", "-c", line + ' env'], capture_output=True, text=True, env={"PATH": os.environ["PATH"]}).stdout
+    short = dict(x.split("=", 1) for x in said.splitlines() if x.split("=")[0] in ("LOAD_ARGS", "SEEDS", "CORPUS", "SUITE", "TRACE_GB"))
+    for k in ("COMPUTE_ARGS", "LOAD_ARGS"):
+        env.pop(k)
+    phases = lambda r: [(m[0], float(m[1])) for m in re.findall(r"b200: (\S+): start \(about ([\d.]+) h\)", r.stderr)]
+    r = _sh(dict(env, **short), "plan")
+    assert [p for p, _ in phases(r)] == ["compute", "floor-1", "floor-g4-1"] and "measured_s=300" in r.stderr
+    total = sum(h for _, h in phases(_sh(env, "plan")))
+    given = {int(x) for x in re.findall(r"[Aa]bout (\d+) hours", text)}
+    assert given == {round(total)}, (given, total)
+
+
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):
     tmp, env = node
     p = _started(tmp, dict(env, SEEDS="1", CORPUS="0", LOAD_ARGS=LONG), "floor-1", "b200_load.py run")
