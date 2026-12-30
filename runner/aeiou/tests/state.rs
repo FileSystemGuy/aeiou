@@ -958,6 +958,7 @@ fn a_run_refused_before_the_gate_leaves_the_state_clean() {
     let marker = root.join("kv").join(state::DIRTY);
     ok(&aeiou(&[&["datagen"], &args[..]].concat()));
     // the run's directory on the storage under test
+    std::fs::create_dir_all(root.join("res")).unwrap();
     let o = aeiou(&[&["run"], &args[..], &["--results", root.join("res/run").to_str().unwrap()]].concat());
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("apart from the storage under test"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!marker.exists());
@@ -1053,12 +1054,13 @@ fn a_state_is_reset_beside_a_dataset() {
     let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
     assert!(out.contains("dataset d: already there at ") && !out.contains("space: dataset"), "{out}");
     holds(&root, &t);
-    run(true);
-    all_ok(&two("datagen", &args, &|_| vec![]));
-    holds(&root, &t);
+    for _ in 0..2 {
+        all_ok(&two("datagen", &args, &|_| vec![]));
+        holds(&root, &t);
+        run(true);
+    }
     assert_eq!((std::fs::read_to_string(&ds).unwrap(), ds.metadata().unwrap().modified().unwrap()), (made, at));
     // other bytes there: refused, the state not touched
-    run(false);
     let o = aeiou(&[&["datagen"], &args[..], &["--compress", "2"]].concat());
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("is not empty"), "{o:?}");
     assert!(root.join("kv").join(state::DIRTY).exists());
@@ -1147,6 +1149,19 @@ fn a_state_s_progress_is_told() {
     let o = aeiou(&s(&args(shm.join("root").to_str().unwrap())));
     std::fs::remove_dir_all(&shm).unwrap();
     assert_eq!(ok(&o).contains("O_DIRECT"), !direct);
+}
+
+/// Hosts given different `--seed`s would make the shares of two plans: refused at the coordinator
+/// (RC2 review: the state was written, and complete under rank 0's seed).
+#[test]
+fn hosts_of_two_seeds_make_no_state() {
+    let dir = common_tmp("seeds");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let got = two("datagen", &[a, "--root", root.to_str().unwrap(), "--replicas", "2"], &|rank| vec!["--seed".into(), (rank + 1).to_string()]);
+    assert!(got.iter().all(|(ok, out)| !ok && out.contains("seed")), "{got:?}");
+    assert!(!root.exists());
 }
 
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host

@@ -781,3 +781,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It counted the datasets alone, and the writers' notes were never printed.
 - **Fix:** Each host's share of the state is in it, and the notes are printed.
 - **Evidence:** `0/0 files` before; files, bytes, and totals after, on one host and two.
+
+## 70. Datagen's hosts could make the shares of two plans, given different `--seed`s
+
+- **Where:** `runner/aeiou/src/main.rs`, datagen's identity and its error path.
+- **Found by:** Review of what the hosts compare.
+- **Defect:** The seed draws the state's keys and sizes and was not compared, so two seeds made
+  a mixture that was complete under rank 0's. Also, rank 0 refusing a datagen could end before
+  the others had read why.
+- **Fix:** The seed is compared when a state is made, and rank 0 tells the others the reason
+  itself.
+- **Evidence:** Both hosts exited 0 before; refused, naming the seed, after. The lost reason:
+  about half of 60 runs under load before, none of 60 after.

@@ -1398,6 +1398,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     // the state at time zero of the namespaces declared `state` (contract 0.38, brief item 59):
     // made, reset, or moved to this plan's after the datasets, unless `--dataset` names some
     let state = (resume.is_none() && a.datasets.is_empty() && !aeiou::state::roots(&loaded.ast)?.is_empty()).then(|| aeiou::datagen::StateWork::default());
+    let state_seed = state.as_ref().map(|_| cfg.seed);
     let opts = DatagenOpts { root, endpoints, writers, dedupe, compress, datasets: a.datasets.clone(), rank, ranks, progress, resume, resize, settle, sigint: true, ignore_space, state };
     let mut out = stdout();
     match &opts.resume {
@@ -1461,6 +1462,8 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
                     "dedupe": a.dedupe,
                     "compress": a.compress,
                     "datasets": a.datasets,
+                    // a state's files at time zero are the plan's, which the seed draws
+                    "seed": state_seed,
                 });
                 let hash = aeiou::canon::sha256_hex(&identity);
                 let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], Arc::new(AtomicBool::new(false)))?;
@@ -1475,9 +1478,12 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     let results = match datagen::datagen(&loaded, &cfg, &params, &model, &opts, hosts.as_ref(), &mut out) {
         Ok(r) => r,
         Err(e) => {
-            if let Some(t) = &tcp {
-                // the coordinator relays a failure here to every other host (a no-op after a Stop)
-                t.stop(&format!("{e:#}"));
+            // the coordinator relays a failure here to every other host (a no-op after a Stop); rank
+            // 0 ends right after, so it tells them itself, not by a message its server may not read
+            match (&server, &tcp) {
+                (Some(s), _) => s.stop(&format!("rank 0 ({}): {e:#}", aeiou::run::hostname())),
+                (None, Some(t)) => t.stop(&format!("{e:#}")),
+                _ => {}
             }
             return Err(e);
         }
