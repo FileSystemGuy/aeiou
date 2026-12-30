@@ -1240,3 +1240,11 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The holder gives up the launcher's output.
 - **Evidence:** test_nothing_the_launcher_leaves_behind_holds_its_output failed before;
   test_launch.py 20 passed after, four times in 21 to 25 s.
+
+## 105. the builder said an actor's default count is `gpus`; it is `replicas`.
+
+- **Where:** builder/aeiou/builder.py (docstring), and a comment of runner/aeiou/tests/trace.rs
+- **Found by:** Review F11: the builder's words against the runner's rule V2
+- **Defect:** The words kept the default from before contract 0.32.
+- **Fix:** The words say `replicas`.
+- **Evidence:** Words only; no test. The code already did so.

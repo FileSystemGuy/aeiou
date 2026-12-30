@@ -560,7 +560,7 @@ class Workload:
     # ---- actors ----
     @contextlib.contextmanager
     def actor(self, name: str, *, count=None, doc: str | None = None):
-        """An actor template. `count` defaults to the reserved `gpus` parameter."""
+        """An actor template. `count` defaults to the reserved `replicas` parameter."""
         self._declare(name, "actor")
         body: list = []
         self._actors[name] = _strip_none({"count": None if count is None else lift(count, "count"),

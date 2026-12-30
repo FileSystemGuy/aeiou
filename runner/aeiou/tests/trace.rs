@@ -283,7 +283,7 @@ fn root_checks_before_the_gate_and_clean_namespaces() {
 #[test]
 fn v16_a_writing_trace_needs_one_instance() {
     let d = tmpdir("v16");
-    let p = abstract_with(&d, FIXTURE, None); // count defaults to gpus
+    let p = abstract_with(&d, FIXTURE, None); // count defaults to replicas
     let (loaded, model) = leaked(&p, 2);
     let counts = aeiou::vm::actor_counts(model).unwrap();
     let e = aeiou::trace::check_counts(&loaded.ast, &loaded.traces, &counts).unwrap_err().to_string();
