@@ -39,12 +39,17 @@ pub const NOT_SEEN: &str = "object-store requests of clients the library does no
 pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";
 
 /// The library of the running binary: a build tree's (`target/release/deps/`, where a test
-/// build leaves it, else `target/release/`), else the release's `lib/` beside its `bin/`.
+/// build leaves it, else `target/release/`), else the release's `lib/` beside its `bin/`; an
+/// error too where its path cannot be written in `LD_PRELOAD`.
 pub fn library() -> std::result::Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("the running binary: {e}"))?;
     let dir = exe.parent().unwrap_or(Path::new("/"));
     let near = [dir.join("deps").join(LIBRARY), dir.join(LIBRARY), dir.join("../lib").join(LIBRARY)];
-    near.iter().find(|p| p.is_file()).map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).ok_or_else(|| format!("{LIBRARY} is not beside {} nor in {}: the release's lib/ holds it (a build: cargo build --release -p aeiou-capture-shim)", dir.display(), dir.join("../lib").display()))
+    let found = near.iter().find(|p| p.is_file()).map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+    if let Some(p) = found.as_ref().filter(|p| p.to_string_lossy().contains([' ', ':'])) {
+        return Err(format!("{}: the dynamic loader ends a name in LD_PRELOAD at a space or a colon, with no way to write one, so it would load nothing: move the release (its bin/ and lib/) to a path without them", p.display()));
+    }
+    found.ok_or_else(|| format!("{LIBRARY} is not beside {} nor in {}: the release's lib/ holds it (a build: cargo build --release -p aeiou-capture-shim)", dir.display(), dir.join("../lib").display()))
 }
 
 /// `--requests-buffer`'s size: bytes, or with `KiB`, `MiB`, `GiB` (or `K`, `M`, `G`, binary).

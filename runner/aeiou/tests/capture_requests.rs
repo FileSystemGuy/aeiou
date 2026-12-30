@@ -310,14 +310,20 @@ fn requests_none_records_none_and_bad_values_are_usage_errors() {
     }
 }
 
+/// `from` copied into `dir`, by a process of its own: a descriptor of this one's open to write a
+/// program, held a moment by another test's fork, would make its `exec` fail (ETXTBSY).
+fn copied(from: &Path, dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    assert!(Command::new("cp").args([from, dir]).status().unwrap().success());
+    dir.join(from.file_name().unwrap())
+}
+
 #[test]
 fn a_binary_without_its_library_fails_the_requests_check_unless_it_is_waived() {
     let d = tmp("nolib");
     let root = d.join("data");
     std::fs::create_dir(&root).unwrap();
-    let lone: PathBuf = d.join("bin").join("aeiou-trace");
-    std::fs::create_dir(d.join("bin")).unwrap();
-    std::fs::copy(bin(), &lone).unwrap();
+    let lone = copied(Path::new(bin()), &d.join("bin"));
     let run = |out: &Path, extra: &[&str]| {
         Command::new(&lone).arg("capture").args(["--root", s(&root), "--endpoint", "s3://bucket", "-o", s(out)]).args(WAIVE).args(extra).args(["--", "true"]).output().unwrap()
     };
@@ -330,6 +336,31 @@ fn a_binary_without_its_library_fails_the_requests_check_unless_it_is_waived() {
     let r = &record(&d.join("cap"))["requests"];
     assert_eq!(r["source"], "none", "{r}");
     assert!(r["why"].as_str().unwrap().contains("waived"), "{r}");
+}
+
+/// The dynamic loader splits `LD_PRELOAD` at spaces and colons: a library under such a path
+/// would not be loaded, and the capture would record no request.
+#[test]
+fn a_library_whose_path_ld_preload_cannot_say_fails_the_requests_check() {
+    let d = tmp("path");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let library = Path::new(bin()).parent().unwrap().join("deps/libaeiou_capture.so");
+    for name in ["sp ace", "co:lon"] {
+        let release = d.join(name);
+        let tool = copied(Path::new(bin()), &release.join("bin"));
+        copied(&library, &release.join("lib"));
+        let out = d.join(format!("{name}.cap"));
+        let run = |extra: &[&str]| Command::new(&tool).arg("capture").args(["--root", s(&root), "--endpoint", "s3://bucket", "-o", s(&out)]).args(WAIVE).args(extra).args(["--", "true"]).output().unwrap();
+        let o = run(&[]);
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(err(&o).contains("FAILED") && err(&o).contains("at a space or a colon"), "{}", err(&o));
+        assert!(!out.exists());
+        // waived, it runs without the library, and says so
+        let o = run(&["--accept", "requests"]);
+        assert!(o.status.success() && !err(&o).contains("cannot be preloaded"), "{}", err(&o));
+        assert_eq!(record(&out)["requests"]["source"], "none");
+    }
 }
 
 /// A PUT sent with `Expect: 100-continue` is answered by the response after the `100 Continue`,

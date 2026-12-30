@@ -223,3 +223,12 @@ user has accepted it.
 - **Defect:** The guard against a hook within a hook stays up for that thread.
 - **Fix:** Documented: a stale guard cannot be told from a nested call reliably.
 - **Evidence:** The program's later request is missing; no test, the words only.
+
+## 22. A release under a path with a space or a colon preloaded nothing, and the `requests` check passed
+
+- **Where:** `requests.rs` `library`, `capture.rs`.
+- **Found by:** A capture run from such a path.
+- **Defect:** `LD_PRELOAD` splits at both, so the loader found no library; the check said ok,
+  and the note at the end blamed something else.
+- **Fix:** The check fails and says why; waived, the record says so.
+- **Evidence:** Exit 0 with the checks passed before; exit 1 with the path after.

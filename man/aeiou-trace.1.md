@@ -580,7 +580,8 @@ name with `--accept`, nothing starts and the exit status is 1. Each node checks 
 - `cold`: with `--cold`, the tool can drop the page cache (root).
 - `requests`: with `--requests shim`, the library is found: in a build tree beside the
   binary (`target/release/deps/`, `target/release/`), else in the release's `lib/` beside its
-  `bin/`. Waived, the capture runs without it and the record says why.
+  `bin/`, at a path without a space or a colon, where the dynamic loader ends a name in
+  `LD_PRELOAD` (since 2026-12-29). Waived, the capture runs without it and the record says why.
 - `fault-around`: under eBPF where faults are traced, the kernel's fault-around maps no page
   beside a faulting one: the check maps a file of its own (unnamed, under `-o`'s nearest
   directory, written a page at a time so its folios are a page and only fault-around decides),
