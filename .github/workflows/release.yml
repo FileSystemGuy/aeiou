@@ -83,7 +83,7 @@ jobs:
         # the default features: the container writers (DESIGN_REVIEW.md §3.70) and the object engine (§3.65,
         # runner/REFERENCE.md §16), so one binary serves every format and S3 stores alike (2026-10-16)
         # and the capture's library, which aeiou-trace capture preloads (DESIGN_REVIEW.md §3.96), into lib/
-        run: cargo build --release --bin aeiou --bin aeiou-trace && cargo build --release -p aeiou-capture-shim
+        run: cargo build --release --locked --bin aeiou --bin aeiou-trace && cargo build --release --locked -p aeiou-capture-shim
 
       - name: The golden hashes hold on this architecture
         working-directory: runner

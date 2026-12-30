@@ -519,3 +519,11 @@ user has accepted it.
   `toy.ini`, and the `BENCHMARK_DESIGN.md` pages were missing.
 - **Fix:** Shipped, and a test that holds it.
 - **Evidence:** The new tests name them before, pass after.
+
+## 53. The release built the runner without `--locked`
+
+- **Where:** `release.yml`.
+- **Found by:** Review of the Python tools.
+- **Defect:** A release could be built of other dependencies than those tested.
+- **Fix:** `--locked`.
+- **Evidence:** A test of the workflow's text.

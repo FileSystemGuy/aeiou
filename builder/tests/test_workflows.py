@@ -163,3 +163,14 @@ def test_a_shipped_kit_s_files_are_shipped():
         beside = subprocess.run(["git", "ls-files", os.path.dirname(script)], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
         lost += [(script, f) for f in beside if os.path.dirname(f) == os.path.dirname(script) and f not in files and re.search(rf"(?<![\w.]){re.escape(os.path.basename(f))}(?!\w)", text)]
     assert not lost
+
+
+def test_every_cargo_build_keeps_the_lock():
+    """`--locked`: a Cargo.lock that does not fit its manifest is refused, not rewritten, in the release as in dev.sh."""
+    seen = 0
+    for p in [*sorted(RELEASE.parent.glob("*.yml")), ROOT / "dev.sh"]:
+        code = "\n".join(ln.split(" #")[0] for ln in p.read_text(encoding="utf-8").splitlines() if not ln.strip().startswith("#"))
+        for cmd in re.findall(r"\bcargo (?:build|test|run)\b[^\n&|;)]*", code):
+            seen += 1
+            assert "--locked" in cmd, (p.name, cmd)
+    assert seen >= 5, seen
