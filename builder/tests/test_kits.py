@@ -2155,6 +2155,17 @@ def test_read_delay_sleeps_once_before_the_first_read_of_a_file_under_a_root(tmp
     assert re.fullmatch(r"pid \d+ files 2 slept_ns 400000000\n", (tmp_path / "log").read_text())
     assert all(f < 0.1 for _, f, _ in run(None, root / "a") + run(0, root / "a"))
     assert (tmp_path / "log").read_text().count("\n") == 1      # nothing delayed, nothing logged
+    # a root given with a slash at its end is the same root, and a delay that met no file says so (RC5: neither did)
+    root = f"{root}//"
+    ((_, first, _),) = run(200, tmp_path / "g3" / "a")
+    assert first >= 0.2
+    run(200, other / "a")
+    root = "/"
+    ((_, first, _),) = run(200, other / "a")
+    assert first >= 0.2
+    logged = [int(x.split()[3]) for x in (tmp_path / "log").read_text().splitlines()[1:]]
+    assert logged[:2] == [1, 0] and logged[2] >= 1, logged
+    root = tmp_path / "g3"
     # a file written and closed unread leaves no delay to what next has its descriptor, a pipe or a socket (RC4)
     code = ("import os, sys, time\n"
             "fd = os.open(sys.argv[1], os.O_WRONLY); os.write(fd, b'x'); os.close(fd)\n"

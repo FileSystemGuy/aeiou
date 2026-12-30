@@ -916,3 +916,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** It wrote straight to the output's name
 - **Fix:** It writes OUT.part and renames it at the end, and names the line that does not parse
 - **Evidence:** The test failed before, passes after; 40 session-tree tests passed
+
+## 77. read_delay.c delayed nothing under a root given with a slash at its end, and said nothing
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/read_delay.c (`under_a_root`)
+- **Found by:** The same reads under a root with and without the slash: 0.00 s against 0.31 s
+- **Defect:** The path was compared with the root's text, slash and all, and no log line was
+  written when no file was delayed
+- **Fix:** A root's trailing slashes are dropped, and the log line is written with 0 files too
+- **Evidence:** The test failed before (0.0 s where 0.2 s was due), passes after

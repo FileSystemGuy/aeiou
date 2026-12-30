@@ -14,7 +14,8 @@
  * is not delayed, and neither is a `stat` or a `write`. `close` is, to forget a file closed unread,
  * a store's: until 2026-12-30 the first `read` of a pipe or a socket given its descriptor next was
  * delayed and counted in its place. At exit the
- * count of delayed files and the nanoseconds slept are appended to READ_DELAY_LOG.
+ * count of delayed files and the nanoseconds slept are appended to READ_DELAY_LOG, by every process
+ * with a delay set: `files 0` in all of them is a root that no file was opened under.
  * It changes when a read returns and nothing else: a solution could do the same under the
  * unmodified application, which is the suite's test for what belongs to the storage.
  */
@@ -45,7 +46,9 @@ static int under_a_root(const char *path) {
     if (!roots || !path) return 0;
     for (const char *r = roots; *r;) {
         size_t n = strcspn(r, ":");
-        if (n && strncmp(path, r, n) == 0 && (path[n] == '/' || path[n] == 0)) return 1;
+        size_t len = n;
+        while (len && r[len - 1] == '/') len--;     /* `DIR/` is DIR, and `/` every absolute path */
+        if (n && strncmp(path, r, len) == 0 && (path[len] == '/' || (len && path[len] == 0))) return 1;
         r += n + (r[n] == ':');
     }
     return 0;
@@ -96,7 +99,8 @@ int close(int fd) {
 
 __attribute__((destructor)) static void report(void) {
     const char *log = getenv("READ_DELAY_LOG");
-    if (!log || !files) return;
+    if (delay_ns < 0) setup();
+    if (!log || delay_ns <= 0) return;
     FILE *f = fopen(log, "a");
     if (f) { fprintf(f, "pid %d files %ld slept_ns %ld\n", (int)getpid(), (long)files, (long)slept_ns); fclose(f); }
 }
