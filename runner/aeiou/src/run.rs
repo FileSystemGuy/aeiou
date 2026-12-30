@@ -4479,7 +4479,7 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         writeln!(out, "WARNING: {n} call(s) the trace shows failing succeeded in this run: {}; the system under test differs from the traced one", each.join(", "))?;
     }
     for (scope, n) in &r.departure_releases {
-        writeln!(out, "WARNING: barrier `{scope}` was released {n} time(s) by instances finishing: not every instance hit it the same number of times")?;
+        writeln!(out, "WARNING: barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times")?;
     }
     // takes: per-step stall and busy fraction, bucketed by take ordinal
     let with_takes: Vec<&ActorRecord> = r.actors.iter().filter(|a| !a.takes.is_empty()).collect();

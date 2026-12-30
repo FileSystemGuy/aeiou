@@ -63,6 +63,8 @@ pub trait Coordinator: Send + Sync {
 // ---------------------------------------------------------------- one host
 
 struct Bar {
+    /// Those registered, and those that have not left.
+    all: usize,
     expected: usize,
     arrived: usize,
     generation: u64,
@@ -99,7 +101,7 @@ impl Local {
     pub fn new(participants: &[(String, usize)]) -> Self {
         let bars = participants
             .iter()
-            .map(|(s, n)| (s.clone(), Bar { expected: *n, arrived: 0, generation: 0, departure_releases: 0 }))
+            .map(|(s, n)| (s.clone(), Bar { all: *n, expected: *n, arrived: 0, generation: 0, departure_releases: 0 }))
             .collect();
         Local { bars: Mutex::new(bars), cv: Condvar::new(), efds: Eventfds::default() }
     }
@@ -131,6 +133,8 @@ impl Coordinator for Local {
         if bar.arrived >= bar.expected {
             bar.arrived = 0;
             bar.generation += 1;
+            // one that left before is as far from the others as one that leaves while they wait
+            bar.departure_releases += (bar.expected < bar.all) as u64;
             self.cv.notify_all();
             self.efds.kick();
         }
@@ -556,6 +560,8 @@ fn configure(s: &TcpStream) -> Result<()> {
 // ---------------------------------------------------------------- the client
 
 struct TBar {
+    /// This host's participants, and those that have not left.
+    all: usize,
     expected: usize,
     arrived: usize,
     /// The server's release count for this scope, as last heard.
@@ -681,7 +687,7 @@ impl Tcp {
         let writer = Arc::new(Wire::new(stream.try_clone()?));
         let bars = participants
             .iter()
-            .map(|(s, n)| (s.clone(), TBar { expected: *n, arrived: 0, generation: 0, departure_releases: 0, left: false }))
+            .map(|(s, n)| (s.clone(), TBar { all: *n, expected: *n, arrived: 0, generation: 0, departure_releases: 0, left: false }))
             .collect();
         let st = Arc::new(ClientState {
             bars: Mutex::new(bars),
@@ -948,6 +954,7 @@ impl Coordinator for Tcp {
         bar.arrived += 1;
         if bar.arrived >= bar.expected {
             bar.arrived = 0;
+            bar.departure_releases += (bar.expected < bar.all) as u64;
             send(&self.st.writer, &Msg::Arrive { scope: scope.to_string() }).with_context(|| format!("barrier `{scope}`"))?;
         }
         Ok(my_gen)
@@ -1079,7 +1086,8 @@ fn dial(addrs: &[SocketAddr], window: Duration) -> Result<(TcpStream, SocketAddr
 // ---------------------------------------------------------------- the server
 
 struct SBar {
-    /// Hosts with participants that have not left.
+    /// Hosts with participants, and those of them that have not left.
+    all: usize,
     expected: usize,
     arrived: HashSet<i64>,
     generation: u64,
@@ -1173,14 +1181,12 @@ impl ServerState {
         self.cv.notify_all();
     }
 
-    fn check_release(&self, s: &mut SState, scope: &str, by_departure: bool) {
+    fn check_release(&self, s: &mut SState, scope: &str) {
         let Some(b) = s.bars.get_mut(scope) else { return };
         if !b.arrived.is_empty() && b.arrived.len() >= b.expected {
             b.arrived.clear();
             b.generation += 1;
-            if by_departure {
-                b.departure_releases += 1;
-            }
+            b.departure_releases += (b.expected < b.all) as u64;
             let m = Msg::Release { scope: scope.to_string(), generation: b.generation, sent: unix_now() };
             self.broadcast(s, &m);
         }
@@ -1292,8 +1298,8 @@ impl Server {
         }
     }
 
-    /// Host-level departure releases (a host whose participants all left completed a
-    /// generation), per scope.
+    /// Host-level departure releases (a generation completed without a host whose participants had
+    /// all left), per scope.
     pub fn departure_releases(&self) -> Vec<(String, u64)> {
         let s = self.st.m.lock().unwrap();
         s.bars.iter().filter(|(_, b)| b.departure_releases > 0).map(|(k, b)| (k.clone(), b.departure_releases)).collect()
@@ -1837,7 +1843,9 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         s.hosts.insert(rank, host);
         for (scope, n) in participants {
             if n > 0 {
-                s.bars.entry(scope).or_insert_with(|| SBar { expected: 0, arrived: HashSet::new(), generation: 0, departure_releases: 0 }).expected += 1;
+                let b = s.bars.entry(scope).or_insert_with(|| SBar { all: 0, expected: 0, arrived: HashSet::new(), generation: 0, departure_releases: 0 });
+                b.all += 1;
+                b.expected += 1;
             }
         }
         send(writer, &Msg::Welcome { doc: s.welcome.clone().unwrap_or_default() })?;
@@ -1877,13 +1885,13 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
             Msg::Arrive { scope } => {
                 let Some(b) = s.bars.get_mut(&scope) else { bail!("Arrive at `{scope}`, which no host registered") };
                 b.arrived.insert(rank);
-                st.check_release(&mut s, &scope, false);
+                st.check_release(&mut s, &scope);
             }
             Msg::Leave { scope } => {
                 let Some(b) = s.bars.get_mut(&scope) else { bail!("Leave `{scope}`, which no host registered") };
                 b.expected = b.expected.saturating_sub(1);
                 b.arrived.remove(&rank);
-                st.check_release(&mut s, &scope, true);
+                st.check_release(&mut s, &scope);
             }
             Msg::Report(r) => {
                 s.reports.insert(rank, *r);

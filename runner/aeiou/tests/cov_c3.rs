@@ -133,12 +133,12 @@ fn leave_releases_by_departure_and_a_datagens_messages_reach_rank_0() {
     assert!(rel.contains("Release") && rel.contains("\"generation\":1"), "{rel}");
     assert!(next(&mut r1).unwrap().contains("Release"));
     assert_eq!(server.departure_releases(), [("s".to_string(), 1)]);
-    // from now on rank 0 alone completes `s`, and no departure is counted
+    // from now on rank 0 alone completes `s`, counted alike (RC5)
     put(&mut r0, "{\"Arrive\": {\"scope\": \"s\"}}");
     assert!(next(&mut r0).unwrap().contains("\"generation\":2"));
     // a host whose participants left still hears every release
     assert!(next(&mut r1).unwrap().contains("\"generation\":2"));
-    assert_eq!(server.departure_releases(), [("s".to_string(), 1)]);
+    assert_eq!(server.departure_releases(), [("s".to_string(), 2)]);
     // a datagen's messages
     put(&mut r1, "{\"Progress\": {\"files\": 3}}");
     put(&mut r1, "{\"Claim\": {\"dataset\": \"d\", \"ticket\": 7}}");
@@ -603,14 +603,15 @@ fn a_local_departure_releases_the_instances_waiting() {
     c.leave("s");
     assert!(c.released("s", g));
     assert_eq!(c.departure_releases(), [("s".to_string(), 1)]);
-    // from now on one arrival completes it, and no departure is counted
+    // from now on one arrival completes it, as much without the other as if it had waited (RC5:
+    // not counted, so whether the run said it was the timing's)
     let g = c.arrive("s").unwrap();
     assert!(c.released("s", g));
-    assert_eq!(c.departure_releases(), [("s".to_string(), 1)]);
+    assert_eq!(c.departure_releases(), [("s".to_string(), 2)]);
     // a leave with nobody waiting releases nothing; a scope no instance has is no error
     c.leave("t");
     c.leave("nowhere");
-    assert_eq!(c.departure_releases(), [("s".to_string(), 1)]);
+    assert_eq!(c.departure_releases(), [("s".to_string(), 2)]);
     assert!(c.arrive("nowhere").unwrap_err().to_string().contains("no participants registered"));
 }
 

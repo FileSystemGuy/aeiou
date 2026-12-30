@@ -384,7 +384,7 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
         warnings.push(crate::run::object_warning(o));
     }
     for (scope, n) in &r.departure_releases {
-        warnings.push(format!("barrier `{scope}` was released {n} time(s) by instances finishing: not every instance hit it the same number of times"));
+        warnings.push(format!("barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times"));
     }
     m.insert("warnings".into(), json!(warnings));
     Ok(Value::Object(m))

@@ -450,3 +450,26 @@ fn a_rank_0_without_room_for_the_hosts_says_so_at_once() {
     assert!(code == Some(1) && err.contains("60 hosts need ") && err.contains("whose limit is 120") && err.contains("`ulimit -n`"), "{code:?}: {err}");
     assert!(t.elapsed() < Duration::from_secs(60), "{:?}", t.elapsed());
 }
+
+/// Instances that pass a barrier unequal numbers of times are said to, on one host and on several,
+/// whoever is first at it (RC5: only when an instance finished while others waited).
+#[test]
+fn unequal_barriers_are_warned_of_whatever_the_timing() {
+    // instance 1 passes three times as instance 0 has long finished, on a host of its own or not
+    let ast = r#"{"ast": "0.36", "name": "t", "params": {}, "actors": {"gpu": {"body": [
+        {"loop": {"index": "i", "to": {"add": [1, {"mul": [3, {"actor": "id"}]}]}, "body": [
+            {"compute": {"ns": {"mul": [100000000, {"actor": "id"}]}}}, {"barrier": {"scope": "global"}}]}}]}}}"#;
+    for ranks in [1, 2] {
+        let dir = crate::common::tmpdir("hosts", &format!("unequal{ranks}"));
+        let (file, root, port) = (dir.join("t.ast.json"), dir.join("root"), free_port());
+        std::fs::write(&file, ast).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let hosts: Vec<Child> = (0..ranks).map(|r| start("run", &file, &root, &["--replicas", "2", "--no-drop-caches"], r, ranks, port)).collect();
+        let outs: Vec<_> = hosts.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+        for o in &outs {
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+        let text = String::from_utf8_lossy(&outs[0].stdout);
+        assert!(text.contains("WARNING: barrier `global` was released 3 time(s) without instances that had finished"), "{ranks} hosts: {text}");
+    }
+}

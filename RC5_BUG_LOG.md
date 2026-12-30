@@ -70,3 +70,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Two messages; the second names that host and the --rank given twice.
 - **Evidence:** The text in cov_c3.rs and test_coord.py, changed with it, passes. Not run
   against the old text: it is the literal replaced.
+
+## 6. Instances that passed a barrier unequal numbers of times were warned of only by chance
+
+- **Where:** coord.rs (Local, Tcp, check_release), the warning's text in run.rs and report.rs
+- **Found by:** Review: instances of 2, 5, 8, and 11 rounds on 1 to 7 hosts
+- **Defect:** A release was counted only when an instance left while others waited: 0 of 12
+  one-host runs warned.
+- **Fix:** Every release without an instance, or a host, that has left is counted, whenever it
+  left.
+- **Evidence:** Before: the new test finds no warning on one host. After: 3 releases warned of
+  on one host and on two. Three counts in two tests of cov_c3.rs held the old rule and were
+  changed.

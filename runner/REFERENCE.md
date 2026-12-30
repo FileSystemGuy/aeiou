@@ -1082,9 +1082,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   channel of 2 waits for `1` (an error if it is the one to put it), where it had gone on.
 - **Barrier.** The participants of `barrier {scope}` are the instances of every template
   whose body contains it outside any `parallel` or `loader` (a barrier inside a sub-actor is
-  refused). An instance that finishes leaves its barriers; a generation completed by
-  departures is released and reported as a warning, since it means the instances did not all
-  hit the barrier the same number of times. Across hosts the barrier is two-level (§6),
+  refused). An instance that finishes leaves its barriers; a generation completed without
+  one that has left is counted and reported as a warning, since it means the instances did not all
+  hit the barrier the same number of times (2026-12-30, RC5: only where it left while the others
+  waited, which is the timing's, so most such runs said nothing). Across hosts the barrier is two-level (§6),
   behind the same `Coordinator` trait. Its own cost is small against a step: measured
   2026-10-14 with no I/O and no compute (2,000 barriers, four GPUs a rank, every rank on one
   20-core host over loopback), about 0.1 ms a barrier on two ranks, 0.25 ms on eight, and
@@ -1975,7 +1976,7 @@ building it is `DESIGN_REVIEW.md` §3.25.
 - **Barriers** are two-level: a host's instances arrive in-process as on one host; the last
   arrival sends `Arrive`; the server sends `Release` with the generation once every host
   with participants in the scope has arrived. A host whose participants have all left sends
-  `Leave`; a generation completed by a host leaving is a host-level departure release,
+  `Leave`; a generation completed without a host that has left is a host-level departure release,
   reported with the in-host ones. *What a barrier costs across hosts (2026-12-14, brief item
   88's A4):* every run of several hosts has rank 0 measure each host's clock offset before the
   gate (`Server::clocks`, as the gate after the run and contract 0.41's instants do), and
