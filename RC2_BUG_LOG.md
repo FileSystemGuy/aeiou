@@ -1051,3 +1051,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** The whole document is searched.
 - **Evidence:** Accepted at 0.36 before; told the version it carries after. The 26 committed
   documents keep theirs.
+
+## 94. A `clock` in a namespace's `size` or an actor's `count` was accepted, and the run's ops followed it
+
+- **Where:** `schema/check.py`, `v46_clock`; `runner/aeiou/src/clock.rs`, `v46`.
+- **Found by:** Review of rule V46.
+- **Defect:** The rule looked at the actors' bodies alone, so the run's clock could reach what a
+  run issues.
+- **Fix:** It looks at parameters, datasets, namespaces, and counts too.
+- **Evidence:** Accepted before; refused by both after, 4 cases.

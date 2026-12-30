@@ -1391,7 +1391,21 @@ class Check:
                 elif deg == 1 and a.get("reduce") not in ("min", "max"):
                     self.err(p[:-1], f"emit `{a['name']}`: an instant is reduced by `min` or `max` (V46)")
 
+        # what is fixed before a run starts reads no clock: a parameter, a dataset, a namespace, an
+        # actor's count (RC2)
+        def fixed(v, path):
+            if _has_key(v, "clock", name_map(path[-1], v)):
+                self.err(path, "clock: outside an actor's body, where the run is not yet running: what is fixed before a run "
+                               "never follows its time; read it in a `let` of a body, for an `emit` (V46)")
+
+        for pname, p in sorted(self.ast.get("params", {}).items()):
+            fixed(p, ["params", pname])
+        for m in ("datasets", "namespaces"):
+            for name, d in sorted(self.ast.get(m, {}).items()):
+                for key, v in sorted(d.items()):
+                    fixed(v, [m, name, key])
         for aname, actor in self.ast["actors"].items():
+            fixed(actor.get("count"), ["actors", aname, "count"])
             stmts(actor["body"], ["actors", aname, "body"], False)
 
     def v6_one_consume(self):

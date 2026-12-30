@@ -381,9 +381,27 @@ pub fn reads_param(doc: &Value, params: &[&str]) -> bool {
 /// V46's refusals of the document `doc`, each `path: message` with the document's path.
 pub fn v46(doc: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    // what is fixed before a run starts reads no clock: a parameter, a dataset, a namespace, an
+    // actor's count (RC2)
+    let fixed = |v: &Value, path: &[&str], out: &mut Vec<String>| {
+        if has_key(v, "clock", name_map(path[path.len() - 1], v)) {
+            out.push(format!("{}: clock: outside an actor's body, where the run is not yet running: what is fixed before a run never follows its time; read it in a `let` of a body, for an `emit` (V46)", path.join("/")));
+        }
+    };
+    for (name, p) in doc["params"].as_object().into_iter().flatten() {
+        fixed(p, &["params", name], &mut out);
+    }
+    for m in ["datasets", "namespaces"] {
+        for (name, d) in doc[m].as_object().into_iter().flatten() {
+            for (key, v) in d.as_object().into_iter().flatten() {
+                fixed(v, &[m, name, key], &mut out);
+            }
+        }
+    }
     let Some(Value::Object(actors)) = doc.get("actors") else { return out };
     let timed = names(&doc["actors"]);
     for (aname, actor) in actors {
+        fixed(&actor["count"], &["actors", aname, "count"], &mut out);
         if let Some(Value::Array(body)) = actor.get("body") {
             stmts(body, &["actors".into(), aname.clone(), "body".into()], false, &timed, &mut out);
         }
