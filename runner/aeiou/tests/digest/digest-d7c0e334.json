@@ -54,6 +54,30 @@
   },
   "open": [
    {
+    "ask": "Does the application revisit a sample within one pass over the set (a draw with replacement), or touch each exactly once per pass (a permutation)?",
+    "at_scale": {
+     "choose": {
+      "never_read_share": 0.36787944117144233,
+      "repeat_share": 0.36787944117144233
+     },
+     "consume": {
+      "never_read_share": 0.0,
+      "repeat_share": 0.0
+     },
+     "epochs": 1,
+     "measure": "share of the set never read; share of touches that re-read a path"
+    },
+    "candidates": [
+     "consume",
+     "choose"
+    ],
+    "divergence": 0.36787944117144233,
+    "question": "selection",
+    "rank": 1,
+    "settles": "5 passes over the 2 paths: a draw with replacement makes passes like these with probability 0.29, and that many less than 0.05 of the time",
+    "site": 0
+   },
+   {
     "ask": "Within a pass, does the application take the files in their sorted order, or in a shuffled one?",
     "at_scale": {
      "epochs": 1,
@@ -65,7 +89,7 @@
     ],
     "divergence": 0.0,
     "question": "order",
-    "rank": 1,
+    "rank": 2,
     "settles": "at least 8 consecutive touches within one pass",
     "site": 0
    }
@@ -100,16 +124,16 @@
     },
     "selection": {
      "consistent": [
-      "consume"
+      "consume",
+      "choose"
      ],
      "consume": {
       "epoch": 2
      },
-     "refuted": {
-      "choose": "2 full passes of equal length 2 over 2 paths; a draw with replacement repeats after about sqrt(pi N / 2) touches and its passes have unequal lengths"
-     },
-     "settles": "decided",
-     "verdict": "consume"
+     "p_passes_under_choose": 0.2857142857142857,
+     "refuted": {},
+     "settles": "5 passes over the 2 paths: a draw with replacement makes passes like these with probability 0.29, and that many less than 0.05 of the time",
+     "verdict": "undecided"
     },
     "size": {
      "repeated_paths": 2,

@@ -38,6 +38,7 @@ use serde_json::{json, Map, Value};
 use crate::export::{self, FileMetrics, Opener, TRACE_FORMAT};
 use crate::metrics::LogHist;
 use crate::objectlog;
+use crate::odds::{ln_fact, ln_touch_all, normal_below, p_passes, rate_of, MANY_PATHS};
 use crate::strace;
 use crate::trace::Line;
 
@@ -1579,26 +1580,6 @@ fn full_passes(epochs: &[Vec<u32>]) -> &[Vec<u32>] {
     if epochs[epochs.len() - 1].len() == epochs[0].len() { epochs } else { &epochs[..epochs.len() - 1] }
 }
 
-fn ln_fact(n: u64) -> f64 {
-    if n < 256 {
-        return (2..=n).map(|i| (i as f64).ln()).sum();
-    }
-    let x = n as f64;
-    x * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI * x).ln() + 1.0 / (12.0 * x)
-}
-
-/// The chance that a standard normal falls below `z` (Abramowitz and Stegun 7.1.26, to 1e-7).
-fn normal_below(z: f64) -> f64 {
-    let x = z.abs() / std::f64::consts::SQRT_2;
-    let t = 1.0 / (1.0 + 0.3275911 * x);
-    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    let tail = 0.5 * poly * (-x * x).exp();
-    if z < 0.0 { tail } else { 1.0 - tail }
-}
-
-/// The fewest paths whose touches' spread is judged by its normal approximation.
-const MANY_PATHS: usize = 30;
-
 /// The chance that a draw with replacement which touches these paths, `counts` touches each,
 /// touches them as evenly or more: given the paths it touched, it is the same whatever corpus
 /// they were drawn from. Exact for fewer than `MANY_PATHS` whose touches differ by one at most,
@@ -1619,15 +1600,7 @@ fn p_even(counts: &[u64]) -> f64 {
         let r = counts.iter().filter(|&&c| c == most).count() as u64;
         let ways = ln_fact(k) - r as f64 * ln_fact(most) - (d as u64 - r) as f64 * ln_fact(most - 1);
         let choices = ln_fact(d as u64) - ln_fact(r) - ln_fact(d as u64 - r);
-        let mut hit = vec![0.0f64; d + 1]; // the chance of each number of paths touched, draw by draw
-        hit[0] = 1.0;
-        for _ in 0..k.min(100 * d as u64) {
-            for j in (1..=d).rev() {
-                hit[j] = hit[j] * j as f64 / d as f64 + hit[j - 1] * (d - j + 1) as f64 / d as f64;
-            }
-            hit[0] = 0.0;
-        }
-        return (ways + choices - k as f64 * (d as f64).ln() - hit[d].ln()).exp().min(1.0);
+        return (ways + choices - k as f64 * (d as f64).ln() - ln_touch_all(k, d)).exp().min(1.0);
     }
     let m = k as f64 / d as f64;
     let spread: f64 = counts.iter().map(|&c| (c as f64 - m).powi(2)).sum();
@@ -1635,12 +1608,7 @@ fn p_even(counts: &[u64]) -> f64 {
     let (v, m3, m4) = if m > 40.0 {
         (m, m, m + 3.0 * m * m)
     } else {
-        let (mut lo, mut hi) = (0.0, m);
-        for _ in 0..80 {
-            let l = 0.5 * (lo + hi);
-            if l / -f64::exp_m1(-l) < m { lo = l } else { hi = l }
-        }
-        let l = 0.5 * (lo + hi);
+        let l = rate_of(m);
         let (mut p, mut at) = (l / f64::exp_m1(l), [0.0f64; 3]);
         for c in 1..400 {
             let x = c as f64 - m;
@@ -1667,10 +1635,19 @@ fn passes_to_decide(d: usize, seen: u64) -> u64 {
     e
 }
 
+/// The passes of `l` over `d` paths, one after another, that a draw would seldom make.
+fn clean_passes_to_decide(l: usize, d: usize) -> usize {
+    (2..100).find(|&e| p_passes(&vec![l; e], d) < P_REFUTE).unwrap_or(100)
+}
+
 /// The chance below which touches that differ by two or more are too even for a draw: stricter
 /// than `P_REFUTE`, for they show no pass, and a draw that came out even by chance is to be
 /// called one.
 const P_UNEVEN: f64 = 0.001;
+
+/// The files a lane may be ahead of the others by: over a set of no more a lane, the lanes'
+/// passes may overlap by the whole of it.
+const IN_HAND: usize = 4;
 
 /// A set's touches as passes that may overlap (RC2, 2026-12-29): prefetch and several workers
 /// begin a pass before the last one ends, which cuts the greedy passes short, so the k-th touch
@@ -1756,7 +1733,7 @@ fn top_share(mut counts: Vec<u64>, total: f64) -> f64 {
     counts.iter().take(top).sum::<u64>() as f64 / total
 }
 
-fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, notes: &mut BTreeMap<String, Value>, tid: usize) -> Value {
+fn selection_of(paths: &[u32], epochs: &[Vec<u32>], lanes: usize, candidates: Option<i64>, notes: &mut BTreeMap<String, Value>, tid: usize) -> Value {
     let k = paths.len() as i64;
     let d = paths.iter().collect::<HashSet<_>>().len() as i64;
     let full = full_passes(epochs);
@@ -1796,12 +1773,22 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, not
     let l = lengths[0];
     let equal = lengths.iter().all(|&x| x == l);
     if equal_passes(full, d) {
-        out["verdict"] = json!("consume");
-        out["consistent"] = json!(["consume"]);
         out["consume"] = json!({"epoch": l});
         if d > l {
             out["consume"]["seen_not_every_pass"] = json!(d - l);
         }
+        // every pass, the last though it is cut short (RC5: over two to four files a draw
+        // makes passes of one length up to a third of the time)
+        let lens: Vec<usize> = epochs.iter().map(Vec::len).collect();
+        let p = p_passes(&lens, d as usize);
+        if p >= P_REFUTE {
+            out["p_passes_under_choose"] = json!(p);
+            out["consistent"] = json!(["consume", "choose"]);
+            out["settles"] = json!(format!("{} passes over the {d} path{}: a draw with replacement makes passes like these with probability {}, and that many less than {} of the time", clean_passes_to_decide(l as usize, d as usize), if d == 1 { "" } else { "s" }, fmt_g(p, 2), py_float(P_REFUTE)));
+            return out;
+        }
+        out["verdict"] = json!("consume");
+        out["consistent"] = json!(["consume"]);
         out["refuted"]["choose"] = json!(format!("{} full passes of equal length {l} over {d} paths; a draw with replacement repeats after about sqrt(pi N / 2) touches and its passes have unequal lengths", full.len()));
         out["settles"] = json!("decided");
         return out;
@@ -1842,8 +1829,9 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], candidates: Option<i64>, not
         return out;
     }
     // too few touches to tell passes that overlap from a draw; where the last is not whole,
-    // those that would overlap by more than half the set are taken for a draw
-    if ps.even() && (ps.least == ps.most || 2 * ps.overlap <= d) {
+    // those that would overlap by more than half the set are taken for a draw, unless the set is
+    // no more than the lanes may have in hand at once (RC5)
+    if ps.even() && (ps.least == ps.most || 2 * ps.overlap <= d || lanes > 1 && d <= (IN_HAND * lanes) as i64) {
         out["choose"] = choose;
         out["consume"] = json!({"epoch": d, "overlap": ps.overlap});
         out["consistent"] = json!(["consume", "choose"]);
@@ -2317,7 +2305,7 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             let lanes: Vec<Vec<u32>> = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).collect();
             let c = facts.get("candidates").copied().or(candidates);
             s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
-            s["selection"] = selection_of(&paths, &epochs_seen, c, notes, tp.id);
+            s["selection"] = selection_of(&paths, &epochs_seen, lanes.len(), c, notes, tp.id);
             s["order"] = order_of(&lanes, &epochs_seen, &ranks);
             s["shares"] = shares_of(&lanes);
             s["size"] = size_of(&touches);
@@ -4029,6 +4017,52 @@ mod tests {
             }
             let sel = &set_of(&ids)["selection"];
             assert_eq!(sel["verdict"], "choose", "seed {seed}, two weights: {sel}");
+        }
+    }
+
+    /// Passes of one length are a permutation's only where a draw with replacement would seldom
+    /// make them (RC5, 2026-12-30): two files read a b a b came of a draw one time in four and
+    /// were `consume`, decided. Over few files the false verdicts stay near one in twenty.
+    #[test]
+    fn equal_passes_over_few_files_may_be_a_draw() {
+        let sel = &set_of(&[0, 1, 0, 1])["selection"];
+        assert_eq!((sel["verdict"].as_str(), sel["consistent"].clone()), (Some("undecided"), json!(["consume", "choose"])), "{sel}");
+        assert!(sel["settles"].as_str().unwrap().starts_with("5 passes"), "{sel}");
+        assert_eq!(set_of(&[0, 1].repeat(5))["selection"]["verdict"], "consume");
+        // four files twice: 1.4 %; three: 6.7 %
+        assert_eq!(set_of(&[0, 1, 2, 3, 2, 0, 3, 1])["selection"]["verdict"], "consume");
+        assert_eq!(set_of(&[0, 1, 2, 2, 0, 1])["selection"]["verdict"], "undecided");
+        // three of four a pass, another left out each time: not a draw decided, either
+        assert_eq!(set_of(&[0, 1, 2, 2, 3, 0])["selection"]["verdict"], "undecided");
+        // a hundred files, two passes that leave four out
+        let r = &mut numbers(5);
+        let ids: Vec<usize> = (0..2).flat_map(|_| shuffled((0..100).collect(), r).into_iter().take(96)).collect();
+        assert_eq!(set_of(&ids)["selection"]["verdict"], "consume");
+        for (n, k) in [(2, 3), (2, 4), (2, 6), (3, 4), (3, 6), (4, 6), (4, 8), (6, 9)] {
+            let wrong = (0..400).filter(|seed| {
+                let r = &mut numbers(1000 + seed);
+                // one lane, its passes as they are
+                let ids: Vec<(u32, String)> = (0..k).map(|_| (100, format!("s/{:04}.bin", r(n)))).collect();
+                first_set(&ids)["selection"]["verdict"] == "consume"
+            }).count();
+            assert!(wrong <= 30, "{wrong} of 400 draws of {k} over {n} files are `consume`");
+        }
+    }
+
+    /// The set read by several workers, each a few files ahead of the others: over a few files
+    /// their passes overlap by more than the set, which is no evidence of a draw (RC5).
+    #[test]
+    fn a_few_files_and_many_workers_are_no_draw() {
+        for n in [3usize, 4, 8] {
+            for seed in 0..100 {
+                let r = &mut numbers(seed);
+                let mut ids: Vec<usize> = (0..2).flat_map(|_| shuffled((0..n).collect(), r)).collect();
+                ids.truncate(2 * n - 1); // the last pass cut short
+                let mut at: Vec<(usize, usize)> = (0..ids.len()).map(|i| (1000 * (i / 4) + r(3000), i)).collect();
+                at.sort();
+                let reads: Vec<(u32, String)> = at.iter().map(|&(_, i)| (100 + (i % 4) as u32, format!("s/{:04}.bin", ids[i]))).collect();
+                assert_ne!(first_set(&reads)["selection"]["verdict"], "choose", "{n} files, seed {seed}");
+            }
         }
     }
 

@@ -27,7 +27,10 @@
 //! (`idx/7.lst` then `12`, ascending now), `digest-27c0168b` and `digest-4b81fde5` (two lanes,
 //! no pair across them), the last three `undecided` as before. And `digest-6ec72e2c` again
 //! (2026-12-29): its request the store refused, an open that failed, is no longer an open left
-//! open (the note `opens_not_closed` gone, its template's `opens` 4, not 5). One thing the
+//! open (the note `opens_not_closed` gone, its template's `opens` 4, not 5).
+//! And for RC5 (2026-12-30), a verdict decided only where chance would not give the like 5 % of the
+//! time: `digest-d7c0e334` (two files read twice, `consume`, now undecided).
+//! One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back
 //! does not keep; the comparison sorts both reports' op lists so.

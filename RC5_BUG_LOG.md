@@ -1056,3 +1056,19 @@ A fix that moves a published number is not here until the user has accepted it.
   pass after. Four captures made by hand, 9 to 12 differences before, are now `structure: same`
   with only the actors' lanes. `metrics` still counts the runner's calls, a decision of G28 that
   stands, so --judge still refuses a run of a few files.
+
+## 90. Two passes over a few files were called a permutation where a draw makes them as often as one time in three
+
+- **Where:** runner/aeiou/src/digest.rs, selection_of; new runner/aeiou/src/odds.rs
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract:
+  digests of simulated draws and permutations over 2 to 100 files.
+- **Defect:** Greedy passes of equal length decided `consume`, whatever their number: draws with
+  replacement over 2 to 4 files were called so in 12 to 36 % of traces, over 6 to 9 files in 5
+  %. And even touches over a few files by many workers were called a draw.
+- **Fix:** Decided only where a draw that touches those files makes such passes less than 5 % of
+  the time (counted exactly for small sets), else undecided, with the number of passes that
+  would settle it.
+- **Evidence:** Two unit tests failed before and pass after. Draws called consume, before and
+  after, by files and touches: 2/4 36 % to 0, 2/6 16 to 3.5 %, 3/6 7 to 1 %, 4/8 6 to 0.7 %, 6/9
+  5 to 0.7 %. Real epochs over 100 and 1,000 files, in 1 and 4 lanes: every rate as before. One
+  golden digest updated.

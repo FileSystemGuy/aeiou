@@ -7969,7 +7969,12 @@ this side's departure from the user's plan, not a decision of the user's.
   partial second, undecided between both, settled by the second pass; with no repeat at all,
   undecided, settled by a second pass or by the corpus size: `--candidates N` refutes the draw
   when no repeat in *k* touches has probability exp(−k(k−1)/2N) below 5 %, and otherwise the
-  digest reports the touches after which a draw would have repeated at 95 %. Without
+  digest reports the touches after which a draw would have repeated at 95 %. (2026-12-30, RC5:
+  one rule holds each verdict of a set and of a `within` site, decided only where the hypothesis
+  it refutes makes evidence like the trace's less than 5 % of the time, `odds.rs`, exact where
+  the counts are small, else undecided with what would settle it. Equal passes over two to four
+  files, an order of a few files, one repeat's equal bytes, and a skew over a few offsets had
+  each been decided where chance alone gives them 5 to 100 % of the time.) Without
   `--candidates`, the smallest corpus a draw needs, k(k−1)/(2 ln 20), is reported instead. For
   the 28 touches of the npy capture that is 126 files. **Order** within a pass: the share of
   adjacent pairs ascending in the sorted order and the share with a step of exactly one;

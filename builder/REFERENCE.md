@@ -1120,7 +1120,10 @@ three verdicts, each either decided or `undecided` with `settles`, the evidence 
 decide it: `selection` between `consume` (a permutation pass, each path once per pass) and
 `choose` (a draw with replacement), from the passes the path sequence shows (greedy: a pass
 ends at the first path it already holds) and, with no repeat, from the birthday bound at 5 %
-against `--candidates`, the corpus size (*since 2026-12-29:* passes that overlap, as prefetch
+against `--candidates`, the corpus size (*since 2026-12-29:* two passes or more of equal length are `consume` where a draw with replacement that
+touches those paths makes such passes less than 5 % of the time, and `undecided`, saying how
+many would do, where it makes them oftener: a draw over two to four files did up to a third
+of the time, since 2026-12-30, RC5; passes that overlap, as prefetch
 and several workers make them, cut the greedy ones short, so where those are unequal the paths'
 touches decide: every path touched equally often, or once less where the last pass is cut
 short, is `consume` with its `overlap` when a draw with replacement touches its paths that evenly

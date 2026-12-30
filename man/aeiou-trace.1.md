@@ -317,11 +317,14 @@ reads), and two verdicts no trace decides, *memory* (does the file fit at scale)
 *selection* verdict says what the sequence of paths decides between a permutation pass
 over the set (`consume`, each path once per pass) and a draw with replacement (`choose`): a
 repeat before the set is exhausted refutes a pass that ends before the next begins; two or
-more passes of equal length refute the draw; where passes overlap (prefetch, several
+more passes of equal length refute the draw where one would make them less than 5 % of the
+time (over a few files it makes two or three by chance, and the verdict is then undecided
+with the number of passes that would settle it); where passes overlap (prefetch, several
 workers) the paths' touches decide, every path touched equally often, or once less with the
 last pass cut short, a permutation where a draw would touch them that evenly less than 5 %
-of the time, the verdict saying by how much the passes overlap, and undecided where it may
-or where no pass is to be seen; no repeat at all decides nothing unless the corpus (`--candidates`) is
+of the time, the verdict saying by how much the passes overlap, and undecided where it may,
+where no pass is to be seen, or where the lanes are too many for the set, four files a lane or
+fewer, for their passes to show; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged
