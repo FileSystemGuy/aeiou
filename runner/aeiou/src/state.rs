@@ -150,7 +150,8 @@ impl Table {
                     }
                 }
             }
-            OpKind::Write if inside(path) => {
+            // one of no bytes leaves the size and the times
+            OpKind::Write if op.len > 0 && inside(path) => {
                 if let Some(e) = self.files.get_mut(path) {
                     e.size = e.size.max(op.offset.saturating_add(op.len));
                     e.mtime = plan;
@@ -1634,5 +1635,21 @@ mod tests {
             assert_eq!(got[1], (paths(&["s/z", "s/w", "p/x"]), paths(&["s/c"])), "{a_round}");
             assert_eq!(got[2], (paths(&["s/q"]), paths(&["s/d"])), "{a_round}");
         }
+    }
+
+    /// A write of no bytes changes nothing of a file (RC5: one past the end made it longer).
+    #[test]
+    fn a_state_s_sizes_follow_its_writes_and_its_fallocates() {
+        let roots = ["s".to_string()];
+        let after = |kind: OpKind, offset: i64, len: i64, mode: u64| {
+            let mut t = Table::default();
+            t.files.insert("s/a".into(), Ent { size: 8192, mtime: -9, atime: -9, seed: 1, at: -9 });
+            let mut op = crate::testing::op(kind, "s/a");
+            (op.offset, op.len, op.aux) = (offset, len, mode);
+            t.apply(&op, -5, &roots);
+            (t.files["s/a"].size, t.files["s/a"].mtime)
+        };
+        assert_eq!(after(OpKind::Write, 20_000, 0, 0), (8192, -9));
+        assert_eq!(after(OpKind::Write, 8192, 10, 0), (8202, -5));
     }
 }

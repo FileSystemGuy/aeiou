@@ -2127,6 +2127,26 @@ fn an_append_open_reads_from_the_start_and_writes_at_the_end() {
         {"lseek": {"file": f, "offset": -1100, "whence": "CUR"}}, {"read": {"file": f, "len": 4096}}, {"close": {"file": f}}]));
 }
 
+/// A write of no bytes, and a write repeated no times, move neither the file's end nor its position
+/// (RC5: past the end it was planned to make the file longer, and on an `APPEND` open to take the
+/// position to the end, so the reads after it were planned to return what no read did).
+#[test]
+fn a_write_of_no_bytes_leaves_the_size_and_the_position() {
+    use serde_json::json;
+    let f = json!({"ref": "f"});
+    let bind = json!({"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}});
+    let (close, seek) = (json!({"close": {"file": f}}), |n: i64| json!({"lseek": {"file": f, "offset": n, "whence": "SET"}}));
+    let eof = json!({"read": {"file": f, "len": 4096, "repeat": "until_eof"}});
+    let empty = [json!({"file": f, "len": 0}), json!({"file": f, "len": 0, "repeat": 3}), json!({"file": f, "len": 10, "repeat": 0})];
+    for (i, w) in empty.iter().enumerate() {
+        let w = json!({"write": w});
+        runs_as_planned(&format!("empty-past-end-{i}"), json!([bind, {"open": {"file": f, "flags": ["RDWR", "CREAT"]}}, {"write": {"file": f, "len": 4096}},
+            seek(8192), w, {"write": {"file": f, "len": 0, "offset": 9000}}, seek(0), eof, close]));
+        runs_as_planned(&format!("empty-append-{i}"), json!([bind, {"open": {"file": f, "flags": ["RDWR", "CREAT", "APPEND"]}}, {"write": {"file": f, "len": 4096}},
+            seek(100), w, {"read": {"file": f, "len": 1000}}, w, eof, close]));
+    }
+}
+
 /// A directory has a position too: a second `readdir` of one open finds the end, and an `lseek`
 /// to 0 (`rewinddir`) or another open starts it again (RC3: the dry run gave every listing the
 /// whole directory, and the run blamed the corpus). Another position of a listed directory is the

@@ -855,8 +855,9 @@ each is a recorded decision and the golden tests pin them.
   system's own (2026-12-29, RC3: each `readdir` was planned as the whole listing). A read's expected count is
   `clamp(size − offset, 0, len)` when the size is known. `until_eof` issues reads of `len`
   until the known size is exhausted, then one more (returning 0). An `as_written` object's
-  size is the end of the furthest write this actor issued to it through the same path at this
-  position, as truncates and fallocates since change it (rule V4; the sum of the write lengths
+  size is the end of the furthest write of a byte or more (2026-12-30, RC5: one of none past the
+  end was planned to make it longer, and under `APPEND` to move the position to the end) this
+  actor issued to it through the same path at this position, as truncates and fallocates since change it (rule V4; the sum of the write lengths
   until 2026-11-03, `FS_API_SWEEP.md` S-19) (rule V4 guarantees a reader that uses `until_eof` on one is the writer).
   Where the document shows another instance or another lane writing the same object further
   (`writers.rs`), the end of that write is its size: for a read that reaches past the walk's own

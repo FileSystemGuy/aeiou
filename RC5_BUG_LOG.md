@@ -495,3 +495,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** test_a_directory_that_cannot_be_emptied_is_waited_for_once: before, three
   removals of one directory ended for hanging (9.3 s at a limit of 2 s); after, one (2.2 s). The
   kit's tests pass.
+
+## 44. A write of no bytes was planned to move a file's end and the position
+
+- **Where:** runner/aeiou/src/vm.rs, state.rs, trace.rs; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 19 and 25);
+  generated programs run against their dry run
+- **Defect:** A write of length 0 past the end made the planned size longer, and on an APPEND
+  open took the position to the end. Linux does neither, so later reads were planned to return
+  what no read did and the run failed.
+- **Fix:** Only a write that has bytes changes a size or a position, in the planner, a state's
+  sizes, and a trace's extents.
+- **Evidence:** run::a_write_of_no_bytes_leaves_the_size_and_the_position failed before (a short
+  read, 0 of 4096 bytes) and passes under every backend. aeiou-catalog's check finds the shapes
+  of dcp-save, diskann-build, and the IO500 class unmoved; lmcache-shared-fs was not checked
+  (stopped for memory).

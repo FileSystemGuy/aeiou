@@ -489,7 +489,7 @@ impl TraceFile {
                         live = live.saturating_sub(1);
                     }
                     match op {
-                        LineOp::Write { offset, ret, .. } if ret.count() >= 0 && !matches!(ret, Ret::Err(_)) => {
+                        LineOp::Write { offset, ret, .. } if ret.count() > 0 => {
                             let off = offset.unwrap_or(pos[fd]);
                             if off != info.written && info.unordered.is_none() {
                                 info.unordered = Some((off, info.written));

@@ -4903,7 +4903,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             if !io.positioned {
                 let st = self.open.get_mut(&io.path).unwrap();
                 match io.kind {
-                    OpKind::Write => st.wrote_to(io.off),
+                    OpKind::Write if io.len > 0 => st.wrote_to(io.off),
+                    OpKind::Write => {} // no byte moved: nor did the position
                     _ => st.pos = io.off,
                 }
             }
@@ -4946,10 +4947,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
     /// Bytes written to an `as_written` object, its size; checked, never wrapped (RC1 review).
     /// A write of `len` at `off`, whose end `past_end` has checked: the size is the end of the
-    /// furthest write (a rewrite adds nothing, a write past the end leaves a hole).
+    /// furthest write (a rewrite adds nothing, a write past the end leaves a hole, one of no
+    /// bytes leaves the size, wherever it is).
     fn add_written(&mut self, path: Arc<str>, off: i64, len: i64) {
         let n = self.written.entry(path).or_insert(0);
-        *n = (*n).max(off + len);
+        if len > 0 {
+            *n = (*n).max(off + len);
+        }
     }
 
     /// A `fallocate` of `[off, off + len)` with `mode` on an as_written object: a collapsed range
@@ -5100,11 +5104,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let end = st.append.map(|e| if st.as_written.is_some() { self.written.get(&t.path).copied().unwrap_or(e) } else { e });
                 let off = positioned.or(end).unwrap_or(st.pos);
                 past_end(OpKind::Write, off, len)?;
+                if n == 0 {
+                    return Ok(None);
+                }
                 if n == 1 {
                     if st.as_written.is_some() {
                         self.add_written(t.path.clone(), off, len);
                     }
-                    if positioned.is_none() {
+                    if positioned.is_none() && len > 0 {
                         self.open.get_mut(&t.path).unwrap().wrote_to(off + len);
                     }
                     return self.emit(OpKind::Write, t, None, off, len, len, 0, expect, positioned.is_some());
