@@ -277,3 +277,16 @@ number is not here until the user has accepted it.
 - **Evidence:** Before: `aeiou check` exit 0. After: `the Parquet footer takes 642 bytes or more
   ... the framing holds 544: shorter names (V9)` from both, in the same words, and the least
   footer is held to pyarrow's by a test.
+
+## 24. --dedupe of an array with gaps gave less than asked and nothing said so
+
+- **Where:** `runner/aeiou/src/datagen.rs`, `gaps`; the help, `man/aeiou.1.md`,
+  `runner/REFERENCE.md`
+- **Found by:** 4 KiB blocks hashed over many layouts.
+- **Defect:** An array repeats 1 MiB blocks of its file, and the gaps its records leave in their
+  slots fall at other places in each: 1.54 for 2 in the shape of `faiss_ivf_ondisk`, 1.00 for
+  slots of 5000 bytes holding 4500.
+- **Fix:** Documentation, with the measured ratios, and a line from datagen that the ratio is
+  below the one asked. No byte and no dataset id changes.
+- **Evidence:** The line is printed for an array with gaps, and not for full slots or without a
+  ratio (`an_array_with_gaps_says_its_dedupe_ratio_is_below`).

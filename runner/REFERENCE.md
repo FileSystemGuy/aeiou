@@ -1357,7 +1357,12 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   container's samples back to back from offset 0~~: the framing moved the shared bytes off
   the 4 KiB grid after the first sample (TFRecord at `--dedupe 2`: 1.07), and two files of
   a unit kept the larger's tail. An `array`
-  dataset (one file) uses `u = 0` and `b div D`; a namespace object written by `run` uses
+  dataset (one file) uses `u = 0` and `b div D`, so D 1 MiB blocks in a row are alike, and it has a
+  ratio near D only where its records fill their slots: a gap, never written, falls at other
+  places in each of them. Measured at 4 KiB blocks written, `--dedupe 2` and 4 (2026-12-30, RC4):
+  full slots 2.0 and 4.0, slots of 256 KiB with lognormal records (`faiss_ivf_ondisk`'s shape) 1.5
+  and 2.4, of 5000 bytes holding 4500 1.0 and 1.0, of 2 MiB holding 1 MiB 1.0 and 2.0 (every other
+  block is a gap); datagen says so (`the ratio is below`); a namespace object written by `run` uses
   `s = labeled_key(namespace seed, "object", [xxh3(path)])`, `u = 0`; a dataset's inventory
   (contract 0.9) is seeded `labeled_key(s, "inventory", [b div D])`, a label of its own, so its
   bytes at an offset depend on neither the count nor any id. ~~`aeiou-positional/1`

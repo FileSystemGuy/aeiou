@@ -1429,6 +1429,15 @@ fn write_manifest(p: &Plan<'_, '_>, m: &Manifest) -> Result<()> {
     .with_context(|| format!("dataset `{}`: writing its manifest", p.name))
 }
 
+/// Whether an `array`'s records may be shorter than their slots.
+fn gaps(meta: &DsMeta<'_>) -> bool {
+    match meta {
+        DsMeta::Array { slot, size: crate::eval::RDist::Const(v), .. } => !v.as_int().is_ok_and(|n| n == *slot),
+        DsMeta::Array { .. } => true,
+        DsMeta::Files { .. } => false,
+    }
+}
+
 /// Rank 0's manifests as they were before this datagen, which wrote no file: the corpus's
 /// `original`, or none.
 fn take_back(plans: &[Plan<'_, '_>], original: Option<&Manifest>) {
@@ -2004,6 +2013,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             }
             Share::Array => writeln!(log, "dataset {}: the array file, written by this rank", p.name)?,
             Share::Other { owner } => writeln!(log, "dataset {}: the array file, written by rank {owner}", p.name)?,
+        }
+        if rank == 0 && opts.dedupe > 1 && gaps(p.meta) {
+            writeln!(log, "dataset {}: --dedupe {}: the ratio is below it: an array repeats 1 MiB blocks of its file, and the gaps its records leave in their slots fall at other places in each", p.name, opts.dedupe)?;
         }
     }
     log.flush()?;

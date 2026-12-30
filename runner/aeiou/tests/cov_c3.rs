@@ -490,6 +490,21 @@ fn rank_0s_headers_reach_every_rank_and_a_resume_must_make_the_same() {
     assert_eq!((after.state.as_str(), after.id()), ("complete", m.id()));
 }
 
+/// `--dedupe` of an `array` whose records leave gaps says that the ratio is below the one asked;
+/// of one whose records fill their slots, and without a ratio, it says nothing (RC4).
+#[test]
+fn an_array_with_gaps_says_its_dedupe_ratio_is_below() {
+    for (slot, dedupe, said) in [(5000, 2, true), (4500, 2, false), (5000, 1, false)] {
+        let root = crate::common::tmpdir("cov_c3", "dg-gaps");
+        let text = doc(&[format!(r#""v": {{"layout": "array", "pattern": "v/x.bin", "count": 8, "slot": {slot}, "size": {{"const": 4500}}, "seed": 3, "access": "indexed"}}"#)]);
+        let (loaded, cfg, params, model, opts) = dg(&text, &root);
+        let mut log = Vec::new();
+        aeiou::datagen::datagen(loaded, cfg, params, model, &aeiou::datagen::DatagenOpts { dedupe, ..opts }, None, &mut log).unwrap();
+        let log = String::from_utf8(log).unwrap();
+        assert_eq!(log.contains("dataset v: --dedupe 2: the ratio is below it"), said, "{slot} {dedupe}: {log}");
+    }
+}
+
 /// Two datagens that both found the root empty: one writes the corpus and the other is refused, and
 /// the corpus is the first's alone (RC4 review: both wrote, and the manifest said `complete` over
 /// files of two seeds). Both are held between the look and the first manifest by their

@@ -579,7 +579,7 @@ struct DatagenArgs {
     object_threads: Option<usize>,
     /// Dedupe ratio: files share their content `dedupe` by `dedupe`, at the same offsets (files of
     /// one sample in sets of near sizes), so 4 KiB blocks repeat near `dedupe` times; an array file
-    /// repeats 1 MiB blocks. At most 65536.
+    /// repeats 1 MiB blocks, and reaches less where records leave gaps in their slots. At most 65536.
     #[arg(long, default_value_t = 1, help_heading = "Writer")]
     dedupe: u64,
     /// Compression ratio: in every 4 KiB, the first ⌈4096/C⌉ bytes are random and the rest 0x5A.

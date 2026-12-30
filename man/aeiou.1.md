@@ -493,8 +493,9 @@ turns it off, and the last one on the line wins.
   several samples *DEDUPE* consecutive ids; a block holding a container's framing differs,
   and a set's largest file keeps its tail (`--dedupe 2`: TFRecord and Parquet shards near
   1.86, lognormal image files near 1.85, equal sizes 2). An `array` file repeats each 1 MiB
-  block *DEDUPE* times. The sets are functions of the id, whatever the count. Default 1, at
-  most 65536. Part of the payload the manifest records.
+  block *DEDUPE* times, a ratio near *DEDUPE* where its records fill their slots and a lower
+  one where they leave gaps, down to 1 (datagen says so). The sets are functions of the id,
+  whatever the count. Default 1, at most 65536. Part of the payload the manifest records.
 - **--compress** *COMPRESS*
 
   Compression ratio: in every 4 KiB, the first ⌈4096/C⌉ bytes are random and the rest
