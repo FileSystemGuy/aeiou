@@ -142,12 +142,13 @@ impl Progress {
     pub fn of(every: Duration, line: impl Fn(u64) -> String + Send + 'static, say: impl Fn(&str) + Send + 'static) -> Progress {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let t0 = Instant::now();
-        let told = std::thread::spawn(move || {
+        // where the kernel starts no thread, a walk that says nothing until it is over (RC4)
+        let told = std::thread::Builder::new().spawn(move || {
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(every) {
                 say(&line(t0.elapsed().as_secs()));
             }
         });
-        Progress(Some((done, told)))
+        Progress(told.ok().map(|told| (done, told)))
     }
 }
 
@@ -390,47 +391,52 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
     let results: Mutex<Vec<(usize, DryRun)>> = Mutex::new(Vec::new());
     let errors: Mutex<Vec<anyhow::Error>> = Mutex::new(Vec::new());
 
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                let mut per_template: BTreeMap<usize, DryRun> = BTreeMap::new();
-                loop {
-                    let j = next.fetch_add(1, Ordering::Relaxed);
-                    if j >= jobs {
-                        break;
-                    }
-                    let (t, actor, count) = job(j);
-                    let (name, _) = counts[t];
-                    let mut sink = DryRun::new(filter.clone()).with_metrics(metrics);
-                    if let Some(m) = sink.metrics.as_mut() {
-                        // this instance's own keys apart from every other's in the merge
-                        m.salt = j + 1;
-                    }
-                    let walked = match (metrics, order) {
-                        (Some(_), _) => crate::metrics::walk(model, name, actor, count, sink),
-                        (None, Some(dir)) => crate::vm::run_actor_ordered(model, name, actor, count, sink, dir),
-                        (None, None) => run_actor(model, name, actor, count, sink),
-                    };
-                    match walked {
-                        Ok(mut r) => {
-                            r.instances = 1;
-                            r.per_instance = vec![(actor, r.total.bytes_read, r.total.bytes_written)];
-                            per_template.entry(t).or_insert_with(|| DryRun::new(None)).merge(&r);
-                        }
-                        Err(e) => {
-                            errors.lock().unwrap().push(e);
-                            // no instance after a refusal
-                            next.store(jobs, Ordering::Relaxed);
-                            break;
-                        }
-                    }
+    // this thread walks too, beside as many as the kernel starts (RC4, as `space::needs`)
+    let walk = || {
+        let mut per_template: BTreeMap<usize, DryRun> = BTreeMap::new();
+        loop {
+            let j = next.fetch_add(1, Ordering::Relaxed);
+            if j >= jobs {
+                break;
+            }
+            let (t, actor, count) = job(j);
+            let (name, _) = counts[t];
+            let mut sink = DryRun::new(filter.clone()).with_metrics(metrics);
+            if let Some(m) = sink.metrics.as_mut() {
+                // this instance's own keys apart from every other's in the merge
+                m.salt = j + 1;
+            }
+            let walked = match (metrics, order) {
+                (Some(_), _) => crate::metrics::walk(model, name, actor, count, sink),
+                (None, Some(dir)) => crate::vm::run_actor_ordered(model, name, actor, count, sink, dir),
+                (None, None) => run_actor(model, name, actor, count, sink),
+            };
+            match walked {
+                Ok(mut r) => {
+                    r.instances = 1;
+                    r.per_instance = vec![(actor, r.total.bytes_read, r.total.bytes_written)];
+                    per_template.entry(t).or_insert_with(|| DryRun::new(None)).merge(&r);
                 }
-                let mut out = results.lock().unwrap();
-                for (t, r) in per_template {
-                    out.push((t, r));
+                Err(e) => {
+                    errors.lock().unwrap().push(e);
+                    // no instance after a refusal
+                    next.store(jobs, Ordering::Relaxed);
+                    break;
                 }
-            });
+            }
         }
+        let mut out = results.lock().unwrap();
+        for (t, r) in per_template {
+            out.push((t, r));
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            if std::thread::Builder::new().spawn_scoped(s, &walk).is_err() {
+                break;
+            }
+        }
+        walk();
     });
 
     if let Some(e) = errors.into_inner().unwrap().into_iter().next() {

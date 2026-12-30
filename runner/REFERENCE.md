@@ -1983,6 +1983,8 @@ building it is `DESIGN_REVIEW.md` §3.25.
   refuses is such a fault, wherever the run starts one, and its error names the limits it is of
   (`ulimit -u`, the cgroup's `pids.max`, `kernel.threads-max`; 2026-12-30, RC4: a panic, and
   where others waited for that thread, at the start or at a barrier, a run that never ended).
+  A dry run goes on with the threads it gets, its own at the least, and without its progress
+  lines; `aeiou-trace digest` of an strace ends with that error (the same day: both panicked).
   Every `Stop` is sent
   under the server's lock, which the server takes once more as it goes out of scope, so
   rank 0, exiting on its own client's `Stop`, cannot close the other hosts' sockets before

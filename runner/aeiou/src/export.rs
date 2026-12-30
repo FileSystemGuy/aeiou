@@ -836,7 +836,7 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
             // by a second parse of every line
             let (tx, rx) = std::sync::mpsc::sync_channel::<String>(8);
             let doc = std::thread::scope(|sc| {
-                let reader = sc.spawn(move || -> Result<Value> {
+                let reader = std::thread::Builder::new().spawn_scoped(sc, move || -> Result<Value> {
                     let mut mt = Tracer::new(mo, true, None);
                     for batch in rx {
                         for line in batch.split_terminator('\n') {
@@ -846,6 +846,7 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
                     mt.finish()?;
                     Ok(strace::metrics_document(&mt, mo))
                 });
+                let reader = reader.map_err(|e| crate::run::refused_thread("the reader of the metrics", e))?;
                 let mut batch = String::with_capacity(BATCH);
                 let fed = for_each_line(open()?, |line| {
                     t.feed_line(line)?;

@@ -1435,3 +1435,20 @@ number is not here until the user has accepted it.
   a TMPDIR of their own pass and leave it empty; before, the parameter files and the order
   directory stayed. The 24 eBPF tests that need no root pass, and tests of the guard, the shared
   fixtures, and both sweeps pass.
+
+## 112. A dry run or a digest refused a thread by the kernel panicked
+
+- **Where:** runner/aeiou/src/dryrun.rs, Progress::start and run_ordered;
+  runner/aeiou/src/export.rs, strace_with_metrics
+- **Found by:** Looking for every thread start left that panics on a refusal, then runs under a
+  lowered RLIMIT_NPROC (area races, second leg).
+- **Defect:** Both started their threads with a call that panics when the kernel refuses one
+  (ulimit -u, a cgroup's pids.max): exit 101 and a panic message.
+- **Fix:** A dry run walks on its own thread and as many more as it gets, without its progress
+  lines if that thread is refused. A digest of an strace ends with the error that names the
+  limits.
+- **Evidence:** Limits a_dry_run_goes_on_with_the_threads_it_gets: exit 101 at each of 6 rooms
+  before, exit 0 at all after. limits a_digest_refused_a_thread_names_the_limit: exit 101 at
+  each of 3 rooms before, passes after. Whole aeiou test package on rc4-next5 plus these three
+  commits: 1210 run, 1207 passed; the 3 that failed need the user's sudo password (capture_ebpf
+  ... as_root).

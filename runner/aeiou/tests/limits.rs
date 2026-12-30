@@ -195,6 +195,8 @@ fn an_op_over_what_one_call_moves_is_refused_before_the_run() {
     }
 }
 
+const AEIOU: &str = env!("CARGO_BIN_EXE_aeiou");
+
 /// The tasks of this user, which `RLIMIT_NPROC` counts.
 fn tasks_of_user() -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -204,13 +206,13 @@ fn tasks_of_user() -> u64 {
     std::fs::read_dir("/proc").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())).map(of).sum()
 }
 
-/// `aeiou run ARGS`, what it says in `said`, the kernel refusing this user a task past `room`
+/// `BIN ARGS`, what it says in `said`, the kernel refusing this user a task past `room`
 /// more than there are now.
-fn start_with_room(room: u64, args: &[&str], said: &std::path::Path) -> std::process::Child {
+fn start_with_room(room: u64, bin: &str, args: &[&str], said: &std::path::Path) -> std::process::Child {
     use std::os::unix::process::CommandExt;
     let out = std::fs::File::create(said).unwrap();
-    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
-    c.arg("run").args(args).env("AEIOU_DROP_CACHES", "false").stdout(out.try_clone().unwrap()).stderr(out);
+    let mut c = std::process::Command::new(bin);
+    c.args(args).env("AEIOU_DROP_CACHES", "false").stdout(out.try_clone().unwrap()).stderr(out);
     let mut had = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: `had` outlives the call
     assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &mut had) }, 0);
@@ -301,7 +303,7 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
     let line = |said: &str| said.lines().filter(|l| l.starts_with("aeiou run:") || l.contains("panicked")).collect::<Vec<_>>().join(" / ");
     let said = dir.join("said");
     for (name, doc, posix) in [("libaio", &barrier, "libaio"), ("io_uring", &barrier, "io_uring"), ("actors", &barrier, "sync"), ("forks", &forks, "sync"), ("trace", &trace, "sync")] {
-        let mut args = vec![doc.as_str(), "--replicas", "1", "--root", &root, "--posix", posix, "--cache", "per-open", "--clean-namespaces"];
+        let mut args = vec!["run", doc.as_str(), "--replicas", "1", "--root", &root, "--posix", posix, "--cache", "per-open", "--clean-namespaces"];
         if ["libaio", "io_uring"].contains(&name) {
             args.extend(["--threads", "24"]);
         }
@@ -309,7 +311,7 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
         // refused a thread of its own a few times
         let mut refused = 0;
         for room in (4..44).step_by(3).cycle().take(56) {
-            let (code, text) = ended(start_with_room(room, &args, &said), &said);
+            let (code, text) = ended(start_with_room(room, AEIOU, &args, &said), &said);
             let end = line(&text);
             match code {
                 None => wrong.push(format!("{name}, room {room}: still running after 20 s: {end}")),
@@ -329,9 +331,9 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
     let mut refused = 0;
     for room in (4..34).step_by(3).cycle().take(30) {
         let at = format!("127.0.0.1:{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
-        let args = |rank: &'static str| vec![barrier.as_str(), "--replicas", "2", "--root", &root, "--posix", "sync", "--cache", "per-open", "--clean-namespaces", "--ranks", "2", "--coordinator", &at, "--rank", rank];
+        let args = |rank: &'static str| vec!["run", barrier.as_str(), "--replicas", "2", "--root", &root, "--posix", "sync", "--cache", "per-open", "--clean-namespaces", "--ranks", "2", "--coordinator", &at, "--rank", rank];
         let (s0, s1) = (dir.join("said0"), dir.join("said1"));
-        let (p0, p1) = (start_with_room(1 << 20, &args("0"), &s0), start_with_room(room, &args("1"), &s1));
+        let (p0, p1) = (start_with_room(1 << 20, AEIOU, &args("0"), &s0), start_with_room(room, AEIOU, &args("1"), &s1));
         let mut p0 = p0;
         let (c1, t1) = ended(p1, &s1);
         // one refused before it had connected is not the case here: rank 0 waits for its host
@@ -390,4 +392,44 @@ fn the_estimate_holds_a_trace_s_submit_members() {
     let r = run::run(model, opts(&root, BackendKind::Sync)).unwrap();
     assert_eq!(r.stats.threads, 1 + 2 + 40 + 7 + 20, "every thread started");
     assert!(r.threads_peak > 1 + 2, "a member beside the actor and the lanes: {}", r.threads_peak);
+}
+
+/// What `cmd` does at each room from none to `rooms`: an exit it may have, and never a panic nor
+/// a wait (RC4). The rooms at which it was refused a thread and said so.
+fn refusals(what: &str, rooms: u64, bin: &str, args: &[&str], may: impl Fn(i32, &str) -> bool) -> usize {
+    let dir = tmpdir("rooms");
+    let said = dir.join("said");
+    let (mut wrong, mut refused) = (Vec::new(), 0);
+    for room in 0..rooms {
+        let (code, text) = ended(start_with_room(room, bin, args, &said), &said);
+        let last: Vec<&str> = text.lines().filter(|l| l.contains("panicked") || l.contains("can't spawn") || l.contains(": ")).collect();
+        let last = last[last.len().saturating_sub(2)..].join(" / ");
+        match code {
+            Some(1) if text.contains("pids.max") && !text.contains("panicked") => refused += 1,
+            Some(c) if may(c, &text) && !text.contains("panicked") => {}
+            c => wrong.push(format!("{what}, room {room}: {c:?}: {last}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    refused
+}
+
+/// A dry run walks on the threads it gets, its own at the least.
+#[test]
+fn a_dry_run_goes_on_with_the_threads_it_gets() {
+    let dir = tmpdir("dryroom");
+    let doc = dir.join("d.json");
+    std::fs::write(&doc, r#"{"ast": "0.36", "name": "d", "actors": {"a": {"count": 8, "body": [{"compute": {"ns": 1}}]}}}"#).unwrap();
+    refusals("dry-run", 6, AEIOU, &["dry-run", doc.to_str().unwrap(), "--replicas", "1"], |c, t| c == 0 && t.contains("dry-run took"));
+}
+
+/// A digest reads an strace's metrics beside its export, on a thread of their own.
+#[test]
+fn a_digest_refused_a_thread_names_the_limit() {
+    let dir = tmpdir("exproom");
+    let trace = dir.join("t.strace");
+    std::fs::write(&trace, "1 1700000000.000001 openat(AT_FDCWD, \"/d/f\", O_RDONLY) = 3 <0.000010>\n1 1700000000.000100 read(3, \"\"..., 512) = 512 <0.000010>\n1 1700000000.000200 close(3) = 0 <0.000010>\n").unwrap();
+    let n = refusals("digest", 3, env!("CARGO_BIN_EXE_aeiou-trace"), &["digest", trace.to_str().unwrap(), "--root", "/d"], |c, _| c == 0);
+    // SAFETY: no arguments, no side effects
+    assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
 }
