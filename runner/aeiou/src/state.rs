@@ -1248,6 +1248,8 @@ impl Planned {
         } else if round(talk, watch, ranks, json!({}))?.is_none() {
             return Ok(Value::Null);
         }
+        // opened before the first change: a write lost after it was taken is told to these
+        let flushes = self.found.iter().map(|(dir, _, _)| crate::datagen::Flush::open(dir)).collect::<Result<Vec<_>>>()?;
         let work = Work::new(place, roots, fill_start(&self.fill), watch);
         work.unlink(&gone, have)?;
         if round(talk, watch, ranks, json!({}))?.is_none() {
@@ -1263,8 +1265,8 @@ impl Planned {
         }
         let done = work.done.into_inner().unwrap();
         // what `O_DIRECT` left to the page cache, the times, and the unlinks, before any manifest says so
-        for (dir, _, _) in &self.found {
-            crate::datagen::syncfs(dir)?;
+        for f in &flushes {
+            f.sync()?;
         }
         let end = unix_ns();
         let mut parts = Vec::new();

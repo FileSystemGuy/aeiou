@@ -1,0 +1,138 @@
+//! What a tool does when the storage under it fails (RC4 review): the calls of the real binary,
+//! some answered with an error by strace's `inject`, which counts a call per thread.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{json, Value};
+
+use crate::common::tmpdir;
+
+/// The binary under strace with `inject` (`SYSCALL:error=EIO:when=2`, or a delay), and with
+/// `only` a path the calls it sees are held to.
+pub fn faulty(inject: &[&str], only: Option<&Path>) -> Command {
+    let mut c = Command::new("strace");
+    let calls: Vec<&str> = inject.iter().map(|i| i.split(':').next().unwrap()).collect();
+    c.args(["-f", "-qq", "-o", "/dev/null", "-e", &format!("trace={}", calls.join(","))]);
+    for i in inject {
+        c.args(["-e", &format!("inject={i}")]);
+    }
+    if let Some(p) = only {
+        c.arg("-P").arg(p);
+    }
+    c.arg(env!("CARGO_BIN_EXE_aeiou")).env_remove("AEIOU_CONFIG");
+    c
+}
+
+fn plain() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.env_remove("AEIOU_CONFIG");
+    c
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn read(p: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// A dataset of `n` files of 5000 bytes, ten a directory.
+fn dataset(dir: &Path, n: i64) -> PathBuf {
+    let p = dir.join("ds.ast.json");
+    let doc = json!({"ast": "0.36", "name": "ds",
+        "datasets": {"d": {"pattern": "d/{id div 10}/f{id}.bin", "layout": "whole", "access": "map", "count": n, "size": 5000, "seed": 7}},
+        "actors": {"a": {"count": 1, "body": []}}});
+    std::fs::write(&p, doc.to_string()).unwrap();
+    p
+}
+
+/// The corpus's files by name, and their bytes.
+fn corpus(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut v = Vec::new();
+    for d in std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()) {
+        for f in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            v.push((f.strip_prefix(root).unwrap().to_path_buf(), std::fs::read(&f).unwrap()));
+        }
+    }
+    v.sort();
+    v
+}
+
+/// The corpus at `root` was left by a datagen whose storage lost a write: every one of its `n` ids
+/// is unfinished, so a file emptied as the loss would leave it is written again by a resume, and
+/// the corpus is `whole`'s.
+fn nothing_counts(root: &Path, n: i64, whole: &Path) {
+    let m = read(&root.join(".aeiou-dataset.json"));
+    assert_eq!(m["state"], "writing", "{m:#}");
+    assert_eq!(m["progress"]["unfinished"], json!([[0, n]]), "{m:#}");
+    assert_eq!((&m["progress"]["files_written"], &m["progress"]["bytes_written"]), (&json!(0), &json!(0)), "{m:#}");
+    assert!(m["progress"]["stopped"].is_number(), "{m:#}");
+    std::fs::write(root.join("0/f0.bin"), b"").unwrap();
+    let o = plain().args(["datagen", "--resume"]).arg(root).output().unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(read(&root.join(".aeiou-dataset.json"))["state"], "complete");
+    assert!(corpus(root) == corpus(whole), "the resumed corpus is not a whole datagen's");
+}
+
+/// A write the storage lost after it was acknowledged is told once, at a flush: whichever flush
+/// is told ends the datagen, and nothing it wrote is taken for written, since which file was lost
+/// is not said (it was a line on the progress output, and the corpus `complete`; at the last
+/// flush, a manifest with nothing left for a resume to write).
+#[test]
+fn a_lost_write_ends_the_datagen_and_no_file_counts() {
+    let dir = tmpdir("faults", "lost");
+    let (n, ast) = (60, dataset(&dir, 60));
+    let whole = dir.join("whole");
+    assert!(plain().arg("datagen").arg(&ast).arg("--root").arg(&whole).output().unwrap().status.success());
+    // the second window's flush: the windows are one thread, and no other flushes twice
+    for (tag, window, inject) in [("window", "0.05", "syncfs:error=EIO:when=2"), ("last", "30", "syncfs:error=EIO:when=1")] {
+        let root = dir.join(tag);
+        let o = faulty(&[inject, "pwrite64:delay_enter=10000"], None).arg("datagen").arg(&ast).arg("--root").arg(&root)
+            .args(["--writers", "1", "--progress-secs", window]).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{tag}: {}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+        assert!(err(&o).contains("Input/output error") && err(&o).contains("written again"), "{tag}: {}", err(&o));
+        nothing_counts(&root.join("d"), n, &whole.join("d"));
+    }
+}
+
+/// The same on one of two hosts: both end, and every run that host was handed is unfinished in
+/// rank 0's manifest.
+#[test]
+fn a_lost_write_on_one_host_ends_every_host() {
+    let dir = tmpdir("faults", "lost2");
+    let (n, ast) = (60, dataset(&dir, 60));
+    let whole = dir.join("whole");
+    assert!(plain().arg("datagen").arg(&ast).arg("--root").arg(&whole).output().unwrap().status.success());
+    for (tag, window, inject) in [("window", "0.05", "syncfs:error=EIO:when=2"), ("last", "30", "syncfs:error=EIO:when=1")] {
+        for bad in [0, 1] {
+            let root = dir.join(format!("{tag}{bad}"));
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let hosts: Vec<_> = (0..2).map(|r| {
+                let mut c = if r == bad { faulty(&[inject, "pwrite64:delay_enter=10000"], None) } else { faulty(&["pwrite64:delay_enter=10000"], None) };
+                c.arg("datagen").arg(&ast).arg("--root").arg(&root).args(["--writers", "1", "--progress-secs", window])
+                    .args(["--ranks", "2", "--rank", &r.to_string(), "--coordinator", &format!("127.0.0.1:{port}")])
+                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+            }).collect();
+            for (r, h) in hosts.into_iter().enumerate() {
+                let o = h.wait_with_output().unwrap();
+                assert_eq!(o.status.code(), Some(1), "{tag}, rank {bad} loses: rank {r}: {}", err(&o));
+                assert!(err(&o).contains("Input/output error"), "{tag}, rank {bad} loses: rank {r}: {}", err(&o));
+            }
+            let m = read(&root.join("d/.aeiou-dataset.json"));
+            assert_eq!(m["state"], "writing");
+            let left: Vec<(i64, i64)> = serde_json::from_value(m["progress"]["unfinished"].clone()).unwrap();
+            // what the other host flushed may count; what this one wrote may not
+            let files = m["progress"]["files_written"].as_i64().unwrap();
+            assert!(files < n && left.iter().map(|(a, b)| b - a).sum::<i64>() == n - files, "{m:#}");
+            for (a, b) in left {
+                for f in (a..b).map(|i| root.join(format!("d/{}/f{i}.bin", i / 10))).filter(|f| f.exists()) {
+                    std::fs::write(f, b"").unwrap();
+                }
+            }
+            let o = plain().args(["datagen", "--resume"]).arg(root.join("d")).output().unwrap();
+            assert!(o.status.success(), "{}", err(&o));
+            assert!(corpus(&root.join("d")) == corpus(&whole.join("d")));
+        }
+    }
+}

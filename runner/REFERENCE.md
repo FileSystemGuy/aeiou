@@ -1430,7 +1430,13 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   `, done`, so a datagen shorter than one window still shows its rate (2026-11-13). Since a note is
   taken before the flush it reports, an id outside `unfinished` is a whole file on stable
   storage; a datagen killed at any point leaves a manifest that is true
-  (`tests/coord.rs`, on one host and two). `run` refuses any state but `complete`, naming
+  (`tests/coord.rs`, on one host and two). A write the storage loses after the system took it
+  is told at a flush, once, and not which: any window's flush that fails ends the datagen as
+  failed, as the last flush does, and that rank's last note counts nothing it wrote, so a
+  resume writes every file of it again (2026-12-30, RC4 review: a window's failed flush was a
+  line of the progress and the corpus `complete`; the last one's left nothing unfinished).
+  Each root is flushed through a descriptor opened before the first write, which is told of
+  every loss since; a kernel before 5.8 has `syncfs` report none. `run` refuses any state but `complete`, naming
   how many files are not written. ~~Resume itself is not built yet.~~ Resume below.
 - **Resume (2026-10-12, `DESIGN_REVIEW.md` §3.70).** `aeiou datagen --resume ROOT` (a dataset
   root, or `s3://BUCKET[/PREFIX]`) finishes a corpus left `writing`, from its manifest alone:

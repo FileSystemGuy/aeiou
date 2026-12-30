@@ -40,6 +40,7 @@ mod spans;
 mod tiers;
 mod evict;
 mod exec;
+mod faults;
 mod fed;
 mod answered;
 mod group;

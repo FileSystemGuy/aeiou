@@ -747,18 +747,43 @@ fn write_container(c: &Container, meta: &DsMeta<'_>, file: i64, seed_of: &dyn Fn
     bail!("no container writers in this build")
 }
 
-/// Flush the filesystem holding `dir` (what `O_DIRECT` left to the page cache, the metadata).
-pub(crate) fn syncfs(dir: &Path) -> Result<()> {
-    let d = File::open(dir).with_context(|| format!("opening {}", dir.display()))?;
-    if unsafe { libc::syncfs(d.as_raw_fd()) } != 0 {
-        let e = std::io::Error::last_os_error();
-        // not every filesystem has it; `sync` is the fallback
-        if e.raw_os_error() != Some(libc::ENOSYS) {
-            return Err(e).with_context(|| format!("syncfs {}", dir.display()));
-        }
-        unsafe { libc::sync() };
+/// The flush of the filesystem holding a directory (what `O_DIRECT` left to the page cache, the
+/// metadata), through a descriptor opened before what it flushes is written: a write the storage
+/// loses after it was taken is told once to each descriptor open by then, and to one opened later
+/// only if no other was told before (RC4 review).
+pub(crate) struct Flush {
+    d: File,
+    dir: PathBuf,
+}
+
+impl Flush {
+    pub(crate) fn open(dir: &Path) -> Result<Flush> {
+        Ok(Flush { d: File::open(dir).with_context(|| format!("opening {}", dir.display()))?, dir: dir.to_path_buf() })
     }
-    Ok(())
+
+    pub(crate) fn sync(&self) -> Result<()> {
+        if unsafe { libc::syncfs(self.d.as_raw_fd()) } != 0 {
+            let e = std::io::Error::last_os_error();
+            // not every filesystem has it; `sync` is the fallback
+            if e.raw_os_error() != Some(libc::ENOSYS) {
+                return Err(e).with_context(|| format!("syncfs {}", self.dir.display()));
+            }
+            unsafe { libc::sync() };
+        }
+        Ok(())
+    }
+}
+
+/// A plan's flushes, one at a time.
+#[derive(Default)]
+struct Flushes {
+    /// None for an object dataset.
+    at: Option<Flush>,
+    /// A flush failed: a write was lost and which is not said, so nothing this rank wrote of the
+    /// dataset counts, whatever a later flush answers (the error is told once).
+    lost: Option<String>,
+    /// Everything is written and flushed: a window flushes no more.
+    over: bool,
 }
 
 // ---------------------------------------------------------------- the plan
@@ -811,6 +836,7 @@ struct Plan<'m, 'a> {
     /// R69); otherwise an id is a file.
     objects: Option<u64>,
     track: Track,
+    flushes: Mutex<Flushes>,
     /// What this dataset's root supports.
     mode: Mode,
 }
@@ -963,7 +989,12 @@ impl Plan<'_, '_> {
     /// of the objects a resume found already in the store), read together: every writer's lock is
     /// held while its cursor and the counts are read, and an array file counts once whole
     /// (until then `live`: its bytes so far and the part written, for the progress line alone).
+    /// Once a flush has failed, nothing: no run received, so every one granted is not done.
     fn note(&self, tcp: Option<&Tcp>) -> Value {
+        if self.flushes.lock().unwrap().lost.is_some() {
+            let v: &[(i64, i64)] = if matches!(self.share, Share::Array) { &[(0, 1)] } else { &[] };
+            return json!({"unfinished": ranges_json(v), "seen": 0, "files": 0, "bytes": 0, "found_bytes": 0});
+        }
         let mut v = Vec::new();
         let mut seen = 0u64;
         let mut live = Value::Null;
@@ -1489,12 +1520,23 @@ fn progress_doc(plans: &[Plan<'_, '_>], state: &crate::state::Watch, tcp: Option
 /// Flush what this rank has written of the datasets: what `O_DIRECT` left to the page cache, and the
 /// metadata. Their directories alone, each made before the gate: `--root`, or a place a name this
 /// datagen writes nothing of was given, may not exist (a state's roots are flushed where they are
-/// made, `state.rs`).
-fn flush(plans: &[Plan<'_, '_>]) -> Result<()> {
-    for p in plans.iter().filter(|p| p.object.is_none()) {
-        syncfs(&p.root)?;
+/// made, `state.rs`). `over`: every write is done, so this is the last. An error once a flush of
+/// any of them has failed, this one or an earlier.
+fn flush(plans: &[Plan<'_, '_>], over: bool) -> Result<()> {
+    let mut first = None;
+    for p in plans {
+        let mut f = p.flushes.lock().unwrap();
+        if let (Some(at), false, None) = (&f.at, f.over, &f.lost) {
+            if let Err(e) = at.sync() {
+                f.lost = Some(format!("dataset `{}`: the file system lost a write it had taken, and does not say which: every file this datagen wrote is unfinished, and is written again by `aeiou datagen --resume {}`: {e:#}", p.name, p.root.display()));
+            }
+        }
+        f.over |= over;
+        if first.is_none() {
+            first = f.lost.clone();
+        }
     }
-    Ok(())
+    first.map_or(Ok(()), |e| Err(anyhow::anyhow!("{e}")))
 }
 
 /// A manifest's progress record (`schema/README.md` §6): what is not yet written and flushed,
@@ -1537,8 +1579,12 @@ impl Ticker<'_, '_, '_> {
     fn tick(&self, log: &Mutex<&mut (dyn Write + Send)>, last: bool) -> Result<()> {
         let rank = self.opts.rank;
         let remote = self.hosts.filter(|_| rank != 0).map(|h| h.tcp);
-        let mine = progress_doc(self.plans, self.state, remote);
-        flush(self.plans)?;
+        let mut mine = progress_doc(self.plans, self.state, remote);
+        match flush(self.plans, false) {
+            // the last note is sent all the same: that nothing written counts
+            Err(_) if last => mine = progress_doc(self.plans, self.state, remote),
+            r => r?,
+        }
         let mut docs = BTreeMap::new();
         if let Some(h) = self.hosts {
             h.tcp.progress(&mine)?;
@@ -1976,7 +2022,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             }
             _ => None,
         };
-        plans.push(Plan { meta, name, root, object, container, share, owner, present, work, desc, queue, book: Mutex::new(Book { last: None, mark }), before, from, carry, remove, objects, track: Track::default(), mode: Mode::sharing(&halt) });
+        plans.push(Plan { meta, name, root, object, container, share, owner, present, work, desc, queue, book: Mutex::new(Book { last: None, mark }), before, from, carry, remove, objects, track: Track::default(), flushes: Default::default(), mode: Mode::sharing(&halt) });
     }
     for p in &plans {
         let w = p.work.iter().map(|(a, b)| b - a).sum::<i64>();
@@ -2053,11 +2099,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             if let Some(top) = top {
                 made.push((&p.root, top));
             }
-            if let Err(e) = std::fs::create_dir_all(&p.root) {
-                for (root, top) in made.iter().rev() {
-                    unmake(root, top);
+            match std::fs::create_dir_all(&p.root).with_context(|| format!("creating {}", p.root.display())).and_then(|_| Flush::open(&p.root)) {
+                Ok(at) => p.flushes.lock().unwrap().at = Some(at),
+                Err(e) => {
+                    for (root, top) in made.iter().rev() {
+                        unmake(root, top);
+                    }
+                    return Err(e);
                 }
-                return Err(e).with_context(|| format!("creating {}", p.root.display()));
             }
         }
     }
@@ -2156,6 +2205,11 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             match stopped.recv_timeout(opts.progress) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if let Err(e) = ticker.tick(log_m, false) {
+                        // a write was lost: the writers stop, and the flush after them says why
+                        if plans.iter().any(|p| p.flushes.lock().unwrap().lost.is_some()) {
+                            halt.store(true, Ordering::Relaxed);
+                            break;
+                        }
                         let _ = writeln!(log_m.lock().unwrap(), "  progress: {e:#}");
                     }
                 }
@@ -2213,7 +2267,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
                 written.push(w?);
             }
-            flush(plans)?;
+            flush(plans, true)?;
             // this host's share of the state at time zero, after its datasets (contract 0.38)
             // (every host, stopping or not: they meet in its rounds)
             let state = match planned.lock().unwrap().take() {

@@ -422,3 +422,24 @@ number is not here until the user has accepted it.
   number moves.
 - **Evidence:** test_the_kv_cases_latencies_in_their_readmes_are_their_shapes, in
   test_catalog.py: fails before, passes after.
+
+## 35. A write-back error seen by a datagen's progress flush was only a line of text, and the corpus was marked complete
+
+- **Where:** runner/aeiou/src/datagen.rs (flush, Ticker::tick, Plan::note, datagen's window
+  thread), state.rs (Planned::make)
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. Reproduced
+  with a real write-back error: exit 0, complete, one file 0 bytes.
+- **Defect:** The kernel reports a lost write once, at a flush, without naming the file. An
+  error at a progress window's syncfs was printed and forgotten. An error at the last one failed
+  the datagen but left nothing unfinished in the manifest, so --resume then called an emptied
+  file complete.
+- **Fix:** Any failed flush ends the datagen with exit 1. The rank that saw it counts nothing it
+  wrote, so rank 0 lists every run it was handed as unfinished and a resume writes them again.
+  Dataset and state roots are flushed through descriptors opened before the first write, so an
+  error is not missed or taken by another process. A kernel before 5.8 reports no such errors,
+  which REFERENCE now says.
+- **Evidence:** faults::a_lost_write_ends_the_datagen_and_no_file_counts and
+  faults::a_lost_write_on_one_host_ends_every_host (either of two hosts, at a window or at the
+  last flush). Before: exit 0 where 1 is wanted. After: pass, and a file emptied by hand is byte
+  for byte right after --resume. coord:: and state:: pass.
