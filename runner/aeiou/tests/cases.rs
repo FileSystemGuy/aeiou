@@ -551,6 +551,28 @@ fn an_integer_given_for_a_float_is_that_float() {
     assert_ne!(values(&[("x", "1.5"), ("r", "2")]), floats);
 }
 
+/// So is one inside a distribution, where the field takes a fraction (RC5: `weight: 1` and
+/// `weight: 1.0` gave one plan two workload ids).
+#[test]
+fn a_distributions_numbers_are_one_however_they_are_written() {
+    let loaded = aeiou::load_str(&doc(json!({"b": {"default": 4}, "d": {"default": {"const": 1}}}))).unwrap();
+    let value = |d: &str| {
+        let cfg = aeiou::eval::Config { replicas: 1, overrides: vec![("d".into(), d.into())], ..Default::default() };
+        aeiou::eval::Params::new(&loaded.ast, &cfg).unwrap();
+        aeiou::payload::param_values(&loaded.doc, &cfg).unwrap()["d"].to_string()
+    };
+    for (a, b, as_) in [
+        (r#"{"hotset":{"fraction":1,"weight":1}}"#, r#"{"hotset":{"fraction":1.0,"weight":1.0}}"#, r#"{"hotset":{"fraction":1.0,"weight":1.0}}"#),
+        (r#"{"zipf":{"s":2}}"#, r#"{"zipf":{"s":2.0}}"#, r#"{"zipf":{"s":2.0}}"#),
+        (r#"{"empirical":{"values":[1,2],"weights":[1.0,3.0]}}"#, r#"{"empirical":{"values":[1,2],"weights":[1,3]}}"#, r#"{"empirical":{"values":[1,2],"weights":[1,3]}}"#),
+        (r#"{"empirical":{"values":[1,2],"weights":[1,0.5]}}"#, r#"{"empirical":{"values":[1,2],"weights":[1.0,0.5]}}"#, r#"{"empirical":{"values":[1,2],"weights":[1.0,0.5]}}"#),
+        (r#"{"mixture":[{"weight":1,"dist":{"lognormal":{"median":5,"sigma":1}}}]}"#, r#"{"mixture":[{"weight":1.0,"dist":{"lognormal":{"median":5,"sigma":1.0}}}]}"#,
+         r#"{"mixture":[{"dist":{"lognormal":{"median":5,"sigma":1.0}},"weight":1.0}]}"#),
+    ] {
+        assert_eq!((value(a).as_str(), value(b).as_str()), (as_, as_));
+    }
+}
+
 /// An array's default that holds a fraction is an array of floats, wherever the fraction stands
 /// (RC4: its elements' kind was its first one's, so `run` and `datagen` refused `[1, 2.5]`, the
 /// abstract's own, which `check` and `dry-run` had taken).

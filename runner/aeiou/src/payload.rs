@@ -688,6 +688,27 @@ fn one_kind(v: Value) -> Value {
     }
 }
 
+/// A distribution with each number that can only be a fraction (`sigma`, `s`, `fraction`, a `weight`)
+/// written as one, and an empirical one's `weights` as integers when all of them are and as floats
+/// otherwise: the draw is the same however they are written, and so are the ids (RC5).
+fn dist_numbers(v: &mut Value) {
+    let Value::Object(o) = v else { return };
+    for (k, x) in o.iter_mut() {
+        match (k.as_str(), &mut *x) {
+            ("sigma" | "s" | "fraction" | "weight", Value::Number(n)) => *x = json!(n.as_f64()),
+            ("weights", Value::Array(a)) => {
+                let ints: Option<Vec<i64>> = a.iter().map(|w| w.as_i64().or_else(|| w.as_f64().and_then(crate::eval::integral))).collect();
+                *x = match ints {
+                    Some(ints) => json!(ints),
+                    None => Value::Array(a.iter().map(|w| if w.is_number() { json!(w.as_f64()) } else { w.clone() }).collect()),
+                };
+            }
+            ("mixture", Value::Array(arms)) => arms.iter_mut().for_each(dist_numbers),
+            _ => dist_numbers(x),
+        }
+    }
+}
+
 /// The parameter values in effect as JSON, for substitution and provenance.
 pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>> {
     let mut out = BTreeMap::new();
@@ -743,6 +764,7 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
         let v = serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone()));
         out.insert(name.clone(), keep(name, v)?);
     }
+    out.values_mut().for_each(dist_numbers);
     // the run's scale (contract 0.32): `replicas` the command line's, `gpus` replicas × tp × pp,
     // `tp` and `pp` declared parameters (default 1) when the abstract declares them, as `eval::Scale`
     let dim = |name: &str| out.get(name).and_then(|v| v.as_i64()).unwrap_or(1);

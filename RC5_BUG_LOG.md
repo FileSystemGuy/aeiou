@@ -643,3 +643,15 @@ A fix that moves a published number is not here until the user has accepted it.
   that reason before its bytes are made.
 - **Evidence:** contract42::a_content_reads_the_written_object_s_fields has the case and passes;
   the abort was seen by hand with the binary before.
+
+## 56. A number inside a distribution, 1 or 1.0, made two workload ids of one plan
+
+- **Where:** runner/aeiou/src/payload.rs; schema/README.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 16)
+- **Defect:** Round 4 made an integer given for a float parameter that float, but not one inside
+  a distribution: a hotset's weight of 1 and of 1.0 had one fingerprint and two workload ids.
+- **Fix:** Sigma, s, fraction, and weight are written as floats, and weights as integers when
+  all are: the forms every committed lock has, so no published id moves.
+- **Evidence:** The two ids seen with the binary before.
+  cases::a_distributions_numbers_are_one_however_they_are_written failed with its fix taken out
+  and passes..
