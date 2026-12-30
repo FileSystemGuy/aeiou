@@ -371,8 +371,10 @@ class Server:
             refusal = None
             if ranks != self.ranks:
                 refusal = f"{who[0]}: --ranks {ranks}, the coordinator was started for {self.ranks}"
-            elif not 0 <= rank < self.ranks or rank in self.conns:
-                refusal = f"{who[0]}: rank {rank} is out of range or already connected"
+            elif not 0 <= rank < self.ranks:
+                refusal = f"{who[0]}: rank {rank} is out of range: {self.ranks} hosts are ranks 0 to {self.ranks - 1}"
+            elif rank in self.conns:
+                refusal = f"{who[0]}: rank {rank} is already connected, from {self.hosts[rank]}: two processes were given `--rank {rank}`"
             elif self.identity is not None and self.identity[1] != digest:
                 r0, _, id0 = self.identity
                 refusal = f"{who[0]}: not the same run: {'; '.join(identity_differences(h['identity'], id0, r0))}"

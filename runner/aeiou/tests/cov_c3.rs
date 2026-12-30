@@ -95,7 +95,7 @@ fn a_host_that_breaks_the_protocol_stops_every_host_with_its_reason() {
 /// host already welcomed: a rank twice, a rank out of range, another `--ranks`.
 #[test]
 fn a_rank_twice_out_of_range_or_of_another_size_is_refused_on_every_host() {
-    for (rank, ranks, what) in [(0, 2, "rank 0 is out of range or already connected"), (5, 2, "rank 5 is out of range or already connected"), (-1, 2, "rank -1 is out of range"), (1, 3, "--ranks 3, the coordinator was started for 2")] {
+    for (rank, ranks, what) in [(0, 2, "rank 0 is already connected, from raw0: two processes were given `--rank 0`"), (5, 2, "rank 5 is out of range: 2 hosts are ranks 0 to 1"), (-1, 2, "rank -1 is out of range"), (1, 3, "--ranks 3, the coordinator was started for 2")] {
         let server = Server::start("127.0.0.1:0", 2).unwrap();
         let mut r0 = host(&server, 0, 2, serde_json::json!([]));
         let mut bad = TcpStream::connect(server.addr).unwrap();

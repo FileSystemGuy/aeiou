@@ -1793,8 +1793,10 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         let mut s = st.m.lock().unwrap();
         let refusal = if ranks != st.ranks {
             Some(format!("{who}: --ranks {ranks}, the coordinator was started for {}", st.ranks))
-        } else if rank < 0 || rank >= st.ranks || s.said_hello.contains_key(&rank) {
-            Some(format!("{who}: rank {rank} is out of range or already connected"))
+        } else if rank < 0 || rank >= st.ranks {
+            Some(format!("{who}: rank {rank} is out of range: {} hosts are ranks 0 to {}", st.ranks, st.ranks - 1))
+        } else if let Some(first) = s.said_hello.get(&rank) {
+            Some(format!("{who}: rank {rank} is already connected, from {first}: two processes were given `--rank {rank}`"))
         } else {
             match &s.identity {
                 Some((r0, name, h0, id0)) if *h0 != hash => Some(format!("{who}: not the same run: {}", identity_differences(&identity, id0, *r0, name).join("; "))),

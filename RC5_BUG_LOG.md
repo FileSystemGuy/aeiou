@@ -61,3 +61,12 @@ A fix that moves a published number is not here until the user has accepted it.
   its hosts stops before it listens, naming ulimit -n; nothing waits once accept has failed.
 - **Evidence:** Before: the new test (60 hosts, limit 120, --ignore-limits) ends after 120 s
   with '1 of 60 hosts connected'. After: refused at once, passes.
+
+## 5. A rank started twice was refused as 'out of range or already connected'
+
+- **Where:** coord.rs (serve_loop), builder/aeiou/coord.py
+- **Found by:** Review: one rank started twice
+- **Defect:** Two causes in one message, without the host that holds the rank.
+- **Fix:** Two messages; the second names that host and the --rank given twice.
+- **Evidence:** The text in cov_c3.rs and test_coord.py, changed with it, passes. Not run
+  against the old text: it is the literal replaced.

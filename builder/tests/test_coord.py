@@ -159,7 +159,8 @@ def test_the_coordinator_in_process():
         assert all(r[0] == "error" and reason in r[1] for r in results), results
     refused([(0, 2, {"params": {"x": 1}}), (1, 2, {"params": {"x": 2}})], "params.x 2 differs from rank 0's 1")
     refused([(0, 2, {}), (1, 3, {})], "--ranks 3, the coordinator was started for 2")
-    refused([(0, 2, {}), (0, 2, {})], "rank 0 is out of range or already connected")
+    refused([(0, 2, {}), (0, 2, {})], "rank 0 is already connected, from h0: two processes were given `--rank 0`")
+    refused([(0, 2, {}), (5, 2, {})], "rank 5 is out of range: 2 hosts are ranks 0 to 1")
 
 
 @needs_runner
