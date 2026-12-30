@@ -1571,3 +1571,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It looked through a whole heap at each completion for the least, which is its top.
 - **Fix:** It takes the top.
 - **Evidence:** The same result with less work; no test of its own.
+
+## 151. `dev.sh check` tested an old build of the runner in the job that builds none
+
+- **Where:** `dev.sh`, `job_abstracts`; the test in `builder/tests/test_dev.py`.
+- **Found by:** This review's own full check: one test failed against a binary built before its
+  fix.
+- **Defect:** The job leaves out what needs the runner, but the tests look for
+  `runner/target/release/aeiou`, and a checkout that was ever built has one. CI has none, so it
+  was never seen there.
+- **Fix:** The job names a runner that is not there.
+- **Evidence:** `test_the_abstracts_job_tests_no_build_the_checkout_already_has` fails before
+  and passes after.

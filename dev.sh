@@ -162,8 +162,9 @@ link_header() { ln -sf ../../../builder/.venv/bin/aeiou-header "$ROOT/runner/tar
 job_abstracts() {
     py_sync
     "$PY/python" "$ROOT/schema/check.py"
-    # what this job does not build or install is deselected, never skipped: runner-integration runs it all
-    (cd "$ROOT/builder" && AEIOU_WITHOUT=runner,formats,object,strace,header,minio AEIOU_REQUIRE=py-formats .venv/bin/pytest -q -n auto)
+    # what this job does not build or install is deselected, never skipped: runner-integration runs it all.
+    # No runner is named, or a checkout's old build would be the one tested
+    (cd "$ROOT/builder" && AEIOU_RUNNER="$ROOT/runner/target/none" AEIOU_WITHOUT=runner,formats,object,strace,header,minio AEIOU_REQUIRE=py-formats .venv/bin/pytest -q -n auto)
     (cd "$ROOT/builder" && .venv/bin/aeiou-build --hermetic --twice --check $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*' | LC_ALL=C sort))
     # the parameter files fit their abstracts
     fits=$(cd "$ROOT/builder" && find ../workloads -name '*params.json' | LC_ALL=C sort)

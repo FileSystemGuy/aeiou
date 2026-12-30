@@ -181,6 +181,28 @@ def test_the_abstracts_job_fails_when_it_finds_no_parameter_file(tmp_path):
     assert r.returncode == 0, r.stderr
 
 
+def test_the_abstracts_job_tests_no_build_the_checkout_already_has(tmp_path):
+    """The job builds no runner, so what needs one is left out: an old build under `runner/target` was found by the
+    tests and tested in its place."""
+    root = tmp_path / "checkout"
+    (root / "builder" / ".venv" / "bin").mkdir(parents=True)
+    old = root / "runner" / "target" / "release" / "aeiou"
+    old.parent.mkdir(parents=True)
+    old.write_text("")
+    (root / "workloads").mkdir()
+    (root / "workloads" / "a.params.json").write_text("{}")
+    shutil.copy(DEV, root / "dev.sh")
+    for tool in ("python", "aeiou-build", "aeiou-params"):
+        shutil.copy(fake(tmp_path, "ok", "exit 0\n") / "ok", root / "builder" / ".venv" / "bin" / tool)
+    seen = tmp_path / "seen"
+    shutil.copy(fake(tmp_path, "pytest", f'echo "$AEIOU_RUNNER" > {seen}\n') / "pytest", root / "builder" / ".venv" / "bin" / "pytest")
+    r = subprocess.run([str(root / "dev.sh"), "check", "abstracts"], capture_output=True, text=True,
+                       env={"PATH": f"{fake(tmp_path, 'uv', 'exit 0' + chr(10))}:{system(tmp_path)}", "HOME": str(tmp_path)})
+    assert r.returncode == 0, r.stderr
+    named = seen.read_text().strip()
+    assert named and not pathlib.Path(named).exists(), named
+
+
 def test_cov_adds_what_was_measured_late_and_says_when_it_cannot(tmp_path):
     """pytest-cov combines what its processes measured; a process that outlives it leaves a file more, which
     is added to the session's (without `--append` it replaced them), and a failure to add it is one."""
