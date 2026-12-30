@@ -3266,7 +3266,7 @@ pub fn st_blksize(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Si
 }
 
 /// The definition with another count, to compare a subset's with its corpus's.
-fn with_count(def: &serde_json::Value, count: i64) -> serde_json::Value {
+pub(crate) fn with_count(def: &serde_json::Value, count: i64) -> serde_json::Value {
     let mut d = def.clone();
     if let Some(o) = d.as_object_mut() {
         o.insert("count".into(), serde_json::json!(count));

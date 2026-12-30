@@ -2013,7 +2013,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 Some((store, rest)) => Manifest::read_object(store, rest),
                 None => Manifest::read(&root),
             };
-            let mine = Manifest {
+            let mut mine = Manifest {
                 manifest_version: payload::MANIFEST_VERSION,
                 state: payload::STATE_COMPLETE.into(),
                 dataset: payload::resolved_dataset(&loaded.doc, name, cfg)?,
@@ -2022,9 +2022,16 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 provenance: Value::Null,
                 progress: Value::Null,
             };
+            // a corpus of more, whose first ids `aeiou run --subset` reads, is as whole
+            let (asked, held) = (meta.count(), there.as_ref().map_or(0, |m| m.dataset["count"].as_i64().unwrap_or(0)));
+            let more = held > asked && mine.dataset["access"] != "indexed";
+            if more {
+                mine.dataset = crate::run::with_count(&mine.dataset, held);
+            }
             if let Some(m) = there.ok().filter(|m| m.state == payload::STATE_COMPLETE && payload::same(&m.normative(), &mine.normative())) {
                 let at = object.as_ref().map_or_else(|| root.display().to_string(), |(store, rest)| store.show(rest));
-                writeln!(log, "dataset {name}: already there at {at}, id {}: kept", m.id())?;
+                let more = if more { format!(" (a corpus of {held}, {asked} asked for: `aeiou run --subset`)") } else { String::new() };
+                writeln!(log, "dataset {name}: already there at {at}, id {}: kept{more}", m.id())?;
                 kept.push(name);
                 continue;
             }

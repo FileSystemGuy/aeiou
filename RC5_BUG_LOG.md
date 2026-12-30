@@ -1795,3 +1795,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Such a run is told of --threads.
 - **Evidence:** limits::what_does_not_fit_names_its_limit: `use an event-loop backend` for an
   event loop without the fix; passes.
+
+## 154. A state beside a larger dataset, run with --subset, could not be reset
+
+- **Where:** runner/aeiou/src/datagen.rs, run.rs; man/aeiou.1.md
+- **Found by:** Sibling of RC2 65
+- **Defect:** Datagen keeps a dataset already whole beside the state it resets, but only at the
+  count asked for: the larger corpus that run --subset takes was `not empty`, so a state its run
+  left dirty stayed so.
+- **Fix:** The larger corpus is kept too, and said to be.
+- **Evidence:** state::a_state_is_reset_beside_a_dataset, its last part: `is not empty (10
+  entries)` without the fix; passes, a --subset run after it included.

@@ -1271,7 +1271,8 @@ fn a_state_that_does_not_fit_is_refused_before_a_byte() {
 fn a_state_is_reset_beside_a_dataset() {
     let dir = common_tmp("beside");
     let mut d = doc();
-    d["datasets"] = json!({"d": {"pattern": "ds/{id}.bin", "count": 4, "layout": "whole", "access": "map", "size": 8192, "seed": 5}});
+    d["params"]["files"] = json!({"default": 4});
+    d["datasets"] = json!({"d": {"pattern": "ds/{id}.bin", "count": {"param": "files"}, "layout": "whole", "access": "map", "size": 8192, "seed": 5}});
     let ast = dir.join("toy.ast.json");
     std::fs::write(&ast, d.to_string()).unwrap();
     let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
@@ -1304,6 +1305,13 @@ fn a_state_is_reset_beside_a_dataset() {
     let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
     assert!(out.contains("dataset d: already there at "), "{out}");
     run(false);
+    // and a corpus of more, which `--subset` reads the first of (RC5: refused, "not empty", so a state
+    // its run left dirty could not be reset)
+    ok(&aeiou(&["datagen", "--grow", "9", ds.parent().unwrap().to_str().unwrap()]));
+    let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(out.contains(": kept (a corpus of 9, 4 asked for: `aeiou run --subset`)"), "{out}");
+    holds(&root, &t);
+    ok(&aeiou(&[&["run"], &args[..], &["--subset", "--results", res.prefix().to_str().unwrap()]].concat()));
     // other bytes there: refused, the state not touched
     let o = aeiou(&[&["datagen"], &args[..], &["--compress", "2"]].concat());
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("is not empty"), "{o:?}");
