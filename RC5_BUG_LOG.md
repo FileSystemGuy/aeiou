@@ -1486,3 +1486,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library: "no syscalls.bin ... one
   under strace has nothing to convert". Green: a killed strace capture converted, its request
   there. Unit test of a log cut in its third record: 2 requests, complete false.
+
+## 127. An incomplete capture set was read without a warning, and no document said a capture was incomplete
+
+- **Where:** capset.rs Set.incomplete, bin/aeiou_trace.rs capture_incomplete, export.rs
+- **Found by:** Review; the coordinator's addition
+- **Defect:** A set with a rank missing or a node incomplete read as whole; a single capture's
+  documents silent.
+- **Fix:** Warned at each reading, notes.capture_incomplete in metrics, digest (its metrics
+  too), and export header; compare repeats it.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library: (note, warning) = (false,
+  true) for a single capture. Green over a capture and a set, whole and not. Every committed
+  capture is complete: no committed file moves.

@@ -44,6 +44,18 @@ pub struct Set {
     pub nodes: Vec<Node>,
     /// Each node's first process, numbered: the set's instances.
     pub roots: Vec<i64>,
+    /// Why the set is not whole: a node's capture that says so, a rank not in it, its end.
+    pub incomplete: Vec<String>,
+}
+
+/// Why the capture whose record is `rec` is not whole, or none: `complete` false, whatever its
+/// reasons.
+pub fn incomplete_because(rec: &Value) -> Vec<String> {
+    if rec["complete"] != json!(false) {
+        return vec![];
+    }
+    let why: Vec<String> = rec["incomplete_because"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if why.is_empty() { vec!["events were lost (capture.json)".into()] } else { why }
 }
 
 /// Whether `dir` is a capture set's: rank 0's capture, with the set's record in it.
@@ -77,6 +89,11 @@ impl Set {
         }
         let mut nodes = vec![];
         let mut sources = vec![];
+        let mut incomplete = vec![];
+        let status = doc["status"].as_str().unwrap_or("complete");
+        if status != "complete" {
+            incomplete.push(status.trim_start_matches("incomplete: ").to_string());
+        }
         for n in doc["nodes"].as_array().into_iter().flatten() {
             let rank = n["rank"].as_i64().ok_or_else(|| anyhow!("{}: a node without its rank", path.display()))?;
             let recorded = PathBuf::from(n["directory"].as_str().unwrap_or(""));
@@ -96,6 +113,10 @@ impl Set {
             if sha != want {
                 return Err(anyhow!("{}: not the trace the capture set recorded for rank {rank} (sha256 {sha}, the set's {want})", trace.display()));
             }
+            // the node's own record, which a conversion since then has put right
+            let own = std::fs::read_to_string(found.join("capture.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            let own = own.filter(|r| r["trace"]["sha256"].as_str() == Some(want));
+            incomplete.extend(incomplete_because(own.as_ref().unwrap_or(n)).into_iter().map(|w| format!("rank {rank}: {w}")));
             let clock_end = &doc["clock_end"][rank.to_string()];
             let source = n["source"].as_str().unwrap_or("strace").to_string();
             if !sources.contains(&source) {
@@ -118,6 +139,11 @@ impl Set {
             return Err(anyhow!("{}: a capture set with no node", path.display()));
         }
         nodes.sort_by_key(|n| n.rank);
+        let absent: Vec<String> = (0..doc["ranks"].as_i64().unwrap_or(0).min(1 << 20)).filter(|r| nodes.binary_search_by_key(r, |n| n.rank).is_err()).map(|r| r.to_string()).collect();
+        if !absent.is_empty() {
+            let shown = absent.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+            incomplete.push(format!("no capture of {} of its {} ranks ({shown}{})", absent.len(), doc["ranks"], if absent.len() > 8 { ", ..." } else { "" }));
+        }
         let mut roots = vec![];
         for n in &nodes {
             let mut first = String::new();
@@ -127,7 +153,7 @@ impl Set {
                 roots.push(n.rank * PIDS_A_RANK + pid);
             }
         }
-        Ok(Set { dir: dir.to_path_buf(), capture_id: doc["capture_id"].clone(), status: doc["status"].clone(), source: sources.join("+"), nodes, roots })
+        Ok(Set { dir: dir.to_path_buf(), capture_id: doc["capture_id"].clone(), status: doc["status"].clone(), source: sources.join("+"), nodes, roots, incomplete })
     }
 
     /// What identifies the stream: each node's rank, trace, and offset.

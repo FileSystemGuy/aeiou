@@ -812,7 +812,7 @@ pub fn write_file(out: &mut dyn Write, header: &Value, pass: impl FnOnce(&mut dy
 
 /// Export an strace: the calls on paths under `root`, written relative to it.
 pub fn strace(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, out: &mut dyn Write) -> Result<Summary> {
-    strace_with_metrics(open, root, exclude, cwd, None, None, out).map(|(s, _)| s)
+    strace_with_metrics(open, root, exclude, cwd, None, None, None, out).map(|(s, _)| s)
 }
 
 /// The bytes of trace lines the metrics reader is sent at a time.
@@ -822,13 +822,19 @@ const BATCH: usize = 1 << 20;
 /// `metrics` (its roots, exclusions, and directory this export's): the metrics document, the
 /// strace's own, beside the summary. A tracer of its own, since instances and the notes of
 /// either must not change the other. `late`, when given, holds the export's before its first line
-/// is written.
-pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
+/// is written. `incomplete`, why the capture the strace is of is not whole, is said in the
+/// header's notes.
+#[allow(clippy::too_many_arguments)]
+pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, incomplete: Option<&str>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
     let o = strace::Opts { roots: vec![root.to_string()], exclude: exclude.to_vec(), cwd: cwd.map(str::to_string), ..Default::default() };
     let mo = metrics.map(|m| strace::Opts { roots: o.roots.clone(), exclude: o.exclude.clone(), cwd: o.cwd.clone(), ..m.clone() });
     let root = normpath(root);
     let mut metrics_doc = None;
-    let mut t = Tracer::new(&o, false, Some(Exporter::new(&root)));
+    let mut ex = Exporter::new(&root);
+    if let Some(why) = incomplete {
+        ex.notes.insert(strace::CAPTURE_INCOMPLETE.into(), json!(why));
+    }
+    let mut t = Tracer::new(&o, false, Some(ex));
     match &mo {
         None => t.feed(open()?)?,
         Some(mo) => {

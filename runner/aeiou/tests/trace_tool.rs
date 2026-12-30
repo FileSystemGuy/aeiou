@@ -996,6 +996,54 @@ fn a_capture_set_is_read_as_one_capture() {
     assert!(err.contains("rank 1") && err.contains("cap-n1"), "{err}");
 }
 
+/// A capture that says itself incomplete is said so by each reader, on standard error and in the
+/// document, which is what leaves its owner: one capture, by its directory or its trace's name;
+/// a set, for a node's, for a rank that is not there, and for how it ended.
+#[test]
+fn an_incomplete_capture_is_said_so_in_every_document_made_of_it() {
+    let d = tmp("incomplete-capture");
+    let line = |pid: u32, k: u32| {
+        format!("{pid} 1700000000.{k:06} openat(AT_FDCWD</d>, \"/d/f{k}\", O_RDONLY) = 3</d/f{k}> <0.000010>\n{pid} 1700000000.{:06} read(3</d/f{k}>, \"x\"..., 4096) = 4096 <0.000100>\n{pid} 1700000000.{:06} close(3</d/f{k}>) = 0 <0.000005>\n", k + 1, k + 2)
+    };
+    let (n0, n1) = (d.join("n0"), d.join("n1"));
+    let node = |rank: i64, dir: &Path, why: Option<&str>| {
+        node_capture(dir, &(0..4).map(|k| line(100, 10 * k)).collect::<String>());
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("capture.json")).unwrap()).unwrap();
+        rec["complete"] = serde_json::json!(why.is_none());
+        rec["incomplete_because"] = serde_json::json!(why.map(|w| [w]));
+        std::fs::write(dir.join("capture.json"), rec.to_string()).unwrap();
+        serde_json::json!({"rank": rank, "host": "h", "directory": dir, "source": "strace", "trace_sha256": sha256_of(&dir.join("trace.txt")), "exit": 0, "complete": why.is_none()})
+    };
+    let every = |trace: &Path, want: Option<&str>| {
+        let out = d.join("doc.json");
+        for args in [&["metrics"][..], &["digest", "--no-questions"], &["export"]] {
+            let o = tool(&[args, &[s(trace), "--root", "/d", "-o", s(&out)]].concat());
+            let (_, err) = text(&o);
+            assert_eq!(o.status.code(), Some(0), "{err}");
+            let doc = std::fs::read_to_string(&out).unwrap();
+            let doc: Value = serde_json::from_str(if args[0] == "export" { doc.lines().next().unwrap() } else { &doc }).unwrap();
+            let said = doc["notes"]["capture_incomplete"].as_str();
+            assert_eq!((said.is_some(), err.contains("the trace is incomplete: ")), (want.is_some(), want.is_some()), "{args:?} {}: {err}", trace.display());
+            assert!(want.is_none_or(|w| said.unwrap().contains(w) && err.contains(w)), "{args:?}: {said:?} {err}");
+        }
+        tool(&["digest", "--no-questions", s(trace), "--root", "/d", "-o", s(&out)]);
+        let (compared, _) = text(&tool(&["compare", s(&out), s(&out)]));
+        assert_eq!(compared.contains("WARNING: A is of an incomplete capture: "), want.is_some(), "{compared}");
+    };
+    let (ok, bad) = (node(0, &n0, None), node(1, &n1, Some("3 path(s) not copied")));
+    every(&n0, None);
+    every(&n1, Some("3 path(s) not copied"));
+    every(&n1.join("trace.txt"), Some("3 path(s) not copied"));
+    let set = |nodes: Vec<&Value>, status: &str| std::fs::write(n0.join("capture-set.json"), serde_json::json!({"aeiou_capture_set": 1, "capture_id": "j", "ranks": 2, "nodes": nodes, "clock_end": null, "status": status}).to_string()).unwrap();
+    set(vec![&ok, &bad], "complete");
+    every(&n0, Some("rank 1: 3 path(s) not copied"));
+    set(vec![&ok], "incomplete: rank 1 was lost");
+    every(&n0, Some("rank 1 was lost; no capture of 1 of its 2 ranks (1)"));
+    // a trace that is not the one the record is of
+    std::fs::write(n1.join("trace.txt"), (0..5).map(|k| line(100, 10 * k)).collect::<String>()).unwrap();
+    every(&n1.join("trace.txt"), None);
+}
+
 #[test]
 fn digest_usage_errors_and_failures() {
     let d = tmp("digest-usage");

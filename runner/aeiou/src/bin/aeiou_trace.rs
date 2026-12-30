@@ -384,15 +384,6 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
     if file == "trace.txt" && !path.exists() && rec["in_progress"].is_object() && dir.join(aeiou::ebpf::FILE).exists() {
         return Err(anyhow!("{trace}: the capture did not finish; aeiou-trace capture --convert {trace} writes the trace.txt of what it recorded"));
     }
-    if file == "trace.txt" && rec["complete"] == false {
-        aeiou::eprintln_or_drop!("WARNING: {trace}: the trace is incomplete: {}", rec["incomplete_because"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")).unwrap_or_else(|| "events were lost (capture.json)".into()));
-    }
-    if file == aeiou::requests::FILE {
-        let because = aeiou::requests::incomplete_because(&rec["requests"]);
-        if !because.is_empty() {
-            aeiou::eprintln_or_drop!("WARNING: {trace}: its requests are incomplete: {}", because.join("; "));
-        }
-    }
     if !path.exists() {
         return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" {
             "not a whole capture".to_string()
@@ -421,6 +412,44 @@ fn runs_aeiou(trace: &str) -> bool {
     let argv = &rec["command"]["argv"];
     let program = argv[0].as_str().and_then(|p| std::path::Path::new(p).file_name()).and_then(|f| f.to_str());
     program == Some("aeiou") && argv[1].as_str() == Some("run")
+}
+
+/// Why the capture `trace` is of is not whole, or `None`: a set's reasons, or those of the
+/// record beside a trace or a request log, wherever the file was named from. The person is warned
+/// here, and the document says it (`note_incomplete`). A record of another trace says nothing.
+fn capture_incomplete(trace: &str, set: Option<&capset::Set>) -> Option<String> {
+    let path = std::path::Path::new(trace);
+    let (why, what) = match set {
+        Some(set) => (set.incomplete.clone(), "the trace"),
+        None => {
+            let rec: Value = serde_json::from_str(&std::fs::read_to_string(path.parent()?.join("capture.json")).ok()?).ok()?;
+            if path.file_name()? == aeiou::requests::FILE {
+                (aeiou::requests::incomplete_because(&rec["requests"]), "its requests")
+            } else {
+                let why = capset::incomplete_because(&rec);
+                // a capture killed before its end recorded no trace: strace's is this one
+                let its = if rec["trace"].is_object() {
+                    path.file_name()?.to_str() == rec["trace"]["file"].as_str() && !why.is_empty() && sha256_of(trace).ok()?.as_str() == rec["trace"]["sha256"].as_str()?
+                } else {
+                    path.file_name()? == "trace.txt"
+                };
+                (if its { why } else { vec![] }, "the trace")
+            }
+        }
+    };
+    if why.is_empty() {
+        return None;
+    }
+    let why = why.join("; ");
+    aeiou::eprintln_or_drop!("WARNING: {trace}: {what} {} incomplete: {why}", if what == "the trace" { "is" } else { "are" });
+    Some(why)
+}
+
+/// The document told why its capture is not whole: what leaves its owner is the document.
+fn note_incomplete(notes: &mut Value, why: &Option<String>) {
+    if let Some(why) = why {
+        notes[strace::CAPTURE_INCOMPLETE] = json!(why);
+    }
 }
 
 /// The record of the capture `trace` is the trace of: the `capture.json` beside it, when its
@@ -542,6 +571,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     }
     let first = input.first_line()?;
     let opener = || input.reader();
+    let short = capture_incomplete(&trace, input.set.as_ref());
     refuse_strace_only(&trace, &first, &digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, ..Default::default() })?;
     let mut doc = if first.starts_with("{\"aeiou_trace\"") {
         let header: Value = serde_json::from_str(&first).unwrap_or(Value::Null);
@@ -599,6 +629,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             doc["source"] = json!(name);
         }
     }
+    note_incomplete(&mut doc["notes"], &short);
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
     if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
@@ -639,6 +670,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     input.apart(&[("-o", &out)], &[])?;
     let first = input.first_line()?;
     let opener = || input.reader();
+    let short = capture_incomplete(&trace, input.set.as_ref());
     // written beside, renamed into place: never an empty or partial trace file at `out`
     let tmp = out.with_file_name(format!(".{}.aeiou-trace-{}", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id()));
     let result = (|| -> Result<export::Summary> {
@@ -651,7 +683,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
             }
             s
         } else {
-            let s = export::strace(&opener, &strace::abspath(&root), &a.exclude, cwd.as_deref(), &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+            let s = export::strace_with_metrics(&opener, &strace::abspath(&root), &a.exclude, cwd.as_deref(), None, None, short.as_deref(), &mut w).map(|(s, _)| s).map_err(|e| anyhow!("{trace}: {e:#}"))?;
             if s.lines == 0 {
                 // never an empty trace file: a `trace` node of it would run nothing
                 let r = s.header["root"].as_str().unwrap_or("").to_string();
@@ -834,6 +866,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         m.check()?;
     }
     let opener = || input.reader();
+    let short = capture_incomplete(&trace, input.set.as_ref());
     let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
     let sha = input.sha256()?;
@@ -923,6 +956,8 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     if let Some((name, waived)) = captured {
         doc["notes"]["capture"] = json!({"source": name, "waived": waived});
     }
+    note_incomplete(&mut doc["notes"], &short);
+    note_incomplete(&mut doc["metrics"]["notes"], &short);
     let report = digest::render(&doc);
     if let Some(out) = &a.out {
         write_out(out, &(serde_json::to_string_pretty(&doc)? + "\n"))?;
