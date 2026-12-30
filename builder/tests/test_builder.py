@@ -3282,3 +3282,16 @@ def test_rule_v3_judges_a_long_sum_once_and_a_binding_of_itself_not_at_all():
                 a.stat(ns.object(i=i))
         with pytest.raises(BuildError, match=f"binding `{name}` not in scope"):
             w.build()
+
+
+def test_a_parameters_float_default_makes_a_float():
+    """`ratio=1.0` was lifted to the integer 1, so `--param ratio=0.5` was refused as no integer."""
+    w = Workload("t")
+    P = w.params(ratio=1.0, batch=8, xs=[1.0, 2.5])
+    ns = w.namespace("o", pattern="o/{i}", fields={"i": "int"}, size=1, seed=1)
+    with w.actor("gpu") as a:
+        with a.loop("i", P.batch) as i:
+            a.stat(ns.object(i=i))
+    ast = w.build()
+    got = {k: ast["params"][k]["default"] for k in ("ratio", "batch", "xs")}
+    assert json.dumps(got) == '{"ratio": 1.0, "batch": 8, "xs": [1.0, 2.5]}'

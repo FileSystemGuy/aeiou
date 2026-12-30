@@ -48,6 +48,7 @@ P = w.P
 w.param("batch", kind=int, unit="count")                 # required: each use case gives it
 w.param("step_time", kind=int, unit="ns", doc="[measure]")
 w.param("samples", 50_000_000, unit="count", scale=True)   # sized per site by a submission
+w.param("ratio", 1.0)                                    # a default fixes the kind: a float's (1 an integer's)
 w.param("hdr_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes")   # what the storage reports
 w.param("reuse", mixture((0.55, none), (0.45, lognormal(median=40, sigma=1.2, min=1))))
 

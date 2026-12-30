@@ -1089,3 +1089,13 @@ from the tag. A fix that moves a published number is not here until the user has
   said by nothing.
 - **Fix:** It is an error that says the value is symbolic and has no text at build time.
 - **Evidence:** A file named `run<Index …>` before; refused after.
+
+## 98. A parameter's default of `1.0` made an integer parameter
+
+- **Where:** `builder/aeiou/builder.py`, `_param_value`, `_ast_value`.
+- **Found by:** Review of the parameters' kinds.
+- **Defect:** An integral float was written as an integer, so a later `--param ratio=0.5` was
+  refused.
+- **Fix:** A value keeps the kind it was given.
+- **Evidence:** `--param ratio=0.5` refused before; accepted after. No committed script has such
+  a default.

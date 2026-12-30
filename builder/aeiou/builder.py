@@ -745,7 +745,10 @@ def _param_value(v, name):
         return [_param_value(x, name) for x in v]
     if isinstance(v, Dist):
         return v
-    v = lift(v, f"parameter {name}")
+    whole = lift(v, f"parameter {name}")
+    if isinstance(v, float):
+        return v                    # a default fixes its parameter's kind: `1.0` is a float's (RC2)
+    v = whole
     if isinstance(v, Node):
         raise BuildError(f"parameter {name}: a default is a scalar, a distribution, or an "
                          f"array of these, not a formula")
@@ -755,7 +758,7 @@ def _param_value(v, name):
 def _ast_value(v):
     if isinstance(v, list):
         return [_ast_value(x) for x in v]
-    return ast_of(v)
+    return v if isinstance(v, float) else ast_of(v)      # `ast_of` would make 1.0 the integer 1
 
 
 def _has_site(x, names=False) -> bool:
