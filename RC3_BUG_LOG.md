@@ -1101,3 +1101,13 @@ user has accepted it.
   directory and in a bucket. In a directory, what lies beside a dataset's root is left alone as
   before.
 - **Evidence:** Three tests fail before, pass after.
+
+## 116. The strace reader looked at every request in flight at each completion once a thread had ended with one
+
+- **Where:** `runner/aeiou/src/strace.rs`, `Flights`, `forget_done`.
+- **Found by:** A fresh reading of this round's fixes; a synthetic trace of ended threads.
+- **Defect:** Bug 70's fix asked, for each ended thread with a request still in flight, whether
+  any request of all was its own, at every completion.
+- **Fix:** Requests are counted by thread, and a completion asks of its own.
+- **Evidence:** 200,000 requests at depth 256 with 64 ended threads: 2.35 s before, 0.57 s
+  after, as with none; the output is the same bytes.

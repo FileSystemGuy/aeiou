@@ -943,6 +943,67 @@ impl Waiting {
     }
 }
 
+/// Requests in flight by what names them, with how many each thread has, so a completion asks
+/// only of its own request's thread whether that was the last (`Tracer::forget_done`), never of
+/// every request there is.
+struct Flights<K, V> {
+    of: HashMap<K, V>,
+    by: HashMap<i64, usize>,
+    /// The threads whose last request went since `forget_done` looked.
+    idle: Vec<i64>,
+}
+
+trait Issued {
+    fn tid(&self) -> i64;
+}
+
+impl Issued for Uring {
+    fn tid(&self) -> i64 {
+        self.tid
+    }
+}
+
+impl Issued for Paio {
+    fn tid(&self) -> i64 {
+        self.tid
+    }
+}
+
+impl<K: std::hash::Hash + Eq, V: Issued> Flights<K, V> {
+    fn new() -> Self {
+        Flights { of: HashMap::new(), by: HashMap::new(), idle: Vec::new() }
+    }
+
+    fn insert(&mut self, k: K, v: V) -> Option<V> {
+        *self.by.entry(v.tid()).or_insert(0) += 1;
+        let old = self.of.insert(k, v);
+        old.iter().for_each(|o| self.gone(o.tid()));
+        old
+    }
+
+    fn remove<Q: std::hash::Hash + Eq + ?Sized>(&mut self, k: &Q) -> Option<V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        let v = self.of.remove(k)?;
+        self.gone(v.tid());
+        Some(v)
+    }
+
+    fn gone(&mut self, tid: i64) {
+        let n = self.by.get_mut(&tid).expect("a request in flight is counted");
+        *n -= 1;
+        if *n == 0 {
+            self.by.remove(&tid);
+            self.idle.push(tid);
+        }
+    }
+
+    fn has(&self, tid: i64) -> bool {
+        self.by.contains_key(&tid)
+    }
+}
+
 /// An `io_uring` request between its `aeiou_uring_sqe` and its last `aeiou_uring_cqe`: its
 /// operation (`IORING_OP_` left off), the record's keyed arguments, and, for a read or a write,
 /// what its completion counts.
@@ -1036,7 +1097,7 @@ pub struct Tracer {
     /// has been counted since, which notes it.
     first_touch_unseen: Option<bool>,
     /// `io_uring` requests in flight, by `(ring, id)` (`aeiou_uring_sqe`), at most a ring's depth.
-    uring: HashMap<(String, String), Uring>,
+    uring: Flights<(String, String), Uring>,
     /// A thread's data requests submitted since its last other line: one fan-out.
     uring_batch: HashMap<i64, Vec<(String, String)>>,
     /// An `io_submit` was counted: its rounds' depth needs `--chain-gap-us` (`io_uring`'s are not chained).
@@ -1055,7 +1116,7 @@ pub struct Tracer {
     /// POSIX AIO's requests by number (`aeiou_aio_read`, ...) until served; the request each
     /// helper thread's next call serves (`aeiou_aio_serve`); those served whose result no
     /// `aio_return` has collected.
-    paio: HashMap<String, Paio>,
+    paio: Flights<String, Paio>,
     serving: HashMap<i64, String>,
     paio_uncollected: std::collections::HashSet<String>,
     clock: f64,
@@ -1112,7 +1173,7 @@ impl Tracer {
             aio_seq: 0,
             format: 0,
             first_touch_unseen: None,
-            uring: HashMap::new(),
+            uring: Flights::new(),
             uring_batch: HashMap::new(),
             aio_submitted: false,
             aio_records: false,
@@ -1121,7 +1182,7 @@ impl Tracer {
             aio_completed: 0,
             aio_reaped: 0,
             aio_unused: BTreeMap::new(),
-            paio: HashMap::new(),
+            paio: Flights::new(),
             serving: HashMap::new(),
             paio_uncollected: Default::default(),
             clock: 0.0,
@@ -1494,14 +1555,15 @@ impl Tracer {
     }
 
     fn in_flight(&self, tid: i64) -> bool {
-        self.uring.values().any(|u| u.tid == tid) || self.paio.values().any(|p| p.tid == tid)
+        self.uring.has(tid) || self.paio.has(tid)
     }
 
     /// Those ended whose last request is done.
     fn forget_done(&mut self) {
-        if !self.ending.is_empty() {
-            let done: Vec<i64> = self.ending.iter().copied().filter(|t| !self.in_flight(*t)).collect();
-            done.into_iter().for_each(|t| self.forget(t));
+        while let Some(t) = self.uring.idle.pop().or_else(|| self.paio.idle.pop()) {
+            if self.ending.contains(&t) && !self.in_flight(t) {
+                self.forget(t);
+            }
         }
     }
 
@@ -2012,7 +2074,7 @@ impl Tracer {
         let mut at = Vec::new();
         let mut when: When = (tid, None, None);
         for k in &keys {
-            let Some(u) = self.uring.get(k) else { continue };
+            let Some(u) = self.uring.of.get(k) else { continue };
             let Some(w) = &u.data else { continue };
             if u.cur.is_some() {
                 // written at its completion, as the sequential call it is
@@ -2051,7 +2113,7 @@ impl Tracer {
         }
         let members = self.export.as_mut().unwrap().submit(when, &mem);
         for (k, m) in at.into_iter().zip(members) {
-            if let Some(w) = self.uring.get_mut(&k).and_then(|u| u.data.as_mut()) {
+            if let Some(w) = self.uring.of.get_mut(&k).and_then(|u| u.data.as_mut()) {
                 w.member = Some(m);
             }
         }
@@ -2236,7 +2298,7 @@ impl Tracer {
         if !mem.is_empty() {
             let members = self.export.as_mut().unwrap().submit((tid, issued, issued), &mem);
             for (id, m) in at.into_iter().zip(members) {
-                if let Some(w) = self.paio.get_mut(&id).and_then(|p| p.data.as_mut()) {
+                if let Some(w) = self.paio.of.get_mut(&id).and_then(|p| p.data.as_mut()) {
                     w.member = Some(m);
                 }
             }
@@ -3033,7 +3095,7 @@ impl Tracer {
         }
         // `io_uring` requests whose completion the trace does not show (the capture ended first,
         // or its record was lost): taken as complete, as AIO's are
-        let mut left: Vec<((String, String), Uring)> = self.uring.drain().collect();
+        let mut left: Vec<((String, String), Uring)> = self.uring.of.drain().collect();
         left.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, u) in left {
             if let Some(w) = u.data {
@@ -3062,8 +3124,8 @@ impl Tracer {
         self.assume_complete(left.into_iter().map(|(_, w)| w).collect())?;
         // POSIX AIO's requests no helper's call served (the capture ended first, or the record
         // was lost) are not counted: the call that would have moved the bytes is not in the trace
-        if !self.paio.is_empty() {
-            let mut left: Vec<(String, Paio)> = self.paio.drain().collect();
+        if !self.paio.of.is_empty() {
+            let mut left: Vec<(String, Paio)> = self.paio.of.drain().collect();
             left.sort_by(|a, b| a.0.cmp(&b.0));
             self.note("posix_aio_never_served", left.len() as u64);
             for (_, p) in left {
@@ -3683,6 +3745,33 @@ mod tests {
         // 0 to 100, 100 to 150, 150 to 160: one run, the ring's read where the position was; and
         // the multishot's 160 to 167 and 167 to 170 another, after the reads at 0 between
         assert_eq!(doc["total"]["run_length"]["read"]["multi_op_bytes"], 160 + 10, "{}", doc["total"]["run_length"]);
+    }
+
+    impl Issued for (i64, u8) {
+        fn tid(&self) -> i64 {
+            self.0
+        }
+    }
+
+    /// The count of each thread's requests is that of the requests held, through one replaced,
+    /// one put back, and one not there; a thread is idle only once its last has gone.
+    #[test]
+    fn requests_in_flight_are_counted_by_thread() {
+        let mut f: Flights<String, (i64, u8)> = Flights::new();
+        let same = |f: &Flights<String, (i64, u8)>, idle: &[i64]| {
+            let mut n = HashMap::new();
+            f.of.values().for_each(|v| *n.entry(v.0).or_insert(0usize) += 1);
+            assert_eq!((&f.by, &f.idle[..]), (&n, idle));
+        };
+        assert!(f.insert("a".into(), (1, 0)).is_none() && f.insert("b".into(), (1, 0)).is_none() && f.insert("c".into(), (2, 0)).is_none());
+        same(&f, &[]);
+        assert_eq!(f.insert("b".into(), (2, 1)), Some((1, 0))); // a key used again by another thread
+        assert_eq!(f.insert("c".into(), (2, 1)), Some((2, 0))); // and by its own
+        assert_eq!(f.remove("z"), None);
+        same(&f, &[]);
+        assert_eq!(f.remove("a"), Some((1, 0)));
+        same(&f, &[1]);
+        assert!(!f.has(1) && f.has(2));
     }
 
     #[test]
