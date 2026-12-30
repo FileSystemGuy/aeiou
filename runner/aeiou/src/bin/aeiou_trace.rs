@@ -982,6 +982,9 @@ fn capture_cmd(a: CaptureArgs) -> Result<()> {
         return Err(usage::err(format!("--rank {rank}: 0 to {} with --ranks {ranks}", ranks - 1)));
     }
     if let Some(c) = &a.coordinator {
+        if a.ranks.is_none() {
+            return Err(usage::err(format!("--coordinator {c}: no --ranks is given, so this node's capture would be the only one; give --ranks <N> and --rank <R> with it (--ranks 1 for one node)")));
+        }
         if !c.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok()) {
             return Err(usage::err(format!("--coordinator {c}: expected HOST:PORT, a port number 0 to 65535")));
         }

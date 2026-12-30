@@ -472,6 +472,11 @@ impl Layers {
         self.entries.iter().any(|e| e.name == name && matches!(e.source, Source::Cli | Source::Env(_) | Source::Config(_)))
     }
 
+    /// Whether an option resolved already is the config file's, which serves every host of a cluster.
+    pub fn of_config(&self, name: &str) -> bool {
+        self.entries.iter().any(|e| e.name == name && matches!(e.source, Source::Config(_)))
+    }
+
     /// An option resolved already that no layer gave, whose value is the use case's lock's.
     pub fn from_case(&mut self, name: &str, value: &dyn Show, lock: &str) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.name == name && e.source == Source::Default) {

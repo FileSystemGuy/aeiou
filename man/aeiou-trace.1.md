@@ -1038,6 +1038,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   With `--ranks` above 1, the coordinator's address: rank 0 listens on it, every rank
   connects to it. Where a name given is a loopback address on rank 0's host, rank 0 listens on every address
   of its host, with no authentication, and says so (**aeiou**(1), `--coordinator`).
+  Refused with no `--ranks`.
 - **-o**, **--out** *DIR*
 
   The capture directory: new or empty (a directory with anything in it is refused, and of

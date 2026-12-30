@@ -653,3 +653,29 @@ fn a_dry_run_writes_over_no_file_it_reads_and_no_output_of_its_own() {
     assert_eq!(run(&[("--metrics-json", &new)]).0, Some(0));
     assert_eq!(run(&[("--metrics-json", &new)]).0, Some(0), "its own output, again");
 }
+
+/// RC5: an address and no `--ranks` was taken in silence, so each host of a run started by hand did
+/// the whole workload alone and called it good. The launcher gives `--ranks 1` for one host.
+#[test]
+fn a_coordinator_and_no_ranks_is_refused() {
+    let d = tmpdir("alone");
+    let addr = ["--coordinator", "127.0.0.1:9"];
+    let (code, text) = run_of_a_corpus(&d, "", &addr);
+    assert!(code == 2 && text.contains("--coordinator 127.0.0.1:9: no --ranks is given, so this host is the only one"), "{text}");
+    let (code, text) = run_of_a_corpus(&d, "", &[&addr[..], &["--ranks", "1", "--rank", "0"]].concat());
+    assert_eq!(code, 0, "{text}");
+    // a file that serves every run: passed over
+    let (code, text) = run_of_a_corpus(&d, "[run]\ncoordinator = \"127.0.0.1:9\"\n", &[]);
+    assert!(code == 0 && text.contains("is not used: no --ranks is given"), "{text}");
+    let gen = |env: Option<&str>, more: &[&str]| {
+        let mut c = aeiou("datagen", "file_per_sample.ast.json", &SMALL);
+        c.arg("--root").arg(d.join("new")).args(more);
+        env.iter().for_each(|e| {
+            c.env("AEIOU_COORDINATOR", e);
+        });
+        out(&mut c)
+    };
+    for r in [gen(None, &addr), gen(Some("127.0.0.1:9"), &[])] {
+        assert!(!r.0 && r.2.contains("no --ranks is given") && !d.join("new").exists(), "{r:?}");
+    }
+}

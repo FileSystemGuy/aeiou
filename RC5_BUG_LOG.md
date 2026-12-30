@@ -690,3 +690,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:**
   cases::a_lock_judges_a_lower_layers_value_only_where_the_run_uses_it_and_names_the_layer fails
   before (refused by the lock) and passes after.
+
+## 59. a coordinator's address and no --ranks was taken in silence
+
+- **Where:** runner/aeiou/src/main.rs run and datagen; runner/aeiou/src/bin/aeiou_trace.rs
+  capture
+- **Found by:** Pairs of options: --coordinator without --ranks.
+- **Defect:** Each host of a run started by hand did the whole workload alone, as rank 0 of 1,
+  and called it good.
+- **Fix:** --coordinator typed or from the environment with no --ranks in any layer is refused,
+  exit 2; from a config file it is passed over with a warning, as RC3 110 and 111 have it.
+  `--ranks 1` with an address stays legal: aeiou-launch gives both for one host.
+- **Evidence:** options::a_coordinator_and_no_ranks_is_refused fails before (the run went on)
+  and passes after; capture's refusal is in
+  trace_tool::an_option_of_the_trace_tool_with_no_effect_says_so.

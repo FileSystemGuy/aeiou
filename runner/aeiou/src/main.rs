@@ -575,8 +575,19 @@ fn case_layer(case: &Case, cfg: &mut Config, loaded: &aeiou::Loaded) -> Result<(
 
 /// A `--coordinator` that cannot be an address, a usage error before anything is done: a host
 /// (a name, an IPv4 address, or an IPv6 one in brackets), a colon, and a port number.
-fn check_coordinator(addr: Option<&str>, l: &Layers) -> Result<()> {
-    let Some(addr) = addr else { return Ok(()) };
+fn check_coordinator(given: &mut Option<String>, l: &mut Layers) -> Result<()> {
+    let Some(addr) = given.clone() else { return Ok(()) };
+    // an address and no --ranks from any layer: each of N hosts would do the whole of it alone, and
+    // succeed (RC5 review). aeiou-launch gives both, --ranks 1 for one host too.
+    if !l.given("ranks") {
+        let why = "no --ranks is given, so this host is the only one";
+        if !l.of_config("coordinator") {
+            aeiou::usage!("--coordinator {addr}: {why} and would do the whole of it alone; give --ranks <N> and --rank <R> with it (--ranks 1 for one host){}", l.from(&["coordinator"]));
+        }
+        l.pass_over("coordinator", why);
+        *given = None;
+        return Ok(());
+    }
     match addr.rsplit_once(':') {
         Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => Ok(()),
         _ => aeiou::usage!("--coordinator {addr}: expected HOST:PORT, a port number 0 to 65535{}", l.from(&["coordinator"])),
@@ -1022,7 +1033,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     let r = usage::root("run");
     let root = miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2));
     let endpoints = l.layered::<Vec<String>>("endpoint", (!a.endpoints.is_empty()).then_some(a.endpoints), None)?.unwrap_or_default();
-    let o = RunOptions {
+    let mut o = RunOptions {
         root: root.unwrap_or_default(),
         endpoints,
         abstract_path: abstract_path.unwrap_or_default(),
@@ -1121,7 +1132,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     if o.ranks < 1 || o.rank < 0 || o.rank >= o.ranks {
         aeiou::usage!("--rank {} of --ranks {}: rank must be in [0, ranks){}", o.rank, o.ranks, l.from(&["rank", "ranks"]));
     }
-    check_coordinator(o.coordinator.as_deref(), &l)?;
+    check_coordinator(&mut o.coordinator, &mut l)?;
     if let Some(p) = o.results.as_ref().filter(|p| o.ranks > 1 && p.to_str().is_none()) {
         aeiou::usage!("--results {p:?}: not UTF-8, and rank 0 gives the run's directory to the other hosts as text{}", l.from(&["results"]));
     }
@@ -1458,7 +1469,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     let progress_secs = l.layered("progress-secs", a.progress_secs, Some(30.0))?.unwrap_or(30.0);
     let rank = l.layered("rank", a.rank, Some(0))?.unwrap_or(0);
     let ranks = l.layered("ranks", a.ranks, Some(1))?.unwrap_or(1);
-    let coordinator = l.layered::<String>("coordinator", a.coordinator, None)?;
+    let mut coordinator = l.layered::<String>("coordinator", a.coordinator, None)?;
     let because = |what: &str, names: &[&str]| -> String {
         let from = l.from_plain(names);
         if from.is_empty() { what.to_string() } else { format!("{what}, {from}") }
@@ -1474,7 +1485,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     if ranks < 1 || rank < 0 || rank >= ranks {
         aeiou::usage!("--rank {rank} of --ranks {ranks}: rank must be in [0, ranks){}", l.from(&["rank", "ranks"]));
     }
-    check_coordinator(coordinator.as_deref(), &l)?;
+    check_coordinator(&mut coordinator, &mut l)?;
     let progress =match std::time::Duration::try_from_secs_f64(progress_secs) {
         Ok(d) if progress_secs > 0.0 => d,
         _ => aeiou::usage!("--progress-secs {progress_secs}: a positive number of seconds{}", l.from(&["progress-secs"])),

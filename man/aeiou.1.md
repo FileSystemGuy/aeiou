@@ -544,7 +544,7 @@ turns it off, and the last one on the line wins.
   (in-process); every rank connects to it. Where a name given
   is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
   address of its host, so that the others find it, and says so: the port has no authentication, and is
-  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. *Layered.*
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone.  Refused with no `--ranks`, as for `run`. *Layered.*
 
 **Resume**
 
@@ -768,7 +768,8 @@ turns it off, and the last one on the line wins.
   every rank connects to it. Where a name given
   is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
   address of its host, so that the others find it, and says so: the port has no authentication, and is
-  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. *Layered.*
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone.  Refused with no `--ranks` from any layer, since each host would
+  run the whole workload alone (from the config file, passed over with a warning). *Layered.*
 - **--rank-rotate** *K*
 
   Run the GPU range of rank `(rank + K) mod ranks`, so each host reads what another wrote.
