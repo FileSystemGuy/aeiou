@@ -483,3 +483,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** report::an_array_whose_sizes_pass_its_slot_is_told (eleven sizes, three
   commands) failed on the unfixed binary and passes; no vector-search case, the only ones with
   arrays, warns; area tests 148 of 148.
+
+## 43. A tier's directory whose removal hung was tried twice more, two hours each
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh (bound, drop)
+- **Found by:** Review of 56f1b17d's diff, this round's own fix, by the main session
+- **Defect:** `bound` ended a hung `rm` and returned 124 without setting the status `drop`
+  reads, so the status of the command before it was read, the hang was taken for an ordinary
+  failure, and the removal was tried three times, each for its two hours.
+- **Fix:** `bound` sets the status it returns.
+- **Evidence:** test_a_directory_that_cannot_be_emptied_is_waited_for_once: before, three
+  removals of one directory ended for hanging (9.3 s at a limit of 2 s); after, one (2.2 s). The
+  kit's tests pass.

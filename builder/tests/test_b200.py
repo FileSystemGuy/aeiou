@@ -1133,6 +1133,22 @@ def test_a_command_that_never_ends_is_ended_and_named(node, tool, when, phase, s
     assert not _left(tmp), _left(tmp)
 
 
+def test_a_directory_that_cannot_be_emptied_is_waited_for_once(node):
+    """The removal ended for hanging was read as an ordinary failure, by the status of the command before it, and tried
+    twice more, each for its two hours."""
+    tmp, env = node
+    p = tmp / "path" / "rm"
+    p.write_text('#!/bin/sh\ncase "$*" in "-rf "*aeiou-b200-*) sleep 100 ;; esac\nexec /usr/bin/rm "$@"\n')
+    p.chmod(0o755)
+    (tmp / "out" / "compute").mkdir(parents=True)
+    (tmp / "out" / "compute" / "DONE").write_text("x")
+    r = _sh(dict(env, HANG_S="2", SEEDS="1", CORPUS="0"), "floor-1")
+    log = r.stderr + (tmp / "out" / "floor-1" / "phase.log").read_text()
+    hung = re.findall(r"rm has not ended.*\(rm -rf (\S+)\)", log)
+    assert r.returncode == 1 and hung and len(hung) == len(set(hung)), log
+    assert "its file system does not answer" in log, log
+
+
 def test_a_shared_file_system_that_stops_answering_costs_its_own_phase_alone(node):
     """G4 gone in the night: the phases on G3 that come after it do not need it."""
     tmp, env = node

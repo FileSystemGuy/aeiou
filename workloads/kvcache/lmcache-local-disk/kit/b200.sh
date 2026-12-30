@@ -119,7 +119,7 @@ bound() { # SECONDS COMMAND...
             signal KILL $under1                     # what it left, ending itself
             n1=0; while [ "$(born $HUNG)" = "$be" ] && [ $n1 -lt 5 ]; do sleep 1; n1=$((n1 + 1)); done
             [ "$(born $HUNG)" != "$be" ] || say "process $HUNG does not end even when killed (it waits in the kernel): left behind"
-            HUNG=; return 124
+            HUNG=; r1=124; return 124
         fi
         sleep $nap; case $nap in 0.02) nap=0.1 ;; 0.1) nap=0.3 ;; *) nap=1 ;; esac
     done
