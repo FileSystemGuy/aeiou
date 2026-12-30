@@ -250,6 +250,11 @@ fn kv_model(order_run: bool) -> &'static Model<'static> {
 }
 
 fn kv_model_of(name: &str, case: &str, order_run: bool) -> &'static Model<'static> {
+    // tiers small enough that two sessions load and evict: 8, 12, and 16 GiB
+    kv_model_tiers(name, case, order_run, 8 << 30, 16 << 30)
+}
+
+fn kv_model_tiers(name: &str, case: &str, order_run: bool, g2: i64, g3: i64) -> &'static Model<'static> {
     fn set(v: &mut Value) {
         match v {
             Value::Object(m) => {
@@ -269,8 +274,7 @@ fn kv_model_of(name: &str, case: &str, order_run: bool) -> &'static Model<'stati
         .filter(|(k, _)| !aeiou::validate::RESERVED.contains(&k.as_str())) // the scale is the runner's, never a --param (contract 0.32)
         .map(|(k, v)| (k.clone(), v.as_object().unwrap().values().next().unwrap().to_string())).collect();
     overrides.push(("sessions_copy".into(), sessions));
-    // tiers small enough that two sessions load and evict: 8, 12, and 16 GiB
-    for (k, v) in [("g1_bytes", 64i64 << 30), ("g2_bytes", 8 << 30), ("g3_bytes", 16 << 30)] {
+    for (k, v) in [("g1_bytes", 64i64 << 30), ("g2_bytes", g2), ("g3_bytes", g3)] {
         overrides.retain(|(n, _)| n != k);
         overrides.push((k.into(), v.to_string()));
     }
@@ -439,6 +443,198 @@ fn a_g3_chunk_gone_before_its_load_shortens_the_hit() {
             n += matches!(x, Planned::Op(_)) as usize;
         }
         assert_eq!(n, ops.len(), "{name}");
+    }
+}
+
+/// `file_system`, and what no file system could do: each op that found its name absent and does
+/// not expect it, which ends a run.
+fn strict_file_system(lost: std::rc::Rc<std::cell::RefCell<Vec<String>>>) -> impl FnMut(&Record) -> Option<&'static str> {
+    use aeiou::vm::OpKind;
+    let mut held = std::collections::HashSet::<std::sync::Arc<str>>::new();
+    let mut fs = file_system();
+    move |r: &Record| {
+        let creates = r.kind == OpKind::Open && r.aux & (1 << 3) != 0;
+        let asks = matches!(r.kind, OpKind::Stat | OpKind::Open | OpKind::Unlink | OpKind::Rename) && !creates;
+        if asks && !held.contains(&r.path) && !r.expect.iter().any(|e| e == "ENOENT") {
+            lost.borrow_mut().push(format!("{} {}", r.kind.name(), r.path));
+        }
+        match r.kind {
+            OpKind::Open if creates => drop(held.insert(r.path.clone())),
+            OpKind::Unlink => drop(held.remove(&r.path)),
+            OpKind::Rename => {
+                held.remove(&r.path);
+                held.insert(r.path2.clone().unwrap());
+            }
+            _ => {}
+        }
+        fs(r)
+    }
+}
+
+/// A run of `model` whose writes take `write` ns and every other op 10: its ops in planned
+/// order, held to a strict file system, and to a walk given its log.
+fn run_strictly(model: &'static Model<'static>, template: &'static str, write: i64) -> Vec<Simulated> {
+    run_strictly_at(model, template, |r| if r.kind == aeiou::vm::OpKind::Write { write } else { 10 })
+}
+
+fn run_strictly_at(model: &'static Model<'static>, template: &'static str, slow: impl Fn(&Record) -> i64) -> Vec<Simulated> {
+    let lost = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut p = Plan::new(model, template, 0, 1);
+    let (mut ops, _, log) = simulate_fed_answering(&mut p, &TimelineOpts { keep_going: true, ..Default::default() }, |r, _| slow(r), strict_file_system(lost.clone())).unwrap_or_else(|e| panic!("{e:#}"));
+    let lost = lost.borrow();
+    assert!(lost.is_empty(), "{} ops found no file, the first `{}`", lost.len(), lost[0]);
+    ops.sort_by_key(|o| o.record.seq);
+    let mut p = Plan::new(model, template, 0, 1);
+    let mut it = log.into_iter();
+    p.order_from_log(Box::new(move || it.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("the order log ended before the walk"))));
+    let mut n = 0;
+    while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
+        if let Planned::Op(r) = x {
+            let o = &ops[n].record;
+            assert_eq!((r.seq, r.kind, &r.path, r.plan), (o.seq, o.kind, &o.path, o.plan));
+            n += 1;
+        }
+    }
+    assert_eq!(n, ops.len());
+    ops
+}
+
+/// Files a submitted body writes (`NAME` + 5000, then a `rename`) and cache `t` counts, one a
+/// chunk; with `evict`, its keys, an eviction lane unlinks a victim's: `body` in its timeline of
+/// run order.
+fn files_doc(evict: Value, body: Value) -> String {
+    let mut cache = json!({"name": "t", "order": [{"cached": "stored"}], "capacity": 8});
+    if evict.is_null() {
+        cache["full"] = json!("skip");
+    } else {
+        for (k, v) in evict.as_object().unwrap() {
+            cache[k] = v.clone();
+        }
+        let file = json!({"object": {"namespace": "kv", "fields": {"key": {"mod": [{"victim": {}}, 1000]}}}});
+        cache["on_evict"] = json!({"lanes": 1, "body": [{"unlink": {"file": file}}]});
+    }
+    crate::common::bound_once(json!({"ast": "0.36", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "order": "run", "caches": [cache],
+            "workers": [{"name": "w", "lanes": 3, "staging": 8192}], "body": body}}]}}})).to_string()
+}
+
+fn chunk(j: Value) -> Value {
+    json!({"chunk_key": {"seq": {"shared": {"id": 1, "n": 2}}, "chunk": j, "per": 1}})
+}
+
+fn chunk_file(j: i64, plus: i64) -> Value {
+    json!({"object": {"namespace": "kv", "fields": {"key": {"add": [{"mod": [chunk(json!(j)), 1000]}, plus]}}}})
+}
+
+/// Chunk `j` stored: in the cache at once, its file by a body on a worker lane.
+fn store_file(j: i64) -> Vec<Value> {
+    let tmp = || chunk_file(j, 5000);
+    vec![
+        json!({"store": {"cache": "t", "keys": {"index": "j", "from": j, "count": 1, "key": chunk(json!({"index": "j"}))}}}),
+        json!({"submit": {"workers": "w", "body": [
+            {"open": {"file": tmp(), "flags": ["WRONLY", "CREAT", "TRUNC"], "mode": 420}},
+            {"write": {"file": tmp(), "len": 1}},
+            {"close": {"file": tmp()}},
+            {"rename": {"from": tmp(), "to": chunk_file(j, 0)}}]}}),
+    ]
+}
+
+/// (issued, completed) of each op of `kind` on chunk `j`'s file (a write's, `NAME` + 5000).
+fn times(ops: &[Simulated], kind: aeiou::vm::OpKind, file: &str) -> Vec<(i64, i64)> {
+    ops.iter().filter(|o| o.record.kind == kind && *o.record.path == *file).map(|o| (o.issued, o.completed)).collect()
+}
+
+/// A timed eviction passes over a chunk the body of whose store has not ended, as LMCache's LRU,
+/// which a key enters when its store completes: it takes the next in order, and the one passed
+/// over at the first tick its file is there (RC3: the run ended on ENOENT).
+#[test]
+fn a_timed_eviction_passes_over_a_file_still_to_be_made() {
+    use aeiou::vm::OpKind;
+    let mut body = store_file(0);
+    body.push(compute(json!(1)));
+    body.extend(store_file(1));
+    body.push(compute(json!(1500)));
+    let evict = json!({"evict": {"every": 100, "when": {"ge": [{"entries": "t"}, 1]}, "count": 1}});
+    let model = model_of(files_doc(evict, json!(body)));
+    // the first write of the plan, chunk 0's, takes 1000 ns, and chunk 1's 20
+    let first = std::cell::Cell::new(None);
+    let ops = run_strictly_at(model, "gpu", |r| match r.kind {
+        OpKind::Write if first.get().is_none_or(|s| s == r.seq) => {
+            first.set(Some(r.seq));
+            1000
+        }
+        OpKind::Write => 20,
+        _ => 10,
+    });
+    let unlinks: Vec<(String, i64)> = ops.iter().filter(|o| o.record.kind == OpKind::Unlink).map(|o| (o.record.path.to_string(), o.issued)).collect();
+    let made: Vec<String> = ops.iter().filter(|o| o.record.kind == OpKind::Rename).map(|o| o.record.path2.as_ref().unwrap().to_string()).collect();
+    // chunk 1's file, made by 51, goes at 100; chunk 0's, made at 1030, at 1100
+    assert_eq!(made.len(), 2);
+    assert_eq!(unlinks.iter().map(|u| u.1).collect::<Vec<_>>(), [100, 1100], "{unlinks:?}");
+    assert_ne!(unlinks[0].0, unlinks[1].0);
+}
+
+/// An eviction made by a store, which must have the room, waits to unlink a file until the body
+/// that makes it has ended; and that chunk stored again meanwhile, on another worker lane, is
+/// written once the unlink is done, not under it.
+#[test]
+fn an_eviction_waits_for_the_file_it_unlinks() {
+    use aeiou::vm::OpKind;
+    let mut body = store_file(0);
+    body.push(compute(json!(50)));
+    body.extend(store_file(1));                      // evicts chunk 0, whose write runs until past 1000
+    body.push(compute(json!(50)));
+    body.extend(store_file(0));                      // evicts chunk 1, and stores chunk 0 again
+    let ops = run_strictly(model_of(files_doc(json!({"capacity": 1}), json!(body))), "gpu", 1000);
+    let file = ops.iter().find(|o| o.record.kind == OpKind::Write).unwrap().record.path.to_string();
+    let renames = times(&ops, OpKind::Rename, &file);
+    let name = ops.iter().find(|o| o.record.kind == OpKind::Rename && *o.record.path == *file).unwrap().record.path2.clone().unwrap();
+    let (writes, unlinks) = (times(&ops, OpKind::Write, &file), times(&ops, OpKind::Unlink, &name));
+    assert_eq!((renames.len(), unlinks.len(), writes.len()), (2, 1, 2));
+    assert!(renames[0].1 <= unlinks[0].0 && unlinks[0].1 <= writes[1].0, "{renames:?} {unlinks:?} {writes:?}");
+    assert_eq!(ops.iter().filter(|o| o.record.kind == OpKind::Unlink).count(), 2);
+}
+
+/// A load of a chunk whose file a body is still to make waits for the body when its `open`
+/// expects the file to be there; one that expects ENOENT has its answer, and does not wait.
+#[test]
+fn a_load_waits_for_the_file_it_opens_unless_it_expects_enoent() {
+    for expects in [false, true] {
+        let mut open = json!({"open": {"file": chunk_file(0, 0), "flags": ["RDONLY"]}});
+        if expects {
+            open["open"]["expect"] = json!(["ENOENT"]);
+        }
+        let mut body = store_file(0);
+        body.extend([compute(json!(50)), open, json!({"read": {"file": chunk_file(0, 0), "len": 1}}), json!({"close": {"file": chunk_file(0, 0)}})]);
+        let ops = run_strictly(model_of(files_doc(Value::Null, json!(body))), "gpu", 1000);
+        let made = ops.iter().find(|o| o.record.kind == aeiou::vm::OpKind::Rename).unwrap().completed;
+        let load = ops.iter().find(|o| o.record.kind == aeiou::vm::OpKind::Open && o.record.aux & (1 << 3) == 0).unwrap();
+        assert_eq!(load.issued, if expects { 50 } else { made });
+        assert_eq!(ops.iter().any(|o| o.record.kind == aeiou::vm::OpKind::Read), !expects);
+    }
+}
+
+/// The KV abstracts on storage whose writes are slower than G3's turnover, G2 larger than G3 so
+/// its staging does not stop the run first: G3's evictions come with stores still queued, and
+/// no unlink of either adapter finds its file missing.
+#[test]
+fn no_g3_chunk_is_unlinked_before_its_store_has_run() {
+    use aeiou::vm::OpKind;
+    for (name, case) in [("lmcache_local_disk_tiered", "agentx-tiered"), ("lmcache_local_disk_tiered_g4", "agentx-tiered-g4")] {
+        let ops = run_strictly(kv_model_tiers(name, case, true, 64 << 30, 4 << 30), "node", 100_000_000);
+        let n = ops.iter().filter(|o| o.record.kind == aeiou::vm::OpKind::Unlink && o.record.path.starts_with("kv/")).count();
+        assert!(n > 100, "{name}: {n} chunks unlinked");
+        // G4's unlinks expect ENOENT, another server's having come first: with one server none does
+        let mut there = std::collections::HashSet::new();
+        let mut by: Vec<_> = ops.iter().filter(|o| matches!(o.record.kind, OpKind::Rename | OpKind::Unlink)).collect();
+        by.sort_by_key(|o| (o.completed, o.record.seq));
+        for o in by {
+            match &o.record.path2 {
+                Some(p) => drop(there.insert(p.clone())),
+                None => assert!(there.remove(&o.record.path), "{name}: {} unlinked, not there", o.record.path),
+            }
+        }
     }
 }
 

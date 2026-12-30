@@ -907,3 +907,16 @@ user has accepted it.
   failed on a slow machine has a wider one.
 - **Evidence:** Exit 0 before, each node named after, through a stand-in for ssh; no real ssh
   was used.
+
+## 95. Under run order an eviction unlinked a file its store had not made yet, and the run ended on ENOENT
+
+- **Where:** `runner/aeiou/src/vm.rs`, `Names`, `ticks`; REFERENCE; the mechanism's README.
+- **Found by:** Random parameter sets of the KV abstract run on storage slowed by strace.
+- **Defect:** A chunk is in a cache's books when its store is submitted, and its file is there
+  only when the store has run; an eviction between the two unlinked nothing and failed the run.
+- **Fix:** LMCache's own rule, read in its 0.5.5 source: a chunk whose store has not ended is no
+  victim, and the next in order goes. An op that needs such a file waits for it, and a store
+  waits for an earlier unlink of its file. Plans without a run's log are unchanged.
+- **Evidence:** Seed 1124 failed at the first try before; it and 14 random sets pass after, each
+  planned again from its log to the run's fingerprint. Scout and both tiered cases keep
+  fingerprint and demand.

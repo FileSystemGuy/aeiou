@@ -1041,9 +1041,231 @@ struct TlRun<'m, 'a> {
     /// the order started: the executor issues them one after another, so the first alone is
     /// walked, the next from the later of its own clock and the first's end.
     chains: HashMap<Exec, std::collections::VecDeque<usize>>,
+    names: Names<'m, 'a>,
+}
+
+/// Under run order, the names the submitted bodies and the eviction lanes not yet ended make and
+/// remove, so an op planned before such a lane has got to its own finds the name as the books have
+/// it: a store is in a cache's books when it is submitted, and its file is there only when its
+/// body has run. A timed eviction passes over a victim whose file is still to be made
+/// (`TlRun::unmade`), and an op waits for the lane that makes its file (`TlRun::awaits`). A lane
+/// is read, its body walked aside, only when one of the two asks.
+#[derive(Default)]
+struct Names<'m, 'a> {
+    /// The lanes not yet ended, by index.
+    lanes: HashMap<usize, Unended<'m, 'a>>,
+    /// Those not yet read: the submitted bodies, and the eviction lanes.
+    unread: [Vec<usize>; 2],
+    /// The submitted bodies not yet ended, by the planned time each was submitted at.
+    bodies: std::collections::BTreeSet<(i64, usize)>,
+    /// Of those read, the lanes that make a name, and the eviction lanes that remove one.
+    made: HashMap<u64, Vec<usize>>,
+    gone: HashMap<u64, Vec<usize>>,
+    /// The eviction lanes not yet ended.
+    evictions: usize,
+    /// The lanes an op waits for, each with the lanes that wait, and every lane that waits.
+    waits: HashMap<usize, Vec<usize>>,
+    stalled: std::collections::HashSet<usize>,
+    /// The name a lane made last, which its own `rename` then moves.
+    last: HashMap<usize, u64>,
+}
+
+/// A lane of `Names`: what a walk of its body starts from.
+struct Unended<'m, 'a> {
+    from: BodyFrom<'m, 'a>,
+    /// The planned time it began at.
+    at: i64,
+    /// The names it makes and those it removes, once read.
+    names: Option<(Vec<u64>, Vec<u64>)>,
+    /// No eviction lane before it removes a name it makes: it may begin.
+    clear: bool,
+}
+
+enum BodyFrom<'m, 'a> {
+    Submitted(Box<(Snapshot<'m, 'a>, HashMap<usize, PrevSlot<'a>>, Vec<(Arc<Seq>, i64, Arc<Vec<u64>>)>)>),
+    /// The cache of `TlRun::evict`, and the victim.
+    Evicted(usize, i64),
+}
+
+/// The name an op makes, and the one it needs there: none when it expects ENOENT, its absence
+/// being then an answer the abstract has said what to do with.
+fn makes_needs(op: &Op) -> (Option<u64>, Option<u64>) {
+    use crate::gate::name_of;
+    let there = || (!op.expect.iter().any(|e| e == "ENOENT")).then(|| name_of(op.path));
+    match op.kind {
+        OpKind::Open if crate::backend::open_flags(op.aux) & libc::O_CREAT != 0 => (Some(name_of(op.path)), None),
+        OpKind::Mkdir => (Some(name_of(op.path)), None),
+        OpKind::Rename => (op.path2.map(name_of), there()),
+        OpKind::Open | OpKind::Unlink | OpKind::Stat | OpKind::Access | OpKind::Truncate | OpKind::Rmdir | OpKind::Readdir => (None, there()),
+        _ => (None, None),
+    }
 }
 
 impl<'m, 'a> TlRun<'m, 'a> {
+    /// Under run order, lane `l`, a submitted body or an eviction lane, is not ended.
+    fn unended(&mut self, l: usize, from: BodyFrom<'m, 'a>) {
+        if self.fed {
+            let evicted = matches!(from, BodyFrom::Evicted(..));
+            self.names.evictions += evicted as usize;
+            let at = self.lanes[l].vm.as_ref().map_or(0, |v| v.clock);
+            self.names.unread[evicted as usize].push(l);
+            if !evicted {
+                self.names.bodies.insert((at, l));
+            }
+            self.names.lanes.insert(l, Unended { from, at, names: None, clear: evicted });
+        }
+    }
+
+    /// What the ops of a body not begun, or of an eviction of `from`'s victim, do to names, each
+    /// given to `see`: walked aside, issuing nothing. They are a function of where the body
+    /// stands (V35, V36) but for an `answer`'s choice, so both bodies of one are walked: a wait
+    /// for a name it then does not make only ends later.
+    fn walk_aside(&self, from: &BodyFrom<'m, 'a>, mut see: impl FnMut(&Op)) {
+        for hit in [false, true] {
+            let mut vm = match from {
+                BodyFrom::Submitted(b) => {
+                    let mut vm = Vm::resume(b.0.clone());
+                    vm.prev_slots = b.1.clone();
+                    vm.key_memo = b.2.clone();
+                    vm.start(b.0.body);
+                    vm
+                }
+                BodyFrom::Evicted(i, victim) => {
+                    let (w, e) = &self.evict[*i];
+                    let snap = &e.body.as_ref().expect("an eviction lane has its body").0;
+                    let mut vm = Vm::resume(snap.clone());
+                    vm.victim = Some(*victim);
+                    vm.victim_member = w.2;
+                    vm.keep = Some(KeepSlot { w: *w, kept: false });
+                    vm.start(snap.body);
+                    vm
+                }
+            };
+            vm.tl = Some(self.shared.clone());
+            vm.lane_keys = self.lane_keys;
+            let mut branched = false;
+            // a statement that fails here fails the run when the lane itself gets to it
+            while let Ok(LaneEv::Op) = vm.lane_next() {
+                see(&vm.current().0);
+                let answer = vm.branch.as_ref().and_then(|b| hit.then(|| b.errno[0].clone()));
+                branched |= vm.branch.is_some();
+                if vm.apply_answer(answer.as_deref()).is_err() {
+                    break;
+                }
+            }
+            if !branched {
+                break;
+            }
+        }
+    }
+
+    /// The names lane `l` makes and removes, read.
+    fn read_names(&mut self, l: usize) {
+        let Some(u) = self.names.lanes.get(&l).filter(|u| u.names.is_none()) else { return };
+        let (mut made, mut gone) = (Vec::new(), Vec::new());
+        self.walk_aside(&u.from, |op| {
+            let (makes, needs) = makes_needs(op);
+            made.extend(makes);
+            gone.extend(needs.filter(|_| matches!(op.kind, OpKind::Unlink | OpKind::Rmdir)));
+        });
+        for (names, by) in [(&mut made, &mut self.names.made), (&mut gone, &mut self.names.gone)] {
+            names.sort_unstable();
+            names.dedup();
+            for n in names.iter() {
+                by.entry(*n).or_default().push(l);
+            }
+        }
+        self.names.lanes.get_mut(&l).unwrap().names = Some((made, gone));
+    }
+
+    fn read_bodies(&mut self) {
+        for b in std::mem::take(&mut self.names.unread[0]) {
+            self.read_names(b);
+        }
+    }
+
+    /// Under run order, whether victim `k` of the cache `i` of `evict`, stored at `stored`, has a
+    /// file still to be made: a submitted body not yet ended makes a name its `on_evict` body
+    /// removes, whatever that expects. One stored before every such body was submitted is not
+    /// looked at, so a tick costs what is in flight, not what it evicts.
+    fn unmade(&mut self, i: usize, k: i64, stored: i64) -> bool {
+        if self.evict[i].1.body.is_none() || self.names.bodies.first().is_none_or(|(at, _)| stored < *at) {
+            return false;
+        }
+        self.read_bodies();
+        let mut found = false;
+        self.walk_aside(&BodyFrom::Evicted(i, k), |op| {
+            found |= matches!(op.kind, OpKind::Unlink | OpKind::Rmdir) && self.names.made.contains_key(&crate::gate::name_of(op.path));
+        });
+        found
+    }
+
+    /// The lane whose end the op lane `l` stands at waits for, under run order: a submitted body
+    /// that is to make the name the op needs, or, for a body about to begin and for a name a
+    /// lane makes itself, an eviction lane that is to remove one it makes. A body and an
+    /// eviction lane wait only for those begun before them, as their executor lanes' queues
+    /// do, and those wait for no lane of the timeline's body, so no wait closes on itself.
+    fn awaits(&mut self, l: usize) -> Option<usize> {
+        if self.names.lanes.is_empty() {
+            return None;
+        }
+        let class = self.lanes[l].class;
+        let (makes, needs) = makes_needs(&self.lanes[l].vm.as_ref().unwrap().current().0);
+        let needs = needs.filter(|n| self.names.last.get(&l) != Some(n));
+        if let Some(n) = makes {
+            self.names.last.insert(l, n);
+        }
+        let before = |v: Option<&Vec<usize>>| v.into_iter().flatten().copied().filter(|b| class == 1 || *b < l).max();
+        let begins = class == 2 && !self.names.lanes[&l].clear;
+        if self.names.evictions > 0 && (begins || class == 1 && makes.is_some()) {
+            for e in std::mem::take(&mut self.names.unread[1]) {
+                self.read_names(e);
+            }
+            let on = if begins {
+                self.read_names(l);
+                let made = &self.names.lanes[&l].names.as_ref().unwrap().0;
+                made.iter().filter_map(|n| before(self.names.gone.get(n))).max()
+            } else {
+                before(self.names.gone.get(&makes.unwrap()))
+            };
+            if on.is_some() {
+                return on;
+            }
+        }
+        if begins {
+            self.names.lanes.get_mut(&l).unwrap().clear = true;
+        }
+        let n = needs?;
+        self.read_bodies();
+        before(self.names.made.get(&n))
+    }
+
+    /// Lane `l` ended at `end`: its names are as it left them, and the lanes that waited for it
+    /// go on from there.
+    fn named(&mut self, l: usize, end: i64) {
+        self.names.last.remove(&l);
+        let Some(u) = self.names.lanes.remove(&l) else { return };
+        self.names.evictions -= matches!(u.from, BodyFrom::Evicted(..)) as usize;
+        self.names.bodies.remove(&(u.at, l));
+        if let Some((made, gone)) = u.names {
+            for (names, by) in [(made, &mut self.names.made), (gone, &mut self.names.gone)] {
+                for n in names {
+                    if let Some(v) = by.get_mut(&n) {
+                        v.retain(|x| *x != l);
+                        if v.is_empty() {
+                            by.remove(&n);
+                        }
+                    }
+                }
+            }
+        }
+        for x in self.names.waits.remove(&l).unwrap_or_default() {
+            let v = self.lanes[x].vm.as_mut().expect("a lane that waits has not ended");
+            v.clock = v.clock.max(end);
+            self.ready(x);
+        }
+    }
+
     /// A new worker or eviction lane is ready, or under run order waits its turn on its
     /// executor lane.
     fn begin(&mut self, l: usize) {
@@ -1104,7 +1326,8 @@ impl<'m, 'a> TlRun<'m, 'a> {
     /// Each victim's eviction lane (contract 0.19): victim i of the batch on lane i mod `lanes`,
     /// its key (the tier's index, the batch, the lane, its place on the lane), at `at`.
     fn spawn_evictions(&mut self, w: Waitable<'a>, at: i64, keys: Vec<i64>, parent: Option<Exec>) {
-        let Some((_, e)) = self.evict.iter_mut().find(|(x, _)| *x == w) else { return };
+        let Some(cache) = self.evict.iter().position(|(x, _)| *x == w) else { return };
+        let e = &mut self.evict[cache].1;
         let Some((snap, lanes)) = &e.body else { return };
         let (idx, batch, lanes, snap) = (e.idx, e.batches, *lanes, snap.clone());
         e.batches += 1;
@@ -1127,6 +1350,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             kid.start(snap.body);
             self.lanes.push(Lane { vm: Some(Box::new(kid)), key: vec![idx, batch, i % lanes, i / lanes], parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 0, exec: (0, idx, i % lanes), joined: None, ended: None });
             let l = self.lanes.len() - 1;
+            self.unended(l, BodyFrom::Evicted(cache, k));
             self.begin(l);
         }
     }
@@ -1138,7 +1362,8 @@ impl<'m, 'a> TlRun<'m, 'a> {
 
     /// The ticks due at or before `upto`, in planned order (a tie to the tier declared first):
     /// each evicts, when its `when` holds, its `count` victims least in order that no lane
-    /// holds, and starts their eviction lanes at the tick.
+    /// holds, and starts their eviction lanes at the tick; under run order one whose file is
+    /// still to be made is no victim (`unmade`).
     fn ticks(&mut self, upto: i64) -> Result<()> {
         loop {
             let Some(i) = (0..self.evict.len())
@@ -1155,7 +1380,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
             e.timed = Some((rule, every, at.checked_add(every).ok_or_else(|| anyhow!("a planned time past 2^63-1 ns"))?));
             let mut g = self.shared.lock().unwrap();
             let name = g.name;
-            let t = g.tiers.get_mut(&w).expect("a timed cache is declared");
+            let mut t = g.tiers.get_mut(&w).expect("a timed cache is declared");
             let state = [t.used, t.entries.len() as i64];
             let ev = self.eval.as_mut().expect("a timeline with a timed cache has its evaluator");
             ev.tier_state = Some((w.0, state));
@@ -1170,8 +1395,21 @@ impl<'m, 'a> TlRun<'m, 'a> {
                 continue;
             }
             let mut gone = Vec::new();
+            let mut unmade = Vec::new();
             while (gone.len() as i64) < count {
-                let Some((_, k)) = t.victims.pop_first() else { break };
+                let Some((o, k)) = t.victims.pop_first() else { break };
+                if self.fed {
+                    // a chunk whose store has not ended is no victim, and the next in order goes
+                    let stored = t.entries[&k].stored;
+                    drop(g);
+                    let passed = self.unmade(i, k, stored);
+                    g = self.shared.lock().unwrap();
+                    t = g.tiers.get_mut(&w).expect("a timed cache is declared");
+                    if passed {
+                        unmade.push((o, k));
+                        continue;
+                    }
+                }
                 let v = t.entries.remove(&k).expect("a victim is held in the cache");
                 t.used -= v.size;
                 t.unheld -= v.size;
@@ -1180,6 +1418,7 @@ impl<'m, 'a> TlRun<'m, 'a> {
                 }
                 gone.push(k);
             }
+            t.victims.extend(unmade);
             let body = t.on_evict;
             drop(g);
             if body && !gone.is_empty() {
@@ -1695,7 +1934,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 },
             };
             let vm = run.lanes[cur].vm.as_mut().unwrap();
-            let s = vm.lane_next()?;
+            // a lane that waited for another's names stands at its op still
+            let s = if run.names.stalled.remove(&cur) { S::Op } else { vm.lane_next()? };
             {
                 // a release or a waiter gone through gave room: its first waiter tries again
                 let mut g = run.shared.lock().unwrap();
@@ -1729,6 +1969,12 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // as a walk nobody feeds does it, never issued nor fed nor logged
                     let history = run.lanes[cur].vm.as_ref().unwrap().clock < 0;
                     if run.fed && !history {
+                        if let Some(on) = run.awaits(cur) {
+                            run.names.stalled.insert(cur);
+                            run.names.waits.entry(on).or_default().push(cur);
+                            run.cur = None;
+                            continue;
+                        }
                         run.await_feed = Some(cur);
                     } else {
                         // nobody feeds the walk: the plan answers (contract 0.34)
@@ -1831,6 +2077,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
                     let memo = vm.key_memo.clone();
+                    let from = run.fed.then(|| BodyFrom::Submitted(Box::new((snap.clone(), prevs.clone(), memo.clone()))));
                     let mut kid = Vm::resume(snap);
                     kid.key_memo = memo;
                     kid.tl = Some(run.shared.clone());
@@ -1854,6 +2101,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         let depth = run.lanes[cur].bodies.len() - 1;
                         run.lanes[l].span_parent = Some((cur, depth));
                         run.lanes[cur].bodies[depth].0 += 1;
+                    }
+                    if let Some(from) = from {
+                        run.unended(l, from);
                     }
                     run.begin(l);
                 }
@@ -1974,6 +2224,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     run.cur = None;
                     let (parent, exec, span_parent) = (lane.parent, lane.exec, lane.span_parent);
+                    run.named(cur, end);
                     if let Some((p, depth)) = span_parent {
                         let waits = &mut run.lanes[p];
                         let b = &mut waits.bodies[depth];
@@ -3890,7 +4141,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 main.dclock = -history;
                 main.push_body(body);
                 let mut run = TlRun { shared, lane_keys, lanes: vec![Lane { vm: Some(Box::new(main)), key: Vec::new(), parent: None, forks: 0, wait: 0, until: 0, duntil: 0, parked: false, flight: false, span_parent: None, bodies: Vec::new(), span_wait: false, class: 1, exec: (1, 0, 0), joined: None, ended: None }], heap: BinaryHeap::new(), seq: 0, cur: None, notes: self.notes.clone(), evict, eval, workers: wk,
-                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::default() };
+                    fed: *order == crate::ast::TlOrder::Run && !matches!(self.order_src, OrderSrc::None), w: -history, await_feed: None, flights: 0, waiting: None, chains: HashMap::default(), names: Names::default() };
                 run.ready(0);
                 self.tlrun = Some(Box::new(run));
                 Ok(Some(Next::Timeline))

@@ -387,7 +387,19 @@ each is a recorded decision and the golden tests pin them.
   after another, each from the later of its own instant and the end of the one before; a lane
   leaving a span waits for the bodies the span joined (`submit` with `join`) and goes on at
   the latest of their ends; a timed cache's tick is taken when the bound reaches it, not at
-  the next lane's step. The executor adds no lag to a fed op (`Record::fed`): its plan already
+  the next lane's step. And since a store is in a cache's books when it is submitted while its
+  file is there only when its body has run, this walk alone keeps the two in step by name
+  (2026-12-29, RC3; `vm.rs`'s `Names`: until then a run on storage slower than a cache's
+  turnover ended on the `unlink` of a file not yet made). A timed eviction passes over a victim
+  while a submitted body not yet ended is to make a file its `on_evict` body unlinks, and takes
+  the next in order, as LMCache's LRU, which a key enters when its store completes (0.5.5,
+  `native_connector_l2_adapter.py`; `used` and `entries` count the entry from its submission
+  all the same). An op that needs its file there and does not expect `ENOENT` (an `open` that does
+  not create, an `unlink`, a `stat`, and the like) waits for the submitted body that is to make it;
+  one that expects `ENOENT` goes and has its answer. A body does not begin while an eviction lane
+  begun before it is still to unlink, not expecting `ENOENT`, a file it makes. These waits are the
+  walk's, functions of the clocks fed, so a log replays them; a walk nobody feeds has none, and
+  no plan moved. The executor adds no lag to a fed op (`Record::fed`): its plan already
   holds what the run did; nor to its lane's forks, submissions, joins, and measured groups
   (2026-12-29, RC2: a group's wait for its bodies was added to what its lane did next). Such a
   timeline has therefore no lag: the report says so (`timeline lag: not measured …`, JSON

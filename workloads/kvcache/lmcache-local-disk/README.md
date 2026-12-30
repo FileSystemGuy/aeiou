@@ -195,6 +195,14 @@ threats to validity, is [`BENCHMARK_DESIGN.md`](BENCHMARK_DESIGN.md); each use c
   over no locked key (`eviction_controller.py`) and a failed load trims the hit to the leading run
   (`prefetch_controller.py`): source, not traced; held by `runner/aeiou/tests/fed.rs`
   (`a_g3_chunk_gone_before_its_load_shortens_the_hit`).
+- A chunk is no victim of G3 or G4 while its store is queued or running (2026-12-29, RC3; until
+  then a run whose stores fell behind G3's turnover ended on the `unlink` of a file not yet
+  there): a key enters 0.5.5's LRU when its store completes (`native_connector_l2_adapter.py`,
+  `_demux_loop`, to `eviction_policy/lru.py`): source, not traced; the runner's rule under run
+  order, held by `runner/aeiou/tests/fed.rs` (`no_g3_chunk_is_unlinked_before_its_store_has_run`).
+  **Not matched:** the server counts a chunk's bytes, and gives it its place in the LRU, at that
+  completion too, where the books do both at its submission, so with stores in flight an adapter
+  here reaches 0.8 of its capacity sooner.
 - A wait of the demand (a think time, a tool's, a sub-agent's delay) is cut at W + M (2026-12-29,
   GitHub issue 3): no step starts past it, so nothing issued or judged differs, and the run ends
   with the requests in flight instead of days later.
