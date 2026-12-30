@@ -653,6 +653,44 @@ fn a_root_a_run_is_at_work_on_is_no_other_run_s() {
     assert!(!ok && text.contains("was taken over while it was at work") && !root.join(".aeiou-namespace.json").exists(), "{text}");
 }
 
+/// A root above or below one a run is at work on is not that run's to lose either (RC5 review): a
+/// clean of the outer took the inner's files for leftovers, and a run in a directory of the outer's
+/// took the outer's mark for a dead run's sign.
+#[test]
+fn a_clean_leaves_a_live_run_above_or_below_alone() {
+    let t = crate::common::tmpdir("callouts", "nested");
+    let outer = write(&t, &doc(&[("sync", "run")]));
+    let dir = t.join("inner");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut d = doc(&[("sync", "run")]);
+    d["namespaces"]["w"]["pattern"] = json!("a/b/f.{k}");
+    let inner = write(&dir, &d);
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let clean = |ast: &Path| {
+        let o = aeiou().arg("run").arg(ast).args(["--replicas", "1", "--no-drop-caches", "--clean-namespaces", "--root"]).arg(&root).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    // an earlier run of the outer's, dead: its sign is over the whole of the root
+    std::fs::write(root.join(".aeiou-namespace.started"), "").unwrap();
+    let run = HeldRun::begin(&inner, &root, t.join("go1"));
+    let (ok, text) = clean(&outer);
+    assert!(!ok && text.contains("a/b below its root is in use by `aeiou run` on ") && root.join("a/b/f.0").exists(), "{text}");
+    let (ok, text) = run.end();
+    assert!(ok, "{text}");
+    let (ok, text) = clean(&outer);
+    assert!(ok && !root.join("a").exists(), "{text}");
+    std::fs::remove_file(root.join("f.0")).unwrap();
+    std::fs::remove_file(root.join(".aeiou-namespace.json")).unwrap();
+    let run = HeldRun::begin(&outer, &root, t.join("go2"));
+    std::fs::create_dir_all(root.join("a/b")).unwrap();
+    std::fs::write(root.join("a/b/f.0"), "the outer's").unwrap();
+    let (ok, text) = clean(&inner);
+    assert!(!ok && text.contains("which holds its root, is in use by `aeiou run` on ") && root.join("a/b/f.0").exists(), "{text}");
+    let (ok, text) = run.end();
+    assert!(ok, "{text}");
+}
+
 /// RC3 review: `--write-compress` was refused of an abstract whose every namespace declares its
 /// content, and taken in silence, as another workload, of one whose other namespace is written
 /// no file, as one of directories (IO500's mdtest). What counts is what a `write` names: refused where every

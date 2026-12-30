@@ -1214,7 +1214,8 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   passed, and the flag emptied a root under a live run). A mark whose process is dead is only a
   sign, and is taken over without a word; one of a host this one cannot see is given up by the
   command in the refusal. A run whose mark was taken over by hand while it lived is invalid and
-  writes no manifest. The marks are one file and one link a root, before the gate, where
+  writes no manifest. A live run's root, or a live datagen's, below the one to be emptied is no leftover, and neither is
+  a root inside one that a live run holds: both are refused. The marks are one file and one link a root, before the gate, where
   the mark was written before; after the last op, one read more before each removal.
 - **Ranks.** `--rank r --ranks R` give this host its GPU id range, contiguous blocks of
   `ceil(G / R)`; `--rank-rotate k` makes it run rank `(r + k) mod R`'s range instead. Nothing

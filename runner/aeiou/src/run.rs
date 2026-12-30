@@ -29,7 +29,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{Ast, Node};
-use crate::claim::{self, At, Claim, Leave};
+use crate::claim::{self, At, Claim, Leave, CLAIM};
 use crate::endpoint::{resolved, Place};
 use crate::backend::{errno_is, errno_name, Backend, BackendKind, MmapConsume, MmapMode, MmapStats, OpenFile, ALIGN};
 use crate::coord::{Coordinator, Local};
@@ -3604,11 +3604,18 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
             if !stale.is_empty() {
                 let entries = format!("{} objects, e.g. {}", stale.len(), store.show(&stale[0]));
                 let foreign = stale.iter().find(|k| FOREIGN.iter().any(|(m, _)| **k == *m || k.ends_with(&format!("/{m}"))));
+                for k in &stale {
+                    for sign in [NAMESPACE_STARTED, CLAIM] {
+                        if let Some(at) = k.strip_suffix(sign).filter(|at| at.is_empty() || at.ends_with('/')) {
+                            live_below(name, &At::Key(store.clone(), at.trim_end_matches('/').into()), sign)?;
+                        }
+                    }
+                }
                 let mut signed = false;
                 let (rest, whole) = (rest.trim_matches('/'), rest.trim_matches('/').split('/').count());
                 for n in 0..=whole {
                     let at = rest.split('/').take(n).collect::<Vec<_>>().join("/");
-                    signed = signed || store.get(&payload::join_key(&at, payload::NAMESPACE_MANIFEST_NAME))?.is_some() || marks.sign(At::Key(store.clone(), at))?;
+                    signed = signed || store.get(&payload::join_key(&at, payload::NAMESPACE_MANIFEST_NAME))?.is_some() || marks.sign(name, At::Key(store.clone(), at))?;
                 }
                 judge_leftovers(name, &store.show(rest), &entries, foreign.map(|k| store.show(k)), signed, clean)?;
                 found.push((name, rel, Stale::Keys(store, rest.to_string(), stale)));
@@ -3626,7 +3633,7 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
             let entries = format!("{} entries, e.g. {}", stale.len(), stale[0].display());
             let mut foreign = None;
             for p in &stale {
-                foreign = foreign_manifest(p)?;
+                foreign = foreign_manifest(name, p)?;
                 if foreign.is_some() {
                     break;
                 }
@@ -3635,7 +3642,7 @@ pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, mark
             let top = root.at("");
             let mut signed = false;
             for d in dir.ancestors().take_while(|d| **d == *dir || d.starts_with(&top)) {
-                signed = signed || d.join(payload::NAMESPACE_MANIFEST_NAME).exists() || marks.sign(At::Dir(d.to_path_buf()))?;
+                signed = signed || d.join(payload::NAMESPACE_MANIFEST_NAME).exists() || marks.sign(name, At::Dir(d.to_path_buf()))?;
             }
             judge_leftovers(name, &dir.display().to_string(), &entries, foreign.map(|p| p.display().to_string()), signed, clean)?;
             found.push((name, rel, Stale::Files(stale)));
@@ -3703,9 +3710,23 @@ fn judge_leftovers(name: &str, at: &str, entries: &str, foreign: Option<String>,
     Ok(())
 }
 
-/// The first manifest of `FOREIGN` at `p` or below it. Links are not followed: a delete removes
-/// the link alone.
-fn foreign_manifest(p: &std::path::Path) -> Result<Option<PathBuf>> {
+/// Refuse to take for leftovers of namespace `name` what another command is at work on, by its
+/// claim `file` at `at`.
+fn live_below(name: &str, at: &At, file: &str) -> Result<()> {
+    match claim::in_use(at, file)? {
+        Some(why) => bail!("namespace `{name}`: {} below its root is {why}", at.show_root()),
+        None => Ok(()),
+    }
+}
+
+/// The first manifest of `FOREIGN` at `p` or below it; refused where another command is at work
+/// below it. Links are not followed: a delete removes the link alone.
+fn foreign_manifest(name: &str, p: &std::path::Path) -> Result<Option<PathBuf>> {
+    let claimed = |p: &std::path::Path| match p.file_name().and_then(|n| n.to_str()) {
+        Some(f @ (NAMESPACE_STARTED | CLAIM)) => live_below(name, &At::Dir(p.parent().unwrap_or(p).to_path_buf()), f),
+        _ => Ok(()),
+    };
+    claimed(p)?;
     if p.file_name().is_some_and(|n| FOREIGN.iter().any(|(m, _)| n == *m)) {
         return Ok(Some(p.to_path_buf()));
     }
@@ -3716,6 +3737,7 @@ fn foreign_manifest(p: &std::path::Path) -> Result<Option<PathBuf>> {
     while let Some(d) = dirs.pop() {
         for e in std::fs::read_dir(&d).with_context(|| format!("{}", d.display()))? {
             let e = e?;
+            claimed(&e.path())?;
             if FOREIGN.iter().any(|(m, _)| e.file_name() == *m) {
                 return Ok(Some(e.path()));
             }
@@ -3764,10 +3786,13 @@ impl Marks {
     }
 
     /// Whether a run's mark was at `at`: a root of this run's, before it was marked, or another
-    /// directory above one.
-    fn sign(&self, at: At) -> Result<bool> {
+    /// directory above one, which is refused where that run is at work still.
+    fn sign(&self, name: &str, at: At) -> Result<bool> {
         if let Some((_, c)) = self.0.iter().find(|(_, c)| same_place(c.at(), &at)) {
             return Ok(c.followed());
+        }
+        if let Some(why) = claim::in_use(&at, NAMESPACE_STARTED)? {
+            bail!("namespace `{name}`: {}, which holds its root, is {why}", at.show_root());
         }
         at.has(NAMESPACE_STARTED)
     }

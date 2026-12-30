@@ -1652,3 +1652,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Tests a_root_a_run_is_at_work_on_is_no_other_run_s and
   object::a_prefix_in_use_is_refused fail on 0.10.1's binary, pass now. run_race2.py after: 6 of
   6 pairs, one passes. s3ns.py after: 10 of 10.
+
+## 142. --clean-namespaces deleted the files of a live run above or below its root.
+
+- **Where:** runner/aeiou/src/run.rs foreign_manifest, live_below, Marks::sign
+- **Found by:** Reviewer lifecycle, L5, and its sibling found while fixing: a live run above or
+  below the root
+- **Defect:** --clean-namespaces took the files of a live run in a directory below its root, or
+  in one that holds it, for leftovers and deleted them.
+- **Fix:** A clean looks for claims below its root and above it and is refused where one is
+  live.
+- **Evidence:** Test a_clean_leaves_a_live_run_above_or_below_alone fails on 0.10.1's binary,
+  passes now.
