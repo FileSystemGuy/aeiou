@@ -868,3 +868,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Both files are written after each complete round, with the rounds done and asked for;
   a failure says which rounds stand; the missing summary and a lost host are named
 - **Evidence:** 2 tests failed before (no contest.json), pass after; 28 contest tests passed
+
+## 73. contest.py stopped by TERM, HUP, or Ctrl-C left its mpirun and its aeiou processes running
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py (`stop_on`, `start`, `end`)
+- **Found by:** Each signal sent at each stage (IO500, aeiou, make) of a contest, and sibtools
+  F6 (a)
+- **Defect:** The contest ended and what it had started, on every host, went on loading the
+  storage; Ctrl-C ended in a traceback
+- **Fix:** Each program starts in a session of its own; a stop sends it TERM, KILL after 60 s,
+  waits, names what is left on disk, and exits 128 + the signal; a signal ignored from the start
+  (nohup) stays ignored
+- **Evidence:** 11 test cases failed before (processes still running, or a traceback), pass
+  after; 39 contest tests passed. With the real aeiou stopped mid-arm both ranks wrote reports
+  `interrupted (SIGTERM)`, exit 143, nothing left running. Several real hosts over ssh were not
+  at hand

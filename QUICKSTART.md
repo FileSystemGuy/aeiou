@@ -284,6 +284,8 @@ stopped as soon as they name another number of ranks than asked. The output dire
 range for each arm (written after every round, so a round that fails leaves the finished ones), along with each arm's client CPU on every host. The formula row is IO500's
 formula over that arm's phases: an IO500 score only for the `io500` arm.
 
+Ctrl-C, `SIGTERM`, or `SIGHUP` ends what it started and says which rounds stand and what is left.
+
 Compare the finds apart from the other phases. pfind balances its walk between ranks as it
 goes, while aeiou splits the walk evenly before it starts. Use `--mode extended` for the
 extended mode, and `--arms io500,aeiou` to leave an arm out.

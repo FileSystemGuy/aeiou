@@ -41,10 +41,12 @@ import pathlib
 import re
 import shlex
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -78,6 +80,40 @@ FIND = {"find": "fwfind", "find-easy": "fefind", "find-hard": "fhfind"}
 
 class Refused(Exception):
     pass
+
+
+class Stopped(BaseException):
+    """A signal took the contest: raised where it stands, so that each `finally` ends and removes what it started."""
+
+
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+STOP_S = 60                  # from TERM to KILL: aeiou stops its ranks on every host and writes its report
+
+
+def stop_on(signum, _frame):
+    for s in STOPS:
+        signal.signal(s, signal.SIG_IGN)          # one stop is enough: a second must not break the ending
+    raise Stopped(signum)
+
+
+def start(argv, cwd, log):
+    """`argv` in a session of its own: a terminal's Ctrl-C reaches the contest alone, which ends it (`end`)."""
+    return subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def end(procs):
+    """Ends those of `procs` that still run, each with what it started here: TERM, and KILL after STOP_S. (`mpirun` ends its
+    ranks on the other hosts, and rank 0's aeiou the others'.)"""
+    procs = [p for p in procs if p.poll() is None]
+    until = time.monotonic() + STOP_S
+    for p in procs:
+        os.killpg(p.pid, signal.SIGTERM)
+    for p in procs:
+        try:
+            p.wait(max(0, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
 
 
 # ---- IO500's side -----------------------------------------------------------------------------
@@ -183,9 +219,13 @@ def patch_io500(src, dst, make="make"):
     for rel, line in VERIFY.items():
         p = dst / rel
         p.write_text(p.read_text().replace(line, ""))
-    r = subprocess.run([make], cwd=dst, capture_output=True, text=True)
-    if r.returncode != 0 or not (dst / "io500").is_file():
-        raise Refused(f"building the unverified IO500 in {dst} failed ({make}):\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+    p = start([make], dst, subprocess.PIPE)
+    try:
+        said = p.communicate()[0].decode(errors="replace")
+    finally:
+        end([p])
+    if p.returncode != 0 or not (dst / "io500").is_file():
+        raise Refused(f"building the unverified IO500 in {dst} failed ({make}):\n{said[-4000:]}")
     stamp.write_text(h.hexdigest())
     return dst / "io500"
 
@@ -257,11 +297,15 @@ def is_local(host):
     return host in ("localhost", "127.0.0.1", socket.gethostname(), socket.getfqdn())
 
 
+# no prompt, ever; a host that is not there said in seconds, and one lost in an arm within five minutes, not waited for
+SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=10")
+
+
 def on(host, argv):
-    """`argv` to run on `host`: itself here, else under ssh in batch mode (no prompt, ever)."""
+    """`argv` to run on `host`: itself here, else under ssh in batch mode."""
     if is_local(host):
         return list(argv)
-    return ["ssh", "-o", "BatchMode=yes", host, " ".join(shlex.quote(a) for a in argv)]
+    return ["ssh", *SSH, host, " ".join(shlex.quote(a) for a in argv)]
 
 
 def cpu_seconds(host):
@@ -513,7 +557,7 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         (rdir / "config.ini").write_text(ini_text(c))
         argv = mpirun(args, hosts, args.ranks_per_host, [str(binaries[arm]), str(rdir / "config.ini"), *mode])
         with open(rdir / "stdout.txt", "w") as log:
-            p = subprocess.Popen(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT)
+            p = start(argv, args.workdir, log)
             try:
                 while p.poll() is None:
                     check_ranks(arm, rdir / "results", asked)      # in its first seconds, not after its hours
@@ -522,9 +566,7 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
                     except subprocess.TimeoutExpired:
                         pass
             finally:
-                if p.poll() is None:
-                    p.terminate()                                  # the launcher ends its ranks
-                    p.wait()
+                end([p])
         if p.returncode != 0:
             raise Refused(f"{arm}: {' '.join(argv)} exited {p.returncode} (its output: {rdir / 'stdout.txt'})")
         check_ranks(arm, rdir / "results", asked)
@@ -543,12 +585,13 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         cmds = aeiou_commands(args, hosts, args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json", params,
                               datadir, rdir / "run", hooks)
         procs = []
-        for i, argv in enumerate(cmds):
-            log = open(rdir / f"rank-{i}.log", "w")
-            procs.append((subprocess.Popen(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT), log))
-        codes = [p.wait() for p, _ in procs]
-        for _, log in procs:
-            log.close()
+        try:
+            for i, argv in enumerate(cmds):
+                with open(rdir / f"rank-{i}.log", "w") as log:
+                    procs.append(start(argv, args.workdir, log))
+            codes = [p.wait() for p in procs]
+        finally:
+            end(procs)
         if any(codes):
             raise Refused(f"aeiou: exited {codes} (its output: {rdir}/rank-*.log)")
         report = json.loads(next(rdir.glob("run-*/report.json")).read_text())
@@ -670,6 +713,9 @@ def main(argv=None):
     hosts = [h for h in a.hosts.split(",") if h]
     extended = a.mode == "extended"
     rounds, at, datadir = [], None, None
+    before = {}
+    if threading.current_thread() is threading.main_thread():
+        before = {s: signal.signal(s, stop_on) for s in STOPS if signal.getsignal(s) is not signal.SIG_IGN}     # nohup's stays ignored
     try:
         cfg = read_ini(a.config)
         datadir = pathlib.Path(datadir_of(cfg))
@@ -708,6 +754,14 @@ def main(argv=None):
         if at:
             print(f"contest.py: {stands(len(rounds), at, a.out, datadir)}", file=sys.stderr)
         return 1
+    except Stopped as e:
+        print(f"contest.py: stopped by {signal.Signals(e.args[0]).name}", file=sys.stderr)
+        if at:
+            print(f"contest.py: {stands(len(rounds), at, a.out, datadir)}", file=sys.stderr)
+        return 128 + e.args[0]
+    finally:
+        for s, h in before.items():
+            signal.signal(s, h)
 
 
 if __name__ == "__main__":

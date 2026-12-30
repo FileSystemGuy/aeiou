@@ -16,6 +16,7 @@ import random
 import re
 import runpy
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -2784,8 +2785,9 @@ def test_contest_launches_every_host_without_a_prompt(tmp_path):
                     "--endpoint", "io500_results=/data.results", "--results", "/out/run", "--no-drop-caches"]]
     two = c.aeiou_commands(a, ["localhost", "n2"], "s.ast.json", "p.json", "/data dir", "/out/run", ["--hook", "drop_caches=sudo -n x"])
     assert two[0][-6:] == ["--ranks", "2", "--rank", "0", "--coordinator", "localhost:7744"]
-    assert two[1][:4] == ["ssh", "-o", "BatchMode=yes", "n2"] and "'/data dir'" in two[1][4] and "'drop_caches=sudo -n x'" in two[1][4]
-    assert two[1][4].endswith("--rank 1 --coordinator localhost:7744")
+    assert two[1][:3] == ["ssh", "-o", "BatchMode=yes"] and two[1][-2] == "n2" and "'/data dir'" in two[1][-1] and "'drop_caches=sudo -n x'" in two[1][-1]
+    assert {"ConnectTimeout=20", "ServerAliveInterval=30"} < set(two[1])
+    assert two[1][-1].endswith("--rank 1 --coordinator localhost:7744")
     cpu = c.cpu_seconds("localhost")
     assert cpu["user"] > 0 and cpu["system"] >= 0
 
@@ -3380,6 +3382,83 @@ def test_contest_names_an_arm_that_left_no_summary_or_a_host_it_lost(tmp_path, m
     monkeypatch.setattr(c, "on", lambda host, argv: ["sh", "-c", "echo gone >&2; exit 255"])
     with pytest.raises(c.Refused, match="n2: its CPU time cannot be read: gone"):
         c.cpu_seconds("n2")
+
+
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGHUP", "SIGINT"])
+@pytest.mark.parametrize("at", ["io500", "aeiou", "make"])
+def test_contest_stopped_by_a_signal_ends_what_it_started(tmp_path, sig, at):
+    """TERM, HUP, or INT to contest.py left its mpirun and its aeious running on the storage, and INT was a traceback
+    (RC5): each is ended first, with TERM, which aeiou answers by writing its report; one that will not end is killed."""
+    sig = getattr(signal, sig)
+    src = tmp_path / "io500"
+    _fake_io500(src)
+    hold = f"trap 'echo ended >> {tmp_path}/ended; exit 1' TERM; echo $$ >> {tmp_path}/pids; while :; do sleep 0.05; done"
+    held = lambda name, first="": f"#!/bin/sh\n{first}{hold if name == at else ''}\n"
+    say = ("r=$(dirname $1)/results; mkdir -p $r\n" +
+           "".join(f"printf '%s' '{t}' > $r/{n}\n" for n, t in {**RESULTS, "result_summary.txt": ""}.items()))
+    for p, text in ((src / "io500", held("io500", say)), (tmp_path / "mpirun", FAKE_MPIRUN), (tmp_path / "aeiou", held("aeiou", '[ "$1" = --version ] && exit\n')),
+                    (tmp_path / "make", held("make", "touch io500; "))):
+        p.write_text(text)
+        p.chmod(0o755)
+    (tmp_path / "x.ini").write_text(f"[global]\ndatadir = {tmp_path / 'data'}\n")
+    out = _apart_from(tmp_path)
+    p = None
+    try:
+        # two local names, so two aeious; a rank each, RESULTS' two
+        p = subprocess.Popen([sys.executable, str(CONTEST), "--io500", str(src), "--config", str(tmp_path / "x.ini"), "--aeiou", str(tmp_path / "aeiou"),
+                              "--ranks-per-host", "1", "--hosts", "localhost,127.0.0.1", "--coordinator-port", str(_free_port()), "--mpirun",
+                              str(tmp_path / "mpirun"), "--make", str(tmp_path / "make"), "--arms", "io500,io500-unverified,aeiou" if at == "make" else "io500,aeiou",
+                              "-o", str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                             preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)])
+        n = 2 if at == "aeiou" else 1
+        pids = tmp_path / "pids"
+        until = time.monotonic() + 60
+        while not (pids.exists() and len(pids.read_text().split()) == n) and p.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        p.send_signal(sig)
+        try:
+            said = p.communicate(timeout=60)[1]
+        finally:
+            left = []
+            for pid in map(int, pids.read_text().split() if pids.exists() else ()):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    left.append(pid)
+                except ProcessLookupError:
+                    pass
+        assert not left, f"still running after the contest: {left}"
+        assert p.returncode == 128 + sig, said
+        assert f"stopped by {sig.name}" in said and "Traceback" not in said, said
+        assert (at == "make") is not ("no round was finished" in said), said
+        assert (tmp_path / "ended").read_text().split() == ["ended"] * n
+    finally:
+        if p and p.poll() is None:
+            p.kill()
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def test_contest_leaves_a_signal_its_caller_ignores(tmp_path, monkeypatch):
+    """Under `nohup` SIGHUP is ignored, and stays so: the terminal's end must not stop the contest."""
+    seen, was = [], signal.getsignal(signal.SIGHUP)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        c = _contest()
+        monkeypatch.setattr(c, "read_ini", lambda p: seen.extend(signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM)) or 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            c.main(["--io500", "x", "--config", "x", "--aeiou", "x", "--ranks-per-host", "1", "-o", str(tmp_path / "o")])
+        assert seen == [signal.SIG_IGN, c.stop_on] and signal.getsignal(signal.SIGTERM) is not c.stop_on
+    finally:
+        signal.signal(signal.SIGHUP, was)
+
+
+def test_contest_kills_what_will_not_end(tmp_path):
+    c = _contest()
+    c.STOP_S = 0.2
+    p = c.start(["sh", "-c", "trap '' TERM; echo on; while :; do sleep 0.05; done"], None, subprocess.PIPE)
+    assert p.stdout.readline() == b"on\n"
+    c.end([p])
+    assert p.returncode == -signal.SIGKILL
+    p.stdout.close()
 
 
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
