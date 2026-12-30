@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import resource
+import shutil
 import signal
 import subprocess
 import sys
@@ -1317,6 +1318,29 @@ def test_a_key_or_a_closed_terminal_ends_what_all_started(node, how):
         assert p.wait(timeout=60) == 143 and not _left(tmp), _left(tmp)
     finally:
         _sh(env, "stop")
+
+
+@pytest.mark.parametrize("sh", [x for x in ("dash", "bash") if shutil.which(x)])
+@pytest.mark.parametrize("tool, cmd", [("nvidia-smi", "check"), ("df", "check"), ("tar", "pack")])
+def test_ctrl_c_ends_the_command_that_is_looked_at_and_b200_sh_at_once(node, sh, tool, cmd):
+    """Started in the background to be given a time, a command ignores Ctrl-C: a hung `nvidia-smi` kept the check waiting
+    for its output for ever, its limit gone with the shell that kept it, and `pack` left its tar at work, alone."""
+    tmp, env = node
+    (tmp / "out").mkdir()
+    (tmp / "path" / tool).write_text('#!/bin/sh\necho $$ > %s/hung\nexec sleep 45\n' % tmp)
+    (tmp / "path" / tool).chmod(0o755)
+    p = subprocess.Popen([sh, str(SH), cmd], env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end = time.monotonic() + 60
+    while not (tmp / "hung").exists() or not (tmp / "hung").read_text():
+        assert p.poll() is None and time.monotonic() < end
+        time.sleep(0.05)
+    time.sleep(0.5)
+    pid = int((tmp / "hung").read_text())
+    (tmp / "path" / tool).write_text("#!/bin/sh\nexec /usr/bin/%s \"$@\"\n" % tool)      # the packing after it is well
+    t0 = time.monotonic()
+    os.killpg(p.pid, signal.SIGINT)
+    assert p.wait(timeout=100) == 143
+    assert not os.path.exists("/proc/%d" % pid) and time.monotonic() - t0 < 30, time.monotonic() - t0
 
 
 def test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too(node):

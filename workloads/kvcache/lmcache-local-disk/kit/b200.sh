@@ -101,9 +101,12 @@ x() { say "run: $*"; [ "$DRY" = 1 ] || bound "$STEP_S" "$@"; }
 # `nvidia-smi` for ever, and a day's phases behind it. Its exit status, or 124 when ended: asked first (TERM, to it
 # alone: aeiou-launch ends its hosts' processes then), all under it after 20 s, and not waited for when even that does not
 # end it. With GROWS, a file, the time begins again whenever that file has grown
-HUNG=; GROWS=
+HUNG=; GROWS=; PHASE=
 bound() { # SECONDS COMMAND...
     lim=${HANG_S:-$1}; shift
+    # in a $(...) or a pipe, and not in a phase, which `halt` ends: a key ends that shell and not COMMAND, started with
+    # the key's signal ignored, which ran on without its limit and held the $(...) open
+    read -r me _ < /proc/self/stat; [ "$me" = $$ ] || [ -n "$PHASE" ] || trap cut TERM INT HUP QUIT
     "$@" &
     HUNG=$!; be=$(born $HUNG); t1=$(date +%s); size=; nap=0.02
     while [ -n "$be" ] && [ "$(born $HUNG)" = "$be" ]; do
@@ -126,6 +129,7 @@ bound() { # SECONDS COMMAND...
     wait $HUNG; r1=$?; HUNG=
     return $r1
 }
+cut() { trap "" TERM INT HUP QUIT; [ -z "$HUNG" ] || end_all "$HUNG"; exit 143; }    # ended by a signal, with what is at work
 is_dir() { bound 60 env test -d "$1"; }                      # DIR: there, and its file system answers
 die() { say "error: $*"; exit 1; }
 fail() { say "check: $*"; bad=1; }
@@ -373,7 +377,7 @@ begin() {
     fi
 }
 work() { # COMMAND...: in the background, waited for
-    "$@" &
+    { PHASE=1; "$@"; } &
     w=$!
     if [ "$DRY" != 1 ] && ! note "$OUT/work.pid" $w; then
         end_all $w; say "OUT ($OUT) cannot be written: is it full? The phase is ended"
@@ -860,6 +864,7 @@ status() {
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+[ "$cmd" = _stack ] || trap cut TERM INT HUP QUIT   # until `begin` sets its own; for `pack` and `stop`, this is it
 [ "$cmd" != plan ] || DRY=1
 case "$DRY" in 0|1) ;; *) echo "b200.sh: DRY is '$DRY': 1 to say what would run and run nothing, or 0" >&2; exit 2 ;; esac
 if [ "$DRY" = 1 ]; then                             # nothing run, so nothing marked done in the real OUT

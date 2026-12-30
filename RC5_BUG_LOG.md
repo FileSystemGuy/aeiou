@@ -1806,3 +1806,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The larger corpus is kept too, and said to be.
 - **Evidence:** state::a_state_is_reset_beside_a_dataset, its last part: `is not empty (10
   entries)` without the fix; passes, a --subset run after it included.
+
+## 155. Ctrl-C in b200.sh's check waited for a hung command for ever, and `pack` left its tar at work.
+
+- **Where:** kit/b200.sh (bound, work, cut)
+- **Found by:** Review of 56f1b17d: Ctrl-C sent to a stand-in under dash and bash
+- **Defect:** `bound` starts each command in the background and waits; inside `$(...)` or a
+  pack, a signal ended the waiting shell's parent alone or waited for the command: Ctrl-C in the
+  check waited for a hung nvidia-smi or df as long as it hung, and a stopped pack left its tar
+  at work.
+- **Fix:** The subshell that waits has its own trap: it ends the command and exits 143.
+- **Evidence:** Six tests (dash, bash; nvidia-smi, df, tar): 6 failed before (95 s), 6 pass
+  after (3.4 s).
