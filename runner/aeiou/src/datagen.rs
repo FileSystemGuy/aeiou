@@ -2068,6 +2068,11 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 return Err(e);
             }
         };
+        // caught before the gate is said to have opened: a signal between the two ended this host
+        // alone, by the signal's default (RC3)
+        if opts.sigint {
+            crate::run::catch_stop_signals();
+        }
         writeln!(log, "start gate: {} host(s) ready ({})", names.len(), names.join(", "))?;
         log.flush()?;
         if rank != 0 {
@@ -2088,6 +2093,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let over = AtomicBool::new(false);
     let mut parts: BTreeMap<i64, Value> = BTreeMap::new();
+    let mut verdict = None;
     let mut written = Vec::new();
     let phase: Result<()> = std::thread::scope(|s| {
         let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
@@ -2179,8 +2185,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     // the last note, so rank 0's manifests do not wait a window for this rank
                     h.tcp.progress(&progress_doc(plans, &watch, remote))?;
                     h.tcp.done(&mine)?;
-                    if let Some(server) = h.server {
-                        parts = server.gathered().context("gathering every rank's part")?;
+                    match h.server {
+                        Some(server) => parts = server.gathered().context("gathering every rank's part")?,
+                        // rank 0's verdict, waited for here, while Ctrl-C on this host is still
+                        // watched for: the others may write for long yet (RC3); the last note is sent
+                        None => {
+                            let _ = stop.send(());
+                            verdict = Some(h.tcp.result());
+                        }
                     }
                 }
             }
@@ -2203,7 +2215,12 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     if stopped_short(&parts) {
         halt.store(true, Ordering::Relaxed);
     }
-    let halted = halt.load(Ordering::Relaxed);
+    let halted = match (&verdict, hosts) {
+        // a host other than rank 0: the datagen ended as rank 0 says, whatever this host's watch
+        // saw, and one stopped by Ctrl-C on any host is stopped here too (RC3)
+        (Some(Ok((ok, ..))), Some(h)) => !ok && h.tcp.halted(),
+        _ => halt.load(Ordering::Relaxed),
+    };
     if let Some(reason) = hosts.and_then(|h| h.tcp.abort_reason()).filter(|_| halted) {
         // stopped because another host failed (or the coordinator went away): a failure, so
         // its reason and exit 1, not a Ctrl-C's 130; rank 0's own gathering fails the same way
@@ -2236,16 +2253,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             if let Some(server) = hosts.and_then(|h| h.server) {
                 server.finish(false, 0, Some("stopped".into()));
             }
-        } else if let Some(h) = hosts {
-            let _ = h.tcp.result();
         }
         writeln!(log, "{msg}")?;
         log.flush()?;
         return Err(Stopped(msg).into());
     }
     let wrote_manifest = rank == 0;
-    if let (Some(h), false) = (hosts, wrote_manifest) {
-        let (ok, _, error) = h.tcp.result()?;
+    if let Some(verdict) = verdict {
+        let (ok, _, error) = verdict?;
         if !ok {
             bail!("{}", error.unwrap_or_else(|| "rank 0 failed".into()));
         }

@@ -714,3 +714,14 @@ user has accepted it.
   saw.
 - **Fix:** The write's failure is not a message.
 - **Evidence:** The text in the launcher's output before, none after.
+
+## 75. Ctrl-C on a datagen's host that had done its share did nothing
+
+- **Where:** `runner/aeiou/src/datagen.rs`, the watch and the wait for the verdict;
+  `tests/hosts.rs`.
+- **Found by:** SIGINT to each host at each stage.
+- **Defect:** Its watch had ended with its share, so every host went on and exited 0; and a
+  finished host exited 1, not 130, when another was stopped.
+- **Fix:** The watch lasts until rank 0's verdict, and a stop on one host is a stop on all.
+- **Evidence:** `left: Some(0) right: Some(130)` before; 130 on both, whichever is signalled,
+  after.

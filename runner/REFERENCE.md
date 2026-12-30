@@ -1470,7 +1470,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   blocks; an object upload in progress is finished); each rank flushes, sends its last note
   and `Done`; rank 0 gathers every rank (one whose connection drops counts as stopped),
   writes the manifests once more with `progress.stopped`, prints that every rank stopped, and
-  every rank exits 130 (`datagen::Stopped`; 143 the rank a `SIGTERM` reached). The second
+  every rank exits 130 (`datagen::Stopped`; 143 the rank a `SIGTERM` reached), one that had
+  done its share and waited for the others too, on which a signal stops every host as on any
+  (2026-12-29, RC3: it did nothing there, and one elsewhere ended that rank with 1). The second
   signal calls `_exit` with the first's status. The
   manifest written on a failure's way out holds `stopped` too. Writers stopped by another
   host's failure (the coordinator's `Stop`) are a failure, not a Ctrl-C: the rank reports

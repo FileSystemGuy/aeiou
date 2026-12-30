@@ -3,6 +3,7 @@
 // not twelve (CI, 2026-10-07).
 mod common;
 mod coord;
+mod hosts;
 mod cov_c2;
 mod cov_c3;
 mod capture;
