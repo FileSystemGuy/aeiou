@@ -683,7 +683,7 @@ pack_results() {
     redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     tar_results() { cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
-        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl' "$(basename "$OUT")"; }
+        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl*' "$(basename "$OUT")"; }
     GROWS=$part; bound 1800 tar_results; r2=$?; GROWS=
     [ $r2 = 0 ] &&
         mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&

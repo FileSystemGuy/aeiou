@@ -1440,7 +1440,7 @@ def test_the_corpus_of_an_earlier_try_is_not_packed_and_no_run_is_left_out_for_o
     """Gigabytes in the small tarball after each phase; and an OUT whose own name ends in `corpus` lost every run.jsonl."""
     tmp, env = node
     env["OUT"] = str(tmp / "my-corpus")
-    for d, f in (("corpus", "traces.jsonl"), ("try-1-corpus", "traces.jsonl"), ("try-1-corpus", "trace.jsonl"), ("floor-1", "run.jsonl"), ("floor-corpus-1", "run.jsonl")):
+    for d, f in (("corpus", "traces.jsonl"), ("try-1-corpus", "traces.jsonl"), ("try-1-corpus", "trace.jsonl"), ("try-2-corpus", "trace.jsonl.part"), ("floor-1", "run.jsonl"), ("floor-corpus-1", "run.jsonl")):
         (tmp / "my-corpus" / d).mkdir(parents=True, exist_ok=True)
         (tmp / "my-corpus" / d / f).write_text("x")
     (tmp / "my-corpus" / "run.jsonl").write_text("x")

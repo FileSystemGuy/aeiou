@@ -1829,3 +1829,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A name of its own.
 - **Evidence:** The test failed before on that message, passes after with the other run's report
   kept.
+
+## 157. a corpus phase ended at work left its half-made trace in the small results.
+
+- **Where:** kit/b200.sh (pack_results)
+- **Found by:** Review: read_agentx.py's new OUT.part (1a80a30d) against the packing (f08854e7)
+- **Defect:** A corpus phase ended at work leaves trace.jsonl.part, gigabytes, which the packing
+  did not know: it went into the small tarball after every later phase.
+- **Fix:** trace.jsonl* is left out.
+- **Evidence:** The test failed before (the file in the tarball), passes after.
