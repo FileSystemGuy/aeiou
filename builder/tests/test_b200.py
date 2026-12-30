@@ -152,7 +152,8 @@ def test_a_run_sends_each_request_when_its_waits_are_over_and_judges_the_window(
     assert reqs[1]["issue"] >= reqs[0]["end"] + 1.5 and all(r["err"] is None and r["ttft"] is not None for r in reqs)
     # the last answer ends the run: a request due past W + M is never sent, so its time is not waited for (2.5 s more)
     assert took < reqs[1]["end"] + 1.5
-    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0, judged_without_ttft=0) and summ["ttft"]["n"] == 1
+    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0, judged_without_ttft=0,
+                                   late_max_s=max(r["late"] for r in reqs)) and summ["ttft"]["n"] == 1
     p0, p1 = (b["prompt"] for _, b in engine.seen)
     assert p1[:100] == p0 and len(p0) == 100 and len(p1) == 150     # the shared blocks send the same tokens
     assert all(b["stream"] and b["ignore_eos"] and b["model"] == "m" for _, b in engine.seen)
@@ -179,7 +180,7 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     (tmp_path / "run.jsonl.metrics").write_text("an earlier run's\n")
     stop = threading.Event()
     threading.Timer(0.3, stop.set).start()
-    load.sample_metrics([engine.url + "/metrics"], 0.1, str(tmp_path / "run.jsonl.metrics"), stop)
+    load.sample_metrics([engine.url + "/metrics"], 0.1, str(tmp_path / "run.jsonl.metrics"), stop, time.monotonic())
     assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
 
 
@@ -191,20 +192,20 @@ def test_a_request_the_run_no_longer_waits_for_has_one_row_and_it_says_unfinishe
     import types
     d = object.__new__(load.Load)
     d.a, d.out = types.SimpleNamespace(url="", model="", timeout=1, drain_s=0, seed=1, vocab=5000), io.StringIO()
-    d.W, d.HWM, d.mine, d.heap, d.fed = 0, 0.2, [], [], True
+    d.W, d.HWM, d.mine, d.heap = 0, 0.2, [], []
     d.cv, d.wlock = threading.Condition(), threading.Lock()
     d.over, d.left, d.frags, d.shared = False, {0: 3}, {0: {}}, {}
-    d.counts = dict(sessions=1, issued=3, not_sent=0, errors=0, judged_without_ttft=0)
+    d.counts = dict(sessions=1, issued=3, not_sent=0, errors=0, judged_without_ttft=0, late_max_s=0)
     one = dict(s=0, g=0, tok=1, out=1, succ=[], need=0, ready=0)
-    d.rec = {(0, i): dict(one, id=i, keys=array.array("q", [1])) for i in range(3)}
-    d.inflight = {(0, 0): [0.05, 0.1], (0, 1): [0.06, None], (0, 2): [0.3, None]}        # the last not judged
+    d.rec = {(0, i): dict(one, id=i, keys=array.array("q", [1])) for i in range(4)}
+    d.inflight = {(0, 0): [0.05, 0.1], (0, 1): [0.06, None], (0, 2): [0.3, None], (0, 3): [None, None]}     # not judged; not sent yet
     monkeypatch.setattr(load, "stream", lambda *a, **k: (0.1, 0.1, None, None))
-    counts = d.run()
-    assert (counts["unfinished"], counts["judged_without_ttft"], counts["errors"]) == (3, 1, 0)
+    counts = d.run(time.monotonic())
+    assert (counts["unfinished"], counts["judged_without_ttft"], counts["errors"], counts["not_sent"]) == (3, 1, 0, 1)
     rows = [json.loads(x) for x in d.out.getvalue().splitlines()]
     assert [(r["id"], r["issue"], r["ttft"], r["end"], r["judged"], r["unfinished"], r["err"]) for r in rows] == \
         [(0, 0.05, 0.1, None, True, True, None), (1, 0.06, None, None, True, True, None), (2, 0.3, None, None, False, True, None)]
-    d.send((0, 0), 0.05)
+    d.send((0, 3), 0.05)
     assert len(d.out.getvalue().splitlines()) == 3
 
 
@@ -287,11 +288,44 @@ def test_a_judged_request_unfinished_at_the_end_is_missing_only_without_its_firs
         assert ("no time to first token" in r.stderr) == (first is None)
 
 
+@pytest.mark.parametrize("procs", [1, 2])
+def test_every_session_is_drawn_before_the_clock_starts(load, engine, monkeypatch, tmp_path, procs):
+    """A session of the corpus takes up to a minute to draw: its first request is not late by it, no reply is timed
+    beside it, and the run says how late its latest request was."""
+    _session(monkeypatch, load)
+    quick = load.heldout.point_session
+    monkeypatch.setattr(load.heldout, "point_session", lambda *a, **k: (time.sleep(4), quick(*a, **k))[1])
+    fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
+    fit.write_text(json.dumps({"trees": [0]}))
+    t0 = time.monotonic()
+    assert load.main(["run", "--params", str(_params(tmp_path, sessions_copy=procs)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                      "--vocab", "5000", "--metrics-every", "0.2", "--procs", str(procs), "-o", str(out)]) == 0
+    head, *rows, summ = [json.loads(x) for x in out.read_text().splitlines()]
+    assert head["sessions"] == procs and engine.seen[0][0] - t0 >= 4
+    assert all(r["issue"] < 3 for r in rows if r["id"] == 0)         # due at 0 s
+    assert summ["summary"]["late_max_s"] == max(r["late"] for r in rows) and all(r["late"] >= 0 for r in rows)
+    first = float(re.search(r"# t=([\d.]+)", (tmp_path / "run.jsonl.metrics").read_text()).group(1))
+    assert first < 3                                                # the samples are on the run's clock
+    assert load.main(["summary", str(out)]) == 0
+
+
+def test_a_process_that_dies_drawing_its_sessions_ends_the_load_before_anything_is_sent(load, engine, monkeypatch, tmp_path):
+    _session(monkeypatch, load)
+    me = os.getpid()
+    monkeypatch.setattr(load.Load, "draw", lambda self: os._exit(1) if 1 in self.mine and os.getpid() != me else time.sleep(0))
+    fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
+    fit.write_text(json.dumps({"trees": [0]}))
+    with pytest.raises(SystemExit, match="ended as it drew"):
+        load.main(["run", "--params", str(_params(tmp_path, sessions_copy=2)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                   "--vocab", "5000", "--metrics-every", "0", "--procs", "2", "-o", str(out)])
+    assert not engine.seen and load.rows_of(out) == []
+
+
 def test_a_process_of_the_load_that_dies_leaves_the_count_of_missing_requests_unknown(load, engine, monkeypatch, tmp_path):
     """Its requests in flight are in no row: the p99 is then a lower bound, not one that meets the SLA."""
     _session(monkeypatch, load)
     run, me = load.Load.run, os.getpid()
-    monkeypatch.setattr(load.Load, "run", lambda self, t0=None: os._exit(1) if 1 in self.mine and os.getpid() != me else run(self, t0))
+    monkeypatch.setattr(load.Load, "run", lambda self, t0: os._exit(1) if 1 in self.mine and os.getpid() != me else run(self, t0))
     fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
     fit.write_text(json.dumps({"trees": [0]}))
     assert load.main(["run", "--params", str(_params(tmp_path, sessions_copy=2)), "--seed", "1", "--fit", str(fit), "--url", engine.url,

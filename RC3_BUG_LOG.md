@@ -813,3 +813,13 @@ user has accepted it.
   reported, and no median with the reason when the batch was not whole.
 - **Evidence:** 1,024 open at once, 63.3 ms reported and 62.95 by that engine's own log, after.
   No GPU has run it.
+
+## 85. `b200_load.py` drew the corpus's sessions while it timed the engine's replies
+
+- **Where:** `b200_load.py`, `Load`.
+- **Found by:** The draw of the corpus's largest sessions timed.
+- **Defect:** Up to 46 s of Python in the process that stamps first tokens, against a lead of 20
+  s: sessions began late, and a first token read up to 0.4 s late.
+- **Fix:** All are drawn before the clock starts, and the summary gives the largest lateness.
+- **Evidence:** The first request late by a slowed draw's 4 s before, on time after. The engine
+  waits some minutes for the draw.

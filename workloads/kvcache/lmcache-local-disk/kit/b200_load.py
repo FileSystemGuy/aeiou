@@ -25,23 +25,28 @@ A prompt is the request's blocks of 64 tokens, each block's tokens drawn from it
 the session, the two shared prefixes by their place, as `point` keys them), cut to the request's tokens, so two requests
 that share blocks send the same tokens and vLLM's prefix cache and LMCache see the session's reuse. A reply is asked for
 with `max_tokens` the request's `out` and `ignore_eos`, streamed: the time to first token is from the request's send to
-the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request sent, after a header
-line, and a summary line last; a request still replying when the run ended has `unfinished` true and no `end`; with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is
-written every so many seconds beside OUT, `OUT.metrics`. The sessions are shared among `--procs` processes on one
-clock, each session whole in one (no request waits for another session's): in one Python process the reading of the
-other requests' streams added 0.1 to 0.2 s to a first token at p99 at the case's 170 streams (2026-12-29).
+the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request sent, after a
+header line, and a summary line last; a request still replying when the run ended has `unfinished` true and no `end`;
+with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is written every so many seconds beside
+OUT, `OUT.metrics`. The sessions are shared among `--procs` processes on one clock, each session whole in one (no
+request waits for another session's): in one Python process the reading of the other requests' streams added 0.1 to 0.2
+s to a first token at p99 at the case's 170 streams (2026-12-29). Every session is drawn before the clock starts (the
+corpus's largest takes most of a minute, and its first request was late by it, in the process that times the others'
+tokens), for the corpus's sessions at the Scout case a few minutes, about 3 GB of block keys over the processes, and at
+most some 2 GB in each as it draws. A request's `late` is how long after its time it was sent, the summary's
+`late_max_s` the most.
 
 `compute`: vLLM alone (no LMCache), its prefix cache on, one request at a time: each length's prefill (a prompt of new
 tokens, one output token), each context's prefill of new tokens after it (the context sent first and held in G1), and
-each batch's decode; the prefill fitted as the case states it,
-a + b·n + c·n·(k + n/2) for n new tokens after k held, by least squares, and the decode's time a token by batch, beside
-the case's own values when `--params` is given. A batch's requests are shared among `--procs` processes (one Python
-process cannot read 1,024 streams as fast as they come, and had 226 of them open at most, 2026-12-29) and the decode is
-timed only while every one of them streams, from the last first token to the first last one: each request's tokens in
-that time, counted by the server's own running usage (vLLM joins tokens into one event for a reader that lags), and the
-median over the requests of the time a token. The replies are 256 tokens and one more a request of the batch, and are
-asked for again twice and four times as long when that left fewer than 32 tokens of the full batch; when it still did,
-or a request failed, `median_ns` is null and `why` says so. `open_at_once` is the most requests that streamed together.
+each batch's decode; the prefill fitted as the case states it, a + b·n + c·n·(k + n/2) for n new tokens after k held, by
+least squares, and the decode's time a token by batch, beside the case's own values when `--params` is given. A batch's
+requests are shared among `--procs` processes (one Python process cannot read 1,024 streams as fast as they come, and
+had 226 of them open at most, 2026-12-29) and the decode is timed only while every one of them streams, from the last
+first token to the first last one: each request's tokens in that time, counted by the server's own running usage (vLLM
+joins tokens into one event for a reader that lags), and the median over the requests of the time a token. The replies
+are 256 tokens and one more a request of the batch, and are asked for again twice and four times as long when that left
+fewer than 32 tokens of the full batch; when it still did, or a request failed, `median_ns` is null and `why` says so.
+`open_at_once` is the most requests that streamed together.
 
 `summary`: each file's and the files' pooled judged time to first token, p50, p90, p99, and the p99's 95 % upper bound
 (`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share. A judged request with no
@@ -54,6 +59,7 @@ said so, that may show the SLA missed but never met.
 import argparse
 import array
 import ctypes
+import gc
 import heapq
 import http.client
 import itertools
@@ -174,10 +180,8 @@ def overrides(sets):
 
 
 class Load:
-    """One run's requests on the run's clock: sessions activated as their arrival nears, each request sent when its
-    waits are over, its successors released when it ends."""
-
-    LEAD = 20.0                                     # seconds before its arrival a session is drawn
+    """One run's requests: the sessions drawn (`draw`), then on the run's clock each request sent when its waits are
+    over, its successors released when it ends."""
 
     def __init__(self, a, P, D, corpus, out):
         self.a, self.P, self.D, self.corpus, self.out = a, P, D, corpus, out
@@ -188,9 +192,9 @@ class Load:
         self.mine = sorted(range(self.ARR), key=lambda s: self.same[s][0])     # this process's sessions, by arrival
         self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
         self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
-        self.inflight, self.fed, self.t0 = {}, False, None         # in flight: [sent, seconds to the first token]
+        self.inflight, self.t0 = {}, None           # in flight: [sent (None: not yet), seconds to the first token]
         self.over = False                           # the run has written what is in flight as unfinished
-        self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0, judged_without_ttft=0)
+        self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0, judged_without_ttft=0, late_max_s=0.0)
         self.wlock = threading.Lock()
 
     def now(self):
@@ -201,30 +205,24 @@ class Load:
             self.out.write(json.dumps(row) + '\n')
             self.out.flush()
 
-    def feed(self):
-        """Draw each session LEAD seconds before it arrives, in arrival order, and release its first requests."""
+    def draw(self):
+        """This process's sessions, whole, before the clock starts: a draw holds the interpreter that times replies."""
         for s in self.mine:
-            wait = self.same[s][0] - self.LEAD - self.now()
-            if wait > 0:
-                time.sleep(wait)
             arrive, fl, sp, pre = heldout.point_session(self.D, self.a.seed, s, self.HWM, self.same, self.corpus)
             at = {b: -(1 << 40) - p for p, b in enumerate(sp)}
             at.update({b: -1 - p for p, b in enumerate(pre)})
-            with self.cv:
-                self.counts['sessions'] += 1
-                self.frags[s], self.left[s] = {}, len(fl)
-                for g, q in fl:
-                    self.rec[(s, q['id'])] = dict(s=s, id=q['id'], g=g, keys=array.array('q', [at.get(b, s << 32 | b) for b in q['hash_ids']]),
-                                                  tok=q['in'], out=q['out'], succ=[], need=len(q['after']), ready=arrive)
-                for g, q in fl:
-                    for j, d in q['after']:
-                        self.rec[(s, j)]['succ'].append(((s, q['id']), d))
-                    if not q['after']:
-                        heapq.heappush(self.heap, (arrive, next(self.seq), (s, q['id'])))
-                self.cv.notify_all()
-        with self.cv:
-            self.fed = True
-            self.cv.notify_all()
+            self.counts['sessions'] += 1
+            self.frags[s], self.left[s] = {}, len(fl)
+            for g, q in fl:
+                self.rec[(s, q['id'])] = dict(s=s, id=q['id'], g=g, keys=array.array('q', [at.get(b, s << 32 | b) for b in q['hash_ids']]),
+                                              tok=q['in'], out=q['out'], succ=[], need=len(q['after']), ready=arrive)
+            for g, q in fl:
+                for j, d in q['after']:
+                    self.rec[(s, j)]['succ'].append(((s, q['id']), d))
+                if not q['after']:
+                    heapq.heappush(self.heap, (arrive, next(self.seq), (s, q['id'])))
+        gc.collect()
+        gc.freeze()                                 # no later collection walks what was drawn while tokens are timed
 
     def body(self, r):
         cache = self.frags[r['s']]
@@ -247,14 +245,22 @@ class Load:
         self.write(row)
         self.counts['judged_without_ttft'] += row['judged'] and row['ttft'] is None
 
-    def send(self, key, issue):
+    def send(self, key, due):
         r = self.rec[key]
+        prompt = self.body(r)
+        with self.cv:
+            if self.over:
+                return
+            issue = self.now()
+            self.inflight[key][0] = issue
+            self.counts['issued'] += 1
+            self.counts['late_max_s'] = max(self.counts['late_max_s'], round(issue - due, 4))
 
         def began(ttft):
             self.inflight[key][1] = ttft
-        first, took, usage, err = stream(self.a.url, self.a.model, self.body(r), r['out'], self.a.timeout, began=began)
+        first, took, usage, err = stream(self.a.url, self.a.model, prompt, r['out'], self.a.timeout, began=began)
         u = usage or {}
-        row = self.row(key, issue, first, end=round(issue + took, 4), sent_prompt=u.get('prompt_tokens'),
+        row = self.row(key, issue, first, late=round(issue - due, 4), end=round(issue + took, 4), sent_prompt=u.get('prompt_tokens'),
                        cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), got=u.get('completion_tokens'), err=err)
         with self.cv:
             if self.over:                           # written as unfinished already: a second row would count it twice
@@ -274,13 +280,12 @@ class Load:
             r['keys'] = None
             self.cv.notify_all()
 
-    def run(self, t0=None):
-        self.t0 = time.monotonic() if t0 is None else t0
-        threading.Thread(target=self.feed, daemon=True).start()
+    def run(self, t0):
+        self.t0 = t0
         stop = self.HWM + self.a.drain_s
         with self.cv:
             while True:
-                if self.fed and not self.heap and not self.inflight:
+                if not self.heap and not self.inflight:
                     break
                 if self.now() >= stop:
                     break
@@ -290,39 +295,55 @@ class Load:
                     continue
                 if self.heap and self.heap[0][0] <= self.now():
                     due, _, key = heapq.heappop(self.heap)
-                    issue = self.now()
-                    self.inflight[key] = [issue, None]
-                    self.counts['issued'] += 1
-                    threading.Thread(target=self.send, args=(key, issue), daemon=True).start()
+                    self.inflight[key] = [None, None]
+                    threading.Thread(target=self.send, args=(key, due), daemon=True).start()
                     continue
                 wait = 1.0 if not self.heap else min(1.0, self.heap[0][0] - self.now())
                 self.cv.wait(max(0.001, wait))
             self.over = True
-            for key, (issue, ttft) in self.inflight.items():
+            sent = {k: v for k, v in self.inflight.items() if v[0] is not None}
+            for key, (issue, ttft) in sent.items():
                 self.sent(self.row(key, issue, ttft, end=None, unfinished=True, err=None))
-            self.counts.update(unfinished=len(self.inflight))
+            self.counts.update(unfinished=len(sent))
+            self.counts['not_sent'] += len(self.inflight) - len(sent)
         return self.counts
 
 
-def child(work, i, pipe, parent):
+def child(work, i, pipe, parent, ready):
     """Process `i`: what `work(i)` returns sent to its parent; ended with it."""
     ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)     # PR_SET_PDEATHSIG
     if os.getppid() != parent:
         os._exit(1)
-    pipe.send(work(i))
+    if ready:
+        ready(i)
+        pipe.send(None)
+        pipe.send(work(i, pipe.recv()))
+    else:
+        pipe.send(work(i))
 
 
-def in_processes(procs, work, begun=lambda: None):
-    """What `work(i)` returns in each of `procs` forked processes, None for one that ended without it; `begun()` is
-    called once they are started (it may start threads, which a fork must not copy)."""
+def in_processes(procs, work, ready=None, begun=None):
+    """What `work(i)` returns in each of `procs` forked processes, None for one that ended without it. With `ready`,
+    each calls `ready(i)` first, and `work(i, x)` once all have, x what `begun()` returns, called here then (it may
+    start threads, which a fork must not copy); one that ends before that ends the program."""
     ctx, parts, got = multiprocessing.get_context('fork'), [], []
     for i in range(procs):
-        end, theirs = ctx.Pipe(duplex=False)
-        p = ctx.Process(target=child, args=(work, i, theirs, os.getpid()))
+        end, theirs = ctx.Pipe()
+        p = ctx.Process(target=child, args=(work, i, theirs, os.getpid(), ready))
         p.start()
         theirs.close()
         parts.append((p, end))
-    begun()
+    if ready:
+        for p, end in parts:
+            try:
+                end.recv()
+            except EOFError:
+                for q, _ in parts:
+                    q.kill()
+                raise SystemExit('b200_load.py: a process of the load ended as it drew its sessions (out of memory?): nothing sent') from None
+        x = begun()
+        for p, end in parts:
+            end.send(x)
     for p, end in parts:
         try:
             got.append(end.recv())
@@ -333,31 +354,29 @@ def in_processes(procs, work, begun=lambda: None):
 
 
 def run_parts(load, procs, begun):
-    """The run in `procs` processes on one clock, every `procs`-th session by arrival in each: their counts summed; a
-    process that ended without its counts is an error."""
-    t0 = time.monotonic()
-
-    def part(i):
+    """The run in `procs` processes, every `procs`-th session by arrival in each, on the clock `begun()` starts and
+    returns once all are drawn: their counts summed; a process that ended without its counts is an error."""
+    def draw(i):
         load.mine = load.mine[i::procs]
-        return load.run(t0)
+        load.draw()
     counts, whole = dict(load.counts, unfinished=0), True
-    for got in in_processes(procs, part, begun):
+    for got in in_processes(procs, lambda i, t0: load.run(t0), draw, begun):
         if got is None:
             counts['errors'] += 1
             whole = False
             print('b200_load.py: a process of the load ended before its sessions did', file=sys.stderr)
             continue
         for k, n in got.items():
-            counts[k] += n
+            counts[k] = max(counts[k], n) if k == 'late_max_s' else counts[k] + n
     if not whole:
         counts['judged_without_ttft'] = None        # what it had in flight has no row
     return counts
 
 
-def sample_metrics(urls, every, path, stop):
-    """Every `every` seconds, each URL's text, its comment lines dropped, under a line naming the time and the URL."""
+def sample_metrics(urls, every, path, stop, t0):
+    """Every `every` seconds, each URL's text, its comment lines dropped, under a line naming the time (from `t0`, the
+    run's clock) and the URL."""
     with open(path, 'w') as f:
-        t0 = time.monotonic()
         while not stop.wait(every):
             for u in urls:
                 try:
@@ -379,19 +398,21 @@ def run(a):
     corpus = heldout.Corpus(a.trace) if a.trace else None
     with open(a.out, 'w') as out:
         load = Load(a, P, D, corpus, out)
-        load.write(dict(b200_load=1, what='run', seed=a.seed, sessions=load.ARR, window_s=[load.W, load.HWM],
-                        source='trace' if a.trace else 'fit', url=a.url, model=a.model, params=P,
-                        started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
         stop = threading.Event()
 
         def begun():
+            t0 = time.monotonic()
+            load.write(dict(b200_load=1, what='run', seed=a.seed, sessions=load.ARR, window_s=[load.W, load.HWM],
+                            source='trace' if a.trace else 'fit', url=a.url, model=a.model, params=P,
+                            started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
             if a.metrics_every:
                 urls = [a.url.rstrip('/') + '/metrics'] + list(a.metrics_url)
-                threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop), daemon=True).start()
+                threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop, t0), daemon=True).start()
+            return t0
         procs = min(max(1, a.procs), load.ARR, os.cpu_count() or 1)
         if procs == 1:
-            begun()
-            counts = load.run()
+            load.draw()
+            counts = load.run(begun())
         else:
             counts = run_parts(load, procs, begun)
         stop.set()
@@ -428,7 +449,7 @@ def summary(a):
         pooled += t
         head = rows[0] if rows and 'b200_load' in rows[0] else {}
         per.append(dict(file=path, seed=head.get('seed'), errors=sum(1 for r in rows if r.get('err')), unfinished=ended.get('unfinished'),
-                        judged_without_ttft=lost, ttft=stats(t, a.sla, a.alpha, lost)))
+                        judged_without_ttft=lost, late_max_s=ended.get('late_max_s'), ttft=stats(t, a.sla, a.alpha, lost)))
     out = dict(files=per, pooled=dict(stats(pooled, a.sla, a.alpha, missing), judged_without_ttft=missing))
     print(json.dumps(out, indent=1))
     return 0

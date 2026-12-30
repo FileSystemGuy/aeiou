@@ -19548,8 +19548,8 @@ and send back the results and the full eBPF traces, the traces kept for later fi
 get the full eBPF trace(s) of the run(s) for later reference and fitting"). Built in `kit/`:
 
 - `b200_load.py`, the load client. `run` sends the sessions `heldout.point` judges with `--match`, read
-  from a new `heldout.point_sessions` (and `point_session`, one session drawn alone, as its arrival
-  nears), factored out of `point` with no change to it (the verdict's stored rows for seeds 1 and 2
+  from a new `heldout.point_sessions` (and `point_session`, one session drawn alone, ~~as its arrival
+  nears~~ all before the clock starts since the RC3 review), factored out of `point` with no change to it (the verdict's stored rows for seeds 1 and 2
   reproduced byte for byte): the abstract's own sessions at a seed, arrivals and trees from the
   runner's keys, the generator's events from `trees.fit.json`, or the corpus's own sessions from its
   common prompt trace. A prompt is the request's 64-token blocks, each block's tokens drawn from its
@@ -19599,6 +19599,10 @@ client runs its sessions in eight processes, whose own CPU had been in the time 
   counted by vLLM's running usage (`continuous_usage_stats`; its server joins the tokens of a reader that
   lags into one event, `vllm/v1/engine/output_processor.py`, 0.30.0), null with the reason when they never
   did. In one process 1,024 requests had been 226 at once at most.
+- Every session is drawn before the run's clock starts. The corpus's largest took 27 to 47 s to draw, more than
+  the 20 s it was begun ahead, in the process that times the others' tokens. All 370 of a run are 280 to
+  400 million block keys (seeds 1 to 6), 2.3 to 3.2 GB over the eight processes. How late the latest request was
+  sent is in the summary, `late_max_s`.
 
 **Brief item 101: the Scout case end to end under `aeiou run` (2026-12-29; GitHub issues 1 to 4 by
 russfellows, and two found while fixing them).** The case `QUICKSTART.md` walks through had been
