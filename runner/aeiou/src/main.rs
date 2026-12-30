@@ -2353,6 +2353,10 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         }
         if let Some(dir) = RUN_DIR.get() {
             opts.timeline.order_log = loaded.ast.has_run_order().then(|| dir.join("order"));
+            if let Some(o) = &opts.timeline.order_log {
+                // there though no instance here has an op to log, so the run can be replayed
+                std::fs::create_dir_all(o).with_context(|| format!("the order log {}", o.display()))?;
+            }
             opts.timeline.series_file = a.series.then(|| dir.join(format!("rank-{}.series.jsonl", a.rank)));
             if let Some(f) = &opts.timeline.series_file {
                 // a place the series cannot be written is found before the run

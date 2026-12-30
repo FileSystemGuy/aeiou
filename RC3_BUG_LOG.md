@@ -427,3 +427,11 @@ user has accepted it.
   up: `no entry found for key`, exit 101.
 - **Fix:** An earlier manifest is known and made again.
 - **Evidence:** The panic before; reset, with the log gone or cut, after.
+
+## 43. A run in which an instance issued no op could not be replayed, and its reset warned
+
+- **Where:** `order.rs` `Reader`, `main.rs`.
+- **Found by:** Found twice, by reading and by random documents run and replayed.
+- **Defect:** No log is written for such an instance, and the replay took it as lost.
+- **Fix:** It is told apart from a log that is really gone, still refused by name.
+- **Evidence:** `gpu.1.order: No such file` before; the run's fingerprint after.

@@ -369,7 +369,9 @@ each is a recorded decision and the golden tests pin them.
   2026-12-03), a file an actor instance, which such a run must be given
   and must be able to write; in `aeiou dry-run` by `--order` ~~DIR~~ RUN (stage 3, the same day:
   `vm.rs`'s `run_actor_ordered`), which walks each instance from its file there and refuses a
-  log that ends before the walk or goes on past it, and without the option steps every
+  log that ends before the walk or goes on past it (an instance that issued no such op leaves no
+  file, and one that is not there is refused at the first op the walk would feed from it, 2026-12-29),
+  and without the option steps every
   timeline as the plan; not with `--metrics` or `--emit-trace`, whose walks are their own). The walk steps the lane of least (clock, kind, key) as before; what changes is
   the clock. An op of such a timeline is given to the driver, and its lane steps again only
   once the driver has fed the op's completion (`Vm::feed`, by the lane's index in
@@ -1624,7 +1626,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   so moved, or move it to a third ratio and back), unlinked when C has it and T does not, and given T's times only when both hold it alike.
   R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
   makes, a log that ends early ending it; since 2026-12-29 a
-  log that is missing, empty, or cut, or that ends early in a run one of whose hosts left no
+  log that is missing for an instance whose walk has an op to feed (one that issued none leaves
+  none), empty, or cut, or that ends early in a run one of whose hosts left no
   report, a killed one, gives the names it can, with a warning, and the plan's as without a log), every path the plan of that run names (the manifest's, which need not be the target's;
   2026-12-29) for an abstract with no timeline of run order, and without the log every path the plan names and every canonical path,
   a directory that run made removed once its files are (2026-12-29; never one where a file is

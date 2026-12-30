@@ -1449,3 +1449,41 @@ fn a_dirty_state_of_an_earlier_aeiou_is_reset() {
     }
 }
 
+/// An instance that issues no op leaves no order log: the run's replay walks it as it was, and its
+/// reset reads the run whole (RC3 review: the one was refused, "No such file or directory", and the
+/// other took the log for a cut one). A log that is lost is still no idle instance's.
+#[test]
+fn a_run_with_an_idle_instance_is_replayed_and_reset() {
+    let fp = |out: &str| out.lines().find(|l| l.starts_with("fingerprint ")).and_then(|l| l.split(' ').nth(1)).unwrap_or_else(|| panic!("{out}")).to_string();
+    // of two instances, one works, then none does
+    for busy in [0, 9] {
+        let dir = common_tmp("idle");
+        let ast = dir.join("toy.ast.json");
+        let mut d = doc();
+        let body = d.pointer_mut("/actors/gpu/body/0/timeline/body").unwrap();
+        *body = json!([{"cond": {"if": {"eq": [{"actor": "id"}, busy]}, "then": body.clone()}}]);
+        std::fs::write(&ast, d.to_string()).unwrap();
+        let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+        let args = [a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000"];
+        let res = crate::common::results("state", "idle");
+        ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        let ran = ok(&aeiou(&[&["run"], &args[..], &["--results", res.prefix().to_str().unwrap()]].concat()));
+        let run = res.run();
+        let replay = || aeiou(&["dry-run", a, "--replicas", "2", "--param", "unit=1000000", "--order", run.to_str().unwrap()]);
+        let again = ok(&replay());
+        assert_eq!(fp(&again), fp(&ran), "{again}\n{ran}");
+        let reset = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        assert!(!reset.contains("does not tell") && !reset.contains("which is not there"), "{reset}");
+        if busy == 0 {
+            holds(&root, &table(&plan_of(&d, 2, &[("unit", "1000000")])));
+            let log = aeiou::order::path(&run.join("order"), "gpu", 0);
+            std::fs::remove_file(&log).unwrap();
+            let lost = replay();
+            assert!(!lost.status.success() && String::from_utf8_lossy(&lost.stderr).contains("gpu.0.order"), "{}", String::from_utf8_lossy(&lost.stderr));
+            std::fs::write(root.join("kv").join(state::DIRTY), json!({ "run": run }).to_string()).unwrap();
+            let reset = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+            assert!(reset.contains("does not tell all it did") && reset.contains("gpu.0.order"), "{reset}");
+        }
+    }
+}
+

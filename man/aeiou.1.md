@@ -879,7 +879,8 @@ turns it off, and the last one on the line wins.
   every other rank's own as `rank-`*R*`.report.json`, written when the run fails too, with the
   error, and when Ctrl-C or `SIGTERM` stops it (`interrupted (SIGINT)`); each host's text,
   `rank-`*R*`.txt`, what it printed; the order log of a timeline of `order: run` (contract
-  0.30), `order/`, for each actor instance a file `TEMPLATE.ACTOR.order`, a first line naming
+  0.30), `order/`, for each actor instance that issued one of its operations a file
+  `TEMPLATE.ACTOR.order`, a first line naming
   it and then one line for each operation of such a timeline in planned order (the clock the
   operation's completion was fed to the walk as less the clock it was planned at, in
   nanoseconds, and, when the operation answered an error, the error's name, contract 0.34),

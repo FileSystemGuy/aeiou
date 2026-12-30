@@ -164,9 +164,10 @@ impl Feed {
 }
 
 /// The log of an actor instance as a walk reads it. A file that is no log of this instance
-/// is refused when opened.
+/// is refused when opened; none at all, in an `order/` that is there, is what an instance that
+/// fed no op leaves (`Feed`), and refused at the first op a walk asks of it.
 pub struct Reader {
-    lines: std::io::BufReader<std::fs::File>,
+    lines: Option<std::io::BufReader<std::fs::File>>,
     file: PathBuf,
     read: u64,
 }
@@ -174,21 +175,25 @@ pub struct Reader {
 impl Reader {
     pub fn open(dir: &Path, template: &str, actor: i64) -> Result<Reader> {
         let file = path(dir, template, actor);
-        let mut lines = std::io::BufReader::new(std::fs::File::open(&file).with_context(|| format!("--order: {}", file.display()))?);
+        let opened = match std::fs::File::open(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && dir.is_dir() => return Ok(Reader { lines: None, file, read: 0 }),
+            r => r.with_context(|| format!("--order: {}", file.display()))?,
+        };
+        let mut lines = std::io::BufReader::new(opened);
         let mut head = String::new();
         lines.read_line(&mut head).with_context(|| format!("--order: {}", file.display()))?;
         let head = head.trim_end_matches('\n');
         if head != format!("{MAGIC} {template} {actor}") {
             bail!("--order: {}: not the order log of `{template}` instance {actor}: its first line is `{head}`", file.display());
         }
-        Ok(Reader { lines, file, read: 0 })
+        Ok(Reader { lines: Some(lines), file, read: 0 })
     }
 
     /// The next line, whole: one with no newline is what a killed run left of it, though its part
     /// may read as a number.
     fn line(&mut self) -> Option<std::io::Result<String>> {
         let mut l = String::new();
-        match self.lines.read_line(&mut l) {
+        match self.lines.as_mut()?.read_line(&mut l) {
             Ok(0) => None,
             Ok(_) if l.pop() == Some('\n') => Some(Ok(l)),
             Ok(_) => Some(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("line {} is cut", self.read + 2)))),
@@ -199,6 +204,7 @@ impl Reader {
     /// The next op's entry; an error once the log has ended.
     pub fn next(&mut self) -> Result<Fed> {
         match self.line() {
+            None if self.lines.is_none() => Err(anyhow!("--order: {}: not there, and the walk has an op of its instance to feed: only an instance that issued none leaves no log", self.file.display())),
             None => Err(anyhow!("--order: {}: the log ends after {} ops, before the walk does: not the log of this workload's run", self.file.display(), self.read)),
             Some(Err(e)) => Err(anyhow!("--order: {}: {e}", self.file.display())),
             Some(Ok(l)) => {
@@ -267,7 +273,12 @@ mod tests {
         let mut w = Writer::create(&d, "gpu", 0).unwrap();
         w.put(0, 7.into()).unwrap();
         assert!(w.finish(2).is_err());
-        assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("gpu.1.order"));
+        // no log is an instance's that fed no op, and no other's
+        let mut r = Reader::open(&d, "gpu", 1).unwrap();
+        r.finish().unwrap();
+        let e = format!("{:#}", r.next().unwrap_err());
+        assert!(e.contains("gpu.1.order: not there, and the walk has an op"), "{e}");
+        assert!(format!("{:#}", Reader::open(&d.join("none"), "gpu", 1).err().unwrap()).contains("gpu.1.order"));
         std::fs::write(path(&d, "gpu", 1), "something else\n").unwrap();
         assert!(format!("{:#}", Reader::open(&d, "gpu", 1).err().unwrap()).contains("not the order log of `gpu` instance 1"));
         std::fs::write(path(&d, "gpu", 1), "aeiou-order 2 gpu 1\nx\n1 enoent\n1 ENOENT x\n").unwrap();
