@@ -671,8 +671,10 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     let first = input.first_line()?;
     let opener = || input.reader();
     let short = capture_incomplete(&trace, input.set.as_ref());
-    // written beside, renamed into place: never an empty or partial trace file at `out`
-    let tmp = out.with_file_name(format!(".{}.aeiou-trace-{}", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id()));
+    // written beside, renamed into place: never an empty or partial trace file at `out`; a device
+    // or a pipe there is written to
+    let (to, file) = aeiou::saved::target(&out);
+    let tmp = if file { to.with_file_name(format!(".{}.aeiou-trace-{}", to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id())) } else { to.clone() };
     let result = (|| -> Result<export::Summary> {
         let f = File::create(&tmp).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
         let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
@@ -692,13 +694,17 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
             s
         };
         aeiou::saved::finish(w).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
-        std::fs::rename(&tmp, &out).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
+        if file {
+            std::fs::rename(&tmp, &to).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
+        }
         Ok(summary)
     })();
     let s = match result {
         Ok(s) => s,
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            if file {
+                let _ = std::fs::remove_file(&tmp);
+            }
             return Err(e);
         }
     };

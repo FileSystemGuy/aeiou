@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::{Error, Result, Write};
 use std::os::fd::IntoRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Close `f`, and its error. The descriptor is gone whatever `close` returns, so never retried.
 pub fn close(f: File) -> Result<()> {
@@ -18,6 +18,20 @@ pub fn close(f: File) -> Result<()> {
 /// Write out what `w` holds, and close its file.
 pub fn finish(w: std::io::BufWriter<File>) -> Result<()> {
     close(w.into_inner().map_err(|e| e.into_error())?)
+}
+
+/// Where a file written beside its name and renamed into place goes: the file itself, a symbolic
+/// link followed, and whether it may be. A device or a pipe is written to where it is, since a
+/// rename puts a file in its place (RC5: `/dev/null`, for root).
+pub fn target(path: &Path) -> (PathBuf, bool) {
+    match path.canonicalize() {
+        Ok(real) => {
+            let file = real.metadata().map_or(true, |m| m.is_file());
+            // `/dev/stdout` of a pipe leads to a name that is no path
+            if file { (real, true) } else { (path.into(), false) }
+        }
+        Err(_) => (path.into(), std::fs::metadata(path).map_or(true, |m| m.is_file())),
+    }
 }
 
 /// `write`, flushed to stable storage first: a run's report, the last file it leaves.

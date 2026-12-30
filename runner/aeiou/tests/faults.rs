@@ -465,3 +465,46 @@ fn a_datagen_that_failed_at_a_manifest_is_finished_at_once() {
         }
     }
 }
+
+/// A pipe given as a trace file's name is written to, and a symbolic link followed (RC5: a file was
+/// renamed over either, and for root over `/dev/null`).
+#[test]
+fn a_trace_files_name_that_is_no_file_is_not_replaced() {
+    use std::os::unix::fs::FileTypeExt;
+    let dir = crate::common::tmpdir("faults", "special");
+    let strace = dir.join("s.txt");
+    std::fs::write(&strace, "1 10:00:00.000001 openat(AT_FDCWD, \"/r/a\", O_RDONLY) = 3</r/a> <0.000010>\n1 10:00:00.000002 read(3</r/a>, \"\"..., 100) = 100 <0.000010>\n1 10:00:00.000003 close(3</r/a>) = 0 <0.000010>\n").unwrap();
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": 1, "seed": 1}}, "actors": {"a": {"body": [{"stat": {"file": {"object": {"namespace": "o", "fields": {"k": 0}}}}}]}}}"#).unwrap();
+    for tool in ["emit", "export"] {
+        let write = |to: &std::path::Path| {
+            let mut c = if tool == "emit" {
+                let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+                c.args(["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--emit-trace"]).arg(to);
+                c
+            } else {
+                let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou-trace"));
+                c.args(["export", "--root", "/r", "-o"]).arg(to).arg(&strace);
+                c
+            };
+            let o = c.env_remove("AEIOU_CONFIG").output().unwrap();
+            assert!(o.status.success(), "{tool}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        let (plain, link, pipe) = (dir.join(format!("{tool}.jsonl")), dir.join(format!("{tool}.link")), dir.join(format!("{tool}.pipe")));
+        std::fs::write(&plain, "old").unwrap();
+        std::os::unix::fs::symlink(&plain, &link).unwrap();
+        write(&link);
+        let text = std::fs::read_to_string(&plain).unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink() && text.starts_with("{\"aeiou_trace\":"), "{tool}: {text}");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        // held open both ways, so neither side waits, and read once the tool has ended
+        let mut held = std::fs::File::options().read(true).write(true).open(&pipe).unwrap();
+        write(&pipe);
+        assert!(pipe.symlink_metadata().unwrap().file_type().is_fifo(), "{tool}: the pipe was replaced");
+        let mut got = vec![0u8; text.len()];
+        std::io::Read::read_exact(&mut held, &mut got).unwrap();
+        assert_eq!(String::from_utf8(got).unwrap(), text, "{tool}");
+    }
+    assert!(std::fs::read_dir(&*dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "nothing left beside");
+}

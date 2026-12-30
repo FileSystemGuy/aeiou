@@ -1763,3 +1763,15 @@ A fix that moves a published number is not here until the user has accepted it.
   a host by hand and now takes part in three more rounds. A probe left by a killed datagen does
   not make a root `not empty`
   (coord::a_datagen_killed_as_it_waits_for_its_hosts_leaves_no_probe, red without that part).
+
+## 151. A trace written to a device or a pipe replaced it with a file
+
+- **Where:** runner/aeiou/src/saved.rs, emit.rs, main.rs, bin/aeiou_trace.rs;
+  man/aeiou-trace.1.md
+- **Found by:** Sibling of RC4 39: every place that writes a file beside its name and renames it
+- **Defect:** dry-run --emit-trace and aeiou-trace export renamed a file over whatever the name
+  was: a pipe, a symbolic link, and by the same call /dev/null for root (that one reasoned, not
+  tried).
+- **Fix:** A link is followed, and what is no file is written to.
+- **Evidence:** faults::a_trace_files_name_that_is_no_file_is_not_replaced: the link was
+  replaced without the fix; passes for both tools. The pipe seen replaced by hand.

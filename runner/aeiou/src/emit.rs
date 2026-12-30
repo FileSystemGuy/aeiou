@@ -259,11 +259,14 @@ pub fn header_line(h: &Value) -> String {
 }
 
 /// Write the emitted trace file at `path`: the lines beside it first, then the header and the
-/// lines renamed into place, so `path` is never a partial file.
+/// lines renamed into place, so `path` is never a partial file. A device or a pipe is written to,
+/// the lines kept in the temporary directory until then (`saved::target`).
 pub fn write(model: &Model<'_>, path: &std::path::Path, identity: &Map<String, Value>) -> Result<Summary> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let body = path.with_file_name(format!(".{name}.aeiou-emit-{}", std::process::id()));
-    let whole = path.with_file_name(format!(".{name}.aeiou-emit-{}.whole", std::process::id()));
+    let (to, file) = crate::saved::target(path);
+    let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let beside = |n: String| if file { to.with_file_name(n) } else { std::env::temp_dir().join(n) };
+    let body = beside(format!(".{name}.aeiou-emit-{}", std::process::id()));
+    let whole = if file { beside(format!(".{name}.aeiou-emit-{}.whole", std::process::id())) } else { to.clone() };
     let result = (|| -> Result<Summary> {
         let mut w = std::io::BufWriter::new(std::fs::File::create(&body).map_err(|e| anyhow!("{}: {e}", path.display()))?);
         let s = lines(model, &mut w)?;
@@ -272,11 +275,15 @@ pub fn write(model: &Model<'_>, path: &std::path::Path, identity: &Map<String, V
         out.write_all(header_line(&header(&s, identity)).as_bytes())?;
         std::io::copy(&mut std::fs::File::open(&body)?, &mut out)?;
         crate::saved::finish(out).map_err(|e| anyhow!("{}: {e}", path.display()))?;
-        std::fs::rename(&whole, path).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+        if file {
+            std::fs::rename(&whole, &to).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+        }
         Ok(s)
     })();
     let _ = std::fs::remove_file(&body);
-    let _ = std::fs::remove_file(&whole);
+    if file {
+        let _ = std::fs::remove_file(&whole);
+    }
     result
 }
 

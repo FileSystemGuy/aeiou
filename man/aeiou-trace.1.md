@@ -196,7 +196,8 @@ out and noted by name (`open_flags_dropped:O_NONBLOCK`). The file's sha256 is pr
 `w.trace("app.jsonl", sha256)`; the runner refuses the file when it differs. The trace is read
 twice (the first pass learns which opens several lanes shared, the earliest start, and what each
 AIO request returned; the second writes), so standard input is first copied to a temporary
-file; the trace file is written beside *FILE* and renamed into place, so a failure leaves none.
+file; the trace file is written beside *FILE* and renamed into place, so a failure leaves none; a
+symbolic link there is followed, and a device or a pipe is written to.
 
 ### compare
 

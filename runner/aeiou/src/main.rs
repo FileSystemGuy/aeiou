@@ -3366,8 +3366,9 @@ fn can_write(path: &Path, beside: bool) -> std::io::Result<()> {
     if path.is_dir() {
         return Err(std::io::Error::from_raw_os_error(libc::EISDIR));
     }
+    let (path, file) = aeiou::saved::target(path);
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let at = if path.exists() && !beside { path } else { dir };
+    let at = if path.exists() && !(beside && file) { path.as_path() } else { dir };
     let name = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(at.as_os_str()))?;
     match unsafe { libc::access(name.as_ptr(), libc::W_OK) } {
         0 => Ok(()),
