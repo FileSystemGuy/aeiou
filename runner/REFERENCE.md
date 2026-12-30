@@ -1527,7 +1527,11 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   settled, the counts asked and kept, ranks, hosts, counts, times, and a `resizes` entry not
   finished is marked `settled`. *Live check.* `--resume` and `--settle` refuse a manifest
   updated (`progress.updated`, seconds to the millisecond) less than two windows
-  (`progress.progress_secs`, 30 when absent) ago, unless it holds `progress.stopped`.
+  (`progress.progress_secs`, 30 when absent) ago, unless it holds `progress.stopped`. Since
+  2026-12-30 (RC4) a resume rewrites the manifest before the gate, as a grow, shrink, or settle
+  does (put back when the gate does not open), so `stopped` is gone and `updated` is now from its
+  start and not from its first window's end; and each of them reads the manifest again just before
+  it does, and is refused when it is not the one it planned from.
   *Ctrl-C.* With `DatagenOpts::sigint` (the command line's) a `sigaction` handler
   (`run::catch_stop_signals`) notes the first `SIGINT` or, since 2026-10-15 (RC1 review,
   R47: Slurm, systemd, docker, and `timeout` send it), `SIGTERM`; a watch thread sends `Halt` to the coordinator, which sends it to every rank (on

@@ -238,3 +238,17 @@ number is not here until the user has accepted it.
 - **Evidence:** 8 of 30 stopped runs reset wrong before, 0 of 30 after. With an op held in
   flight the old binary left two extra files, the new one none
   (`a_reset_after_a_run_stopped_with_an_op_in_flight`, `a_stopped_log_names_what_it_lacks`).
+
+## 21. A corpus being resumed was open to a second --resume or --settle for its first window
+
+- **Where:** `runner/aeiou/src/datagen.rs`, `datagen`, `check_not_live`
+- **Found by:** A settle run beside a resume.
+- **Defect:** The manifest kept `progress.stopped` until the resume's first progress window
+  ended, 30 s by default, so the live check let a second datagen in, and a settle left
+  `complete` over missing files.
+- **Fix:** A resume rewrites the manifest before the gate, as a grow, shrink, or settle does,
+  and it is put back when the gate does not open. Each reads the manifest again just before, and
+  is refused when it has changed.
+- **Evidence:** Before: a manifest of 40000 files over 39300; the test failed with `the resume
+  ended and never said it was writing`. After: both are refused
+  (`a_corpus_being_resumed_is_not_taken_up_again`).

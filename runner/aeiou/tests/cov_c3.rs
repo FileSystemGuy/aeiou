@@ -490,6 +490,49 @@ fn rank_0s_headers_reach_every_rank_and_a_resume_must_make_the_same() {
     assert_eq!((after.state.as_str(), after.id()), ("complete", m.id()));
 }
 
+/// A resume says in the manifest, before it writes, that a datagen is writing: a second `--resume` or
+/// a `--settle` beside it is refused though the first datagen had stopped (RC4 review: for the first
+/// progress window the manifest said `stopped`, and a settle left `complete` over missing files).
+#[test]
+fn a_corpus_being_resumed_is_not_taken_up_again() {
+    let d = crate::common::tmpdir("cov_c3", "resumed");
+    let ast = d.join("w.ast.json");
+    std::fs::write(&ast, doc(&[whole("d", 6000)])).unwrap();
+    let root = d.join("root");
+    let at = root.join("d");
+    let aeiou = |args: &[&str]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg("datagen").args(args).args(["--writers", "1"]).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        c
+    };
+    let o = aeiou(&[ast.to_str().unwrap(), "--root", root.to_str().unwrap()]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    // as a datagen stopped halfway leaves it
+    let mut m = aeiou::payload::Manifest::read(&at).unwrap();
+    m.state = "writing".into();
+    m.progress = serde_json::json!({"unfinished": [[1000, 6000]], "files_written": 1000, "bytes_written": 100000, "updated": 1.0, "progress_secs": 30.0, "claimed": 1200, "claimed_to": 1200, "stopped": 1.0});
+    m.write(&at).unwrap();
+    let first = aeiou(&["--resume", at.to_str().unwrap()]).spawn().unwrap();
+    let pid = first.id() as i32;
+    // stopped by the test in the middle of its writes, once it has said so
+    loop {
+        let now = aeiou::payload::Manifest::read(&at).unwrap();
+        assert_eq!(now.state, "writing", "the resume ended and never said it was writing");
+        if now.progress["stopped"].is_null() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let second: Vec<(bool, String)> = ["--resume", "--settle"].iter().map(|op| aeiou(&[op, at.to_str().unwrap()]).output().unwrap()).map(|o| (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())).collect();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    let o = first.wait_with_output().unwrap();
+    assert!(second.iter().all(|(ok, e)| !ok && e.contains("so it may still be writing")), "{second:?}");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let end = aeiou::payload::Manifest::read(&at).unwrap();
+    assert_eq!((end.state.as_str(), end.provenance["files_written"].as_i64()), ("complete", Some(6000)));
+}
+
 /// One host: an instance that finishes leaves its barriers, and when the others have all
 /// arrived its leaving releases them, counted as a departure release.
 #[test]

@@ -1429,6 +1429,32 @@ fn write_manifest(p: &Plan<'_, '_>, m: &Manifest) -> Result<()> {
     .with_context(|| format!("dataset `{}`: writing its manifest", p.name))
 }
 
+/// Rank 0's manifests as they were before this datagen, which wrote no file: the corpus's
+/// `original`, or none.
+fn take_back(plans: &[Plan<'_, '_>], original: Option<&Manifest>) {
+    for p in plans {
+        let _ = match (original, &p.object) {
+            (Some(m), _) => write_manifest(p, m),
+            (None, Some((store, rest))) => store.delete_all(&[payload::join_key(rest, payload::MANIFEST_NAME)]).map_err(anyhow::Error::from),
+            (None, None) => std::fs::remove_file(p.root.join(payload::MANIFEST_NAME)).map_err(anyhow::Error::from),
+        };
+    }
+}
+
+/// Refuse to go on when the manifest at the root is no longer the one this datagen was given:
+/// another took the corpus up while this one planned.
+fn still_as_read(p: &Plan<'_, '_>, was: &Manifest) -> Result<()> {
+    let now = match &p.object {
+        Some((store, rest)) => Manifest::read_object(store, rest),
+        None => Manifest::read(&p.root),
+    }
+    .with_context(|| format!("dataset `{}`", p.name))?;
+    if (&now.state, &now.progress, now.id()) != (&was.state, &was.progress, was.id()) {
+        bail!("dataset `{}`: another datagen has begun changing the corpus since this one read its manifest; let it end", p.name);
+    }
+    Ok(())
+}
+
 /// This rank's progress document: per dataset, its note (`Plan::note`), and its share of the state. `tcp`: another
 /// rank's coordinator, which holds the runs granted it that no writer has taken.
 fn progress_doc(plans: &[Plan<'_, '_>], state: &crate::state::Watch, tcp: Option<&Tcp>) -> Value {
@@ -2010,25 +2036,31 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     }
 
     // the manifests from the start (DESIGN_REVIEW.md §3.70): `writing`, everything unfinished,
-    // so a corpus never holds a file without saying what it is meant to be; a resume keeps
-    // the one there, which already says so (no rank but 0 reads it: it came with `Welcome`)
+    // so a corpus never holds a file without saying what it is meant to be (no rank but 0 reads a
+    // resume's: it came with `Welcome`). A resume's says from here on that a datagen is writing it,
+    // no longer that one stopped: a second `--resume` or `--settle` is refused (RC4)
     let started = now_secs();
     let mut manifests = Vec::new();
+    // what is put back when the start gate does not open
+    let original = opts.begun().or(resume);
     for p in &plans {
         let claimed = p.queue.as_ref().and_then(|q| p.claimed(&q.lock().unwrap()));
         let mark = p.book.lock().unwrap().mark;
         let m = match resume {
             Some(m) => {
                 let mut m = m.clone();
+                // the new count's manifest, before anything is removed or written
+                m.progress = progress_json(p, &p.work, p.before, claimed, mark, opts, false);
                 if opts.begun().is_some() {
-                    // the new count's manifest, before anything is removed or written
-                    m.progress = progress_json(p, &p.work, p.before, claimed, mark, opts, false);
                     if let Some(c) = p.container.as_ref().filter(|c| !c.headers.is_null()) {
                         m.provenance["headers"] = c.headers.clone();
                     }
-                    if rank == 0 {
-                        write_manifest(p, &m)?;
+                }
+                if rank == 0 {
+                    if let Some(was) = original {
+                        still_as_read(p, was)?;
                     }
+                    write_manifest(p, &m)?;
                 }
                 m
             }
@@ -2052,18 +2084,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         let (_t0, names, shared) = match h.tcp.ready_shared() {
             Ok(x) => x,
             Err(e) => {
-                if let (0, Some(original)) = (rank, opts.begun()) {
-                    // nothing was removed or written: the corpus is the one it was
-                    for p in &plans {
-                        let _ = write_manifest(p, original);
-                    }
-                } else if rank == 0 && resume.is_none() {
-                    for p in &plans {
-                        let _ = match &p.object {
-                            Some((store, rest)) => store.delete_all(&[payload::join_key(rest, payload::MANIFEST_NAME)]).map_err(anyhow::Error::from),
-                            None => std::fs::remove_file(p.root.join(payload::MANIFEST_NAME)).map_err(anyhow::Error::from),
-                        };
-                    }
+                if rank == 0 {
+                    take_back(&plans, original);
                 }
                 return Err(e);
             }
