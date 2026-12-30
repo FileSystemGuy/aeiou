@@ -1546,7 +1546,7 @@ impl<W: Write> Text<W> {
                     a.push(format!("mode={}", mode(u64c(at("open", "mode")))));
                 }
                 if opcode == IORING_OP_OPENAT2 {
-                    a.push(format!("resolve={:#x}", u64c(at("open", "resolve"))));
+                    a.push(format!("resolve={}", hex0(u64c(at("open", "resolve")))));
                 }
                 if slot != 0 {
                     a.push(format!("file_slot={slot}"));
@@ -1724,7 +1724,13 @@ impl<W: Write> Text<W> {
                     None => String::new(),
                 },
                 'H' => match blob(blobs, 2) {
-                    Some(b) if b.len() >= 24 => format!("{{flags={}, mode={:#o}, resolve={:#x}}}", open_flags(u64_at(b, 0)), u64_at(b, 8), u64_at(b, 16)),
+                    Some(b) if b.len() >= 24 => {
+                        // as strace: the mode where the open can create or gives one, no `0x` on a 0
+                        let (flags, m, resolve) = (u64_at(b, 0), u64_at(b, 8), u64_at(b, 16));
+                        let creates = flags & (libc::O_CREAT as u64 | 0o20000000) != 0;
+                        let m = if creates || m != 0 { format!(", mode={}", mode(m)) } else { String::new() };
+                        format!("{{flags={}{m}, resolve={}}}", open_flags(flags), hex0(resolve))
+                    }
                     _ => ptr(v),
                 },
                 'c' => clone_names(v),
@@ -2218,6 +2224,11 @@ fn clone_flags(nr: u32, a: &[u64; 6], blobs: &[(u8, u8, Vec<u8>)]) -> u64 {
         Some("vfork") => (libc::CLONE_VM | libc::CLONE_VFORK) as u64,
         _ => 0,
     }
+}
+
+/// Flags in hex as strace prints them, none as `0`.
+fn hex0(v: u64) -> String {
+    if v == 0 { "0".into() } else { format!("{v:#x}") }
 }
 
 fn ptr(v: u64) -> String {
@@ -3518,7 +3529,7 @@ mod tests {
         assert!(t.contains("13 1004.000000 fsync(5 <unfinished ...>"), "{t}");
         assert!(t.contains("10 1004.000000 <... io_getevents resumed>[{data=0x1, obj=0xb0, res=4096, res2=0}, ...], NULL) = 2"), "{t}");
         assert!(t.contains("clone3({flags=CLONE_VM|CLONE_FILES, child_tid=NULL, parent_tid=NULL, exit_signal=SIGCHLD, stack=NULL, stack_size=0x0, tls=NULL}, 88) = 14"), "{t}");
-        assert!(t.contains(r#"openat2(AT_FDCWD</w>, "long"..., {flags=O_RDONLY|O_CREAT|O_CLOEXEC, mode=0o600, resolve=0x0}, 24) = 6"#), "{t}");
+        assert!(t.contains(r#"openat2(AT_FDCWD</w>, "long"..., {flags=O_RDONLY|O_CREAT|O_CLOEXEC, mode=0600, resolve=0}, 24) = 6"#), "{t}");
         assert!(t.contains("--- aeiou: 77 event(s) lost on cpu 2 from 1006.000000 to 1007.000000: the ring buffer was full ---"), "{t}");
         assert!(t.contains("fadvise64(6</w/long>, 0, 0, POSIX_FADV_DONTNEED) = 0"), "{t}");
         assert!(t.contains("ioctl(6</w/long>, FIONREAD, 0x9) = 0"), "{t}");

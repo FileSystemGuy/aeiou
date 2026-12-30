@@ -2597,7 +2597,7 @@ impl Tracer {
                 "openat2" => {
                     let how: Vec<String> = a.get(2).and_then(|h| h.strip_prefix('{')).and_then(|h| h.strip_suffix('}')).map(split_args).unwrap_or_default();
                     let field = |k: &str| how.iter().find_map(|f| f.strip_prefix(k).and_then(|v| v.strip_prefix('=')).map(str::to_string));
-                    (field("flags").unwrap_or_default(), field("mode"), field("resolve").filter(|r| r != "0"))
+                    (field("flags").unwrap_or_default(), field("mode"), field("resolve").filter(|r| int0(r) != Some(0)))
                 }
                 "creat" => ("O_WRONLY|O_CREAT|O_TRUNC".to_string(), a.get(1).cloned(), None),
                 _ => (a.get(pi + 1).cloned().unwrap_or_default(), a.get(pi + 2).cloned(), None),

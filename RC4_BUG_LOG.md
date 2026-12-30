@@ -734,3 +734,15 @@ number is not here until the user has accepted it.
 - **Fix:** It sets the size of a file under a root as truncate does.
 - **Evidence:** Passes after (an_ftruncate_makes_an_unknown_size_known); before: appends placed
   from 0, not at 100 and 123.
+
+## 58. The eBPF source printed openat2's mode and resolve in a form the reader did not know
+
+- **Where:** ebpf_text.rs (args, sqe), strace.rs
+- **Found by:** One program under both sources; io_uring's OPENAT2 the same, from a random
+  io_uring program.
+- **Defect:** `mode=0o644, resolve=0x0`: the mode was lost and every openat2 noted as `resolve
+  0x0`.
+- **Fix:** Both print as strace does (`0644`, `0`), and the reader takes an older capture's
+  `0x0` as none.
+- **Evidence:** Passes after (ebpf_text.rs's unit tests, their old text corrected); before: the
+  unit test asserted the wrong text; captures noted openat2:resolve 0x0.
