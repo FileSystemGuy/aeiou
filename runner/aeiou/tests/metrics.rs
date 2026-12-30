@@ -418,3 +418,22 @@ fn a_file_made_with_trunc_is_the_one_its_readers_read() {
     assert_eq!(m["popularity_objects"]["counts"], json!([[1, 2]]), "{m}");
     assert_eq!(m["reuse_extents"]["first_touch"], json!({"read": 0, "write": 8192}), "{m}");
 }
+
+/// A sub-actor reads through the file its parent has open, not the one the name now names or
+/// one an earlier fork's sub-actor had open (2026-12-30, RC5: it started with no open files, or,
+/// reused, with the last fork's).
+#[test]
+fn a_sub_actor_reads_the_file_its_parent_has_open() {
+    use serde_json::json;
+    let open = json!({"open": {"file": obj(1), "flags": ["RDWR", "CREAT"]}});
+    let io = |k: &str| json!({k: {"file": obj(1), "offset": 0, "len": 4096}});
+    let par = |i: &str, b: serde_json::Value| json!({"parallel": {"index": i, "width": 1, "body": b}});
+    let (close, unlink) = (json!({"close": {"file": obj(1)}}), json!({"unlink": {"file": obj(1)}}));
+    // the parent's open outlives the name
+    let m = of(json!({"a": {"body": [open, io("write"), unlink, par("y", json!([io("read")])), close]}}), None);
+    assert_eq!(m["popularity_objects"]["counts"], json!([[2, 1]]), "{m}");
+    assert_eq!(m["reuse_extents"]["read_after_write"]["n"], json!(4096), "{m}");
+    // and a sub-actor that left its file open does not leave it to the next fork's
+    let m = of(json!({"a": {"body": [par("x", json!([open, io("write")])), unlink, open, io("write"), par("y", json!([io("read"), io("read")])), close]}}), None);
+    assert_eq!(m["popularity_objects"]["counts"], json!([[3, 1], [1, 1]]), "{m}");
+}

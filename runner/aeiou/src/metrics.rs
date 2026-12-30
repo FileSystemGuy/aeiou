@@ -938,8 +938,8 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
     }
 
     /// One op: its data, and what it does to what a path holds. `files` holds the file each
-    /// open path of the context is (`Metrics::names`), a path opened by another context
-    /// reaching the file its name is.
+    /// open path of the context is (`Metrics::names`), a sub-actor's starting as its parent's
+    /// at the fork, and a path opened by another context reaching the file its name is.
     fn record(runs: &mut HashMap<(u64, usize), Run>, files: &mut HashMap<u64, u64>, m: &mut Metrics, op: &Op) -> Result<()> {
         let path = xxh3_64(op.path.as_bytes());
         let file = |m: &mut Metrics| files.get(&path).copied().unwrap_or_else(|| m.file(op.path));
@@ -1146,9 +1146,12 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                                     kid.own_done = false;
                                     kid.done = false;
                                     kid.chain = 0;
+                                    kid.files.clone_from(&self.files);
                                 } else {
                                     let lane = sink.new_lane();
-                                    self.par.push(Stream::new(Vm::resume(snap.clone()), Role::Parallel, lane));
+                                    let mut kid = Stream::new(Vm::resume(snap.clone()), Role::Parallel, lane);
+                                    kid.files.clone_from(&self.files);
+                                    self.par.push(kid);
                                 }
                                 self.par[k].vm.start_sub(k as i64);
                             }
@@ -1159,6 +1162,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                             for w in 0..workers.min(batches) {
                                 let lane = sink.new_lane();
                                 let mut kid = Stream::new(Vm::resume(snap.clone()), Role::Worker { b: w, workers, batches }, lane);
+                                kid.files.clone_from(&self.files);
                                 kid.vm.start_sub(w);
                                 self.bg.push(kid);
                             }

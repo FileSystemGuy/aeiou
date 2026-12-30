@@ -165,3 +165,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A file this walk has not touched keeps its key.
 - **Evidence:** Red: [[3, 1], [1, 1]] for [[4, 1]]. Green. Committed shapes: every one but
   agentx-scout-b200 re-measured with the fixed runner, see the last section.
+
+## 14. a sub-actor's op on its parent's open of an unlinked file went to another file
+
+- **Where:** runner/aeiou/src/metrics.rs (Stream::own_turn)
+- **Found by:** Review, this area: the same oracle, names unlinked while open
+- **Defect:** A sub-actor began with no open files, so a read through its parent's open of an
+  unlinked file was of a new file.
+- **Fix:** Sub-actors and loader workers begin with their parent's.
+- **Evidence:** Red: [[1, 2]] for [[2, 1]]. Green (in the area's 176 runner tests, all passing).
+  Committed shapes: every one but agentx-scout-b200 re-measured with the fixed runner, see the
+  last section.
