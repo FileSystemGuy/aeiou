@@ -167,6 +167,28 @@ fn left(e: &anyhow::Error) -> bool {
     e.is::<Halted>() || crate::object::unanswered(e)
 }
 
+/// Dropped, it ends the threads beside a datagen's writes.
+struct Over<'a>(&'a AtomicBool, &'a std::sync::mpsc::Sender<()>);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+        let _ = self.1.send(());
+    }
+}
+
+/// Start `f` on a thread of `s`, `what` for the message: a host at its limit of tasks starts none,
+/// an error like another. `Scope::spawn` panics there, inside a scope that then waits for the
+/// threads it has (RC4).
+pub(crate) fn thread_in<'s, 'e, T: Send + 's>(s: &'s std::thread::Scope<'s, 'e>, what: &str, f: impl FnOnce() -> T + Send + 's) -> Result<std::thread::ScopedJoinHandle<'s, T>> {
+    std::thread::Builder::new().spawn_scoped(s, f).with_context(|| format!("starting a thread for {what} (at EAGAIN the host is at its limit of tasks: `ulimit -u`, or the `pids.max` of its cgroup)"))
+}
+
+/// A writer's body, its panic an error of the writer's.
+pub(crate) fn caught(f: impl FnOnce()) -> Result<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(crate::run::panicked)
+}
+
 /// The coordinator of a datagen on several hosts: this rank's client, and rank 0's server.
 pub struct Hosts<'a> {
     pub tcp: &'a Tcp,
@@ -1169,7 +1191,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                     for w in 0..nthreads {
                         let fail = &fail;
                         let failed = &failed;
-                        s.spawn(move || {
+                        let body = move || {
                             crate::object::stop_with(mode.halt.clone());
                             let mut filler = Filler::new(spec.compress);
                             let mut units = payload::Units::new(dedupe, *spf == 1);
@@ -1326,7 +1348,12 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                                     *at = if plan.desc { a } else { b };
                                 }
                             }
-                        });
+                        };
+                        // one that cannot be started, or that panics, stops the others
+                        if let Err(e) = thread_in(s, "a writer", move || caught(body).unwrap_or_else(fail)) {
+                            fail(e);
+                            break;
+                        }
                     }
                 });
             }
@@ -1346,8 +1373,9 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
             let seed_of = |blk: u64| payload::array_block_seed(seed, blk, dedupe);
             let left = AtomicBool::new(false);
             std::thread::scope(|s| {
+                let fail = &fail;
                 for _ in 0..nthreads {
-                    s.spawn(|| {
+                    let body = || {
                         let mut filler = Filler::new(spec.compress);
                         let mut buf = Aligned::new();
                         loop {
@@ -1375,7 +1403,11 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                                 }
                             }
                         }
-                    });
+                    };
+                    if let Err(e) = thread_in(s, "a writer", move || caught(body).unwrap_or_else(fail)) {
+                        fail(e);
+                        break;
+                    }
                 }
             });
             if let Err(e) = close(f, &full) {
@@ -2252,10 +2284,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut parts: BTreeMap<i64, Value> = BTreeMap::new();
     let mut verdict = None;
     let mut written = Vec::new();
-    let phase: Result<()> = std::thread::scope(|s| {
+    // a panic is this host's failure, with its message (RC4)
+    let phase: Result<()> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| std::thread::scope(|s| {
+        // however this scope is left, a panic or a thread that cannot be started included, the
+        // threads started below end, for which it waits
+        let _over = Over(&over, &stop);
         let stops = halt.clone();
         let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
-        s.spawn(move || {
+        thread_in(s, "the progress", move || {
             crate::object::stop_with(stops);
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(opts.progress) {
                 if let Err(e) = ticker.tick(log_m, false) {
@@ -2267,10 +2303,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     let _ = writeln!(log_m.lock().unwrap(), "  progress: {e:#}");
                 }
             }
-        });
+        })?;
         // Ctrl-C here reaches every host through rank 0; a halt or a failure anywhere stops
         // this host's writers
-        s.spawn(move || {
+        thread_in(s, "the watch for a stop", move || {
             let mut sent = false;
             while !over.load(Ordering::Relaxed) {
                 if opts.sigint && !sent && crate::run::stop_signal().is_some() {
@@ -2289,9 +2325,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-        });
+        })?;
         if let Some(server) = hosts.and_then(|h| h.server) {
-            s.spawn(move || {
+            thread_in(s, "the other hosts' claims", move || {
                 while !over.load(Ordering::Relaxed) {
                     let Some((r, ds, ticket)) = server.next_claim(Duration::from_millis(50)) else { continue };
                     let run = match plans.iter().find(|p| p.name == ds && p.queue.is_some()) {
@@ -2306,7 +2342,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                         }
                     }
                 }
-            });
+            })?;
         }
         let r = (|| {
             for p in plans {
@@ -2359,10 +2395,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             }
             Ok(())
         })();
-        over.store(true, Ordering::Relaxed);
-        let _ = stop.send(());
         r
-    });
+    })))
+    .unwrap_or_else(|p| Err(crate::run::panicked(p)));
     let mut sink = std::io::sink();
     let quiet: Mutex<&mut (dyn Write + Send)> = Mutex::new(&mut sink);
     // the dataset roots, as --resume and --settle take them, and the commands that go on

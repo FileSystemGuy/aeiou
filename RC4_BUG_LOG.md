@@ -1023,3 +1023,18 @@ number is not here until the user has accepted it.
   exits 1.
 - **Evidence:** a_signal_ends_a_rank_s_wait_for_the_others, on rank 1 and rank 0: alive after
   five signals before (review's script), ends after.
+
+## 82. A writer's panic, or a thread that could not start, hung the datagen on every host
+
+- **Where:** datagen.rs, the write phase, write_share, thread_in; state.rs, Work::each;
+  project.rs; formats.rs; REFERENCE 5
+- **Found by:** A DeleteObjects answer that panics object_store, on two hosts; and prlimit
+  --nproc (the races review).
+- **Defect:** The panic waited in the thread scope for the progress and the stop watch, which
+  end only when told after the writes, so the host stayed and the others with it. A thread the
+  host's limit of tasks refuses is such a panic.
+- **Fix:** The threads are told however the scope is left, a panic is the host's error with its
+  message, and a thread that cannot be started is an error naming ulimit -u and pids.max.
+- **Evidence:** a_writers_panic_ends_a_datagen_on_every_host, and
+  a_datagen_that_cannot_start_a_thread_fails_on_every_host at each of the first eight threads
+  and on two hosts: hangs before (both reviews' scripts), pass after.

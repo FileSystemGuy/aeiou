@@ -753,7 +753,7 @@ impl<'a> Work<'a> {
         let err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
         std::thread::scope(|s| {
             for _ in 0..self.place.writers.max(1) {
-                s.spawn(|| {
+                let body = || {
                     let mut w = crate::datagen::WholeWriter::new(self.place.compress);
                     loop {
                         if self.mode.halted() || err.lock().unwrap().is_some() {
@@ -778,7 +778,14 @@ impl<'a> Work<'a> {
                             }
                         }
                     }
-                });
+                };
+                let failed = |e| {
+                    err.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert(e);
+                };
+                if let Err(e) = crate::datagen::thread_in(s, "a writer", move || crate::datagen::caught(body).unwrap_or_else(failed)) {
+                    failed(e);
+                    break;
+                }
             }
         });
         err.into_inner().unwrap().map_or(Ok(()), Err)

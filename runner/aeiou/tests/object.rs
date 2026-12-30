@@ -1936,3 +1936,39 @@ fn a_stop_ends_a_host_whose_store_does_not_answer() {
     }
     assert!(late.is_empty(), "{}", late.join("\n"));
 }
+
+/// A writer that panics ends the datagen as failed on every host, with its message (RC4 review:
+/// the host stayed, waiting for its own watch, and every other host with it).
+#[test]
+fn a_writers_panic_ends_a_datagen_on_every_host() {
+    let m = minio("a_writers_panic_ends_a_datagen_on_every_host");
+    let dir = tmpdir("panic");
+    let ast = object_variant("file_per_sample", &["train"], &dir);
+    ok(&aeiou(Some(&m), &["datagen", ast.to_str().unwrap(), "--root", dir.to_str().unwrap(), "--endpoint", "train=s3://bench/pn", "--param", "samples=40", "--param", "sample_median=1000"]));
+    // an answer that names a key never asked about: `object_store` 0.14.2 panics on it
+    let odd = "<DeleteResult><Error><Key>no/such/key</Key><Code>AccessDenied</Code><Message>no</Message></Error></DeleteResult>";
+    let (url, _) = reading_proxy(&m, move |l, _| if l.contains("?delete") { Act::Say(odd) } else { Act::Pass });
+    let coord = format!("127.0.0.1:{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+    let hosts: Vec<Child> = ["0", "1"]
+        .iter()
+        .map(|r| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.args(["datagen", "--shrink", "10", "s3://bench/pn", "--ranks", "2", "--rank", r, "--coordinator", &coord]);
+            c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+            c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    let t = Instant::now();
+    for (r, mut c) in hosts.into_iter().enumerate() {
+        while c.try_wait().unwrap().is_none() {
+            if t.elapsed() > Duration::from_secs(30) {
+                let _ = c.kill();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let o = c.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "rank {r}, after {:?}: {err}", t.elapsed());
+        assert!(err.contains("panicked"), "rank {r}: {err}");
+    }
+}

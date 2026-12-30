@@ -223,10 +223,10 @@ impl Writer {
             Ok(())
         };
         let (one, lowest) = (&one, &lowest);
-        let found: Vec<Option<anyhow::Error>> = std::thread::scope(|sc| {
+        let found: Vec<Option<anyhow::Error>> = std::thread::scope(|sc| -> Result<Vec<_>> {
             let hs: Vec<_> = (0..threads)
                 .map(|t| {
-                    sc.spawn(move || {
+                    crate::datagen::thread_in(sc, "a format check", move || {
                         let mut filler = Filler::new(1);
                         for file in (t * per)..((t + 1) * per).min(files) {
                             if file > lowest.load(Ordering::Relaxed) {
@@ -241,9 +241,9 @@ impl Writer {
                         None
                     })
                 })
-                .collect();
-            hs.into_iter().map(|h| h.join().expect("a format check thread panicked")).collect()
-        });
+                .collect::<Result<_>>()?;
+            Ok(hs.into_iter().map(|h| h.join().expect("a format check thread panicked")).collect())
+        })?;
         match found.into_iter().flatten().next() {
             Some(e) => Err(e),
             None => Ok(()),

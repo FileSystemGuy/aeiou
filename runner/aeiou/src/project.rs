@@ -76,10 +76,10 @@ fn sum_over(name: &str, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, 
     let threads = threads.clamp(1, n.max(1) as usize) as i64;
     let per = crate::eval::ceil_div(n, threads);
     let f = &f;
-    let parts: Vec<Result<(u64, u64)>> = std::thread::scope(|s| {
+    let parts: Vec<Result<(u64, u64)>> = std::thread::scope(|s| -> Result<Vec<_>> {
         let hs: Vec<_> = (0..threads)
             .map(|t| {
-                s.spawn(move || {
+                crate::datagen::thread_in(s, "a projection", move || {
                     let mut sum = (0u64, 0u64);
                     for i in (t * per)..((t + 1).saturating_mul(per)).min(n) {
                         sum = add(name, sum, f(i)?)?;
@@ -87,9 +87,9 @@ fn sum_over(name: &str, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, 
                     Ok(sum)
                 })
             })
-            .collect();
-        hs.into_iter().map(|h| h.join().expect("a projection thread panicked")).collect()
-    });
+            .collect::<Result<_>>()?;
+        Ok(hs.into_iter().map(|h| h.join().expect("a projection thread panicked")).collect())
+    })?;
     parts.into_iter().try_fold((0, 0), |s, p| add(name, s, p?))
 }
 

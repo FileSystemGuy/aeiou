@@ -1566,6 +1566,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   the first manifest is made with `O_EXCL`, so of two that both found the root empty one is refused
   (the same day). An object store is not guarded: two begun together at one prefix may both write
   it, and which corpus is there is then not known; begin one.
+  *Failures.* A writer that panics, or a thread the host's limit of tasks does not let start
+  (`ulimit -u`, a cgroup's `pids.max`), fails the datagen on every host as any error does
+  (2026-12-30, RC4: it waited for ever for its own watch).
   *Ctrl-C.* With `DatagenOpts::sigint` (the command line's) a `sigaction` handler
   (`run::catch_stop_signals`) notes the first `SIGINT` or, since 2026-10-15 (RC1 review,
   R47: Slurm, systemd, docker, and `timeout` send it), `SIGTERM`; a watch thread sends `Halt` to the coordinator, which sends it to every rank (on

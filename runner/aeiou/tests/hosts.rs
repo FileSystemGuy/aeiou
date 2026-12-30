@@ -270,3 +270,47 @@ fn a_process_too_many_is_told_and_the_run_goes_on() {
         assert_eq!(t1.result().unwrap(), (true, 7, None));
     });
 }
+
+/// A host at its limit of tasks cannot start a thread: whichever one it is, the datagen fails as
+/// it does on any error, saying which limit, on every host (RC4 review: the panic waited for the
+/// threads already started, and the datagen went on printing its progress). The limit is made of
+/// address space, which the test controls and the user's other processes do not: with stacks of
+/// 8 GiB, a process has room for `room` threads at once.
+#[test]
+fn a_datagen_that_cannot_start_a_thread_fails_on_every_host() {
+    let dir = crate::common::tmpdir("hosts", "nothread");
+    let ast = dir.join("small.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "small", "params": {}, "datasets": {"d": {"pattern": "d/{id div 100}/{id}", "layout": "whole", "access": "indexed", "count": 20000, "size": {"const": 100}, "seed": 7}}, "actors": {"a": {"count": 1, "body": []}}}"#).unwrap();
+    let limited = |c: &mut Command, room: u64| {
+        use std::os::unix::process::CommandExt;
+        c.env("RUST_MIN_STACK", (8u64 << 30).to_string());
+        let max = libc::rlimit { rlim_cur: (room * 8 + 4) << 30, rlim_max: (room * 8 + 4) << 30 };
+        // SAFETY: `setrlimit` is async-signal-safe
+        unsafe { c.pre_exec(move || if libc::setrlimit(libc::RLIMIT_AS, &max) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }) };
+    };
+    for room in 0..8 {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(["datagen", ast.to_str().unwrap(), "--writers", "12", "--root"]).arg(dir.join(format!("one{room}"))).env_remove("AEIOU_CONFIG").stdout(Stdio::null()).stderr(Stdio::piped());
+        limited(&mut c, room);
+        let (code, err) = ended(&mut c.spawn().unwrap(), Duration::from_secs(30));
+        assert!(code == Some(1) && err.contains("starting a thread for") && err.contains("ulimit -u"), "room for {room}: {code:?}: {err}");
+    }
+    // the other host fails with it, named: rank 1's writers, past the threads its connection takes
+    let port = free_port();
+    let root = dir.join("two");
+    let mut hosts: Vec<Child> = (0..2)
+        .map(|r| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.args(["datagen", ast.to_str().unwrap(), "--writers", "12", "--ranks", "2", "--rank", &r.to_string(), "--coordinator", &format!("127.0.0.1:{port}"), "--root"]).arg(&root);
+            c.env_remove("AEIOU_CONFIG").stdout(Stdio::null()).stderr(Stdio::piped());
+            if r == 1 {
+                limited(&mut c, 8);
+            }
+            c.spawn().unwrap()
+        })
+        .collect();
+    for (r, c) in hosts.iter_mut().enumerate() {
+        let (code, err) = ended(c, Duration::from_secs(30));
+        assert!(code == Some(1) && err.contains("starting a thread for a writer"), "rank {r}: {code:?}: {err}");
+    }
+}
