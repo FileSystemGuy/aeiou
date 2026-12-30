@@ -872,3 +872,20 @@ fn a_program_outside_the_command_is_not_in_a_strace_capture() {
     assert!(body.contains("insider-19") && body.contains("insider-child-2"), "the command's own calls: {body}");
     assert!(!body.contains("/outsider-"), "a program outside the command reached the trace");
 }
+
+/// A command that crashed was captured whole: strace ends by its command's signal, and the core
+/// the kernel then writes of strace itself, where cores go to a program, was taken for messages
+/// of a trace it could not write. (Where cores go to a file, strace leaves none, and this shows
+/// nothing.)
+#[test]
+fn a_command_that_crashes_is_captured_whole() {
+    let d = tmp("crash");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    for sig in ["SEGV", "ABRT", "KILL"] {
+        let out = d.join(sig);
+        let o = start(Path::new(bin()), "strace", &root, &out, &["--requests", "none"], &["sh", "-c", &format!("kill -{sig} $$")]).wait_with_output().unwrap();
+        let rec = record(&out);
+        assert_eq!((rec["exit"]["signal"].as_str(), rec["complete"].as_bool()), (Some(format!("SIG{sig}").as_str()), Some(true)), "{} {}", rec["incomplete_because"], text(&o).1);
+    }
+}

@@ -1579,3 +1579,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A path that is not there or no executable file is refused before anything is made.
   Under eBPF such a command now exits 1, not 127.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library. Green.
+
+## 136. A strace capture of a command that crashed was called incomplete
+
+- **Where:** capture.rs strace_wrote_besides
+- **Found by:** Fixing: signals tried at each stage
+- **Defect:** Strace ends by its command's signal, and where cores are piped to a program its
+  own core counted as messages of a trace it could not write.
+- **Fix:** Not counted once the kernel says CoreDumping, nor at an end by a core's signal.
+- **Evidence:** Before, 5 of 5 SIGSEGV: complete false, "strace wrote 61440 byte(s)"; red in the
+  test; green. Shows only where core_pattern is a pipe, as here and under systemd-coredump or
+  apport.

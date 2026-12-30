@@ -1012,13 +1012,21 @@ fn write_json(path: &Path, v: &Value) -> Result<()> {
     r
 }
 
+/// The signals whose default is to end a process with a core.
+const DUMPS_CORE: [i32; 10] = [libc::SIGQUIT, libc::SIGILL, libc::SIGABRT, libc::SIGFPE, libc::SIGSEGV, libc::SIGBUS, libc::SIGSYS, libc::SIGTRAP, libc::SIGXCPU, libc::SIGXFSZ];
+
 /// The bytes strace has written beyond its trace: messages on its standard error, the only word
 /// it gives of a trace it could not write (its exit status is the command's). What its thread
-/// wrote in all is read before the trace's size, so a trace written whole is never less.
-fn strace_wrote_besides(pid: i32, trace: &Path) -> Option<u64> {
+/// wrote in all is read before the trace's size, so a trace written whole is never less. And
+/// whether they are messages for certain: strace ends as its command did, by the same signal, and
+/// where a core goes to a program (systemd-coredump, apport) its own core, which no limit of its
+/// stops there, is counted too, from when the kernel says `CoreDumping` until strace is gone.
+fn strace_wrote_besides(pid: i32, trace: &Path) -> Option<(u64, bool)> {
     let io = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/io")).ok()?;
     let wrote: u64 = io.lines().find_map(|l| l.strip_prefix("wchar: "))?.trim().parse().ok()?;
-    Some(wrote.saturating_sub(std::fs::metadata(trace).map_or(0, |m| m.len())))
+    let besides = wrote.saturating_sub(std::fs::metadata(trace).map_or(0, |m| m.len()));
+    let running = std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|s| s.lines().any(|l| l.strip_prefix("CoreDumping:").is_some_and(|v| v.trim() == "0")));
+    Some((besides, running))
 }
 
 /// Whether strace's trace ends as strace ends one: a process's end (`+++ exited with 0 +++`),
@@ -1820,12 +1828,17 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     };
     let mut interrupted: Option<String> = None;
     let mut status = None;
-    let mut besides = 0;
+    // what strace wrote besides its trace, and what it had by its end, which may be its core
+    let (mut besides, mut at_end) = (0, 0);
     // LEFT, and a signal that ends the capture has come
     let mut left = false;
     loop {
         if !ebpf {
-            besides = strace_wrote_besides(pid, &trace).map_or(besides, |b| b.max(besides));
+            match strace_wrote_besides(pid, &trace) {
+                Some((b, true)) => besides = besides.max(b),
+                Some((b, false)) => at_end = at_end.max(b),
+                None => (),
+            }
         }
         let mut st = 0;
         // under eBPF every descendant, as strace -f waits for every tracee; the command's own
@@ -1834,6 +1847,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         if r == pid {
             status = Some(st);
             if !ebpf {
+                if !(libc::WIFSIGNALED(st) && DUMPS_CORE.contains(&libc::WTERMSIG(st))) {
+                    besides = besides.max(at_end);
+                }
                 break;
             }
         }
