@@ -992,3 +992,11 @@ user has accepted it.
   never moved: a wrong seek, or EINVAL for a negative one.
 - **Fix:** Issued to the position the plan holds; the op and its hash are unchanged.
 - **Evidence:** EINVAL under `io_uring` before; the plan's fingerprint under all five after.
+
+## 104. A read after an open with APPEND was planned at the file's end, where the kernel reads from 0
+
+- **Where:** `vm.rs`.
+- **Found by:** Fixing the one before.
+- **Defect:** The open put the position at the end, though only writes go there.
+- **Fix:** The position is 0, and writes append.
+- **Evidence:** The new test fails before, passes after.

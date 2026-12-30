@@ -800,8 +800,11 @@ each is a recorded decision and the golden tests pin them.
   file and held in a bounded per-actor cache (`GRAMMAR_OPTIONS.md` §6.3). Under `stream`,
   `consume` and `pick` draw file ids from `Perm(files, …)` with the same position formula;
   `offset(s)` of a sample in a one-column container is the start of its payload.
-- **File positions.** `open` sets the position to 0 (`APPEND`: the known size); a `read` or
-  `write` without `offset` uses and advances it; `lseek` moves it. A read's expected count is
+- **File positions.** `open` sets the position to 0 ~~(`APPEND`: the known size)~~; a `read` or
+  `write` without `offset` uses and advances it; `lseek` moves it. Under `APPEND` a `write`
+  without `offset` goes to the end as known, wherever the position is, and leaves the position
+  after it, as the kernel does (2026-12-29, RC3: the position was the end from the open, so a read
+  before any write was planned at the end).
   `clamp(size − offset, 0, len)` when the size is known. `until_eof` issues reads of `len`
   until the known size is exhausted, then one more (returning 0). An `as_written` object's
   size is the end of the furthest write this actor issued to it through the same path at this

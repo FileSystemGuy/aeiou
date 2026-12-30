@@ -1977,3 +1977,16 @@ fn an_lseek_from_the_position_starts_where_the_ops_left_it_on_every_backend() {
         {"lseek": {"file": f, "offset": -2700, "whence": "CUR"}}, {"read": {"file": f, "len": 4096}},
         {"lseek": {"file": f, "offset": -3000, "whence": "CUR"}}, {"close": {"file": f}}]));
 }
+
+/// `open` with `APPEND` leaves the file's position at 0, and each write goes to the end (RC3: the
+/// walk had the position at the end from the open, so a read after it expected no bytes).
+#[test]
+fn an_append_open_reads_from_the_start_and_writes_at_the_end() {
+    let f = serde_json::json!({"ref": "f"});
+    runs_as_planned("append", serde_json::json!([
+        {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}},
+        {"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": 3000}}, {"close": {"file": f}},
+        {"open": {"file": f, "flags": ["RDWR", "APPEND"]}}, {"read": {"file": f, "len": 1000}}, {"write": {"file": f, "len": 500}},
+        {"read": {"file": f, "len": 10}}, {"lseek": {"file": f, "offset": 100, "whence": "SET"}}, {"write": {"file": f, "len": 500}},
+        {"lseek": {"file": f, "offset": -1100, "whence": "CUR"}}, {"read": {"file": f, "len": 4096}}, {"close": {"file": f}}]));
+}

@@ -621,6 +621,18 @@ struct FileState {
     size: Option<i64>,
     as_written: bool,
     capped: bool,
+    /// Opened with `APPEND`: where the next write goes, the end of the file as known.
+    append: Option<i64>,
+}
+
+impl FileState {
+    /// A write at the position, or an `APPEND` one at the end, ended at `end`.
+    fn wrote_to(&mut self, end: i64) {
+        self.pos = end;
+        if let Some(e) = &mut self.append {
+            *e = end;
+        }
+    }
 }
 
 /// A handle resolved to something an op can name.
@@ -4778,7 +4790,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         let Some((off, bytes)) = next else {
             let Some(Cont::Io(io)) = self.stack.pop() else { unreachable!() };
             if !io.positioned {
-                self.open.get_mut(&io.path).unwrap().pos = io.off;
+                let st = self.open.get_mut(&io.path).unwrap();
+                match io.kind {
+                    OpKind::Write => st.wrote_to(io.off),
+                    _ => st.pos = io.off,
+                }
             }
             return Ok(None);
         };
@@ -4887,8 +4903,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     self.written.insert(t.path.clone(), 0);
                 }
                 let size = if t.as_written { self.written.get(&t.path).copied() } else { t.size };
-                let pos = if append { size.unwrap_or(0) } else { 0 };
-                self.open.insert(t.path.clone(), FileState { pos, size, as_written: t.as_written, capped: t.capped });
+                let append = append.then(|| size.unwrap_or(0));
+                self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written, capped: t.capped, append });
                 let aux = open_aux(flags, *mode);
                 self.emit(OpKind::Open, t, None, 0, 0, 0, aux, expect, false)
             }
@@ -4952,14 +4968,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Some(e) => self.expr(e)?.as_int()?,
                     None => 1,
                 };
-                let off = positioned.unwrap_or(st.pos);
+                // `APPEND` puts each write at the file's end, wherever the position is
+                let end = st.append.map(|e| if st.as_written { self.written.get(&t.path).copied().unwrap_or(e) } else { e });
+                let off = positioned.or(end).unwrap_or(st.pos);
                 past_end(OpKind::Write, off, len)?;
                 if n == 1 {
                     if st.as_written {
                         self.add_written(t.path.clone(), off, len);
                     }
                     if positioned.is_none() {
-                        self.open.get_mut(&t.path).unwrap().pos = off + len;
+                        self.open.get_mut(&t.path).unwrap().wrote_to(off + len);
                     }
                     return self.emit(OpKind::Write, t, None, off, len, len, 0, expect, positioned.is_some());
                 }
