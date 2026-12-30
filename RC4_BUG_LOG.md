@@ -1562,3 +1562,12 @@ number is not here until the user has accepted it.
   requests_key_not_a_path, as ../x is.
 - **Evidence:** a_key_that_is_no_path_is_left_out_and_counted, with such a key added, failed
   before and passes after.
+
+## 121. A sentence of the replay's order had lost its end, and three comments named a function that is gone
+
+- **Where:** runner/REFERENCE 13; payload.rs, describe.py, datagen.py
+- **Found by:** Reading the merged documents.
+- **Defect:** Round 3's 65a64c0c cut 'on it.' from the rule of a reading op; scale_of was
+  removed by 2b247529 and still named.
+- **Fix:** The words are back, and the comments name eval::Scale.
+- **Evidence:** Documents and comments only.

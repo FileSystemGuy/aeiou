@@ -85,7 +85,7 @@ def param_values(ast: dict, sets: list, overrides: list, replicas: int) -> dict:
         except ValueError:
             values[name] = text
     # the run's scale (contract 0.32): the runner's, never a parameter's value; `tp` and `pp` are
-    # declared (default 1) or absent, and `gpus` is replicas × tp × pp, as eval.rs `scale_of`
+    # declared (default 1) or absent, and `gpus` is replicas × tp × pp, as eval.rs `Scale`
     values["replicas"] = replicas
     values["gpus"] = replicas * int(values.get("tp", 1)) * int(values.get("pp", 1))
     return values

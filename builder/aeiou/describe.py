@@ -164,7 +164,7 @@ class Describer:
         self._in_timeline = False               # a span reads as a request's wait in a timeline, as elapsed time outside one
         self.params = ast.get("params") or {}
         self.values = {**{k: default_value(p) for k, p in self.params.items()}, **values}
-        # the run's scale (contract 0.32): `gpus` is replicas × tp × pp, as the runner's `scale_of`
+        # the run's scale (contract 0.32): `gpus` is replicas × tp × pp, as the runner's `Scale`
         tp, pp = (self.values.get(k, 1) if isinstance(self.values.get(k, 1), int) else 1 for k in ("tp", "pp"))
         self.values.update(replicas=replicas, gpus=replicas * tp * pp)
         self.replicas = replicas

@@ -744,7 +744,7 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
         out.insert(name.clone(), keep(name, v)?);
     }
     // the run's scale (contract 0.32): `replicas` the command line's, `gpus` replicas × tp × pp,
-    // `tp` and `pp` declared parameters (default 1) when the abstract declares them, as `scale_of`
+    // `tp` and `pp` declared parameters (default 1) when the abstract declares them, as `eval::Scale`
     let dim = |name: &str| out.get(name).and_then(|v| v.as_i64()).unwrap_or(1);
     let gpus = cfg.replicas * dim("tp") * dim("pp");
     out.insert("replicas".into(), json!(cfg.replicas));
