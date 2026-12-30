@@ -42,8 +42,6 @@ train = w.dataset("train", pattern="train/{id div files_per_directory:05}/sample
                   seed=0x5eed_da7b,
                   inventory={"name": "inventory.txt", "entry": P.inv_entry})
 
-per_fill = P.xfer // P.np_chunk
-
 
 def chunks(npz):
     """NumPy chunks in the `x` member: its data is the archive less the framing."""
@@ -85,13 +83,14 @@ with w.actor("gpu") as gpu:
             worker.lseek(f, f.size - EOCD - P.cd_len, "SET")
             worker.read(f, P.hdr_read)                                   # central directory to EOF, short
             worker.lseek(f, 0, "SET")                                    # local header of "x", then its data
-            with worker.when(P.xfer >= P.np_chunk):
-                with worker.loop("k", chunks(f) // per_fill):            # buffer fills that NumPy drains whole
+            with worker.when((P.xfer >= P.np_chunk) | (P.np_chunk % P.xfer != 0)):
+                fills = worker.let("fills", min_(chunks(f) * P.np_chunk // P.xfer, ceil_div(f.size, P.xfer)))   # buffer fills that NumPy drains whole
+                with worker.loop("k", fills) as k:                       # (counted in bytes since 2026-12-30: a buffer no multiple of a chunk was read past EOF)
                     worker.read(f, P.xfer)
-                    with worker.loop("tf", per_fill):
+                    with worker.loop("tf", (k + 1) * P.xfer // P.np_chunk - k * P.xfer // P.np_chunk):
                         worker.lseek(f, 0, "CUR")                        # one tell per NumPy chunk
-                worker.read(f, P.xfer, repeat=ceil_div(f.size, P.xfer) - chunks(f) // per_fill)   # the rest, to EOF; the last is short
-                with worker.loop("tr", chunks(f) % per_fill + 4):        # its chunks, and four tells of the header parse
+                worker.read(f, P.xfer, repeat=ceil_div(f.size, P.xfer) - fills)   # the rest, to EOF; the last is short
+                with worker.loop("tr", chunks(f) - fills * P.xfer // P.np_chunk + 4):   # its chunks, and four tells of the header parse
                     worker.lseek(f, 0, "CUR")
             with worker.otherwise():                                     # a buffer smaller than a chunk (st_blksize 4096, traced 2026-10-30)
                 worker.read(f, P.xfer)                                   # the local header and the npy header

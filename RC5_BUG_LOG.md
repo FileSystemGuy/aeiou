@@ -1990,3 +1990,15 @@ A fix that moves a published number is not here until the user has accepted it.
   warns above it (6cde19d7).
 - **Evidence:** The new test failed (no such parameter) and reads 300,000 bytes a list in a 512
   KiB slot; the case's plan is the one recorded.
+
+## 171. npy-per-sample read past the end under a buffer that is no multiple of 256 KiB.
+
+- **Where:** workloads/input-pipeline/map/npy-per-sample/npy_per_sample.py
+- **Found by:** Reads and position queries of one archive counted at nine sizes and sixteen
+  buffers.
+- **Defect:** A fill was taken to hold buffer div 256 KiB whole chunks: at 384 KiB an 8 MiB
+  archive had 32 fills, ten of 0 bytes, where it has 22.
+- **Fix:** The fills are counted in bytes, a position query falling to the fill that ends its
+  chunk.
+- **Evidence:** The new test failed (a read of 0 bytes at 192 KiB) and passes at eight buffers;
+  the sweep of 144 is clean; the plans of all five cases are the ones recorded.

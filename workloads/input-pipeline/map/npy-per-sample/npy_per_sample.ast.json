@@ -501,51 +501,94 @@
                     {
                       "cond": {
                         "if": {
-                          "ge": [
+                          "or": [
                             {
-                              "param": "xfer"
+                              "ge": [
+                                {
+                                  "param": "xfer"
+                                },
+                                {
+                                  "param": "np_chunk"
+                                }
+                              ]
                             },
                             {
-                              "param": "np_chunk"
+                              "ne": [
+                                {
+                                  "mod": [
+                                    {
+                                      "param": "np_chunk"
+                                    },
+                                    {
+                                      "param": "xfer"
+                                    }
+                                  ]
+                                },
+                                0
+                              ]
                             }
                           ]
                         },
                         "then": [
                           {
-                            "loop": {
-                              "index": "k",
-                              "to": {
-                                "div": [
+                            "let": {
+                              "name": "fills",
+                              "value": {
+                                "min": [
                                   {
-                                    "ceil_div": [
+                                    "div": [
                                       {
-                                        "sub": [
+                                        "mul": [
                                           {
-                                            "size": {
-                                              "ref": "f"
-                                            }
+                                            "ceil_div": [
+                                              {
+                                                "sub": [
+                                                  {
+                                                    "size": {
+                                                      "ref": "f"
+                                                    }
+                                                  },
+                                                  {
+                                                    "param": "framing"
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "param": "np_chunk"
+                                              }
+                                            ]
                                           },
                                           {
-                                            "param": "framing"
+                                            "param": "np_chunk"
                                           }
                                         ]
                                       },
                                       {
-                                        "param": "np_chunk"
+                                        "param": "xfer"
                                       }
                                     ]
                                   },
                                   {
-                                    "div": [
+                                    "ceil_div": [
                                       {
-                                        "param": "xfer"
+                                        "size": {
+                                          "ref": "f"
+                                        }
                                       },
                                       {
-                                        "param": "np_chunk"
+                                        "param": "xfer"
                                       }
                                     ]
                                   }
                                 ]
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "k",
+                              "to": {
+                                "ref": "fills"
                               },
                               "body": [
                                 {
@@ -562,12 +605,45 @@
                                   "loop": {
                                     "index": "tf",
                                     "to": {
-                                      "div": [
+                                      "sub": [
                                         {
-                                          "param": "xfer"
+                                          "div": [
+                                            {
+                                              "mul": [
+                                                {
+                                                  "add": [
+                                                    {
+                                                      "index": "k"
+                                                    },
+                                                    1
+                                                  ]
+                                                },
+                                                {
+                                                  "param": "xfer"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "param": "np_chunk"
+                                            }
+                                          ]
                                         },
                                         {
-                                          "param": "np_chunk"
+                                          "div": [
+                                            {
+                                              "mul": [
+                                                {
+                                                  "index": "k"
+                                                },
+                                                {
+                                                  "param": "xfer"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "param": "np_chunk"
+                                            }
+                                          ]
                                         }
                                       ]
                                     },
@@ -605,37 +681,7 @@
                                     ]
                                   },
                                   {
-                                    "div": [
-                                      {
-                                        "ceil_div": [
-                                          {
-                                            "sub": [
-                                              {
-                                                "size": {
-                                                  "ref": "f"
-                                                }
-                                              },
-                                              {
-                                                "param": "framing"
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "param": "np_chunk"
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "div": [
-                                          {
-                                            "param": "xfer"
-                                          },
-                                          {
-                                            "param": "np_chunk"
-                                          }
-                                        ]
-                                      }
-                                    ]
+                                    "ref": "fills"
                                   }
                                 ]
                               },
@@ -659,7 +705,7 @@
                               "to": {
                                 "add": [
                                   {
-                                    "mod": [
+                                    "sub": [
                                       {
                                         "ceil_div": [
                                           {
@@ -682,7 +728,14 @@
                                       {
                                         "div": [
                                           {
-                                            "param": "xfer"
+                                            "mul": [
+                                              {
+                                                "ref": "fills"
+                                              },
+                                              {
+                                                "param": "xfer"
+                                              }
+                                            ]
                                           },
                                           {
                                             "param": "np_chunk"
@@ -1071,11 +1124,11 @@
   "provenance": {
     "generator": {
       "script": "npy_per_sample.py",
-      "sha256": "c00ca8d80ac0620e6ece0e782f20cfc1f0c9912c577cb4183e8bee58998507c4",
-      "builder_version": "0.6.0",
-      "git": "1c893cd61b9d"
+      "sha256": "e92296159045c3bfbd0a602a022c4f2c00583d4f85f505a16743ea096b107518",
+      "builder_version": "0.10.1",
+      "git": "3bc77b71bd3f-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "647b74c1e925eaecd23fd8516b9f5e96f2b31bf78aa851ca2ab80d627ec6f5ce"
+    "ast_sha256": "4f98001541ec38ea7ddad0fd8ab55efaab320d3315b08b14e1a6ab0a4af0d039"
   }
 }

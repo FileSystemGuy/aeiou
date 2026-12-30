@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back. In the catalog it is `input-pipeline/map/npy-per-sample`: application `numpy`, format `npz`, phase training, domain ai. An example case (`npy-140mib`: volume data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `train` holds 16 samples, one a file (2.2 GiB in 16 files), consumed in a keyed shuffle without replacement; sizes normal, mean 140 MiB, standard deviation 4 MiB (5th–95th percentile 133.4 MiB to 146.6 MiB), clamped to at least 1 MiB. The one `gpu` actor (one per replica): in phase `walk`, for each of the 1 directories of `train`: on a directory of `train`, open, fstat, readdir to the end, close; 2 loader workers build 16 batches, up to 2 ahead each; per batch, twice: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek, read 1 MiB, lseek 3 times, read 1 MiB, lseek, read 1 MiB, lseek, read 1 MiB, lseek; for each `k` below `⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk)`: read 1 MiB; 4 times: lseek; for each `rep` below `⌈size(f) / xfer⌉ − (⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk))`: read 1 MiB; for each `tr` below `(⌈(size(f) − framing) / np_chunk⌉ mod (xfer div np_chunk)) + 4`: lseek; on the next sample of `train`, close; in phase `train`, 16 times: take a batch from `batches`; compute for 323 ms; a barrier with every GPU. Measured by dry run at 1 replica (23,162 ops: 18,382 lseek, 4,648 read, 33 close, 33 fstat, 33 open, 32 ioctl, 1 readdir; 4.4 GiB read, nothing written): read runs: large (128 MiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.0215); reads its own writes: no; share of bytes read that are re-reads: repeated (50.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.7%).
+np.load of one ~140 MiB .npz per sample through a PyTorch DataLoader; magic, zip tail, then the archive front to back. In the catalog it is `input-pipeline/map/npy-per-sample`: application `numpy`, format `npz`, phase training, domain ai. An example case (`npy-140mib`: volume data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `train` holds 16 samples, one a file (2.2 GiB in 16 files), consumed in a keyed shuffle without replacement; sizes normal, mean 140 MiB, standard deviation 4 MiB (5th–95th percentile 133.4 MiB to 146.6 MiB), clamped to at least 1 MiB. The one `gpu` actor (one per replica): in phase `walk`, for each of the 1 directories of `train`: on a directory of `train`, open, fstat, readdir to the end, close; 2 loader workers build 16 batches, up to 2 ahead each; per batch, twice: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek, read 1 MiB, lseek 3 times, read 1 MiB, lseek, read 1 MiB, lseek, read 1 MiB, lseek; for each `k` below `fills`: read 1 MiB; for each `tf` below `((k + 1) × xfer div np_chunk) − (k × xfer div np_chunk)`: lseek; for each `rep` below `⌈size(f) / xfer⌉ − fills`: read 1 MiB; for each `tr` below `⌈(size(f) − framing) / np_chunk⌉ − (fills × xfer div np_chunk) + 4`: lseek; on the next sample of `train`, close; in phase `train`, 16 times: take a batch from `batches`; compute for 323 ms; a barrier with every GPU. Measured by dry run at 1 replica (23,162 ops: 18,382 lseek, 4,648 read, 33 close, 33 fstat, 33 open, 32 ioctl, 1 readdir; 4.4 GiB read, nothing written): read runs: large (128 MiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.0215); reads its own writes: no; share of bytes read that are re-reads: repeated (50.4%); share of accessed bytes on the most accessed 1% of bytes: uniform (1.7%).
 
 ## The account
 
@@ -79,14 +79,15 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `lseek` `f` to `size(f) − 22 − cd_len` from the start.
     - `read` `f`: 1 MiB (`hdr_read`) at the file position.
     - `lseek` `f` to 0 from the start.
-    - If `xfer ≥ np_chunk` (true here):
-      - For `k` from 0 while below `⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk)`:
+    - If `xfer ≥ np_chunk or (np_chunk mod xfer) ≠ 0` (true here):
+      - `fills` = `min(⌈(size(f) − framing) / np_chunk⌉ × np_chunk div xfer, ⌈size(f) / xfer⌉)`.
+      - For `k` from 0 while below `fills`:
         - `read` `f`: 1 MiB (`xfer`) at the file position.
-        - 4 times (`xfer div np_chunk`), `tf` = 0 to 3:
+        - For `tf` from 0 while below `((k + 1) × xfer div np_chunk) − (k × xfer div np_chunk)`:
           - `lseek` `f` to 0 from the current position.
-      - For `rep` from 0 while below `⌈size(f) / xfer⌉ − (⌈(size(f) − framing) / np_chunk⌉ div (xfer div np_chunk))`:
+      - For `rep` from 0 while below `⌈size(f) / xfer⌉ − fills`:
         - `read` `f`: 1 MiB (`xfer`) at the file position.
-      - For `tr` from 0 while below `(⌈(size(f) − framing) / np_chunk⌉ mod (xfer div np_chunk)) + 4`:
+      - For `tr` from 0 while below `⌈(size(f) − framing) / np_chunk⌉ − (fills × xfer div np_chunk) + 4`:
         - `lseek` `f` to 0 from the current position.
     - Otherwise (not taken here):
       - `read` `f`: 1 MiB (`xfer`) at the file position.

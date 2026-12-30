@@ -82,7 +82,8 @@ fn hashes_match_check_py() {
         // GPU's values required (the use case unet3d-h100), the read sizes st_blksize, DESIGN_REVIEW §3.78; 2026-10-30:
         // the read loop under a buffer smaller than NumPy's chunk, from its trace (it divided by zero), the
         // fingerprints at a 1 MiB buffer unchanged
-        ("npy_per_sample", "647b74c1e925eaecd23fd8516b9f5e96f2b31bf78aa851ca2ab80d627ec6f5ce"),
+        // 2026-12-30: the fills of a buffer that is no multiple of NumPy's chunk counted in bytes, no fingerprint here changed
+        ("npy_per_sample", "4f98001541ec38ea7ddad0fd8ab55efaab320d3315b08b14e1a6ab0a4af0d039"),
         // 2026-10-02: `enumerate` on by default; 2026-10-22: the job's and the GPU's values and the corpus's median
         // required (its unsettled case jpeg-50m), the read sizes st_blksize, DESIGN_REVIEW §3.78
         ("file_per_sample", "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28"),

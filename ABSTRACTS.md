@@ -283,11 +283,11 @@ workload train_large_samples {
         lseek(f, size(f) - 42, SET), read(f, $hdr_read),            # zip64 locator probe
         lseek(f, size(f) - 22 - $cd_len, SET), read(f, $hdr_read),  # central directory
         lseek(f, 0, SET),
-        for k in chunks(f) / per_fill {                             # fills NumPy drains whole
-          read(f, $xfer), for t in per_fill { lseek(f, 0, CUR) }
+        for k in fills {                                            # fills NumPy drains whole
+          read(f, $xfer), for t in (k + 1) * $xfer / $np_chunk - k * $xfer / $np_chunk { lseek(f, 0, CUR) }
         }
-        read(f, $xfer)[ceil(size(f) / $xfer) - chunks(f) / per_fill],   # the rest, to EOF
-        for t in chunks(f) % per_fill + 4 { lseek(f, 0, CUR) },
+        read(f, $xfer)[ceil(size(f) / $xfer) - fills],              # the rest, to EOF
+        for t in chunks(f) - fills * $xfer / $np_chunk + 4 { lseek(f, 0, CUR) },
         close(f)
       }
     }
@@ -307,8 +307,9 @@ fragment `jobs/unet3d.params.json`, whose sample sizes are now the WG's (mean 14
 standard deviation 68,341,808; provisional). `hdr_read`, `xfer`, and `inv_read` are `st_blksize` as the storage reports it,
 1 MiB where it reports none.
 
-`per_fill = $xfer / $np_chunk` and `chunks(f) = ceil((size(f) − $framing) / $np_chunk)` are
-builder-side helpers over `size(f)` (§9.4). The counts are exact per file: `4 + ⌈size/xfer⌉`
+~~`per_fill = $xfer / $np_chunk`~~ `fills = min(chunks(f) × $np_chunk / $xfer, ⌈size(f) / $xfer⌉)`
+(2026-12-30: a buffer that is no multiple of `np_chunk` was read past the end of the file) and
+`chunks(f) = ceil((size(f) − $framing) / $np_chunk)` are helpers over `size(f)` (§9.4). The counts are exact per file: `4 + ⌈size/xfer⌉`
 reads and `11 + chunks(f)` seeks, checked against every file of both traced corpora.
 
 **Parameters and sources.** As §1, plus `xfer`, `np_chunk`, `cd_len`, and `framing` from

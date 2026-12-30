@@ -2891,6 +2891,29 @@ def test_faiss_lists_longer_than_256_kib_are_read_whole_in_a_slot_that_holds_the
         assert len(lists) == 12 and sum(lists) == 6 * each, (slot, lists)
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_npy_per_sample_reads_an_archive_once_under_any_buffer(tmp_path):
+    """The buffer fills of an archive are its size over the buffer's, and NumPy asks its position once a chunk: a
+    buffer above NumPy's 256 KiB chunk and no multiple of it was filled a chunk a time, the last ten of 384 KiB
+    past the end of an 8 MiB file."""
+    kib, size = 1024, 8 << 20
+    for buf in (4 * kib, 96 * kib, 192 * kib, 256 * kib, 384 * kib, 1024 * kib, 1536 * kib, 16384 * kib):
+        r = _dry("input-pipeline/map/npy-per-sample/npy_per_sample.ast.json", tmp_path,
+                 {"batch": 1, "workers": 1, "prefetch": 1, "steps": 1, "step_time": 0, "samples": 1, "sample_mean": size, "sample_sd": 0,
+                  "walk": False, "xfer": buf, "hdr_read": buf}, "--gpu", "0")
+        assert r.returncode == 0, r.stderr
+        calls = re.findall(r"\b(read|lseek) \S*sample_\S*(.*)", r.stdout)
+        start = max(i for i, (op, rest) in enumerate(calls) if op == "lseek" and "off=0 " in rest + " " and "whence=0" in rest)
+        reads = [tuple(int(x) for x in re.search(r"off=(\d+) len=\d+.*-> (\d+)", rest).groups()) for op, rest in calls[start:] if op == "read"]
+        end = 0
+        for off, n in reads:
+            assert off == end and n > 0, (buf, off, n, end)
+            end += n
+        assert end == size and sum(op == "lseek" for op, _ in calls[start + 1:]) == 32 + 4, buf
+        if buf > 256 * kib:
+            assert len(reads) == -(-size // buf), buf
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)
