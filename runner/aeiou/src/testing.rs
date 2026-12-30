@@ -55,6 +55,7 @@ pub(crate) fn shared(root: &Path, backend: BackendKind) -> Arc<Shared> {
         origin: Instant::now(),
         memory: None,
         lane_buffers: Default::default(),
+        live: Default::default(),
     })
 }
 

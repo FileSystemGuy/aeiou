@@ -1373,6 +1373,8 @@ pub(crate) struct Shared {
     /// kernel's OOM killer (`Runner::timeline_loop`).
     pub(crate) memory: Option<u64>,
     pub(crate) lane_buffers: AtomicU64,
+    /// The threads that run the abstract, live now and the most at once (`Live`).
+    pub(crate) live: (AtomicU64, AtomicU64),
 }
 
 impl Shared {
@@ -2450,6 +2452,7 @@ impl Drop for Pool {
 }
 
 pub struct Runner {
+    _live: Live,
     sh: Arc<Shared>,
     inst: Arc<Instance>,
     be: Box<dyn Backend>,
@@ -2464,12 +2467,29 @@ pub struct Runner {
     depth: usize,
 }
 
+/// A thread that runs the abstract, counted while it lives: each has one `Runner`.
+struct Live(Arc<Shared>);
+
+impl Live {
+    fn new(sh: &Arc<Shared>) -> Live {
+        let n = sh.live.0.fetch_add(1, Ordering::Relaxed) + 1;
+        sh.live.1.fetch_max(n, Ordering::Relaxed);
+        Live(sh.clone())
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.live.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 impl Runner {
     fn new(sh: Arc<Shared>, inst: Arc<Instance>, template: &'static str, actor: i64, main: bool, inherited: Option<Arc<FdTable>>) -> Self {
         let be = sh.backend();
         let buf = sh.opts.buffer_bytes;
         let a = ActorState::new(&sh, template, actor, main, inherited, 1);
-        Runner { sh, inst, be, rbuf: Ring::new(buf), wbuf: Ring::new(buf), a, pools: Vec::new(), subs: Vec::new(), depth: 0 }
+        Runner { _live: Live::new(&sh), sh, inst, be, rbuf: Ring::new(buf), wbuf: Ring::new(buf), a, pools: Vec::new(), subs: Vec::new(), depth: 0 }
     }
 
     /// End the pools' threads; what their sub-actors counted is this actor's.
@@ -3366,6 +3386,8 @@ pub struct Report {
     pub ranks: Vec<RankRecord>,
     pub actors: Vec<ActorRecord>,
     pub departure_releases: Vec<(String, u64)>,
+    /// The threads that ran the abstract at once, at most, on each host, summed over them;
+    /// `stats.threads` counts every one made.
     pub threads_peak: u64,
     /// What the host did meanwhile (`counters`): tasks, io-wq workers, CPU, the mount's RPCs.
     pub counters: HostCounters,
@@ -3570,6 +3592,7 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
         origin: Instant::now(),
         memory: memory_available(),
         lane_buffers: AtomicU64::new(0),
+        live: Default::default(),
     });
 
     crate::backend::open_files_reset();
@@ -3687,7 +3710,8 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
     actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
     Ok(Report {
         elapsed,
-        threads_peak: stats.threads,
+        // an event loop's threads all live to the end
+        threads_peak: if sh.opts.event_loop() { stats.threads } else { sh.live.1.load(Ordering::Relaxed) },
         stats,
         templates: counts.iter().map(|(n, c)| (n.to_string(), *c)).collect(),
         ranks: vec![rank_record],
@@ -3920,7 +3944,8 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
 pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     let s = &r.stats;
     let secs = r.elapsed.as_secs_f64().max(1e-9);
-    writeln!(out, "elapsed {:.3} s  threads {}", secs, s.threads)?;
+    let at_once = if r.threads_peak != s.threads { format!(" (at most {} at once)", r.threads_peak) } else { String::new() };
+    writeln!(out, "elapsed {:.3} s  threads {}{at_once}", secs, s.threads)?;
     if let Some(u) = &r.uring {
         writeln!(out, "io_uring: {}", u.describe())?;
     }

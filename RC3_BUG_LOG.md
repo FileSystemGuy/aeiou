@@ -137,3 +137,12 @@ user has accepted it.
 - **Fix:** The compute reached, and the rest said to be not known (null).
 - **Evidence:** 1 s of compute reported of a run stopped at 0.07 s before; the part that ran
   after.
+
+## 13. `threads_peak` was the threads created, not the most at once
+
+- **Where:** `run.rs`.
+- **Found by:** Every field of the report held against its name.
+- **Defect:** A loader's workers were added each time round its loop: 42 where the host's own
+  peak was 7.
+- **Fix:** The live threads are counted; the text gives both where they differ.
+- **Evidence:** 21 before, 3 to 7 after.

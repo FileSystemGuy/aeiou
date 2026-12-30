@@ -141,6 +141,21 @@ fn a_stopped_runs_count_is_not_known_and_not_an_error() {
     assert!(out.contains("the run stopped there") && out.contains("FAIL count.n ge 1  (result.count.n = no value: the run stopped before its plan's end)"), "{out}");
 }
 
+/// The threads at once are the live ones: a loop of loaders makes two workers each time round,
+/// and the last's have ended, while `threads` counts every one made.
+#[test]
+fn the_threads_peak_is_the_threads_at_once() {
+    let doc = kv("0.36", json!([{"loop": {"index": "e", "to": 10, "body": [
+        {"loader": {"name": "l", "index": "b", "workers": 2, "prefetch": 1, "batches": 4, "body": [stat(json!({"index": "b"}))]}},
+        {"loop": {"index": "i", "to": 4, "body": [{"take": {"channel": "l"}}]}}]}}]));
+    let (code, out, rep) = run("loaders", &doc, json!([]), &["--posix", "sync"]);
+    assert_eq!((code, &rep["result"]["threads"]), (0, &json!(21)), "{out}");
+    let peak = rep["result"]["threads_peak"].as_u64().unwrap();
+    // the workers of a round may still be ending as the next's begin
+    assert!((3..=7).contains(&peak), "{peak} at once\n{out}");
+    assert!(out.contains(&format!("  threads 21 (at most {peak} at once)")), "{out}");
+}
+
 /// A quantile's rank is ceil(p x n / 100), exact for every whole percentile: as floats 0.28 x 25
 /// is above 7, whose rank was 8.
 #[test]

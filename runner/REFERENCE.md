@@ -899,7 +899,9 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   backend is kept too since the `mmap` backend holds no mappings of its own (the same
   day, §9). The report's
   `threads` is therefore the number of threads the run created, not the number of
-  sub-actors it ran. Every sub-actor starts from a snapshot of its parent's
+  sub-actors it ran, and `threads_peak` the most of them live at once on each host, summed over
+  the hosts (2026-12-29, RC3: it was `threads` again); the text says `threads 42 (at most 7 at
+  once)` where they differ, as under a loader inside a loop, whose workers are new each time. Every sub-actor starts from a snapshot of its parent's
   position and bindings (`vm::Snapshot`) and sees the files the parent had open at the fork;
   what it opens itself is its own. The VM's file positions and as-written sums are the
   snapshot's too: a sub-actor's reads, writes, opens, and closes move neither a sibling's nor
