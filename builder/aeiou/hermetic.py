@@ -73,9 +73,10 @@ def _audit_hook(script, extra_read_roots=()):
     script = pathlib.Path(script).resolve()
     roots = {pathlib.Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix,
                                                  *[p for p in sys.path if p])}
-    roots.add(script.parent)
-    roots.update(pathlib.Path(p).resolve() for p in extra_read_roots)
     roots.update(pathlib.Path(p) for p in ("/usr/lib", "/usr/share/zoneinfo", "/proc/self"))
+    # the interpreter's trees may link out of themselves (a package a cache holds, `/proc/self`), so a
+    # path in one is judged as written, its `..` worked out; the author's own by the file it reaches
+    own = roots | {script.parent} | {pathlib.Path(p).resolve() for p in extra_read_roots}
 
     def hook(event, args):
         if event in ("os.putenv", "os.unsetenv") and args:
@@ -91,7 +92,7 @@ def _audit_hook(script, extra_read_roots=()):
             if name is None:
                 return
             name = os.fsdecode(name) if isinstance(name, bytes) else str(name)
-            if "/" not in name or _under(pathlib.Path(name).resolve(), roots):
+            if "/" not in name or _under(pathlib.Path(name).resolve(), own):
                 return
         if event.startswith("socket.") or event in _DENIED_EVENTS:
             raise HermeticViolation(f"{event} is denied under --hermetic")
@@ -107,9 +108,8 @@ def _audit_hook(script, extra_read_roots=()):
             if writing:
                 raise HermeticViolation(f"write to {path} is denied under --hermetic; the harness "
                                         f"writes the AST")
-            if not path.is_absolute():
-                path = pathlib.Path.cwd() / path
-            if not _under(path, roots):
+            written, path = pathlib.Path(os.path.abspath(path)), path.resolve()
+            if not (_under(written, roots) or _under(path, own)):
                 raise HermeticViolation(f"read of {path} is denied under --hermetic (not the "
                                         f"interpreter, its packages, or the script's directory)")
     return hook

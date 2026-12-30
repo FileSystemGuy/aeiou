@@ -568,3 +568,11 @@ user has accepted it.
 - **Defect:** IO500's files were described by their content seed.
 - **Fix:** The word's formula.
 - **Evidence:** A new test, and nine descriptions.
+
+## 59. `aeiou-build --hermetic` let a script read any file through `..` or a link
+
+- **Where:** `builder/aeiou/hermetic.py`, `_audit_hook`.
+- **Found by:** Review of the Python tools; a file denied by its plain path read by another.
+- **Defect:** The path was judged as written.
+- **Fix:** Judged by the file it reaches.
+- **Evidence:** The build passed before; refused after, and all 26 committed scripts build.

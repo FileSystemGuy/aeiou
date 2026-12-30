@@ -215,6 +215,30 @@ def test_a_relative_read_resolves_against_the_working_directory(tmp_path, monkey
         hook("open", ("data.bin", "r", 0))
 
 
+def test_a_read_through_dot_dot_or_a_link_is_judged_by_the_file_it_reaches(tmp_path, monkeypatch):
+    """Judged by the path as written, `HERE/../outside.txt` was under the script's directory, and read."""
+    (tmp_path / "w" / "sub").mkdir(parents=True)
+    script, outside = tmp_path / "w" / "s.py", tmp_path / "outside.txt"
+    script.write_text("")
+    outside.write_text("leaked")
+    (tmp_path / "w" / "link.txt").symlink_to(outside)
+    hook = hermetic._audit_hook(script)
+    monkeypatch.chdir(tmp_path / "w")
+    for path in (f"{tmp_path}/w/../outside.txt", "../outside.txt", "sub/../../outside.txt", "link.txt", f"{tmp_path}/w/link.txt"):
+        with pytest.raises(HermeticViolation, match="outside.txt is denied"):
+            hook("open", (path, "r", 0))
+    for path in ("sub/../s.py", f"{tmp_path}/w/../w/s.py"):
+        hook("open", (path, "r", 0))
+
+
+def test_a_script_cannot_read_beside_its_directory(tmp_path):
+    (tmp_path / "in").mkdir()
+    (tmp_path / "outside.txt").write_text("5")
+    script = _script(tmp_path / "in", "w.param('t', int(open(os.path.dirname(os.path.abspath(__file__)) + '/../outside.txt').read()))")
+    r = _cli(["--hermetic", "-o", tmp_path, script], cwd=tmp_path)
+    assert r.returncode == 1 and f"read of {tmp_path}/outside.txt is denied under --hermetic" in r.stderr, r.stderr
+
+
 def test_without_numpy_the_stdlib_stubs_still_go_in(monkeypatch):
     """numpy is optional: with it absent (`import numpy.random` raises) the clocks, entropy, and
     `random` are stubbed all the same."""
