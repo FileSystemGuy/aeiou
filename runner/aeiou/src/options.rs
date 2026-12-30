@@ -98,10 +98,8 @@ impl ConfigFile {
         let tables: toml::Table = text.parse::<toml::Table>().map_err(|e| err(format!("config {}: {e}", path.display())))?;
         for (k, v) in &tables {
             if !SUBCOMMANDS.contains(&k.as_str()) {
-                crate::usage!(
-                    "config {}: `{k}` at the top level; options live in a subcommand's table ([run], [dry-run], [datagen], [check]), spelled as the long flags",
-                    path.display()
-                );
+                let tables: Vec<String> = SUBCOMMANDS.iter().map(|s| format!("[{s}]")).collect();
+                crate::usage!("config {}: `{k}` at the top level; options live in a subcommand's table ({}), spelled as the long flags", path.display(), tables.join(", "));
             }
             if !v.is_table() {
                 crate::usage!("config {}: [{k}] must be a table", path.display());
@@ -695,7 +693,7 @@ mod tests {
         let d = tmp();
         let cfg = write(&d, "threads = 3\n");
         let e = Layers::with_env("run", Some(&cfg), env(&[])).unwrap_err().to_string();
-        assert!(e.contains("top level"), "{e}");
+        assert!(e.contains("top level") && e.contains("([check], [dry-run], [datagen], [run], [cases])"), "{e}");
         let cfg = write(&d, "[run]\nthread = 3\n");
         let mut l = Layers::with_env("run", Some(&cfg), env(&[])).unwrap();
         l.layered::<usize>("threads", None, None).unwrap();

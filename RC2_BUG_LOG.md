@@ -1353,3 +1353,11 @@ from the tag. A fix that moves a published number is not here until the user has
   the manifest deciding.
 - **Fix:** They are refused there.
 - **Evidence:** Taken before; refused after.
+
+## 128. The message for an unknown table of the configuration file left out `[cases]`
+
+- **Where:** `runner/aeiou/src/options.rs`.
+- **Found by:** Review of the list against the commands.
+- **Defect:** The list was written by hand.
+- **Fix:** It is made from the commands.
+- **Evidence:** Four tables named before, five after.
