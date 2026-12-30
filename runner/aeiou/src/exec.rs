@@ -194,7 +194,7 @@ pub struct Stats {
     /// Ops whose edges made them later than their lane alone would have been, and by how much.
     pub edge_waits: u64,
     pub edge_wait_ns: i64,
-    /// Ops issued later than their `ready` (the host's lateness), and the latest.
+    /// Ops handed over later than their `ready` (`lateness`), and the latest.
     pub late: u64,
     pub late_max_ns: i64,
     pub staging: Vec<Staging>,
@@ -206,8 +206,10 @@ pub struct Stats {
     /// The final L of each lane of the timeline's body that issued an op (a session's; worker
     /// and eviction lanes' L is reported, never carried, so not here).
     pub body_lag: Vec<i64>,
-    /// Each op's lateness, its issue less its `ready`: the host's, not the system under test's
-    /// (`DESIGN_REVIEW.md` §3.99 point 7; a run is invalid past a p99 of `LATENESS_P99_MAX_NS`).
+    /// Each op's lateness, when `poll` handed it to the driver less its `ready`: the host's, not
+    /// the system under test's (`DESIGN_REVIEW.md` §3.99 point 7; a run is invalid past a p99 of
+    /// `LATENESS_P99_MAX_NS`). What the driver does before the op's latency starts, a write's
+    /// bytes above all, is in its groups' lateness (`complete`) and not here.
     pub lateness: crate::run::LatHist,
     /// When a body lane's L first passed the lag ceiling: the time, the lane, and its L.
     pub ceiling: Option<(i64, usize, i64)>,
@@ -378,7 +380,7 @@ pub struct Exec {
     /// In flight: lane, the bytes it holds in a staging and whose, and whether it is a submitted
     /// write (in its workers' backlog).
     flight: HashMap<u64, (usize, i64, Option<usize>, bool)>,
-    /// When each op in flight could issue: its lateness is counted from there (`complete`).
+    /// When each op in flight could issue: its groups' lateness is counted from there (`complete`).
     ready: HashMap<u64, i64>,
     /// Writes staged at their submission, not yet issued.
     staged: HashMap<u64, i64>,
@@ -731,6 +733,7 @@ impl Exec {
                     if !r.fed {
                         lane.l = lane.l.max(ready - r.plan);
                     }
+                    self.stats.lateness.add((now - ready).max(0) as u64);
                     if let (false, Some(c), None) = (lane.queue, self.ceiling_ns, self.stats.ceiling) {
                         if lane.l > c {
                             self.stats.ceiling = Some((now, l, lane.l));
@@ -741,6 +744,10 @@ impl Exec {
                     if ready > own {
                         self.stats.edge_waits += 1;
                         self.stats.edge_wait_ns += ready - own;
+                    }
+                    if now > ready {
+                        self.stats.late += 1;
+                        self.stats.late_max_ns = self.stats.late_max_ns.max(now - ready);
                     }
                     self.stats.issued += 1;
                     if !lane.issued && !lane.queue {
@@ -756,6 +763,7 @@ impl Exec {
                                 row.edge_waits += 1;
                                 row.edge_wait_ns += ready - own;
                             }
+                            row.lateness_max_ns = row.lateness_max_ns.max(now - ready);
                         }
                     }
                     // a write's bytes were staged at its submission; a load's, a read in a span
@@ -924,17 +932,14 @@ impl Exec {
     }
 
     /// Record `seq` completed at `now`, issued at `issued`: the start of its latency, so what a
-    /// measured group's D holds is its ops' latencies, the lateness of each, and the waits between
-    /// them. From when the op could issue to `issued` is its **lateness**, the host's: the driver
-    /// reaching it, a thread waking, a write's bytes made (2026-12-29, RC2: it was counted to
-    /// when `poll` handed the op over, and the rest was in D and in no number).
+    /// measured group's D holds is its ops' latencies, the host's time before each, and the waits
+    /// between them. The host's, in the group's lateness, is from when the op could issue to
+    /// `issued`: the driver reaching it (`Stats::lateness`, alone held to the limit), then a
+    /// thread waking and a write's bytes made (2026-12-29, RC2: these were in D and in no number).
     pub fn complete(&mut self, seq: u64, issued: i64, now: i64) {
         self.outstanding.remove(&seq);
         let late = self.ready.remove(&seq).map_or(0, |ready| (issued - ready).max(0));
         if let Some(&(l, ..)) = self.flight.get(&seq) {
-            self.stats.lateness.add(late as u64);
-            self.stats.late += (late > 0) as u64;
-            self.stats.late_max_ns = self.stats.late_max_ns.max(late);
             for s in &mut self.lanes[l].spans {
                 s.late += late;
             }
@@ -951,7 +956,6 @@ impl Exec {
                     let row = acc.row(planned, s);
                     *row.ops.entry(kind.name()).or_default() += 1;
                     row.creates += creates as u64;
-                    row.lateness_max_ns = row.lateness_max_ns.max(late);
                     match kind {
                         OpKind::Read => row.read_bytes += bytes,
                         OpKind::Write => {
@@ -1559,6 +1563,35 @@ mod tests {
         assert_eq!(ex.in_flight(), 0);
         assert!(!ex.idle());
         assert_eq!(ex.stuck().unwrap(), "lane 0 waits on op 0 on `p0`, its edges [1] of which outstanding [1]; op 1 is queued on lane 1, which waits on gate 0, never opened");
+    }
+
+    /// The making of a write's bytes is in its group's lateness and never in the lateness the
+    /// limit judges (RC2 review: a run of 128 MiB writes, 90 ms each to make, was called invalid
+    /// as if the host had not kept the plan). The clock is the test's: 100 writes each handed
+    /// over 1 us after it was ready, 90 ms made, 10 ms in the call.
+    #[test]
+    fn the_making_of_a_writes_bytes_is_not_held_to_the_limit() {
+        let mut ex = Exec::new();
+        let sec = 1_000_000_000;
+        for i in 0..100 {
+            ex.push(Planned::SpanBegin { lane: 0, name: "store".into(), staging: None, plan: i * sec, judged: true, key: None });
+            ex.push(rec(i as u64, 0, i * sec, OpKind::Write, &[]));
+            ex.push(Planned::SpanEnd { lane: 0, plan: i * sec, demand: -1 });
+        }
+        for i in 0..100 {
+            let handed = i * sec + 1_000;
+            let r = ex.poll(handed);
+            assert_eq!(r.len(), 1, "write {i}");
+            ex.complete(r[0].seq, handed + 90_000_000, handed + 100_000_000);
+            ex.poll(handed + 100_000_000);
+        }
+        assert_eq!((ex.stats.lateness.count, ex.stats.lateness.max, ex.stats.late_max_ns), (100, 1_000, 1_000));
+        let mut s = crate::run::Stats::default();
+        s.add_timeline(&ex.stats);
+        assert_eq!(crate::run::lateness_failure(&s), None);
+        let g = &ex.stats.spans["store"];
+        assert_eq!(g.len(), 100);
+        assert!(g.iter().all(|&(_, d, late, _)| (d, late) == (100_001_000, 90_001_000)), "D less the lateness is the call's 10 ms: {g:?}");
     }
 
     /// A lane's end is said once, after its last op completed; a lane with no end (a worker

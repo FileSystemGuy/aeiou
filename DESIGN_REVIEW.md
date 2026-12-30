@@ -12445,6 +12445,23 @@ the build:
   blocking backend the issue is when the actor's thread hands the record to its lane's thread,
   so the hand-off is not in it; it measures what the executor could do, the timer and the
   planner keeping up.
+  *Note, 2026-12-29 (the RC2 review).* The limit judges what it did: an op's hand-over to the
+  driver less its `ready`. What the host then does before the op's latency starts, the making of
+  a write's bytes above all, was in a measured group's D and in no number. It is now in the
+  group's lateness (`late_*`), so D less it is the storage's, and the making has numbers of its
+  own (`result.fill.each`, and a line under the lateness). The limit was left as it was. Counted
+  into it, the making would have made runs invalid that were valid: writes of 128 MiB, 10 runs of
+  10 in place of 0; one write of 32 MiB in 20 ops, p99 5.2 ms in place of 0.4, still valid on a
+  nearly idle host; writes of 6 MiB (the Scout case's), about 2 ms. The KV cases' own budget,
+  `ttft.late_p99_s <= 0.2`, does not move and does not see it: every file op of a `ttft` is on a
+  store worker's lane and a group counts its own lane's ops, so the number is 0. The making can
+  still be in a `ttft`'s D, a load waiting behind stores on its worker's lane, as it was before.
+  Simulated over the Scout case (seed 0, 1.4 ms to make 6 MiB, the mean measured), it takes the
+  p99 from 1.53 to 1.97 s on storage of 2 ms a read or write, and from 0.62 to 0.63 s on storage
+  of 0.5 ms. *Open, the user's:* whether a
+  run whose host spends long making bytes should be invalid, and past what. The application has
+  its bytes in memory already, so the time is aeiou's alone, and it delays the ops behind it on
+  its lane.
 - *Stopping ends a timeline cleanly, not by aborting the run*: the driver leaves the planner,
   issues nothing more, lets what is in flight complete, and the timeline ends as any does, so the
   report carries what was measured and says where it stopped. An abort would have lost the report

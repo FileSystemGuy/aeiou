@@ -683,6 +683,9 @@ pub struct Stats {
     pub fill_ns: u64,
     #[serde(default)]
     pub fill_bytes: u64,
+    /// That time, a write.
+    #[serde(default)]
+    pub fill_each: LatHist,
     pub expected_errors: u64,
     /// The calls a `trace` node's file shows failing that succeeded in this run, by op and
     /// errno (`mkdir EEXIST`): the system under test differs from the traced one.
@@ -715,7 +718,8 @@ pub struct Stats {
     /// A timeline's workers' staging, by workers name (contract 0.20, 0.21).
     #[serde(default)]
     pub staging: BTreeMap<String, StagingRec>,
-    /// Each timeline op's lateness, its issue less when it was ready: the host's.
+    /// Each timeline op's lateness, when it was handed to the driver less when it was ready: the
+    /// host's, and what the limit judges (`lateness_failure`).
     #[serde(default)]
     pub lateness: LatHist,
     /// The first time a body lane's L passed the lag ceiling: when, and the L.
@@ -821,12 +825,12 @@ pub fn staging_failure(s: &Stats) -> Option<String> {
 /// Why a timeline's run is invalid for the host's lateness: its ops' p99 past
 /// `exec::LATENESS_P99_MAX_NS` (`DESIGN_REVIEW.md` §3.99 point 7, 10 ms, the user's choice of
 /// 2026-11-14): the host could not issue the plan on time, so the storage was not what was
-/// measured; `None` otherwise.
+/// measured; `None` otherwise. The making of writes' bytes is not in it (2026-12-29).
 pub fn lateness_failure(s: &Stats) -> Option<String> {
     let p99 = s.lateness.quantile(0.99);
     (s.lateness.count > 0 && p99 > crate::exec::LATENESS_P99_MAX_NS).then(|| {
         format!(
-            "the host's lateness p99 was {:.3} ms over {} timeline ops, past {} ms: the host could not issue the plan on time, so the run is invalid (brief item 72 (7), DESIGN_REVIEW.md §3.99)",
+            "the host's lateness p99 was {:.3} ms over {} timeline ops, past {} ms: the host could not issue the plan on time, so the run is invalid (the making of writes' bytes is not in it; brief item 72 (7), DESIGN_REVIEW.md §3.99)",
             p99 as f64 / 1e6,
             s.lateness.count,
             crate::exec::LATENESS_P99_MAX_NS / 1_000_000
@@ -880,6 +884,7 @@ impl Stats {
         self.io_ns += o.io_ns;
         self.fill_ns += o.fill_ns;
         self.fill_bytes += o.fill_bytes;
+        self.fill_each.merge(&o.fill_each);
         self.expected_errors += o.expected_errors;
         for (k, v) in &o.unreproduced_errors {
             *self.unreproduced_errors.entry(k.clone()).or_insert(0) += v;
@@ -2246,7 +2251,9 @@ fn write_bytes<'b>(sh: &Shared, a: &mut ActorState, wbuf: &'b mut Ring, op: &'b 
 pub(crate) fn fill(a: &mut ActorState, op: &Op, buf: &mut [u8]) {
     let t = Instant::now();
     make(a, op, buf);
-    a.st.fill_ns += t.elapsed().as_nanos() as u64;
+    let ns = t.elapsed().as_nanos() as u64;
+    a.st.fill_ns += ns;
+    a.st.fill_each.add(ns);
     a.st.fill_bytes += buf.len() as u64;
 }
 
@@ -3792,7 +3799,11 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
     }
     if s.lateness.count > 0 {
         let h = &s.lateness;
-        writeln!(out, "timeline lateness (issue less ready, the host's; invalid past a p99 of {} ms): p50 {}  p99 {}  max {}  n={}", crate::exec::LATENESS_P99_MAX_NS / 1_000_000, us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max), h.count)?;
+        writeln!(out, "timeline lateness (an op's hand-over less its ready, the host's, without the making of writes' bytes; its p99 is held to {} ms unless the timeline has a window): p50 {}  p99 {}  max {}  n={}", crate::exec::LATENESS_P99_MAX_NS / 1_000_000, us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max), h.count)?;
+        let h = &s.fill_each;
+        if h.count > 0 {
+            writeln!(out, "making the writes' bytes (the host's too, in no op's latency; in a measured group's late share, held to no limit): p50 {}  p99 {}  max {}  n={}", us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max), h.count)?;
+        }
     }
     for (name, r) in &s.staging {
         writeln!(

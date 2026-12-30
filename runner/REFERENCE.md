@@ -609,7 +609,7 @@ each is a recorded decision and the golden tests pin them.
   first record is planned (its buffers and their bound in §11) and gives it back when it ends,
   or, under run order, whose lanes are known only as their first ops are due, one of four kept
   ready beyond those in use (2026-12-29, RC2: it was started then, and its buffers' faults were
-  in the first op's D, and once lateness was counted to an op's issue, in that), its open files checked and dropped, so
+  in the first op's D), its open files checked and dropped, so
   a blocking call holds its own lane alone and the threads are the most lanes live, or about to
   be, at once. A new thread allocates and faults in its buffers before it takes work, and planned
   time 0 starts once the threads of the first lanes have (step 5: a lane's first write and first
@@ -689,14 +689,17 @@ each is a recorded decision and the golden tests pin them.
   starts late). The names the history leaves alive at zero (8 bytes a name, `Plan::alive`) go to
   the gate after the run as made before it (`gate::BEFORE`), so a state's file the run removes or
   finds is an answer some order explains. The state itself is §5's.
-- **Validity and stopping** (2026-11-14, step 5). Every timeline op's **lateness**, its issue
-  less its `ready` (the host's, never the system under test's), is a histogram. Its issue is
-  where its latency starts, so a write's bytes being made, and a lane's thread waking, are in its
-  lateness, and a measured group's D is, to the nanosecond, its ops' latencies, their lateness,
-  and the waits between them (2026-12-29, RC2: the lateness ended where the executor handed the
-  op over, and the rest was in D and in no number: a quarter of the D of a 128 MiB write. A
-  timeline of large writes, whose bytes take over 10 ms to make, now says it is late, and is
-  invalid by the rule below); a run whose
+- **Validity and stopping** (2026-11-14, step 5). Every timeline op's **lateness**, when the
+  executor hands it to the driver less its `ready` (the host's, never the system under test's),
+  is a histogram, and it is what the 10 ms below judges. What the driver then does before the
+  op's latency starts, a write's bytes made above all, and a lane's thread waking or the loop's
+  other ops being issued, is the host's too and is not in that number: it is in the lateness of
+  the measured groups the op's lane has open (`late_*`), so a group's D is, to the nanosecond, its
+  ops' latencies, the host's time before each, and the waits between them (2026-12-29, RC2: that
+  part was in D and in no number, a quarter of the D of a 128 MiB write; the limit judges what it
+  did). The making of the bytes is given beside it, a write: `result.fill.each`, and the text's
+  `making the writes' bytes (…): p50 p99 max`; a buffer grown for a write larger than
+  `--buffer-mib`, once a lane, is in the groups' lateness and not in that number. A run whose
   lateness p99 passes 10 ms (`exec::LATENESS_P99_MAX_NS`, the user's choice) is invalid, exit 1:
   the host could not issue the plan on time. Not for a run of an abstract whose timeline
   declares a `window` (contract 0.37, question 8 of the note): its case's lateness budget, a
@@ -724,7 +727,7 @@ each is a recorded decision and the golden tests pin them.
   **planned time**, by when they were planned (`exec::SeriesRow`): `clock`, `actor`, `s`, `ops`
   by kind, `creates` (opens with `O_CREAT`), `read_bytes`, `write_bytes`, `writes`, `write_ns`,
   `write_max_ns` (each write's latency, since 2026-12-29; its hand-over to completion before), `edge_waits`, `edge_wait_ns`,
-  `lateness_max_ns` (of the ops completed in it); a run second also `live_lanes` (body lanes that have issued and not ended,
+  `lateness_max_ns` (hand-over less `ready`); a run second also `live_lanes` (body lanes that have issued and not ended,
   and worker and eviction lanes with an op in flight or due, the most sampled in it), `staging`
   (each workers' held bytes, the most sampled), `backlog` (each workers' writes submitted and
   not yet written, `{writes, bytes}`, the most of each sampled), `evict_queued` (eviction ops of
@@ -2691,7 +2694,7 @@ ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_byte
 by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns, cpu_user_ns, cpu_sys_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
-io_ns, fill {bytes, ns}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
+io_ns, fill {bytes, ns, each {…a histogram of a write's…}}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
 departure_releases {scope: n}, warnings [text],
 counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
@@ -2703,7 +2706,7 @@ timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99
           staging {workers: {capacity_bytes, peak_bytes, drops, first_drop {at_ns, held_bytes} | null,
                              backlog_peak_writes, backlog_peak_bytes}},
           evictions {batches, duration {p50_ns, p99_ns, max_ns}, overage {batches, max_ns, sum_ns}},
-          lateness {…a latency histogram…}, lateness_p99_max_ns, lag_ceiling_crossed {at_ns, lag_ns} | null,
+          lateness {…a latency histogram…}, lateness_p99_max_ns, lateness_is (what it counts and judges, in words), lag_ceiling_crossed {at_ns, lag_ns} | null,
           certain_failure, stopped, edge_waits {ops, sum_ns},
           recompute {computes, sum_ns}, caches {at_w {name: fill}, at_end {name: fill}},
           counts {name: {total, judged}}, open {measure: n},
@@ -2728,7 +2731,7 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   holds it; it stays in the instance's thread time, and so in the host's CPU and a phase's wall
   time. A content's whole words written as they are make nothing. The object engine's part
   buffers are filled as they are sent, and not counted. The text report's line: `write buffers
-  made: SIZE in TIME (GB/s a thread)`.
+  made: SIZE in TIME (GB/s a thread)`. Since 2026-12-29 `fill.each` is its histogram, a write.
 - **What a load point's run reports (2026-12-04, stage 6 of brief item 83 (i); `DESIGN_REVIEW.md`
   §3.100, P7 (g) and (h), "Stage 6's points").** `identity` gathers in one object what a driver
   compares to know its k runs are one point: the case's workload id (null without a lock), the
@@ -2737,7 +2740,8 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   hash (`state.rs`, the sha256 of the manifest's canonical JSON, read at the run's check).
   Each measured group of a timeline (`timeline.groups`, `spans` until contract 0.36) carries,
   beside its D: `p90_ns`; `p99_c95_ns`, the 95 % upper bound of its p99 (`case::bound_of`), null
-  under 299 instances; `late_sum_ns` and `late_share`, the host's lateness summed and its share of
+  under 299 instances; `late_sum_ns` and `late_share`, the host's lateness (to each op's
+  latency's start, the making of its bytes in it) summed and its share of
   D summed; and `added`, what each instance took past its D on its lane's demand clock (the
   demand parts of its `compute`s), the latency the storage and the run's order added, null
   outside a timeline. `recompute` sums the recompute parts of the `compute`s planned at or after
@@ -3709,9 +3713,9 @@ defined once here; a change of a definition is a recorded decision:
 | `result.emit.NAME`, `.raw`, and for `hist` `.count`, `.mean`, `.p50`, `.p90`, `.p99`, `.max` | after | contract 0.41 (V46): an `emit`'s value reduced over every instance and host, in its own unit; an instant's on rank 0's clock, `.raw` the hosts' own (§4, "Hooks, the run's clock, emits, and content") |
 | `result.phase.NAME.start_s`, `.end_s`, `.wall_s` | after | contract 0.41: a phase outside a timeline, its first op's issue and its last op's completion over every instance and host, seconds from the run's start on rank 0's clock, and between them |
 | `result.count.NAME`, `result.count.NAME.judged` | after | contract 0.39 (V44): a `count`'s sum from time zero on, and its part where the lane's demand clock was in the judged window (every instant without a window); NAME must be a `count` of the abstract, checked when the lock is read |
-| `result.group.MEASURE.late_share` | after | P7 (h): the host's lateness summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |
+| `result.group.MEASURE.late_share` | after | P7 (h): the host's time summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
-| `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' issue less their `ready`) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |
+| `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' latency's start less their `ready`, so the making of a write's bytes in it since 2026-12-29) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |
 | `result.group.MEASURE.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |
 | `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds |
 

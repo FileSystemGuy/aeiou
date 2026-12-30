@@ -177,7 +177,7 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
     );
     m.insert("io_ns".into(), json!(s.io_ns));
     // the bytes aeiou made for writes' buffers, outside the ops' times (A4)
-    m.insert("fill".into(), json!({"bytes": s.fill_bytes, "ns": s.fill_ns}));
+    m.insert("fill".into(), json!({"bytes": s.fill_bytes, "ns": s.fill_ns, "each": hist(&s.fill_each)}));
     m.insert("barriers".into(), json!(s.barriers));
     m.insert("barrier_wait_ns".into(), json!(s.barrier_wait_ns));
     m.insert("takes".into(), json!(s.takes));
@@ -232,6 +232,7 @@ fn timeline(s: &Stats) -> Option<Value> {
     let lag_ceiling = s.lag_ceiling.map_or(Value::Null, |(at, l)| json!({"at_ns": at, "lag_ns": l}));
     Some(json!({"window_s": crate::exec::WINDOW_NS / 1_000_000_000, "groups": spans, "lag": lag, "staging": staging,
         "lateness": hist(&s.lateness), "lateness_p99_max_ns": crate::exec::LATENESS_P99_MAX_NS,
+        "lateness_is": "an op's hand-over less its ready, without the making of writes' bytes (fill.each); its p99 is held to lateness_p99_max_ns unless the timeline has a window",
         "lag_ceiling_crossed": lag_ceiling, "certain_failure": s.certain, "stopped": s.stopped,
         "edge_waits": {"ops": s.edge_waits, "sum_ns": s.edge_wait_ns}, "evictions": evictions,
         "recompute": {"computes": s.tally.recomputes, "sum_ns": s.tally.recompute_ns},
