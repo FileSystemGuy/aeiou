@@ -1061,6 +1061,10 @@ impl Objects {
                         unsafe { libc::write(efd.as_raw_fd(), &one as *const u64 as *const libc::c_void, 8) };
                     }),
                 );
+                let spawned = match spawned {
+                    Ok(s) => s,
+                    Err(e) => return Issued::Done(Err(e), t.started.elapsed().as_nanos() as u64),
+                };
                 self.spawned.push((id, spawned));
                 self.in_flight += 1;
                 Issued::Pending

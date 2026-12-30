@@ -433,3 +433,33 @@ fn a_digest_refused_a_thread_names_the_limit() {
     // SAFETY: no arguments, no side effects
     assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
 }
+
+/// The object engine's threads: its workers, and one for what blocks (a name's lookup), which
+/// tokio waits for without end where the kernel refuses it, or panics (RC4). The server here
+/// refuses every request, so a run with all its threads ends too.
+#[cfg(feature = "object")]
+#[test]
+fn an_object_engine_refused_a_thread_names_the_limit() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // by name, so that it is looked up
+    std::env::set_var("AWS_ENDPOINT_URL", format!("http://localhost:{}", l.local_addr().unwrap().port()));
+    for (k, v) in [("AWS_ACCESS_KEY_ID", "k"), ("AWS_SECRET_ACCESS_KEY", "s"), ("AWS_REGION", "us-east-1"), ("AWS_ALLOW_HTTP", "true")] {
+        std::env::set_var(k, v);
+    }
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let mut c = c;
+            let _ = c.read(&mut [0u8; 65536]);
+            let _ = c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let dir = tmpdir("s3room");
+    let doc = dir.join("d.json");
+    std::fs::write(&doc, r#"{"ast": "0.36", "name": "d", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": 4096, "seed": 1, "protocol": "s3"}},
+        "actors": {"a": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
+        {"open": {"file": {"ref": "f"}, "flags": ["CREAT", "WRONLY", "TRUNC"]}}, {"write": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}}}"#).unwrap();
+    let n = refusals("run", 14, AEIOU, &["run", doc.to_str().unwrap(), "--replicas", "1", "--root", dir.to_str().unwrap(), "--endpoint", "o=s3://b/p", "--object-threads", "4", "--ignore-limits"], |c, t| c == 1 && t.contains("s3://b/p"));
+    // SAFETY: no arguments, no side effects
+    assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
+}

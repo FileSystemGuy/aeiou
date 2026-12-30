@@ -273,7 +273,7 @@ pub(crate) fn issue(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a
     match start(store, rest, sh, a, op, sink, made) {
         Step::Done(r) => r,
         // a run that failed or was stopped does not wait for the store, as an event loop does not
-        Step::Send(f) => match block_until(f, &sh.aborted) {
+        Step::Send(f) => match block_until(f, &sh.aborted)? {
             Some(answer) => settle(a, op, answer).0,
             None => Err(io::Error::other(format!("run aborted while the store had not answered the {} of {}", op.kind.name(), op.path))),
         },
@@ -524,7 +524,7 @@ mod imp {
     use super::{error, Fut};
 
     static THREADS: AtomicUsize = AtomicUsize::new(super::DEFAULT_THREADS);
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
 
     /// The workers of the runtime the first object call builds (later calls change nothing).
     pub fn set_threads(n: usize) {
@@ -535,15 +535,68 @@ mod imp {
         THREADS.load(Ordering::Relaxed)
     }
 
-    fn runtime() -> &'static tokio::runtime::Runtime {
-        RUNTIME.get_or_init(|| {
+    fn runtime() -> io::Result<&'static tokio::runtime::Runtime> {
+        RUNTIME.get_or_init(build).as_ref().map_err(|e| error(libc::EAGAIN, e.clone()))
+    }
+
+    /// The runtime: its workers, and a thread kept for what blocks (a server's name looked up).
+    /// Refused a thread, tokio panics when it is the first, and says nothing when it is another,
+    /// whose work, a worker or the lookup, then waits for one without end (RC4). So the kernel is
+    /// asked for as many first, and the runtime's own are counted as they start.
+    fn build() -> Result<tokio::runtime::Runtime, String> {
+        use std::time::{Duration, Instant};
+        let refused = |e| format!("{:#}", crate::run::refused_thread("the object engine", e));
+        let need = threads() + 1;
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        let mut asked = Vec::new();
+        let r = (0..need).try_for_each(|_| {
+            let wait = wait.clone();
+            asked.push(std::thread::Builder::new().spawn(move || {
+                drop(wait.lock().map(|w| w.recv()));
+                // SAFETY: no arguments, no side effects
+                unsafe { libc::gettid() }
+            })?);
+            Ok(())
+        });
+        drop(hold);
+        let t0 = Instant::now();
+        for tid in asked.into_iter().filter_map(|h| h.join().ok()) {
+            // joined, a thread counts against the limit until the kernel has released it
+            while std::path::Path::new(&format!("/proc/self/task/{tid}")).exists() && t0.elapsed() < Duration::from_secs(1) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        r.map_err(refused)?;
+        let started = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = started.clone();
+        let built = std::panic::catch_unwind(|| {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(threads())
                 .thread_name("aeiou-object")
+                .thread_keep_alive(Duration::from_secs(365 * 86400))
+                .on_thread_start(move || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                })
                 .enable_all()
                 .build()
-                .expect("building the object engine's runtime")
-        })
+        });
+        let rt = built.map_err(|p| format!("the object engine: {:#}", crate::run::panicked(p)))?.map_err(refused)?;
+        let t0 = Instant::now();
+        loop {
+            // asks for a thread where none is idle: one refused for a moment is had after all
+            rt.spawn_blocking(|| ());
+            for _ in 0..20 {
+                if started.load(Ordering::Relaxed) >= need {
+                    return Ok(rt);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if t0.elapsed() > Duration::from_secs(10) {
+                rt.shutdown_background();
+                return Err(refused(io::Error::from_raw_os_error(libc::EAGAIN)));
+            }
+        }
     }
 
     /// How often a waiting thread looks at what may stop it.
@@ -552,8 +605,8 @@ mod imp {
     /// Run `f` on the runtime, the calling thread waiting for it (never one of the
     /// runtime's own threads, where `block_on` panics), or, once `stop` is so, dropping it where
     /// it is (`None`) and waiting for the abort of an upload it held.
-    fn wait<F: std::future::Future>(f: F, stop: impl Fn() -> bool) -> Option<F::Output> {
-        let r = runtime().handle().block_on(async {
+    fn wait<F: std::future::Future>(rt: &tokio::runtime::Runtime, f: F, stop: impl Fn() -> bool) -> Option<F::Output> {
+        let r = rt.handle().block_on(async {
             let stopped = async {
                 while !stop() {
                     tokio::time::sleep(LOOK).await;
@@ -570,21 +623,23 @@ mod imp {
         r
     }
 
-    /// `f`, an op's request: its answer, or `None` when `stop` was set first.
-    pub fn block_until<F: std::future::Future>(f: F, stop: &std::sync::atomic::AtomicBool) -> Option<F::Output> {
-        wait(f, || stop.load(Ordering::Relaxed))
+    /// `f`, an op's request: its answer, or `None` when `stop` was set first; an error when the
+    /// engine has no threads.
+    pub fn block_until<F: std::future::Future>(f: F, stop: &std::sync::atomic::AtomicBool) -> io::Result<Option<F::Output>> {
+        Ok(wait(runtime()?, f, || stop.load(Ordering::Relaxed)))
     }
 
     /// `f`, any other request of this thread's: its answer, or `Unanswered` when what it is for
     /// was stopped (`stop_with`) and `STOP_WAIT` has passed since, or since it was begun.
     pub fn block<T, E: From<io::Error>>(f: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
         let stops = super::STOPS.with(|s| s.borrow().clone());
+        let rt = runtime()?;
         if stops.is_empty() {
-            return runtime().handle().block_on(f);
+            return rt.handle().block_on(f);
         }
         let since = std::cell::OnceCell::new();
         let stop = || stops.iter().any(|s| s.load(Ordering::Relaxed)) && since.get_or_init(std::time::Instant::now).elapsed() >= super::STOP_WAIT;
-        wait(f, stop).unwrap_or_else(|| Err(io::Error::other(super::Unanswered).into()))
+        wait(rt, f, stop).unwrap_or_else(|| Err(io::Error::other(super::Unanswered).into()))
     }
 
     /// Tasks on the runtime that hold an upload: an op `spawn`ed by an event loop, and the
@@ -619,22 +674,22 @@ mod imp {
     }
 
     /// Run `f` on the runtime without waiting; `done` gets its answer on a worker.
-    pub fn spawn(f: super::Fut<'static, super::Answer>, done: Box<dyn FnOnce(super::Answer) + Send>) -> Spawned {
+    pub fn spawn(f: super::Fut<'static, super::Answer>, done: Box<dyn FnOnce(super::Answer) + Send>) -> io::Result<Spawned> {
         // the op's future is dropped before its count: an upload it held counts its abort first
         struct Task {
             f: super::Fut<'static, super::Answer>,
             _pending: Pending,
         }
+        let rt = runtime()?;
         let mut t = Task { f, _pending: Pending::new() };
-        Spawned(
-            runtime()
-                .spawn(async move {
-                    let answer = (&mut t.f).await;
-                    done(answer);
-                    drop(t);
-                })
-                .abort_handle(),
-        )
+        Ok(Spawned(
+            rt.spawn(async move {
+                let answer = (&mut t.f).await;
+                done(answer);
+                drop(t);
+            })
+            .abort_handle(),
+        ))
     }
 
     /// Wait until no task on the runtime holds an upload, for at most `limit`; `false` when
@@ -842,7 +897,9 @@ mod imp {
     /// `quiesce`; elsewhere it is waited for too (`aborts`).
     fn abort_dropped(mut up: Box<dyn MultipartUpload>) {
         let pending = Pending::new();
-        drop(runtime().spawn(async move {
+        // an upload's runtime is there
+        let Ok(rt) = runtime() else { return };
+        drop(rt.spawn(async move {
             let _ = up.abort().await;
             drop(pending);
         }));
@@ -874,7 +931,7 @@ mod imp {
     /// aborts the upload when the op is gone by the time the answer comes.
     async fn begin(s3: &AmazonS3, key: &Path, show: &str) -> io::Result<Box<dyn MultipartUpload>> {
         let (s3, key, pending) = (s3.clone(), key.clone(), Pending::new());
-        let task = runtime().spawn(async move {
+        let task = runtime()?.spawn(async move {
             let up = s3.put_multipart(&key).await?;
             object_store::Result::Ok(Begun { up: Some(up), _pending: pending })
         });
@@ -1767,13 +1824,13 @@ mod imp {
         unreachable!("{NONE}")
     }
 
-    pub fn block_until<F: std::future::Future>(_: F, _: &std::sync::atomic::AtomicBool) -> Option<F::Output> {
+    pub fn block_until<F: std::future::Future>(_: F, _: &std::sync::atomic::AtomicBool) -> io::Result<Option<F::Output>> {
         unreachable!("{NONE}")
     }
 
     pub fn aborts() {}
 
-    pub fn spawn(_: Fut<'static, super::Answer>, _: Box<dyn FnOnce(super::Answer) + Send>) -> Spawned {
+    pub fn spawn(_: Fut<'static, super::Answer>, _: Box<dyn FnOnce(super::Answer) + Send>) -> io::Result<Spawned> {
         unreachable!("{NONE}")
     }
 

@@ -1452,3 +1452,21 @@ number is not here until the user has accepted it.
   each of 3 rooms before, passes after. Whole aeiou test package on rc4-next5 plus these three
   commits: 1210 run, 1207 passed; the 3 that failed need the user's sudo password (capture_ebpf
   ... as_root).
+
+## 113. An object engine refused a thread hung the run
+
+- **Where:** runner/aeiou/src/object.rs, runtime and build (imp); block, block_until, spawn;
+  uring.rs, the object issue
+- **Found by:** The same search; then a run against a server given by name at every room from 0
+  to 13 (area races, second leg).
+- **Defect:** Tokio panics when its first thread is refused and says nothing of a later one: the
+  worker, or the thread that looks up the server's name, stays in its queue, and the request
+  waited for ever.
+- **Fix:** The kernel is asked for that many threads first, the runtime's own are counted as
+  they start (asked again for up to 10 s), the one for lookups is kept, and a refusal is an
+  ordinary error of the first request that names the limits.
+- **Evidence:** Limits an_object_engine_refused_a_thread_names_the_limit: against the old
+  binary, one room panicked and two were still running after 20 s; after the fix it passes, and
+  60 repeats of it (840 runs) had no hang and no panic. Whole aeiou test package on rc4-next5
+  plus these three commits: 1210 run, 1207 passed; the 3 that failed need the user's sudo
+  password (capture_ebpf ... as_root).

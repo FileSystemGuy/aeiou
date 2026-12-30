@@ -3865,7 +3865,10 @@ every API. *An API per protocol (decided the same night, §3.65):* the bridge sh
 option, `--s3 blocking` (the thread-per-actor path above) or `--s3 async` (the loops), and
 `--posix` (renamed from `--io-api`) names the POSIX names' API alone; either way the requests
 go over `epoll` sockets on the runtime's workers. The limits check counts the workers among
-the threads (§11). The run prints `s3 engine: object_store 0.14.2 on tokio (epoll sockets)
+the threads (§11). Refused one by the kernel (`ulimit -u`, a cgroup's `pids.max`), a worker or
+the thread that looks a server's name up, the engine fails its first request with an error that
+names the limits, after up to 10 s of asking again (2026-12-30, RC4: tokio panicked, or the
+request waited for that thread for ever). The run prints `s3 engine: object_store 0.14.2 on tokio (epoll sockets)
 runtime threads N` ~~`object engine: object_store 0.14.2  runtime threads N`~~ and, under each object
 endpoint, that the mount counters and the residency sample do not cover it; the JSON report
 records `object_threads`, `object_part_mib`, and each endpoint's `uri`, with the `server` it is
