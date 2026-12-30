@@ -1590,3 +1590,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Before, 5 of 5 SIGSEGV: complete false, "strace wrote 61440 byte(s)"; red in the
   test; green. Shows only where core_pattern is a pipe, as here and under systemd-coredump or
   apport.
+
+## 137. A capture's -o naming a file was said to be a directory not empty
+
+- **Where:** capture.rs capture
+- **Found by:** Fixing: the same trials
+- **Defect:** -o trace.txt: "is not empty: a capture directory is new or empty".
+- **Fix:** It says -o names a directory.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library ("is not empty: a capture
+  directory is new or empty"). Green, the file untouched.

@@ -1502,6 +1502,9 @@ fn end_as(status: i32) -> i32 {
 
 fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let host = hostname();
+    if std::fs::metadata(&o.out).is_ok_and(|m| !m.is_dir()) {
+        bail!("{}: is not a directory: -o names the directory the capture is written into, new or empty", o.out.display());
+    }
     if o.out.exists() && std::fs::read_dir(&o.out).map(|mut d| d.next().is_some()).unwrap_or(true) {
         bail!("{}", taken(&o.out));
     }

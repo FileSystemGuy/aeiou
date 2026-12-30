@@ -889,3 +889,16 @@ fn a_command_that_crashes_is_captured_whole() {
         assert_eq!((rec["exit"]["signal"].as_str(), rec["complete"].as_bool()), (Some(format!("SIG{sig}").as_str()), Some(true)), "{} {}", rec["incomplete_because"], text(&o).1);
     }
 }
+
+/// `-o` naming a file (`-o trace.txt`, as strace's) was said to be a directory that is not empty.
+#[test]
+fn an_output_that_is_a_file_is_said_to_be_one() {
+    let d = tmp("out-file");
+    let (root, out) = (d.join("data"), d.join("trace.txt"));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(&out, "mine").unwrap();
+    let o = start(Path::new(bin()), "strace", &root, &out, &["--requests", "none"], &["true"]).wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o).1);
+    assert!(text(&o).1.contains("trace.txt: is not a directory: -o names the directory"), "{}", text(&o).1);
+    assert_eq!(std::fs::read(&out).unwrap(), b"mine");
+}
