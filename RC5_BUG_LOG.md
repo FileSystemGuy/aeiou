@@ -1970,3 +1970,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A prefix is sized with the headers of its whole chunks.
 - **Evidence:** The new test failed (0 chunks for 256 tokens) and passes at five lengths for
   both abstracts; every case's plan is the one recorded; dataset ids of sysp and subp move.
+
+## 169. lmcache-shared-fs charged the prefill by the step, not by the prompt.
+
+- **Where:** workloads/kvcache/lmcache-shared-fs/lmcache_shared_fs.py
+- **Found by:** The compute of one prompt of 49 chunks at several prefill steps.
+- **Defect:** A step stores whole chunks but was charged for all its tokens: 12.5 s at a step of
+  8,192, 18.4 s at 511; a step below a chunk divided by zero.
+- **Fix:** Each step is charged for the chunks it stores, one at least.
+- **Evidence:** The new test failed (division by zero at 100) and gives 12.544 s at five steps;
+  the plan of both cases is the one recorded.

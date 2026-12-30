@@ -2865,6 +2865,19 @@ def test_a_shared_prefix_has_every_whole_chunk_of_its_tokens_in_the_store(tmp_pa
             assert len(re.findall(r"\bstat \S*kv/sys/0000/blk_", r.stdout)) == want, (ast, tokens)
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_the_prefill_is_the_prompts_whatever_the_step(tmp_path):
+    """The compute of a prompt's prefill is its tokens', cut into steps: a step that is no multiple of a chunk was
+    charged whole for the whole chunks it stores, up to twice the prompt, and one below a chunk divided by zero."""
+    seen = {}
+    for step in (8192, 512, 511, 300, 100):
+        r = _dry("kvcache/lmcache-shared-fs/lmcache_shared_fs.ast.json", tmp_path,
+                 {**SHARED_FS, "turn_in": {"const": 49 * 256}, "sys_tokens_max": 1, "prefill_step": step, "prefill_per_token": 1_000_000})
+        assert r.returncode == 0, (step, r.stderr)
+        seen[step] = re.search(r"\bcompute (\S+ \S+)", r.stdout).group(1)
+    assert set(seen.values()) == {"12.544 s"}, seen
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)

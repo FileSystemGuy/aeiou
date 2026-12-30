@@ -188,9 +188,9 @@ def shape(name, reader, doc):
                     with slot.parallel("lk", nload) as rd:             # the chunks the engine does not hold, all at once
                         load(rd, rd.let("bk", kv.object(conv=conv, k=held + rd.index, ext="data")))
                     if not reader:
-                        cps = P.prefill_step // P.chunk_tokens         # chunks a prefill step completes
+                        cps = max_(P.prefill_step // P.chunk_tokens, 1)   # whole chunks a prefill step completes; a smaller step's chunks are stored one at a time
                         with slot.loop("s", ceil_div(stored - had, cps)) as st:   # the prefill, a step at a time; its chunks stored after each
-                            slot.compute(P.prefill_per_token * min_((stored - had - st * cps) * P.chunk_tokens, P.prefill_step))
+                            slot.compute(P.prefill_per_token * min_(stored - had - st * cps, cps) * P.chunk_tokens)   # the tokens of the chunks it stores (2026-12-30; a step no multiple of a chunk was charged more than the prompt)
                             with slot.loop("k", min_(stored, had + (st + 1) * cps), start=had + st * cps) as k:   # the step's new whole chunks
                                 t = slot.let("t", kv.object(conv=conv, k=k, ext="tmp"))
                                 slot.open(t, "WRONLY|CREAT|TRUNC|CLOEXEC")

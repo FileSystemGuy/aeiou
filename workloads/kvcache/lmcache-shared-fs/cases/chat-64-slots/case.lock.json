@@ -5,7 +5,7 @@
     {
       "name": "lmcache_shared_fs",
       "abstract": "kvcache/lmcache-shared-fs/lmcache_shared_fs.ast.json",
-      "ast_sha256": "32bbc22552a4d274c703e3f11a4b5b31cfed3f122c8a4f171b3fac478b5b315d",
+      "ast_sha256": "d5857891272f2d7ad9c09763ae186c2455dbaaeaaf7f4e1d747308174f820541",
       "params": {
         "buf": {"default": {"from": "st_blksize", "of": "kv", "fallback": 1048576}},
         "chunk_bytes": {"default": 33554432},

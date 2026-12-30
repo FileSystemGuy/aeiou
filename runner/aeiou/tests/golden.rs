@@ -105,7 +105,7 @@ fn hashes_match_check_py() {
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
         // and `buf` the st_blksize of the store (contract 0.12); 2026-12-30: a prefix sized with its chunks' headers, no
         // fingerprint here changed
-        ("lmcache_shared_fs", "32bbc22552a4d274c703e3f11a4b5b31cfed3f122c8a4f171b3fac478b5b315d"),
+        ("lmcache_shared_fs", "d5857891272f2d7ad9c09763ae186c2455dbaaeaaf7f4e1d747308174f820541"),
         ("lmcache_shared_fs_reader", "e7c5e747eda7bf14933d003413ea4676f2da20da689ad6d4720656004a423d4d"),
     ];
     for (name, sha) in want {

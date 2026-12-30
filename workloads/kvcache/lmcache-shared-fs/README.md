@@ -36,6 +36,9 @@ cold engine reading the store the first left (an `input` namespace, `same_run`).
   turn (`reuse`, one distance), one request after another; each replica an engine of its own.
 - *Scaled by* `concurrency`, `requests` (the length), the model (`chunk_bytes`, `context`), and
   what the GPU keeps (`keep`, drawn).
+- *Compute.* The prefill, before the stores, a step at a time: `prefill_step` tokens cut to whole
+  chunks (one at least), each step charged for the tokens of the chunks it stores, so the prompt's
+  prefill is the same whatever the step (2026-12-30); then the decode.
 
 The category's README, [`../README.md`](../README.md), places it among the KV mechanisms, and
 [`CATALOG.md`](../../CATALOG.md) gives each case's measured attributes.

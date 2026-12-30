@@ -2151,13 +2151,18 @@
                                     ]
                                   },
                                   {
-                                    "div": [
+                                    "max": [
                                       {
-                                        "param": "prefill_step"
+                                        "div": [
+                                          {
+                                            "param": "prefill_step"
+                                          },
+                                          {
+                                            "param": "chunk_tokens"
+                                          }
+                                        ]
                                       },
-                                      {
-                                        "param": "chunk_tokens"
-                                      }
+                                      1
                                     ]
                                   }
                                 ]
@@ -2168,12 +2173,12 @@
                                     "ns": {
                                       "mul": [
                                         {
-                                          "param": "prefill_per_token"
-                                        },
-                                        {
-                                          "min": [
+                                          "mul": [
                                             {
-                                              "mul": [
+                                              "param": "prefill_per_token"
+                                            },
+                                            {
+                                              "min": [
                                                 {
                                                   "sub": [
                                                     {
@@ -2192,13 +2197,18 @@
                                                           "index": "s"
                                                         },
                                                         {
-                                                          "div": [
+                                                          "max": [
                                                             {
-                                                              "param": "prefill_step"
+                                                              "div": [
+                                                                {
+                                                                  "param": "prefill_step"
+                                                                },
+                                                                {
+                                                                  "param": "chunk_tokens"
+                                                                }
+                                                              ]
                                                             },
-                                                            {
-                                                              "param": "chunk_tokens"
-                                                            }
+                                                            1
                                                           ]
                                                         }
                                                       ]
@@ -2206,14 +2216,26 @@
                                                   ]
                                                 },
                                                 {
-                                                  "param": "chunk_tokens"
+                                                  "max": [
+                                                    {
+                                                      "div": [
+                                                        {
+                                                          "param": "prefill_step"
+                                                        },
+                                                        {
+                                                          "param": "chunk_tokens"
+                                                        }
+                                                      ]
+                                                    },
+                                                    1
+                                                  ]
                                                 }
                                               ]
-                                            },
-                                            {
-                                              "param": "prefill_step"
                                             }
                                           ]
+                                        },
+                                        {
+                                          "param": "chunk_tokens"
                                         }
                                       ]
                                     }
@@ -2233,13 +2255,18 @@
                                               "index": "s"
                                             },
                                             {
-                                              "div": [
+                                              "max": [
                                                 {
-                                                  "param": "prefill_step"
+                                                  "div": [
+                                                    {
+                                                      "param": "prefill_step"
+                                                    },
+                                                    {
+                                                      "param": "chunk_tokens"
+                                                    }
+                                                  ]
                                                 },
-                                                {
-                                                  "param": "chunk_tokens"
-                                                }
+                                                1
                                               ]
                                             }
                                           ]
@@ -2267,13 +2294,18 @@
                                                   ]
                                                 },
                                                 {
-                                                  "div": [
+                                                  "max": [
                                                     {
-                                                      "param": "prefill_step"
+                                                      "div": [
+                                                        {
+                                                          "param": "prefill_step"
+                                                        },
+                                                        {
+                                                          "param": "chunk_tokens"
+                                                        }
+                                                      ]
                                                     },
-                                                    {
-                                                      "param": "chunk_tokens"
-                                                    }
+                                                    1
                                                   ]
                                                 }
                                               ]
@@ -2425,11 +2457,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_shared_fs.py",
-      "sha256": "e6740c823d3a9a5f1ffc8a45735808ea98ee8416362263e50a591a4f4795c9bf",
+      "sha256": "d3f1ad55be584d3d7a48dfb7166cc655fdb2b0cc9e46444c821853a5853f66b1",
       "builder_version": "0.10.1",
-      "git": "6cde19d7005c-dirty"
+      "git": "17b1e3e872e1-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "32bbc22552a4d274c703e3f11a4b5b31cfed3f122c8a4f171b3fac478b5b315d"
+    "ast_sha256": "d5857891272f2d7ad9c09763ae186c2455dbaaeaaf7f4e1d747308174f820541"
   }
 }
