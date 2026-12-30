@@ -395,7 +395,8 @@ mod hooks {
     pub unsafe extern "C" fn connect(fd: c_int, addr: *const sockaddr, len: socklen_t) -> c_int {
         let f = real!(connect, fn(c_int, *const sockaddr, socklen_t) -> c_int).unwrap();
         let r = f(fd, addr, len);
-        let e = if r == 0 { 0 } else { errno() };
+        let after = errno();
+        let e = if r == 0 { 0 } else { after };
         if r == 0 || [libc::EINPROGRESS, libc::EALREADY, libc::EINTR, libc::EAGAIN].contains(&e) {
             mark(fd, true);
             if let (Some(log), Some(_g), false) = (log(), Guard::enter(), addr.is_null()) {
@@ -414,7 +415,7 @@ mod hooks {
                 log.append(rec::CONNECT, &[&stamp().bytes(), &rec::connect(fd, e, family, port, &a)]);
             }
         }
-        set_errno(e);
+        set_errno(after);
         r
     }
 

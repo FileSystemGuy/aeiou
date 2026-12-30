@@ -164,3 +164,13 @@ user has accepted it.
 - **Defect:** Round 1's bug 37 changed the code alone.
 - **Fix:** The words.
 - **Evidence:** `a_constraints_div_is_the_floor` holds the code; the text only was wrong.
+
+## 16. A `connect` that succeeded set the application's errno to 0 under the capture's library
+
+- **Where:** `runner/capture-shim/src/lib.rs`, `connect`.
+- **Found by:** Second reading of the library as the traced application; a C program that looks
+  at errno.
+- **Defect:** The hook set errno to read the call's failure and left its own 0 behind, which the
+  real call never does.
+- **Fix:** Errno is read after the call and put back.
+- **Evidence:** A new preload test: 0 before, the application's own 5 after.

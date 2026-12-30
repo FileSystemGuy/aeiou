@@ -287,3 +287,41 @@ return 0; }";
     assert_eq!(heads, want);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A C client's beginning: a listener of its own on a loopback port, `conn` a connection to it
+/// (its server's end in `*c`), and `H` a request's head.
+const LOOPBACK: &str = "#define _GNU_SOURCE\n#include <arpa/inet.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/mman.h>\n#include <sys/socket.h>\n#include <sys/uio.h>\n#include <unistd.h>\n\
+static int lsn; static struct sockaddr_in a;\n\
+static void start(void) { socklen_t l = sizeof a; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001); lsn = socket(AF_INET, SOCK_STREAM, 0); if (bind(lsn, (void *)&a, l) || listen(lsn, 64) || getsockname(lsn, (void *)&a, &l)) exit(9); }\n\
+static int conn(int *c) { int s = socket(AF_INET, SOCK_STREAM, 0); if (connect(s, (void *)&a, sizeof a)) exit(8); *c = accept(lsn, 0, 0); return s; }\n\
+#define H(n) \"GET /\" n \" HTTP/1.1\\r\\nHost: h\\r\\n\\r\\n\"\n";
+
+/// `body`, a C program's after `LOOPBACK`, run without the library and with it: it must succeed
+/// and print the same both times. The first line of each head the library recorded.
+fn alike(tag: &str, body: &str) -> Vec<String> {
+    let (dir, log) = place(tag);
+    let main = cc(&dir, "main", &format!("{LOOPBACK}{body}"), &[]);
+    let run = |c: &mut Command| {
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let plain = run(&mut Command::new(&main));
+    assert_eq!(run(Command::new(&main).env("LD_PRELOAD", library()).env("AEIOU_CAPTURE_LOG", &log)), plain);
+    let mut heads = Vec::new();
+    aeiou_interpose::log::read(&std::fs::read(&log).unwrap(), |k, p| {
+        if let Record::Head { text, .. } = decode(k, p) {
+            heads.push(text.lines().next().unwrap_or("").to_string());
+        }
+    })
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    heads
+}
+
+#[test]
+fn a_connect_leaves_errno_as_the_real_one_does() {
+    let body = "int main(void) { int s, c; start(); errno = EIO; s = conn(&c); printf(\"%d\\n\", errno);\n\
+s = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0); connect(s, (void *)&a, sizeof a); printf(\"%d\\n\", errno); return errno != EINPROGRESS; }";
+    assert_eq!(alike("errno", body), Vec::<String>::new());
+}
