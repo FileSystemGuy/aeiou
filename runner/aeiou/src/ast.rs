@@ -30,27 +30,27 @@ pub fn version_key(v: &str) -> Option<(u32, u32)> {
 pub struct Ast {
     pub ast: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub doc: Option<String>,
     /// The API the application this abstract was traced from issues its POSIX I/O through, a
     /// `--posix` name; absent: `sync`. A run uses it unless told otherwise (v0.7; `api` in
     /// v0.6, `backend` before, v0.3).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub posix: Option<String>,
     /// The application's cache mode on its POSIX names, a `--cache` name: `direct` when it
     /// opens every regular file `O_DIRECT`; absent: `per-open`, the open flags of the op
     /// stream (v0.6).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub cache: Option<String>,
     /// How the application's S3 client uses the store, an `--s3` name: `blocking` (a thread
     /// waiting on each request) or `async` (many requests in flight per thread); absent:
     /// `blocking` (v0.7).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub s3: Option<String>,
     /// How a draw's site is named (contract 0.40, brief item 91): `binding`, by the name of the
     /// `let` or `array` whose value holds it and its place in that value; `path` or absent, by
     /// its JSON pointer (`sites.rs`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub sites: Option<String>,
     #[serde(default)]
     pub params: BTreeMap<String, Param>,
@@ -59,8 +59,8 @@ pub struct Ast {
     #[serde(default)]
     pub namespaces: BTreeMap<String, Namespace>,
     pub actors: BTreeMap<String, Actor>,
-    #[serde(default)]
-    pub provenance: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "present")]
+    pub provenance: Option<serde_json::Map<String, serde_json::Value>>,
     /// The names a `prev` reads (contract 0.15), filled by `sites::annotate` after loading;
     /// empty before, and then no `let` keeps its values for `prev`.
     #[serde(skip)]
@@ -435,11 +435,14 @@ pub enum SourceName {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawDefault {
-    From(Source),
+    // a value first: a list of the source's three fields would be read as one (RC2)
     Value(PValue),
+    From(Source),
 }
 
-/// A key that is present is `Some`, `null` included (`"default": null`, the `none` outcome).
+/// A key that is present is `Some`, `null` included (`"default": null`, the `none` outcome). On
+/// every optional key that holds no expression: serde reads its `null` as the key left out, where
+/// the schema has no `null` (RC2). An expression's may be one, and is the key left out (V27).
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
@@ -449,17 +452,17 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Resul
 struct RawParam {
     #[serde(default, deserialize_with = "present")]
     default: Option<RawDefault>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     kind: Option<Kind>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     items: Option<Kind>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     scale: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     doc: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     cli: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     unit: Option<String>,
 }
 
@@ -536,6 +539,8 @@ pub enum Dist {
 #[serde(deny_unknown_fields)]
 pub struct MixtureArm {
     pub weight: f64,
+    /// `null` the `none` outcome; without the attribute a key left out would be one too.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub dist: Option<DistRef>,
 }
 
@@ -703,10 +708,13 @@ pub struct NameMatches {
 #[serde(deny_unknown_fields)]
 pub struct Table {
     pub at: Expr,
+    #[serde(default, deserialize_with = "present")]
     pub from: Option<Bounds>,
+    #[serde(default, deserialize_with = "present")]
     pub keys: Option<Bounds>,
+    #[serde(default, deserialize_with = "present")]
     pub values: Option<Vec<ExprLike>>,
-    #[serde(rename = "else")]
+    #[serde(default, rename = "else")]
     pub otherwise: Option<ExprLike>,
     /// Bounds or keys all integer literals (a parameter array's, once brief item 94's fold has
     /// written its values): the list and its order's verdict (V52), made at the first lookup;
@@ -1108,11 +1116,11 @@ pub struct ColumnHandle {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileHandle {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub dataset: Option<String>,
     #[serde(default)]
     pub id: Option<Expr>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub of: Option<Box<Handle>>,
     #[serde(default)]
     pub chunk: Option<Expr>,
@@ -1182,23 +1190,23 @@ pub struct Dataset {
     pub count: Expr,
     pub size: DistRef,
     pub seed: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub samples_per_file: Option<Expr>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub chunk: Option<Expr>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub slot: Option<Expr>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub format: Option<Format>,
     /// A file list of the dataset, read in place of a walk (contract 0.9, `DESIGN_REVIEW.md`
     /// §3.73; rule V22).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub inventory: Option<Inventory>,
     /// Where the dataset or namespace lives: a file system (`posix`, absent) or an object
     /// store (`s3`) (`DESIGN_REVIEW.md` §3.65, contract 0.6). Not part of its identity.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub protocol: Option<Protocol>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub doc: Option<String>,
 }
 
@@ -1214,11 +1222,11 @@ pub struct Inventory {
 #[serde(deny_unknown_fields)]
 pub struct Format {
     pub class: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub reader: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub version: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub framing: Option<FramingSpec>,
 }
 
@@ -1257,11 +1265,11 @@ pub struct FramingSpec {
     #[serde(default)]
     pub unit_align: Option<Expr>,
     /// The column chunks of a unit (default: one column carrying every sample whole).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub columns: Option<Vec<ColumnSpec>>,
     /// Class-specific writer settings: opaque to the runner, part of the resolved definition.
-    #[serde(default)]
-    pub writer: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "present")]
+    pub writer: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1324,25 +1332,25 @@ pub struct Namespace {
     pub size: NsSize,
     pub seed: u64,
     /// Written by a previous run; this abstract only reads it (V14).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub input: Option<bool>,
     /// The names read are positional draws of the writing run: this run must have the
     /// writer's seed, instance count, and common parameters (V15, v0.4).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub same_run: Option<bool>,
     /// Made before the run by `aeiou datagen` from the history the plan walks before time zero,
     /// and changed in place by the run (contract 0.38, V42, brief item 59).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub state: Option<bool>,
     /// The bytes every write to it carries in place of the positional payload (contract 0.41,
     /// rule V48).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub content: Option<Content>,
     /// Where the dataset or namespace lives: a file system (`posix`, absent) or an object
     /// store (`object`) (`DESIGN_REVIEW.md` §3.65, contract 0.6). Not part of its identity.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub protocol: Option<Protocol>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub doc: Option<String>,
 }
 
@@ -1352,7 +1360,7 @@ pub struct Actor {
     #[serde(default)]
     pub count: Option<Expr>,
     pub body: Body,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub doc: Option<String>,
 }
 
@@ -1581,7 +1589,7 @@ impl AccessMode {
 #[serde(deny_unknown_fields)]
 pub struct FileOp {
     pub file: Handle,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub expect: Expect,
 }
 
@@ -1606,17 +1614,17 @@ pub enum Node {
     Loop { index: String, #[serde(default)] from: Option<Expr>, to: Expr, #[serde(default)] step: Option<Expr>, body: Body },
     /// Its index takes `from + step × k` for k in `0..width` (`from` and `step` contract 0.31;
     /// 0 and 1 when absent).
-    Parallel { index: String, width: Expr, #[serde(default)] from: Option<Expr>, #[serde(default)] step: Option<Expr>, #[serde(default)] join: Option<bool>, body: Body },
-    Channel { name: String, capacity: Expr, #[serde(default)] ordered: Option<bool> },
+    Parallel { index: String, width: Expr, #[serde(default)] from: Option<Expr>, #[serde(default)] step: Option<Expr>, #[serde(default, deserialize_with = "present")] join: Option<bool>, body: Body },
+    Channel { name: String, capacity: Expr, #[serde(default, deserialize_with = "present")] ordered: Option<bool> },
     Put { channel: String, seq: Expr },
     Take { channel: String },
-    Loader { name: String, index: String, workers: Expr, prefetch: Expr, batches: Expr, #[serde(default)] ordered: Option<bool>, body: Body },
+    Loader { name: String, index: String, workers: Expr, prefetch: Expr, batches: Expr, #[serde(default, deserialize_with = "present")] ordered: Option<bool>, body: Body },
     Barrier { scope: String },
     /// Emulated compute: `ns` its demand part, on the lane's demand clock as on its planned one;
     /// `recompute` (contract 0.37, rule V41; in a timeline alone) a part that may read what the
     /// run found, on the planned clock alone.
     Compute { ns: Expr, #[serde(default)] recompute: Option<Expr> },
-    Cond { #[serde(rename = "if")] test: Expr, then: Body, #[serde(default, rename = "else")] otherwise: Option<Body> },
+    Cond { #[serde(rename = "if")] test: Expr, then: Body, #[serde(default, deserialize_with = "present", rename = "else")] otherwise: Option<Body> },
     Phase { name: Expr, body: Body },
     /// Statements that are one in their parent (contract 0.35, rule V40): the draws in it keyed
     /// by `name` and their path within it, wherever it stands; transparent to scope. Spliced
@@ -1630,9 +1638,9 @@ pub enum Node {
     /// where the group begins.
     Group {
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         measure: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         staging: Option<String>,
         #[serde(default)]
         key: Option<Expr>,
@@ -1671,7 +1679,7 @@ pub enum Node {
         #[serde(default)]
         keyed: TlKeyed,
         /// The judged window and the history before it (contract 0.37, rule V41).
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         window: Option<Window>,
         body: Body,
     },
@@ -1694,7 +1702,7 @@ pub enum Node {
     #[serde(skip_deserializing)]
     Span {
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         staging: Option<String>,
         /// A keyed measured group's `key` and `close` (contract 0.39).
         #[serde(default)]
@@ -1734,7 +1742,7 @@ pub enum Node {
         from: Option<Expr>,
         count: Expr,
         workers: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         plan: Option<String>,
         bind: String,
         body: Body,
@@ -1777,36 +1785,36 @@ pub enum Node {
         size: Option<Expr>,
         #[serde(default)]
         present: Present,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         hold: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         found: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "present")]
         taken: Option<String>,
     },
 
-    Open { file: Handle, flags: Vec<OpenFlag>, #[serde(default)] mode: Option<u32>, #[serde(default)] expect: Expect },
+    Open { file: Handle, flags: Vec<OpenFlag>, #[serde(default, deserialize_with = "present")] mode: Option<u32>, #[serde(default, deserialize_with = "present")] expect: Expect },
     Close(FileOp),
-    Read { file: Handle, len: Expr, #[serde(default)] offset: Option<Expr>, #[serde(default)] repeat: Option<Repeat>, #[serde(default)] expect: Expect },
-    Write { file: Handle, len: Expr, #[serde(default)] offset: Option<Expr>, #[serde(default)] repeat: Option<Expr>, #[serde(default)] expect: Expect },
+    Read { file: Handle, len: Expr, #[serde(default)] offset: Option<Expr>, #[serde(default)] repeat: Option<Repeat>, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Write { file: Handle, len: Expr, #[serde(default)] offset: Option<Expr>, #[serde(default)] repeat: Option<Expr>, #[serde(default, deserialize_with = "present")] expect: Expect },
     Lseek { file: Handle, offset: Expr, whence: Whence },
-    Ioctl { file: Handle, request: IoctlRequest, #[serde(default)] expect: Expect },
-    Fadvise { file: Handle, advice: Advice, #[serde(default)] offset: Option<Expr>, #[serde(default)] len: Option<Expr>, #[serde(default)] expect: Expect },
+    Ioctl { file: Handle, request: IoctlRequest, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Fadvise { file: Handle, advice: Advice, #[serde(default)] offset: Option<Expr>, #[serde(default)] len: Option<Expr>, #[serde(default, deserialize_with = "present")] expect: Expect },
     Fstat(FileOp),
     Stat(FileOp),
     /// `access(2)` of the handle's path (contract 0.42, G10): `mode` `F_OK` alone, or some of
     /// `R_OK`, `W_OK`, `X_OK`.
-    Access { file: Handle, mode: Vec<AccessMode>, #[serde(default)] expect: Expect },
+    Access { file: Handle, mode: Vec<AccessMode>, #[serde(default, deserialize_with = "present")] expect: Expect },
     Fsync(FileOp),
     Fdatasync(FileOp),
     Unlink(FileOp),
-    Truncate { file: Handle, len: Expr, #[serde(default)] expect: Expect },
-    Ftruncate { file: Handle, len: Expr, #[serde(default)] expect: Expect },
-    Fallocate { file: Handle, #[serde(default)] offset: Option<Expr>, len: Expr, #[serde(default)] mode: Vec<FallocFlag>, #[serde(default)] expect: Expect },
-    Mkdir { dir: Handle, #[serde(default)] mode: Option<u32>, #[serde(default)] expect: Expect },
-    Rmdir { dir: Handle, #[serde(default)] expect: Expect },
-    Rename { from: Handle, to: Handle, #[serde(default)] expect: Expect },
-    Readdir { dir: Handle, repeat: UntilEndTag, #[serde(default)] expect: Expect },
+    Truncate { file: Handle, len: Expr, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Ftruncate { file: Handle, len: Expr, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Fallocate { file: Handle, #[serde(default)] offset: Option<Expr>, len: Expr, #[serde(default)] mode: Vec<FallocFlag>, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Mkdir { dir: Handle, #[serde(default, deserialize_with = "present")] mode: Option<u32>, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Rmdir { dir: Handle, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Rename { from: Handle, to: Handle, #[serde(default, deserialize_with = "present")] expect: Expect },
+    Readdir { dir: Handle, repeat: UntilEndTag, #[serde(default, deserialize_with = "present")] expect: Expect },
 }
 
 impl Node {
@@ -1911,7 +1919,7 @@ pub struct CacheDecl {
     pub count: Option<Expr>,
     /// The victim order: the entry whose values are least, compared in turn, is evicted first,
     /// a tie to the entry stored first. Absent, nothing is evicted.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub order: Option<Vec<Expr>>,
     #[serde(default)]
     pub capacity: Option<Expr>,
@@ -1920,10 +1928,10 @@ pub struct CacheDecl {
     #[serde(default)]
     pub full: Full,
     /// Timed eviction (contract 0.19): victims taken at planned ticks, never at store.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub evict: Option<TimedEvict>,
     /// The statements each victim runs, on eviction lanes (contract 0.19, rule V35).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub on_evict: Option<OnEvict>,
 }
 
@@ -2052,14 +2060,41 @@ pub enum CacheUnit {
     Bytes,
 }
 
+/// The keys whose value the schema lets be a list; `tests/cov_c1.rs` holds them to it.
+pub const LIST_KEYS: &[&str] = &[
+    "add", "and", "body", "caches", "cat", "ceil_div", "columns", "default", "div", "else", "eq", "expect", "flags", "from", "ge", "gt",
+    "keys", "le", "lt", "max", "min", "mixture", "mod", "mode", "mul", "ne", "of", "or", "order", "prefix", "resources", "sub", "then",
+    "values", "weights", "workers", "errno",
+];
+
+/// A list stands only where the schema has one. serde reads a list as any struct, its fields by
+/// their order, so `{"uniform": [1, 9]}` was `{"lo": 1, "hi": 9}` here and refused by `check.py`
+/// (RC2).
+fn lists(v: &serde_json::Value, key: &str, path: &str) -> anyhow::Result<()> {
+    match v {
+        serde_json::Value::Array(xs) => {
+            if !LIST_KEYS.contains(&key) {
+                anyhow::bail!("{path}: a list, where the contract has none");
+            }
+            // an element is no list, but for a parameter's array of arrays
+            let inner = if key == "default" { key } else { "" };
+            xs.iter().enumerate().try_for_each(|(i, x)| lists(x, inner, &format!("{path}/{i}")))
+        }
+        // a format's `writer` settings and the provenance are opaque; a `table`'s keys are a list,
+        // a cache statement's an object
+        serde_json::Value::Object(o) => o.iter().filter(|(k, _)| *k != "writer" && *k != "provenance").try_for_each(|(k, x)| lists(x, if k == "keys" && !o.contains_key("at") { "" } else { k }, &if path.is_empty() { k.clone() } else { format!("{path}/{k}") })),
+        _ => Ok(()),
+    }
+}
+
 /// Load an AST from JSON text: structural checks only. Semantic rules are `validate::check`.
 /// Its draws' sites are annotated (`sites::annotate`) and then its `group`s spliced away.
 pub fn parse(text: &str) -> anyhow::Result<Ast> {
     let mut ast: Ast = serde_json::from_str(text)?;
-    // these passes are over the JSON; a document that never names what they look for has
-    // nothing for them, and is not parsed twice
+    let doc: serde_json::Value = serde_json::from_str(text)?;
+    lists(&doc, "", "")?;
+    // a document that never names what these passes look for has nothing for them
     if ["\"clock\"", "\"word\"", "\"hosts\"", "\"host_ranks\""].iter().any(|k| text.contains(k)) {
-        let doc: serde_json::Value = serde_json::from_str(text)?;
         ast.v46 = crate::clock::v46(&doc);
         let timed = crate::clock::names(&doc["actors"]);
         crate::clock::annotate(&mut ast, &timed);
@@ -2073,11 +2108,9 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
     }
     if text.contains("\"permute\"") {
-        let doc: serde_json::Value = serde_json::from_str(text)?;
         ast.uses_042 = Uses042 { permute: crate::clock::uses(&doc, "permute") };
     }
     if text.contains("\"name_matches\"") || text.contains("\"table\"") {
-        let doc: serde_json::Value = serde_json::from_str(text)?;
         let has = |k: &str| crate::clock::uses(&doc, k);
         ast.uses_043 = Uses043 { name_matches: has("name_matches"), table: has("table") };
     }

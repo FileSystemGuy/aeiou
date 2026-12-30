@@ -943,6 +943,30 @@ def param_refs(x, out: set):
             param_refs(v, out)
 
 
+def without_nulls(x, schema: dict):
+    """The document as the runner reads it: a `null` on an optional key that holds an expression
+    is the key left out (V27), on every such key (RC2: a few had been read so, and on the others
+    this refused what the runner ran). `x`, which `schema` accepts, unchanged; a parameter's
+    `default`, where `null` is the `none` outcome, stays."""
+    branches = [schema]
+    while any("properties" not in b and k in b for b in branches for k in ("$ref", "anyOf", "oneOf")):
+        branches = [c for b in branches for c in (
+            [b] if "properties" in b else [SCHEMA["$defs"][b["$ref"].rsplit("/", 1)[1]]] if "$ref" in b
+            else b.get("anyOf") or b.get("oneOf") or [b])]
+    if isinstance(x, list):
+        items = next((b["items"] for b in branches if "items" in b), None)
+        return x if items is None else [without_nulls(v, items) for v in x]
+    if not isinstance(x, dict):
+        return x
+    for b in branches:
+        props, rest = b.get("properties", {}), b.get("additionalProperties")
+        kept = set(props) if b.get("maxProperties") == 1 else {"default", *b.get("required", [])}      # a kind's, `{neg: null}`
+        if set(b.get("required", [])) <= set(x) and (isinstance(rest, dict) or props and set(x) <= set(props)):
+            return {k: without_nulls(v, props.get(k, rest)) for k, v in x.items()
+                    if v is not None or k in kept or k not in props}
+    return x
+
+
 def splice_groups(ast: dict):
     """A copy of the document with every `group` spliced into its parent (contract 0.35, rule
     V40), as the runner's `Ast::splice_groups`: its statements stand where it stood, in order.
@@ -1010,7 +1034,7 @@ class Check:
     def __init__(self, ast: dict, name: str):
         # the rules judge the document with its `group`s spliced away (contract 0.35), and name
         # the document's paths; the version and the integer range judge it as written
-        self.doc = ast
+        self.doc = ast = without_nulls(ast, SCHEMA)
         ast, self.groups, self.remap, (self.unmeasured_staging, self.unmeasured_key) = splice_groups(ast)
         self.ast, self.name, self.errors = ast, name, []
         self.params = set(ast.get("params", {}))
@@ -1254,7 +1278,7 @@ class Check:
             for k in ("samples_per_file", "chunk", "slot"):
                 if k in body:
                     self.expr(body[k], ["datasets", dname, k], Scope(self))
-                    self.typed(body[k], ["datasets", dname, k], Scope(self), optional=True)
+                    self.typed(body[k], ["datasets", dname, k], Scope(self))
             if "inventory" in body:
                 self.expr(body["inventory"]["entry"], ["datasets", dname, "inventory", "entry"], Scope(self))
                 self.typed(body["inventory"]["entry"], ["datasets", dname, "inventory", "entry"], Scope(self))
@@ -1272,10 +1296,10 @@ class Check:
                             for ck, cv in c.items():
                                 if ck != "weight":
                                     self.expr(cv, lp + ["columns", i, ck], Scope(self))
-                                    self.typed(cv, lp + ["columns", i, ck], Scope(self), optional=True)
+                                    self.typed(cv, lp + ["columns", i, ck], Scope(self))
                     elif k != "writer":
                         self.expr(v, lp + [k], Scope(self))
-                        self.typed(v, lp + [k], Scope(self), optional=True)
+                        self.typed(v, lp + [k], Scope(self))
             self.reserved(body["pattern"], ["datasets", dname])
             root = dataset_root(d)
             if root in roots:
@@ -1332,7 +1356,7 @@ class Check:
             scope = Scope(self)
             if "count" in a:
                 self.expr(a["count"], ["actors", aname, "count"], scope)
-                self.typed(a["count"], ["actors", aname, "count"], scope, optional=True)
+                self.typed(a["count"], ["actors", aname, "count"], scope)
             self.sites = {}
             self.channel_sites(a["body"], ["actors", aname, "body"], False)
             self.body(a["body"], ["actors", aname, "body"], scope)
@@ -1688,20 +1712,16 @@ class Check:
             if len(ks) > 1:
                 self.err(p, "table: its values are not of one kind (V52)")
 
-    def typed(self, e, p, scope, want="an integer", refuse=NOT_NUMBER, optional=False):
-        """V27: a value the runner needs as `want` is not of a kind it refuses there. A `null`
-        where a key is `optional` is the key left out, as the runner reads it."""
-        if optional and e is None:
-            return
+    def typed(self, e, p, scope, want="an integer", refuse=NOT_NUMBER):
+        """V27: a value the runner needs as `want` is not of a kind it refuses there. A `null` on
+        an optional key is gone by here (`without_nulls`)."""
         k = self.kind(e, scope)
         if k in refuse:
             self.err(p, f"expected {want}, got {self.KINDS[k]} (V27)")
 
-    def drawn(self, d, p, scope, optional=False):
+    def drawn(self, d, p, scope):
         """V27: a size or a pick's distribution is drawn (an expression that is not a
         distribution as a constant) and what it yields is read as an integer."""
-        if optional and d is None:
-            return
         k = self.drawkind(d, scope)
         if k in self.NOT_NUMBER:
             self.err(p, f"expected an integer, got {self.KINDS[k]} (V27)")
@@ -1787,7 +1807,7 @@ class Check:
         # follow a binding to its handle or distribution (V3, V12, V14, V18) read through it, and
         # a later `let` of `g` (`let g = {ref: f}`) changes nothing, nor makes a cycle to follow
         v = a["value"]
-        if isinstance(v, dict) and set(v) == {"ref"} and scope.lookup(v["ref"]) is not None:
+        if isinstance(v, dict) and set(v) == {"ref"} and scope.bound(v["ref"]):
             v = scope.lookup(v["ref"])
         scope.bind(a["name"], v, self.varies(a["value"], scope), self.kind(a["value"], scope), self.may_name(a["value"], scope))
         rule = unpositional(a["value"], scope.here)
@@ -1800,7 +1820,7 @@ class Check:
         for k in ("from", "to", "step"):
             if k in a:
                 self.expr(a[k], p + [k], scope)
-                self.typed(a[k], p + [k], scope, optional=k != "to")
+                self.typed(a[k], p + [k], scope)
         nonneg = "from" not in a or self.at_least(a["from"], 0, scope)
         varies = any(self.varies(a[k], scope) for k in ("from", "to", "step") if k in a)
         self.loop_next = True
@@ -2414,7 +2434,7 @@ class Check:
         for key in ("len", "offset"):
             if key in a:
                 self.expr(a[key], p + [key], scope)
-                self.typed(a[key], p + [key], scope, optional=key == "offset" or kind == "fadvise")
+                self.typed(a[key], p + [key], scope)
         rep = a.get("repeat")
         if rep not in (None, "until_eof", "until_end"):
             self.expr(rep, p + ["repeat"], scope)
@@ -2613,7 +2633,7 @@ class Check:
                 if isinstance(vv, (dict, list)) or kk in ("lo", "hi", "mean", "sd", "median", "min", "max"):
                     self.expr(vv, p + [kk], scope)
                 if kk in ("lo", "hi", "mean", "sd", "median", "min", "max"):
-                    self.typed(vv, p + [kk], scope, "an integer" if k == "uniform" else "a number", optional=kk in ("min", "max"))
+                    self.typed(vv, p + [kk], scope, "an integer" if k == "uniform" else "a number")
             if k in ("normal", "lognormal"):
                 # clamped to `min` and then to `max`: every draw `max`, and a `min` rule V3 would believe.
                 # Compared as the runner clamps, in f64: 2^53 + 1 is not above 2^53 there.
@@ -2638,7 +2658,7 @@ class Check:
             if a not in scope.indices and a not in scope.fields:
                 self.err(p, f"index `{a}` not in scope")
         elif k == "ref":
-            if scope.lookup(a) is None and a not in scope.fields:
+            if not scope.bound(a) and a not in scope.fields:
                 self.err(p, f"binding `{a}` not in scope")
         elif k == "at":
             self.at(a, p, scope, binding)
@@ -2681,15 +2701,15 @@ class Check:
             # a cache's fill (contract 0.29): on a lane of the timeline that declares it, at the
             # lane's planned instant, or in the cache's own `evict`; as the runner's; by name and
             # member since contract 0.31
-            index = a.get("index") if isinstance(a, dict) else None
-            a = a["cache"] if isinstance(a, dict) else a
+            member = isinstance(a, dict)             # `index` is there then, a `null` too
+            a, index = (a["cache"], a["index"]) if member else (a, None)
             if self.in_evict is not None:
                 if a != self.in_evict:
                     self.err(p, f"{k}: cache `{a}` in the `evict` of cache `{self.in_evict}`, which reads its own alone (V33)")
-                elif index is not None:
+                elif member:
                     self.err(p, f"{k}: an `index` in the `evict` of cache `{a}`, which reads the member it ticks (V33)")
             else:
-                if index is not None:
+                if member:
                     self.expr(index, p + [k, "index"], scope)
                     self.typed(index, p + [k, "index"], scope)
                 if a not in self.caches:
@@ -2855,7 +2875,7 @@ class Check:
 
     def at(self, a, p, scope, binding):
         name, idx = a["ref"], a["index"]
-        if scope.lookup(name) is None and name not in scope.forward:
+        if not scope.bound(name) and name not in scope.forward:
             self.err(p, f"`at` names unknown binding `{name}`")
         if not scope.indices:
             self.err(p, "`at` outside any loop")
@@ -3048,7 +3068,7 @@ class Check:
     def handle(self, h, p, scope):
         k, a = next(iter(h.items()))
         if k == "ref":
-            if scope.lookup(a) is None:
+            if not scope.bound(a):
                 self.err(p, f"handle binding `{a}` not in scope")
             elif a not in scope.fields and scope.kind_of(a) not in (None, "handle"):
                 # V27: a handle position names a binding to a handle (RC1 review: `let x = 1`
@@ -3067,7 +3087,7 @@ class Check:
                 self.handle(a["of"], p + ["of"], scope)
             if "chunk" in a:
                 self.expr(a["chunk"], p + ["chunk"], scope)
-                self.typed(a["chunk"], p + ["chunk"], scope, optional=True)
+                self.typed(a["chunk"], p + ["chunk"], scope)
         elif k == "inventory":
             if a not in self.datasets:
                 self.err(p, f"unknown dataset `{a}`")
@@ -3109,12 +3129,12 @@ class Check:
                 self.err(p, f"unknown dataset `{a['dataset']}`")
             if "dist" in a:
                 self.distref(a["dist"], p + ["dist"], scope)
-                self.drawn(a["dist"], p + ["dist"], scope, optional=True)
+                self.drawn(a["dist"], p + ["dist"], scope)
         elif k in ("unit", "column"):
             self.handle(a["of"], p + ["of"], scope)
             if "index" in a:
                 self.expr(a["index"], p + ["index"], scope)
-                self.typed(a["index"], p + ["index"], scope, optional=k == "unit")
+                self.typed(a["index"], p + ["index"], scope)
 
 
 class Scope:
@@ -3184,6 +3204,13 @@ class Scope:
                 return name in s.varying
             s = s.parent
         return False
+
+    def bound(self, name):
+        """Whether `name` is a binding in scope: `lookup` of one bound to `null` is None too (RC2)."""
+        s = self
+        while s and name not in s.bindings:
+            s = s.parent
+        return s is not None
 
     def kind_of(self, name):
         s = self

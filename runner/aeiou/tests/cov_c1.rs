@@ -38,6 +38,69 @@ fn the_shared_refusal_cases_are_refused_as_check_py_refuses_them() {
     assert!(wrong.is_empty(), "{} of {} cases:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
 
+/// What the JSON Schema refuses and serde's derived readers took (RC2): a `null` on an optional
+/// key that holds no expression, read as the key left out; a list for an object, read as its
+/// fields in order; a mixture's arm with no `dist`, read as a `none` arm.
+#[test]
+fn a_null_or_a_list_where_the_schema_has_none_is_refused() {
+    let doc = |extra: &str, params: &str, body: &str| {
+        format!(
+            r#"{{"ast": "0.36", "name": "t"{extra}, "params": {{"tp": {{"default": 1, "cli": false}}, "pp": {{"default": 1, "cli": false}}{params}}},
+               "namespaces": {{"o": {{"pattern": "o/{{i}}", "fields": {{"i": "int"}}, "size": 1, "seed": 1}}}},
+               "actors": {{"gpu": {{"body": [{body}{{"stat": {{"file": {{"object": {{"namespace": "o", "fields": {{"i": 0}}}}}}}}}}]}}}}}}"#
+        )
+    };
+    aeiou::load_str(&doc("", "", "")).unwrap();
+    aeiou::load_str(&doc("", r#", "p": {"default": [[1, 2], [3]]}"#, "")).unwrap();
+    // an optional expression's null is the key left out (V27)
+    aeiou::load_str(&doc("", "", r#"{"loop": {"index": "k", "from": null, "to": 2, "body": []}},"#)).unwrap();
+    let null = "invalid type: null";
+    let list = "a list, where the contract has none";
+    for (extra, params, body, want) in [
+        (r#", "doc": null"#, "", "", null),
+        (r#", "posix": null"#, "", "", null),
+        (r#", "provenance": null"#, "", "", null),
+        ("", r#", "p": {"default": 1, "unit": null}"#, "", null),
+        ("", "", r#"{"channel": {"name": "c", "capacity": 1, "ordered": null}},"#, null),
+        ("", "", r#"{"mkdir": {"dir": {"object": {"namespace": "o", "fields": {"i": 1}}}, "expect": null}},"#, null),
+        ("", "", r#"{"cond": {"if": true, "then": [], "else": null}},"#, null),
+        ("", "", r#"{"let": {"name": "x", "value": {"draw": {"uniform": [1, 9]}}}},"#, "actors/gpu/body/0/let/value/draw/uniform: a list"),
+        ("", "", r#"{"loop": ["k", null, 2, null, []]},"#, "actors/gpu/body/0/loop: a list"),
+        ("", r#", "p": {"default": {"mixture": [[1.0, null], {"weight": 1.0, "dist": {"const": 1}}]}}"#, "", "params/p/default/mixture/0: a list"),
+        ("", r#", "p": {"default": {"mixture": [{"weight": 1.0}, {"weight": 1.0, "dist": {"const": 1}}]}}"#, "", "did not match any variant"),
+        ("", "", r#"{"timeline": {"name": "tl", "caches": [{"name": "c", "capacity": 4}], "body": [{"touch": {"cache": "c", "keys": ["k", null, 1, 0]}}]}},"#, list),
+    ] {
+        let e = format!("{:#}", aeiou::load_str(&doc(extra, params, body)).map(|_| ()).expect_err(&format!("accepted: {extra}{params}{body}")));
+        assert!(e.contains(want), "{extra}{params}{body}: {e}");
+    }
+}
+
+#[test]
+fn the_keys_that_may_hold_a_list_are_the_schemas() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/abstract-ast.schema.json")).unwrap();
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    fn is_list(s: &Value, root: &Value) -> bool {
+        if let Some(r) = s["$ref"].as_str() {
+            return is_list(&root["$defs"][r.rsplit('/').next().unwrap()], root);
+        }
+        s["type"] == "array" || ["anyOf", "oneOf"].iter().any(|k| s[k].as_array().is_some_and(|a| a.iter().any(|s| is_list(s, root))))
+    }
+    fn walk(s: &Value, root: &Value, out: &mut std::collections::BTreeSet<String>) {
+        if let Some(p) = s["properties"].as_object() {
+            out.extend(p.iter().filter(|(_, v)| is_list(v, root)).map(|(k, _)| k.clone()));
+        }
+        match s {
+            Value::Object(o) => o.values().for_each(|v| walk(v, root, out)),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, root, out)),
+            _ => {}
+        }
+    }
+    let mut want = std::collections::BTreeSet::new();
+    walk(&schema, &schema, &mut want);
+    let got: std::collections::BTreeSet<String> = aeiou::ast::LIST_KEYS.iter().map(|k| k.to_string()).collect();
+    assert_eq!(got, want);
+}
+
 // ---------------------------------------------------------------- the AST types
 
 #[test]

@@ -633,7 +633,11 @@ checkers enforce.
   float for a condition (`if`, `and`, `or`, `not`); a `size` or a `pick`'s `dist` may also
   be a distribution. An `int` field of a namespace object takes an integer or a float, a
   `str` field a string. A `null` where the key is optional is the key left out, as the
-  runner reads it. What the document does not show (a `cond` whose arms differ,
+  runner reads it (since 2026-12-29 by both checkers on every optional key that holds an
+  expression, a `table`'s `else` among them; a dataset's `samples_per_file`, `chunk`, and
+  `slot`, whose presence the layout judges, take none, nor does a key that holds no
+  expression, whose `null` the runner had read as the key left out, and a list where the
+  schema has an object, which it had read as the object's fields in order). What the document does not show (a `cond` whose arms differ,
   arithmetic) is left to the run. A draw, and a `size` or a pick's `dist`, which are drawn,
   yield a kind the document shows (2026-10-15): a `const` its argument's kind, the other
   distributions an integer, an `empirical` whose values are of one kind that kind, a

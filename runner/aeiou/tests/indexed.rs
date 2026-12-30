@@ -202,7 +202,7 @@ fn a_parallel_runs_over_from_and_step() {
 /// indices; in one keyed by the actor (the default), it is not.
 #[test]
 fn a_timeline_keyed_by_lanes_draws_the_same_on_every_instance() {
-    let draw = json!({"draw": {"uniform": [0, 1000000]}});
+    let draw = json!({"draw": {"uniform": {"lo": 0, "hi": 1000000}}});
     let body = |keyed: Option<&str>| {
         let mut t = json!({"name": "tl", "body": [
             {"parallel": {"index": "s", "width": 2, "from": {"actor": "id"}, "step": 2, "join": false, "body": [

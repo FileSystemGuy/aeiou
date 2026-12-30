@@ -1140,3 +1140,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It used a star import, which `aeiou-build` refuses, and wrote at import.
 - **Fix:** Named imports, and the write under `if __name__`.
 - **Evidence:** Refused before; a test builds it after.
+
+## 104. The runner read JSON the schema refuses, and the two checkers read a `null` differently
+
+- **Where:** `runner/aeiou/src/ast.rs`; `schema/check.py`, `without_nulls`;
+  `schema/abstract-ast.schema.json`; rule V27.
+- **Found by:** 3,627 documents, each a good one with a member made null, an optional key added
+  as null, or an object made a list, through both checkers.
+- **Defect:** The runner's reader took a list for an object and dropped some nulls that check.py
+  refused, and the reverse.
+- **Fix:** A `null` on an optional key is the key left out, as the rule says, in both; a list
+  for an object is refused.
+- **Evidence:** 701 verdicts and 14 messages differed before; none after.

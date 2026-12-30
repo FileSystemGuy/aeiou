@@ -1191,14 +1191,23 @@
         },
         "samples_per_file": {
           "$ref": "#/$defs/expr",
+          "not": {
+            "type": "null"
+          },
           "description": "Samples in each file of a `compound` dataset (the last may hold fewer)."
         },
         "chunk": {
           "$ref": "#/$defs/expr",
+          "not": {
+            "type": "null"
+          },
           "description": "Realize each file as ceil(size / chunk) block objects named by the pattern's {k}."
         },
         "slot": {
           "$ref": "#/$defs/expr",
+          "not": {
+            "type": "null"
+          },
           "description": "Slot c of an `array` starts at c * slot."
         },
         "format": {
