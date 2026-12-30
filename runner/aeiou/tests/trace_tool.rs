@@ -778,7 +778,7 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
     let run = digest_of("run", serde_json::json!(["/opt/aeiou/bin/aeiou", "run", "x.ast.json", "--root", "/d"]));
     assert_eq!(lanes(&run), 2, "{}", run["lanes"]);
     assert!(names(&run).iter().all(|n| n != "." && !n.starts_with(".aeiou")), "{:?}", names(&run));
-    assert_eq!(run["notes"]["runner_lanes"], "1 lane of `aeiou run`'s own set aside (the capture's command): every call on the root or a `.aeiou` name, none of the workload's");
+    assert_eq!(run["notes"]["runner_lanes"], "1 lane set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open; `metrics` counts them");
     // another program, or `aeiou` doing something else: the lane is the application's
     for (tag, argv) in [("app", serde_json::json!(["/usr/bin/python3", "train.py"])), ("dry", serde_json::json!(["aeiou", "dry-run", "x.ast.json"]))] {
         let doc = digest_of(tag, argv);
@@ -786,6 +786,53 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
         assert!(names(&doc).iter().any(|n| n == "."), "{tag}: {:?}", names(&doc));
         assert!(doc["notes"].get("runner_lanes").is_none(), "{tag}");
     }
+}
+
+/// RC3 (2026-12-29): a lane that only reads through an open another lane made (its lines carry
+/// the open's id and no path), or only submits on one, is the workload's, never set aside as
+/// `aeiou run`'s own; a lane whose every call is on the runner's own opens still is.
+#[test]
+fn a_lane_on_another_lanes_open_is_the_workloads() {
+    let d = tmp("runner-lane-shared");
+    let mut t = String::new();
+    let mut at = 1700000000.0f64;
+    let mut line = |tid: u32, call: &str| {
+        at += 0.001;
+        t += &format!("{tid} {at:.6} {call} <0.000010>\n");
+    };
+    let thread = "child_stack=0x7f, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD, parent_tid=[0], tls=0x7f, child_tidptr=0x7f";
+    for c in [101, 102, 103, 104] {
+        line(100, &format!("clone({thread}) = {c}"));
+    }
+    line(100, "openat(AT_FDCWD</d>, \"/d\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d>");
+    line(101, "openat(AT_FDCWD</d>, \"/d/index\", O_RDONLY|O_CLOEXEC) = 4</d/index>");
+    line(101, "pread64(4</d/index>, \"\"..., 4096, 0) = 4096");
+    for k in 1..4 {
+        line(102, &format!("pread64(4</d/index>, \"\"..., 4096, {}) = 4096", k * 8192));
+        line(103, &format!("io_submit(0x7f, 1, [{{aio_data=0, aio_lio_opcode=IOCB_CMD_PREAD, aio_fildes=4</d/index>, aio_buf=0x55, aio_nbytes=4096, aio_offset={}}}]) = 1", k * 65536));
+        line(103, "io_getevents(0x7f, 1, 1, [{data=0, obj=0x55, res=4096, res2=0}], NULL) = 1");
+    }
+    // a thread of the runner's own, on the root through its main thread's open
+    line(104, "fsync(3</d>) = 0");
+    line(101, "close(4</d/index>) = 0");
+    line(100, "close(3</d>) = 0");
+    let digest_of = |tag: &str, argv: serde_json::Value| -> Value {
+        let cap = d.join(tag);
+        node_capture(&cap, &t);
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(cap.join("capture.json")).unwrap()).unwrap();
+        rec["command"]["argv"] = argv;
+        std::fs::write(cap.join("capture.json"), rec.to_string()).unwrap();
+        let o = tool(&["digest", s(&cap), "--root", "/d", "--no-questions"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let index = |doc: &Value| doc["templates"].as_array().unwrap().iter().find(|t| t["template"] == "index").unwrap().clone();
+    let (run, app) = (digest_of("run", serde_json::json!(["aeiou", "run", "x.ast.json", "--root", "/d"])), digest_of("app", serde_json::json!(["python3", "x.py"])));
+    // `lanes` tells of the lanes that opened what they or others used, or submitted
+    let lanes = |doc: &Value| doc["lanes"].as_array().unwrap().iter().map(|l| l["lane"].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!((lanes(&run), lanes(&app)), (vec![1, 3], vec![0, 1, 3]), "{}", app["lanes"]);
+    assert_eq!(index(&run)["ops"], index(&app)["ops"]);
+    assert!(run["notes"]["runner_lanes"].as_str().unwrap().starts_with("2 lanes "), "{}", run["notes"]);
 }
 
 /// G23 (stage B, 2026-12-17): a capture set's directory, rank 0's capture with its

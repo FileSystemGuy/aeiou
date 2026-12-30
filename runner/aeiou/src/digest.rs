@@ -2738,15 +2738,41 @@ fn runners_path(p: &str) -> bool {
 }
 
 /// The first pass over a capture of `aeiou run` (G28): the lanes, and those that touch a path
-/// that is neither the root nor the runner's own.
+/// that is neither the root nor the runner's own, by name or through an open of it, whichever
+/// lane made that open.
 #[derive(Default)]
 struct Survey {
     buf: Vec<u8>,
     lanes: BTreeSet<i64>,
     working: HashSet<i64>,
+    /// By open id: whether its path is the workload's.
+    opens: Vec<bool>,
 }
 
 impl Survey {
+    /// One exported line.
+    fn line(&mut self, lane: i64, line: &str) {
+        self.lanes.insert(lane);
+        // the lines of a lane known to work say nothing more, but for its opens
+        let known = self.working.contains(&lane);
+        if known && !line.contains("\"op\":\"open\"") {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let named = ["path", "to"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).any(|p| !runners_path(p));
+        let id = |v: &Value| v.get("fd").and_then(Value::as_u64).map(|n| n as usize);
+        if v["op"] == "open" {
+            // ids are given in order
+            if id(&v) == Some(self.opens.len()) {
+                self.opens.push(named);
+            }
+        }
+        let on = |v: &Value| id(v).and_then(|n| self.opens.get(n)).is_some_and(|w| *w);
+        if !known && (named || on(&v) || v.get("ops").and_then(Value::as_array).is_some_and(|ops| ops.iter().any(on))) {
+            self.working.insert(lane);
+        }
+    }
+
     /// The lanes of the runner's own: every call on the root or a `.aeiou` name; none when no
     /// lane did the workload (a trace of nothing else is not the runner's to set aside).
     fn runners(&self) -> Vec<i64> {
@@ -2765,15 +2791,7 @@ impl Write for Survey {
             let line = String::from_utf8_lossy(&self.buf[from..from + i]).into_owned();
             from += i + 1;
             let Some(lane) = lane_of(&line) else { continue };
-            self.lanes.insert(lane);
-            if self.working.contains(&lane) {
-                continue;
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if ["path", "to"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).any(|p| !runners_path(p)) {
-                    self.working.insert(lane);
-                }
-            }
+            self.line(lane, &line);
         }
         self.buf.drain(..from);
         Ok(b.len())
@@ -2949,7 +2967,7 @@ impl Analysis {
             let n = self.runner_lanes.len();
             notes.insert(
                 "runner_lanes".into(),
-                json!(format!("{n} lane{} of `aeiou run`'s own set aside (the capture's command): every call on the root or a `.aeiou` name, none of the workload's", if n == 1 { "" } else { "s" })),
+                json!(format!("{n} lane{} set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open; `metrics` counts them", if n == 1 { "" } else { "s" })),
             );
         }
         if let Some(m) = self.header.get("notes").and_then(Value::as_object) {

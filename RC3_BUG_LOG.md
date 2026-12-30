@@ -609,3 +609,14 @@ user has accepted it.
 - **Defect:** 298 went unnoticed.
 - **Fix:** 27 tests of its sentences.
 - **Evidence:** 50 go unnoticed after, each read: none changes a sentence.
+
+## 64. A digest of a captured `aeiou run` dropped lanes that read through another lane's open
+
+- **Where:** `runner/aeiou/src/digest.rs`, `Survey`.
+- **Found by:** A real capture of a FAISS case digested, against the same trace taken alone.
+- **Defect:** A lane was the workload's only if it opened a dataset's file itself, so 32 of 33
+  lanes were set aside, 80 reads counted of 2,560, under a note that said they were none of the
+  workload's; `compare` judged by it.
+- **Fix:** A call is judged by the open its descriptor came from.
+- **Evidence:** 80 reads and 1 lane before; 2,560, with only the runner's own lane set aside,
+  after.
