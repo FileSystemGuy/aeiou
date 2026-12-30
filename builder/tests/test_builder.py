@@ -3351,3 +3351,11 @@ def test_a_script_that_prints_builds(tmp_path, flags):
     script.write_text("print('hello')\nraise ValueError('the reason')\n")
     r = _run_cli([*flags, script])
     assert r.returncode == 1 and r.stderr.rstrip().splitlines()[-1].endswith("the reason"), r.stderr
+
+
+def test_the_readmes_build_command_names_the_authoring_scripts():
+    """RC3 review: builder/README.md's `find` took in a class's shared module (`lib/`), which
+    makes no Workload, so the command failed."""
+    line = next(x for x in (BUILDER / "README.md").read_text(encoding="utf-8").splitlines() if x.startswith(".venv/bin/aeiou-build "))
+    found = subprocess.run(re.search(r"\$\((find .*?)\)", line)[1], shell=True, cwd=BUILDER, capture_output=True, text=True, check=True).stdout
+    assert sorted((BUILDER / p).resolve() for p in found.split()) == ABSTRACTS

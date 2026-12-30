@@ -868,3 +868,11 @@ user has accepted it.
   under `--twice` and `--hermetic`: `JSONDecodeError`.
 - **Fix:** One line for the first; the script's output is kept apart.
 - **Evidence:** Both before; 4 new cases pass after.
+
+## 91. `builder/README.md`'s build command took in a class's shared module and failed
+
+- **Where:** `builder/README.md`.
+- **Found by:** Every command of the documents run.
+- **Defect:** Its `find` gave `lib/io500.py` to `aeiou-build`.
+- **Fix:** `lib/` is left out, and a test holds the command.
+- **Evidence:** The new test names the file before, passes after.

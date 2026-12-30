@@ -15,7 +15,7 @@ choice made in building it, is [REFERENCE.md](REFERENCE.md).
 
 ```
 ../dev.sh setup          # the venv (and the runner) at the checkout's pins (DESIGN_REVIEW.md §3.82, §3.83)
-.venv/bin/aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*')   # each AST beside its script
+.venv/bin/aeiou-build --hermetic --twice $(find ../workloads -name '*.py' -not -path '*/kit/*' -not -path '*/lib/*')   # each AST beside its script
 .venv/bin/pytest
 ```
 
