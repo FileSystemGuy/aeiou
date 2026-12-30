@@ -190,3 +190,12 @@ number is not here until the user has accepted it.
 - **Evidence:** The two ids differed on the binary before and are one after. test_params.py's
   test failed before and passes after; cases::an_integer_given_for_a_float_is_that_float passes
   after, not run without the fix.
+
+## 17. --sqpoll with --coop-taskrun failed as the kernel's EINVAL once the run had begun
+
+- **Where:** run.rs, UringOpts::check; main.rs; REFERENCE 8; man
+- **Found by:** Every option of run, dry-run, and datagen given odd values.
+- **Defect:** The kernel refuses the pair, as it does --sqpoll with --defer-taskrun, and only
+  the latter was refused before a ring was built.
+- **Fix:** A usage error.
+- **Evidence:** usage.rs's test failed before and passes after, uring_knobs.rs's passes after.

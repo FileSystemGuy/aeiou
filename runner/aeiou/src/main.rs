@@ -2034,6 +2034,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     if a.defer_taskrun && a.sqpoll.is_some() {
         aeiou::usage!("--defer-taskrun and --sqpoll exclude each other{}", layers.from(&["defer-taskrun", "sqpoll"]));
     }
+    if a.coop_taskrun && a.sqpoll.is_some() {
+        aeiou::usage!("--coop-taskrun and --sqpoll exclude each other{}", layers.from(&["coop-taskrun", "sqpoll"]));
+    }
     let object_threads = object_engine(&endpoints, a.object_threads, layers)?;
     let object_part = object_part(&endpoints, a.object_part_mib, layers)?;
     let expect_fingerprint = match &a.expect_fingerprint {

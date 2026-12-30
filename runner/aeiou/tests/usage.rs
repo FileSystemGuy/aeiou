@@ -95,6 +95,8 @@ fn the_parsers_own_errors_and_the_layers_refusals_wear_the_frame() {
     assert!(message.ends_with("type --metrics to turn it on or --no-metrics to turn it off"), "{message}");
     let (message, _) = frame(&mut aeiou(&["run", &ast, "--replicas", "1", "--root", "/tmp", "--defer-taskrun", "--sqpoll", "10"]), "aeiou run");
     assert_eq!(message, "--defer-taskrun and --sqpoll exclude each other");
+    let (message, _) = frame(&mut aeiou(&["run", &ast, "--replicas", "1", "--root", "/tmp", "--coop-taskrun", "--sqpoll", "10"]), "aeiou run");
+    assert_eq!(message, "--coop-taskrun and --sqpoll exclude each other");
     // a backend is an API and a cache mode, each its own flag (DESIGN_REVIEW §3.65)
     let run = |extra: &[&str]| frame(&mut aeiou(&[&["run", &ast, "--replicas", "1", "--root", "/tmp"], extra].concat()), "aeiou run").0;
     assert!(run(&["--posix", "nope"]).starts_with("--posix nope: not one of "));

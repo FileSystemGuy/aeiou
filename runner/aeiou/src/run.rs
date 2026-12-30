@@ -73,6 +73,9 @@ impl UringOpts {
         if self.defer_taskrun && self.sqpoll_idle_ms.is_some() {
             bail!("defer_taskrun and sqpoll exclude each other (IORING_SETUP_DEFER_TASKRUN is not allowed with IORING_SETUP_SQPOLL)");
         }
+        if self.coop_taskrun && self.sqpoll_idle_ms.is_some() {
+            bail!("coop_taskrun and sqpoll exclude each other (IORING_SETUP_COOP_TASKRUN is not allowed with IORING_SETUP_SQPOLL)");
+        }
         Ok(())
     }
 

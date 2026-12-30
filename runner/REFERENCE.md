@@ -2130,7 +2130,7 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   | `--sqpoll IDLE_MS` | `IORING_SETUP_SQPOLL` (unprivileged since 5.13) | a kernel thread per loop takes SQEs off the ring and sleeps after `IDLE_MS` idle. Punted ops then run on the poll thread's io-wq, and the cap above applies to that one. |
   | `--sqpoll-shared` | `IORING_SETUP_ATTACH_WQ` | every loop attaches to the first loop's poll thread: one `iou-sqp` thread and one io-wq for the host, so the cap is a host total. Since 5.12 this flag shares the poll thread only; without `SQPOLL` there is nothing for it to share, hence `requires --sqpoll`. |
   | `--defer-taskrun` | `IORING_SETUP_SINGLE_ISSUER` + `IORING_SETUP_DEFER_TASKRUN` (6.1) | completions are processed only inside the loop's own `io_uring_enter`. The loop already is the single issuer and always enters with `GETEVENTS`. Not with `--sqpoll` (the kernel refuses the pair). |
-  | `--coop-taskrun` | `IORING_SETUP_COOP_TASKRUN` (5.19) | no interrupt of the loop thread to run completions. |
+  | `--coop-taskrun` | `IORING_SETUP_COOP_TASKRUN` (5.19) | no interrupt of the loop thread to run completions. Not with `--sqpoll`: the kernel refuses the pair, and the runner before it (2026-12-30). |
 
   Each ring is built on its own loop thread (`SINGLE_ISSUER` binds a ring to the task that
   built it); under `--sqpoll-shared` loops 1.. wait for loop 0's ring. **Still not done:**

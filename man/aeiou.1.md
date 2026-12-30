@@ -708,7 +708,7 @@ turns it off, and the last one on the line wins.
   *Layered.*
 - **--[no-]coop-taskrun**
 
-  `IORING_SETUP_COOP_TASKRUN`. *Layered.*
+  `IORING_SETUP_COOP_TASKRUN`. Not with `--sqpoll`. *Layered.*
 
 **libaio**
 

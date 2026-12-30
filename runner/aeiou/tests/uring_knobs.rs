@@ -156,6 +156,10 @@ fn io_uring_knobs_keep_the_fingerprint() {
     o.uring = UringOpts { sqpoll_idle_ms: Some(100), defer_taskrun: true, ..Default::default() };
     let e = format!("{:#}", run::run(model, o).unwrap_err());
     assert!(e.contains("exclude each other"), "{e}");
+    let mut o = opts(&root, BackendKind::Uring);      // RC4: this pair was the kernel's EINVAL, once the run had begun
+    o.uring = UringOpts { sqpoll_idle_ms: Some(100), coop_taskrun: true, ..Default::default() };
+    let e = format!("{:#}", run::run(model, o).unwrap_err());
+    assert!(e.contains("coop_taskrun and sqpoll exclude each other"), "{e}");
     let mut o = opts(&root, BackendKind::Uring);
     o.uring = UringOpts { sqpoll_shared: true, ..Default::default() };
     let e = format!("{:#}", run::run(model, o).unwrap_err());
