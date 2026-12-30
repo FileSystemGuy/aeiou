@@ -1010,3 +1010,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Ten projections held to the reads pyarrow itself makes: 7 failed before, all
   pass after; 17 further shapes compared by hand, all the same reads. test_formats.py passes.
   The one committed user reads every column, and its AST is unchanged.
+
+## 87. The builder named arguments it does not have, and its reference's first example did not build
+
+- **Where:** builder/aeiou/dists.py, builder.py; builder/REFERENCE.md section 1
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract: the
+  reference's example run as written, and the API misused.
+- **Defect:** Table() asked for `else` and `from`, which are its `default` and `from_`. A
+  namespace's size given as a distribution was refused by the schema after the script had ended,
+  with no line. compute()'s documentation offered a draw that rule V45 always refuses. The first
+  example of REFERENCE.md used four parameters it never declared and a name it never imported.
+- **Fix:** The messages name the arguments, the size is refused where it is declared, the
+  documentation is corrected, and a test now builds the example.
+- **Evidence:** Three tests failed before and pass after; test_misuse.py and test_man.py pass
+  (82); every committed script still builds to its AST.

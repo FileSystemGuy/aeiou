@@ -142,7 +142,7 @@ def table(at, *, from_=None, keys=None, values=None, default=_NO_ELSE) -> Expr:
         raise BuildError("table: one of `from_` and `keys` (V52)")
     exact = keys is not None
     bounds = keys if exact else from_
-    what = "keys" if exact else "from"
+    what = "keys" if exact else "from_"
     if isinstance(bounds, Param):
         n = None
     elif isinstance(bounds, (list, tuple)):
@@ -165,9 +165,9 @@ def table(at, *, from_=None, keys=None, values=None, default=_NO_ELSE) -> Expr:
             raise BuildError(f"table: `values` holds {len(values)} for {n} {unit}; a value a {one} (V52)")
     misses = exact or values is not None
     if default is _NO_ELSE and misses:
-        raise BuildError("table: `else` needed, the value of an `at` in no entry (V52)")
+        raise BuildError("table: `default` needed, the value of an `at` in no entry (V52)")
     if default is not _NO_ELSE and not misses:
-        raise BuildError("table: a `from` without `values` never misses; no `else` (V52)")
+        raise BuildError("table: a `from_` without `values` never misses; no `default` (V52)")
     return Table(lift(at, "table at"), bounds, exact, values, default if default is _NO_ELSE else lift(default, "table else"))
 
 

@@ -529,6 +529,9 @@ class Workload:
                                  f"{root!r}/ (schema/README.md V13)")
         if not (isinstance(size, str) and size == "as_written"):
             size = lift(size, "namespace size")
+            if isinstance(size, Dist) or (isinstance(size, Param) and self._param_specs.get(size.name, {}).get("kind") == "dist"):
+                raise BuildError(f"namespace {name}: `size` is an integer expression over its fields and params, or \"as_written\", "
+                                 f"never a distribution: an object's size is the same to its writer and its reader (V4)")
             for n in walk(size):
                 if isinstance(n, Ref) and n.name not in fields:
                     raise BuildError(f"namespace {name}: size may reference only its fields and params")
@@ -1522,7 +1525,8 @@ class Cursor:
         self._emit({"barrier": {"scope": scope}})
 
     def compute(self, ns, recompute=None):
-        """Emulated compute of `ns` nanoseconds (an expression, or draw(dist)). In a timeline
+        """Emulated compute of `ns` nanoseconds: an expression, a drawn time one bound first
+        (`t = cur.draw("t", dist)`, V45). In a timeline
         `ns` is the demand part, on the lane's demand clock (contract 0.37, rule V41), and
         `recompute`, nanoseconds that may read what the run found (a lookup's prefix), moves the
         planned clock alone: recomputing what storage did not give."""

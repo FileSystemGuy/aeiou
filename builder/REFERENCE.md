@@ -41,12 +41,13 @@ directory per I/O mechanism.
 ## 1. Writing an abstract
 
 ```python
-from aeiou import KiB, MiB, Workload, lognormal, mixture, none, st_blksize
+from aeiou import KiB, MiB, Workload, gpu_id, lognormal, mixture, none, st_blksize
 
 w = Workload("file_per_sample", doc="…")
 P = w.P
 w.param("batch", kind=int, unit="count")                 # required: each use case gives it
 w.param("step_time", kind=int, unit="ns", doc="[measure]")
+w.params(workers=8, prefetch=2, steps=500, sync_every=100)   # several, each with its default
 w.param("samples", 50_000_000, unit="count", scale=True)   # sized per site by a submission
 w.param("ratio", 1.0)                                    # a default fixes the kind: a float's (1 an integer's)
 w.param("hdr_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes")   # what the storage reports
@@ -71,7 +72,10 @@ with w.actor("gpu") as gpu:                              # count defaults to the
             gpu.barrier("global")
         with gpu.when(gpu_id == 0):
             c = gpu.let("c", ckpt.object(step=step, rank=gpu_id))
-            …
+            gpu.open(c, "WRONLY|CREAT|TRUNC", mode=0o644)
+            gpu.write(c, 1 * MiB, repeat=16)
+            gpu.fsync(c)
+            gpu.close(c)
 
 if __name__ == "__main__":
     w.write()                                            # <name>.ast.json, validated, with provenance

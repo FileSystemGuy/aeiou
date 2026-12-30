@@ -4,6 +4,7 @@ validation error or a Python exception from inside the builder."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -282,6 +283,29 @@ def test_a_content_reads_the_written_objects_integer_fields():
         w.build()
 
 
+def test_a_namespaces_size_is_never_a_distribution():
+    """A dataset's `size` takes a distribution and a namespace's never (V4): said where it is
+    declared, with the script's line (RC5, 2026-12-30: "{'const': 5000} is not valid under any of
+    the given schemas" was all, once the script had ended)."""
+    w = Workload("sz")
+    w.param("need", kind=Dist)
+    w.param("have", lognormal(median=10, sigma=1))
+    for size in (const(5000), w.P.need, w.P.have):
+        with pytest.raises(BuildError, match="namespace o: `size` is an integer expression over its fields and params, or \"as_written\", never a distribution"):
+            w.namespace("o", pattern="o/{k}", fields={"k": int}, size=size, seed=1)
+    w.namespace("o", pattern="o/{k}", fields={"k": int}, size=5000, seed=1)
+
+
+def test_the_references_first_example_builds():
+    """The abstract `builder/REFERENCE.md` §1 opens with, as it stands there (RC5, 2026-12-30: it
+    used four parameters it never declared and a name it never imported)."""
+    text = (Path(__file__).parent.parent / "REFERENCE.md").read_text()
+    code = text[text.index("## 1. Writing an abstract"):].split("```python\n", 1)[1].split("```", 1)[0]
+    names = {}
+    exec(compile(code, "REFERENCE.md", "exec"), names)
+    assert names["w"].build()["name"] == "file_per_sample"
+
+
 def test_a_table_is_written_and_a_lookup_v52_refuses_is_refused():
     """`table` (contract 0.43, rule V52): by band (`from_`) or by key, over a parameter array or a
     list of integers and parameters, its values any arm `when` takes, a distribution among them;
@@ -303,7 +327,7 @@ def test_a_table_is_written_and_a_lookup_v52_refuses_is_refused():
                     (dict(from_=[Index("i")]), "an integer literal or a parameter"),
                     (dict(from_=[5, 3]), "not in order, 5 before 3"), (dict(keys=[3, 3], default=0), "not in order, 3 before 3"),
                     (dict(from_=[1, 2], values=[1], default=0), "holds 1 for 2 bounds"),
-                    (dict(from_=[1, 2], values=[1, 2]), "`else` needed"), (dict(keys=[1, 2]), "`else` needed"),
+                    (dict(from_=[1, 2], values=[1, 2]), "`default` needed"), (dict(keys=[1, 2]), "`default` needed"),
                     (dict(from_=[1, 2], default=0), "never misses"), (dict(from_="edges"), "a parameter array or a list")]:
         with pytest.raises(BuildError, match=why):
             table(0, **kw)
