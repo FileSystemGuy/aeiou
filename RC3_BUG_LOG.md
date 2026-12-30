@@ -983,3 +983,12 @@ user has accepted it.
 - **Defect:** It looked in the body's first level only; a false line beside true ones.
 - **Fix:** It looks in every body.
 - **Evidence:** One case, false before, gone after.
+
+## 103. An `lseek` with `CUR` was issued from position 0 under every backend but `sync`
+
+- **Where:** `backend.rs`, `run.rs`.
+- **Found by:** One document run under each backend.
+- **Defect:** Reads and writes there are at explicit offsets, so the descriptor's own position
+  never moved: a wrong seek, or EINVAL for a negative one.
+- **Fix:** Issued to the position the plan holds; the op and its hash are unchanged.
+- **Evidence:** EINVAL under `io_uring` before; the plan's fingerprint under all five after.

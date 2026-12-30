@@ -2116,7 +2116,12 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
         }
         OpKind::Lseek => {
             let fd = a.fd(op.path)?;
-            be.lseek(&fd, op.offset, crate::ast::Whence::from_code(op.aux))
+            match crate::ast::Whence::from_code(op.aux) {
+                // an API with no file position leaves the descriptor's at 0: the application's is
+                // the VM's, and the seek is to where it lands (RC3)
+                crate::ast::Whence::CUR if op.expect.is_empty() && !sh.opts.backend.moves_position() => be.lseek(&fd, op.bytes, crate::ast::Whence::SET),
+                w => be.lseek(&fd, op.offset, w),
+            }
         }
         OpKind::Ioctl => {
             let fd = a.fd(op.path)?;

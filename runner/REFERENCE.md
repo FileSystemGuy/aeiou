@@ -2028,6 +2028,9 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   `until_eof` idiom read the first megabyte again and again. The op stream is unchanged;
   turning `read` at a known position into `pread` is what a shim may do under the
   interposition test (`PROJECT_BRIEF.md` §5). `lseek` is still issued (inline) and recorded.
+  Since these APIs leave the descriptor's own position at 0, an `lseek` with `CUR` is issued as
+  `SET` to the position the VM has, under `posix-aio` and `mmap` too (2026-12-29, RC3); the op, its
+  offset, and its `whence` are the abstract's.
 - **Buffers** are a pool of 4 KiB-aligned chunks per loop, one per op in flight, returned to
   the back of a FIFO and reused only once the pool holds `--buffer-mib`, so successive
   copies land in different memory (`NAPKIN_MATH.md` §2.2); a new chunk is faulted in when it

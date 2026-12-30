@@ -273,6 +273,12 @@ impl BackendKind {
         self.uring() || self.libaio()
     }
 
+    /// Whether its reads and writes move the descriptor's file position, as `read(2)` does;
+    /// every other API is given each one's offset (`Backend::positional`, the event loops).
+    pub fn moves_position(self) -> bool {
+        self.api == Api::Sync
+    }
+
     /// The blocking form: the backend itself for `sync`, `posix-aio`, and `mmap`, and what an
     /// event loop uses inline for the ops its API cannot carry.
     pub fn make(self, mmap: MmapMode, consume: MmapConsume, stats: &Arc<MmapStats>) -> Box<dyn Backend> {

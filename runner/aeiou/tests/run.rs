@@ -1931,3 +1931,49 @@ fn a_steps_compute_is_the_main_lines_own_on_every_backend() {
     }
     assert!(wrong.is_empty(), "20 ms of compute a step, then sub-actors of 200 ms:\n{}", wrong.join("\n"));
 }
+
+/// `body` (over a dataset `x`, four files to a directory, and a namespace `o` of objects as
+/// written) runs under every POSIX backend as the dry run plans it, by its fingerprint.
+fn runs_as_planned(tag: &str, body: serde_json::Value) {
+    let dir = tmpdir(tag);
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, serde_json::json!({"ast": "0.36", "name": "t",
+        "datasets": {"x": {"pattern": "x/{id mod 4}/{id}", "layout": "whole", "access": "indexed", "count": 16, "size": {"const": 100}, "seed": 4}},
+        "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 2}},
+        "actors": {"a": {"body": body}}}).to_string()).unwrap();
+    let a = ast.to_str().unwrap();
+    let aeiou = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let fp = |out: &str| out.lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    let (ok, dry, err) = aeiou(&["dry-run", a, "--replicas", "1"]);
+    assert!(ok, "{err}");
+    let mut wrong = Vec::new();
+    for posix in ["sync", "posix-aio", "libaio", "io_uring", "mmap"] {
+        let root = dir.join(posix);
+        std::fs::create_dir_all(&root).unwrap();
+        let r = root.to_str().unwrap();
+        let (ok, _, err) = aeiou(&["datagen", a, "--root", r]);
+        assert!(ok, "{err}");
+        let (ok, out, err) = aeiou(&["run", a, "--replicas", "1", "--root", r, "--posix", posix, "--no-drop-caches"]);
+        if !ok || fp(&out).is_none() || fp(&out) != fp(&dry) {
+            wrong.push(format!("{posix}: {:?} for {:?}: {err}", fp(&out), fp(&dry)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An `lseek` with `CUR` moves from where the application's reads and writes left the file,
+/// under every backend (RC3: those that give each read and write its offset leave the
+/// descriptor's own position at 0, and `lseek -500 CUR` after a write of 3000 was EINVAL).
+#[test]
+fn an_lseek_from_the_position_starts_where_the_ops_left_it_on_every_backend() {
+    let f = serde_json::json!({"ref": "f"});
+    runs_as_planned("lseek-cur", serde_json::json!([
+        {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}},
+        {"open": {"file": f, "flags": ["RDWR", "CREAT"]}}, {"write": {"file": f, "len": 3000}},
+        {"lseek": {"file": f, "offset": -500, "whence": "CUR"}}, {"read": {"file": f, "len": 200}},
+        {"lseek": {"file": f, "offset": -2700, "whence": "CUR"}}, {"read": {"file": f, "len": 4096}},
+        {"lseek": {"file": f, "offset": -3000, "whence": "CUR"}}, {"close": {"file": f}}]));
+}
