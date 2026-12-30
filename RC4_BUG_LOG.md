@@ -93,3 +93,17 @@ number is not here until the user has accepted it.
 - **Fix:** The freeze is applied to the options the lock does not name.
 - **Evidence:** cases::a_required_identity_option_is_not_frozen_at_its_default: failed before,
   passes after. The property test's 500 cases of another seed all agree.
+
+## 8. A sound run failed as an error where a constraint read a name it gave no value
+
+- **Where:** case.rs, absent and check_result_names; lock.py, check_names;
+  schema/constraint-names.json
+- **Found by:** Constraints over a phase not reached, an emit never made, a lag with no op, a
+  busy fraction with one take.
+- **Defect:** RC3 gave groups and counts a reason for no value; every other name still ended the
+  run as `not known here`, exit 1.
+- **Fix:** Each has its reason and the constraint does not pass, exit 3.
+  fact.min_samples_per_replica of an abstract that consumes no dataset is refused when the lock
+  is made or read.
+- **Evidence:** verdict::a_name_this_run_gave_no_value_is_said_and_not_an_error: failed before,
+  passes after. test_lock.py holds the shared file.

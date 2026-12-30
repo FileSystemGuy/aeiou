@@ -1215,7 +1215,9 @@ The names a lock's constraints read (contract 0.11), each defined here and in
 - **result.phase.**_NAME_**.start_s**, **.end_s**, **.wall_s** (after; contract 0.41): a phase's
   first issue and last completion, in seconds on rank 0's clock, and between them. _NAME_ must be
   a phase of the abstract and may hold hyphens (`result.phase.ior-easy-write.wall_s`): the longest
-  that fits is read, so a minus wants spaces around it.
+  that fits is read, so a minus wants spaces around it. In a phase where no op was issued, as for an
+  emit no instance reached, a busy fraction where none took twice, and a lag with no op, a
+  constraint does not pass and says so.
 - **result.lag.p50_s**, **.p99_s**, **.max_s** (after): the final lag L of a timeline's body
   lanes that issued ops, in seconds; refused for an abstract with no timeline or whose every
   timeline is `order: "run"`, which has no lag.

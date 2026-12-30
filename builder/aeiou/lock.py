@@ -347,9 +347,12 @@ def check_names(text: str, names: list, ast: dict) -> None:
 
     for n in names:
         why = None
-        if n.startswith("param.") or n in _NAMES and "busy_fraction" not in n:
+        if n.startswith("param.") or n in _NAMES and "busy_fraction" not in n and n != "fact.min_samples_per_replica":
             continue
-        if n in _NAMES:
+        if n == "fact.min_samples_per_replica":
+            if all(d.get("access") == "indexed" for d in ast.get("datasets", {}).values()):
+                why = f"`{n}` is of consumed datasets, and the abstract has none"
+        elif n in _NAMES:
             if "take" not in has:
                 why = f"`{n}` is of an instance's takes, and the abstract has no `take`"
         elif m := _GROUP.fullmatch(n):

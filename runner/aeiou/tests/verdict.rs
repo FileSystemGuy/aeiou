@@ -193,6 +193,40 @@ fn the_lag_ceiling_hides_no_constraint() {
     assert!(out.contains("make it invalid: elapsed_s lt 0"), "{out}");
 }
 
+/// A name the abstract can give and this run did not: a phase in the arm not taken, a phase with no
+/// op, an emit never reached, a busy fraction with no second take, a lag with no op issued. The
+/// constraint does not pass and says why, and the run is no error (RC4: `not known here`, exit 1).
+#[test]
+fn a_name_this_run_gave_no_value_is_said_and_not_an_error() {
+    let never = json!({"lt": [{"add": [{"actor": "id"}, 1]}, 1]});
+    let doc = kv("0.41", json!([
+        {"phase": {"name": {"cond": {"if": never, "then": "warm", "else": "serve"}}, "body": [stat(json!(1))]}},
+        {"phase": {"name": "idle", "body": [{"compute": {"ns": 1000}}]}},
+        {"cond": {"if": never, "then": [{"emit": {"name": "e", "value": 3, "reduce": "sum"}}, {"emit": {"name": "h", "value": 3, "reduce": "hist"}}]}},
+        {"loader": {"name": "c", "index": "i", "workers": 1, "prefetch": 1, "batches": 1, "body": [stat(json!(2))]}}, {"take": {"channel": "c"}}]));
+    let phase = "no op was issued in a phase of that name";
+    let busy = "no instance took twice, and an instance's first take is not counted";
+    for (name, why) in [("phase.warm.wall_s", phase), ("phase.idle.end_s", phase), ("emit.e", "no instance reached the emit"), ("emit.h.p99", "no instance reached the emit"),
+        ("busy_fraction", busy), ("min_gpu_busy_fraction", busy)] {
+        let (code, out, rep) = run("unset", &doc, json!([c("phase.serve.wall_s", "ge", json!(0)), c(name, "ge", json!(0))]), &[]);
+        assert_eq!((code, &rep["verdict"]["ok"]), (3, &json!(true)), "{name}: {out}");
+        assert!(out.contains(&format!("FAIL {name} ge 0  (result.{name} = no value: {why})")), "{name}: {out}");
+        // negated, it does not pass either; marked `invalid`, the run cannot be shown valid
+        let not = json!({"text": "not", "invalid": true, "expr": {"not": {"lt": [{"result": name}, 0]}}});
+        let (code, out, _) = run("unset-invalid", &doc, json!([not]), &[]);
+        assert_eq!(code, 1, "{name}: {out}");
+    }
+    let doc = kv("0.36", json!([{"timeline": {"name": "tl", "body": [{"compute": {"ns": 1000}}]}}]));
+    let (code, out, _) = run("unset-lag", &doc, json!([c("lag.max_s", "le", json!(1))]), &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("(result.lag.max_s = no value: no lane issued an op)"), "{out}");
+    // the least samples a replica reads, of an abstract that consumes no dataset: refused when the lock is read
+    let cons = json!([{"text": "s", "expr": {"ge": [{"fact": "min_samples_per_replica"}, 0]}}]);
+    let (code, out, _) = run("unset-fact", &doc, cons, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("`fact.min_samples_per_replica` is of consumed datasets, and the abstract has none"), "{out}");
+}
+
 /// The threads at once are the live ones: a loop of loaders makes two workers each time round,
 /// and the last's have ended, while `threads` counts every one made.
 #[test]

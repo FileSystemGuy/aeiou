@@ -37,6 +37,7 @@
     ["fact.hosts >= 1 or result.elapsed_s > 0", ["fact.hosts", "result.elapsed_s"]]
   ],
   "refused": [
+    ["fact.min_samples_per_replica", "`fact.min_samples_per_replica` is of consumed datasets, and the abstract has none"],
     ["result.phase.a-c.wall_s", "the abstract has no phase `a-c` (its phases: a, a-b, a.wall_s-9, ior-easy-write, my phase, v1.2, serve, warm-up)"],
     ["result.emit.nosuch", "the abstract emits no `nosuch` (its emits: start, took, total)"],
     ["result.emit.took", "the abstract reduces `took` by `hist`, read as result.emit.took.{count,mean,p50,p90,p99,max}"],

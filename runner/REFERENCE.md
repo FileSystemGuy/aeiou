@@ -3848,7 +3848,7 @@ defined once here; a change of a definition is a recorded decision:
 | `fact.replicas` | resolve | *R*, the replicas (`--replicas`) |
 | `fact.gpus` | resolve | the GPUs, *R* × `tp` × `pp` (contract 0.32) |
 | `fact.dataset_bytes` | resolve | every dataset's bytes as `datagen` writes them (`project.rs`) |
-| `fact.min_samples_per_replica` | resolve | the least, over the consumed (`map`, `stream`) datasets, of floor(`count` / *R*) |
+| `fact.min_samples_per_replica` | resolve | the least, over the consumed (`map`, `stream`) datasets, of floor(`count` / *R*); refused when the lock is read for an abstract with none (2026-12-30, RC4) |
 | `fact.hosts` | gate | the hosts of the run |
 | `fact.sum_host_mem` | gate | the hosts' memory summed, each host's `MemTotal` or its cgroup `memory.max`, whichever is less |
 | `fact.min_host_mem` | gate | the least of those |
@@ -3883,7 +3883,11 @@ fractions of one with no `take`, by `aeiou-params lock` and when the lock is rea
 A constraint is checked at the latest time of the names it reads, with integer arithmetic and
 comparison where both operands are integers (`div` the floor and `mod` Euclidean, as the
 abstract's; exact past 2^53, where
-a float rounds a byte count) and a float otherwise; a `div` or `mod` by zero is refused. Every
+a float rounds a byte count) and a float otherwise; a `div` or `mod` by zero is refused. A name the
+abstract can give and this run did not (a phase in which no op was issued, an emit no instance
+reached, a lag with no op, a busy fraction where no instance took twice, as a group with none
+judged) has no value: a constraint that reads it does not pass, whatever its form, and says why
+(`no value: no op was issued in a phase of that name`; 2026-12-30, RC4: the run ended as an error, `not known here`). Every
 name is resolved when the lock is read, so a misspelled one fails at `dry-run`, never after a
 long run; `dry-run` judges the constraints known at resolve and lists the others with their
 time. A run judges them at resolve, before the model's first op; at the **gate**, on rank 0

@@ -552,7 +552,7 @@ fn phase_labels(ast: &Ast) -> (BTreeSet<String>, bool) {
 /// `emit` declared, with the statistic its reduction has; its phase declared; a lag, of an
 /// abstract with a timeline whose lanes have one (`Ast::has_lag`); what a group's instances took
 /// past the demand clock, of one with a timeline; a busy fraction
-/// of one that takes. Checked when the lock is read, as the groups and counts are;
+/// of one that takes; and the samples a replica reads, of one that consumes a dataset. Checked when the lock is read, as the groups and counts are;
 /// `aeiou-params lock` refuses the same (`lock.py`), both held to `schema/constraint-names.json`.
 pub fn check_result_names(lock: &Lock, ast: &Ast) -> Result<()> {
     use crate::ast::{Node, Reduce};
@@ -590,6 +590,8 @@ pub fn check_result_names(lock: &Lock, ast: &Ast) -> Result<()> {
                 format!("`{n}` is of a timeline's lanes, and the abstract has no timeline")
             } else if matches!(n.as_str(), "result.busy_fraction" | "result.min_gpu_busy_fraction") && !ast.any_node(&|x| matches!(x, Node::Take { .. })) {
                 format!("`{n}` is of an instance's takes, and the abstract has no `take`")
+            } else if n == "fact.min_samples_per_replica" && !ast.datasets.values().any(|d| !matches!(d.access, crate::ast::Access::Indexed)) {
+                format!("`{n}` is of consumed datasets, and the abstract has none")
             } else {
                 continue;
             };
@@ -973,6 +975,18 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
 /// Why a statistic of a measured group has no value: none of its instances was judged.
 pub const NONE_JUDGED: &str = "no instance of the group was judged";
 
+/// Why a phase's marks have no value: a phase is marked by its ops.
+pub const NO_OP: &str = "no op was issued in a phase of that name";
+
+/// Why an emit has no value.
+pub const NO_EMIT: &str = "no instance reached the emit";
+
+/// Why a busy fraction has no value.
+pub const NO_SECOND_TAKE: &str = "no instance took twice, and an instance's first take is not counted";
+
+/// Why a lag has no value.
+pub const NO_LANE: &str = "no lane issued an op";
+
 /// Why a count has no value, or a group's statistic: the run stopped at a certain failure. What was
 /// not found does not make a run invalid (`judge`).
 pub const STOPPED: &str = "the run stopped before its plan's end";
@@ -983,8 +997,13 @@ pub fn absent(report: &crate::run::Report, wanted: &[String], known: &BTreeMap<S
     let stopped = report.stats.stopped;
     let none = |n: &str| match span_name(n) {
         Some((g, stat)) if stat == "open" || report.stats.spans.get(g).is_none_or(|ds| ds.is_empty()) => Some(if stopped { STOPPED } else { NONE_JUDGED }),
-        None if stopped && count_name(n).is_some() => Some(STOPPED),
-        _ => None,
+        Some(_) => None,
+        None if stopped => Some(STOPPED),
+        None if phase_name(n).is_some() => Some(NO_OP),
+        None if emit_name(n).is_some() => Some(NO_EMIT),
+        None if n.starts_with("result.lag.") => Some(NO_LANE),
+        None if matches!(n, "result.busy_fraction" | "result.min_gpu_busy_fraction") => Some(NO_SECOND_TAKE),
+        None => None,
     };
     wanted.iter().filter(|n| !known.contains_key(*n)).filter_map(|n| Some((n.clone(), none(n)?))).collect()
 }
