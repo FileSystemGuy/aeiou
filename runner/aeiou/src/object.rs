@@ -1077,6 +1077,8 @@ mod imp {
             if bucket.is_empty() {
                 anyhow::bail!("{uri}: no bucket");
             }
+            // no key has an empty component (`key`), so the names `full` compares have none either
+            let prefix = prefix.split('/').filter(|c| !c.is_empty()).collect::<Vec<_>>().join("/");
             let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket).with_http_connector(Ranged).with_client_options(client_options()).with_retry(retry_config());
             if std::env::var_os("AWS_VIRTUAL_HOSTED_STYLE_REQUEST").is_none() {
                 b = b.with_virtual_hosted_style_request(false);
@@ -1097,7 +1099,7 @@ mod imp {
             let bulk = b.clone();
             let region = b.get_config_value(&AmazonS3ConfigKey::Region).unwrap_or_else(|| "us-east-1".to_string());
             let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
-            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix: prefix.trim_matches('/').to_string(), place, server: (url.as_deref().map(bare_url), region) })
+            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix, place, server: (url.as_deref().map(bare_url), region) })
         }
 
         pub fn uri(&self) -> &str {
@@ -1119,9 +1121,9 @@ mod imp {
         /// The name of `rest` in the bucket, its endpoint's prefix included (unencoded, as the
         /// abstract and the endpoint spell it).
         pub fn full(&self, rest: &str) -> String {
-            let rest = rest.trim_matches('/');
+            let rest = rest.split('/').filter(|c| !c.is_empty()).collect::<Vec<_>>().join("/");
             match (self.prefix.is_empty(), rest.is_empty()) {
-                (true, _) => rest.to_string(),
+                (true, _) => rest,
                 (false, true) => self.prefix.clone(),
                 (false, false) => format!("{}/{rest}", self.prefix),
             }

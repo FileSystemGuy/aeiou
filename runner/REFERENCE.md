@@ -3736,7 +3736,7 @@ the store's message.
 `LIST`s every key below it before the gate and refuses a non-empty one, or, with
 `--clean-namespaces`, deletes them in batches (`DeleteObjects`, `delete_stream`), leaving the keys of a
 dataset or an input namespace placed below it, through the namespace's endpoint or its own in
-the same bucket, and those of another output namespace below it, which are its own to check (endpoints are compared by server and bucket and their full keys, never by
+the same bucket, and those of another output namespace below it, which are its own to check (endpoints are compared by server and bucket and their full keys, a `//` in one read as `/` as in every key, never by
 store: each has its own); there is nothing to create. The root's own marker (`PREFIX/`) is the root,
 not an object in it: neither refused nor deleted. A marker below it is a key `object_store`
 cannot name (its `Path` drops the last `/`), so the root is listed again after the deletes and

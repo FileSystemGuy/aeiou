@@ -673,6 +673,22 @@ fn endpoints_in_one_bucket_share_its_keys() {
     }
     assert!(present("ns/f0") && present("ns/data/f_0") && present("ns/data/f_1") && present("ns/data/.aeiou-dataset.json"));
 
+    // the same places spelled with an empty component, which no key has: the dataset is still
+    // the outer's to keep (RC4 review: `--clean-namespaces` deleted it), and the namespace
+    // still emptied (it said the object just deleted was still there)
+    for (d, o) in [("ns//data", "ns"), ("ns/data", "/ns//"), ("ns///data/", "ns/")] {
+        let at = [format!("d=s3://bench/{d}"), format!("o=s3://bench/{o}")];
+        let at = ["--endpoint", &at[0], "--endpoint", &at[1], "--clean-namespaces"];
+        let out = ok(&run(&dn, &at));
+        assert!(out.contains("namespace root s3://bench/") && out.contains("ns emptied"), "{out}");
+        assert!(present("ns/f0") && present("ns/data/f_0") && present("ns/data/f_1") && present("ns/data/.aeiou-dataset.json"), "d at {d}, o at {o}");
+    }
+    let o = "o=s3://bench/deep//er";
+    for _ in 0..2 {
+        ok(&run(&write("de", "", &ns("o", ""), &format!("{}, {}", bind("f", "o"), put("f"))), &["--endpoint", o, "--clean-namespaces"]));
+    }
+    assert!(present("deep/er/f0"));
+
     // an input namespace at in/in, the output `q` at in: the input's objects and manifest stay
     let w = write("w", "", &ns("o", ""), &format!("{}, {}", bind("f", "o"), put("f")));
     ok(&run(&w, &["--endpoint", "o=s3://bench/in/in"]));

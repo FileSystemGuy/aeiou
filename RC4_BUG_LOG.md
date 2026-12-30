@@ -952,3 +952,13 @@ number is not here until the user has accepted it.
   it is or, for a link, where it leads.
 - **Evidence:** a_dataset_inside_an_output_root_is_kept_however_the_places_are_spelled: failed
   before (2 entries, the dataset one of them), passes after.
+
+## 76. --clean-namespaces deleted an S3 dataset whose endpoint had an empty component
+
+- **Where:** object.rs, Store::open and full; REFERENCE 16
+- **Found by:** The same with s3://BUCKET/job//ds, listing the bucket after the run.
+- **Defect:** A key drops an empty component of the prefix and the names compared kept it: the
+  dataset was deleted, and a namespace spelled so was refused as still there after its DELETE.
+- **Fix:** The prefix loses its empty components when the store is opened.
+- **Evidence:** endpoints_in_one_bucket_share_its_keys, three spellings added: the dataset's
+  object was gone (404) before, passes after.
