@@ -560,3 +560,11 @@ user has accepted it.
   one.
 - **Fix:** Both are said; seven descriptions and the catalog's text made again, no number.
 - **Evidence:** A new test, and the seven.
+
+## 58. A namespace of declared words was described by the seed it does not use
+
+- **Where:** `builder/aeiou/describe.py`, `content`.
+- **Found by:** The describer's prose held against what the abstract does.
+- **Defect:** IO500's files were described by their content seed.
+- **Fix:** The word's formula.
+- **Evidence:** A new test, and nine descriptions.

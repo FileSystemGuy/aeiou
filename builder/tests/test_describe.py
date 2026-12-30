@@ -284,3 +284,14 @@ def test_a_loop_s_start_and_step_are_in_the_paragraph_and_the_account():
     # a dataset's directories, all of them or from one on
     assert said(to={"dirs": "d"}) == ("for each of the 10 directories of `d`: stat", "- For each of the 10 directories `i` of `d`:")
     assert said(to={"dirs": "d"}, **{"from": 3}) == ("for each `i` from 3 below 10: stat", "- For `i` from 3 while below 10 (`dirs(d)`):")
+
+
+def test_a_namespace_s_content_is_described():
+    """Contract 0.41's words, not the seed's bytes, which such a namespace never writes."""
+    n = {"pattern": "o/{k}", "fields": {"k": "int"}, "size": 4096, "seed": 0x10500e}
+    assert D().namespace("o", n)[1] == "Content seed `0x10500e`."
+    word = {"add": [{"mul": [{"field": "k"}, 256]}, {"word": {}}]}
+    assert D().namespace("o", {**n, "content": {"word": word}, "doc": "IOR's."})[1] == (
+        "Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at "
+        "index `word` is `the object's k × 256 + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; "
+        "the content seed `0x10500e` is not used. IOR's.")

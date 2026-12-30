@@ -40,19 +40,19 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`io500_results`**, a namespace: objects written by this workload, empty at the start. Named `results/{name}` by `name`; an object's size is 0 bytes. Content seed `0x105005`.
 
-**`ior_easy_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/ior_file_easy.{rank:08}` by `dir`, `rank`; an object's size is the size the writes that create it leave. Content seed `0x105005`.
+**`ior_easy_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/ior_file_easy.{rank:08}` by `dir`, `rank`; an object's size is the size the writes that create it leave. Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `actor id × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x105005` is not used.
 
-**`ior_hard_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/file` by `dir`; an object's size is the size the writes that create it leave. Content seed `0x105005`.
+**`ior_hard_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/file` by `dir`; an object's size is the size the writes that create it leave. Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `actor id × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x105005` is not used.
 
 **`mdtest_easy_tree`**, a namespace: objects written by this workload, empty at the start. Named `{base}/test-dir.0-0/mdtest_tree.{t}.0` by `base`, `t`; an object's size is 0 bytes. Content seed `0x105005`.
 
 **`mdtest_easy_item`**, a namespace: objects written by this workload, empty at the start. Named `{base}/test-dir.0-0/mdtest_tree.{t}.0/file.mdtest.{owner}.{i}` by `base`, `t`, `owner`, `i`; an object's size is 0 bytes. Content seed `0x105005`.
 
-**`mdtest_hard_item`**, a namespace: objects written by this workload, empty at the start. Named `{base}/test-dir.0-0/mdtest_tree.0/file.mdtest.{owner}.{i}` by `base`, `owner`, `i`; an object's size is 3.8 KiB (`item_bytes`). Content seed `0x105005`.
+**`mdtest_hard_item`**, a namespace: objects written by this workload, empty at the start. Named `{base}/test-dir.0-0/mdtest_tree.0/file.mdtest.{owner}.{i}` by `base`, `owner`, `i`; an object's size is 3.8 KiB (`item_bytes`). Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `actor id × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x105005` is not used.
 
 **`mdworkbench_set`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}` by `base`, `rank`, `d`; an object's size is 0 bytes. Content seed `0x105005`.
 
-**`mdworkbench_obj`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}/file-{i}` by `base`, `rank`, `d`, `i`; an object's size is 3.8 KiB (`obj_bytes`). Content seed `0x105005`.
+**`mdworkbench_obj`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}/file-{i}` by `base`, `rank`, `d`, `i`; an object's size is 3.8 KiB (`obj_bytes`). Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `the object's rank × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x105005` is not used.
 
 ### The `rank` actor (4 instances, one per replica)
 

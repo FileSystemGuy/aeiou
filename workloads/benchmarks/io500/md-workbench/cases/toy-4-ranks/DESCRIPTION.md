@@ -30,7 +30,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`mdworkbench_set`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}` by `base`, `rank`, `d`; an object's size is 0 bytes. Content seed `0x105007`.
 
-**`mdworkbench_obj`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}/file-{i}` by `base`, `rank`, `d`, `i`; an object's size is 3.8 KiB (`obj_bytes`). Content seed `0x105007`.
+**`mdworkbench_obj`**, a namespace: objects written by this workload, empty at the start. Named `{base}/{rank}_{d}/file-{i}` by `base`, `rank`, `d`, `i`; an object's size is 3.8 KiB (`obj_bytes`). Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `the object's rank × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x105007` is not used.
 
 **`ior_easy_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/ior_file_easy.{rank:08}` by `dir`, `rank`; an object's size is 0 bytes. Content seed `0x105007`.
 

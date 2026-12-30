@@ -27,7 +27,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
 
 **`io500_dirs`**, a namespace: objects written by this workload, empty at the start. Named `{name}` by `name`; an object's size is 0 bytes. Content seed `0x10500e`.
 
-**`ior_easy_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/ior_file_easy.{rank:08}` by `dir`, `rank`; an object's size is the size the writes that create it leave. Content seed `0x10500e`.
+**`ior_easy_file`**, a namespace: objects written by this workload, empty at the start. Named `{dir}/ior_file_easy.{rank:08}` by `dir`, `rank`; an object's size is the size the writes that create it leave. Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at index `word` is `actor id × 4294967296 + signature + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; the content seed `0x10500e` is not used.
 
 ### The `rank` actor (4 instances, one per replica)
 

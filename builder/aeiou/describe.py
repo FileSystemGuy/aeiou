@@ -683,8 +683,16 @@ class Describer:
         sz = "the size the writes that create it leave" if n["size"] == "as_written" else self.value(n["size"], "bytes")
         fields = ", ".join(f"`{f}`" for f in n["fields"])
         out = [f"**`{name}`**, a namespace{where}: objects {role}. Named `{n['pattern']}` by {fields}; an object's size is {sz}.",
-               f"Content seed `{n['seed']:#x}`." + (f" {n['doc']}" if n.get("doc") else "")]
+               self.content(n) + (f" {n['doc']}" if n.get("doc") else "")]
         return out
+
+    def content(self, n: dict) -> str:
+        """The bytes a namespace's writes carry: its seed's, or the words it declares (contract 0.41, V48)."""
+        if "content" not in n:
+            return f"Content seed `{n['seed']:#x}`."
+        return (f"Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at "
+                f"index `word` is `{self.sym(n['content']['word'])}`, and each byte of a tail under 8 bytes is the low "
+                f"byte of its index in the write; the content seed `{n['seed']:#x}` is not used.")
 
     # ---- the account: every statement in order
 
