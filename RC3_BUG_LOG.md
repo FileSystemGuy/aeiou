@@ -490,3 +490,11 @@ user has accepted it.
 - **Fix:** Refused by both.
 - **Evidence:** 9 demands in the run and 2 in its dry run before; refused after, and every
   committed abstract passes.
+
+## 50. V3 took a `parallel`'s index as at least 0 whatever its `from`
+
+- **Where:** `schema/check.py`, `validate.rs`, `schema/README.md` (V3).
+- **Found by:** Second reading of the planner and the state.
+- **Defect:** So an `x @ i` that begins under 0 passed, and the walk refused it.
+- **Fix:** Judged by its `from`; `answered` and key ranges too.
+- **Evidence:** Passed before, refused after.

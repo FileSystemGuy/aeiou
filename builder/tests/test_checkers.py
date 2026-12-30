@@ -100,6 +100,9 @@ CASES = {
     "a compute in a parallel as wide as now": (body(timeline({"parallel": {"index": "i", "width": {"now": {}}, "body": [COMPUTE]}})),
                                                f"{T}/parallel/body/0/compute: {FED}a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; "
                                                "one of `ns` 0 with a `recompute` may stand there (V41)"),
+    # V3 (RC3): an index is at least 0 only from a start that is
+    "at by a parallel's index from below 0": (body({"parallel": {"index": "p", "width": 2, "from": -5, "body": [loop(back({"index": "p"}))]}}),
+                                              f"{A}/parallel/body/0/loop/body/0/let/value/else: `x @` names a binding of this loop body, so its index must be {{sub: [{{index: i}}, e]}} with e provably >= 1"),
     # datasets: V20, V21, V13, the framing (the first four the JSON schema refuses first in check.py)
     "compound without samples_per_file": (ds(layout="compound", access="stream"), "datasets/d: layout `compound` needs `samples_per_file` (V20)"),
     "whole with a chunk": (ds(chunk=4), "datasets/d/chunk: layout `whole` takes no `chunk` (V20)"),
@@ -207,8 +210,9 @@ def test_both_checkers_refuse_at_one_path_in_one_wording(name, tmp_path):
     body({"cond": {"if": {"eq": [1, 1]}, "then": [timeline(COMPUTE)], "else": [timeline(COMPUTE, name="tm")]}}),
     body(timeline(cond(NOW, DEMAND, COMPUTE), order="plan")),
     lambda d: (d.update(ast="0.37"), body(timeline(cond(NOW, {"compute": {"ns": 0, "recompute": 5}}), cond({"eq": [1, 1]}, DEMAND, COMPUTE)))(d)),
+    body({"parallel": {"index": "p", "width": 2, "from": 5, "body": [loop(back({"index": "p"}))]}}),
 ], ids=["channels in a cond arm", "a read repeat of an expression", "at of a draw of at least 1", "a mixture with an arm of no known least",
-        "a timeline in each arm of a cond", "a demand under now in a timeline of the plan's order", "a recompute under now"])
+        "a timeline in each arm of a cond", "a demand under now in a timeline of the plan's order", "a recompute under now", "at by a parallel's index from 5"])
 def test_both_checkers_accept(edit, tmp_path):
     doc = copy.deepcopy(BASE)
     edit(doc)

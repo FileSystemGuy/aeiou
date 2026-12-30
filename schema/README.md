@@ -419,8 +419,9 @@ checkers enforce.
   at least one non-null arm and every non-null arm qualifying, `const` of such a term); `add`
   of a term `≥ k` and a term `≥ 0` (contract 0.5); and for `k = 0` also any `mod` (the
   runner's `mod` is Euclidean, so the result is in `[0, |b|)`) and a loop index whose loop
-  has no `from` or a `from` provably `≥ 0` (steps are positive; `parallel` and `loader`
-  indices start at 0). Nothing else qualifies (`mul`, `min`, `max`, `div`, `when`, a
+  has no `from` or a `from` provably `≥ 0` (steps are positive; ~~`parallel` and `loader`
+  indices start at 0~~ a `loader`'s index starts at 0, and a `parallel`'s, an `answered`'s, and a
+  key range's are judged by their `from` as a loop's is, since 2026-12-29: `from: -5` had passed). Nothing else qualifies (`mul`, `min`, `max`, `div`, `when`, a
   parameter with a literal default), so `kp @ (r − (r mod d + 1))` is accepted and `x @ (r −
   2·d)` is not. The runtime guard for a null arm is the author's `cond`. An `at` whose index
   falls below the loop's `from` evaluates the binding's non-recursive arm (the "fresh draw"

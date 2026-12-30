@@ -1844,9 +1844,10 @@ class Check:
                 self.typed(a[k], p + [k], scope)
         self.expr(a["width"], p + ["width"], scope)
         self.typed(a["width"], p + ["width"], scope)
+        nonneg = "from" not in a or self.at_least(a["from"], 0, scope)
         varies = self.varies(a["width"], scope)
         outer = self.under_fed(*(a[k] for k in ("width", "from", "step") if k in a))
-        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None).forked())
+        self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], nonneg, p if varies else None).forked())
         self.fed_by = outer
 
     # V26: a channel is the actor's, shared by its sub-actors, so one declared in a sub-actor
@@ -2064,7 +2065,8 @@ class Check:
             self.err(bp, f"a `{what}` in an `answered` body, which only issues its ops on a worker lane (V39)")
         outer, self.span = self.span, None
         self.op_body = ("an `answered` body", "V39")
-        self.body(a["body"], p + ["body"], scope.with_index(a["index"], True, None))
+        nonneg = "from" not in a or self.at_least(a["from"], 0, scope)
+        self.body(a["body"], p + ["body"], scope.with_index(a["index"], nonneg, None))
         self.op_body = None
         self.span = outer
         self.set_bind("answered", a, p, scope)
@@ -2340,7 +2342,8 @@ class Check:
             if k in keys:
                 self.expr(keys[k], kp + [k], scope)
                 self.typed(keys[k], kp + [k], scope)
-        inner = scope.with_index(keys["index"], True, None)
+        nonneg = "from" not in keys or self.at_least(keys["from"], 0, scope)
+        inner = scope.with_index(keys["index"], nonneg, None)
         self.expr(keys["key"], kp + ["key"], inner)
         self.typed(keys["key"], kp + ["key"], inner)
         return found

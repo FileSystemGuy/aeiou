@@ -1808,7 +1808,8 @@ impl<'a> Checker<'a> {
                 }
                 self.expr(width, &p(pp, &["width"]), scope, st, None);
                 self.int(width, &p(pp, &["width"]), scope);
-                let inner = scope.with_index(index, true, self.varies(width, scope).then(|| pp.clone())).forked();
+                let nonneg = from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
+                let inner = scope.with_index(index, nonneg, self.varies(width, scope).then(|| pp.clone())).forked();
                 let fed = st.under_fed([Some(width), from.as_ref(), step.as_ref()].into_iter().flatten());
                 let outer = st.fork_opens.replace(Vec::new());
                 self.body(body, &p(pp, &["body"]), &inner, st);
@@ -2251,7 +2252,8 @@ impl<'a> Checker<'a> {
                 }
                 let outer = st.span.take();
                 st.op_body = Some(("an `answered` body", "V39"));
-                let inner = scope.with_index(index, true, None);
+                let nonneg = from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
+                let inner = scope.with_index(index, nonneg, None);
                 self.body(body, &bp, &inner, st);
                 st.op_body = None;
                 st.span = outer;
@@ -3128,7 +3130,8 @@ impl<'a> Checker<'a> {
                 self.int(e, &p(&kp, &[k]), scope);
             }
         }
-        let inner = scope.with_index(&keys.index, true, None);
+        let nonneg = keys.from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
+        let inner = scope.with_index(&keys.index, nonneg, None);
         self.expr(&keys.key, &p(&kp, &["key"]), &inner, st, None);
         self.int(&keys.key, &p(&kp, &["key"]), &inner);
         found
