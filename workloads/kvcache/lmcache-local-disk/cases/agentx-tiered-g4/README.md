@@ -54,8 +54,10 @@ two-mode waits, growth by index, and openings); across seeds `stable = false`,
 **Comparability.** Demand-level, as the mechanism's; a run places G4 with `--endpoint kv4=DIR`,
 and the gate after the run judges G4's names against every host's changes.
 
-**Limits.** Each adapter's workers bound their unfinished bytes by G2 separately, where LMCache
-has one G2; the tier sizes are not the WG's; and the mechanism's limits.
+**Limits.** A `g4_bytes` set below about 20,000 chunks (671 GB here) may count fewer `g4_stores`
+than it writes, and leave files no eviction removes (the mechanism's README, "Scaled by"). Each
+adapter's workers bound their unfinished bytes by G2 separately, where LMCache has one G2; the tier
+sizes are not the WG's; and the mechanism's limits.
 
 Since 2026-12-01 the sample is a node's: item 84's stage 1 (contract 0.31, commit 9a21a39) made
 a case a node's copies sharing its G3 rather than one engine, and the chunk reads rose from

@@ -849,3 +849,13 @@ user has accepted it.
   seed.
 - **Fix:** Refused by its name; SEEDS is in the checks.
 - **Evidence:** The engine started before; exit 2 with nothing started after.
+
+## 89. Nothing said how small a G4 the KV abstract's `g4_stores` holds for
+
+- **Where:** the READMEs of `lmcache-local-disk` and `agentx-tiered-g4`.
+- **Found by:** Some 190 random parameter sets dry-run, the counts against the plan's own ops.
+- **Defect:** With a G4 smaller than a burst of stores the chunks its books have no room for are
+  written, not counted, and never unlinked. No case is near it.
+- **Fix:** Documented, from about 20,000 chunks for this case; a change of the abstract would
+  move published ids.
+- **Evidence:** 28 counted of 739 written at 7 chunks; equal from 6,000 up at seeds 1 to 3.

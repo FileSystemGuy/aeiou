@@ -45,6 +45,14 @@ G4), as of 2026-12-04 (contract 0.37); the cases give their own numbers.
   the gap after it, a tool's time, or at a turn's end the human's think time.
 - *Scaled by* `--replicas` (copies of the model), `sessions_copy`, the tier sizes (`g1_bytes` to
   `g4_bytes`), the model (`chunk_bytes`, `tp`, `pp`, `mla`, G1's per-token bytes).
+  *The smallest G4 (2026-12-29):* give `g4_bytes` at least five times the chunks a server stores in any
+  one second, 20,000 × `chunk_bytes` for one prompt of a million tokens. An adapter evicts once a
+  second, down from 0.8 of its capacity, so only a fifth of it is sure to be free in between. A chunk
+  G4's books have no room for is written all the same (G3 drops it), but `count` leaves it out of
+  `g4_stores` and nothing ever unlinks it, so the files can pass `g4_bytes`. In dry runs of
+  `agentx-tiered-g4` at seeds 1 to 3 the count was the writes from 6,000 chunks (201 GB) up, and
+  0.04 to 3.4 % below them at 4,000; the case has 228,881. Which of the two rules is LMCache's when
+  an adapter is full has not been read in its source.
 - *Started* at time zero from the history `history_s` walked before it, never issued; with
   `history_cache_s` and `history_full_s` (built 2026-12-26, off by default) from a steady state:
   the oldest history the demand's time alone, then the caches' work alone, then the last stretch
