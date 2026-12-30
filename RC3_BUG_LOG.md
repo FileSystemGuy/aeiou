@@ -1133,3 +1133,16 @@ user has accepted it.
   until changed. Three hundred random timelines, each run to its end, show no lane left waiting.
 - **Evidence:** User time of the KV abstract's fed walk, median of 6: 4.56 s before bug 95's
   fix, 5.63 with it, 4.49 now.
+
+## 119. safetensors-load lost the bytes of a tensor its tp does not divide
+
+- **Where:** `workloads/model-loading/safetensors-load/safetensors_load.py`.
+- **Found by:** Review of the workloads.
+- **Defect:** Each rank read `n div tp` bytes or rows of a split tensor, so a table made at one
+  degree and run at another lost the remainder, and nothing said so.
+- **Fix:** Rank r reads from `n * r div tp` to `n * (r + 1) div tp`. This moves published ids,
+  accepted by the user on 2026-12-30: five-tensors' lock bc0b0401 to afc79693 and workload id
+  85ef9855 to c13356cc; gpt2-random's lock 90220470 to 7d43547d and workload id 0238a3fb to
+  59b14419. Both divide evenly: their ops and fingerprints do not move.
+- **Evidence:** `test_safetensors_load_reads_every_byte_whether_or_not_tp_divides_it` fails
+  before and passes after.

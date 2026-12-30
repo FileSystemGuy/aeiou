@@ -1649,3 +1649,17 @@ number is not here until the user has accepted it.
 - **Evidence:** limits::an_object_engine_refused_a_thread_names_the_limit: failed once in the full
   check; after, 40 of 40 beside a loop that starts and ends 40 processes at a time. That load did
   not show whether it met the moment itself.
+
+## 127. prefix_source.py credited an ancestor's part of a shared prefix to other branches
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/prefix_source.py`
+- **Found by:** Review of the workloads, its counts against a brute-force count of the corpus.
+- **Defect:** Where an enclosing agent had sent more of a sub-agent's prefix after the spawn, the
+  walk met that request first, called the agent concurrent, and never looked at what it had sent
+  before the spawn.
+- **Fix:** The walk goes on up the prefix for an enclosing agent. This moves figures in the
+  mechanism's README and DESIGN_REVIEW.md alone, accepted by the user on 2026-12-30: a
+  sub-agent's blocks an ancestor's 0.12 to 0.55 %, a finished branch's 1.28 to 1.08 %, a
+  concurrent one's 0.76 to 0.52 %. No abstract or case reads them.
+- **Evidence:** The new case in test_kits.py gave 0 ancestor and 5 concurrent blocks before, 3
+  and 2 after; the 48 rows that move over the corpus each equal the brute-force count.
