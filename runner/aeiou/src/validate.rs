@@ -992,7 +992,7 @@ fn glob_component(component: &str, name: &str) -> bool {
     m(&parts, name)
 }
 
-fn namespace_root(pattern: &str) -> String {
+pub fn namespace_root(pattern: &str) -> String {
     let prefix = pattern.split('{').next().unwrap_or("");
     prefix.rsplit_once('/').map(|(a, _)| a).unwrap_or("").to_string()
 }

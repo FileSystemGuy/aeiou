@@ -23,7 +23,8 @@
 //! between. An illegal answer is stale by how long before it was issued the name was last
 //! possibly in the state it answered; stale by no more than `--stale-window` it is legal,
 //! counted and reported (a client's attribute cache errs both ways), and stale by more, or
-//! answering a state the name was never in, makes the run invalid.
+//! answering a state the name was never in, makes the run invalid. A name in the root of a dataset
+//! or of an `input` namespace, which no op of a run makes or removes, is judged by that (`Kept`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -69,12 +70,56 @@ pub fn wall_ns(at: Instant) -> i64 {
     crate::clock::wall_ns_at(at)
 }
 
-/// An answer: whether `name` existed, as op `kind` found it between `issued` and `done`.
+/// What a name is to the run: one its ops may make and remove, a dataset's, there before the run
+/// (V12), or an `input` namespace's (V14), which its writer made or never did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Kept {
+    #[default]
+    Run = 0,
+    Dataset = 1,
+    Input = 2,
+}
+
+/// The roots of an abstract's datasets and namespaces, which say of a name whether the run can
+/// change it (`Kept`). A predicate over a name, never a table of them.
+#[derive(Debug, Clone, Default)]
+pub struct Given {
+    roots: Vec<String>,
+    /// Of each of `roots`; a name is of the deepest root that holds it.
+    kept: Vec<Kept>,
+}
+
+impl Given {
+    pub fn of(ast: &crate::ast::Ast) -> Given {
+        let mut g = Given::default();
+        for d in ast.datasets.values() {
+            g.roots.push(crate::validate::dataset_root(d));
+            g.kept.push(Kept::Dataset);
+        }
+        for n in ast.namespaces.values() {
+            g.roots.push(crate::validate::namespace_root(&n.pattern));
+            g.kept.push(if n.input.unwrap_or(false) { Kept::Input } else { Kept::Run });
+        }
+        g
+    }
+
+    /// Of the names that share a root, the one of which least is known.
+    pub fn kept(&self, path: &str) -> Kept {
+        let Some(root) = crate::state::root_of(&self.roots, path) else { return Kept::Run };
+        let mine = || self.roots.iter().zip(&self.kept).filter(|(x, _)| *x == root).map(|(_, k)| *k);
+        [Kept::Run, Kept::Input].into_iter().find(|k| mine().any(|m| m == *k)).unwrap_or(Kept::Dataset)
+    }
+}
+
+/// An answer: whether `name` existed, as op `kind` found it between `issued` and `done`;
+/// `kept`, what the name is to the run (`Given`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Answer {
     pub name: u64,
     pub kind: u8,
     pub present: bool,
+    pub kept: Kept,
     pub issued: i64,
     pub done: i64,
 }
@@ -87,12 +132,13 @@ impl Answer {
         b[16..24].copy_from_slice(&self.done.to_le_bytes());
         b[24] = self.kind;
         b[25] = self.present as u8;
+        b[26] = self.kept as u8;
         b
     }
 
     fn from_bytes(b: &[u8; REC]) -> Answer {
         let w = |i: usize| <[u8; 8]>::try_from(&b[i..i + 8]).unwrap();
-        Answer { name: u64::from_le_bytes(w(0)), issued: i64::from_le_bytes(w(8)), done: i64::from_le_bytes(w(16)), kind: b[24], present: b[25] != 0 }
+        Answer { name: u64::from_le_bytes(w(0)), issued: i64::from_le_bytes(w(8)), done: i64::from_le_bytes(w(16)), kind: b[24], present: b[25] != 0, kept: [Kept::Run, Kept::Dataset, Kept::Input][b[26].min(2) as usize] }
     }
 }
 
@@ -279,7 +325,15 @@ impl Book {
         let b = |m: &Change| self.clocks.between(m.rank as i64, rank);
         let bb = |x: &Change, y: &Change| self.clocks.between(x.rank as i64, y.rank as i64);
         // when the name was last possibly in the state answered, if not throughout; `None`, never
-        let last: Option<Option<i64>> = if a.present {
+        // an input's name found absent (`Recorder::completed` keeps that as its only change): its
+        // writer may never have made it, but no op of the run then does
+        let missed = muts.first().filter(|_| a.kept == Kept::Input && a.present);
+        let last: Option<Option<i64>> = if a.kept == Kept::Input {
+            missed.map(|_| None)
+        } else if a.kept == Kept::Dataset {
+            // there from before the run, and no op may remove it
+            (!a.present).then_some(Some(BEFORE))
+        } else if a.present {
             // a create that can precede the answer's end, not surely removed before its start
             let creates: Vec<&Change> = muts.iter().filter(|c| c.creates && c.issued - b(c) < ad).collect();
             let killed = |c: &Change| -> Option<i64> {
@@ -313,12 +367,19 @@ impl Book {
                 v.illegal += 1;
                 if v.examples.len() < EXAMPLES {
                     let path = hashed(a.name);
+                    // no time of the run's: the name was made before it
+                    let before = last.is_some_and(|t| t < BEFORE / 2);
                     let why = match (a.present, stale) {
+                        _ if missed.is_some() => {
+                            let m = missed.unwrap();
+                            format!("rank {} found it absent at {:.3} s, and no op of a run makes or removes an input's", m.rank, (m.issued - self.origin) as f64 / 1e9)
+                        }
+                        (false, _) if before => "it was there before the run began".to_string(),
                         (true, None) => "no create of it can have come before".to_string(),
                         (false, _) => format!("it surely existed from {:.3} s", (last.unwrap_or(ai) - self.origin) as f64 / 1e9),
                         (true, Some(_)) => format!("it was surely removed by {:.3} s", (last.unwrap_or(ai) - self.origin) as f64 / 1e9),
                     };
-                    let by = stale.map_or(String::new(), |s| format!(", stale by {:.3} s, past the window of {:.3} s", s as f64 / 1e9, self.window_ns as f64 / 1e9));
+                    let by = stale.filter(|_| !before).map_or(String::new(), |s| format!(", stale by {:.3} s, past the window of {:.3} s", s as f64 / 1e9, self.window_ns as f64 / 1e9));
                     v.examples.push(format!(
                         "{} {path} answered {} at {:.3} s on rank {rank}: {why}{by}",
                         kind_name(a.kind),
@@ -380,11 +441,16 @@ pub struct Recorder {
     out: Option<BufWriter<std::fs::File>>,
     pending: HashMap<u64, (i64, OpKind, Arc<str>, Option<Arc<str>>, bool)>,
     pub mutations: Vec<Mutation>,
+    given: Given,
+    /// The datasets' names answered absent whose paths are kept, for the examples that name them.
+    gone: usize,
+    /// The inputs' names answered absent, each a change once: "present" beside it is illegal.
+    missed: HashSet<u64>,
 }
 
 impl Recorder {
-    pub fn new(dir: &Path, template: &str, actor: i64) -> Recorder {
-        Recorder { file: path(dir, template, actor), header: format!("{MAGIC} {template} {actor}"), out: None, pending: HashMap::new(), mutations: Vec::new() }
+    pub fn new(dir: &Path, template: &str, actor: i64, given: Given) -> Recorder {
+        Recorder { file: path(dir, template, actor), header: format!("{MAGIC} {template} {actor}"), out: None, pending: HashMap::new(), mutations: Vec::new(), given, gone: 0, missed: HashSet::new() }
     }
 
     /// Record `r` handed to its lane now, when it is an op whose answer or change is judged.
@@ -420,7 +486,15 @@ impl Recorder {
         if !ok && !enoent {
             return Ok(());
         }
-        self.put(&Answer { name, kind: code, present: ok, issued, done })?;
+        let kept = self.given.kept(&path);
+        self.put(&Answer { name, kind: code, present: ok, kept, issued, done })?;
+        if kept == Kept::Input && !ok && self.missed.insert(name) {
+            self.mutations.push(change(&path, false));
+        }
+        if kept == Kept::Dataset && !ok && self.gone < EXAMPLES {
+            self.gone += 1;
+            self.mutations.push(Mutation { issued: BEFORE, done: BEFORE, ..change(&path, true) });
+        }
         if ok && kind == OpKind::Unlink {
             self.mutations.push(change(&path, false));
         }
@@ -469,7 +543,7 @@ mod tests {
     }
 
     fn ans(path: &str, present: bool, issued: i64, done: i64) -> Answer {
-        Answer { name: name_of(path), kind: STAT, present, issued, done }
+        Answer { name: name_of(path), kind: STAT, present, kept: Kept::Run, issued, done }
     }
 
     fn judged(book: &Book, rank: i64, a: Answer) -> Verdict {
@@ -487,6 +561,28 @@ mod tests {
 
     /// Present after a create, absent before it, and the order of a removal: each explained by
     /// some order of the calls is legal, and one no order explains is not.
+    /// An input's name is there throughout or not at all; a dataset's is there.
+    #[test]
+    fn a_name_the_run_cannot_change_is_judged_by_its_kind() {
+        let of = |kept, present| Answer { kept, ..ans("a", present, 5 * S, 6 * S) };
+        let none = Book::new(vec![], Clocks::default(), 0, 0);
+        for (kept, present, ok) in [(Kept::Input, true, true), (Kept::Input, false, true), (Kept::Dataset, true, true), (Kept::Dataset, false, false)] {
+            assert_eq!(legal(&judged(&none, 1, of(kept, present))), ok, "{kept:?} {present}");
+        }
+        // found absent once, by any rank, before or after, and in no window
+        for at in [2 * S, 9 * S] {
+            let book = Book::new(vec![m("a", false, at, at + 1, 0)], Clocks::default(), 100 * S, 0);
+            assert!(legal(&judged(&book, 1, of(Kept::Input, false))));
+            let v = judged(&book, 1, of(Kept::Input, true));
+            assert_eq!((v.illegal, v.stale), (1, 0));
+            assert!(v.examples[0].contains(&format!("answered present at 5.000 s on rank 1: rank 0 found it absent at {}.000 s, and no op", at / S)), "{v:?}");
+        }
+        // a name is of the deepest root; of two names' one root, the one less is known of
+        let given = |l: &[(&str, Kept)]| Given { roots: l.iter().map(|x| x.0.into()).collect(), kept: l.iter().map(|x| x.1).collect() };
+        let g = given(&[("a", Kept::Dataset), ("a/b", Kept::Run), ("c", Kept::Dataset), ("c", Kept::Input)]);
+        assert_eq!(["a/x", "a/b/x", "c/x", "d"].map(|p| g.kept(p)), [Kept::Dataset, Kept::Run, Kept::Input, Kept::Run]);
+    }
+
     #[test]
     fn an_answer_is_legal_when_some_order_explains_it() {
         let book = Book::new(vec![m("a", true, 10 * S, 11 * S, 1), m("a", false, 20 * S, 21 * S, 1)], Clocks::default(), 0, 0);
@@ -560,7 +656,7 @@ mod tests {
     fn a_recorders_answers_are_judged_from_its_file() {
         let dir = std::env::temp_dir().join(format!("aeiou-gate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut r = Recorder::new(&dir, "node", 3);
+        let mut r = Recorder::new(&dir, "node", 3, Given::default());
         let rec = |seq: u64, kind: OpKind, path: &str, path2: Option<&str>, aux: u64| Record {
             seq,
             lane: 0,
@@ -625,7 +721,7 @@ mod tests {
         assert_eq!((v.judged, v.illegal), (7, 5));
         std::fs::write(&file, "aeiou-order 2 node 3\n").unwrap();
         assert!(format!("{:#}", book.judge_files(0, &[file]).unwrap_err()).contains("not a file of answers"));
-        assert!(Recorder::new(&dir, "node", 4).finish().unwrap().is_none());
+        assert!(Recorder::new(&dir, "node", 4, Given::default()).finish().unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

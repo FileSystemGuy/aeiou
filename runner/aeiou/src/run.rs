@@ -4607,7 +4607,7 @@ impl Runner {
         // a timeline of run order (contract 0.30) is fed each op's completion, and the clocks
         // fed are the run's log; any other is pulled a horizon ahead, as before
         plan.order_from_run();
-        let mut feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
+        let mut feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), model.ast, template, actor);
         let mut ahead: Option<Planned> = None;
         let mut keep = RETIRE_FLOOR;
         // each executor lane's thread, and the threads no lane holds

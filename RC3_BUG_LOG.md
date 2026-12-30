@@ -929,3 +929,15 @@ user has accepted it.
 - **Fix:** Written once a process.
 - **Evidence:** By reading: neither the old nor the new failed in 25 repeats. nextest, a process
   a test, never met it.
+
+## 97. A run-ordered run that opened or stat'ed a dataset's or an input's file was always invalid
+
+- **Where:** `runner/aeiou/src/gate.rs`, `Book::judge`.
+- **Found by:** Random documents, run and then judged against their own plan.
+- **Defect:** The gate after the run held a name present only after a create it had recorded,
+  and those files were made before the run. An instance keeps the hash of an input name it found
+  absent; there is no table of the files.
+- **Fix:** They are there from the start, by a predicate over the name; a dataset's file absent
+  is illegal, an input's name present throughout or absent throughout is legal, both together
+  not.
+- **Evidence:** `1 answers ... the run is invalid` before; valid after.

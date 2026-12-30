@@ -1358,7 +1358,7 @@ impl<E: Engine> Loop<E> {
         if crate::ast::body_has_timeline(body) {
             let mut plan = crate::plan::Plan::new(model, template, actor, count);
             plan.order_from_run();
-            let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), template, actor);
+            let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), model.ast, template, actor);
             let mut ex = crate::exec::Exec::new();
             ex.configure(&self.sh.opts.timeline);
             let d = TlDrive { plan, ex, ahead: None, start: None, lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, planned: false };

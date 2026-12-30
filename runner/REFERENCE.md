@@ -479,8 +479,16 @@ each is a recorded decision and the golden tests pin them.
   L legal, S stale (most X s, window W s), I illegal; clocks within B ms of rank 0's`, and up to
   five illegal answers; the JSON report holds `answers` (`judged`, `stale`, `stale_max_s`,
   `illegal`, `examples`, `window_s`, `clock_bound_s`); an illegal answer makes the run invalid
-  (exit 1) on every host. Only such a timeline's ops are recorded (a stated limit), so a name
-  made elsewhere is judged as never made.
+  (exit 1) on every host. Only the ops of an actor with such a timeline are recorded (a stated
+  limit), so a name another actor makes is judged as never made. ~~A dataset's file too~~: no op
+  of a run makes or removes a name in the root of a dataset (V12) or of an `input` namespace
+  (V14), so its answer is judged by that alone (2026-12-29, RC3: a run that opened or `stat`ed one
+  was always declared invalid). A dataset's was there before the run: "present" is legal, "absent"
+  illegal. An input's writer may never have made it: there throughout and absent throughout are
+  both legal, and once any host found it absent every "present" of it is illegal, before or after,
+  whatever the stale window. The record's byte 26 says which it is (`gate::Kept`, by the roots, no
+  table of the names); an input's name found absent goes to the gate as a change does, once an
+  instance.
 - **The demand fingerprint** (contract 0.30, V37; `vm.rs`'s `demand_hash` and `Vm::demand`).
   A `demand`'s hash is XXH3-64, seed `0x0f1e6e12de3a0000`, of: the actor instance (u64), the
   number of enclosing loops (u32) and each one's index (i64), outermost first, a `parallel`'s

@@ -147,6 +147,103 @@ fn an_answer_no_order_explains_makes_the_run_invalid() {
     assert!(!bad[0].0 && bad[0].2.contains("--stale-window -1: a number of seconds, 0 or more"), "{}", bad[0].2);
 }
 
+/// `body` in a timeline of run order (or `around` it, before it) over a dataset `x` of 16 files
+/// and an `input` namespace `in` of one object an instance.
+fn given(around: Value, body: Value) -> Value {
+    let mut all = around.as_array().unwrap().clone();
+    all.push(json!({"timeline": {"name": "tl", "order": "run", "body": body}}));
+    json!({"ast": "0.36", "name": "t",
+        "datasets": {"x": {"pattern": "x/{id mod 4}/{id}", "layout": "whole", "access": "indexed", "count": 16, "size": {"const": 100}, "seed": 4}},
+        "namespaces": {"o": {"pattern": "in/{k}", "fields": {"k": "int"}, "size": 64, "seed": 7, "input": true}},
+        "actors": {"a": {"body": all}}})
+}
+
+/// The files of a dataset and of an `input` namespace existed before the run (V12, V14), and no
+/// op of it makes one: an answer that finds one is legal, in the timeline or around it, and one
+/// that does not find a dataset's is illegal, named by its path (RC3: every such run was declared
+/// invalid, no create having come before). An input's writer may never have made a name, so there
+/// or not there throughout are both legal, and the two in one run are not.
+#[test]
+fn a_dataset_s_and_an_input_s_files_were_there_before_the_run() {
+    let dir = crate::common::tmpdir("gate", "given");
+    let aeiou = |args: &[&str]| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = dir.join("t.ast.json");
+    let put = |d: &Value| std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, r) = (ast.to_str().unwrap(), root.to_str().unwrap());
+    let f = json!({"ref": "f"});
+    let object = json!({"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}});
+    // the input's writer, on this root
+    let mut w = given(json!([]), json!([]));
+    w["namespaces"]["o"].as_object_mut().unwrap().remove("input");
+    w["actors"]["a"]["body"] = json!([object, {"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": 64}}, {"close": {"file": f}}]);
+    put(&w);
+    for o in [aeiou(&["datagen", a, "--root", r]), aeiou(&["run", a, "--root", r, "--replicas", "2", "--no-drop-caches"])] {
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let x = |id: i64| json!({"file": {"dataset": "x", "id": id}});
+    let ops = |id: i64| json!([{"stat": {"file": x(id), "expect": ["ENOENT"]}}, {"open": {"file": f, "flags": ["RDONLY"]}}, {"read": {"file": f, "len": 64}}, {"close": {"file": f}},
+        {"open": {"file": {"dir": {"dataset": "x", "id": 1}}, "flags": ["RDONLY", "DIRECTORY"]}}, {"close": {"file": {"dir": {"dataset": "x", "id": 1}}}}]);
+    let mut inside = vec![object.clone()];
+    inside.extend(ops(5).as_array().unwrap().iter().cloned());
+    let mut before = inside.clone();
+    before.push(json!({"compute": {"ns": 1}}));
+    for (what, d) in [("in the timeline", given(json!([]), json!(inside))), ("before it", given(json!(before), json!([{"stat": {"file": x(6)}}])))] {
+        put(&d);
+        let judged = if what == "before it" { 8 } else { 6 };
+        for posix in ["sync", "io_uring"] {
+            let res = crate::common::results("gate", "given");
+            let o = aeiou(&["run", a, "--root", r, "--replicas", "2", "--no-drop-caches", "--posix", posix, "--results", res.prefix().to_str().unwrap()]);
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(o.status.success(), "{what}, {posix}: {out}{}", String::from_utf8_lossy(&o.stderr));
+            assert!(out.contains(&format!("answers judged {judged}: {judged} legal, 0 stale")), "{what}, {posix}: {out}");
+        }
+    }
+    // one that is not there: no order of the run's calls explains it
+    std::fs::remove_file(root.join("x/1/5")).unwrap();
+    put(&given(json!([]), json!(inside)));
+    let res = crate::common::results("gate", "given-gone");
+    let o = aeiou(&["run", a, "--root", r, "--replicas", "2", "--no-drop-caches", "--results", res.prefix().to_str().unwrap()]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!o.status.success() && out.contains("answers judged 6: 4 legal, 0 stale") && out.contains("2 illegal"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(out.contains("illegal: stat `x/1/5` answered absent at ") && out.contains(": it was there before the run began\n"), "{out}");
+    // an input's object found, then (another hand's doing, once `p` is made) lost, or the other
+    // way; and one its writer never made, absent throughout
+    let at = |k: i64| json!({"object": {"namespace": "o", "fields": {"k": k}}});
+    let look = |k: i64| json!({"stat": {"file": at(k), "expect": ["ENOENT"]}});
+    let mark = json!({"object": {"namespace": "p", "fields": {"k": 0}}});
+    let mut d = given(json!([]), json!([look(1), look(9), {"open": {"file": mark, "flags": ["WRONLY", "CREAT"]}}, {"close": {"file": mark}}, {"compute": {"ns": 2_000_000_000}}, look(1), look(9)]));
+    d["namespaces"]["p"] = json!({"pattern": "p/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 2});
+    put(&d);
+    let (one, p) = (root.join("in/1"), root.join("p/0"));
+    for change in ["none", "lost", "found"] {
+        let _ = std::fs::remove_file(&p);
+        let res = crate::common::results("gate", "given-input");
+        let prefix = res.prefix();
+        let args = ["run", a, "--root", r, "--replicas", "1", "--no-drop-caches", "--clean-namespaces", "--results", prefix.to_str().unwrap()];
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        if change != "none" {
+            let t = std::time::Instant::now();
+            while !p.exists() {
+                assert!(t.elapsed().as_secs() < 60, "{change}: the run made no `p/0`");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if change == "lost" { std::fs::remove_file(&one).unwrap() } else { std::fs::write(&one, [0u8; 64]).unwrap() }
+        }
+        let o = child.wait_with_output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let all = format!("{change}: {out}{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(o.status.success(), change == "none", "{all}");
+        if change == "none" {
+            assert!(out.contains("answers judged 4: 4 legal, 0 stale"), "{all}");
+        } else {
+            assert!(out.contains("answers judged 4: 3 legal, 0 stale") && out.contains("1 illegal"), "{all}");
+            assert!(out.contains("illegal: stat `in/1` answered present at ") && out.contains(": rank 0 found it absent at "), "{all}");
+        }
+    }
+}
+
 /// Each of two instances makes and removes `files` files in a timeline of run order, `pad`
 /// characters in each name: two changes of names a file, and a measured group.
 fn many(files: i64, pad: usize) -> String {

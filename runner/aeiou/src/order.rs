@@ -99,8 +99,8 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn new(dir: Option<&Path>, template: &str, actor: i64) -> Feed {
-        let gate = dir.map(|d| crate::gate::Recorder::new(d, template, actor));
+    pub fn new(dir: Option<&Path>, ast: &crate::ast::Ast, template: &str, actor: i64) -> Feed {
+        let gate = dir.map(|d| crate::gate::Recorder::new(d, template, actor, crate::gate::Given::of(ast)));
         Feed { dir: dir.map(Path::to_path_buf), template: template.to_string(), actor, writer: None, gate }
     }
 
@@ -301,8 +301,8 @@ mod tests {
     fn an_answer_recorded_first_makes_the_directory() {
         let d = dir("answer_first").join("run/order");
         assert!(!d.exists());
-        let mut g = crate::gate::Recorder::new(&d, "node", 0);
-        g.put(&crate::gate::Answer { name: 7, kind: 0, present: true, issued: 1, done: 2 }).unwrap_or_else(|e| panic!("{e:#}"));
+        let mut g = crate::gate::Recorder::new(&d, "node", 0, Default::default());
+        g.put(&crate::gate::Answer { name: 7, kind: 0, present: true, kept: Default::default(), issued: 1, done: 2 }).unwrap_or_else(|e| panic!("{e:#}"));
         assert_eq!(g.finish().unwrap(), Some(crate::gate::path(&d, "node", 0)));
         assert!(crate::gate::path(&d, "node", 0).exists());
     }
