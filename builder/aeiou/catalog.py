@@ -1517,6 +1517,8 @@ def main(argv=None) -> int:
         return usage.fail(e, sp)
     except BuildError as e:
         return usage.failed(sp.prog, e)
+    except OSError as e:            # a file of the tree it may not read or write
+        return usage.failed(sp.prog, f"{e.filename}: {e.strerror} (os error {e.errno})" if e.filename else e)
 
 
 def _describe(a) -> int:

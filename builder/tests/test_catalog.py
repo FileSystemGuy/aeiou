@@ -1456,3 +1456,14 @@ def test_a_record_that_cannot_be_read_hides_no_other_problem(tree):
     (tree / "attributes.toml").write_bytes(b"# \xe9")
     with pytest.raises(BuildError, match="attributes.toml: not UTF-8"):
         catalog.load_dictionary(tree)
+
+
+def test_a_file_of_the_tree_it_cannot_write_is_named(tree, capsys):
+    """RC5: an OSError's traceback."""
+    assert catalog.main(["write", "--workloads", str(tree), "--no-shapes"]) == 0
+    capsys.readouterr()
+    index = tree / "CATALOG.md"
+    index.unlink(missing_ok=True)
+    index.symlink_to(tree / "gone" / "CATALOG.md")
+    assert catalog.main(["write", "--workloads", str(tree), "--no-shapes"]) == 1
+    assert capsys.readouterr().err == f"aeiou-catalog write: {index}: No such file or directory (os error 2)\n"

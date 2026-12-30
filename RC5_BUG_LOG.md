@@ -806,3 +806,16 @@ A fix that moves a published number is not here until the user has accepted it.
   they are read.
 - **Evidence:** Eight new tests of test_lock and test_catalog fail before (the tracebacks) and
   pass after; the 89 malformed inputs give no traceback.
+
+## 68. aeiou-build and aeiou-catalog write ended in a traceback at a file they could not read or write
+
+- **Where:** builder/aeiou/cli.py --check and _relock; builder/aeiou/catalog.py _main
+- **Found by:** Broken and read-only targets given to the tools that write the workloads tree.
+- **Defect:** `aeiou-build --check` over an .ast.json that is not JSON, the relock of a
+  case.lock.json that is not text, and `aeiou-catalog write` with an unwritable CATALOG.md: each
+  a traceback, the scripts and cases after it not looked at.
+- **Fix:** The first two are that script's or case's FAIL line and the tool goes on; the third
+  is one line naming the file, exit 1.
+- **Evidence:** test_lock::test_a_build_names_the_committed_file_it_cannot_read and
+  test_catalog::test_a_file_of_the_tree_it_cannot_write_is_named fail before (tracebacks) and
+  pass after.

@@ -242,7 +242,12 @@ def main(argv=None) -> int:
                     print(f"MISSING {path}")
                     status = 1
                     continue
-                old = emit.sha256(emit.load(path))
+                try:
+                    old = emit.sha256(emit.load(path))
+                except usage.UsageError as e:   # the committed file is broken: that script's failure, not the tool's
+                    print(f"FAIL {script.name}: {e}", file=sys.stderr)
+                    status = 1
+                    continue
                 if old != digest:
                     print(f"DRIFT {path.name}: committed {old[:16]}… rebuilt {digest[:16]}…")
                     status = 1
@@ -280,9 +285,15 @@ def _relock(paths) -> int:
             status = 1
             continue
         f = case / lock.LOCK_FILE
-        if f.read_text(encoding="utf-8") != text:
+        try:
+            if f.read_bytes() == text.encode("utf-8"):
+                continue
             f.write_text(text, encoding="utf-8")
-            print(f"relocked {f}")
+        except OSError as e:
+            print(f"FAIL {f}: the abstract was written, the lock of its case is not: {e.strerror}", file=sys.stderr)
+            status = 1
+            continue
+        print(f"relocked {f}")
     return status
 
 

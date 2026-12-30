@@ -562,3 +562,17 @@ def test_an_abstract_or_a_set_that_cannot_be_read_is_refused_by_name(tmp_path, c
     assert f"bad.json: {why}" in capsys.readouterr().out
     assert params.main(["defaults", str(bad)]) == 2
     assert "bad.json: not an abstract (" + why.partition(" (")[0] in capsys.readouterr().err
+
+
+def test_a_build_names_the_committed_file_it_cannot_read(tmp_path, capsys):
+    """RC5: `aeiou-build --check` over an abstract that is not JSON, and the relock of a case whose lock is
+    not text, ended in a traceback, the scripts and cases after them not looked at."""
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 4}, "step_time": {"default": 5}}}})
+    mech = case.parents[1]
+    (case / lock.LOCK_FILE).write_bytes(b"\xe9")
+    assert cli.main([str(mech / "toy.py")]) == 0
+    assert (case / lock.LOCK_FILE).read_bytes().startswith(b"{")
+    (mech / "toy.ast.json").write_text('{"ast":')
+    capsys.readouterr()
+    assert cli.main([str(mech / "toy.py"), "--check"]) == 1
+    assert "FAIL toy.py: " in capsys.readouterr().err
