@@ -960,3 +960,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A conversation with a part missing is left out
 - **Evidence:** The test failed before, passes after. A new replay of a dataset with such holes
   sends other requests; no committed log was made again
+
+## 82. cc_timing.py counted a second input typed before any reply as think time from the answer before the first
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/cc_timing.py (`measure`)
+- **Found by:** An answer at 10 s and inputs at 30 s and 100 s: think times of 20 and 90 s
+- **Defect:** The answer's time was kept after an input used it
+- **Fix:** An input clears it
+- **Evidence:** The test failed before ([20, 90, 5]), passes after ([20, 5]). No committed
+  number is known to come from the difference

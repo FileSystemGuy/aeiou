@@ -19,7 +19,7 @@ sharing it.
 
 The quantities, on the main agent's lines (a sub-agent's are skipped):
   think_s          a typed input's time after the agent's answer (`end_turn`); an input queued
-                   while the agent worked has none
+                   while the agent worked has none, nor a second typed before any reply
   tool_s           a tool call's time, from the call to its result; AskUserQuestion apart, as
   human_in_turn_s  the human's time inside a turn, answering the agent
   steps_per_turn   the model requests from a human input to the next input of any kind
@@ -108,6 +108,7 @@ def measure(paths):
                             m["queued"] += 1
                         elif answered is not None:
                             m["think_s"].append(t - answered)
+                        answered = None                # answered: the next input's think time is after the next answer
                 for b in _blocks(d):
                     if b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
                         t0, name = calls.pop(b.get("tool_use_id"))

@@ -2417,6 +2417,15 @@ def test_cc_timing_separates_think_time_tool_time_and_steps_of_a_human_turn(monk
     assert sorted(m["request_s"]) == [1.0, 1.5, 2.0, 4.0, 4.0, 5.0, 5.0]
 
 
+def test_cc_timing_gives_one_think_time_an_answer(monkeypatch, tmp_path):
+    """A second input typed before any reply to the first (it was taken back, or stopped) is no think time after the
+    answer both follow: it was counted from that answer again (RC5)."""
+    (tmp_path / "a.jsonl").write_text("\n".join([_human(0), _asst(10, "m1", "end_turn"), _human(30), _human(100), _asst(110, "m2", "end_turn"), _human(115)]) + "\n")
+    cc = _kit(monkeypatch, "cc_timing")
+    m = cc.measure(cc.transcripts([tmp_path]))
+    assert m["think_s"] == [20.0, 5.0] and m["human_inputs"] == 4
+
+
 def test_cc_timing_writes_aggregates_and_nothing_of_what_was_said(tmp_path):
     """The command's file holds counts, quantiles, and log-spaced histograms: no text, command, or
     MCP server's name from the transcripts."""
