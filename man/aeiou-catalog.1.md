@@ -177,7 +177,7 @@ measures a case's (seeds 1, 2, and 3), no length halved.
   A parameter file of it (**aeiou-params**(1)); its defaults when absent.
 - **--replicas** *N*
 
-  The GPU count. Default 1.
+  The replicas. Default 1.
 - **--workloads** *DIR*
 
   The workload tree whose dictionary classes the shape. Default `workloads`.

@@ -3359,3 +3359,17 @@ def test_the_readmes_build_command_names_the_authoring_scripts():
     line = next(x for x in (BUILDER / "README.md").read_text(encoding="utf-8").splitlines() if x.startswith(".venv/bin/aeiou-build "))
     found = subprocess.run(re.search(r"\$\((find .*?)\)", line)[1], shell=True, cwd=BUILDER, capture_output=True, text=True, check=True).stdout
     assert sorted((BUILDER / p).resolve() for p in found.split()) == ABSTRACTS
+
+
+def test_two_mistakes_of_a_first_abstract_are_named_with_their_way_out():
+    """RC4 review: a loop over a symbolic count, and a compute given in seconds, which planned
+    none."""
+    b = Workload("t")
+    n = b.param("n", 4)
+    with pytest.raises(TypeError, match=r"cursor\.loop\(name, n\), not range\(n\)"):
+        range(n)
+    with b.actor("gpu") as gpu:
+        with pytest.raises(BuildError, match=r"0\.323 is under one nanosecond.*0\.323 s is 323000000"):
+            gpu.compute(0.323)
+        gpu.compute(0)
+        gpu.compute(1.5)

@@ -131,7 +131,14 @@ while [ $# -gt 0 ]; do
         shift 2
         continue
         ;;
-    -*) usage_error "unexpected argument '$1' found" ;;
+    -*)
+        for h in $hosts; do
+            case $h in aeiou | aeiou-datagen | aeiou-trace | */aeiou | */aeiou-datagen | */aeiou-trace)
+                usage_error "unexpected argument '$1' found: '$h' was taken for a host; the command goes after \`--\`" ;;
+            esac
+        done
+        usage_error "unexpected argument '$1' found"
+        ;;
     *) expand_host "$1" ;;
     esac
     shift

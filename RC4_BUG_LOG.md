@@ -858,3 +858,19 @@ number is not here until the user has accepted it.
 - **Evidence:** a_workload_left_nothing_to_do_is_told failed before, passes after; the parameter
   tests of cases.rs and test_params.py pass. Three existing assertions that held the old wording
   were changed: two in golden.rs, one in test_builder.py.
+
+## 68. Fourteen messages that sent a person the wrong way, or came too late
+
+- **Where:** main.rs, results.rs, run.rs, datagen.rs, dryrun.rs, emit.rs, eval.rs, capture.rs,
+  aeiou_trace.rs, aeiou-launch, nodes.py, builder.py, describe.py, aeiou-abstract(7),
+  aeiou-catalog(1)
+- **Found by:** The first-use journeys, one mistake at a time.
+- **Defect:** Examples: a fingerprint cut short in a paste was refused only after the whole run;
+  --results DIR/ made the run's directory beside what was meant; dry-run --gpu printed an open's
+  flags as the runner's own bits; a mistyped command under strace left a capture directory that
+  is then taken; a compute of 0.323 computed nothing.
+- **Fix:** Each is refused at once or says what to do; the commit lists them.
+- **Evidence:** a_mistake_is_refused_before_the_run_and_by_its_cause and
+  a_mistyped_command_takes_no_directory_and_a_relative_root_is_said failed before, pass after;
+  new cases in coord.rs, cov_c1.rs, test_builder.py, test_describe.py, and test_launch.py pass.
+  test_kits.py held the hexadecimal flags of two opens and now holds their names.

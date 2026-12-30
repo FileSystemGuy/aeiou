@@ -373,7 +373,11 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
         aeiou::eprintln_or_drop!("WARNING: {trace}: the trace is incomplete: {}", rec["incomplete_because"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")).unwrap_or_else(|| "events were lost (capture.json)".into()));
     }
     if !path.exists() {
-        return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" { "not a whole capture" } else { "captured without the library (--requests none)" }));
+        return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" {
+            "not a whole capture".to_string()
+        } else {
+            format!("captured without the library (--requests none). It is read for --root {0}, which is no directory here and so taken for a bucket's name: a directory is given by its whole path", roots[0])
+        }));
     }
     let cwd = cwd.or_else(|| rec["command"]["cwd"].as_str().map(str::to_string));
     Ok((path.to_string_lossy().into_owned(), cwd))

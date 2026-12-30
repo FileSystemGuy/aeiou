@@ -511,6 +511,16 @@ fn not_the_locks(c: &Case, loaded: &aeiou::Loaded, cfg: &Config) -> Result<Vec<S
     Ok(here.iter().filter(|(k, v)| own.get(*k).is_none_or(|w| aeiou::canon::canonical(v) != aeiou::canon::canonical(w))).map(|(k, _)| k.clone()).collect())
 }
 
+/// A fingerprint given to be checked: all of its digits, since one cut short in a paste would be
+/// refused only after the whole run.
+fn hash_of(flag: &str, h: &str) -> Result<u64> {
+    let d = h.strip_prefix("0x").unwrap_or(h);
+    match u64::from_str_radix(d, 16) {
+        Ok(v) if d.len() == 16 && !d.starts_with('+') => Ok(v),
+        _ => Err(usage::err(format!("{flag} {h}: not one (16 hex digits, as the dry run prints it)"))),
+    }
+}
+
 /// `--expect-workload-id`: refused before anything is done.
 fn expect_id(shape: &ShapeArgs, view: &CaseView) -> Result<()> {
     if let Some(want) = &shape.expect_workload_id {
@@ -1219,7 +1229,8 @@ fn main() {
             let vocabulary = aeiou::listing::vocabulary_help(aeiou::case::workloads_dir(given.as_deref().map(Path::new)));
             Cli::command().mut_subcommand("cases", |c| c.after_help(vocabulary))
         }
-        _ => Cli::command(),
+        // the shape's options are every subcommand's; this one datagen only refuses
+        _ => Cli::command().mut_subcommand("datagen", |c| c.mut_arg("expect_workload_id", |a| a.hide(true))),
     };
     let cli = match command.try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
         Ok(cli) => cli,
@@ -1644,6 +1655,11 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             return Err(e);
         }
     };
+    if let (Some(at), true) = (a.settle.as_ref(), rank == 0) {
+        if let Some(n) = datagen::resume_manifest(at)?.dataset["count"].as_i64() {
+            writeln!(out, "settled at a count of {n}: a run takes it by giving that count in place of the one asked for (the parameter the abstract's `count` reads), and `aeiou datagen --grow N {at}` takes it further")?;
+        }
+    }
     for r in &results {
         // a container's class and writer, as aeiou-datagen prints them
         let class = r.format.as_deref().map(|f| format!("  ({f})")).unwrap_or_default();
@@ -2077,11 +2093,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     let object_part = object_part(&endpoints, a.object_part_mib, layers)?;
     let expect_fingerprint = match &a.expect_fingerprint {
         None => None,
-        Some(h) => Some(u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| usage::err(format!("--expect-fingerprint {h}: not hex")))?),
+        Some(h) => Some(hash_of("--expect-fingerprint", h)?),
     };
     let expect_demand = match &a.expect_demand {
         None => None,
-        Some(h) => Some(u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| usage::err(format!("--expect-demand {h}: not hex")))?),
+        Some(h) => Some(hash_of("--expect-demand", h)?),
     };
     if expect_demand.is_some() && !loaded.ast.has_demand() {
         aeiou::usage!("--expect-demand checks the demand a timeline states; the abstract has no `demand`");

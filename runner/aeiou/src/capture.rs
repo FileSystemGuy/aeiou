@@ -1474,6 +1474,11 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     if o.out.exists() && std::fs::read_dir(&o.out).map(|mut d| d.next().is_some()).unwrap_or(true) {
         bail!("{}", taken(&o.out));
     }
+    // a mistyped command, before anything is made: strace would start, trace nothing, and leave the
+    // directory taken by a capture that reads as cut short
+    if let (false, Some(name)) = (o.check_only, o.command.first()) {
+        find_program(name)?;
+    }
     let (mut checks, roots, on_host) = node_checks(&NodeInput { roots: &o.roots, out: &o.out, cold: o.cold, capture_id: o.capture_id.as_deref(), source: &o.source, requests: o.requests.then_some(o.requests_buffer) });
     waive(&mut checks, &o.accept);
     if unsafe { libc::geteuid() } == 0 && !o.check_only {

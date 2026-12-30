@@ -26,6 +26,12 @@ use crate::vm::{Op, OpKind};
 /// The open flags by their bit (`vm::flag_bits`), as the trace file spells them.
 const FLAGS: [&str; 14] = ["RDONLY", "WRONLY", "RDWR", "CREAT", "TRUNC", "EXCL", "APPEND", "CLOEXEC", "DIRECTORY", "DIRECT", "SYNC", "DSYNC", "NOATIME", "NOFOLLOW"];
 
+/// An open's flags by name, as an abstract writes them, and its mode where one is given.
+pub fn flag_names(bits: u64) -> String {
+    let names = FLAGS.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, f)| *f).collect::<Vec<_>>().join("|");
+    crate::vm::open_mode(bits).map_or(names.clone(), |m| format!("{names} mode={m:04o}"))
+}
+
 /// One op as the walk gave it, kept past the walk's borrow.
 #[derive(Debug, Clone)]
 pub struct Walked {

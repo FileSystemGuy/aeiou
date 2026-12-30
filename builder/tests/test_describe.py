@@ -678,3 +678,12 @@ def test_the_edges_of_what_is_said():
     text = said.paragraph([])
     assert text.startswith("The abstract `t`. `d` holds 2 samples, one a file (1 byte in 2 files and 2 directories), looked up by id; "), text
     assert "(3 ops: 1 a, 1 b, 1 c; nothing read, nothing written)" in text and "3: 1 `a`, 1 `b`, 1 `c`; nothing read" in "\n".join(said.shape_table())
+
+
+def test_a_required_parameter_no_case_gives_is_named_and_not_none():
+    """RC4 review: a value the job gives read as `none` in a DESCRIPTION.md."""
+    doc = {"name": "t", "params": {"batch": {"type": "int", "required": True}, "n": {"type": "int", "default": 4}}, "actors": {}}
+    d = describe.Describer(doc, {}, 1)
+    assert "none" not in d.value({"param": "batch"}, "count").lower() and "batch" in d.value({"param": "batch"}, "count")
+    assert "4" in d.value({"param": "n"}, "count")
+    assert "8" in describe.Describer(doc, {"batch": 8}, 1).value({"param": "batch"}, "count")

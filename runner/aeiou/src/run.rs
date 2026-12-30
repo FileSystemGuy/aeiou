@@ -3200,12 +3200,17 @@ pub fn check_datasets_subset(loaded: &crate::Loaded, cfg: &Config, root: &(impl 
         if m.dataset != want {
             let mut lines = Vec::new();
             payload::diff(&want, &m.dataset, "", &mut lines);
-            let smaller = with_count(&want, m.dataset["count"].as_i64().unwrap_or(-1)) == m.dataset && want["count"].as_i64() < m.dataset["count"].as_i64();
+            let (asked, held) = (want["count"].as_i64().unwrap_or(-1), m.dataset["count"].as_i64().unwrap_or(-1));
+            let hint = match with_count(&want, held) == m.dataset {
+                true if asked < held => "\n  (only the count differs, and it is smaller: `--subset` runs the corpus's first ids)".to_string(),
+                true => format!("\n  (only the count differs, and it is larger than the corpus: run with a count of {held}, or `aeiou datagen --grow {asked} {}` writes the rest)", dir.display()),
+                false => String::new(),
+            };
             bail!(
                 "dataset `{name}` at {}: the manifest does not match the resolved definition (abstract vs manifest):\n  {}{}",
                 dir.display(),
                 lines.join("\n  "),
-                if smaller { "\n  (only the count differs, and it is smaller: `--subset` runs the corpus's first ids)" } else { "" }
+                hint
             );
         }
         m.payload.check().with_context(|| format!("dataset `{name}` at {}", dir.display()))?;
@@ -4183,7 +4188,7 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
     if tally.recomputes > 0 {
         writeln!(out, "recompute: {} compute(s) with a recompute part, {} in all", tally.recomputes, us(tally.recompute_ns.max(0) as u64))?;
     }
-    for (when, fills) in [("at W", &tally.at_w), ("at the end", &tally.at_end)] {
+    for (when, fills) in [("at W, the measured window's start", &tally.at_w), ("at the end", &tally.at_end)] {
         if fills.is_empty() {
             continue;
         }
@@ -4196,7 +4201,8 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
                     Some(c) => format!(" of {c}"),
                     None => String::new(),
                 };
-                format!("{k} {used}{cap} ({} entries)", f.entries)
+                // a cache that is counted is counted in its entries, each a key: a block of G1's, a chunk
+                if !f.bytes && f.used == f.entries as i64 { format!("{k} {used}{cap} entries") } else { format!("{k} {used}{cap} ({} entries)", f.entries) }
             })
             .collect();
         writeln!(out, "caches {when}: {}", row.join(", "))?;

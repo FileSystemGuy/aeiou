@@ -1340,6 +1340,9 @@ impl<'a> DsMeta<'a> {
     pub fn dir_path(&self, d: i64) -> Result<Arc<str>> {
         match self {
             DsMeta::Files { pattern, dirs, ndirs, .. } => {
+                if matches!(dirs, DirScheme::NoDir) {
+                    bail!("directory {d} of `{}`: its pattern has no `{{id div N}}` directory, so its files are in its root, which an abstract cannot list", self.name());
+                }
                 if d < 0 || d >= *ndirs {
                     bail!("directory {d} outside the {ndirs} directories of `{}`", self.name());
                 }

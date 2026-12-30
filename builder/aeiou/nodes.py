@@ -83,7 +83,7 @@ class Node:
         raise TypeError(f"{self!r} is symbolic and cannot be iterated; use cursor.loop(...)")
 
     def __int__(self):
-        raise TypeError(f"{self!r} is symbolic; it has no value at build time")
+        raise TypeError(f"{self!r} is symbolic; it has no value at build time (a loop over it is cursor.loop(name, n), not range(n))")
 
     __float__ = __index__ = __int__
 

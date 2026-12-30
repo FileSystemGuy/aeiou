@@ -2578,13 +2578,13 @@ def test_io500_suites_phases_are_their_mechanisms(extended):
     assert {p for _, p in suite} == set(owners) | {"timestamp", None}
     ts = "results/timestampfile"
     for g in range(4):
-        assert suite.get((g, "timestamp"), []) == ([f"open {ts} flags=0x1b40000001a", f"close {ts}"] if g == 0 else [])
+        assert suite.get((g, "timestamp"), []) == ([f"open {ts} flags=WRONLY|CREAT|TRUNC mode=0664", f"close {ts}"] if g == 0 else [])
     mechanisms = {}
     for (g, phase) in itertools.product(range(4), owners):
         ops = suite.get((g, phase), [])
         if phase in ("find", "find-hard"):
             mine = [o for o in ops if ts in o]
-            want = ([f"open {ts} flags=0x1", f"close {ts}"] if phase == "find" else []) + [f"stat {ts}"]
+            want = ([f"open {ts} flags=RDONLY", f"close {ts}"] if phase == "find" else []) + [f"stat {ts}"]
             assert mine == (want if g == 0 else []), (g, phase, mine)
             ops = [o for o in ops if ts not in o]
         if phase == "find" and extended:

@@ -283,13 +283,13 @@ fn a_reader_that_goes_away_is_a_quiet_141() {
     let v = &doc["verdict"];
     assert!(v["ok"] == true && v["error"].is_null() && v["fingerprint"].is_string(), "{v}");
     // the work's own failure keeps its status and its message
-    let (code, err) = gone(&mut aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "1"], &small[..]].concat()));
+    let (code, err) = gone(&mut aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "0000000000000001"], &small[..]].concat()));
     assert_eq!(code, Some(1), "{err}");
     assert!(err.starts_with("aeiou run: "), "{err}");
     // and with standard error gone as well, still its own status, never a panic's 101 (2026-12-17)
     let (err_r, err_w) = std::io::pipe().unwrap();
     drop(err_r);
-    let mut c = aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "1"], &small[..]].concat());
+    let mut c = aeiou(&[&["run", &ast, "--root", r, "--replicas", "2", "--time-scale", "0", "--expect-fingerprint", "0000000000000001"], &small[..]].concat());
     assert_eq!(c.stdout(Stdio::null()).stderr(Stdio::from(err_w)).status().unwrap().code(), Some(1));
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -424,4 +424,36 @@ fn two_datasets_in_one_place_are_a_usage_error() {
     let m = frame(&mut aeiou(&[&["run", &ast, "--replicas", "1", "--root", r][..], &params[..], &["--endpoint", &format!("index={r}/ivf/x")]].concat()), "aeiou run").0;
     assert!(m.contains("would share a place"), "{m}");
     assert!(!root.exists() && !shared.exists(), "something was written");
+}
+
+/// RC4 review: checks and names refused or corrected before anything is done, each with the way on.
+#[test]
+fn a_mistake_is_refused_before_the_run_and_by_its_cause() {
+    let dir = crate::common::tmpdir("usage", "journeys");
+    let ast = crate::common::file_per_sample_as_it_was();
+    let a = ast.to_str().unwrap();
+    let text = |args: &[&str]| {
+        let o = aeiou(args).output().unwrap();
+        (o.status.code(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let root = dir.join("root");
+    let run = ["run", a, "--replicas", "1", "--no-drop-caches", "--root", root.to_str().unwrap()];
+    // a fingerprint cut short in a paste ran whole and was refused at the end
+    for (flag, v) in [("--expect-fingerprint", "8fe6ff980b896b6"), ("--expect-fingerprint", "+fe6ff980b896b6b"), ("--expect-demand", "8fe6"), ("--expect-demand", "8fe6ff980b896b6b0")] {
+        let (code, t) = text(&[&run[..], &[flag, v]].concat());
+        assert!(code == Some(2) && t.contains(&format!("{flag} {v}: not one (16 hex digits")), "{t}");
+    }
+    // a completed directory's name made the run's directory beside it
+    let at = format!("{}/", dir.display());
+    let (ast2, root2) = (dir.join("s.ast.json"), dir.join("r2"));
+    std::fs::write(&ast2, r#"{"ast": "0.36", "name": "s", "namespaces": {"w": {"pattern": "w/{k}", "fields": {"k": "int"}, "size": 0, "seed": 1}}, "actors": {"gpu": {"body": [{"stat": {"file": {"object": {"namespace": "w", "fields": {"k": 0}}}, "expect": ["ENOENT"]}}, {"open": {"file": {"object": {"namespace": "w", "fields": {"k": 1}}}, "flags": ["WRONLY", "CREAT", "DIRECT"]}}, {"close": {"file": {"object": {"namespace": "w", "fields": {"k": 1}}}}}]}}}"#).unwrap();
+    let (code, t) = text(&["run", ast2.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--root", root2.to_str().unwrap(), "--results", &at]);
+    assert!(code == Some(2) && t.contains(&format!("--results {at}: a prefix ends in the name")), "{t}");
+    // the ops of a dry run spell an open's flags, not the runner's own bits
+    let (_, t) = text(&["dry-run", ast2.to_str().unwrap(), "--replicas", "1", "--gpu", "0"]);
+    assert!(t.contains("open w/1 flags=WRONLY|CREAT|DIRECT"), "{t}");
+    // what datagen only refuses is not offered by its help
+    let (_, t) = text(&["datagen", "--help"]);
+    assert!(t.contains("--expect-case-sha") && !t.contains("--expect-workload-id"), "{t}");
+    assert!(text(&["datagen", a, "--root", "x", "--expect-workload-id", "0"]).1.contains("a run's check"));
 }

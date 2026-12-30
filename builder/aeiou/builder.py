@@ -1530,6 +1530,8 @@ class Cursor:
             ns = Draw(ns)
         elif isinstance(ns, Param) and self.wl._param_specs.get(ns.name, {}).get("kind") == "dist":
             ns = Draw(ns)
+        elif isinstance(ns, float) and 0 < ns < 1:
+            raise BuildError(f"compute: {ns} is under one nanosecond and would compute nothing: `ns` is in nanoseconds ({ns} s is {round(ns * 1e9)})")
         node = {"ns": ast_of(lift(ns, "compute"))}
         if recompute is not None:
             if self._timeline_frame() is None:

@@ -257,7 +257,7 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
             match op.kind {
                 OpKind::Read => line.push_str(&format!(" off={} len={} -> {}", op.offset, op.len, op.bytes)),
                 OpKind::Write => line.push_str(&format!(" off={} len={}", op.offset, op.len)),
-                OpKind::Open => line.push_str(&format!(" flags={:#x}", op.aux)),
+                OpKind::Open => line.push_str(&format!(" flags={}", crate::emit::flag_names(op.aux))),
                 OpKind::Lseek => line.push_str(&format!(" off={} whence={}", op.offset, op.aux)),
                 OpKind::Fadvise => line.push_str(&format!(" off={} len={} advice={:?}", op.offset, op.len, crate::ast::Advice::from_code(op.aux))),
                 OpKind::Ftruncate | OpKind::Truncate => line.push_str(&format!(" len={}", op.len)),

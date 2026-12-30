@@ -137,7 +137,7 @@ fn one_host_report_matches_the_text_and_failures_are_written() {
     assert!(read(&res.last_report())["result"]["instances"][0].get("take_records").is_none());
 
     // a failed verdict: the results are there, with the error
-    let (ok, _, err) = run(&["--expect-fingerprint", "1234"]);
+    let (ok, _, err) = run(&["--expect-fingerprint", "0000000000001234"]);
     assert!(!ok);
     let d = read(&res.last_report());
     assert_eq!(d["verdict"]["ok"], false);

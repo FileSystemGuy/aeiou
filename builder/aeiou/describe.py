@@ -190,6 +190,8 @@ class Describer:
         k, a = _only(e)
         if k == "param":
             v = self.values.get(a)
+            if v is None and "default" not in self.params.get(a, {"default": None}):
+                return e                                 # required, and no case gives it here: its name
             return K(v) if not isinstance(v, (dict, list)) and a in self.values else e
         if k == "count" and a in self.datasets:
             c = self.fold(self.datasets[a]["count"])

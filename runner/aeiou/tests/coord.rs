@@ -1744,7 +1744,17 @@ fn an_unfinished_corpus_points_at_resume_and_settle() {
     m["state"] = "complete".into();
     std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
     let o = datagen_cli(&[a.as_os_str(), "--root".as_ref(), root.as_os_str(), "--param".as_ref(), "samples=30".as_ref()]);
+    assert!(!o.0 && o.2.contains("is not empty: it holds this dataset, complete, so there is nothing to write"), "{o:?}");
+    let o = datagen_cli(&[a.as_os_str(), "--root".as_ref(), root.as_os_str(), "--param".as_ref(), "samples=31".as_ref()]);
     assert!(!o.0 && o.2.contains("is not empty (") && o.2.contains("datasets are read-only, remove it first"), "{o:?}");
+    // a run asking more than the corpus holds is told both ways on (RC4 review), as one asking less is told `--subset`
+    let run = |n: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        let o = c.arg("run").arg(&a).args(["--replicas", "1", "--no-drop-caches", "--param", n, "--root"]).arg(&*root).output().unwrap();
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    assert!(run("samples=31").contains(&format!("run with a count of 30, or `aeiou datagen --grow 31 {}` writes the rest)", at.display())), "{}", run("samples=31"));
+    assert!(run("samples=29").contains("`--subset` runs the corpus's first ids"));
 }
 
 /// A ratio that does not divide 4096 is made as the nearest a 4 KiB piece holds, and the

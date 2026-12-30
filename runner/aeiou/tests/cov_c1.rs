@@ -584,6 +584,8 @@ fn a_readdir_expects_the_entries_its_directory_scheme_puts_there() {
     let several = json!({"u": {"layout": "whole", "access": "indexed", "pattern": "u/{id div 4}/{id mod 2}/f_{id}", "count": 8, "size": {"const": 1}, "seed": 1}});
     fails(&doc(json!({}), several.clone(), json!({}), json!([{"compute": {"ns": {"dirs": "u"}}}])), "dirs: dataset `u` has several `id` fields in its directory part");
     fails(&doc(json!({}), several, json!({}), json!([{"stat": {"file": {"dir": {"dataset": "u", "id": 0}}}}])), "directory 0 outside the 0 directories of `u`");
+    let flat = json!({"u": {"layout": "whole", "access": "indexed", "pattern": "f_{id}", "count": 8, "size": {"const": 1}, "seed": 1}});
+    fails(&doc(json!({}), flat, json!({}), json!([{"stat": {"file": {"dir": {"dataset": "u", "id": 0}}}}])), "directory 0 of `u`: its pattern has no `{id div N}` directory, so its files are in its root");
 }
 
 // ---------------------------------------------------------------- the model

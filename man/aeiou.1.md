@@ -453,10 +453,6 @@ turns it off, and the last one on the line wins.
 - **--expect-case-sha** *SHA256*
 
   As for `dry-run`.
-- **--expect-workload-id** *SHA256*
-
-  Refused: a run's check (a dry run prints the id); `--expect-dataset-id` of the run checks
-  the corpus.
 - **--replicas** *REPLICAS*
 
   The replicas, for dataset definitions that read `replicas` or `gpus`. Default 1.

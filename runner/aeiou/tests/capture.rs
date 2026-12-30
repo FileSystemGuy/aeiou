@@ -518,6 +518,25 @@ fn a_capture_directory_is_one_capture_s() {
     }
 }
 
+/// A command that is not there leaves no directory: strace said so after it was made, and the next
+/// try with the command spelled right was refused a directory that is taken (RC4 review). And a
+/// directory root written relative is said to be read as a bucket's name.
+#[test]
+fn a_mistyped_command_takes_no_directory_and_a_relative_root_is_said() {
+    let d = tmp("typo");
+    let (root, out) = (d.join("data"), d.join("cap"));
+    std::fs::create_dir(&root).unwrap();
+    let run = |cmd: &[&str]| start(Path::new(bin()), "strace", &root, &out, &["--requests", "none"], cmd).wait_with_output().unwrap();
+    let o = run(&["no-such-program-aeiou", "x"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o).1);
+    assert!(text(&o).1.contains("no-such-program-aeiou: not found on the PATH"), "{}", text(&o).1);
+    assert!(!out.exists());
+    let o = run(&["sh", "-c", "true"]);
+    assert!(o.status.success(), "{}", text(&o).1);
+    let o = Command::new(bin()).arg("digest").arg(&out).args(["--root", "data", "--no-questions"]).output().unwrap();
+    assert!(!o.status.success() && text(&o).1.contains("read for --root data, which is no directory here and so taken for a bucket's name"), "{}", text(&o).1);
+}
+
 /// Two ranks of one host with one directory are refused at the checks, before any command.
 #[test]
 fn ranks_of_one_host_with_one_directory_start_nothing() {

@@ -1396,8 +1396,12 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
 
 /// A root that is not empty because a datagen there did not finish (its manifest is not
 /// `complete`): refused with the ways to finish it, not with "remove it first" alone.
-fn unfinished_corpus(name: &str, root: &str, m: Option<Manifest>) -> Result<()> {
+/// One that is complete and the very dataset asked for (`want`) is said to be.
+fn unfinished_corpus(name: &str, root: &str, m: Option<Manifest>, want: &Value) -> Result<()> {
     match m {
+        Some(m) if m.state == payload::STATE_COMPLETE && m.dataset == *want => {
+            bail!("dataset `{name}`: {root} is not empty: it holds this dataset, complete, so there is nothing to write; datasets are read-only, remove it first to have it written again")
+        }
         Some(m) if m.state != payload::STATE_COMPLETE => bail!(
             "dataset `{name}`: {root} holds a corpus a datagen did not finish (its manifest is `{}`): `aeiou datagen --resume {root}` finishes it, `--settle {root}` keeps what it reached, or remove it first",
             m.state
@@ -1948,7 +1952,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             let busy = if rank == 0 { store.non_empty(rest)? } else { store.non_empty_except(rest, payload::MANIFEST_NAME)? };
             if busy {
                 let shown = store.show(rest);
-                unfinished_corpus(name, &shown, Manifest::read_object(store, rest).ok())?;
+                unfinished_corpus(name, &shown, Manifest::read_object(store, rest).ok(), &payload::resolved_dataset(&loaded.doc, name, cfg)?)?;
                 bail!("dataset `{name}`: {shown} is not empty; datasets are read-only, remove it first");
             }
         } else if resume.is_none() {
@@ -1972,7 +1976,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 .filter(|e| rank == 0 || !e.file_name().to_string_lossy().starts_with(payload::MANIFEST_NAME))
                 .count();
             if n > 0 {
-                unfinished_corpus(name, &root.display().to_string(), Manifest::read(&root).ok())?;
+                unfinished_corpus(name, &root.display().to_string(), Manifest::read(&root).ok(), &payload::resolved_dataset(&loaded.doc, name, cfg)?)?;
                 bail!("dataset `{name}`: {} is not empty ({n} entries); datasets are read-only, remove it first", root.display());
             }
         }

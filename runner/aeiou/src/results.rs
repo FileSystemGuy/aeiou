@@ -61,6 +61,12 @@ pub fn create(prefix: &Path) -> Result<PathBuf> {
     if prefix.as_os_str().is_empty() || prefix.file_name().is_none() {
         bail!("--results {}: a prefix names a directory to make, `DIR/NAME`", prefix.display());
     }
+    // a completed directory name: the run's would be made beside it, on another file system where
+    // it is a mount point
+    let text = prefix.to_string_lossy();
+    if text.ends_with('/') {
+        bail!("--results {text}: a prefix ends in the name the run's directory begins with, which its time follows: {text}run makes {text}run-<time>");
+    }
     let parent = match prefix.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),

@@ -164,6 +164,7 @@ def test_usage_errors_are_the_frame(tmp_path):
     for bad in ("abc", "", "0", "65536", "-1", "7311x", "99999999999999999999"):
         assert frame("-p", bad, "n1", "--", "aeiou", "run", "x") == f"aeiou-launch: invalid value '{bad}' for '-p <PORT>': want a port, 1 to 65535"
     assert frame("n[1-2-3]", "--", "aeiou", "run", "x") == "aeiou-launch: bad bracket range '1-2-3' in host 'n[1-2-3]': want N or LO-HI, digits only"
+    assert frame("h1", "aeiou", "run", "x", "--root", "/r") == "aeiou-launch: unexpected argument '--root' found: 'aeiou' was taken for a host; the command goes after `--`"
     assert frame("--bogus", "a", "--", "aeiou", "run", "x") == "aeiou-launch: unexpected argument '--bogus' found"
 
 

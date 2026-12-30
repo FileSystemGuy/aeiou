@@ -10,7 +10,7 @@ An **abstract** is a workload written as a program over POSIX-shaped I/O operati
 operation sequence a real application issues, as its author understands it, with the
 quantities the application draws at random expressed as distributions. It is authored as a
 Python script with **aeiou-build**(1), compiled to one JSON document (`<name>.ast.json`,
-contract version 0.10), and executed by **aeiou**(1). The document is the only thing the
+the version of the contract it needs in its key `ast`), and executed by **aeiou**(1). The document is the only thing the
 runner executes and the only artifact an author publishes with a hash.
 
 The model has three parts:
@@ -68,7 +68,7 @@ its kind: `{"read": {...}}`, `{"add": [a, b]}`, `{"zipf": {"s": 1.1}}`, `{"ref":
 Sizes are byte integers, durations nanosecond integers; floats appear only as
 probabilities, exponents, and distribution parameters. Identifiers are
 `[a-z_][a-z0-9_]*`. The top-level keys, in the builder's order: `ast` (the contract
-version), `name`, `doc`, `posix`, `cache`, `s3`, `params`, `datasets`, `namespaces`, `actors`,
+version), `name`, `doc`, `posix`, `cache`, `s3`, `sites`, `params`, `datasets`, `namespaces`, `actors`,
 `provenance`.
 
 The on-disk form is pretty-printed JSON, two-space indentation, suffix `.ast.json`. JSON
