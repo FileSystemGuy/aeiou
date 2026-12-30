@@ -655,6 +655,26 @@ fn a_fallocate_runs_with_its_mode_under_every_backend() {
     }
 }
 
+/// A `fallocate` that keeps the size writes none of what is read past it: the file under `--root`
+/// must hold that (RC5: its range counted as made by the trace, and a file too short passed the
+/// check before the gate).
+#[test]
+fn a_fallocate_that_keeps_the_size_makes_nothing_there_to_read() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1}
+{"lane":0,"op":"open","fd":0,"path":"in","flags":["RDWR"]}
+{"lane":0,"op":"fallocate","fd":0,"offset":0,"len":12288,"mode":["KEEP_SIZE"]}
+{"lane":0,"op":"read","fd":0,"offset":8192,"len":4096,"ret":4096}
+{"lane":0,"op":"close","fd":0}
+"#;
+    let d = tmpdir("keep-size");
+    let (loaded, _) = leaked(&abstract_with(&d, lines, Some(1)), 1);
+    let t = loaded.traces.values().next().unwrap();
+    std::fs::write(d.join("in"), vec![1u8; 4096]).unwrap();
+    let e = aeiou::trace::check_root(t, &*d, true).err().expect("4096 bytes, and the trace reads to 12288").to_string();
+    assert!(e.contains("in is 4096 bytes, the trace reads to 12288"), "{e}");
+}
+
 /// A trace file whose export synthesized the opens it was missing (`DESIGN_REVIEW.md` §3.92)
 /// loads, its synthesized open run as any open of an existing path, and `dry-run` and `run`
 /// say on stderr that it is incomplete, naming each missing open, and go on.

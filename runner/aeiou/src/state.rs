@@ -159,10 +159,10 @@ impl Table {
                 }
             }
             OpKind::Fallocate if inside(path) => {
-                // mode 0 extends the size; KEEP_SIZE and the hole punches do not
-                if op.aux == 0 {
+                // every mode but the one that only reserves changes what the file holds
+                if op.aux != crate::ast::FallocFlag::KEEP_SIZE.bit() {
                     if let Some(e) = self.files.get_mut(path) {
-                        e.size = e.size.max(op.offset.saturating_add(op.len));
+                        e.size = crate::vm::fallocated(e.size, op.offset, op.len, op.aux).unwrap_or(i64::MAX);
                         e.mtime = plan;
                     }
                 }
@@ -1637,7 +1637,8 @@ mod tests {
         }
     }
 
-    /// A write of no bytes changes nothing of a file (RC5: one past the end made it longer).
+    /// A write of no bytes changes nothing of a file (RC5: one past the end made it longer), and a
+    /// `fallocate` leaves the size its mode does (RC5: any but mode 0 was taken to leave it).
     #[test]
     fn a_state_s_sizes_follow_its_writes_and_its_fallocates() {
         let roots = ["s".to_string()];
@@ -1651,5 +1652,11 @@ mod tests {
         };
         assert_eq!(after(OpKind::Write, 20_000, 0, 0), (8192, -9));
         assert_eq!(after(OpKind::Write, 8192, 10, 0), (8202, -5));
+        use crate::ast::FallocFlag as F;
+        for (mode, size) in [(&[][..], 16384), (&[F::KEEP_SIZE], 8192), (&[F::KEEP_SIZE, F::PUNCH_HOLE], 8192), (&[F::ZERO_RANGE], 16384),
+            (&[F::ZERO_RANGE, F::KEEP_SIZE], 8192), (&[F::INSERT_RANGE], 8192 + 12288)] {
+            assert_eq!(after(OpKind::Fallocate, 4096, 12288, F::mode(mode)).0, size, "{mode:?}");
+        }
+        assert_eq!(after(OpKind::Fallocate, 0, 4096, F::mode(&[F::COLLAPSE_RANGE])), (4096, -5));
     }
 }

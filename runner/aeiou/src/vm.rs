@@ -4957,22 +4957,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         }
     }
 
-    /// A `fallocate` of `[off, off + len)` with `mode` on an as_written object: a collapsed range
-    /// shrinks it by `len`, an inserted one grows it by `len`, any other mode without
-    /// `KEEP_SIZE` extends it to the range's end.
+    /// A `fallocate` of `[off, off + len)` with `mode` on an as_written object.
     fn fallocate_written(&mut self, path: Arc<str>, off: i64, len: i64, mode: u64) -> ER<()> {
-        use crate::ast::FallocFlag as F;
         let n = self.written.entry(path).or_insert(0);
-        let size = if mode & F::COLLAPSE_RANGE.bit() != 0 {
-            Some((*n - len).max(0))
-        } else if mode & F::INSERT_RANGE.bit() != 0 {
-            n.checked_add(len)
-        } else if mode & F::KEEP_SIZE.bit() == 0 {
-            off.checked_add(len).map(|e| (*n).max(e))
-        } else {
-            Some(*n)
-        };
-        match size {
+        match fallocated(*n, off, len, mode) {
             Some(v) => *n = v,
             None => return other(format!("fallocate: the size, {n} and {off} + {len} bytes, passes 2^63-1")),
         }
@@ -5274,6 +5262,22 @@ fn past_end(kind: OpKind, off: i64, len: i64) -> ER<i64> {
     match off.checked_add(len) {
         Some(end) if off >= 0 => Ok(end),
         _ => other(format!("{}: offset {off} and length {len} reach outside 0 to 2^63-1", kind.name())),
+    }
+}
+
+/// The size of a file of `size` bytes after a `fallocate` of `[off, off + len)` with `mode`: a
+/// collapsed range shrinks it by `len`, an inserted one grows it by `len`, any other mode without
+/// `KEEP_SIZE` extends it to the range's end. `None` past 2^63-1.
+pub(crate) fn fallocated(size: i64, off: i64, len: i64, mode: u64) -> Option<i64> {
+    use crate::ast::FallocFlag as F;
+    if mode & F::COLLAPSE_RANGE.bit() != 0 {
+        Some((size - len).max(0))
+    } else if mode & F::INSERT_RANGE.bit() != 0 {
+        size.checked_add(len)
+    } else if mode & F::KEEP_SIZE.bit() == 0 {
+        off.checked_add(len).map(|e| size.max(e))
+    } else {
+        Some(size)
     }
 }
 

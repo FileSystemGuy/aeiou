@@ -505,6 +505,8 @@ impl TraceFile {
                                 *e = (*e).max(end);
                             }
                         }
+                        // a range reserved past the end is none of the file's
+                        LineOp::Fallocate { mode, .. } if mode.contains(&FallocFlag::KEEP_SIZE) => {}
                         // a file made longer holds zeros there, not the application's data
                         LineOp::Ftruncate { len: end, ret: Ret::Int(_), .. } | LineOp::Fallocate { len: end, ret: Ret::Int(_), .. } => {
                             if let Some(o) = &of[fd] {

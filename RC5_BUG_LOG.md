@@ -595,3 +595,14 @@ A fix that moves a published number is not here until the user has accepted it.
   MiB, 9.01 and 1.34 at 256; libaio 4.69 and 0.45, 6.21 and 1.30; sync, the control, 1.07 and
   1.26. uring::a_loop_takes_its_buffers_before_its_time_begins failed with its fix taken out and
   passes..
+
+## 52. A fallocate's mode was read by three rules for a file's size
+
+- **Where:** runner/aeiou/src/vm.rs, state.rs, trace.rs
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC2 and RC3, sizes)
+- **Defect:** A state's sizes ignored every mode but 0, and a trace took a range reserved with
+  KEEP_SIZE as bytes that are there, so a file too short for it passed the check before the
+  gate.
+- **Fix:** The planner's rule serves the state, and a KEEP_SIZE range makes nothing in a trace.
+- **Evidence:** trace::a_fallocate_that_keeps_the_size_makes_nothing_there_to_read and a test in
+  state.rs failed before and pass.
