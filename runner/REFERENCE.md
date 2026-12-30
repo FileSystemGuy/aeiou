@@ -2970,7 +2970,9 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   when they do; it refuses nothing, since hosts may each be given a gateway of one store. `memory` sums the
   hosts' `memory` (null when one is unknown) beside the datasets' projected bytes at the
   run's counts (`project.rs`, the projection `dry-run` prints; under `--subset` the subset's),
-  computed after the run so no host waits on it. They are facts, never judged: whether a ratio
+  computed after the run so no host waits on it, unless a case's constraint read it before
+  (then not again). Files of one size are a product, drawn sizes a walk of every sample, which
+  says every 10 s on standard error how far it is (2026-12-30; about 10 s for 10^8 files). They are facts, never judged: whether a ratio
   is enough (MLPerf Storage's 5× rule) is the driving methodology's check, made from this
   document (`PROJECT_BRIEF.md` §8).
 - **Which report, on which host.** One host: `result` is the run, `scope` is `run`. Several

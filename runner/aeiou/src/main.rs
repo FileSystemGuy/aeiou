@@ -450,8 +450,8 @@ fn case_view(c: &Case, ast: &aeiou::ast::Ast, cfg: &Config, values: &serde_json:
 /// file's size, only when one reads `fact.dataset_bytes` or `fact.min_samples_per_replica`.
 fn resolve_facts_of(c: &Case, model: &aeiou::eval::Model<'_>) -> Result<std::collections::BTreeMap<String, aeiou::case::Num>> {
     let needs = c.lock.constraints.iter().any(|k| k.names.iter().any(|n| matches!(n.as_str(), "fact.dataset_bytes" | "fact.min_samples_per_replica")));
-    let projections = if needs { aeiou::project::project_all(model, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))? } else { Vec::new() };
-    let mut f = aeiou::case::resolve_facts(model.ast, &projections, model.params.scale);
+    let projections = if needs { aeiou::project::project_all(model, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))? } else { &[] };
+    let mut f = aeiou::case::resolve_facts(model.ast, projections, model.params.scale);
     if !needs {
         f.retain(|k, _| k == "fact.gpus" || k == "fact.replicas");
     }
@@ -2932,7 +2932,7 @@ fn run_connected(
     let memory = |out: &mut dyn Write, doc: &mut aeiou::report::Doc, facts: Vec<serde_json::Value>| -> Result<()> {
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         let projections = aeiou::project::project_all(model, threads)?;
-        let block = run::memory_block(&facts, &projections);
+        let block = run::memory_block(&facts, projections);
         if let Some(line) = run::memory_line(&block) {
             writeln!(out, "{line}")?;
         }
@@ -3430,7 +3430,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
     l.print(&mut out)?;
     out.flush()?;
-    let progress = dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: {line}"));
+    let walking = || dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: {line}"));
+    let progress = walking();
     let mut report = dryrun::run_ordered(&model, threads, filter, metrics, log.as_deref())?;
     if let Some(path) = &a.instances {
         let mut text = String::new();
@@ -3440,7 +3441,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         }
         aeiou::saved::write(path, text).with_context(|| format!("{}", path.display()))?;
     }
+    // the walk is over; a sum of drawn sizes says so itself
+    drop(progress);
     let projections = aeiou::project::project_all(&model, threads)?;
+    let progress = walking();
     let elapsed = started.elapsed();
     if let Some(path) = &a.metrics_json {
         let templates: std::collections::BTreeMap<&str, _> = report.templates.iter().filter_map(|t| aeiou::metrics::to_json(&t.run).map(|m| (t.name.as_str(), m))).collect();
@@ -3510,7 +3514,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     if let Some(w) = loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned") {
         writeln!(out, "{w}")?;
     }
-    for p in &projections {
+    for p in projections {
         dryrun::write_projection(&mut out, p)?;
     }
     if let Some((path, e)) = &emitted {

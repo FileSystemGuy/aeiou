@@ -926,6 +926,13 @@ impl<'a> DsMeta<'a> {
         }
     }
 
+    /// Every sample has one size, a constant: its files are then all one size but the last,
+    /// which holds the samples left.
+    pub fn one_size(&self) -> bool {
+        let (DsMeta::Files { size, .. } | DsMeta::Array { size, .. }) = self;
+        matches!(size, RDist::Const(_))
+    }
+
     pub fn access(&self) -> Access {
         match self {
             DsMeta::Files { access, .. } => *access,
@@ -1424,6 +1431,8 @@ pub struct Model<'a> {
     pub traces: HashMap<String, std::sync::Arc<crate::trace::TraceFile>>,
     /// Each namespace's writers (`writers.rs`), read off the document at the first question.
     pub writers: std::sync::OnceLock<Vec<crate::writers::Writers>>,
+    /// The datasets' projections, once `project::project_all` has summed them.
+    pub projected: std::sync::OnceLock<Vec<crate::project::Projection>>,
 }
 
 impl<'a> Model<'a> {
@@ -1435,6 +1444,7 @@ impl<'a> Model<'a> {
     pub fn cap_inventory(&mut self, name: &str) {
         if let Some(&i) = self.ds_index.get(name) {
             self.datasets[i].cap_inventory();
+            self.projected = Default::default();
         }
     }
 
@@ -1521,6 +1531,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
         param_dists: HashMap::new(),
         traces: HashMap::new(),
         writers: Default::default(),
+        projected: Default::default(),
     };
     let mut vm = crate::vm::Vm::new(&stub, "static", 0, cfg.replicas.max(1));
 
@@ -1698,7 +1709,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
     }
     drop(vm);
 
-    Ok(Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new(), writers: Default::default() })
+    Ok(Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new(), writers: Default::default(), projected: Default::default() })
 }
 
 #[cfg(test)]

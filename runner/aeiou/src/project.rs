@@ -4,7 +4,10 @@
 //! against a directory root's free space, and `aeiou run` reports it beside the hosts'
 //! memory. No rounding and no rule: the numbers follow from the parameters given.
 
+use crate::dryrun::{Progress, PROGRESS};
 use crate::eval::{DsMeta, Model};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use anyhow::Result;
 use serde_json::{json, Value};
 
@@ -45,13 +48,15 @@ impl Projection {
 
 /// The projection of `meta`, its files spread over `threads` threads. Bytes are exact, not
 /// rounded to any block size: allocation is the file system's (an NFS client's `statvfs`
-/// block is the transfer size, which says nothing of the server's allocation).
+/// block is the transfer size, which says nothing of the server's allocation). Of samples of
+/// one size it is a product; of drawn sizes a walk of every sample, which says every 10 s on
+/// standard error how far it is.
 pub fn project(meta: &DsMeta<'_>, threads: usize) -> Result<Projection> {
     let (files, bytes) = match meta {
         // the written slots, not the sparse length
-        DsMeta::Array { count, .. } => (1, sum_over(meta.name(), *count, threads, |c| Ok((0, meta.sample_size(c)? as u64)))?.1),
+        DsMeta::Array { count, .. } => (1, sum_over(meta, *count, threads, |c| Ok((0, meta.sample_size(c)? as u64)))?.1),
         // a chunked file is `ceil(size / chunk)` objects (`chunks`)
-        DsMeta::Files { chunk, .. } => sum_over(meta.name(), meta.files(), threads, |id| {
+        DsMeta::Files { chunk, .. } => sum_over(meta, meta.files(), threads, |id| {
             let size = meta.file_size(id)? as u64;
             Ok((chunk.map_or(1, |c| size.div_ceil(c as u64)), size))
         })?,
@@ -71,8 +76,21 @@ pub fn project(meta: &DsMeta<'_>, threads: usize) -> Result<Projection> {
     })
 }
 
-/// The sums of `f(i)` for `i` in `0..n`, over `threads` threads in contiguous ranges.
-fn sum_over(name: &str, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, u64)> + Sync) -> Result<(u64, u64)> {
+/// The sums of `f(i)` for `i` in `0..n`, `f` of file (or slot) `i` of `meta`, over `threads`
+/// threads in contiguous ranges.
+fn sum_over(meta: &DsMeta<'_>, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, u64)> + Sync) -> Result<(u64, u64)> {
+    let name = meta.name();
+    if meta.one_size() && n > 1 {
+        let (one, others) = (f(0)?, (n - 1) as u64);
+        return match (one.0.checked_mul(others), one.1.checked_mul(others)) {
+            (Some(a), Some(b)) => add(name, (a, b), f(n - 1)?),
+            _ => Err(past(name)),
+        };
+    }
+    let done = Arc::new(AtomicU64::new(0));
+    let (told, who) = (done.clone(), name.to_string());
+    let _progress = Progress::of(PROGRESS, move |s| format!("summing the sizes of dataset `{who}`, {s} s, {} of {n} so far", told.load(Ordering::Relaxed)), |l| crate::eprintln_or_drop!("aeiou: {l}"));
+    let done = &done;
     let threads = threads.clamp(1, n.max(1) as usize) as i64;
     let per = crate::eval::ceil_div(n, threads);
     let f = &f;
@@ -83,6 +101,9 @@ fn sum_over(name: &str, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, 
                     let mut sum = (0u64, 0u64);
                     for i in (t * per)..((t + 1).saturating_mul(per)).min(n) {
                         sum = add(name, sum, f(i)?)?;
+                        if i % 1024 == 1023 {
+                            done.fetch_add(1024, Ordering::Relaxed);
+                        }
                     }
                     Ok(sum)
                 })
@@ -97,11 +118,20 @@ fn sum_over(name: &str, n: i64, threads: usize, f: impl Fn(i64) -> Result<(u64, 
 fn add(name: &str, s: (u64, u64), p: (u64, u64)) -> Result<(u64, u64)> {
     match (s.0.checked_add(p.0), s.1.checked_add(p.1)) {
         (Some(a), Some(b)) => Ok((a, b)),
-        _ => Err(anyhow::anyhow!("dataset `{name}`: its projected files or bytes pass 2^64-1")),
+        _ => Err(past(name)),
     }
 }
 
-/// Every dataset of the model, unrounded.
-pub fn project_all(model: &Model<'_>, threads: usize) -> Result<Vec<Projection>> {
-    model.datasets.iter().map(|m| project(m, threads)).collect()
+fn past(name: &str) -> anyhow::Error {
+    anyhow::anyhow!("dataset `{name}`: its projected files or bytes pass 2^64-1")
+}
+
+/// Every dataset of the model, unrounded: summed once a model, a run's constraints reading
+/// before it what its report states after it.
+pub fn project_all<'m>(model: &'m Model<'_>, threads: usize) -> Result<&'m [Projection]> {
+    if model.projected.get().is_none() {
+        let all = model.datasets.iter().map(|m| project(m, threads)).collect::<Result<Vec<_>>>()?;
+        let _ = model.projected.set(all);
+    }
+    Ok(model.projected.get().expect("just set"))
 }

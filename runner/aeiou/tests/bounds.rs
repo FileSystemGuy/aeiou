@@ -161,3 +161,61 @@ fn ceil_div_of_the_least_integer() {
         assert!(text(&ops(x, y)).contains("ceil_div"), "{}", text(&ops(x, y)));
     }
 }
+
+fn projection(d: &Value) -> aeiou::project::Projection {
+    let l = aeiou::load_str(&d.to_string()).unwrap_or_else(|e| panic!("{e:#}"));
+    let cfg = aeiou::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+    let params = aeiou::eval::Params::new(&l.ast, &cfg).unwrap();
+    let model = aeiou::eval::build_model(&l.ast, &cfg, &params).unwrap();
+    aeiou::project::project(&model.datasets[0], 2).unwrap()
+}
+
+/// The projection of files of one size is a product, whatever the count (a walk of them all was
+/// ten seconds for 3e8, under a line that said the ops were still walked), and the same as the
+/// walk of the same sizes drawn: a mixture of the one constant.
+#[test]
+fn a_projection_of_one_size_is_a_product() {
+    let one = |d: Value, size: Value| {
+        let mut x = doc(json!([stat(json!(1))]));
+        x["datasets"] = json!({"d": d});
+        x["datasets"]["d"]["size"] = size;
+        x["datasets"]["d"]["seed"] = json!(1);
+        x
+    };
+    let of = |v: Value| json!({"mixture": [{"weight": 1, "dist": {"const": v}}]});
+    let framing = json!({"class": "x", "framing": {"unit": 3, "file_header": 8, "file_header_per_sample": 2, "file_footer_per_unit": 5, "file_align": 64, "columns": [{"weight": 1, "row_header": 4}]}});
+    for (shape, count) in [
+        (json!({"pattern": "d/{id}", "layout": "whole", "access": "map"}), 1001),
+        (json!({"pattern": "d/{id}/{k}", "layout": "chunked", "access": "map", "chunk": 100}), 57),
+        (json!({"pattern": "d/{id}", "layout": "compound", "access": "stream", "samples_per_file": 10}), 103),
+        (json!({"pattern": "d/{id}", "layout": "compound", "access": "stream", "samples_per_file": 10, "format": framing}), 103),
+        (json!({"pattern": "d/{id}", "layout": "compound", "access": "stream", "samples_per_file": 10, "format": framing}), 7),
+        (json!({"pattern": "a/v.bin", "layout": "array", "access": "indexed", "slot": 300}), 41),
+        (json!({"pattern": "a/v.bin", "layout": "array", "access": "indexed", "slot": 200}), 41),
+        (json!({"pattern": "d/{id}", "layout": "whole", "access": "map"}), 0),
+    ] {
+        let mut d = shape.clone();
+        d["count"] = json!(count);
+        assert_eq!(projection(&one(d.clone(), json!({"const": 257}))), projection(&one(d.clone(), of(json!(257)))), "{shape} {count}");
+        d["count"] = json!(1i64 << 40);
+        if d["layout"] != "array" {
+            let t = std::time::Instant::now();
+            let p = projection(&one(d, json!({"const": 257})));
+            assert!(p.files >= (1 << 40) / 10 && t.elapsed().as_secs() < 5, "{p:?} in {:?}", t.elapsed());
+        }
+    }
+}
+
+/// A model's projections are summed once: a run states after it what a constraint read before.
+#[test]
+fn a_models_projections_are_summed_once() {
+    let mut d = doc(json!([stat(json!(1))]));
+    d["datasets"] = json!({"d": {"pattern": "d/{id}", "layout": "whole", "access": "map", "count": 9, "seed": 1, "size": {"uniform": {"lo": 1, "hi": 99}}}});
+    let l = aeiou::load_str(&d.to_string()).unwrap();
+    let cfg = aeiou::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+    let params = aeiou::eval::Params::new(&l.ast, &cfg).unwrap();
+    let model = aeiou::eval::build_model(&l.ast, &cfg, &params).unwrap();
+    let all = aeiou::project::project_all(&model, 2).unwrap();
+    assert_eq!(all, [aeiou::project::project(&model.datasets[0], 1).unwrap()]);
+    assert!(std::ptr::eq(all, aeiou::project::project_all(&model, 2).unwrap()));
+}

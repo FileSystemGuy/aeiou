@@ -1195,3 +1195,16 @@ number is not here until the user has accepted it.
 - **Fix:** It divides and rounds up, and refuses only -2^63 by -1.
 - **Evidence:** bounds::ceil_div_of_the_least_integer failed before and passes. One case of
   golden.rs asserted the refusal of -2^63 by 1; it asserts that by -1 now.
+
+## 95. a dataset's projection walked every file of one size, and called it the walk of the ops.
+
+- **Where:** runner/aeiou/src/{project,eval,lower,main,dryrun}.rs, runner/REFERENCE.md
+- **Found by:** Dry runs of a dataset of 2^40 samples of one size.
+- **Defect:** The projection summed every file even where one size was given, and the dry run
+  called it walking ops while aeiou run said nothing; a run whose constraint had read the
+  projections summed them again after the run.
+- **Fix:** One size is a product; drawn sizes are still summed one by one, under a line of their
+  own every 10 s; a model's projections are summed once.
+- **Evidence:** 2^40 files of one size: no end in 15 s before, 7 ms after. 1.5e9 lognormal files
+  print 'summing the sizes of dataset `d`, 10 s, 132998144 of 1500000000 so far'. Two tests of
+  bounds.rs.

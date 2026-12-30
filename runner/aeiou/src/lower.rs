@@ -186,6 +186,7 @@ impl Folder<'_> {
             param_dists: Default::default(),
             traces: Default::default(),
             writers: Default::default(),
+            projected: Default::default(),
         };
         let mut vm = crate::vm::Vm::new(&stub, "static", 0, self.cfg.replicas.max(1));
         match vm.eval_value(&e).ok()? {

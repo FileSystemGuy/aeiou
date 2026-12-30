@@ -111,11 +111,17 @@ pub struct Progress(Option<(std::sync::mpsc::Sender<()>, std::thread::JoinHandle
 
 impl Progress {
     pub fn start(every: Duration, say: impl Fn(&str) + Send + 'static) -> Progress {
+        let from = WALKED.load(Ordering::Relaxed);
+        Progress::of(every, move |s| format!("walking, {s} s, {} ops so far", WALKED.load(Ordering::Relaxed) - from), say)
+    }
+
+    /// The same of other work, `line` what it says after so many seconds.
+    pub fn of(every: Duration, line: impl Fn(u64) -> String + Send + 'static, say: impl Fn(&str) + Send + 'static) -> Progress {
         let (done, wait) = std::sync::mpsc::channel::<()>();
-        let (from, t0) = (WALKED.load(Ordering::Relaxed), Instant::now());
+        let t0 = Instant::now();
         let told = std::thread::spawn(move || {
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(every) {
-                say(&format!("walking, {} s, {} ops so far", t0.elapsed().as_secs(), WALKED.load(Ordering::Relaxed) - from));
+                say(&line(t0.elapsed().as_secs()));
             }
         });
         Progress(Some((done, told)))
