@@ -395,3 +395,15 @@ user has accepted it.
 - **Fix:** Not when every dataset and namespace has an endpoint; an abstract with a `trace` is
   still held to it.
 - **Evidence:** Refused before, by hand on the old build; a new test passes after.
+
+## 40. Two test MinIOs started at once could share one port and answer for each other
+
+- **Where:** `runner/aeiou/tests/object.rs`, `capture_requests.rs`;
+  `builder/tests/test_object.py`.
+- **Found by:** The CI flake SignatureDoesNotMatch of
+  `a_failed_run_leaves_no_upload_on_the_store`.
+- **Defect:** Two servers that begin within 30 ms on one port both stay up, and the kernel
+  shares connections between them: half the requests get that answer.
+- **Fix:** Each server has a loopback address of its own, across processes.
+- **Evidence:** Servers started at once fail before, 20 of 20 answer after. That this was CI's
+  cause is probable, not proven.

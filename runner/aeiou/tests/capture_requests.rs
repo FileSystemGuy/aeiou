@@ -128,7 +128,6 @@ fn object_requests_over_http_are_recorded_with_their_responses_and_never_a_secre
 
     let (head, reqs) = requests(&out);
     assert_eq!((head["aeiou_requests"].as_u64(), head["requests"].as_u64()), (Some(1), Some(2)));
-    let port = m.url.rsplit(':').next().unwrap();
     // by method, not position: the requests are in the order of their wall-clock starts, and a
     // host whose clock is stepped (WSL2 follows its host's) can put the second curl's first
     let get = reqs.iter().find(|r| r["method"] == "GET").unwrap_or_else(|| panic!("no GET: {reqs:?}"));
@@ -136,7 +135,7 @@ fn object_requests_over_http_are_recorded_with_their_responses_and_never_a_secre
     assert_eq!((get["method"].as_str(), get["target"].as_str(), get["via"].as_str(), get["status"].as_u64()), (Some("GET"), Some("/bench/obj"), Some("socket"), Some(206)), "{get}");
     assert_eq!(get["request"]["range"], "bytes=0-99", "{get}");
     assert_eq!(get["response"]["content-range"], "bytes 0-99/4096", "{get}");
-    assert_eq!(get["peer"], format!("127.0.0.1:{port}"), "{get}");
+    assert_eq!(get["peer"], m.url.trim_start_matches("http://"), "{get}");
     assert!(get["end"].as_f64().unwrap() >= get["start"].as_f64().unwrap());
     assert_eq!(headr["status"].as_u64(), Some(200), "{headr}");
     assert!(headr["pid"] != get["pid"], "two curls, two processes");

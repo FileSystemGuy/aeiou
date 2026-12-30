@@ -49,7 +49,7 @@ fn object_variant(example: &str, names: &[&str], dir: &Path) -> PathBuf {
     p
 }
 
-/// A MinIO server on a free port with a directory of its own, killed when dropped.
+/// A MinIO server on an address of its own and a free port of it, with a directory of its own, killed when dropped.
 pub(crate) struct Minio {
     child: Child,
     pub(crate) url: String,
@@ -64,28 +64,46 @@ impl Drop for Minio {
     }
 }
 
+/// The loopback address of one server, no other's: the process's id in its last two bytes and
+/// a count of the process's in its second, so apart from every server of another test's process
+/// (nextest runs one a test) but one 65,536 ids away, and from this one's. A free port alone is
+/// not enough: two servers can draw one, and started within some 50 ms of each other both stay
+/// up on it (`servers_started_at_once_answer_their_own`).
+fn server_address() -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (n, pid) = (N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::process::id());
+    format!("127.{}.{}.{}", 1 + n % 254, pid >> 8 & 255, pid & 255)
+}
+
+/// A MinIO server at `address` and `port`, its console on a port of its own, not yet up.
+fn start_minio(bin: &std::ffi::OsStr, address: &str, port: u16, secret: String) -> Minio {
+    let dir = tmpdir("minio");
+    let child = Command::new(bin)
+        .args(["server", dir.to_str().unwrap(), "--address", &format!("{address}:{port}"), "--console-address", &format!("{address}:0"), "--quiet"])
+        .env("MINIO_ROOT_USER", USER)
+        .env("MINIO_ROOT_PASSWORD", &secret)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("starting MinIO");
+    Minio { child, url: format!("http://{address}:{port}"), secret, _dir: dir }
+}
+
 pub(crate) fn minio(test: &str) -> Minio {
     let Some(bin) = std::env::var_os("TEST_MINIO_BIN") else {
         panic!("{test}: TEST_MINIO_BIN is not set: it names a MinIO server binary, the pinned release .github/workflows/ci.yml downloads (runner/REFERENCE.md §16)");
     };
-    // the free port is released before MinIO binds it, so a test starting beside this one can
-    // take it first: MinIO then exits, and is started again on another port. A PUT that the
+    // the free port is released before MinIO binds it, so another program can take it first (no
+    // other test's server: `server_address`): MinIO then exits, and is started again on another
+    // port. A PUT that the
     // server carried out but whose answer was lost under load is answered 409 when retried:
     // the bucket is there, and with a secret of its own the server can only be this one
     let mut exits = Vec::new();
     for _ in 0..5 {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let dir = tmpdir("minio");
+        let address = server_address();
+        let port = TcpListener::bind((address.as_str(), 0)).unwrap().local_addr().unwrap().port();
         let secret = format!("aeiou-secret-{}-{}", std::process::id(), SERVERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let child = Command::new(&bin)
-            .args(["server", dir.to_str().unwrap(), "--address", &format!("127.0.0.1:{port}"), "--console-address", "127.0.0.1:0", "--quiet"])
-            .env("MINIO_ROOT_USER", USER)
-            .env("MINIO_ROOT_PASSWORD", &secret)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("starting MinIO");
-        let mut m = Minio { child, url: format!("http://127.0.0.1:{port}"), secret, _dir: dir };
+        let mut m = start_minio(&bin, &address, port, secret);
         let t0 = Instant::now();
         loop {
             let code = Command::new("curl")
@@ -1594,4 +1612,36 @@ fn a_report_names_the_server_of_its_objects() {
     assert!(out.contains(&format!("  server {}  region us-east-1", m.url)), "{out}");
     let e = &res.json()["options"]["endpoints"][0];
     assert_eq!((e["uri"].as_str(), e["server"].as_str(), e["region"].as_str()), (Some("s3://bench/server"), Some(m.url.as_str()), Some("us-east-1")), "{e}");
+}
+
+/// Two servers started at once never answer for each other: MinIO looks at its port and then
+/// binds it shared, so two started together on one port both stay up and the kernel deals them
+/// the connections, half of one's requests refused (403) by the other. Each has an address of
+/// its own (`server_address`), so the port may be the same one.
+#[test]
+fn servers_started_at_once_answer_their_own() {
+    let bin = std::env::var_os("TEST_MINIO_BIN").expect("TEST_MINIO_BIN");
+    let (a, b) = (server_address(), server_address());
+    let port = TcpListener::bind((a.as_str(), 0)).unwrap().local_addr().unwrap().port();
+    let servers: Vec<Minio> = [a, b].iter().enumerate().map(|(i, at)| start_minio(&bin, at, port, format!("aeiou-secret-of-{i}"))).collect();
+    let code = |m: &Minio, method: &str| {
+        let o = Command::new("curl")
+            .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "--aws-sigv4", "aws:amz:us-east-1:s3", "--user", &format!("{USER}:{}", m.secret), "-X", method])
+            .arg(format!("{}/bench", m.url))
+            .env_remove("http_proxy")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    for m in &servers {
+        let t0 = Instant::now();
+        while !matches!(code(m, "PUT").as_str(), "200" | "409") {
+            assert!(t0.elapsed() < Duration::from_secs(30), "MinIO did not come up at {}", m.url);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    for m in &servers {
+        let got: Vec<String> = (0..20).map(|_| code(m, "GET")).collect();
+        assert!(got.iter().all(|c| c == "200"), "{}: {got:?}", m.url);
+    }
 }

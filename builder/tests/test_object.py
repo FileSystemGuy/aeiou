@@ -5,6 +5,7 @@ the manifest the same dataset id; and `aeiou run` (built with the cargo feature 
 reading the bucket to the dry run's fingerprint. The server is the binary `TEST_MINIO_BIN`
 names, started on a free port with a directory of its own, as `runner/aeiou/tests/object.rs`
 starts it; the tests that need it are skipped, saying so, when it is unset."""
+import itertools
 import json
 import os
 import pathlib
@@ -67,16 +68,25 @@ def dataset_names(name):
     return list(json.loads(ast_path(name).read_text())["datasets"])
 
 
+def server_address(n=itertools.count()):
+    """A loopback address no other test process's server has, nor another of this one's: the
+    process's id in its last two bytes, a count in its second. Two MinIOs started at once on one
+    port both stay up and share its connections (runner/aeiou/tests/object.rs, the same rule)."""
+    pid = os.getpid()
+    return f"127.{1 + next(n) % 254}.{pid >> 8 & 255}.{pid & 255}"
+
+
 class Minio:
     def __init__(self, tmp):
         bin_ = os.environ["TEST_MINIO_BIN"]
         with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
+            host = server_address()
+            s.bind((host, 0))
             port = s.getsockname()[1]
-        self.url = f"http://127.0.0.1:{port}"
+        self.url = f"http://{host}:{port}"
         env = {**os.environ, "MINIO_ROOT_USER": USER, "MINIO_ROOT_PASSWORD": SECRET}
-        self.proc = subprocess.Popen([bin_, "server", str(tmp / "minio"), "--address", f"127.0.0.1:{port}",
-                                      "--console-address", "127.0.0.1:0", "--quiet"], env=env,
+        self.proc = subprocess.Popen([bin_, "server", str(tmp / "minio"), "--address", f"{host}:{port}",
+                                      "--console-address", f"{host}:0", "--quiet"], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 30
         while self.curl("-X", "PUT", f"{self.url}/bench").returncode != 0:

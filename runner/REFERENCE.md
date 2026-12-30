@@ -3671,8 +3671,9 @@ MiB samples (three parts each) whose bytes equal the POSIX writer's files of the
 read back to the dry run's fingerprint under `sync`, `posix-aio`, `mmap`, `io_uring`, and
 `libaio`; the listing walk and directory `stat`s of `file_per_sample` over four prefixes of
 1,300 objects, with its header reads past every object's end, under `sync` and `io_uring`;
-and the refusals, which need no server. The tests that need one start MinIO from the binary `TEST_MINIO_BIN` names, on a free port with a
-directory of their own, and create the bucket with `curl --aws-sigv4`; they fail, naming
+and the refusals, which need no server. The tests that need one start MinIO from the binary `TEST_MINIO_BIN` names, on a free port of a loopback address no other test's
+server has (`server_address`; 2026-12-29, RC3: two MinIOs started at once on one port both stay
+up and share its connections) with a directory of their own, and create the bucket with `curl --aws-sigv4`; they fail, naming
 it, when it is unset (a Rust test has no skipped state; `DESIGN_REVIEW.md` §3.75 item iv). CI's `runner-tests` job (every test of the runner, since `object` became a default feature,
 2026-10-16) and its `runner-object` job download the last MinIO release that
 has binaries (`RELEASE.2025-09-07T16-13-09Z`; the project stopped publishing them and archived
