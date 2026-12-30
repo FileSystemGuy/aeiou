@@ -1142,3 +1142,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The unit test failed before and passes after; the two simulated checkpoints with
   short pauses, unsafe in 12 of 12 seeds before, are undecided, and the six others are
   unchanged.
+
+## 96. One accented key ended the digest's interview
+
+- **Where:** runner/aeiou/src/interview.rs, Terminal::ask
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract: the
+  interview driven on a pseudo-terminal.
+- **Defect:** A line that is not UTF-8 was read as the end of the input: the interview stopped
+  with its questions unasked and wrote the answers so far.
+- **Fix:** The line is said to be no text, and the question is asked again.
+- **Evidence:** On a pseudo-terminal, a bad line and then 30: one answer kept and the interview
+  over before; asked again and both answers kept after. A unit test holds it.

@@ -55,12 +55,26 @@ impl Console for Terminal {
     }
 
     fn ask(&mut self, prompt: &str) -> Option<String> {
-        crate::eprint_or_drop!("{prompt}");
-        let _ = std::io::stderr().flush();
-        let mut line = String::new();
-        match std::io::stdin().lock().read_line(&mut line) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(line.strip_suffix('\n').unwrap_or(&line).to_string()),
+        answer(&mut std::io::stdin().lock(), &mut || {
+            crate::eprint_or_drop!("{prompt}");
+            let _ = std::io::stderr().flush();
+        })
+    }
+}
+
+/// The next line of `from`, `prompt` said before it, and again after a line that is not UTF-8
+/// (RC5: a key of a terminal in another encoding read as the end of the input, and ended the
+/// interview with what was left unasked).
+fn answer(from: &mut dyn BufRead, prompt: &mut dyn FnMut()) -> Option<String> {
+    loop {
+        prompt();
+        let mut line = vec![];
+        if matches!(from.read_until(b'\n', &mut line), Ok(0) | Err(_)) {
+            return None;
+        }
+        match std::str::from_utf8(line.strip_suffix(b"\n").unwrap_or(&line)) {
+            Ok(l) => return Some(l.to_string()),
+            Err(_) => crate::eprintln_or_drop!("  not UTF-8 text; again"),
         }
     }
 }
@@ -329,5 +343,17 @@ pub fn read_answers(path: &str) -> Result<(Value, Vec<Value>)> {
     match doc.get("answers").and_then(Value::as_array) {
         Some(a) if a.iter().all(Value::is_object) => Ok((doc.clone(), a.clone())),
         _ => Err(anyhow!("{path}: answers must be a list of objects")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_line_that_is_no_text_is_asked_for_again() {
+        let mut asked = 0;
+        let mut from: &[u8] = b"caf\xe9\n2\nlast";
+        let mut ask = || super::answer(&mut from, &mut || asked += 1);
+        assert_eq!((ask().as_deref(), ask().as_deref(), ask()), (Some("2"), Some("last"), None));
+        assert_eq!(asked, 4);
     }
 }
