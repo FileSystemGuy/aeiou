@@ -1947,8 +1947,11 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
 - **Buffers** are a pool of 4 KiB-aligned chunks per loop, one per op in flight, returned to
   the back of a FIFO and reused only once the pool holds `--buffer-mib`, so successive
   copies land in different memory (`NAPKIN_MATH.md` §2.2); a new chunk is faulted in when it
-  is allocated, and the op's clock starts once it has its chunk. Memory is (ops in flight) ×
-  (op size), what any `io_uring` loader needs. An SQE's length is 32 bits, so a read or write
+  is allocated, and the op's clock starts once it has its chunk. Memory is `--buffer-mib` a
+  loop and (ops in flight) × (op size), what any `io_uring` loader needs: a chunk serves any op
+  it holds, and where no free one does, free ones are given back until the pool is under
+  `--buffer-mib` again (2026-12-29, RC2: a chunk served its own size alone and was never given
+  back, so 400 reads of 400 sizes held 1.9 GiB, where `sync` held 27 MiB). An SQE's length is 32 bits, so a read or write
   is issued at no more than `MAX_RW_COUNT` (`INT_MAX` rounded down to a page), the most the
   kernel moves in one `pread`, `pwrite`, or AIO request: an op over it moves what it moves
   under `sync`, never its length modulo 4 GiB (2026-10-14). A loop that ends with requests

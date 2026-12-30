@@ -1440,3 +1440,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** An op was stamped 100 µs before it was handed over before; at it after. Such
   runs report lower latencies than v0.10.0's. A completion that lands while the loop is busy is
   still seen late, and the reference says so.
+
+## 137. The event loops' buffer pool kept a buffer of every size it had ever used
+
+- **Where:** `runner/aeiou/src/uring.rs`, `Pool`.
+- **Found by:** Review of the pool.
+- **Defect:** A freed buffer served its own size alone and was never given back, past
+  `--buffer-mib`.
+- **Fix:** An op takes the smallest free buffer that holds it, and free ones are given back
+  above the target.
+- **Evidence:** 400 reads of 400 sizes held 1.89 GiB before and 19 MiB after.

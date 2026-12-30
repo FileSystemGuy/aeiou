@@ -46,7 +46,7 @@
 //! in `aio.rs`.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -219,25 +219,42 @@ pub(crate) struct Chunk {
     size: usize,
 }
 
-/// Aligned buffers, one per op in flight. Freed chunks go to the back of their size's queue
-/// and are reused only once the pool holds `target` bytes, so successive I/Os land in
-/// different memory the way a loader's copies do (`NAPKIN_MATH.md` §2.2).
+/// Aligned buffers, one per op in flight. A freed chunk goes behind the others of its size and
+/// is reused only once the pool holds `target` bytes, so successive I/Os land in different
+/// memory the way a loader's copies do (`NAPKIN_MATH.md` §2.2). At the target an op takes the
+/// smallest free chunk that holds it, and where none does, free chunks are given back until the
+/// pool is under its target again: it holds the target and the ops in flight, whatever their
+/// sizes (2026-12-29, RC2: a chunk served its own size alone and was never given back).
 pub(crate) struct Pool {
-    free: HashMap<usize, VecDeque<Chunk>>,
+    /// By size, each size's in the order they were freed; no size without a chunk.
+    free: BTreeMap<usize, VecDeque<*mut u8>>,
     total: usize,
     target: usize,
 }
 
 impl Pool {
     pub(crate) fn new(target: usize) -> Self {
-        Pool { free: HashMap::new(), total: 0, target }
+        Pool { free: BTreeMap::new(), total: 0, target }
     }
 
     pub(crate) fn get(&mut self, len: usize) -> std::io::Result<Chunk> {
         let size = (len.max(1) + ALIGN - 1) / ALIGN * ALIGN;
         if self.total >= self.target {
-            if let Some(c) = self.free.get_mut(&size).and_then(|q| q.pop_front()) {
-                return Ok(c);
+            if let Some((&size, q)) = self.free.range_mut(size..).next() {
+                let ptr = q.pop_front().expect("no size without a chunk");
+                if q.is_empty() {
+                    self.free.remove(&size);
+                }
+                return Ok(Chunk { ptr, size });
+            }
+            while self.total >= self.target {
+                let Some(mut e) = self.free.first_entry() else { break };
+                let size = *e.key();
+                let ptr = e.get_mut().pop_front().expect("no size without a chunk");
+                if e.get().is_empty() {
+                    e.remove();
+                }
+                self.release(ptr, size);
             }
         }
         let layout = std::alloc::Layout::from_size_align(size, ALIGN).map_err(|_| crate::run::alloc_failed(size))?;
@@ -251,17 +268,20 @@ impl Pool {
     }
 
     pub(crate) fn put(&mut self, c: Chunk) {
-        self.free.entry(c.size).or_default().push_back(c);
+        self.free.entry(c.size).or_default().push_back(c.ptr);
+    }
+
+    fn release(&mut self, ptr: *mut u8, size: usize) {
+        self.total -= size;
+        // SAFETY: a chunk of this pool, allocated with this layout, and in no op's hands
+        unsafe { std::alloc::dealloc(ptr, std::alloc::Layout::from_size_align(size, ALIGN).unwrap()) };
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        for (_, q) in self.free.drain() {
-            for c in q {
-                let layout = std::alloc::Layout::from_size_align(c.size, ALIGN).unwrap();
-                unsafe { std::alloc::dealloc(c.ptr, layout) };
-            }
+        while let Some((size, q)) = self.free.pop_first() {
+            q.into_iter().for_each(|ptr| self.release(ptr, size));
         }
     }
 }
@@ -2402,7 +2422,7 @@ impl<E: Engine> Loop<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{rw_len, Engine, Issued, TaskIo, WaitIo};
+    use super::{rw_len, Engine, Issued, Pool, TaskIo, WaitIo};
     use crate::run::Shared;
     use crate::vm::{Op, OpKind};
     use anyhow::Result;
@@ -2593,5 +2613,42 @@ mod tests {
         let h = sh.stats.lock().unwrap().lat[&OpKind::Stat].clone();
         assert_eq!(h.count, 4);
         assert!(h.max <= since.as_nanos() as u64, "an op of {} ns, handed over {since:?} before the loop's end", h.max);
+    }
+
+    /// Ops of many sizes, one in flight, keep the pool at its target and one op more, and a
+    /// chunk freed serves a smaller op (RC2 review: a chunk was reused for its own size alone and
+    /// never freed, so 400 reads of 400 sizes held 400 buffers, 1.9 GiB where `sync` held 27 MiB).
+    /// One size rotates through the pool as before.
+    #[test]
+    fn a_pool_of_many_sizes_stays_at_its_target() {
+        let (target, base) = (1usize << 20, 256usize << 10);
+        for up in [true, false] {
+            let mut p = Pool::new(target);
+            for j in 0..400usize {
+                let len = base + 4096 * if up { j } else { 399 - j };
+                let c = p.get(len).unwrap();
+                assert!(c.size >= len, "{len} bytes in a chunk of {}", c.size);
+                assert!(p.total <= target + c.size, "{} bytes held after {} sizes (target {target})", p.total, j + 1);
+                p.put(c);
+            }
+        }
+        // ops in flight are never freed under them, and what they hold is given back after
+        let mut p = Pool::new(target);
+        let held: Vec<_> = (0..8).map(|j| p.get(base + 4096 * j).unwrap()).collect();
+        assert!(p.total >= 8 * base);
+        held.into_iter().for_each(|c| p.put(c));
+        let c = p.get(4 * base).unwrap();
+        assert!(p.total <= target + c.size, "{} bytes held", p.total);
+        p.put(c);
+        // one size: every chunk of the target used in turn before one is used again
+        let mut p = Pool::new(target);
+        let mut seen: Vec<*mut u8> = Vec::new();
+        for _ in 0..8 {
+            let c = p.get(base).unwrap();
+            seen.push(c.ptr);
+            p.put(c);
+        }
+        assert_eq!(seen[..4], seen[4..], "rotated");
+        assert_eq!(seen[..4].iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "through four chunks");
     }
 }
