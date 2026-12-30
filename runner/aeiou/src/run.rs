@@ -865,6 +865,13 @@ pub fn lateness_failure(s: &Stats) -> Option<String> {
 }
 
 impl Stats {
+    /// A write's bytes made: `bytes` in `ns`.
+    pub(crate) fn filled(&mut self, ns: u64, bytes: u64) {
+        self.fill_ns += ns;
+        self.fill_each.add(ns);
+        self.fill_bytes += bytes;
+    }
+
     /// What a timeline's executor measured, this actor's.
     pub(crate) fn add_timeline(&mut self, x: &crate::exec::Stats) {
         self.edge_waits += x.edge_waits;
@@ -2055,10 +2062,6 @@ thread_local! {
 ///
 /// A write's bytes are `wb`, made before the op's clock starts (`write_bytes`).
 pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState, rbuf: &mut Ring, wb: &[u8], op: &Op) -> std::io::Result<i64> {
-    // a path in an object store is the object engine's, whatever the run's API
-    if let Some((store, rest)) = sh.opts.endpoints.object(op.path) {
-        return crate::object::issue(&store, rest, sh, a, rbuf, op);
-    }
     // a path built into this thread's buffer for the one call that takes it (A4: no allocation)
     let full = |rel: &str, f: &mut dyn FnMut(&std::ffi::CStr) -> std::io::Result<i64>| -> std::io::Result<i64> {
         C_PATH.with(|b| {
@@ -2262,7 +2265,14 @@ pub(crate) fn issue_timed(be: &mut dyn Backend, sh: &Shared, a: &mut ActorState,
     }
     // a write's bytes are made before its clock starts: the time is the call's, the making
     // aeiou's, counted apart (A4)
-    let wb: &[u8] = if op.kind == OpKind::Write && sh.opts.endpoints.object(op.path).is_none() {
+    // a path in an object store is the object engine's, whatever the run's API
+    if let Some((store, rest)) = sh.opts.endpoints.object(op.path) {
+        let made = (op.kind == OpKind::Write).then(|| crate::object::make(a, op));
+        let t = Instant::now();
+        let r = crate::object::issue(&store, rest, sh, a, rbuf, made, op);
+        return (r, t.elapsed().as_nanos() as u64);
+    }
+    let wb: &[u8] = if op.kind == OpKind::Write {
         match write_bytes(sh, a, wbuf, op) {
             Ok(b) => b,
             Err(e) => return (Err(e), 0),
@@ -2294,10 +2304,7 @@ fn write_bytes<'b>(sh: &Shared, a: &mut ActorState, wbuf: &'b mut Ring, op: &'b 
 pub(crate) fn fill(a: &mut ActorState, op: &Op, buf: &mut [u8]) {
     let t = Instant::now();
     make(a, op, buf);
-    let ns = t.elapsed().as_nanos() as u64;
-    a.st.fill_ns += ns;
-    a.st.fill_each.add(ns);
-    a.st.fill_bytes += buf.len() as u64;
+    a.st.filled(t.elapsed().as_nanos() as u64, buf.len() as u64);
 }
 
 fn make(a: &mut ActorState, op: &Op, buf: &mut [u8]) {

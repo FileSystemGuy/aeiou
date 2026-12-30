@@ -32,8 +32,8 @@
 //!
 //! **Threads.** One multi-thread tokio runtime per process, built on the first object call
 //! with `--object-threads` workers (`set_threads`), parked until the process exits. An op is
-//! begun on the actor's thread (`start`: what is local, the payload of a write, the actor's
-//! tables) and what it sends is a future that owns what it needs; its answer is settled on
+//! begun on the actor's thread (`make`: a write's payload, before the op's clock; `start`: what
+//! is local, the actor's tables) and what it sends is a future that owns what it needs; its answer is settled on
 //! the actor's thread again (`settle`). Under `--s3 blocking` the actor's thread runs the
 //! future with `Handle::block_on` (`issue`), so the request is built and signed there and the
 //! workers drive the connections; under `--s3 async` an event loop (`uring.rs`: one of
@@ -131,7 +131,7 @@ impl Handle {
     }
 }
 
-pub use imp::{block, quiesce, reserve, set_threads, spawn, threads, Reader, Spawned, Store, Upload};
+pub use imp::{block, quiesce, reserve, set_threads, spawn, threads, Parts, Reader, Spawned, Store, Upload};
 
 /// The requests of the process's engine that the store or the connection failed in a way
 /// `object_store` sends again (`runner/REFERENCE.md` §16, *Timeouts and retries*), by cause:
@@ -218,19 +218,62 @@ fn busy(op: &crate::vm::Op) -> io::Error {
 /// Issue `op`, whose path lives at `rest` of `store`, on the actor's thread, waiting for
 /// what it sends (a thread-per-actor API); `Ok(n)` is what the op returned, as from
 /// `run::issue_blocking`.
-pub(crate) fn issue(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a: &mut crate::run::ActorState, rbuf: &mut crate::run::Ring, op: &crate::vm::Op) -> io::Result<i64> {
+pub(crate) fn issue(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a: &mut crate::run::ActorState, rbuf: &mut crate::run::Ring, made: Option<io::Result<Made>>, op: &crate::vm::Op) -> io::Result<i64> {
     let sink = if op.kind == crate::vm::OpKind::Read { Some(Sink::Lent(rbuf.slice(op.issue_len() as usize)?)) } else { None };
-    match start(store, rest, sh, a, op, sink) {
+    match start(store, rest, sh, a, op, sink, made) {
         Step::Done(r) => r,
         Step::Send(f) => settle(a, op, block(f)).0,
+    }
+}
+
+/// A write whose bytes are made: its handle, the upload taken from it, and the parts the bytes
+/// filled, to send.
+pub(crate) struct Made {
+    file: Arc<crate::backend::OpenFile>,
+    up: Upload,
+    parts: Parts,
+}
+
+/// Make the bytes of `op`, a write, in the part buffers of its upload, for `start`: before the
+/// op's clock, and counted, as a POSIX write's are (`run::fill`; 2026-12-29, RC3 review: they
+/// were made inside the write's latency). A write that fills parts fills them all here, before
+/// the first is sent. An error is the op's, and leaves the upload as it was.
+pub(crate) fn make(a: &mut crate::run::ActorState, op: &crate::vm::Op) -> io::Result<Made> {
+    let file = a.fd(op.path)?;
+    let Some(cell) = file.as_object().and_then(|h| h.upload.as_ref()) else {
+        return Err(io::Error::from_raw_os_error(libc::EBADF));
+    };
+    let Some(mut up) = cell.lock().unwrap().take() else { return Err(busy(op)) };
+    let seed = crate::payload::object_seed(op.seed, op.path);
+    let written = up.written();
+    let mut ns = 0;
+    let filler = &mut a.filler;
+    let parts = up.fill(op.offset as u64, op.len as u64, &mut |at, b| {
+        let t = std::time::Instant::now();
+        filler.fill_range(|blk| crate::payload::block_seed(seed, 0, blk), at, b);
+        ns += t.elapsed().as_nanos() as u64;
+    });
+    match parts {
+        Ok(parts) => {
+            a.st.filled(ns, op.len as u64);
+            Ok(Made { file, up, parts })
+        }
+        Err(e) => {
+            *cell.lock().unwrap() = Some(up);
+            Err(if e.raw_os_error() == Some(libc::ESPIPE) {
+                error(libc::ESPIPE, format!("write {} at {}: the object has {written} bytes written; an upload is written in order from 0 (V18)", op.path, op.offset))
+            } else {
+                e
+            })
+        }
     }
 }
 
 /// Begin `op`, whose path lives at `rest` of `store`, the object engine's way (see the module
 /// comment): what is local is done here, on the actor's thread, and what goes to the store
 /// is the future returned, which holds no reference to the actor (`sink`, a read's buffer,
-/// aside). The future's answer is `settle`d on the actor's thread.
-pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a: &mut crate::run::ActorState, op: &crate::vm::Op, sink: Option<Sink<'a>>) -> Step<'a> {
+/// aside). The future's answer is `settle`d on the actor's thread. A write comes `made`.
+pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a: &mut crate::run::ActorState, op: &crate::vm::Op, sink: Option<Sink<'a>>, made: Option<io::Result<Made>>) -> Step<'a> {
     use crate::ast::OpenFlag;
     use crate::vm::OpKind;
     let refused = |what: &str| Step::Done(Err(error(libc::EOPNOTSUPP, format!("{} {}: {what} has no object form (V18, DESIGN_REVIEW.md §3.65)", op.kind.name(), op.path))));
@@ -295,33 +338,18 @@ pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Share
             }))
         }
         OpKind::Write => {
-            let f = fd!();
-            let Some(cell) = f.as_object().and_then(|h| h.upload.as_ref()) else {
-                return Step::Done(Err(io::Error::from_raw_os_error(libc::EBADF)));
+            let Made { file, mut up, parts } = match made.expect("a write is begun with its bytes made") {
+                Ok(m) => m,
+                Err(e) => return Step::Done(Err(e)),
             };
-            let Some(mut up) = cell.lock().unwrap().take() else { return Step::Done(Err(busy(op))) };
-            let seed = crate::payload::object_seed(op.seed, op.path);
-            let filler = &mut a.filler;
-            let written = up.written();
-            let parts = up.fill(op.offset as u64, op.len as u64, &mut |at, b| filler.fill_range(|blk| crate::payload::block_seed(seed, 0, blk), at, b));
-            match parts {
-                Ok(parts) if !parts.is_empty() => {
-                    let len = op.len;
-                    let file = f.clone();
-                    Step::Send(Box::pin(async move {
-                        let r = up.send(parts).await.map(|_| len);
-                        Answer::Wrote(file, up, r)
-                    }))
-                }
-                r => {
-                    *cell.lock().unwrap() = Some(up);
-                    Step::Done(match r {
-                        Ok(_) => Ok(op.len),
-                        Err(e) if e.raw_os_error() == Some(libc::ESPIPE) => Err(error(libc::ESPIPE, format!("write {} at {}: the object has {written} bytes written; an upload is written in order from 0 (V18)", op.path, op.offset))),
-                        Err(e) => Err(e),
-                    })
-                }
+            let len = op.len;
+            if parts.is_empty() {
+                return Step::Done(settle(a, op, Answer::Wrote(file, up, Ok(len))).0);
             }
+            Step::Send(Box::pin(async move {
+                let r = up.send(parts).await.map(|_| len);
+                Answer::Wrote(file, up, r)
+            }))
         }
         OpKind::Lseek | OpKind::Fadvise | OpKind::Fsync | OpKind::Fdatasync => Step::Done(a.fd(op.path).map(|_| 0)),
         OpKind::Ioctl => {

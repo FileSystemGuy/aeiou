@@ -980,8 +980,10 @@ impl Objects {
         if op.kind == OpKind::Write {
             crate::object::reserve(op.len as u64);
         }
+        // and a write's bytes made, as on POSIX (`run::issue_timed`)
+        let made = (op.kind == OpKind::Write).then(|| crate::object::make(&mut t.a, op));
         t.started = Instant::now();
-        match crate::object::start(store, rest, sh, &mut t.a, op, sink) {
+        match crate::object::start(store, rest, sh, &mut t.a, op, sink, made) {
             Step::Done(r) => Issued::Done(r, t.started.elapsed().as_nanos() as u64),
             Step::Send(f) => {
                 let (done, efd, id) = (self.done.clone(), self.efd.clone(), t.id);

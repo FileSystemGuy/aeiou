@@ -329,3 +329,14 @@ user has accepted it.
   why; the same for an error inside a 200.
 - **Fix:** Both are counted retries, by kind.
 - **Evidence:** `object retries 0` before, `1 (body x1)` after.
+
+## 33. An object write's latency held the making of its bytes
+
+- **Where:** `runner/aeiou/src/object.rs`, `make`, `start`; `run.rs`, `uring.rs`.
+- **Found by:** Review of the object engine against a real MinIO: writes that send nothing
+  timed.
+- **Defect:** About 0.24 ms a MiB of aeiou's own work was in the PUT's latency, though it is
+  outside it on POSIX and REFERENCE §12 said so of every backend.
+- **Fix:** The bytes are made before the clock starts, and counted.
+- **Evidence:** Such a write of 1 MiB: 232 us before, 1 us after. That a group's lateness holds
+  it was read, not tested, on S3.

@@ -1435,3 +1435,30 @@ fn a_body_that_breaks_off_or_holds_an_error_is_a_counted_retry() {
     assert!(out.lines().any(|l| l == "object retries 1  (200 SlowDown ×1)"), "{out}");
     assert!(curl(&m, "/bench/copy/f1", &["-I"]).status.success());
 }
+
+/// The bytes of an object's writes are made before each write's clock, and counted, as a POSIX
+/// write's are: they were made inside it, and in no number (RC3 review).
+#[test]
+fn an_objects_bytes_are_made_before_its_writes_clocks_and_counted() {
+    let m = minio("an_objects_bytes_are_made_before_its_writes_clocks_and_counted");
+    let dir = tmpdir("made");
+    // seven writes that fill no part, so send nothing, then one that fills two and a bit
+    let write = |len: u64| format!(r#"{{"write": {{"file": {{"ref": "f"}}, "len": {len}}}}}"#);
+    let body = format!(
+        r#"{{"open": {{"file": {{"ref": "f"}}, "flags": ["WRONLY", "CREAT", "TRUNC"]}}}}, {}, {}, {{"close": {{"file": {{"ref": "f"}}}}}}"#,
+        vec![write(1 << 20); 7].join(", "),
+        write(10 << 20)
+    );
+    let ast = on_objects(&dir, "made", &body);
+    for s3 in ["blocking", "async"] {
+        let (o, res) = run_at(&m, &m.url, &dir, &ast, s3, &["--replicas", "1", "--s3", s3]);
+        let out = ok(&o);
+        assert!(out.lines().any(|l| l.starts_with("write buffers made: 17.00 MiB in ")), "{out}");
+        let fill = &res.json()["result"]["fill"];
+        assert_eq!((fill["bytes"].as_u64(), fill["each"]["count"].as_u64()), (Some(17 << 20), Some(8)), "{fill}");
+        // the object is the payload whole, whatever parts its writes filled
+        let whole = curl(&m, &format!("/bench/{s3}/f0"), &[]).stdout;
+        assert_eq!(whole.len(), 17 << 20);
+        assert!(whole == curl(&m, "/bench/blocking/f0", &[]).stdout, "--s3 {s3}: other bytes than under blocking");
+    }
+}

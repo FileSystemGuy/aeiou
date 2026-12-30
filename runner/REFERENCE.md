@@ -2754,8 +2754,10 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   the instances: work the application does not do, whose data is already in memory. It is made
   before each write's clock starts on every backend, so no op's latency, `io_ns`, or phase time
   holds it; it stays in the instance's thread time, and so in the host's CPU and a phase's wall
-  time. A content's whole words written as they are make nothing. The object engine's part
-  buffers are filled as they are sent, and not counted. The text report's line: `write buffers
+  time. A content's whole words written as they are make nothing. ~~The object engine's part
+  buffers are filled as they are sent, and not counted.~~ An object's write is no exception
+  (2026-12-29, RC3): its bytes are made in the upload's part buffers before its clock
+  (`object::make`), every part it fills before the first is sent, and counted here. The text report's line: `write buffers
   made: SIZE in TIME (GB/s a thread)`. Since 2026-12-29 `fill.each` is its histogram, a write.
 - **What a load point's run reports (2026-12-04, stage 6 of brief item 83 (i); `DESIGN_REVIEW.md`
   §3.100, P7 (g) and (h), "Stage 6's points").** `identity` gathers in one object what a driver
@@ -3518,7 +3520,7 @@ sample), and `aeiou datagen`.
 |---|---|
 | `open` (read) | none: the handle (`OpenFile::object`) is the store and the key, no descriptor, not counted among the open files |
 | `open` for writing (`WRONLY`, with or without `CREAT`, `TRUNC`) | none: the handle carries an `Upload`, empty; the object is new whatever was at its key (a POSIX `open` without `CREAT` of a missing file would fail; the engine does not ask). `WRONLY` alone begins one (`CREAT` or `TRUNC` without it is refused by V18; 2026-10-15) |
-| `write` at the effective offset | the bytes, made from the payload (`run::fill`'s positional content), appended to the part being filled; a part of `--object-part-mib` that fills goes out before the write returns, the first starting a multipart upload (`CreateMultipartUpload`, `UploadPart`). An offset other than the bytes written so far is `ESPIPE` (V18); a trace that writes an object so, without its line expecting the error (a multipart upload's parts as they came, out of an object log), is refused before the gate, naming the open and the first such write (`trace::check_root`, `OpenInfo::unordered`; 2026-11-02, `FS_API_SWEEP.md` S-29) |
+| `write` at the effective offset | the bytes, made from the payload before the op's clock (`object::make`, the positional content of `run::fill`, counted with it; §12), appended to the part being filled; a part of `--object-part-mib` that fills goes out before the write returns, the first starting a multipart upload (`CreateMultipartUpload`, `UploadPart`). An offset other than the bytes written so far is `ESPIPE` (V18); a trace that writes an object so, without its line expecting the error (a multipart upload's parts as they came, out of an object log), is refused before the gate, naming the open and the first such write (`trace::check_root`, `OpenInfo::unordered`; 2026-11-02, `FS_API_SWEEP.md` S-29) |
 | `close` of a handle opened for writing | one `PUT` of what was written when no part went out (an empty object for no writes), else the last part and `CompleteMultipartUpload`, so the close is a timed op that can carry most of an object's transfer; a sub-actor closing a handle it inherited sends nothing, as it closes no descriptor. An upload dropped unfinished (a failed run) is aborted. V18 refuses an open for writing with no close after it in its body; should an actor still end with an upload unsent, or open its path again, the run fails (`ActorState::unclosed`, 2026-10-15) rather than count an object it never made. A handle whose path was unlinked, or renamed over, while it was open makes no object at its close, as POSIX leaves no file: nothing is sent, or the multipart upload is aborted (2026-10-15; its close once put back the object the `unlink` deleted, which the namespace manifest, dropping unlinked paths, left out) |
 | `read` at the effective offset | one `GET` of `bytes=off-(off+len-1)` streamed into the actor's buffer ring (one copy, from the HTTP client's buffers); a range over the end is a short read, a start at or past it the server's 416, a read of 0 bytes |
 | `access` (contract 0.42) | `HEAD`, as `stat`: `ENOENT` for a missing object, any mode found when it is there (a store has no permissions to ask) |
@@ -3576,8 +3578,8 @@ drive the connections, and an actor has one op in flight, as under `sync`. That 
 API with a thread per actor (`sync`, `posix-aio`, `mmap`, which apply to the `posix` names).
 ~~So a run with an object name ... refuses `io_uring` and `libaio` until a completion on the
 runtime can wake an event loop.~~ *The event-loop bridge (built 2026-10-09):* an op is split
-in three, `object::start` on the actor's thread (what is local: the actor's tables, a write's
-payload into the part, the checks), a future that owns what it sends (the store's client,
+in three, `object::start` on the actor's thread (what is local: the actor's tables, the
+checks; a write's payload goes into the part before it, `object::make`, off the op's clock), a future that owns what it sends (the store's client,
 the key, the parts, a read's buffer), and `object::settle` on the actor's thread with its
 answer (the tables of created and removed paths, the upload back to its handle). A
 thread-per-actor API runs the three in a row (`object::issue`, `block_on`); an event loop
