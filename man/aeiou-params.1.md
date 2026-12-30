@@ -93,7 +93,9 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   Required. The parameter file to write.
 - **--tp** *TP*
 
-  The tensor-parallel degree. Default 8.
+  The tensor-parallel degree. Default 8. A degree that does not divide the split dimension of
+  a tensor (a column split's rows, a row split's columns) is refused with the tensor named:
+  each rank reads one equal slice, so what is left over no rank would read.
 - **--column** *REGEX*
 
   A regex of the tensors split column-parallel. Default: Llama-shaped names.

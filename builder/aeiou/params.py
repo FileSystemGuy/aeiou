@@ -312,7 +312,7 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
     col_re, row_re = re.compile(column), re.compile(row)
     shards = [pathlib.Path(s) for s in shards]
     table = {k: [] for k in ("shard", "off", "bytes", "split", "rows", "row_bytes")}
-    hdr_len, sizes = [], []
+    hdr_len, sizes, uneven = [], [], []
     for s, path in enumerate(shards):
         n, header = read_safetensors_header(path)
         hdr_len.append(n)
@@ -329,6 +329,10 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             if rows < 1 or nbytes % rows:
                 raise BuildError(f"{path.name}: {name}: {nbytes} bytes do not divide into {rows} rows")
             split = "column" if col_re.search(name) else "row" if row_re.search(name) else "full"
+            # the dimension the ranks share: a column split's rows, a row split's columns
+            dim, what = (rows, "rows") if split == "column" and len(shape) >= 2 else (shape[min(1, len(shape) - 1)] if shape else 1, "columns")
+            if split != "full" and dim % tp:
+                uneven.append(f"{path.name}: {name}: {dim} {what}")
             table["shard"].append(s)
             table["off"].append(8 + n + start)
             table["bytes"].append(nbytes)
@@ -337,6 +341,10 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             table["row_bytes"].append(nbytes // rows if split == "row" else nbytes)
     if not table["shard"]:
         raise BuildError("no tensors found")
+    if uneven:                                  # a slice is bytes // tp: what tp does not divide, no rank would read
+        more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
+        raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), whose last bytes no rank would read: "
+                         f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
     return {"shards": len(shards), "shard_bytes": max(sizes), "hdr_len": hdr_len, "tp": tp, **table}
 
 

@@ -269,3 +269,12 @@ user has accepted it.
 - **Defect:** `2500k` was read back as 2,558,525 bytes.
 - **Fix:** IOR's own `-t` in the same file; a rounded size without it is refused.
 - **Evidence:** `2558525 == 2560000` fails before, passes after.
+
+## 27. `aeiou-params safetensors` wrote a table whose tensors `tp` does not divide, without a word
+
+- **Where:** `builder/aeiou/params.py`; `aeiou-params(1)`, `builder/REFERENCE.md`.
+- **Found by:** Looking for siblings of round 1's bugs 155 and 156.
+- **Defect:** The bytes past an even split were then read by no rank.
+- **Fix:** The table is refused, naming the tensor and the dimension. The abstract's own half
+  moves published ids and waits for the user.
+- **Evidence:** Exit 0 before; refused after.

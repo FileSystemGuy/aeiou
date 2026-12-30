@@ -225,6 +225,39 @@ def test_safetensors_table_matches_committed(tmp_path):
     assert t["shard_bytes"] == max(p.stat().st_size for p in shards)
 
 
+def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
+    """A slice is `bytes // tp`, so a dimension `tp` does not divide leaves bytes no rank reads, and starts a column's
+    slice inside a row: refused, each such tensor named with its dimension, and written at a degree that divides."""
+    def shard(tensors):
+        header, off = {}, 0
+        for name, shape in tensors:
+            n = 4
+            for x in shape:
+                n *= x
+            header[name] = {"dtype": "F32", "shape": shape, "data_offsets": [off, off + n]}
+            off += n
+        hj = json.dumps(header).encode()
+        p = tmp_path / "s.safetensors"
+        p.write_bytes(len(hj).to_bytes(8, "little") + hj + bytes(off))
+        return p
+
+    out = tmp_path / "s.params.json"
+
+    def run(tensors, tp):
+        out.unlink(missing_ok=True)
+        return _run(["safetensors", ast_path("safetensors_load"), shard(tensors), "-o", out, "--tp", tp])
+
+    odd = [("model.embed_tokens.weight", [50257, 8]), ("model.layers.0.self_attn.o_proj.weight", [4, 25]), ("model.norm.weight", [25])]
+    r = run(odd, "8")
+    assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
+    assert "model.embed_tokens.weight: 50257 rows" in r.stderr and "model.layers.0.self_attn.o_proj.weight: 25 columns" in r.stderr
+    assert "--tp 8" in r.stderr and "model.norm" not in r.stderr           # a replicated tensor is read whole
+    assert run(odd, "1").returncode == 0
+    # rows that do not divide though their bytes do: 12 rows of 2 F32 at tp 8 are 12 bytes a slice, a row and a half
+    assert run([("lm_head.weight", [12, 2])], "8").returncode == 1
+    assert run([("lm_head.weight", [16, 3]), ("model.layers.0.mlp.down_proj.weight", [3, 16])], "8").returncode == 0
+
+
 # ---- npz ----
 
 def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(tmp_path):

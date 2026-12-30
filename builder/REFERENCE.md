@@ -528,7 +528,8 @@ archive written in memory by the installed NumPy (`DESIGN_REVIEW.md` §3.53, §3
 or distribution); `safetensors` reads real shard headers and emits `safetensors_load`'s tensor
 table (`shard`, `off`, `bytes`, `split`, `rows`, `row_bytes`, `hdr_len`, `shards`,
 `shard_bytes`, `tp`), deciding column- or row-parallel by tensor name (`--column`, `--row`,
-Llama-shaped defaults) and marking the rest replicated. The runner takes the file with
+Llama-shaped defaults) and marking the rest replicated; a `--tp` that does not divide a split
+tensor's dimension is refused with the tensor named (2026-12-29). The runner takes the file with
 `aeiou run --params-file FILE` (repeatable; `--param` still wins). `python -m aeiou.params` is the
 same program.
 
