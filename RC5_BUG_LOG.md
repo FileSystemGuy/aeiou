@@ -1087,3 +1087,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The unit test failed before and passes after. Zigzags and scans in turn over 9
   to 40 files: called a shuffle 100 % before, never after; true shuffles: permuted 92 to 98 %,
   undecided otherwise, never other. Two golden digests updated.
+
+## 92. A skew was decided from reads that cannot show one
+
+- **Where:** runner/aeiou/src/digest.rs, Within and within_of; odds.rs
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract:
+  digests of simulated reads, even and skewed.
+- **Defect:** Even reads of four offsets were `skewed` every time, since a tenth of four offsets
+  is one of them and a uniform spread gives it 25 %, not 10 %. A hot tenth taking half of 100
+  reads over 100,000 offsets was `uniform` every time, since no offset was met twice.
+- **Fix:** The uniform share is that of the offsets there are, and each verdict is decided only
+  where the other spread would show the like less than 5 % of the time.
+- **Evidence:** The unit test failed before and passes after. Even reads of 4 offsets skewed 100
+  % before, 0 after; a hot tenth over 100,000 offsets uniform 100 % before, 0 after; at 400
+  reads over up to 1,000 offsets an even spread is still decided. Nine golden digests and one
+  interview updated.

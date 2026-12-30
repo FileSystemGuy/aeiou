@@ -195,6 +195,94 @@ fn poisson_from(rate: f64, c: u64) -> f64 {
     }
 }
 
+/// The skew an even look is weighed against: a tenth of the offsets taking half of the reads,
+/// each of them read `HOT` times the mean, and the rest `COLD`.
+const HOT: f64 = 5.0;
+const COLD: f64 = 0.5 / 0.9;
+
+/// The reads an offset takes, as values and their chances: a Poisson count of `rate`, times
+/// `weight`, its 0 left out; past 100 a normal's, on a grid.
+fn counts_at(rate: f64, weight: f64, out: &mut Vec<(f64, f64)>) {
+    if rate > 100.0 {
+        let sd = rate.sqrt();
+        out.extend((-60..=60).map(|i| {
+            let z = i as f64 / 10.0;
+            (rate + z * sd, weight * 0.1 * (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt())
+        }));
+        return;
+    }
+    let mut p = weight * (-rate).exp();
+    for c in 1..=(rate + 12.0 * rate.sqrt() + 20.0) as usize {
+        p *= rate / c as f64;
+        out.push((c as f64, p));
+    }
+}
+
+/// Of `d` offsets whose counts fall so, the mean and the variance of the reads the most read
+/// `top` of them take, all the reads given: the mean over the top part of the counts, and each
+/// offset's part in it beyond what its own count tells.
+fn top_reads(mut counts: Vec<(f64, f64)>, d: f64, top: f64) -> (f64, f64) {
+    counts.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let all: f64 = counts.iter().map(|c| c.1).sum();
+    let part = top / d;
+    let (mut left, mut sum, mut least) = (part, 0.0, 0.0);
+    for &(x, p) in &counts {
+        let p = (p / all).min(left);
+        sum += x * p;
+        left -= p;
+        least = x;
+        if left <= 0.0 {
+            break;
+        }
+    }
+    let mean = |f: &dyn Fn(f64) -> f64| counts.iter().map(|&(x, p)| f(x) * p / all).sum::<f64>();
+    let (mx, my) = (mean(&|x| x), mean(&|x| (x - least).max(0.0)));
+    let (vx, vy) = (mean(&|x| (x - mx).powi(2)), mean(&|x| ((x - least).max(0.0) - my).powi(2)));
+    let xy = mean(&|x| (x - mx) * ((x - least).max(0.0) - my));
+    (d * sum, d * (vy - if vx > 1e-12 { xy * xy / vx } else { 0.0 }).max(0.0))
+}
+
+/// The mean and the variance of the reads the most read `top` of `d` offsets take, of `n` spread
+/// evenly over them: each offset's count a Poisson one, 1 or more, of mean n/d.
+pub(crate) fn top_if_even(n: u64, d: u64, top: u64) -> (f64, f64) {
+    if n <= d {
+        return (top as f64, 0.0);
+    }
+    let m = n as f64 / d as f64;
+    let mut c = vec![];
+    counts_at(if m > 40.0 { m } else { rate_of(m) }, 1.0, &mut c);
+    top_reads(c, d as f64, top as f64)
+}
+
+/// The same were the reads skewed (`HOT`), over the offsets a skewed spread would have met.
+pub(crate) fn top_if_skewed(n: u64, d: u64, top: u64) -> (f64, f64) {
+    if n <= d {
+        return (top as f64, 0.0);
+    }
+    let m = n as f64 / d as f64;
+    let at = |rate: f64| {
+        let mut c = vec![];
+        counts_at(HOT * rate, 0.1, &mut c);
+        counts_at(COLD * rate, 0.9, &mut c);
+        c
+    };
+    // the rate whose counts, those of 0 left out, have this mean
+    let (mut lo, mut hi) = (0.0, m);
+    for _ in 0..50 {
+        let r = 0.5 * (lo + hi);
+        let seen = 0.1 * -f64::exp_m1(-HOT * r) + 0.9 * -f64::exp_m1(-COLD * r);
+        if r / seen < m { lo = r } else { hi = r }
+    }
+    top_reads(at(0.5 * (lo + hi)), d as f64, top as f64)
+}
+
+/// The mean and the variance of how many offsets `n` reads so skewed meet, of `of` there are.
+pub(crate) fn met_if_skewed(n: u64, of: f64) -> (f64, f64) {
+    let r = n as f64 / of;
+    let (hot, cold) = (-f64::exp_m1(-HOT * r), -f64::exp_m1(-COLD * r));
+    (of * (0.1 * hot + 0.9 * cold), of * (0.1 * hot * (1.0 - hot) + 0.9 * cold * (1.0 - cold)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

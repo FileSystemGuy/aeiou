@@ -38,7 +38,7 @@ use serde_json::{json, Map, Value};
 use crate::export::{self, FileMetrics, Opener, TRACE_FORMAT};
 use crate::metrics::LogHist;
 use crate::objectlog;
-use crate::odds::{ln_fact, ln_touch_all, normal_below, p_passes, p_shuffled, rate_of, MANY_PATHS};
+use crate::odds::{ln_fact, ln_touch_all, met_if_skewed, normal_below, p_passes, p_shuffled, rate_of, top_if_even, top_if_skewed, MANY_PATHS};
 use crate::strace;
 use crate::trace::Line;
 
@@ -416,10 +416,14 @@ struct Touch {
 struct Within {
     n: u64,
     distinct: u64,
-    /// The moves at the commonest tenth of its offsets.
+    /// The moves at the commonest tenth of its offsets, and how many offsets that is.
     top: u64,
-    /// The top tenth's share under a uniform spread over its offsets.
-    uniform: f64,
+    tenth: u64,
+    /// The mean and the variance of those moves under a uniform spread over its offsets.
+    even: (f64, f64),
+    /// Of the offsets of its span, at the spacing they have, the mean and the variance of how
+    /// many a skewed spread would have met.
+    met: (f64, f64),
     span: i64,
     runs: LogHist,
 }
@@ -430,11 +434,15 @@ impl Within {
         let mut counts: Vec<u64> = data.counts.values().copied().collect();
         let top = 1.max((counts.len() as f64 / 10.0).ceil() as usize);
         counts.sort_unstable_by(|a, b| b.cmp(a));
-        // under a uniform spread the counts per offset are Poisson with mean n/d, and the top tenth of
-        // them sit about 1.75 standard deviations up, so the top tenth's share is about 0.1 (1 + 1.75 / sqrt(n/d))
-        let uniform = 0.1 * (1.0 + 1.75 / (n as f64 / d as f64).sqrt());
-        Within { n, distinct: d, top: counts.iter().take(top).sum(), uniform, span: data.span.unwrap_or(0), runs: data.run_hist.clone() }
+        let first = data.counts.keys().min().copied().unwrap_or(0);
+        let (last, apart) = data.counts.keys().fold((first, 0), |(m, g), &o| (m.max(o), gcd(g, (o - first).unsigned_abs())));
+        let of = (last - first).unsigned_abs() as f64 / apart.max(1) as f64 + 1.0;
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), runs: data.run_hist.clone() }
     }
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 struct Template {
@@ -2687,7 +2695,9 @@ fn within_of(touches: &[&Touch]) -> Value {
     let ws: Vec<&Within> = touches.iter().map(|t| t.within.as_deref().unwrap_or(&w0)).collect();
     let (n, d) = (ws.iter().map(|w| w.n).sum::<u64>(), ws.iter().map(|w| w.distinct).sum::<u64>());
     let share = ws.iter().map(|w| w.top).sum::<u64>() as f64 / n as f64;
-    let uniform = if ws.len() == 1 { ws[0].uniform } else { ws.iter().map(|w| w.uniform * w.n as f64).sum::<f64>() / n as f64 };
+    let sum = |f: &dyn Fn(&Within) -> f64| ws.iter().map(|w| f(w)).sum::<f64>();
+    let even = (sum(&|w| w.even.0), sum(&|w| w.even.1));
+    let uniform = even.0 / n as f64;
     let span = ws.iter().map(|w| w.span).max().unwrap_or(0);
     let mut runs = LogHist::default();
     for w in &ws {
@@ -2700,14 +2710,24 @@ fn within_of(touches: &[&Touch]) -> Value {
         skew["refuted"] = json!({});
         skew["settles"] = json!(settles);
     };
+    // the chance of a sum this far above its mean; an even one where nothing could vary
+    let above = |x: f64, (mean, var): (f64, f64)| normal_below(if var > 1e-9 { (mean - x) / var.sqrt() } else { 0.0 });
+    let top = sum(&|w| w.top as f64);
+    // the chance that skewed reads look as even: by the top tenth's part, or by how many of the
+    // file's offsets were met, more than a skewed spread meets
+    let by_share = 1.0 - above(top, top_if_skewed(n, d, ws.iter().map(|w| w.tenth).sum()));
+    let by_met = above(d as f64, (sum(&|w| w.met.0), sum(&|w| w.met.1)));
+    let as_even = (2.0 * by_share.min(by_met)).min(1.0);
     if n < 50 {
         undecided(&mut skew, format!("50 or more reads ({n} seen): the share the top tenth of the offsets takes against a uniform spread's"));
-    } else if share >= 1.5 * uniform {
+    } else if share >= 1.5 * uniform && above(top, even) < P_REFUTE {
         skew["verdict"] = json!("skewed");
         skew["settles"] = json!("decided");
-    } else if share <= 1.2 * uniform {
+    } else if share <= 1.2 * uniform && as_even < P_REFUTE {
         skew["verdict"] = json!("uniform");
         skew["settles"] = json!("decided");
+    } else if share <= 1.2 * uniform {
+        undecided(&mut skew, format!("more reads: {n} at {d} offsets look as even with probability {} were a tenth of the file's offsets to take half of them", fmt_g(as_even, 2)));
     } else {
         undecided(&mut skew, format!("more reads: a top-tenth share settling within 1.2x of a uniform spread's ({uniform:.2}) is uniform, above 1.5x skewed"));
     }
@@ -4112,6 +4132,42 @@ mod tests {
             }
             assert!(of.get("other").copied().unwrap_or(0) <= 2 && !of.contains_key("sequential"), "{n} files shuffled: {of:?}");
             assert!(of["permuted"] >= if n >= 41 { 198 } else { 150 }, "{n} files shuffled: {of:?}");
+        }
+    }
+
+    /// One open's reads of a file, at these blocks.
+    fn skew_of(blocks: &[usize]) -> Value {
+        let mut calls = vec![(100, "openat(AT_FDCWD</d>, \"/d/f\", O_RDONLY) = 3</d/f>".to_string())];
+        calls.extend(blocks.iter().map(|b| (100, format!("pread64(3</d/f>, \"x\"..., 4096, {}) = 4096", 8192 * b))));
+        calls.push((100, "close(3</d/f>) = 0".to_string()));
+        let sites = sites_of_calls(&calls);
+        sites.iter().find(|s| s["kind"] == "within").unwrap()["skew"].clone()
+    }
+
+    /// The top tenth of a few offsets is one of them, whose even share is no tenth, and reads
+    /// that meet no offset twice show no spread at all (RC5, 2026-12-30): four offsets read
+    /// forty times each in turn were `skewed`, and a hot tenth taking half of 100 reads over
+    /// 100,000 offsets was `uniform`, both decided.
+    #[test]
+    fn a_skew_is_judged_by_what_the_reads_can_show() {
+        for d in 2..=40usize {
+            let even: Vec<usize> = (0..40 * d).map(|i| i % d).collect();
+            assert_ne!(skew_of(&even)["verdict"], "skewed", "{d} offsets in turn: {}", skew_of(&even));
+        }
+        let many: Vec<usize> = (0..4000).map(|i| i * 7 % 40).collect();
+        assert_eq!(skew_of(&many)["verdict"], "uniform", "{}", skew_of(&many));
+        for seed in 0..20 {
+            let r = &mut numbers(seed + 5);
+            for (n, d) in [(50, 4), (400, 4), (100, 16), (2000, 16), (2000, 64)] {
+                let v: Vec<usize> = (0..n).map(|_| r(d)).collect();
+                assert_ne!(skew_of(&v)["verdict"], "skewed", "seed {seed}, {n} even reads of {d}: {}", skew_of(&v));
+            }
+            for (n, d) in [(100, 1000), (100, 100_000), (2000, 100_000)] {
+                let v: Vec<usize> = (0..n).map(|_| if r(2) == 0 { r(d / 10) } else { r(d) }).collect();
+                assert_ne!(skew_of(&v)["verdict"], "uniform", "seed {seed}, {n} reads of {d}, a tenth of them hot: {}", skew_of(&v));
+            }
+            let v: Vec<usize> = (0..4000).map(|_| if r(2) == 0 { r(100) } else { r(1000) }).collect();
+            assert_eq!(skew_of(&v)["verdict"], "skewed", "seed {seed}: {}", skew_of(&v));
         }
     }
 

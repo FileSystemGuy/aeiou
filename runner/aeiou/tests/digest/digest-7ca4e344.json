@@ -73,7 +73,7 @@
     "divergence": 0.0,
     "question": "skew",
     "rank": 1,
-    "settles": "more reads: a top-tenth share settling within 1.2x of a uniform spread's (0.21) is uniform, above 1.5x skewed",
+    "settles": "more reads: a top-tenth share settling within 1.2x of a uniform spread's (0.22) is uniform, above 1.5x skewed",
     "site": 0
    },
    {
@@ -164,9 +164,9 @@
       "skewed"
      ],
      "refuted": {},
-     "settles": "more reads: a top-tenth share settling within 1.2x of a uniform spread's (0.21) is uniform, above 1.5x skewed",
+     "settles": "more reads: a top-tenth share settling within 1.2x of a uniform spread's (0.22) is uniform, above 1.5x skewed",
      "top_10pct_share": 0.29,
-     "uniform_share": 0.21136931803688125,
+     "uniform_share": 0.21846911977576178,
      "verdict": "undecided"
     },
     "span": 815104,

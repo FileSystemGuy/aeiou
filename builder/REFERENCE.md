@@ -1188,7 +1188,10 @@ items, `life` judged as each lane's order of stages with the overlap over all la
 `phases`, `items_a_lane` shown, `lifetime`, one fact, `items`), or `within` (one open read at eight or more offsets in
 more than one run, and *since 2026-12-17, register G20,* every open of a set that only reads
 so, however many, apart from the set's other opens (`reads_apart`), pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
-spread's top-tenth share, 0.1 (1 + 1.75 / sqrt(reads per offset)), and the two verdicts no
+spread's top-tenth share, ~~0.1 (1 + 1.75 / sqrt(reads per offset))~~ since 2026-12-30 (RC5)
+that of the offsets there are, from the counts a uniform spread gives them, `skewed` where it
+gives such a share less than 5 % of the time and `uniform` where a spread whose hottest tenth
+takes half of the reads would look so less than 5 % of the time, and the two verdicts no
 trace decides, `memory` and `dependency`). `facts_of` names each part's facts
 (`candidates` and `passes`; `keys` and `requests`; `values:<field>` per int field not
 constant, `passes`, `keep`, and `writers` for one writing lane; none for a restore; `size`

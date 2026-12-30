@@ -170,7 +170,7 @@
      "refuted": {},
      "settles": "50 or more reads (30 seen): the share the top tenth of the offsets takes against a uniform spread's",
      "top_10pct_share": 0.13333333333333333,
-     "uniform_share": 0.2720586140437806,
+     "uniform_share": 0.13333333333333333,
      "verdict": "undecided"
     },
     "span": 806912,

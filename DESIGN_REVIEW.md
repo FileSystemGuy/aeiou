@@ -8283,7 +8283,8 @@ second write (this is where ranks and steps become the field-level facts: `value
 scale for a varying field, and the question `field:<field>` for a constant one)~~ (revised
 2026-10-30, point 2 below); `rewrite`, `sync` (the share of opens with an fsync), `size`. Within: reads, distinct offsets, the share
 revisiting one, the span, sequential runs; `skew` judged against a uniform spread's top-tenth
-share, 0.1 (1 + 1.75 / sqrt(reads per offset)) from the Poisson counts a uniform draw gives,
+share, 0.1 (1 + 1.75 / sqrt(reads per offset)) from the Poisson counts a uniform draw gives
+(2026-12-30, RC5: the counts themselves, since a tenth of four offsets is one of them, 25 %),
 `skewed` above 1.5 of it, `uniform` below 1.2, undecided between or under fifty reads; and
 `memory` and `dependency`, which no trace decides, asked always with what would settle them (the
 file's size against the hosts' memory; the application's source, or the same query traced

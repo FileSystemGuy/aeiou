@@ -311,8 +311,9 @@ eight or more offsets in more than one run (an index traversal), or, where the t
 other opens, every open of it that only reads so, however many, the rest judged apart (a file
 read whole and then at random positions is a set and a within site; `opens` says how many):
 the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
-tenth of the offsets' share of the reads against a uniform spread's, undecided under fifty
-reads), and two verdicts no trace decides, *memory* (does the file fit at scale) and
+tenth of the offsets' share of the reads against a uniform spread's; undecided under fifty
+reads, and where a uniform spread would show such a share, or one whose hottest tenth takes half
+of the reads would look as even, 5 % of the time or more), and two verdicts no trace decides, *memory* (does the file fit at scale) and
 *dependency* (does each offset depend on the last read). For a set, its
 *selection* verdict says what the sequence of paths decides between a permutation pass
 over the set (`consume`, each path once per pass) and a draw with replacement (`choose`): a
