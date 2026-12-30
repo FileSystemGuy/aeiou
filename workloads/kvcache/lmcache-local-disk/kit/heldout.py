@@ -986,10 +986,23 @@ def judge(tol, sides, boots=1000):
     interval over sessions. A per-request distribution (`loads`, `stores`), pooled over the seeds,
     within `w1_rel` (the Wasserstein distance over the reference's mean) and `ks_d` (the KS statistic;
     p is reported, too eager at these sample sizes to judge by). Reported, not judged: the Hurst
-    exponent of each side's chunk loads and stores a second in the window."""
+    exponent of each side's chunk loads and stores a second in the window. A side holding a seed twice is
+    refused, and so are the two of a link whose windows differ in length, or whose seeds do when both hold the
+    abstract's sessions (`point --match`, `abstract_row`) (2026-12-30)."""
     for name, rows in sides.items():
-        if len(rows) < tol['seeds']:
-            raise ValueError('side %s has %d seeds, the tolerance file asks for %d or more' % (name, len(rows), tol['seeds']))
+        seeds = collections.Counter(r['seed'] for r in rows)
+        twice = [s for s, n in seeds.items() if n > 1]
+        if twice:
+            raise ValueError('side %s holds seed %s more than once' % (name, twice[0]))
+        if len(seeds) < tol['seeds']:
+            raise ValueError('side %s has %d seeds, the tolerance file asks for %d or more' % (name, len(seeds), tol['seeds']))
+    matched = lambda rows: all(r['form'] == 'abstract' or r['form'].endswith('.match') for r in rows)
+    for L in tol['links']:
+        A, B = sides[L['a']], sides[L['b']]
+        if len({r['window'][1] - r['window'][0] for r in A + B}) > 1:
+            raise ValueError('%s: the rows of %s and %s do not have one length of judged window' % (L['name'], L['a'], L['b']))
+        if matched(A + B) and {r['seed'] for r in A} != {r['seed'] for r in B}:
+            raise ValueError('%s: %s and %s hold the same sessions at a seed, and not the same seeds' % (L['name'], L['a'], L['b']))
     rng = random.Random(74)
     out = dict(case=tol['case'], claim=tol['claim'], limit=tol['limit'], links=[], ok=True)
     for L in tol['links']:
@@ -1198,7 +1211,10 @@ def main(argv=None):
         for x in a.side:
             name, _, path = x.partition('=')
             sides[name] = [json.loads(line) for line in open(path)]
-        v = judge(json.load(open(a.tolerances)), sides, a.boots)
+        try:
+            v = judge(json.load(open(a.tolerances)), sides, a.boots)
+        except ValueError as e:
+            ap.error('judge: %s' % e)
         if a.out:
             json.dump(v, open(a.out, 'w'), indent=1)
         print(report(v))

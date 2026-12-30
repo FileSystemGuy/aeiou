@@ -897,3 +897,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Tests failed before (`reads no shard graph`, no reads), pass after; 9 tests
   passed. The traces behind the committed parameters are not on this machine, so those could not
   be rechecked
+
+## 75. heldout.py judge took one seed's row eight times for eight seeds
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/heldout.py (`judge`)
+- **Found by:** By reading, then one row given eight times: the verdict was ok
+- **Defect:** It counted rows, not seeds, and compared sides of unlike windows, or of unlike
+  seeds where both hold the same sessions a seed
+- **Fix:** Distinct seeds are counted, and a repeated seed, unlike windows, and unlike seeds of
+  matched sides are refused with exit 2
+- **Evidence:** The test failed before (did not raise), passes after

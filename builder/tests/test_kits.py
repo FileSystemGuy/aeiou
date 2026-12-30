@@ -1098,6 +1098,17 @@ def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
     assert not v["ok"] and not v["links"][0]["counts"]["g3_stores"]["ok"] and v["links"][0]["counts"]["g3_loads"]["ok"]
     with pytest.raises(ValueError, match="seeds"):
         ho.judge(tol, dict(good, generator=good["generator"][:3]))
+    # seeds are counted, not rows (RC5); sides that hold the same sessions a seed must hold the same seeds
+    with pytest.raises(ValueError, match="side abstract holds seed 3 more than once"):
+        ho.judge(tol, dict(good, abstract=[good["abstract"][2]] * 8))
+    form = lambda rows, f, first=0: [dict(r, form=f, seed=r["seed"] + first) for r in rows]
+    same = {"abstract": form(good["abstract"], "abstract"), "generator": form(good["generator"], "point.match")}
+    assert ho.judge(tol, same, boots=50)["ok"]
+    with pytest.raises(ValueError, match="a on b: .* seeds"):
+        ho.judge(tol, dict(same, generator=form(good["generator"], "point.match", 1)))
+    assert ho.judge(tol, dict(same, generator=form(good["generator"], "point", 1)), boots=50)["ok"]      # sessions of their own, any seeds
+    with pytest.raises(ValueError, match="a on b: .* window"):
+        ho.judge(tol, dict(good, generator=[dict(r, window=[300, 1500]) for r in good["generator"]]))
     # a dry run's rows: its counts in the judged window and its instances
     dry = tmp_path / "dry.out"
     dry.write_text("".join("count %s: 99 from time zero, %d in the judged window, as planned\n" % kv
@@ -1121,6 +1132,9 @@ def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
     r = _heldout("judge", tf, "--side", "abstract=%s" % rows["abstract"], "--side", "generator=%s" % rows["generator"], "--boots", 20)
     assert r.returncode == 0, r.stderr
     assert "a on b" in r.stdout and "ok" in r.stdout
+    rows["abstract"].write_text((json.dumps(good["abstract"][0]) + "\n") * 8)          # refused in a line, not as a verdict (1)
+    r = _heldout("judge", tf, "--side", "abstract=%s" % rows["abstract"], "--side", "generator=%s" % rows["generator"], "--boots", 20)
+    assert r.returncode == 2 and "seed 1 more than once" in r.stderr and "Traceback" not in r.stderr, r.stderr
     r = _heldout("abstract-row", "--dry", dry, "--instances", inst, "--seed", 1, "--window", "300,900")
     assert r.returncode == 0 and json.loads(r.stdout)["g3_loads"] == 7
 
