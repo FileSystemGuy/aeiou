@@ -527,3 +527,11 @@ user has accepted it.
 - **Defect:** A release could be built of other dependencies than those tested.
 - **Fix:** `--locked`.
 - **Evidence:** A test of the workflow's text.
+
+## 54. A description of an `fadvise` with an offset and no length crashed
+
+- **Where:** `builder/aeiou/describe.py`, `op`.
+- **Found by:** The describer's prose held against what the abstract does, over small abstracts.
+- **Defect:** `KeyError: 'len'`.
+- **Fix:** Said as to the end of the file.
+- **Evidence:** The traceback before, a sentence after.

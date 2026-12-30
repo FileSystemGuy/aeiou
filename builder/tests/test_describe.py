@@ -223,3 +223,19 @@ def test_integer_division_is_worked_out_as_the_runner_works_it_out():
     d = describe.Describer({"name": "t", "params": {}, "actors": {}}, {}, 1)
     for x, y, floor, ceil, mod in ((7, 2, 3, 4, 1), (7, -2, -4, -3, 1), (-7, 2, -4, -3, 1), (-7, -2, 3, 4, 1), (8, -2, -4, -4, 0)):
         assert [d.const({k: [x, y]}) for k in ("div", "ceil_div", "mod")] == [floor, ceil, mod], (x, y)
+
+
+def D(**ast):
+    return describe.Describer({"name": "t", "params": {}, "actors": {}, **ast}, {}, 1)
+
+
+STAT = {"stat": {"file": {"ref": "f"}}}
+
+
+def test_an_fadvise_s_range_is_described():
+    """An absent `len` is the kernel's 0, to the end of the file (it was a KeyError)."""
+    said = lambda **a: D().op("fadvise", {"file": {"ref": "f"}, "advice": "WILLNEED", **a})
+    assert said() == "`posix_fadvise` `f` `WILLNEED`"
+    assert said(offset=4096) == said(offset=4096, len=0) == "`posix_fadvise` `f` `WILLNEED`, to the end from 4 KiB"
+    assert said(len=8192) == "`posix_fadvise` `f` `WILLNEED`, 8 KiB from 0 bytes"
+    assert said(offset=4096, len=8192) == "`posix_fadvise` `f` `WILLNEED`, 8 KiB from 4 KiB"

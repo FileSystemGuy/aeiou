@@ -948,8 +948,8 @@ class Describer:
         if k == "fadvise":
             rng = ""
             if "offset" in a or "len" in a:
-                ln = self.const(a["len"]) if "len" in a else None
-                rng = f", {'to the end' if ln == 0 else self.value(a['len'], 'bytes')} from {self.value(a.get('offset', 0), 'bytes')}"
+                ln = a.get("len", 0)                    # absent, the kernel's 0: to the end
+                rng = f", {'to the end' if self.const(ln) == 0 else self.value(ln, 'bytes')} from {self.value(a.get('offset', 0), 'bytes')}"
             return f"`posix_fadvise` {f} `{a['advice']}`{rng}{expect}"
         if k in ("truncate", "ftruncate"):
             return f"`{k}` {f} to {self.value(a['len'], 'bytes')}{expect}"
