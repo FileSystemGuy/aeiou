@@ -331,3 +331,12 @@ A fix that moves a published number is not here until the user has accepted it.
   have passed. BUDGET_FROM=first keeps the count from the first `all`. B200.md says which.
 - **Evidence:** Before: the test finds OUT/started after a refused `all`. After: with a start 13
   h old and BUDGET_H=12, every phase runs; with BUDGET_FROM=first it is skipped.
+
+## 29. b200.sh refused the phases still to come for G4's room, its phase done
+
+- **Where:** kit/b200.sh (check)
+- **Found by:** Review: G4 filled after floor-g4 was done
+- **Defect:** The check asked floor-g4's room whatever was done.
+- **Fix:** G3's room is asked while a floor is to come, and G4's while floor-g4 is.
+- **Evidence:** Before: `all` ends 1, `floor-g4-1 needs 6374`. After: floor-2 runs, exit 0; G3's
+  own lack is still refused.

@@ -709,8 +709,10 @@ check() {
     if [ "$(stat -c %d "$G3_DIR" 2>/dev/null)" = "$(stat -c %d "$G4_DIR" 2>/dev/null)" ] && [ ! -f "$OUT/floor-g4-${SEEDS%% *}/DONE" ]; then
         say "check: warning: G3_DIR and G4_DIR are on one file system: floor-g4-${SEEDS%% *} would take one disk for both, and needs the room of both on it"
     fi
-    if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
-        why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
+    # G3's room while a floor is to come, G4's while floor-g4 is: what only a done phase needs stops no other
+    next=; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || case "$f" in floor-g4-*) next=$f; break ;; *) next=${next:-$f} ;; esac; done
+    if [ -n "$next" ] && [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
+        why=$(TRACE_GB=0; lacks "$next"); [ -z "$why" ] || fail "$why"
     fi
     engines=; [ -f "$OUT/compute/DONE" ] || engines=$PORT
     for f in $(floors); do [ -f "$OUT/$f/DONE" ] || engines="$PORT $SPORT $PROM"; done

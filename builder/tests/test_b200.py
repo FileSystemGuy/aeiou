@@ -1099,6 +1099,19 @@ def test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs(no
     assert not (tmp / "out" / "floor-1" / "vllm.log").exists()
 
 
+def test_g4_filled_since_its_phase_was_done_stops_no_other(node):
+    """The shared file system is others' too: full after floor-g4, it refused the floors on G3 still to come."""
+    tmp, env = node
+    env.update(CORPUS="0", SEEDS="1 2")
+    for p in ("compute", "floor-1", "floor-g4-1", "suite"):
+        (tmp / "out" / p).mkdir(parents=True)
+        (tmp / "out" / p / "DONE").write_text("x")
+    r = _sh(dict(env, FAKE_FREE_G4="5"), "all")
+    assert r.returncode == 0 and "floor-2: done" in r.stderr, r.stderr
+    r = _sh(dict(env, FAKE_FREE_G3="5", SEEDS="1 2 3"), "check")
+    assert r.returncode == 1 and "G3_DIR has 5 GB free, floor-3 needs" in r.stderr, r.stderr
+
+
 def test_the_check_holds_the_host_s_memory_to_g2(node, tmp_path):
     """LMCache is first started with its G2 over an hour in: a node without it, or a container that may not have it, is said
     before anything runs. A limit is a cgroup's own or one above it, v2's or v1's."""
