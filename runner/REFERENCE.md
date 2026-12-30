@@ -1083,7 +1083,12 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   printed and may be pinned with `--expect-dataset-id`. Namespace roots are created and must
   be empty; `--clean-namespaces` empties them, leaving a dataset root or an input namespace
   root that lies inside one alone, wherever its endpoint places it (a directory, or a prefix
-  of the same bucket; 2026-10-15, RC1 review).
+  of the same bucket; 2026-10-15, RC1 review). An output namespace's root inside another's is
+  its own namespace's to check and to empty, not the outer's leftover, and a directory on the
+  way to it is looked into, so a file beside that root is still found (a link on the way is not
+  followed). A directory on the way to a dataset's or an input's root is left alone whole, for
+  what lies beside that root may be another job's (2026-12-29, RC3 review: the outer was refused
+  for, or emptied, a directory the run had just made for the inner).
 - **Ranks.** `--rank r --ranks R` give this host its GPU id range, contiguous blocks of
   `ceil(G / R)`; `--rank-rotate k` makes it run rank `(r + k) mod R`'s range instead. Nothing
   in the op stream depends on the host, so rotating a read run against the write run's host
@@ -3620,7 +3625,7 @@ the store's message.
 `LIST`s every key below it before the gate and refuses a non-empty one, or, with
 `--clean-namespaces`, deletes them in batches (`DeleteObjects`, `delete_stream`), leaving the keys of a
 dataset or an input namespace placed below it, through the namespace's endpoint or its own in
-the same bucket (endpoints are compared by server and bucket and their full keys, never by
+the same bucket, and those of another output namespace below it, which are its own to check (endpoints are compared by server and bucket and their full keys, never by
 store: each has its own); there is nothing to create. The root's own marker (`PREFIX/`) is the root,
 not an object in it: neither refused nor deleted. A marker below it is a key `object_store`
 cannot name (its `Path` drops the last `/`), so the root is listed again after the deletes and

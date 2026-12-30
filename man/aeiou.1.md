@@ -802,7 +802,8 @@ turns it off, and the last one on the line wins.
 - **--[no-]clean-namespaces**
 
   Empty the output namespace roots before starting, and remove the files a `trace` node
-  creates, instead of refusing. On several hosts only rank 0 does it.
+  creates, instead of refusing. A directory inside one that is, or leads to, the root of a
+  dataset or of an input namespace is left alone. On several hosts only rank 0 does it.
 - **--[no-]ignore-limits**
 
   Start even when the estimated open files, threads, mappings, or timeline lanes' buffers

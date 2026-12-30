@@ -251,6 +251,63 @@ fn an_input_namespace_inside_an_output_root_is_not_emptied() {
     assert!(!out.join("f0").exists() && out.join("in/f0").exists() && out.join("in/.aeiou-namespace.json").exists());
 }
 
+/// An output namespace whose root lies below another's is the other's neighbour, not its
+/// leftovers, whichever name comes first (RC3 review: with the inner prepared first, a fresh
+/// root was refused for the directory the run had just made, and `--clean-namespaces` removed
+/// that directory, so the run failed at its end on the inner's manifest). What is in neither, a
+/// file beside the inner root included, is still a leftover; a dataset below stays, and what is beside it.
+#[test]
+fn a_namespace_root_below_anothers_is_not_its_leftovers() {
+    for (outer, inner) in [("a", "b"), ("b", "a")] {
+        let base = tmpdir("nsnested");
+        let ast = base.join("n.ast.json");
+        std::fs::write(
+            &ast,
+            format!(
+                r#"{{"ast": "0.36", "name": "n",
+                "datasets": {{"d": {{"layout": "whole", "access": "indexed", "pattern": "s/data/f_{{id}}", "count": 1, "size": {{"const": 1}}, "seed": 1}}}},
+                "namespaces": {{"{outer}": {{"pattern": "f.{{k}}", "fields": {{"k": "int"}}, "size": 0, "seed": 1}},
+                               "{inner}": {{"pattern": "m/in/x{{k}}", "fields": {{"k": "int"}}, "size": 0, "seed": 2}}}},
+                "actors": {{"gpu": {{"body": [{{"stat": {{"file": {{"object": {{"namespace": "{inner}", "fields": {{"k": 0}}}}}}, "expect": ["ENOENT"]}}}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let loaded = aeiou::load(&ast).unwrap();
+        let root = base.join("root");
+        let put = |f: &str| {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), b"x").unwrap();
+        };
+        put("s/data/f_0");
+        put("s/another_jobs/f_0"); // beside a dataset's root: not this run's to refuse or to remove
+        let refused = || run::prepare_namespaces(&loaded.ast, &root, false).unwrap_err().to_string();
+        for clean in [false, true, false] {
+            assert_eq!(run::prepare_namespaces(&loaded.ast, &root, clean).unwrap(), Vec::<String>::new(), "outer {outer}, clean {clean}");
+            assert!(root.join("m/in").is_dir(), "outer {outer}, clean {clean}");
+        }
+        // the inner's own leftover is the inner's to report and to empty
+        put("m/in/x7");
+        assert!(refused().contains(&format!("namespace `{inner}` root")), "{}", refused());
+        assert_eq!(run::prepare_namespaces(&loaded.ast, &root, true).unwrap(), vec!["m/in".to_string()]);
+        // the outer's, at its root and beside the inner's
+        for stray in ["f.3", "m/stray", "old/deep/f"] {
+            put(stray);
+            let e = refused();
+            assert!(e.contains(&format!("namespace `{outer}` root")) && e.contains("not empty (1 entries"), "{stray}: {e}");
+            assert_eq!(run::prepare_namespaces(&loaded.ast, &root, true).unwrap(), vec![String::new()], "{stray}");
+            assert!(!root.join(stray).exists(), "{stray}");
+        }
+        assert!(!root.join("old").exists() && root.join("m/in").is_dir() && root.join("s/data/f_0").exists() && root.join("s/another_jobs/f_0").exists());
+        // a link on the way to the inner root is not followed for leftovers
+        let away = base.join("away");
+        std::fs::rename(root.join("m"), &away).unwrap();
+        std::os::unix::fs::symlink(&away, root.join("m")).unwrap();
+        std::fs::write(away.join("theirs"), b"x").unwrap();
+        assert_eq!(run::prepare_namespaces(&loaded.ast, &root, true).unwrap(), Vec::<String>::new());
+        assert!(away.join("theirs").exists() && away.join("in").is_dir());
+    }
+}
+
 #[test]
 fn kv_shared_store_filled_by_one_engine_and_read_by_a_cold_one() {
     // lmcache_shared_fs and lmcache_shared_fs_reader come from one script and place their draws at the same sites:

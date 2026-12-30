@@ -3242,10 +3242,12 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
 /// Output namespace roots must be empty (`--clean-namespaces` empties them); input roots
 /// are left as they are; dataset and input namespace roots inside a namespace root are left
 /// alone (V12, V14), wherever their endpoints place them: compared by the directory they are
-/// in, or by bucket and full key. Creates the output roots; one in an object store is a
+/// in, or by bucket and full key. An output root below another is its own namespace's to check
+/// and to empty, never the outer's leftover (RC3 review). Creates the output roots; one in an object store is a
 /// prefix, which a `LIST` finds empty or a `DELETE` of every key below it empties.
 pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) -> Result<Vec<String>> {
     let mut kept_rels: Vec<String> = Vec::new();
+    let mut output_rels: Vec<String> = Vec::new();
     for name in ast.datasets.keys() {
         kept_rels.push(payload::dataset_root(ast, name)?);
     }
@@ -3254,9 +3256,12 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         // reset by datagen, never emptied by a run)
         if n.input.unwrap_or(false) || n.state == Some(true) {
             kept_rels.push(payload::namespace_root(ast, name)?);
+        } else {
+            output_rels.push(payload::namespace_root(ast, name)?);
         }
     }
-    let dataset_roots: Vec<PathBuf> = kept_rels.iter().filter(|r| root.object(r).is_none()).map(|r| root.at(r)).collect();
+    let dirs = |rels: &[String]| -> Vec<PathBuf> { rels.iter().filter(|r| root.object(r).is_none()).map(|r| root.at(r)).collect() };
+    let (dataset_roots, output_dirs) = (dirs(&kept_rels), dirs(&output_rels));
     let mut cleaned = Vec::new();
     let mut seen = BTreeSet::new();
     for (name, n) in &ast.namespaces {
@@ -3275,12 +3280,15 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
             let (base, top) = (store.full(&rest), store.full(""));
             let mut skip: Vec<String> = Vec::new();
             let mut held = false;
-            for r in &kept_rels {
+            for (r, output) in kept_rels.iter().map(|r| (r, false)).chain(output_rels.iter().map(|r| (r, true))) {
                 let Some((s, r)) = root.object(r) else { continue };
                 if !s.same_bucket(&store) {
                     continue;
                 }
                 let k = s.full(&r);
+                if output && (k == base || !(base.is_empty() || k.starts_with(&format!("{base}/")))) {
+                    continue; // this one, or one that is not below it
+                }
                 if k.is_empty() || k == base || base.starts_with(&format!("{k}/")) {
                     held = true;
                 } else if top.is_empty() {
@@ -3307,19 +3315,9 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         }
         let dir = root.at(&rel);
         std::fs::create_dir_all(&dir).with_context(|| format!("creating namespace root {}", dir.display()))?;
+        let below = output_dirs.iter().filter(|d| **d != dir && d.starts_with(&dir));
         let mut stale = Vec::new();
-        for entry in std::fs::read_dir(&dir)? {
-            let entry = entry?;
-            let p = entry.path();
-            if dataset_roots.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) {
-                continue;
-            }
-            // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
-            if entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) {
-                continue;
-            }
-            stale.push(p);
-        }
+        leftovers(&dir, &dataset_roots, &below.collect::<Vec<_>>(), &mut stale)?;
         if !stale.is_empty() {
             if !clean {
                 bail!(
@@ -3340,6 +3338,32 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         }
     }
     Ok(cleaned)
+}
+
+/// What is in a namespace's directory `dir` and is no other name's. A directory on the way to a
+/// dataset's or an input's root (`kept`) is left alone whole: what lies beside that root may be
+/// another job's dataset. One on the way to another output's root is looked into, not taken
+/// whole; a link on the way is left alone, since what is behind it may be anyone's.
+fn leftovers(dir: &std::path::Path, kept: &[PathBuf], outputs: &[&PathBuf], out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
+        let entry = entry?;
+        let p = entry.path();
+        // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
+        if kept.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) || outputs.iter().any(|d| p.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) {
+            continue;
+        }
+        if outputs.iter().any(|d| d.starts_with(&p)) {
+            let t = entry.file_type()?;
+            if t.is_dir() {
+                leftovers(&p, kept, outputs, out)?;
+            }
+            if t.is_dir() || t.is_symlink() {
+                continue;
+            }
+        }
+        out.push(p);
+    }
+    Ok(())
 }
 
 /// Barrier scopes per template, from the bodies (outside `parallel`/`loader`).

@@ -304,6 +304,26 @@ fn a_phase_s_cpu_is_its_instances_thread_time() {
     }
 }
 
+/// RC3 review: a run whose one namespace is at the root and whose other is in a directory of it
+/// was refused of an empty root, and with `--clean-namespaces` ended on the manifest of the one
+/// whose directory it had removed. Both roots get their manifests.
+#[test]
+fn a_run_with_a_namespace_root_below_anothers_starts_and_ends() {
+    let t = crate::common::tmpdir("callouts", "nested");
+    let d = json!({"ast": "0.36", "name": "n", "namespaces": {
+        "w": {"pattern": "f.{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 3},
+        "dirs": {"pattern": "d/x{k}", "fields": {"k": "int"}, "size": 0, "seed": 4}},
+        "actors": {"gpu": {"body": [{"stat": {"file": {"object": {"namespace": "dirs", "fields": {"k": 0}}}, "expect": ["ENOENT"]}}]}}});
+    let ast = write(&t, &d);
+    for (tag, more) in [("plain", &[][..]), ("clean", &["--clean-namespaces"][..])] {
+        let root = t.join(tag);
+        std::fs::create_dir_all(&root).unwrap();
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        assert!(o.status.success(), "{tag}: {}", out(&o));
+        assert!(root.join(".aeiou-namespace.json").exists() && root.join("d/.aeiou-namespace.json").exists(), "{tag}");
+    }
+}
+
 /// RC3 review: `--write-compress` was refused of an abstract whose every namespace declares its
 /// content, and taken in silence, as another workload, of one whose other namespace is written
 /// no file, as one of directories (IO500's mdtest). What counts is what a `write` names: refused where every

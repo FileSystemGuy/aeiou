@@ -1088,3 +1088,16 @@ user has accepted it.
   `aeiou-config(5)`, and an old demand hash.
 - **Fix:** Corrected; `aeiou-config(5)` is held to every `--help`.
 - **Evidence:** The new test fails on the old page, passes after.
+
+## 115. A namespace's root inside another's was taken for the other's leftovers
+
+- **Where:** `runner/aeiou/src/run.rs`, `prepare_namespaces`; REFERENCE; `aeiou(1)`.
+- **Found by:** An abstract with one namespace at the root and one in a directory of it.
+- **Defect:** With the inner one prepared first the run was refused of an empty root for the
+  directory it had just made, and with `--clean-namespaces` removed it and failed at its end on
+  that root's manifest. The committed abstracts of that shape, IO500's two suites, prepare the
+  outer first.
+- **Fix:** An output root below another is its own namespace's to check and to empty, in a
+  directory and in a bucket. In a directory, what lies beside a dataset's root is left alone as
+  before.
+- **Evidence:** Three tests fail before, pass after.

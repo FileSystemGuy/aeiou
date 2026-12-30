@@ -675,6 +675,22 @@ fn endpoints_in_one_bucket_share_its_keys() {
     }
     assert!(present("in/in/f0") && present("in/in/.aeiou-namespace.json") && present("in/f0"));
 
+    // an output namespace's prefix below another's: its keys are its own to report and to delete
+    // (RC3 review: the outer reported them as its leftovers)
+    let two = |outer: &str, inner: &str| {
+        let ast = write(&format!("two{outer}"), "", &format!("{}, {}", ns("o", ""), ns("q", "")), &format!("{}, {}", bind("f", inner), put("f")));
+        let at = [format!("{outer}=s3://bench/two{outer}"), format!("{inner}=s3://bench/two{outer}/in")];
+        let at = ["--endpoint", &at[0], "--endpoint", &at[1]];
+        ok(&run(&ast, &at));
+        // the outer's manifest, its one key, is what a second run finds of it
+        assert!(curl(&m, &format!("/bench/two{outer}/.aeiou-namespace.json"), &["-X", "DELETE"]).status.success());
+        refused(&run(&ast, &at), &format!("namespace `{inner}` root s3://bench/two{outer}/in is not empty (2 objects"));
+        let out = ok(&run(&ast, &[&at[..], &["--clean-namespaces"]].concat()));
+        assert!(out.contains(&format!("namespace root {inner}/ emptied")) && !out.contains(&format!("namespace root {outer}/ emptied")), "{out}");
+    };
+    two("o", "q");
+    two("q", "o");
+
     // a rename from one endpoint's prefix to another's in the bucket, and into another bucket
     let rn = write("rn", "", &format!("{}, {}", ns("a", ""), ns("b", "")), &format!(r#"{}, {}, {}, {{"rename": {{"from": {{"ref": "f"}}, "to": {{"ref": "g"}}}}}}"#, bind("f", "a"), bind("g", "b"), put("f")));
     ok(&run(&rn, &["--endpoint", "a=s3://bench/x/tmp", "--endpoint", "b=s3://bench/x/fin"]));
