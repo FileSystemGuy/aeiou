@@ -596,8 +596,8 @@ fn names_in(e: &Value) -> Vec<String> {
     out
 }
 
-/// A number of a constraint: integer arithmetic where both operands are integers (`div` and
-/// `mod` Euclidean, as the abstract's), a float otherwise; a comparison is 1 or 0.
+/// A number of a constraint: integer arithmetic where both operands are integers (`div` the
+/// floor and `mod` Euclidean, as the abstract's), a float otherwise; a comparison is 1 or 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Num {
     I(i64),

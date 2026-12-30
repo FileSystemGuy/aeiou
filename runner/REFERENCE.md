@@ -3746,7 +3746,8 @@ defined once here; a change of a definition is a recorded decision:
 | `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds; refused when the lock is read for an abstract with no timeline or whose every timeline is `order: "run"`, which has no lag (§2) |
 
 A constraint is checked at the latest time of the names it reads, with integer arithmetic and
-comparison where both operands are integers (`div` and `mod` Euclidean; exact past 2^53, where
+comparison where both operands are integers (`div` the floor and `mod` Euclidean, as the
+abstract's; exact past 2^53, where
 a float rounds a byte count) and a float otherwise; a `div` or `mod` by zero is refused. Every
 name is resolved when the lock is read, so a misspelled one fails at `dry-run`, never after a
 long run; `dry-run` judges the constraints known at resolve and lists the others with their

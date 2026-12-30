@@ -156,3 +156,11 @@ user has accepted it.
 - **Fix:** The offset the start brought is taken off and recorded.
 - **Evidence:** A made-up 0.25 s offset, and two processes on one machine (`no offset` before);
   not tried with a real skew.
+
+## 15. A constraint's `div` was documented as Euclidean and is the floor
+
+- **Where:** REFERENCE §17, a comment in `case.rs`.
+- **Found by:** The documents read against the code.
+- **Defect:** Round 1's bug 37 changed the code alone.
+- **Fix:** The words.
+- **Evidence:** `a_constraints_div_is_the_floor` holds the code; the text only was wrong.
