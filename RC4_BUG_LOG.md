@@ -1315,3 +1315,19 @@ number is not here until the user has accepted it.
   at for 100 lanes, 799,200 for 400) and passes. 160,000 lines: 13.2 and 13.8 s user before, 3.2
   and 4.3 s after, the documents identical by cmp; also identical on a 200,000 line trace of 32
   lanes.
+
+## 104. each random temporary name was a template of its own in a digest
+
+- **Where:** runner/aeiou/src/digest.rs split_tmp, Digester::split_seen, Field;
+  builder/REFERENCE.md section 7; man/aeiou-trace.1.md
+- **Found by:** A digest of files written under Python tempfile names and renamed (RC4
+  performance review)
+- **Defect:** Tmp and eight random characters were split at their digits, so each name was a
+  template: 34 KB of memory and 1.8 KB of document each, and no site.
+- **Fix:** The eight characters are one field of kind text, tmp{a:s8}, once a second name
+  differs from the first there in more than its numbers; the first one's template becomes the
+  template of all.
+- **Evidence:** a_temporary_name_is_one_field_once_a_second_is_seen failed (205 templates) and
+  passes (6). 20,000 names: 688 MB and 36.9 MB of document before, 84 MB and 10 KB after. The
+  digest corpus's goldens are unchanged, and no file under workloads/ or the tests holds a name
+  of the shape.

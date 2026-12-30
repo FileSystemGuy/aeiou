@@ -1082,7 +1082,12 @@ aeiou-trace digest app.jsonl                     # an exported file carries its 
 
 `templates`: every run of digits in a path a field (`train/{a:05}/sample_{b:09}.npz`; sixteen
 or more hex digits with a letter, `{a:x32}`, and *since 2026-12-29* uppercase ones and a UUID
-with its dashes, `{a:x36}`), with each field's value count and range, the
+with its dashes, `{a:x36}`; *since 2026-12-30* the eight characters after `tmp` in a name Python's
+`tempfile` makes, `tmp{a:s8}.incomplete`, a field of kind `text`: a component that is `tmp`, eight
+of `[a-z0-9_]`, and nothing or a suffix from a `.`, once the trace shows a second name that differs
+from the first there in more than its numbers, so one `tmpdownload/` stays as written; `mktemp`'s
+`tmp.XXXXXXXXXX` and `mkstemp`'s suffix are of any letters and cannot be told from a word, and
+stay a template a name), with each field's value count and range, the
 op mix, bytes, request sizes, and per open how it moved through its file (`whole`,
 `sequential`, `positioned`, `none`), and, since 2026-11-02 and only where something happened,
 its `space` (`DESIGN_REVIEW.md` §3.92): `truncating_opens` (opens with `TRUNC`) and of them

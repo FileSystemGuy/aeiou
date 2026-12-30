@@ -231,6 +231,8 @@ fn add(h: &mut LogHist, v: i64) {
 /// One varying run in a template: its kind, the widths and values it took.
 struct Field {
     hex: bool,
+    /// A temporary name's random part (`tmp_key`), of any letters.
+    text: bool,
     widths: BTreeSet<usize>,
     values: HashSet<String>,
     lo: Option<u64>,
@@ -238,8 +240,8 @@ struct Field {
 }
 
 impl Field {
-    fn new(hex: bool) -> Field {
-        Field { hex, widths: BTreeSet::new(), values: HashSet::default(), lo: None, hi: None }
+    fn new(hex: bool, text: bool) -> Field {
+        Field { hex: hex || text, text, widths: BTreeSet::new(), values: HashSet::default(), lo: None, hi: None }
     }
 
     fn add(&mut self, text: &str) {
@@ -265,6 +267,7 @@ impl Field {
     fn placeholder(&self, i: usize) -> String {
         let n = field_name(i);
         match (self.hex, self.width()) {
+            (true, Some(w)) if self.text => format!("{{{n}:s{w}}}"),
             (true, Some(w)) => format!("{{{n}:x{w}}}"),
             (true, None) => format!("{{{n}:x}}"),
             (false, Some(w)) => format!("{{{n}:0{w}}}"),
@@ -275,7 +278,7 @@ impl Field {
     fn out(&self, i: usize) -> Map<String, Value> {
         let mut d = Map::new();
         d.insert("name".into(), json!(field_name(i)));
-        d.insert("kind".into(), json!(if self.hex { "hex" } else { "int" }));
+        d.insert("kind".into(), json!(if self.text { "text" } else if self.hex { "hex" } else { "int" }));
         d.insert("width".into(), json!(self.width()));
         d.insert("values".into(), json!(self.values.len()));
         if !self.hex {
@@ -341,6 +344,47 @@ pub fn split(path: &str) -> (String, Vec<(bool, &str)>) {
     (key, fields)
 }
 
+/// The random part of a name Python's `tempfile` makes: eight of these after `tmp`.
+const TMP: usize = 8;
+
+fn is_tmp(c: u8) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'
+}
+
+/// `path` split as `split` splits it, but with the eight characters after `tmp` a field of any
+/// letters (`text`, the fields that are) in each component that is `tmp`, them, and a suffix from
+/// a `.` or nothing. `None` where no component is.
+fn split_tmp(path: &str) -> Option<(String, Vec<(bool, &str)>, Vec<bool>)> {
+    let (mut key, mut fields, mut text) = (String::new(), Vec::new(), Vec::new());
+    let (mut from, mut at) = (0, 0);
+    let b = path.as_bytes();
+    let mut piece = |upto: usize, from: usize, fields: &mut Vec<_>, text: &mut Vec<bool>| {
+        let (k, f) = split(&path[from..upto]);
+        key.push_str(&k);
+        text.resize(text.len() + f.len(), false);
+        fields.extend(f);
+        key.push(MARK);
+    };
+    for comp in path.split('/') {
+        let (t, end) = (at + 3, at + 3 + TMP);
+        at += comp.len() + 1;
+        if comp.starts_with("tmp") && comp.len() >= 3 + TMP && b[t..end].iter().all(|&c| is_tmp(c)) && b.get(end).is_none_or(|c| matches!(c, b'.' | b'/')) {
+            piece(t, from, &mut fields, &mut text);
+            fields.push((true, &path[t..end]));
+            text.push(true);
+            from = end;
+        }
+    }
+    if from == 0 {
+        return None;
+    }
+    let (k, f) = split(&path[from..]);
+    key.push_str(&k);
+    text.resize(text.len() + f.len(), false);
+    fields.extend(f);
+    Some((key, fields, text))
+}
+
 /// One open of a template, as a site judges it.
 #[derive(Default)]
 struct Touch {
@@ -393,6 +437,9 @@ struct Template {
     id: usize,
     key: String,
     kinds: Vec<bool>,
+    /// The fields that are a temporary name's (`split_tmp`): its paths split so. Empty where
+    /// there is none.
+    text: Vec<bool>,
     index: HashMap<String, u32>,
     paths: Vec<String>,
     opens: u64,
@@ -564,9 +611,11 @@ impl Template {
     }
 
     fn fields_over(&self, paths: impl IntoIterator<Item = u32>) -> Vec<Field> {
-        let mut fields: Vec<Field> = self.kinds.iter().map(|&h| Field::new(h)).collect();
+        let mut fields: Vec<Field> = self.kinds.iter().enumerate().map(|(i, &h)| Field::new(h, self.text.get(i) == Some(&true))).collect();
         for p in paths {
-            for (f, (_, text)) in fields.iter_mut().zip(split(&self.paths[p as usize]).1) {
+            let path = &self.paths[p as usize];
+            let values = if self.text.is_empty() { split(path).1 } else { split_tmp(path).expect("a path of this template").1 };
+            for (f, (_, text)) in fields.iter_mut().zip(values) {
                 f.add(text);
             }
         }
@@ -957,6 +1006,8 @@ impl Lane {
 #[derive(Default)]
 struct Digester {
     templates: HashMap<String, usize>,
+    /// By `split_tmp`'s key: `split`'s of the one name seen of it, `None` once a second was.
+    tmp_seen: HashMap<String, Option<String>>,
     by_id: Vec<Template>,
     /// Every path's (template, path id) under each directory above it, so a directory's rename
     /// moves its files without a look at any other (`FS_API_SWEEP.md` S-26).
@@ -1028,14 +1079,44 @@ impl Digester {
         *self.notes.entry(k.to_string()).or_insert(0) += 1;
     }
 
+    /// The template of `path`: its key and its fields, `split`'s, or `split_tmp`'s once the trace
+    /// has shown two names that differ in what follows `tmp` and nowhere else but in numbers. The
+    /// first such name's template, its paths all of that shape, becomes the template of them all.
+    fn split_seen<'p>(&mut self, path: &'p str) -> (String, Vec<(bool, &'p str)>, Vec<bool>) {
+        let (key, values) = split(path);
+        let Some((tmp, tvalues, text)) = path.contains("tmp").then(|| split_tmp(path)).flatten() else { return (key, values, Vec::new()) };
+        match self.tmp_seen.get(&tmp) {
+            None => {
+                self.tmp_seen.insert(tmp, Some(key.clone()));
+                return (key, values, Vec::new());
+            }
+            Some(Some(first)) if *first == key => return (key, values, Vec::new()),
+            Some(Some(first)) => {
+                if let Some(&id) = self.templates.get(first) {
+                    let t = &mut self.by_id[id];
+                    if t.paths.iter().all(|p| split_tmp(p).is_some_and(|(k, ..)| k == tmp)) {
+                        self.templates.remove(first);
+                        self.templates.insert(tmp.clone(), id);
+                        (t.key, t.kinds, t.text) = (tmp.clone(), tvalues.iter().map(|(h, _)| *h).collect(), text.clone());
+                    }
+                }
+                self.tmp_seen.insert(tmp.clone(), None);
+            }
+            // a path the first template kept stays its
+            Some(None) if self.templates.get(&key).is_some_and(|&i| self.by_id[i].index.contains_key(path)) => return (key, values, Vec::new()),
+            Some(None) => {}
+        }
+        (tmp, tvalues, text)
+    }
+
     /// Whether an earlier call named `path`.
     fn known(&self, path: &str) -> bool {
-        let (key, _) = split(path);
-        self.templates.get(&key).is_some_and(|&i| self.by_id[i].index.contains_key(path))
+        let has = |key: &str| self.templates.get(key).is_some_and(|&i| self.by_id[i].index.contains_key(path));
+        has(&split(path).0) || path.contains("tmp") && split_tmp(path).is_some_and(|(key, ..)| has(&key))
     }
 
     fn template(&mut self, path: &str) -> (usize, u32) {
-        let (key, values) = split(path);
+        let (key, values, text) = self.split_seen(path);
         let id = match self.templates.get(&key) {
             Some(&i) => i,
             None => {
@@ -1044,6 +1125,7 @@ impl Digester {
                     id,
                     key: key.clone(),
                     kinds: values.iter().map(|(h, _)| *h).collect(),
+                    text,
                     index: HashMap::default(),
                     paths: Vec::new(),
                     opens: 0,
@@ -4330,6 +4412,48 @@ mod tests {
             let s = first_set(&reads);
             assert_eq!((s["touches"].as_i64(), s["distinct"].as_i64()), (Some(200), Some(200)), "{s}");
         }
+    }
+
+    /// RC4: a file written under a random temporary name (Python's `tempfile`: `tmp` and eight of
+    /// `[a-z0-9_]`) and renamed made a template a file, 34 KB of memory and 1.8 KB of document
+    /// each, and no site, as a UUID did. A name of that shape the trace has once is its own.
+    #[test]
+    fn a_temporary_name_is_one_field_once_a_second_is_seen() {
+        const A: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
+        let mut x = 7u64;
+        let mut random = || {
+            let c = |_| {
+                x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+                A[(x >> 33) as usize % A.len()] as char
+            };
+            (0..8).map(c).collect::<String>()
+        };
+        let mut calls = vec![];
+        for i in 0..200 {
+            let (tmp, to) = (format!("out/tmp{}.incomplete", random()), format!("out/part-{i:05}.arrow"));
+            calls.push((1, format!("openat(AT_FDCWD</d>, \"/d/{tmp}\", O_RDWR|O_CREAT|O_EXCL, 0600) = 3</d/{tmp}>")));
+            calls.push((1, format!("write(3</d/{tmp}>, \"\"..., 4096) = 4096")));
+            calls.push((1, format!("close(3</d/{tmp}>) = 0")));
+            calls.push((1, format!("rename(\"/d/{tmp}\", \"/d/{to}\") = 0")));
+        }
+        // names of the shape that the job wrote down: one of each, whatever is under it
+        for p in ["tmpdownload/a.bin", "tmpdownload/b.bin", "tmp_shard_7/x.bin", "tmpdownloads/a.bin"] {
+            calls.push((1, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}>")));
+            calls.push((1, format!("close(3</d/{p}>) = 0")));
+        }
+        let d = doc_of_calls(&calls);
+        let t: Vec<(&str, i64)> = d["templates"].as_array().unwrap().iter().map(|t| (t["template"].as_str().unwrap(), t["paths"].as_i64().unwrap())).collect();
+        assert_eq!(&t[..t.len().min(6)], &[
+            ("out/tmp{a:s8}.incomplete", 200),
+            ("out/part-{a:05}.arrow", 200),
+            ("tmpdownload/a.bin", 1),
+            ("tmpdownload/b.bin", 1),
+            ("tmp_shard_{a}/x.bin", 1),
+            ("tmpdownloads/a.bin", 1),
+        ], "{} templates", t.len());
+        assert_eq!(t.len(), 6);
+        let f = &d["templates"][0]["fields"][0];
+        assert_eq!((f["kind"].as_str(), f["width"].as_i64(), f["values"].as_i64()), (Some("text"), Some(8), Some(200)), "{f}");
     }
 
     /// A lane's phases are bounded by what it does, not by how often it turns from one thing to
