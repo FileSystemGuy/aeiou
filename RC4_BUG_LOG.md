@@ -157,3 +157,13 @@ number is not here until the user has accepted it.
 - **Fix:** Refused by aeiou-params lock and when the runner reads the lock.
 - **Evidence:** cases::a_lock_names_an_abstract_once and
   test_lock.py::test_a_case_names_an_abstract_once: failed before, pass after.
+
+## 14. aeiou-params lock refused param.tp and param.pp where the abstract declares neither
+
+- **Where:** lock.py, check_param_names
+- **Found by:** REFERENCE 17 against the tool.
+- **Defect:** The runner reads them as the run's scale, 1; the lock's maker called them
+  undeclared.
+- **Fix:** They are taken.
+- **Evidence:** test_lock.py::test_a_cases_own_constraints_read_its_parameters: failed before,
+  passes after.

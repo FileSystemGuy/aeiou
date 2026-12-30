@@ -227,6 +227,8 @@ def test_a_cases_own_constraints_read_its_parameters(tmp_path):
         {"text": "fact.replicas >= 1", "names": ["fact.replicas"], "expr": {"ge": [{"fact": "replicas"}, 1]}},
         {"text": "param.batch * param.workers <= param.samples", "names": ["param.batch", "param.samples", "param.workers"],
          "doc": "a startup check", "expr": {"le": [{"mul": [{"param": "batch"}, {"param": "workers"}]}, {"param": "samples"}]}}]
+    # the scale's tp and pp are 1 where the abstract declares none, as the runner has them (RC4)
+    lock.check_param_names("param.tp * param.pp == 1", ["param.pp", "param.tp"], [{"name": "bare", "params": {}}])
     for expr, needle in [("param.nope >= 1", "the abstract `toy` declares no parameter `nope`"),
                          ("param.replicas >= 1", "`param.replicas` is the run's scale, read as fact.replicas"),
                          ("param.hdr_read >= 1", "parameter `hdr_read` is the storage's, known only at the gate"),

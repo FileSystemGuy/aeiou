@@ -281,7 +281,7 @@ def _numeric(decl: dict) -> bool:
 
 def check_param_names(text: str, names: list, asts: list) -> None:
     """A case constraint's `param.NAME`s: each a number every run's abstract declares, known at
-    resolve; never the run's scale (`fact.replicas`, `fact.gpus`) or a parameter the storage
+    resolve, or the scale's `tp` and `pp`; never `fact.replicas` and `fact.gpus` or a parameter the storage
     reports, known only at the gate. The runner's `case::check_param_names` holds the same."""
     for v in names:
         if not v.startswith("param."):
@@ -292,6 +292,8 @@ def check_param_names(text: str, names: list, asts: list) -> None:
         for ast in asts:
             decl = ast.get("params", {}).get(p)
             if decl is None:
+                if p in ("tp", "pp"):      # the run's scale, 1 where the abstract declares none
+                    continue
                 raise BuildError(f"constraint `{text}`: the abstract `{ast['name']}` declares no parameter `{p}`")
             if isinstance(decl.get("default"), dict) and "from" in decl["default"]:
                 raise BuildError(f"constraint `{text}`: parameter `{p}` is the storage's, known only at the gate")
