@@ -9513,6 +9513,11 @@ Choices made in the building, each the simpler of two:
 - *Pairing.* Responses with requests in order per process and connection (the `SSL *` or the
   descriptor), as HTTP/1.1 answers them; a response without a request is counted. A request's
   end is its response's head, the body's end not seen.
+  *(2026-12-29: a descriptor's number and an `SSL *`'s address are the next connection's too,
+  and one request left unanswered took the next connection's first answer, and so on to the
+  process's end. A connection now ends at the next `connect` of its descriptor, at its
+  `SSL_free`, hooked for this and recorded, since TLS through memory buffers has no
+  descriptor, and at an `exec`.)*
 - *The readers.* A capture directory is read as its `trace.txt` when every `--root` is a
   directory (absolute, beginning with `.`, or existing) and as its `requests.jsonl` when
   every one names a bucket; both kinds at once is a usage error. The record's `command.cwd`

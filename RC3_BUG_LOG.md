@@ -183,3 +183,15 @@ user has accepted it.
   URL's `X-Amz-Signature` among it, was kept whole.
 - **Fix:** The target ends at the last ` HTTP/`, in both readers.
 - **Evidence:** `X-Amz-Signature=SECRET` in the log before, none after.
+
+## 18. A request left unanswered shifted every later answer on its descriptor to the wrong request
+
+- **Where:** `requests.rs` `Connections`; the library's `SSL_free`.
+- **Found by:** A client that times out and connects again, over HTTP and TLS.
+- **Defect:** Requests waited in a queue by descriptor or `SSL` address that nothing emptied as
+  its connection ended, so each later answer, with its status, bytes, and time, went to the
+  request before.
+- **Fix:** A connection ends at the next `connect` of its descriptor, at `SSL_free`, or at an
+  exec.
+- **Evidence:** 24 requests each over HTTP, TLS, and memory buffers: later ones mispaired
+  before, none after.

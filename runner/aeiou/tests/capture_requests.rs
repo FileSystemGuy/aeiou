@@ -381,3 +381,93 @@ while True:
     }
     assert_eq!(record(&out)["requests"]["responses_unpaired"], 0);
 }
+
+/// A client that retries on a new connection the request its last one left unanswered, eight
+/// times over, each connection on the descriptor the last one had: over HTTP, over TLS on a
+/// socket, and over TLS through memory buffers, as asyncio does, which has no descriptor. Every
+/// answer, its ETag the key asked for, is its own request's.
+#[test]
+fn an_answer_is_its_own_request_s_after_one_left_unanswered_on_another_connection() {
+    let d = tmp("retry");
+    let data = d.join("data");
+    std::fs::create_dir(&data).unwrap();
+    let (cert, key) = (d.join("cert.pem"), d.join("key.pem"));
+    let o = Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-days", "1", "-keyout", s(&key), "-out", s(&cert)]).output().unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    let client = d.join("client.py");
+    std::fs::write(
+        &client,
+        r#"import socket, ssl, sys, threading
+how = sys.argv[1]
+srv = socket.create_server(('127.0.0.1', 0))
+if how != 'http':
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(sys.argv[2], sys.argv[3])
+def serve():
+    while True:
+        c, _ = srv.accept()
+        try:
+            if how != 'http':
+                c = ctx.wrap_socket(c, server_side=True)
+            while True:
+                b = c.recv(65536)
+                if not b or b'/dead' in b:
+                    break
+                c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nETag: ' + b.split(b' ')[1] + b'\r\n\r\n')
+        except OSError:
+            pass
+        c.close()
+threading.Thread(target=serve, daemon=True).start()
+cctx = ssl._create_unverified_context()
+class Buffers:
+    def __init__(self, s):
+        self.s, self.i, self.o = s, ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.t = cctx.wrap_bio(self.i, self.o)
+        self.run(self.t.do_handshake)
+    def run(self, f, *a):
+        while True:
+            try:
+                r = f(*a)
+                self.s.sendall(self.o.read())
+                return r
+            except ssl.SSLWantReadError:
+                self.s.sendall(self.o.read())
+                b = self.s.recv(65536)
+                self.i.write(b) if b else self.i.write_eof()
+    def sendall(self, b): self.run(self.t.write, b)
+    def recv(self, n): return self.run(self.t.read, n)
+    def close(self):
+        del self.t
+        self.s.close()
+def go(keys):
+    c = socket.create_connection(srv.getsockname())
+    c = {'http': lambda: c, 'tls': lambda: cctx.wrap_socket(c), 'buffers': lambda: Buffers(c)}[how]()
+    for k in keys:
+        c.sendall(b'GET /%s HTTP/1.1\r\nHost: h\r\n\r\n' % k.encode())
+        try:
+            r = c.recv(65536)
+        except OSError:
+            r = b''
+        assert (b'ETag: /' + k.encode() in r) == ('dead' not in k), (k, r)
+    c.close()
+for i in range(8):
+    go(['dead%d' % i])
+    go(['a%d' % i, 'b%d' % i])
+"#,
+    )
+    .unwrap();
+    for how in ["http", "tls", "buffers"] {
+        let out = d.join(how);
+        let mut args = vec!["--root", s(&data), "--requests", "shim", "-o", s(&out)];
+        args.extend(WAIVE);
+        args.extend(["--", "python3", s(&client), how, s(&cert), s(&key)]);
+        let o = capture(&args);
+        assert!(o.status.success(), "{how}: {}", err(&o));
+        let (_, reqs) = requests(&out);
+        assert_eq!(reqs.len(), 24, "{how}: {reqs:?}");
+        for q in &reqs {
+            let target = q["target"].as_str().unwrap();
+            assert_eq!(q["response"]["etag"].as_str(), (!target.starts_with("/dead")).then_some(target), "{how}: {q}");
+        }
+        assert_eq!(record(&out)["requests"]["responses_unpaired"], 0, "{how}");
+    }
+}

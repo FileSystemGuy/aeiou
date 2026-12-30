@@ -6,6 +6,9 @@
 pub const PROCESS: u16 = 1;
 pub const CONNECT: u16 = 2;
 pub const HEAD: u16 = 3;
+/// An SSL connection given up (`SSL_free`), before its address can be another's (since
+/// 2026-12-29). Its payload after the stamp is its address, 8 bytes.
+pub const ENDED: u16 = 4;
 
 /// How a process came to have the library: loaded at its start (an `exec`), or a `fork`'s
 /// child, which has its parent's mapping.
@@ -87,6 +90,7 @@ pub enum Record {
     Process { at: Stamp, ppid: u32, how: u32, exe: String },
     Connect { at: Stamp, fd: i32, errno: i32, family: u16, port: u16, addr: [u8; 16] },
     Head { at: Stamp, fd: i32, via: u8, dir: u8, truncated: bool, conn: u64, text: String },
+    Ended { at: Stamp, conn: u64 },
     Other { kind: u16 },
 }
 
@@ -107,6 +111,7 @@ pub fn decode(kind: u16, p: &[u8]) -> Record {
             addr: p[28..44].try_into().unwrap(),
         },
         HEAD if p.len() >= 32 => Record::Head { at: Stamp::of(p), fd: u32_of(p, 16) as i32, via: p[20], dir: p[21], truncated: p[22] != 0, conn: u64_of(p, 24), text: text(&p[32..]) },
+        ENDED if p.len() >= 24 => Record::Ended { at: Stamp::of(p), conn: u64_of(p, 16) },
         k => Record::Other { kind: k },
     }
 }
@@ -134,6 +139,7 @@ mod tests {
         p.extend(b"HTTP/1.1 200 OK\n");
         assert_eq!(decode(HEAD, &p), Record::Head { at, fd: -1, via: VIA_SSL, dir: RECEIVED, truncated: true, conn: 0xdead_beef, text: "HTTP/1.1 200 OK\n".into() });
 
+        assert_eq!(decode(ENDED, &[&at.bytes()[..], &7u64.to_ne_bytes()].concat()), Record::Ended { at, conn: 7 });
         assert_eq!(decode(HEAD, &p[..10]), Record::Other { kind: HEAD });
         assert_eq!(decode(77, &p), Record::Other { kind: 77 });
     }

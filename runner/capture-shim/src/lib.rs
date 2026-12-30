@@ -2,7 +2,7 @@
 //! of brief item 54): `aeiou-trace capture --requests shim` starts the command with it, and it
 //! records the heads of the HTTP requests an object client sends and the responses it gets,
 //! where it can see them in plaintext: through a shared libssl (`SSL_write`, `SSL_read`, and
-//! their `_ex` forms, the connection the `SSL *`) and through libc's calls on a socket (`send`,
+//! their `_ex` forms, the connection the `SSL *` until its `SSL_free`) and through libc's calls on a socket (`send`,
 //! `write`, `recv`, `read`, their vector and fortified forms). It only observes: every hook
 //! passes the call on unchanged, its result and `errno` the real one's.
 //!
@@ -551,10 +551,10 @@ mod hooks {
     // ------------------------------------------------ a shared libssl
 
     /// The SSL functions hooked, in the order `ssl_real` numbers them.
-    const SSL: [&CStr; 4] = [c"SSL_write", c"SSL_write_ex", c"SSL_read", c"SSL_read_ex"];
+    const SSL: [&CStr; 5] = [c"SSL_write", c"SSL_write_ex", c"SSL_read", c"SSL_read_ex", c"SSL_free"];
 
     /// Another preloaded library's hooks of them, which every call passes through first.
-    static OVER: [AtomicPtr<c_void>; 4] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 4];
+    static OVER: [AtomicPtr<c_void>; 5] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 5];
 
     /// Find `OVER`, at this library's start: a definition after this one in an object that is
     /// no libssl itself.
@@ -649,6 +649,7 @@ mod hooks {
     ssl_hook!(SSL_write_ex => ssl_write_ex(ssl: *mut c_void, buf: *const c_void, n: size_t, written: *mut size_t), "r8", "x4");
     ssl_hook!(SSL_read => ssl_read(ssl: *mut c_void, buf: *mut c_void, n: c_int), "rcx", "x3");
     ssl_hook!(SSL_read_ex => ssl_read_ex(ssl: *mut c_void, buf: *mut c_void, n: size_t, got: *mut size_t), "r8", "x4");
+    ssl_hook!(SSL_free => ssl_free(ssl: *mut c_void), "rsi", "x1");
 
     // where no loaded object has the function (a caller that tests a weak reference, defined
     // now by this library), the call fails as libssl's own does
@@ -680,6 +681,22 @@ mod hooks {
             let r = f(ssl, buf, n, got);
             (r, buf, if r > 0 && !got.is_null() { *got } else { 0 })
         })
+    }
+
+    /// `SSL_free`: the connection's end recorded before the call, after which another's `SSL`
+    /// may have the address. One of several references given up is recorded the same: what is
+    /// sent on the connection later is only told from what was sent before.
+    unsafe extern "C" fn ssl_free(ssl: *mut c_void, caller: usize) {
+        let e = errno();
+        let real = if ssl.is_null() { None } else { ssl_real(4, ssl, caller) };
+        let Some(of) = real else { return };
+        if let (true, Some(log), Some(_g)) = (of.sure, log(), Guard::enter()) {
+            log.append(rec::ENDED, &[&stamp().bytes(), &(ssl as u64).to_ne_bytes()]);
+        }
+        let outer = CALLED.with(|c| c.replace(of.f as usize));
+        set_errno(e);
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void)>(of.f)(ssl);
+        CALLED.with(|c| c.set(outer));
     }
 }
 

@@ -523,7 +523,7 @@ command's environment alone (by strace's `-E`, or by the tool under eBPF), befor
 `LD_PRELOAD` of the user's:
 `libaeiou_capture.so`, which records the head of each HTTP request the application's object
 client sends and of each response it gets, where it can see them in plaintext, through a
-shared libssl (`SSL_write`, `SSL_read`, their `_ex` forms) or libc's calls on a socket a
+shared libssl (`SSL_write`, `SSL_read`, their `_ex` forms, and `SSL_free`, a connection's end) or libc's calls on a socket a
 `connect` made (`send`, `write`, `recv`, `read`, their vector and fortified forms). It only
 observes: every call passes on unchanged. It records into a log in the capture directory
 (`requests.bin`, sized by `--requests-buffer`, its blocks reserved before the command starts, so
@@ -540,7 +540,8 @@ never `Authorization`, a session token, an encryption key, a cookie, user metada
 the library does not know. After the command, the tool pairs each
 response with its request, in order on each connection as HTTP/1.1 answers them (an
 informational response, the `100 Continue` a PUT sent with `Expect: 100-continue` waits for,
-passed over for the answer after it), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
+passed over for the answer after it; a request a connection ended without answering keeps no
+answer, and none sent later on the same descriptor is given to it, since 2026-12-29), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
 Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or a static or
 setuid binary: every process the trace saw begin that the library did not is named
 (`requests.processes.not_reached`, a warning), and one that connected and showed no head is

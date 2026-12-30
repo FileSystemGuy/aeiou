@@ -14,7 +14,8 @@
 //! `socket`), `fd`, `peer` (from the `connect` that made the socket), `method`, `target`,
 //! `request` (the kept headers, names in lower case), `status`, `response`, and `truncated`
 //! when either head was cut short. Responses are paired with requests in order on each
-//! connection, as HTTP/1.1 answers them; an informational one (`100 Continue`) is no request's
+//! connection, as HTTP/1.1 answers them, a descriptor connected again or an `SSL` given up
+//! another connection after it (`Connections`); an informational one (`100 Continue`) is no request's
 //! answer and is passed over (`informational`).
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -157,6 +158,44 @@ fn seconds(ns: u64) -> f64 {
     ns as f64 / 1e9
 }
 
+/// The connections of a log's processes. A descriptor's number, or an `SSL *`'s address, names
+/// one connection after another: a request left unanswered on one (a keep-alive connection the
+/// store had closed, a timeout) waits for no answer that arrives on the next.
+#[derive(Default)]
+struct Connections {
+    /// By process, then by way and number (a head's `via` and `conn`), the last one in `waiting`.
+    now: HashMap<u32, HashMap<(u8, u64), usize>>,
+    /// The SSL connection last seen on a process's descriptor.
+    ssl_on: HashMap<(u32, i32), u64>,
+    /// The requests each connection has sent and not had answered, by their place in the list.
+    waiting: Vec<VecDeque<usize>>,
+}
+
+impl Connections {
+    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut VecDeque<usize> {
+        let i = *self.now.entry(pid).or_default().entry((via, conn)).or_insert_with(|| {
+            self.waiting.push(VecDeque::new());
+            self.waiting.len() - 1
+        });
+        &mut self.waiting[i]
+    }
+
+    /// What `conn` names is over: the next head under that number is another connection's.
+    fn ended(&mut self, pid: u32, via: u8, conn: u64) {
+        if let Some(m) = self.now.get_mut(&pid) {
+            m.remove(&(via, conn));
+        }
+    }
+
+    /// `fd` was connected: another socket than any before it, and what SSL was on it is over.
+    fn connected(&mut self, pid: u32, fd: i32) {
+        self.ended(pid, rec::VIA_SOCKET, fd as u64);
+        if let Some(ssl) = self.ssl_on.remove(&(pid, fd)) {
+            self.ended(pid, rec::VIA_SSL, ssl);
+        }
+    }
+}
+
 /// Read the log at `log`, keep it cut to what was recorded, write `requests.jsonl` at `out`, and
 /// return the record's account: the requests, the log's counts, and the processes the library
 /// reached against those the trace saw begin (`execs`).
@@ -188,7 +227,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     }
     let mut procs: BTreeMap<u32, Proc> = BTreeMap::new();
     let mut peers: HashMap<(u32, i32), String> = HashMap::new();
-    let mut waiting: HashMap<(u32, u8, u64), VecDeque<usize>> = HashMap::new();
+    let mut conns = Connections::default();
     let mut reqs: Vec<Value> = Vec::new();
     let (mut unpaired, mut cut) = (0u64, 0u64);
     for r in records {
@@ -196,11 +235,15 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
             Record::Process { at, ppid, how, exe } => {
                 let p = procs.entry(at.pid).or_insert(Proc { exe: exe.clone(), ppid, loaded: 0, heads: 0, peers: Vec::new() });
                 (p.exe, p.ppid) = (exe, ppid);
+                // a program begun in this process, or its number another's now
+                conns.now.remove(&at.pid);
                 if how == rec::LOADED {
                     p.loaded += 1;
                 }
             }
+            Record::Ended { at, conn } => conns.ended(at.pid, rec::VIA_SSL, conn),
             Record::Connect { at, fd, family, port, addr, .. } => {
+                conns.connected(at.pid, fd);
                 if let Some(peer) = peer_of(family, port, &addr) {
                     if let Some(p) = procs.get_mut(&at.pid) {
                         // a resolver's datagrams to port 53 are not the object client's
@@ -216,7 +259,9 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     p.heads += 1;
                 }
                 cut += truncated as u64;
-                let key = (at.pid, via, conn);
+                if via == rec::VIA_SSL && fd >= 0 {
+                    conns.ssl_on.insert((at.pid, fd), conn);
+                }
                 let (first, headers) = split_head(&text);
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
@@ -239,7 +284,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                         "response": null,
                         "truncated": truncated,
                     }));
-                    waiting.entry(key).or_default().push_back(reqs.len() - 1);
+                    conns.of(at.pid, via, conn).push_back(reqs.len() - 1);
                 } else {
                     let mut parts = first.splitn(3, ' ');
                     let _version = parts.next();
@@ -247,7 +292,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     if status.is_some_and(|s| informational(s.into())) {
                         continue;
                     }
-                    let Some(i) = waiting.get_mut(&key).and_then(VecDeque::pop_front) else {
+                    let Some(i) = conns.of(at.pid, via, conn).pop_front() else {
                         unpaired += 1;
                         continue;
                     };
@@ -523,6 +568,63 @@ mod tests {
         let q: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
         assert_eq!((q["peer"].as_str(), q["truncated"].as_bool()), (Some("unix"), Some(true)), "{q}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The log of `records`, converted: the record's account, and the requests in order.
+    fn converted(tag: &str, records: &[(u16, u64, Vec<u8>)]) -> (Value, Vec<Value>) {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        for (kind, s, payload) in records {
+            assert!(l.append(*kind, &[&rec::Stamp { time_ns: s * 1_000_000_000, pid: 5, tid: 6 }.bytes(), payload]));
+        }
+        let r = convert(&log, &d.join(FILE), &[]).unwrap();
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        (r, text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect())
+    }
+
+    /// A request for `k` sent at `s` on `conn` over `fd`, and an answer whose ETag is `k`.
+    fn sent(s: u64, via: u8, fd: i32, conn: u64, k: &str) -> (u16, u64, Vec<u8>) {
+        (rec::HEAD, s, [&rec::head(fd, via, rec::SENT, false, conn)[..], format!("GET /{k} HTTP/1.1\n").as_bytes()].concat())
+    }
+
+    fn answered(s: u64, via: u8, fd: i32, conn: u64, k: &str) -> (u16, u64, Vec<u8>) {
+        (rec::HEAD, s, [&rec::head(fd, via, rec::RECEIVED, false, conn)[..], format!("HTTP/1.1 200 OK\nETag: /{k}\n").as_bytes()].concat())
+    }
+
+    fn connected(s: u64, fd: i32) -> (u16, u64, Vec<u8>) {
+        (rec::CONNECT, s, rec::connect(fd, 0, libc::AF_INET as u16, 80, &[127; 16]).to_vec())
+    }
+
+    /// Each request's target and its answer's ETag, with nothing of another's.
+    fn pairs(q: &[Value]) -> Vec<(&str, Option<&str>)> {
+        q.iter().map(|q| (q["target"].as_str().unwrap(), q["response"]["etag"].as_str())).collect()
+    }
+
+    #[test]
+    fn a_request_left_unanswered_takes_no_answer_of_the_next_connection_s() {
+        let (sock, ssl) = (rec::VIA_SOCKET, rec::VIA_SSL);
+        for (tag, records) in [
+            // the same descriptor connected again, over HTTP and over TLS
+            ("again", vec![connected(1, 3), sent(2, sock, 3, 3, "a"), connected(3, 3), sent(4, sock, 3, 3, "b"), answered(5, sock, 3, 3, "b")]),
+            ("tls", vec![connected(1, 3), sent(2, ssl, 3, 99, "a"), connected(3, 3), sent(4, ssl, 3, 99, "b"), answered(5, ssl, 3, 99, "b")]),
+            // an SSL connection with no descriptor, its address the next one's
+            ("bio", vec![sent(2, ssl, -1, 99, "a"), (rec::ENDED, 3, 99u64.to_ne_bytes().to_vec()), sent(4, ssl, -1, 99, "b"), answered(5, ssl, -1, 99, "b")]),
+            // another program in the same process
+            ("exec", vec![sent(2, ssl, -1, 99, "a"), (rec::PROCESS, 3, rec::process(1, rec::LOADED).to_vec()), sent(4, ssl, -1, 99, "b"), answered(5, ssl, -1, 99, "b")]),
+        ] {
+            let (r, q) = converted(tag, &records);
+            assert_eq!(pairs(&q), [("/a", None), ("/b", Some("/b"))], "{tag}");
+            assert_eq!((r["unanswered"].as_u64(), r["responses_unpaired"].as_u64()), (Some(1), Some(0)), "{tag}: {r}");
+        }
+        // another descriptor's connect ends nothing
+        let (_, q) = converted("other", &[connected(1, 3), sent(2, sock, 3, 3, "a"), connected(3, 4), answered(4, sock, 3, 3, "a")]);
+        assert_eq!(pairs(&q), [("/a", Some("/a"))]);
     }
 
     #[test]
