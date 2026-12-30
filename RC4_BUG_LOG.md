@@ -387,3 +387,13 @@ number is not here until the user has accepted it.
 - **Fix:** Each tarball's packing renews its own line.
 - **Evidence:** test_the_checksums_are_the_tarballs_own_after_a_later_phase: results FAILED
   before, both OK after.
+
+## 32. a packing cut short left its part of a tarball in OUT/pack for good
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, new no_parts()
+- **Found by:** All stopped as it packed the traces.
+- **Defect:** The part of the tarball, up to the traces' size, stayed in OUT/pack for good.
+- **Fix:** Each packing first removes its own parts and those of a process that has ended, on
+  this host's name; a live process's is kept.
+- **Evidence:** test_a_pack_cut_short_leaves_no_part_of_a_tarball: three parts left before, the
+  live one's alone after.

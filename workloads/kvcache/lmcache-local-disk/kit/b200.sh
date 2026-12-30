@@ -544,8 +544,16 @@ sum() { # FILE
     ( cd "$OUT/pack" && s=SHA256SUMS-$HOST && { grep -v "  $1\$" "$s" 2>/dev/null; sha256sum "$1"; } > "$s.part$$" && mv "$s.part$$" "$s" )
 }
 
+# the parts of tarballs that a b200.sh cut short left in OUT/pack: this one's, and those of a process that has ended
+no_parts() {
+    for f in "$OUT/pack/"*"-$HOST"*.part*; do
+        q=${f##*.part}; q=${q%%.*}
+        [ "$q" != $$ ] && [ -d "/proc/$q" ] || rm -f "$f"
+    done
+}
+
 pack_results() {
-    mkdir -p "$OUT/pack"
+    mkdir -p "$OUT/pack"; no_parts
     part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
     redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -557,7 +565,7 @@ pack_results() {
 }
 
 pack_traces() {
-    mkdir -p "$OUT/pack"
+    mkdir -p "$OUT/pack"; no_parts
     caps=$(cd "$OUT" && ls -d */cap 2>/dev/null)
     [ -n "$caps" ] || { say "no traces to pack"; return 0; }
     if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi

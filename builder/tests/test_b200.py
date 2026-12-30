@@ -1445,3 +1445,27 @@ def test_the_checksums_are_the_tarballs_own_after_a_later_phase(node):
     r = _sh(env, "floor-2")
     got = ok()
     assert "floor-2: done" in r.stderr and got.returncode == 0 and got.stdout.count(": OK") == 2, got.stdout + got.stderr
+
+
+def test_a_pack_cut_short_leaves_no_part_of_a_tarball(node):
+    """As large as the traces, it took their room for good and lay among the files to send."""
+    tmp, env = node
+    pack = tmp / "out" / "pack"
+    pack.mkdir(parents=True)
+    host = subprocess.run("hostname -s 2>/dev/null || hostname", shell=True, capture_output=True, text=True).stdout.strip()
+    (pack / ("b200-traces-%s.tar.zst.part999999999" % host)).write_text("killed outright, the node restarted since")
+    other = pack / ("b200-results-%s.tar.gz.part%d" % (host, os.getpid()))
+    other.write_text("being written by a process that runs")
+    env.update(SEEDS="1", CORPUS="0", SUITE="0")
+    for z in ("zstd", "gzip"):
+        (tmp / "path" / z).write_text('#!/bin/sh\n[ -f %s/go ] && exec cat\ntouch %s/packing; echo part; exec sleep 60\n' % (tmp, tmp))
+        (tmp / "path" / z).chmod(0o755)
+    tar = tmp / "path" / "tar"                              # the results' own gzip is not the stand-in's
+    tar.write_text('#!/bin/sh\nPATH=/usr/bin:/bin exec tar "$@"\n')
+    tar.chmod(0o755)
+    p = subprocess.Popen(["sh", str(SH), "all"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    while not (tmp / "packing").exists():
+        assert p.poll() is None
+        time.sleep(0.1)
+    assert _sh(env, "stop").returncode == 0 and p.wait(timeout=60) == 143
+    assert [x.name for x in pack.glob("*.part*")] == [other.name]
