@@ -691,3 +691,15 @@ number is not here until the user has accepted it.
 - **Fix:** The carriage return is cut off too.
 - **Evidence:** Passes after (crlf_line_ends_lose_no_call); before: the CRLF export lacked the
   read.
+
+## 54. copy_file_range, sendfile, and splice moved positions the reader did not follow
+
+- **Where:** strace.rs, copied
+- **Found by:** A program that writes, copies, and writes again: the export's second write was
+  at 4096, not 69632.
+- **Defect:** The calls are not counted, as documented, but the later sequential reads and
+  writes on their descriptors were placed as if they had not been made.
+- **Fix:** Each descriptor given no offset is moved by what was copied, and its later calls
+  carry their offsets.
+- **Evidence:** Passes after (a_copy_moves_the_positions_it_uses); before: writes at 4096, 8192,
+  ... for 69632, 74728, ....

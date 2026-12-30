@@ -846,7 +846,7 @@ uses them. A trace that prints them is noted (`execve_arguments_printed`,
   records, read as the calls they do: `runner/REFERENCE.md` §13, since 2026-11-04; and the
   faults on mappings of files as `aeiou_fault` runs, counted apart from the calls in the
   metrics' `faults` and not replayed, the same day). Not counted: `sendfile`, `splice`,
-  `copy_file_range`.
+  `copy_file_range`, whose moves of their descriptors' positions are followed (2026-12-30).
 - **`compare`.** One row per metric with both values and a distance in [0, 1]: the
   difference of two shares (mix, ops by kind, first touches, bytes in multi-op runs,
   popularity of the top 0.1/1/10 %), the largest difference between two histograms'

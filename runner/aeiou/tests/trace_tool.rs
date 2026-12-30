@@ -1951,3 +1951,44 @@ fn crlf_line_ends_lose_no_call() {
     assert_eq!(lf[1..], crlf[1..]);
     assert_eq!(lf.len(), 4);
 }
+
+/// The copies the kernel makes move the positions of the descriptors they are given no offset
+/// for: they stay uncounted, and what follows them is placed where it was.
+#[test]
+fn a_copy_moves_the_positions_it_uses() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD</d>, "src", O_RDONLY) = 3</d/src>"#,
+        r#"openat(AT_FDCWD</d>, "dst", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 4</d/dst>"#,
+        r#"write(4</d/dst>, ""..., 4096) = 4096"#,
+        r#"copy_file_range(3</d/src>, NULL, 4</d/dst>, NULL, 65536, 0) = 65536"#,
+        r#"write(4</d/dst>, ""..., 4096) = 4096"#,
+        r#"read(3</d/src>, ""..., 4096) = 4096"#,
+        r#"copy_file_range(3</d/src>, [0] => [10], 4</d/dst>, [5] => [15], 10, 0) = 10"#,
+        r#"sendfile(4</d/dst>, 3</d/src>, NULL, 1000) = 1000"#,
+        r#"write(4</d/dst>, ""..., 1) = 1"#,
+        r#"read(3</d/src>, ""..., 1) = 1"#,
+        r#"sendfile(4</d/dst>, 3</d/src>, [0] => [1000], 1000) = 1000"#,
+        r#"write(4</d/dst>, ""..., 1) = 1"#,
+        r#"read(3</d/src>, ""..., 1) = 1"#,
+        r#"splice(3</d/src>, NULL, 6<pipe:[1]>, NULL, 500, SPLICE_F_MOVE) = 500"#,
+        r#"splice(5<pipe:[1]>, NULL, 4</d/dst>, NULL, 500, SPLICE_F_MOVE) = 300"#,
+        r#"write(4</d/dst>, ""..., 1) = 1"#,
+        r#"read(3</d/src>, ""..., 1) = 1"#,
+        r#"copy_file_range(3</d/src>, NULL, 4</d/dst>, NULL, 65536, 0) = -1 EXDEV (Invalid cross-device link)"#,
+        r#"read(3</d/src>, ""..., 1) = 1"#,
+    ]);
+    let (x, _) = exported("copies", t.as_bytes(), "/d");
+    // each line's offset, or the position the runner has reached
+    let mut pos = [0i64; 2];
+    let mut got = Vec::new();
+    for l in x.iter().filter(|l| l["op"] == "read" || l["op"] == "write") {
+        let fd = l["fd"].as_u64().unwrap() as usize;
+        let at = l["offset"].as_i64().unwrap_or(pos[fd]);
+        if l["offset"].is_null() {
+            pos[fd] = at + l["ret"].as_i64().unwrap();
+        }
+        got.push((fd, at));
+    }
+    assert_eq!(got, [(1, 0), (1, 69632), (0, 65536), (1, 74728), (0, 70632), (1, 75729), (0, 70633), (1, 76030), (0, 71134), (0, 71135)]);
+    assert_eq!(x[0]["notes"]["not_counted:copy_file_range"], json!(3), "{}", x[0]);
+}

@@ -87,7 +87,9 @@ other call that names a path or a descriptor under the root is not counted and i
 name (`not_counted:readlink`; an `fcntl` by its command, `F_SETFL` with the flags it set, and
 none for a command that changes nothing on the file), as is every `io_uring_setup`, whose
 ring's I/O no `strace` shows (unless the trace holds the ring's requests, an eBPF capture's,
-below). A failed call counts as its op. Nothing that frees or moves a file's space is left out: `export`
+below). The bytes `copy_file_range`, `sendfile`, and `splice` copy are not counted, but the
+positions they move are followed, and `export` writes the later calls on those descriptors with
+their offsets. A failed call counts as its op. Nothing that frees or moves a file's space is left out: `export`
 writes a `truncate` with its length and a `fallocate` with its mode by flag name, and a mode
 with a bit no flag names is left out and noted, never written as another. A descriptor used
 without the open that made it, held from before `strace` began (attached with `strace -p` to

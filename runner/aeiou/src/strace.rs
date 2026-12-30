@@ -1289,6 +1289,43 @@ impl Tracer {
         }
     }
 
+    /// A copy the kernel made of `n` bytes (`copy_file_range`, `sendfile`, `splice`): not counted,
+    /// and the position of each descriptor given no offset moved by it, so the calls after it are
+    /// where they were, each exported with its offset, the runner not making the copy (2026-12-30).
+    fn copied(&mut self, tid: i64, name: &str, a: &[String], n: i64) {
+        // each end's descriptor and, where it takes one, its offset's place; the output's last
+        let ends = match name {
+            "copy_file_range" | "splice" => [(0, Some(1)), (2, Some(3))],
+            "sendfile" | "sendfile64" => [(1, Some(2)), (0, None)],
+            _ => return,
+        };
+        for (k, (d, o)) in ends.into_iter().enumerate() {
+            let (fd, path) = a.get(d).map(|x| fd_arg(x)).unwrap_or((None, None));
+            let Some(f) = self.file(tid, fd, path.as_deref()) else { continue };
+            // `[5] => [15]`, or an address
+            let given = o.and_then(|i| a.get(i)).map(String::as_str).filter(|x| *x != "NULL");
+            let at = match given {
+                None => Some(f.borrow().pos),
+                Some(x) => x.strip_prefix('[').and_then(|x| x.split(']').next()).and_then(int0),
+            };
+            if k == 1 {
+                match at {
+                    Some(at) => grown(&f.borrow().size(), at, n),
+                    None => f.borrow().size().iter().for_each(|s| s.set(None)),
+                }
+            }
+            if given.is_none() {
+                let mut f = f.borrow_mut();
+                f.pos += n;
+                match (f.oid, self.export.as_mut()) {
+                    (Some(oid), Some(ex)) => ex.pin(oid),
+                    // a synthesized open yet to come
+                    _ => f.came_in = true,
+                }
+            }
+        }
+    }
+
     /// Whether a call naming an address range (`a[0]`, `a[1]`) is on a mapping of a file under
     /// a root, the ranges kept as the kernel does: `munmap` takes its range out of them, and a
     /// successful `mremap` moves the mapping it names to the address it returned. Address
@@ -1943,6 +1980,9 @@ impl Tracer {
                 let args = split_args(&body[i + 1..k]);
                 self.ret_addr = address(&body[r..]);
                 self.not_counted(tid, name, &args);
+                if let Some(n) = ret_token(&body[r..]).and_then(|t| int0(t.0)).filter(|n| *n > 0) {
+                    self.copied(tid, name, &args, n);
+                }
             }
             return;
         }
