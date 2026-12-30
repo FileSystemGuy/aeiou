@@ -606,3 +606,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The planner's rule serves the state, and a KEEP_SIZE range makes nothing in a trace.
 - **Evidence:** trace::a_fallocate_that_keeps_the_size_makes_nothing_there_to_read and a test in
   state.rs failed before and pass.
+
+## 53. fact.dataset_bytes was negative for a corpus past 2^63-1 bytes
+
+- **Where:** runner/aeiou/src/case.rs, run.rs
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 89)
+- **Defect:** The sum wrapped, so a constraint that a corpus be large enough refused the
+  largest.
+- **Fix:** It stops at the most an integer holds.
+- **Evidence:** case::a_corpus_past_8_eib_is_not_a_negative_one failed with its fix taken out
+  and passes..

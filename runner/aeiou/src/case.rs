@@ -855,13 +855,14 @@ pub fn failed_early(lock: &Lock, known: &BTreeMap<String, Num>) -> Result<Vec<St
 
 /// The facts known at resolve (`fact.replicas`, `fact.gpus`, `fact.dataset_bytes`,
 /// `fact.min_samples_per_replica`): from the run's scale and each dataset's projection, what
-/// `aeiou datagen` writes.
+/// `aeiou datagen` writes. Bytes past 2^63-1 are that many (RC5: they came out negative, so a
+/// constraint that a corpus be large enough refused the largest).
 pub fn resolve_facts(ast: &Ast, projections: &[crate::project::Projection], scale: crate::eval::Scale) -> BTreeMap<String, Num> {
     let mut out = BTreeMap::new();
     let replicas = scale.replicas;
     out.insert("fact.replicas".into(), Num::I(replicas));
     out.insert("fact.gpus".into(), Num::I(scale.gpus()));
-    out.insert("fact.dataset_bytes".into(), Num::I(projections.iter().map(|p| p.bytes as i64).sum()));
+    out.insert("fact.dataset_bytes".into(), Num::I(i64::try_from(projections.iter().map(|p| p.bytes as u128).sum::<u128>()).unwrap_or(i64::MAX)));
     let consumed = projections.iter().filter(|p| ast.datasets.get(&p.name).is_some_and(|d| !matches!(d.access, crate::ast::Access::Indexed)));
     if let Some(m) = consumed.map(|p| p.samples.div_euclid(replicas.max(1))).min() {
         out.insert("fact.min_samples_per_replica".into(), Num::I(m));
@@ -1375,5 +1376,18 @@ mod tests {
             }
         }
         assert!(eval(&json!({"div": [i64::MIN, -1]}), &|_| None).is_err());
+    }
+
+    /// A corpus of more bytes than an i64 holds is large, not negative (RC5).
+    #[test]
+    fn a_corpus_past_8_eib_is_not_a_negative_one() {
+        let loaded = crate::load_str(r#"{"ast": "0.36", "name": "t", "datasets": {}, "actors": {"a": {"body": []}}}"#).unwrap();
+        let of = |bytes: &[u64]| {
+            let p: Vec<_> = bytes.iter().map(|b| crate::project::Projection { name: "d".into(), samples: 1, files: 1, directories: 1, bytes: *b, inventory_bytes: 0 }).collect();
+            resolve_facts(&loaded.ast, &p, crate::eval::Scale { replicas: 1, tp: 1, pp: 1, hosts: 1 })["fact.dataset_bytes"]
+        };
+        assert!(matches!(of(&[5, 7]), Num::I(12)));
+        assert!(matches!(of(&[5 << 60, 5 << 60]), Num::I(i64::MAX)));
+        assert!(matches!(of(&[9 << 60]), Num::I(i64::MAX)));
     }
 }

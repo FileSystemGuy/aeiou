@@ -391,7 +391,7 @@ pub fn host_facts() -> serde_json::Value {
 /// their ratio. Facts, never a verdict: whether the ratio is enough is a methodology's rule.
 pub fn memory_block(facts: &[serde_json::Value], projections: &[crate::project::Projection]) -> serde_json::Value {
     let mem: Option<u64> = facts.iter().map(|f| f["memory"].as_u64()).sum();
-    let bytes: u64 = projections.iter().map(|p| p.bytes).sum();
+    let bytes = projections.iter().fold(0u64, |n, p| n.saturating_add(p.bytes));
     serde_json::json!({
         "hosts": facts.len(),
         "memory": mem,
