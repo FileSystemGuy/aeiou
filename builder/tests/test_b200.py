@@ -1431,3 +1431,17 @@ def test_the_exit_status_and_status_say_what_was_skipped_failed_or_left_out(node
     assert r.returncode == 3 and "suite: done" in r.stderr, r.stderr
     s = _sh(env, "status").stderr
     assert re.search(r"suite +done, but: .*HOSTS without RESULTS_SHARED", s) and re.search(r"floor-g4-1 +skipped: .*G4_DIR has 1 GB", s), s
+
+
+def test_the_checksums_are_the_tarballs_own_after_a_later_phase(node):
+    """`all` wrote them and a later phase packed the results again: whoever received the files was told they were damaged."""
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0", SUITE="0")
+    pack = tmp / "out" / "pack"
+    ok = lambda: subprocess.run("sha256sum -c SHA256SUMS-*", shell=True, cwd=pack, capture_output=True, text=True)
+    assert _sh(env, "all").returncode == 0 and ok().returncode == 0
+    r = _sh(env, "compute")                                 # done before: nothing packed
+    (tmp / "out" / "note.txt").write_text("more\n")
+    r = _sh(env, "floor-2")
+    got = ok()
+    assert "floor-2: done" in r.stderr and got.returncode == 0 and got.stdout.count(": OK") == 2, got.stdout + got.stderr

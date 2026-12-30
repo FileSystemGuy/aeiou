@@ -539,6 +539,11 @@ redact() {
 # tar's 1 is a file that changed as it was read (a log): packed all the same
 packed() { "$@"; [ $? -le 1 ]; }
 
+# FILE's line of SHA256SUMS made anew, the other tarball's kept: it is large
+sum() { # FILE
+    ( cd "$OUT/pack" && s=SHA256SUMS-$HOST && { grep -v "  $1\$" "$s" 2>/dev/null; sha256sum "$1"; } > "$s.part$$" && mv "$s.part$$" "$s" )
+}
+
 pack_results() {
     mkdir -p "$OUT/pack"
     part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
@@ -546,7 +551,7 @@ pack_results() {
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     ( cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
         --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='corpus/*.jsonl' "$(basename "$OUT")" ) &&
-        mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" &&
+        mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&
         { say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"; return 0; }
     rm -f "$part"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
 }
@@ -560,7 +565,7 @@ pack_traces() {
     # shellcheck disable=SC2086
     ( cd "$OUT" && { packed tar cf - $caps || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ] ) && \
         mv "$part" "$OUT/pack/b200-traces-$HOST.tar.$ext" && \
-        ( cd "$OUT/pack" && sha256sum "b200-results-$HOST.tar.gz" "b200-traces-$HOST.tar.$ext" > "SHA256SUMS-$HOST" ) && \
+        sum "b200-traces-$HOST.tar.$ext" && \
         { say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"; return 0; }
     rm -f "$part" "$part.bad"; say "packing the traces failed: is OUT full? They are whole in $OUT/*/cap"; return 1
 }

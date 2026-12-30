@@ -376,3 +376,14 @@ number is not here until the user has accepted it.
   out.
 - **Evidence:** Two new tests and one changed (it asserted exit 0 for a failed corpus): all
   three fail before, pass after.
+
+## 31. a phase run after b200.sh's `all` left SHA256SUMS false for the results tarball
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, pack_results, pack_traces, new
+  sum()
+- **Found by:** All, then floor-2, then sha256sum -c.
+- **Defect:** Only the packing of the traces wrote SHA256SUMS, while every phase packs the
+  results again: the receiver was told the results were damaged.
+- **Fix:** Each tarball's packing renews its own line.
+- **Evidence:** test_the_checksums_are_the_tarballs_own_after_a_later_phase: results FAILED
+  before, both OK after.
