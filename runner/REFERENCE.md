@@ -418,7 +418,12 @@ each is a recorded decision and the golden tests pin them.
   decimal and, for an op that answered an error, a space and the error's name (a reader of 2
   refuses a log of 1, which has no answers); completions arrive out of planned order and the writer holds those
   that came early, as many as the ops in the run at once; a timeline that ends with an op
-  never fed fails the run, and a run stopped at a certain failure leaves the log it had. A
+  never fed fails the run, and a run stopped ~~at a certain failure~~ before its plan's end, by
+  a certain failure, an error, or a signal, leaves the log it had, up to the first op still in
+  flight, and then (2026-12-30, RC4) a line `stopped N` and N paths, a JSON string a line: those
+  the ops past it, on the other lanes, may have changed. A walk given the log ends at that line
+  as at a log's end; the reset of a state reads the paths ("The state", below); a killed run's
+  log has no such line. A
   lane of such a timeline takes its thread, under a blocking backend, when its first op is
   planned, which is when it is due. A walk told neither
   (`Vm::order_from_run`, `order_from_log`) steps the timeline as `plan`.
@@ -1691,8 +1696,11 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
   makes, a log that ends early ending it; since 2026-12-29 a
   log that is missing for an instance whose walk has an op to feed (one that issued none leaves
-  none), empty, or cut, or that ends early in a run one of whose hosts left no
-  report, a killed one, gives the names it can, with a warning, and the plan's as without a log), every path the plan of that run names (the manifest's, which need not be the target's;
+  none), empty, or cut, or that ends early ~~in a run one of whose hosts left no
+  report~~ without its `stopped` line (2026-12-30, RC4: a stopped run's log was taken for all it did,
+  and the files other lanes changed past the op in flight stayed so under a `complete` manifest), a
+  killed one's, gives the names it can, with a warning, and the plan's as without a log), the paths a
+  stopped run's log ends with, every path the plan of that run names (the manifest's, which need not be the target's;
   2026-12-29) for an abstract with no timeline of run order, and without the log every path the plan names and every canonical path,
   a directory that run made removed once its files are (2026-12-29; never one where a file is
   believed to be, which is refused), with a warning that a path only that run named stays, read by nothing, and makes a later run's

@@ -221,3 +221,20 @@ number is not here until the user has accepted it.
   always allocate.
 - **Evidence:** Before: `r.ast.json under sync: signal: 11 (SIGSEGV)`. After: 0-byte first reads
   and first writes pass under all five backends (`a_first_op_of_no_bytes_goes_on`).
+
+## 20. A state reset after a stopped run kept what the run changed past an op in flight
+
+- **Where:** `runner/aeiou/src/order.rs`, `Writer::stop`, `Feed`; `runner/aeiou/src/state.rs`,
+  `named_by_run`
+- **Found by:** Random declared states, filled, run, stopped, and reset, against an independent
+  model.
+- **Defect:** A stopped run's order log ends at the first op not completed. The reset took such
+  a log for all the run did when the run had left its reports, so files other lanes had changed
+  stayed so under a manifest that said `complete`.
+- **Fix:** A run that stops, by a signal, an error, or a certain failure, ends its log with the
+  paths of the ops the log lacks, and the reset reads them. A log that ends early without them,
+  a killed run's, is never taken for whole: the plan's names and the old files are checked, with
+  the warning there was.
+- **Evidence:** 8 of 30 stopped runs reset wrong before, 0 of 30 after. With an op held in
+  flight the old binary left two extra files, the new one none
+  (`a_reset_after_a_run_stopped_with_an_op_in_flight`, `a_stopped_log_names_what_it_lacks`).

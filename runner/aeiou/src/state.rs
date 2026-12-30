@@ -361,13 +361,12 @@ const LOG_ENDED: &str = "the order log ended before the walk: the run stopped th
 const LOG_CUT: &str = "the order log is cut: ";
 
 /// The paths in the roots that a run named, from its order log in `order` (`order.rs`): the walk
-/// of that run, as `dry-run --order` makes it, for this host's instances. A log that ends early (a
-/// run that stopped) ends the walk there. With them, why they may not be all of them: the first log
-/// that cannot be read to its end, or that ends early in a run whose hosts did not all come to
-/// their own end (`ended`), whose last ops the log lacks.
+/// of that run, as `dry-run --order` makes it, for this host's instances. A log that ends early
+/// ends the walk there; a stopped run's names what the ops it lacks may have changed. With them,
+/// why they may not be all of them: the first log that cannot be read to its end, or that ends
+/// early and does not name those (a killed run's).
 pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, order: &Path) -> Result<(HashSet<String>, Option<String>)> {
     let mut named = HashSet::new();
-    let ended = order.parent().is_some_and(ended);
     let mut cut: Option<String> = None;
     let mut table = Table::default();
     for (template, actor, count) in instances(model, ranks, rank, rotate)? {
@@ -395,8 +394,11 @@ pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, 
         match crate::vm::drive(&mut vm, &mut sink) {
             Ok(()) => {}
             Err(e) if e.chain().any(|c| c.to_string() == LOG_ENDED) => {
-                if !ended {
-                    cut.get_or_insert(format!("the run was killed: a host of it left no report in {}", order.parent().unwrap_or(order).display()));
+                match log.lock().unwrap().stopped() {
+                    Some(paths) => named.extend(paths.into_iter().filter(|p| root_of(roots, p).is_some())),
+                    None => {
+                        cut.get_or_insert(format!("the run was killed: {} ends with no word of what was in flight", crate::order::path(order, template, actor).display()));
+                    }
                 }
             }
             Err(e) if e.chain().any(|c| c.to_string().starts_with(LOG_CUT)) => {
@@ -406,13 +408,6 @@ pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, 
         }
     }
     Ok((named, cut))
-}
-
-/// Whether every host of the run in directory `run` came to its own end, be it a failure or a
-/// stop, and so closed its order logs: each then left its report. A killed one leaves neither.
-fn ended(run: &Path) -> bool {
-    let Some(ranks) = std::fs::read(run.join("report.json")).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok()).and_then(|d| d["ranks"].as_i64()) else { return false };
-    (1..ranks).all(|r| run.join(format!("rank-{r}.report.json")).exists())
 }
 
 /// The plan's identity a state is made for: what decides its table.

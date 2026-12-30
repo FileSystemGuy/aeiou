@@ -1329,6 +1329,47 @@ fn a_reset_after_a_killed_run() {
     }
 }
 
+/// A run stopped with an op of one lane still in flight: its order log ends there, and what the other
+/// lanes did past it is reset all the same (RC4 review: their files stayed as the run left them, under
+/// a manifest that said `complete`, with no word).
+#[test]
+fn a_reset_after_a_run_stopped_with_an_op_in_flight() {
+    use std::os::unix::fs::OpenOptionsExt;
+    for posix in ["sync", "io_uring"] {
+        let dir = common_tmp("inflight");
+        let ast = dir.join("toy.ast.json");
+        std::fs::write(&ast, doc().to_string()).unwrap();
+        let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+        let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "unit=1000000"];
+        let t = table(&plan(1, &[("unit", "1000000")]));
+        let res = crate::common::results("state", "inflight");
+        let prefix = res.prefix();
+        ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        // lane 0's first file past time zero is a pipe with no reader: its open waits
+        let fifo = root.join("kv/0");
+        assert!(!t.files.contains_key("kv/0"));
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        let run = [&["run"], &args[..], &["--results", prefix.to_str().unwrap(), "--posix", posix]].concat();
+        let mut kid = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&run).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        // until lane 1 has made files the state has not, past that open in planned order
+        while !root.join("kv/101").exists() {
+            assert!(kid.try_wait().unwrap().is_none(), "the run ended before it was stopped");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(unsafe { libc::kill(kid.id() as i32, libc::SIGTERM) }, 0);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // the open's reader, for the run to end
+        let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+        assert_eq!(kid.wait().unwrap().code(), Some(143), "{posix}");
+        drop(reader);
+        std::fs::remove_file(&fifo).unwrap();
+        let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        assert!(!out.contains("does not tell all it did"), "{posix}: {out}");
+        holds(&root, &t);
+    }
+}
+
 /// Private roots that changed hands, by a swap of the hosts' ranks, by a rotation, or made whole by
 /// one host before, hold after a datagen what their new rank's instances have, and no more (RC2
 /// review: each kept the other rank's files too).
