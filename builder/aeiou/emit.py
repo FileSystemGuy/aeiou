@@ -13,6 +13,7 @@ import platform
 import re
 import subprocess
 import sys
+import tomllib
 
 from . import __version__
 from .nodes import BuildError
@@ -148,6 +149,42 @@ def loads(text):
                                          object_pairs_hook=_no_duplicates))
 
 
+class BadRecord(BuildError):
+    """A file that could not be read as a record; `why` is the reason without the path."""
+
+    def __init__(self, path, why: str):
+        super().__init__(f"{path}: {why}")
+        self.why = why
+
+
+def text_of(path) -> str:
+    """A file's text; BadRecord, in one line, where it is not there or not UTF-8."""
+    path = pathlib.Path(path)
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as e:   # worded as the runner words a file it cannot read
+        raise BadRecord(path, f"{e.strerror} (os error {e.errno})") from None
+    except UnicodeDecodeError as e:
+        raise BadRecord(path, f"not UTF-8 (byte 0x{e.object[e.start]:02x} at offset {e.start})") from None
+
+
+def record(path, parse=loads) -> dict:
+    """A TOML (`tomllib.loads`) or JSON record as its table: every Python tool's reader of the files
+    people write by hand (case.toml, rules, fragments, the catalog's), so what is wrong with one is a
+    line that names it (BadRecord), never a traceback (RC5)."""
+    text = text_of(path)
+    try:
+        doc = parse(text)
+    except ValueError as e:   # TOMLDecodeError and JSONDecodeError are
+        kind = {tomllib.TOMLDecodeError: "not TOML: ", json.JSONDecodeError: "not JSON: "}.get(type(e), "")
+        raise BadRecord(path, f"{kind}{e}") from None   # `loads`' own refusals say what they are
+    except RecursionError:
+        raise BadRecord(path, "nested too deeply to be read") from None
+    if not isinstance(doc, dict):
+        raise BadRecord(path, f"a record is a table of names and values, and this holds {json.dumps(doc, ensure_ascii=False)[:40]}")
+    return doc
+
+
 def load(path) -> dict:
     """An abstract from its `.ast.json`. A path that is no abstract is a usage error
     (`usage.py`, as the runner's `aeiou::load`): a builder script, a file that does not
@@ -159,6 +196,8 @@ def load(path) -> dict:
                          f"(`<name>.ast.json`) next to it, and those are what this tool takes")
     try:
         text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise UsageError(f"{path}: not an abstract (not UTF-8: byte 0x{e.object[e.start]:02x} at offset {e.start}); {WHAT_AN_ABSTRACT}") from None
     except OSError as e:
         hint = "" if path.suffix == ".json" else f"; {WHAT_AN_ABSTRACT}"
         raise UsageError(f"{path}: {e.strerror} (os error {e.errno}){hint}") from None
@@ -166,6 +205,8 @@ def load(path) -> dict:
         return loads(text)
     except ValueError as e:
         raise UsageError(f"{path}: not an abstract ({e}); {WHAT_AN_ABSTRACT}") from None
+    except RecursionError:
+        raise UsageError(f"{path}: not an abstract (nested too deeply to be read); {WHAT_AN_ABSTRACT}") from None
 
 
 def write(wl, path=None, *, provenance: bool = True, built_twice: bool | None = None):

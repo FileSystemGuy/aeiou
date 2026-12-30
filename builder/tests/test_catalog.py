@@ -19,6 +19,7 @@ ROOT = BUILDER.parent
 sys.path.insert(0, str(BUILDER))
 
 from aeiou import catalog  # noqa: E402
+from aeiou.nodes import BuildError  # noqa: E402
 
 RUNNER = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou"))
 WORKLOADS = ROOT / "workloads"
@@ -624,7 +625,7 @@ def test_describe_refuses_a_bad_option_value_in_the_frame(tmp_path, capsys):
     assert "absent.ast.json: No such file or directory" in capsys.readouterr().err
     other = WORKLOADS / "checkpointing" / "dcp-load" / "cases" / "mixed-9-items" / "params.json"
     for name, text, params, message in (("list.json", "[]", None, "AST rejected"), ("empty.json", "{}", None, "AST rejected"),
-                                        (None, None, "[]", "parameter file rejected"), (None, None, "{}", "parameter file rejected"),
+                                        (None, None, "[]", "a record is a table of names and values"), (None, None, "{}", "parameter file rejected"),
                                         (None, None, other.read_text(encoding="utf-8"), "for abstract `dcp_load`, not `dcp_save`")):
         path = ast
         if name:
@@ -1429,3 +1430,29 @@ def test_the_kv_cases_latencies_in_their_readmes_are_their_shapes():
     assert said in scout and said in text("agentx-scout-b200/BENCHMARK_DESIGN.md")
     assert re.findall(r"a p50 of ([\d.]+) s for one on ideal storage", text("agentx-tiered/README.md")) == \
         ["%.1f" % (groups("agentx-tiered")["admit"]["planned_ns"]["p50"] / 1e9)]
+
+
+def test_a_record_that_cannot_be_read_hides_no_other_problem(tree):
+    """RC5: a record that is not UTF-8, or of the wrong shape, was a traceback, and the check said
+    nothing of the other records."""
+    mech = tree / "checkpointing" / "dcp-save"
+    case, capture = tree / CASE, next((tree / CASE / "captures").glob("*/capture.toml"))
+    (case / "stray.params.json").write_text("{}")
+    held = {p: p.read_bytes() for p in (mech / "mechanism.toml", mech / "dcp_save.ast.json", case / "case.toml", case / "params.json", capture)}
+    top = held[case / "case.toml"].split(b"[[run]]")[0]
+    for path, text, why in [
+        (mech / "mechanism.toml", b"# \xe9", "mechanism.toml: not UTF-8 (byte 0xe9 at offset 2)"),
+        (mech / "dcp_save.ast.json", b"[]", "dcp_save.ast.json: a record is a table"),
+        (case / "case.toml", b"# \xe9", "case.toml: not UTF-8"),
+        (case / "case.toml", b'run = ["a"]\n' + top, "case.toml: `run` is written [[run]], a table each, got 'a'"),
+        (case / "case.toml", top + b"[[run]]\nast = []\nparams = 5\n", "[[run]] ast [] is not an abstract"),
+        (case / "params.json", b"[]", "params.json: a record is a table of names and values, and this holds []"),
+        (capture, b'raw_trace = "not retained"\npair = ["x"]\n', "capture.toml: `pair` is written [[pair]]"),
+    ]:
+        path.write_bytes(text)
+        found = problems(tree)
+        assert any(why in p for p in found), (why, found)
+        path.write_bytes(held[path])
+    (tree / "attributes.toml").write_bytes(b"# \xe9")
+    with pytest.raises(BuildError, match="attributes.toml: not UTF-8"):
+        catalog.load_dictionary(tree)

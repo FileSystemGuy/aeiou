@@ -531,3 +531,34 @@ def test_a_workload_is_not_written_over_the_script_that_authors_it(tmp_path, cap
     assert cli.main([str(script)]) == 1
     assert "the same file as the script" in capsys.readouterr().err
     assert script.read_text(encoding="utf-8") == SCRIPT
+
+
+@pytest.mark.parametrize("text, why", [
+    (b"# \xe9\n", "not UTF-8 (byte 0xe9 at offset 2)"),
+    (b"run = [\n", "not TOML: "),
+    (b'run = ["toy"]\n', "no [[run]] table"),
+    (b'[[run]]\nast = "toy"\nparams = 5\n', "a run is `ast = NAME`"),
+    (b'accelerator = 2026-01-01\n[[run]]\nast = "toy"\nparams = "job.params.json"\n', "`accelerator` is a text"),
+])
+def test_a_case_that_is_no_record_is_refused_in_one_line(tmp_path, capsys, text, why):
+    """RC5: each was a traceback of `aeiou-params lock`."""
+    from aeiou import params
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 4}, "step_time": {"default": 5}}}})
+    (case / "case.toml").write_bytes(text)
+    capsys.readouterr()
+    assert params.main(["lock", str(case)]) == 1
+    err = capsys.readouterr().err
+    assert f"case.toml: {why}" in err and err.count("\n") == 1, err
+
+
+@pytest.mark.parametrize("text, why", [(b"\xe9", "not UTF-8 (byte 0xe9 at offset 0)"), (b"[" * 100_000, "nested too deeply")], ids=["latin1", "deep"])
+def test_an_abstract_or_a_set_that_cannot_be_read_is_refused_by_name(tmp_path, capsys, text, why):
+    from aeiou import params
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 4}, "step_time": {"default": 5}}}})
+    toy, bad = str(case.parents[1] / "toy.ast.json"), tmp_path / "bad.json"
+    bad.write_bytes(text)
+    capsys.readouterr()
+    assert params.main(["check", toy, str(bad)]) == 1
+    assert f"bad.json: {why}" in capsys.readouterr().out
+    assert params.main(["defaults", str(bad)]) == 2
+    assert "bad.json: not an abstract (" + why.partition(" (")[0] in capsys.readouterr().err

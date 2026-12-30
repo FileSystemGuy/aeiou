@@ -89,11 +89,9 @@ BEST = ("accepted", "not-accepted", "nothing-judged")       # status, best first
 
 def load_dictionary(root: pathlib.Path) -> dict:
     path = root / "attributes.toml"
-    try:
-        d = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        raise BuildError(f"{path}: {e}")
-    attrs = d.get("attribute", {})
+    attrs = emit.record(path, tomllib.loads).get("attribute", {})
+    if not isinstance(attrs, dict) or not all(isinstance(a, dict) for a in attrs.values()):
+        raise BuildError(f"{path}: an attribute is a table, [attribute.NAME]")
     for name, a in attrs.items():
         if a.get("source") not in ("curated", "derived", "measured") or a.get("level") not in ("mechanism", "case"):
             raise BuildError(f"{path}: attribute {name}: source must be curated, derived, or measured, level mechanism or case")
@@ -206,11 +204,33 @@ def _rel(path: pathlib.Path, root: pathlib.Path) -> str:
 
 
 def _toml(path: pathlib.Path, root: pathlib.Path, problems: Problems) -> dict | None:
+    return _record(path, root, problems, tomllib.loads)
+
+
+def _record(path: pathlib.Path, root: pathlib.Path, problems: Problems, parse=emit.loads) -> dict | None:
+    """`emit.record`, one that cannot be read a problem beside the others."""
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        problems.add(path, root, str(e))
+        return emit.record(path, parse)
+    except emit.BadRecord as e:
+        problems.add(path, root, e.why)
         return None
+
+
+def _tables(rec: dict, key: str, path: pathlib.Path, root: pathlib.Path, problems: Problems) -> list[dict]:
+    """The `[[key]]` tables of a record, those that are none a problem each."""
+    v = rec.get(key) or []
+    if not isinstance(v, list):
+        problems.add(path, root, f"`{key}` is written [[{key}]], a table each, got {v!r}")
+        return []
+    for t in v:
+        if not isinstance(t, dict):
+            problems.add(path, root, f"`{key}` is written [[{key}]], a table each, got {t!r}")
+    return [t for t in v if isinstance(t, dict)]
+
+
+def _named(table: dict, name):
+    """`table[name]`, None for a name that is no text (a list of a hand-written record)."""
+    return table.get(name) if isinstance(name, str) else None
 
 
 def _attributes(rec: dict, level: str, structural: set, attrs: dict, path, root, problems: Problems) -> dict:
@@ -285,7 +305,7 @@ def _params_of(ast: dict) -> dict:
 
 def _length_ok(ast: dict, name: str) -> bool:
     """`name` is an integer parameter: its default an integer, or required of kind `int` (a case gives it)."""
-    p = _params_of(ast).get(name)
+    p = _named(_params_of(ast), name)
     if isinstance(p, dict) and "default" not in p:
         return p.get("kind") == "int"
     return isinstance(p, dict) and isinstance(p.get("default"), int) and not isinstance(p.get("default"), bool)
@@ -322,10 +342,11 @@ def load(root: pathlib.Path, attrs: dict) -> tuple[list[dict], Problems]:
             problems.add(path, root, f"category {cat!r}" + (f" and class {cls!r}" if cls else "") +
                          f" say workloads/{cat}/{cls + '/' if cls else ''}<mechanism>, not workloads/{m['rel']}")
         for a in sorted(d.glob("*.ast.json")):
-            try:
-                doc = emit.loads(a.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as e:
-                problems.add(a, root, str(e))
+            doc = _record(a, root, problems)
+            if doc is None:
+                continue
+            if not isinstance(doc.get("name"), str):
+                problems.add(a, root, f"an abstract's `name` is a text, got {doc.get('name')!r}")
                 continue
             m["asts"][doc.get("name")] = {"path": a, "doc": doc, "sha256": _sha256(a)}
         for c in sorted((d / "cases").glob("*/")) if (d / "cases").is_dir() else ():
@@ -336,8 +357,10 @@ def load(root: pathlib.Path, attrs: dict) -> tuple[list[dict], Problems]:
         if dflt is not None:
             if m["cases"]:
                 problems.add(path, root, "[defaults] is for a mechanism with no case; this one has cases")
+            elif not isinstance(dflt, dict):
+                problems.add(path, root, f"[defaults] is a table, got {dflt!r}")
             elif _check_keys(dflt, DEFAULTS_KEYS, "[defaults]", path, root, problems):
-                if dflt.get("ast") not in m["asts"]:
+                if _named(m["asts"], dflt.get("ast")) is None:
                     problems.add(path, root, f"[defaults] ast {dflt.get('ast')!r} is not an abstract of this mechanism")
                 elif "length" in dflt and not _length_ok(m["asts"][dflt["ast"]]["doc"], dflt["length"]):
                     problems.add(path, root, f"[defaults] length {dflt['length']!r} is not an integer parameter of {dflt['ast']}")
@@ -391,13 +414,13 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
     if not isinstance(case["replicas"], list) or not case["replicas"] or not all(_gpus_ok(g) for g in case["replicas"]):
         problems.add(path, root, "replicas must be a non-empty list of positive integers: the replica counts its parameters hold at")
         case["replicas"] = [1]
-    runs = rec.get("run") or []
-    if not runs:
+    runs = _tables(rec, "run", path, root, problems)
+    if not rec.get("run"):
         problems.add(path, root, "a case runs at least one AST: a [[run]] with ast and params")
     for r in runs:
         if not _check_keys(r, RUN_KEYS, "[[run]]", path, root, problems):
             continue
-        ast = m["asts"].get(r.get("ast"))
+        ast = _named(m["asts"], r.get("ast"))
         if ast is None:
             problems.add(path, root, f"[[run]] ast {r.get('ast')!r} is not an abstract of {m['rel']}")
             continue
@@ -411,10 +434,8 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
             continue
         wrong = False
         for f in files:
-            try:
-                pset = emit.loads(f.read_text(encoding="utf-8"))
-            except ValueError as e:
-                problems.add(f, root, str(e))
+            pset = _record(f, root, problems)
+            if pset is None:
                 wrong = True
                 continue
             if pset.get("abstract") != r["ast"]:
@@ -538,17 +559,17 @@ def _load_capture(cap: pathlib.Path, case: dict, attrs: dict, root, problems: Pr
     verdicts = [v for v in attrs["status"]["values"] if v != "untraced"]
     runs = {r["ast"]: r for r in case["runs"]}
     pairs = []
-    for p in rec.get("pair") or []:
+    for p in _tables(rec, "pair", path, root, problems):
         if not _check_keys(p, PAIR_KEYS, "[[pair]]", path, root, problems):
             continue
         metrics = cap / f"{p.get('trace')}.metrics.json"
         if not metrics.is_file():
             problems.add(path, root, f"[[pair]] trace {p.get('trace')!r}: no {metrics.name} in the capture")
             continue
-        if p.get("ast") not in runs:
+        if _named(runs, p.get("ast")) is None:
             problems.add(path, root, f"[[pair]] ast {p.get('ast')!r} is not one of the case's runs ({', '.join(runs)})")
             continue
-        params = cap / p["params"] if "params" in p else runs[p["ast"]]["params"]      # the case's lock
+        params = cap / str(p["params"]) if "params" in p else runs[p["ast"]]["params"]      # the case's lock
         if params is None:
             continue                # a case with no lock, refused where its runs are read
         if not params.is_file():

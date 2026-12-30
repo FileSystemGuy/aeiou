@@ -792,3 +792,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Each message names the option, the path, and the way out.
 - **Evidence:** trace_tool::the_trace_tool_names_what_is_wrong_with_a_record_and_a_root fails
   before and passes after.
+
+## 67. a record or abstract that is not UTF-8 or of the wrong shape was a traceback
+
+- **Where:** builder/aeiou/emit.py, params.py, lock.py, catalog.py
+- **Found by:** case.toml, rules, fragments, abstracts and the catalog's records each replaced
+  by malformed ones (89 inputs); also reviewer sibtools, F7.
+- **Defect:** aeiou-params lock, check, describe and aeiou-catalog ended in UnicodeDecodeError,
+  AttributeError, TypeError or RecursionError, naming no file, and the catalog's check stopped
+  at the first.
+- **Fix:** One reader of a TOML or JSON record for all the Python tools, `emit.record`, whose
+  refusal names the file and the reason in one line; the shapes below the top are checked where
+  they are read.
+- **Evidence:** Eight new tests of test_lock and test_catalog fail before (the tracebacks) and
+  pass after; the 89 malformed inputs give no traceback.

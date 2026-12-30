@@ -154,14 +154,9 @@ def _validator(d: pathlib.Path):
 def load(path) -> dict:
     """Read and structurally validate a parameter file (the published JSON Schema)."""
     from .validate import schema_dir
-    from .emit import loads
+    from .emit import record
     path = pathlib.Path(path)
-    try:
-        doc = loads(path.read_text(encoding="utf-8"))
-    except OSError as e:   # worded as the runner words a file it cannot read
-        raise BuildError(f"{path}: {e.strerror} (os error {e.errno})") from None
-    except ValueError as e:
-        raise BuildError(f"{path}: {e}") from None
+    doc = record(path)
     v = _validator(schema_dir())
     if v is not None:
         errors = [f"{path.name}: {'/'.join(map(str, e.absolute_path))}: {e.message[:300]}"

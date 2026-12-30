@@ -23,6 +23,7 @@ import pathlib
 import re
 import tomllib
 
+from .emit import record
 from .nodes import BuildError
 from . import params as P
 
@@ -200,13 +201,8 @@ def load_rules(path, phases=()) -> dict:
     `constraints` over the runner's names, never a parameter's name; `phases`, those of the
     abstracts it is for, which a constraint may name."""
     path = pathlib.Path(path)
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except OSError as e:
-        raise BuildError(f"{path}: {e.strerror}") from None
-    except ValueError as e:
-        raise BuildError(f"{path}: not JSON: {e}") from None
-    if not isinstance(doc, dict) or doc.get("rules_version") != RULES_VERSION or doc["rules_version"] is True:
+    doc = record(path)
+    if doc.get("rules_version") != RULES_VERSION or doc["rules_version"] is True:
         raise BuildError(f"{path.name}: not a rules file (rules_version {RULES_VERSION})")
     for k in doc:
         if k not in ("rules_version", "name", "doc", "freeze", "constraints"):
@@ -231,20 +227,15 @@ def read_case(case_dir) -> list[dict]:
     of them, paths relative to the case directory."""
     case_dir = pathlib.Path(case_dir)
     f = case_dir / "case.toml"
-    try:
-        doc = tomllib.loads(f.read_text(encoding="utf-8"))
-    except OSError as e:
-        raise BuildError(f"{f}: {e.strerror}") from None
-    except tomllib.TOMLDecodeError as e:
-        raise BuildError(f"{f}: {e}") from None
+    doc = record(f, tomllib.loads)
     runs = doc.get("run")
-    if not isinstance(runs, list) or not runs:
+    if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs) or not runs:
         raise BuildError(f"{f}: no [[run]] table: a case names the abstract each run executes")
     out = []
     for r in runs:
         frags = r.get("params", [])
         frags = [frags] if isinstance(frags, str) else frags
-        if not isinstance(r.get("ast"), str) or not all(isinstance(x, str) for x in frags):
+        if not isinstance(r.get("ast"), str) or not isinstance(frags, list) or not all(isinstance(x, str) for x in frags):
             raise BuildError(f"{f}: a run is `ast = NAME` and `params = FILE` or a list of files")
         out.append({"ast": r["ast"], "fragments": [case_dir / x for x in frags]})
     return out
@@ -267,7 +258,11 @@ PRINTED = ("accelerator", "model-architecture")
 
 def read_case_attributes(case_dir) -> dict:
     """The attributes of `PRINTED` a case's `case.toml` states, in that order."""
-    doc = tomllib.loads((pathlib.Path(case_dir) / "case.toml").read_text(encoding="utf-8"))
+    f = pathlib.Path(case_dir) / "case.toml"
+    doc = record(f, tomllib.loads)
+    for k in PRINTED:
+        if k in doc and not isinstance(doc[k], str) and not (isinstance(doc[k], list) and all(isinstance(v, str) for v in doc[k])):
+            raise BuildError(f"{f}: `{k}` is a text or a list of texts, got {doc[k]!r}")
     return {k: doc[k] for k in PRINTED if k in doc}
 
 
@@ -277,7 +272,7 @@ def read_case_constraints(case_dir) -> list[dict]:
     (contract 0.36's stage, P7 (b)): true when its failure makes the run invalid, not a valid run
     that did not pass (the host's lateness budget)."""
     f = pathlib.Path(case_dir) / "case.toml"
-    out = tomllib.loads(f.read_text(encoding="utf-8")).get("constraint", [])
+    out = record(f, tomllib.loads).get("constraint", [])
     if not isinstance(out, list) or not all(isinstance(c, dict) and isinstance(c.get("expr"), str) and set(c) <= {"expr", "doc", "invalid"}
                                             and isinstance(c.get("doc", ""), str) and isinstance(c.get("invalid", False), bool) for c in out):
         raise BuildError(f"{f}: a constraint is `expr`, `doc`, and `invalid` ([[constraint]], `expr` its text, `invalid` true or false)")
@@ -597,7 +592,7 @@ def stale(case_dir, *, workloads) -> str | None:
         want = render(make_lock(case_dir, workloads=workloads))
     except BuildError as e:
         return f"its use case does not resolve: {e}"
-    if f.read_text(encoding="utf-8") != want:
+    if f.read_bytes() != want.encode("utf-8"):
         return f"{LOCK_FILE} is stale (its abstract, case.toml, or a fragment changed): remake it with `aeiou-params lock {case_dir}`"
     return None
 
