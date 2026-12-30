@@ -676,3 +676,17 @@ A fix that moves a published number is not here until the user has accepted it.
   trace_tool::no_output_replaces_a_file_the_command_reads,
   test_params::test_no_output_replaces_a_file_the_command_reads,
   test_lock::test_a_workload_is_not_written_over_the_script_that_authors_it.
+
+## 58. a lock refused a lower layer's value the run does not use, and did not name the layer
+
+- **Where:** runner/aeiou/src/main.rs case_option, run_checked
+- **Found by:** A frozen lock was run with each identity option from the environment and from
+  the config file.
+- **Defect:** The lock was judged before the pass-over, so AEIOU_WRITE_COMPRESS=4 in a cluster's
+  environment refused a locked pure reader that no value of it can change; and a refusal said
+  `--time-scale 0.5` though nobody had typed it.
+- **Fix:** The pass-over is decided first, in one loop, and the lock then judges what the run
+  uses, its message ending with the layer the value came from.
+- **Evidence:**
+  cases::a_lock_judges_a_lower_layers_value_only_where_the_run_uses_it_and_names_the_layer fails
+  before (refused by the lock) and passes after.

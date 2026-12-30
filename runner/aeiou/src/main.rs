@@ -293,22 +293,39 @@ fn case_option<T>(case: Option<&Case>, name: &str, given: Option<T>, default: Op
 where
     T: serde::de::DeserializeOwned + PartialEq + std::fmt::Display + Clone,
 {
-    let Some(c) = case else { return Ok(given.or(default)) };
-    let (state, value) = match c.run.run.get(name) {
-        Some((state, v)) => (Some(*state), v.clone().map(serde_json::from_value::<T>).transpose().with_context(|| format!("lock {}: run.{name}", c.lock.name))?),
-        None => (None, None),
+    if let Some(g) = &given {
+        case_holds(case, name, g, default.clone(), "")?;
+    }
+    case_value(case, name, given, default)
+}
+
+/// `case_option` of an option a lower layer may give, its judgement left to `case_holds`: what this
+/// run passes over is no value of its own to refuse (RC5 review).
+fn case_value<T: serde::de::DeserializeOwned>(case: Option<&Case>, name: &str, given: Option<T>, default: Option<T>) -> Result<Option<T>> {
+    let locks = match case.and_then(|c| Some((c, c.run.run.get(name)?.1.clone()?))) {
+        Some((c, v)) => Some(serde_json::from_value::<T>(v).with_context(|| format!("lock {}: run.{name}", c.lock.name))?),
+        None => None,
     };
+    Ok(given.or(locks).or(default))
+}
+
+/// The refusal of a value given where the lock holds another; `from` names the layer it is of.
+fn case_holds<T>(case: Option<&Case>, name: &str, given: &T, default: Option<T>, from: &str) -> Result<()>
+where
+    T: serde::de::DeserializeOwned + PartialEq + std::fmt::Display,
+{
+    let Some(c) = case else { return Ok(()) };
+    let state = c.run.run.get(name).map(|(state, _)| *state);
     // the rules freeze an option the lock does not name; one it names has its own state, and one it
     // leaves `required` is the submission's (RC4: it was locked at the default)
     let locked = state.map_or(c.lock.identity_frozen, |s| s == aeiou::eval::State::Locked);
-    let want = value.clone().or(default.clone());
-    if let (Some(g), true, Some(w)) = (&given, locked, &want) {
-        if g != w {
+    if let (true, Some(w)) = (locked, case_value(case, name, None, default)?) {
+        if *given != w {
             let flag = name.replace('_', "-");
-            aeiou::usage!("--{flag} {g}: the lock {} locks {name} at {w}{}", c.lock.name, if state.is_none() { " (its rules freeze every identity option at its default)" } else { "" });
+            aeiou::usage!("--{flag} {given}: the lock {} locks {name} at {w}{}{from}", c.lock.name, if state.is_none() { " (its rules freeze every identity option at its default)" } else { "" });
         }
     }
-    Ok(given.or(value).or(default))
+    Ok(())
 }
 
 /// An identity option the lock leaves to the submission (`{"required": true}`) and no layer
@@ -1015,17 +1032,17 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         write_compress: {
             let given = l.layered("write-compress", a.write_compress, None)?;
             case_requires(&mut miss, c, "write_compress", given.is_some());
-            case_option(c, "write_compress", given, Some(1))?.unwrap_or(1)
+            case_value(c, "write_compress", given, Some(1))?.unwrap_or(1)
         },
         time_scale: {
             let given = l.layered("time-scale", a.time_scale, None)?;
             case_requires(&mut miss, c, "time_scale", given.is_some());
-            case_option(c, "time_scale", given, Some(1.0))?.unwrap_or(1.0)
+            case_value(c, "time_scale", given, Some(1.0))?.unwrap_or(1.0)
         },
         stale_window: {
             let given = l.layered("stale-window", a.stale_window, None)?;
             case_requires(&mut miss, c, "stale_window", given.is_some());
-            case_option(c, "stale_window", given, Some(60.0))?.unwrap_or(60.0)
+            case_value(c, "stale_window", given, Some(60.0))?.unwrap_or(60.0)
         },
         iowq_max_workers: l.layered("iowq-max-workers", a.iowq_max_workers, None)?,
         sqpoll: l.layered("sqpoll", a.sqpoll, None)?,
@@ -1043,7 +1060,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         rank_rotate: {
             let given = l.layered("rank-rotate", a.rank_rotate, None)?;
             case_requires(&mut miss, c, "rank_rotate", given.is_some());
-            case_option(c, "rank_rotate", given, Some(0))?.unwrap_or(0)
+            case_value(c, "rank_rotate", given, Some(0))?.unwrap_or(0)
         },
         max_gap: l.layered("max-gap", a.max_gap, None)?,
         require_cold: l.flag("require-cold", neg(a.require_cold, a.no_require_cold), false)?,
@@ -1930,14 +1947,53 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // the run is the process: the abstract and the model live for the threads' lifetime
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&a.abstract_path)?));
     warn_incomplete(loaded);
-    // a ratio that changes no byte would only change the workload id: from the environment or
-    // the config file, passed over; from the command line or the lock, refused
-    if let Some(why) = (a.write_compress != 1).then(|| aeiou::payload::no_ratio(loaded)).flatten() {
-        if layers.pass_over("write-compress", why) {
-            a.write_compress = case_option(a.case.as_ref(), "write_compress", None, Some(1))?.unwrap_or(1);
+    // an option that would change nothing, by one rule: from the command line, refused; from the
+    // environment or the config file, which may serve other runs, passed over with a warning (RC3
+    // review: taken in silence). `--write-compress 1` is no compression, asked for or not.
+    let no_input = !loaded.ast.namespaces.values().any(|n| n.input.unwrap_or(false));
+    for (name, idle) in [
+        ("write-compress", (a.write_compress != 1).then(|| aeiou::payload::no_ratio(loaded)).flatten()),
+        ("on-certain-failure", (!loaded.ast.has_timeline()).then_some("the abstract has no timeline, whose certain failures it is for")),
+        ("stale-window", (!loaded.ast.has_run_order()).then_some("the abstract has no timeline whose order follows the run, so no answer is judged")),
+        ("max-gap", no_input.then_some("the abstract reads no input namespace")),
+    ] {
+        let Some(why) = idle else { continue };
+        if layers.typed(name) {   // what the lock says of a typed value comes first
+            match name {
+                "write-compress" => case_holds(a.case.as_ref(), "write_compress", &a.write_compress, Some(1), "")?,
+                "stale-window" => case_holds(a.case.as_ref(), "stale_window", &a.stale_window, Some(60.0), "")?,
+                _ => {}
+            }
         }
-        if a.write_compress != 1 {
-            aeiou::usage!("--write-compress {}: {why}{}", a.write_compress, layers.from(&["write-compress"]));
+        if layers.typed(name) && name != "write-compress" {
+            aeiou::usage!("--{name}: {why}");
+        }
+        if layers.pass_over(name, why) {
+            let case = a.case.as_ref();
+            match name {
+                "write-compress" => a.write_compress = case_value(case, "write_compress", None, Some(1))?.unwrap_or(1),
+                "on-certain-failure" => a.on_certain_failure = "stop".into(),
+                "stale-window" => a.stale_window = case_value(case, "stale_window", None, Some(60.0))?.unwrap_or(60.0),
+                _ => a.max_gap = None,
+            }
+        }
+        if name == "write-compress" && a.write_compress != 1 {
+            aeiou::usage!("--write-compress {}: {why}{}", a.write_compress, layers.from(&[name]));
+        }
+    }
+    // the lock's judgement of the identity options a lower layer may give, now that what this run
+    // passes over is gone (RC5 review: a cluster's value the run could not use was refused, as if typed)
+    let case = a.case.as_ref();
+    for (name, given) in [("write_compress", layers.given("write-compress")), ("stale_window", layers.given("stale-window")), ("time_scale", layers.given("time-scale")), ("rank_rotate", layers.given("rank-rotate"))] {
+        if !given {
+            continue;
+        }
+        let from = layers.from(&[&name.replace('_', "-")]);
+        match name {
+            "write_compress" => case_holds(case, name, &a.write_compress, Some(1), &from)?,
+            "stale_window" => case_holds(case, name, &a.stale_window, Some(60.0), &from)?,
+            "time_scale" => case_holds(case, name, &a.time_scale, Some(1.0), &from)?,
+            _ => case_holds(case, name, &a.rank_rotate, Some(0), &from)?,
         }
     }
     for name in a.hooks.keys() {
@@ -2016,27 +2072,6 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     pass_over(layers, "lag-ceiling", &mut a.lag_ceiling, loaded.ast.has_lag(), no_lag);
     if a.lag_ceiling.is_some() && !loaded.ast.has_lag() {
         aeiou::usage!("--lag-ceiling bounds a timeline's lanes' lag; {no_lag}{}", layers.from(&["lag-ceiling"]));
-    }
-    // the same of an option that would change nothing (RC3 review: taken in silence)
-    let no_input = !loaded.ast.namespaces.values().any(|n| n.input.unwrap_or(false));
-    for (name, idle, why) in [
-        ("on-certain-failure", !loaded.ast.has_timeline(), "the abstract has no timeline, whose certain failures it is for"),
-        ("stale-window", !loaded.ast.has_run_order(), "the abstract has no timeline whose order follows the run, so no answer is judged"),
-        ("max-gap", no_input, "the abstract reads no input namespace"),
-    ] {
-        if !idle {
-            continue;
-        }
-        if layers.typed(name) {
-            aeiou::usage!("--{name}: {why}");
-        }
-        if layers.pass_over(name, why) {
-            match name {
-                "on-certain-failure" => a.on_certain_failure = "stop".into(),
-                "stale-window" => a.stale_window = case_option(a.case.as_ref(), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
-                _ => a.max_gap = None,
-            }
-        }
     }
     if !a.expect_dataset_ids.is_empty() && loaded.ast.datasets.is_empty() {
         aeiou::usage!("--expect-dataset-id: the abstract has no dataset, so there is no id to check");

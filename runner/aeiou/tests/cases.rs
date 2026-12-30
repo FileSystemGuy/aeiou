@@ -1341,3 +1341,31 @@ fn a_fingerprint_that_differs_by_what_the_storage_reported_says_so() {
     let (code, _, err) = run(&"0".repeat(16), &["--param", "b=1024"]);
     assert!(code == 1 && err.contains("does not match the expected") && !err.contains("storage reported"), "{err}");
 }
+
+/// RC5: a lock refused a value of the environment or the configuration file as if it had been typed,
+/// and refused one the run passes over: a cluster's file could not serve a case it does not matter to.
+#[test]
+fn a_lock_judges_a_lower_layers_value_only_where_the_run_uses_it_and_names_the_layer() {
+    let t = tree(json!({"k": {"default": 2}}), json!({"freeze": {"identity_options": "locked"}}));
+    let r = t.root.display().to_string();
+    assert_eq!(t.aeiou("datagen", &["--root", &r]).0, 0);
+    let run = |env: (&str, &str), more: &[&str]| {
+        let a = t.args("run", &[&["--replicas", "1", "--root", &r, "--no-drop-caches"], more].concat());
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&a).env_remove("AEIOU_CONFIG").env(env.0, env.1).output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let own = run(("AEIOU_TIME_SCALE", "1"), &[]);
+    assert_eq!(own.0, 0, "{}", own.2);
+    // of no use to a reader with no timeline: passed over, the same workload
+    for name in ["WRITE_COMPRESS", "STALE_WINDOW"] {
+        let env = format!("AEIOU_{name}");
+        let (code, out, err) = run((&env, "4"), &[]);
+        assert!(code == 0 && out.contains(&format!("from env {env} is not used")), "{name}: {out}{err}");
+        assert_eq!(id_of(&out), id_of(&own.1));
+    }
+    // of use: refused, and the layer named; typed, there is none to name
+    let (code, _, err) = run(("AEIOU_TIME_SCALE", "0.5"), &[]);
+    assert!(code == 2 && err.contains("--time-scale 0.5: the lock toy/job locks time_scale at 1 (its rules freeze every identity option at its default) (--time-scale from env AEIOU_TIME_SCALE)"), "{err}");
+    let (code, _, err) = run(("AEIOU_THREADS", "1"), &["--time-scale", "0.5"]);
+    assert!(code == 2 && err.contains("locks time_scale at 1") && !err.contains("from env"), "{err}");
+}

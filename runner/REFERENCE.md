@@ -4081,7 +4081,9 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
   run does, of the same kinds and with the same refusals, so both print one workload id (RC2
   review, 2026-12-29: `"time_scale": 1` was an integer in the dry run's and 1.0 in the run's). One
   the lock leaves `required` must be given, by the flag or a layer of it: a run without it is a
-  usage error that names the flag (until the same day it took the default in silence). `dry-run`
+  usage error that names the flag (until the same day it took the default in silence). What the run
+  passes over (§14) is passed over before the lock is asked, and a refusal of a lower layer's value
+  names the layer (2026-12-30, RC5). `dry-run`
   and `datagen` ask for the seed alone, having no flag for the others.
 - **The header** prints `case NAME  run R  lock PATH sha256 HASH`, `workload id ID`, and every
   parameter with its value, its state (`locked`, `default`, `required`, or `given` by the
