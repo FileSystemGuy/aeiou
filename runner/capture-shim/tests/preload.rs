@@ -327,3 +327,30 @@ fn a_connect_leaves_errno_as_the_real_one_does() {
 s = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0); connect(s, (void *)&a, sizeof a); printf(\"%d\\n\", errno); return errno != EINPROGRESS; }";
     assert_eq!(alike("errno", body), Vec::<String>::new());
 }
+
+/// `go`: the outgoing calls by number, the vector ones in two halves.
+const GO: &str = "static ssize_t go(int how, int s, void *b, size_t n) { struct iovec v[2] = {{b, n / 2}, {(char *)b + n / 2, n - n / 2}}; struct msghdr m = {.msg_iov = v, .msg_iovlen = 2};\n\
+switch (how) { case 0: return write(s, b, n); case 1: return send(s, b, n, 0); case 2: return sendto(s, b, n, 0, 0, 0); case 3: return writev(s, v, 2); default: return sendmsg(s, &m, 0); } }\n";
+
+/// Each outgoing call made on a full socket until it is drained, then with more than it takes
+/// at once: a request is one the kernel took, not each try.
+#[test]
+fn a_send_the_kernel_refused_is_no_request() {
+    let body = "static char z[65536], big[32 << 20];\n\
+int main(void) { start(); for (int how = 0; how < 5; how++) { int c, s = conn(&c); char h[99]; int n = sprintf(h, H(\"k%d\"), how); fcntl(s, F_SETFL, O_NONBLOCK); fcntl(c, F_SETFL, O_NONBLOCK);\n\
+while (send(s, z, sizeof z, 0) > 0); while (send(s, z, 1, 0) > 0);\n\
+for (int i = 0; i < 3; i++) printf(\"%zd %d\\n\", go(how, s, h, n), errno);\n\
+ssize_t r; do { while (read(c, z, sizeof z) > 0); usleep(1000); memset(z, 0, sizeof z); r = go(how, s, h, n); } while (r < 0); printf(\"%zd\\n\", r);\n\
+sprintf(big, H(\"part%d\"), how); r = go(how, s, big, sizeof big); printf(\"%d\\n\", r > 0 && r < sizeof big); close(s); close(c); }\n\
+return 0; }";
+    let want: Vec<String> = (0..5).flat_map(|k| [format!("GET /k{k} HTTP/1.1"), format!("GET /part{k} HTTP/1.1")]).collect();
+    assert_eq!(alike("refused", &format!("{GO}{body}")), want);
+}
+
+/// A buffer that cannot be read is the kernel's to refuse.
+#[test]
+fn a_send_of_a_bad_buffer_is_refused_and_not_a_crash() {
+    let body = "int main(void) { start(); char *bad = mmap(0, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); int c, s = conn(&c);\n\
+for (int how = 0; how < 5; how++) { ssize_t r = go(how, s, bad, 100); printf(\"%zd %d\\n\", r, errno); if (r != -1 || errno != EFAULT) return 1; } return 0; }";
+    assert_eq!(alike("bad", &format!("{GO}{body}")), Vec::<String>::new());
+}

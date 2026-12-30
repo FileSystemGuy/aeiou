@@ -270,7 +270,7 @@ mod hooks {
         }
     }
 
-    /// The first `LOOK` bytes of `total` bytes spread over `iov`, when they begin a head.
+    /// The first `LOOK` bytes of the `total` a call sent or received spread over `iov`, when they begin a head.
     fn gathered(dir: u8, iov: *const iovec, count: usize, total: usize, out: &mut [u8; LOOK]) -> Option<usize> {
         if iov.is_null() {
             return None;
@@ -295,13 +295,13 @@ mod hooks {
         (n > 0).then_some(n)
     }
 
-    fn see_vec(dir: u8, fd: c_int, iov: *const iovec, count: usize, total: usize) {
+    fn see_vec(dir: u8, fd: c_int, iov: *const iovec, count: usize, total: usize, at: Option<Stamp>) {
         if log().is_none() {
             return;
         }
         let mut buf = [0u8; LOOK];
         if let Some(n) = gathered(dir, iov, count, total, &mut buf) {
-            see(rec::VIA_SOCKET, dir, fd, fd as u64, &buf[..n], None);
+            see(rec::VIA_SOCKET, dir, fd, fd as u64, &buf[..n], at);
         }
     }
 
@@ -365,16 +365,28 @@ mod hooks {
         UNDER.with(|u| u.set(fd));
     }
 
-    /// A socket's outgoing call: its head seen first, then the call.
-    macro_rules! out {
-        ($fd:expr, $buf:expr, $n:expr) => {
-            if is_socket($fd) {
-                match Guard::enter() {
-                    Some(_g) => see(rec::VIA_SOCKET, rec::SENT, $fd, $fd as u64, bytes($buf, $n), None),
-                    None => under($fd),
-                }
-            }
-        };
+    /// A socket's outgoing `call`, and `look` at the bytes it took, stamped as of its start. What
+    /// the kernel refused (a full socket, a connection still being made or gone) was not sent,
+    /// and its buffer may not even be readable.
+    unsafe fn outgoing(fd: c_int, call: impl FnOnce() -> ssize_t, look: impl FnOnce(usize, Stamp)) -> ssize_t {
+        if !is_socket(fd) || log().is_none() {
+            return call();
+        }
+        let before = stamp();
+        let r = call();
+        let e = errno();
+        match Guard::enter() {
+            Some(_g) if r > 0 => look(r as usize, before),
+            Some(_g) => (),
+            None => under(fd),
+        }
+        set_errno(e);
+        r
+    }
+
+    /// `outgoing` from one buffer.
+    unsafe fn out(fd: c_int, buf: *const c_void, call: impl FnOnce() -> ssize_t) -> ssize_t {
+        outgoing(fd, call, |r, at| see(rec::VIA_SOCKET, rec::SENT, fd, fd as u64, bytes(buf, r), Some(at)))
     }
 
     /// A socket's incoming call, after it: the head it read.
@@ -431,42 +443,32 @@ mod hooks {
 
     #[no_mangle]
     pub unsafe extern "C" fn write(fd: c_int, buf: *const c_void, n: size_t) -> ssize_t {
-        out!(fd, buf, n);
-        real!(write, fn(c_int, *const c_void, size_t) -> ssize_t).unwrap()(fd, buf, n)
+        let f = real!(write, fn(c_int, *const c_void, size_t) -> ssize_t).unwrap();
+        out(fd, buf, || f(fd, buf, n))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn send(fd: c_int, buf: *const c_void, n: size_t, flags: c_int) -> ssize_t {
-        out!(fd, buf, n);
-        real!(send, fn(c_int, *const c_void, size_t, c_int) -> ssize_t).unwrap()(fd, buf, n, flags)
+        let f = real!(send, fn(c_int, *const c_void, size_t, c_int) -> ssize_t).unwrap();
+        out(fd, buf, || f(fd, buf, n, flags))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn sendto(fd: c_int, buf: *const c_void, n: size_t, flags: c_int, addr: *const sockaddr, len: socklen_t) -> ssize_t {
-        out!(fd, buf, n);
-        real!(sendto, fn(c_int, *const c_void, size_t, c_int, *const sockaddr, socklen_t) -> ssize_t).unwrap()(fd, buf, n, flags, addr, len)
+        let f = real!(sendto, fn(c_int, *const c_void, size_t, c_int, *const sockaddr, socklen_t) -> ssize_t).unwrap();
+        out(fd, buf, || f(fd, buf, n, flags, addr, len))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn writev(fd: c_int, iov: *const iovec, count: c_int) -> ssize_t {
-        if is_socket(fd) {
-            match Guard::enter() {
-                Some(_g) => see_vec(rec::SENT, fd, iov, count.max(0) as usize, usize::MAX),
-                None => under(fd),
-            }
-        }
-        real!(writev, fn(c_int, *const iovec, c_int) -> ssize_t).unwrap()(fd, iov, count)
+        let f = real!(writev, fn(c_int, *const iovec, c_int) -> ssize_t).unwrap();
+        outgoing(fd, || f(fd, iov, count), |r, at| see_vec(rec::SENT, fd, iov, count.max(0) as usize, r, Some(at)))
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t {
-        if is_socket(fd) && !msg.is_null() {
-            match Guard::enter() {
-                Some(_g) => see_vec(rec::SENT, fd, (*msg).msg_iov, (*msg).msg_iovlen, usize::MAX),
-                None => under(fd),
-            }
-        }
-        real!(sendmsg, fn(c_int, *const msghdr, c_int) -> ssize_t).unwrap()(fd, msg, flags)
+        let f = real!(sendmsg, fn(c_int, *const msghdr, c_int) -> ssize_t).unwrap();
+        outgoing(fd, || f(fd, msg, flags), |r, at| see_vec(rec::SENT, fd, (*msg).msg_iov, (*msg).msg_iovlen, r, Some(at)))
     }
 
     #[no_mangle]
@@ -526,7 +528,7 @@ mod hooks {
         if r > 0 && is_socket(fd) {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(rec::RECEIVED, fd, iov, count.max(0) as usize, r as usize),
+                Some(_g) => see_vec(rec::RECEIVED, fd, iov, count.max(0) as usize, r as usize, None),
                 None => under(fd),
             }
             set_errno(e);
@@ -540,7 +542,7 @@ mod hooks {
         if r > 0 && flags & libc::MSG_PEEK == 0 && is_socket(fd) && !msg.is_null() {
             let e = errno();
             match Guard::enter() {
-                Some(_g) => see_vec(rec::RECEIVED, fd, (*msg).msg_iov, (*msg).msg_iovlen, r as usize),
+                Some(_g) => see_vec(rec::RECEIVED, fd, (*msg).msg_iov, (*msg).msg_iovlen, r as usize, None),
                 None => under(fd),
             }
             set_errno(e);

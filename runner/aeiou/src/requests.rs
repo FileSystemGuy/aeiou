@@ -167,14 +167,42 @@ struct Connections {
     now: HashMap<u32, HashMap<(u8, u64), usize>>,
     /// The SSL connection last seen on a process's descriptor.
     ssl_on: HashMap<(u32, i32), u64>,
-    /// The requests each connection has sent and not had answered, by their place in the list.
-    waiting: Vec<VecDeque<usize>>,
+    waiting: Vec<Waiting>,
+}
+
+/// One connection's requests not answered yet, by their place in the list, and answers logged
+/// before their request: the library records a send once the kernel has taken it, and another
+/// thread may have read the answer by then.
+#[derive(Default)]
+struct Waiting {
+    requests: VecDeque<usize>,
+    early: VecDeque<Answer>,
+}
+
+struct Answer {
+    time_ns: u64,
+    status: Option<u16>,
+    reason: String,
+    headers: Map<String, Value>,
+    truncated: bool,
+}
+
+impl Answer {
+    fn to(self, q: &mut Value) {
+        q["end"] = json!(seconds(self.time_ns));
+        q["status"] = json!(self.status);
+        q["reason"] = json!(self.reason);
+        q["response"] = Value::Object(self.headers);
+        if self.truncated {
+            q["truncated"] = json!(true);
+        }
+    }
 }
 
 impl Connections {
-    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut VecDeque<usize> {
+    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut Waiting {
         let i = *self.now.entry(pid).or_default().entry((via, conn)).or_insert_with(|| {
-            self.waiting.push(VecDeque::new());
+            self.waiting.push(Waiting::default());
             self.waiting.len() - 1
         });
         &mut self.waiting[i]
@@ -284,7 +312,16 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                         "response": null,
                         "truncated": truncated,
                     }));
-                    conns.of(at.pid, via, conn).push_back(reqs.len() - 1);
+                    let line = conns.of(at.pid, via, conn);
+                    // an answer from before this request was sent is not its own
+                    while line.early.front().is_some_and(|a| a.time_ns < at.time_ns) {
+                        line.early.pop_front();
+                        unpaired += 1;
+                    }
+                    match line.early.pop_front() {
+                        Some(a) => a.to(reqs.last_mut().unwrap()),
+                        None => line.requests.push_back(reqs.len() - 1),
+                    }
                 } else {
                     let mut parts = first.splitn(3, ' ');
                     let _version = parts.next();
@@ -292,23 +329,18 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                     if status.is_some_and(|s| informational(s.into())) {
                         continue;
                     }
-                    let Some(i) = conns.of(at.pid, via, conn).pop_front() else {
-                        unpaired += 1;
-                        continue;
-                    };
-                    let q = &mut reqs[i];
-                    q["end"] = json!(seconds(at.time_ns));
-                    q["status"] = json!(status);
-                    q["reason"] = json!(parts.next().unwrap_or(""));
-                    q["response"] = Value::Object(headers);
-                    if truncated {
-                        q["truncated"] = json!(true);
+                    let a = Answer { time_ns: at.time_ns, status, reason: parts.next().unwrap_or("").into(), headers, truncated };
+                    let line = conns.of(at.pid, via, conn);
+                    match line.requests.pop_front() {
+                        Some(i) => a.to(&mut reqs[i]),
+                        None => line.early.push_back(a),
                     }
                 }
             }
             Record::Other { .. } => {}
         }
     }
+    unpaired += conns.waiting.iter().map(|l| l.early.len() as u64).sum::<u64>();
     reqs.sort_by(|a, b| a["start"].as_f64().partial_cmp(&b["start"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
     let answered = reqs.iter().filter(|q| !q["status"].is_null()).count();
 
@@ -625,6 +657,18 @@ mod tests {
         // another descriptor's connect ends nothing
         let (_, q) = converted("other", &[connected(1, 3), sent(2, sock, 3, 3, "a"), connected(3, 4), answered(4, sock, 3, 3, "a")]);
         assert_eq!(pairs(&q), [("/a", Some("/a"))]);
+    }
+
+    #[test]
+    fn an_answer_logged_before_its_request_is_still_its_own() {
+        let v = rec::VIA_SOCKET;
+        // the second's answer read by another thread before its send was recorded; then an answer
+        // to nothing seen, before the third was sent and after the last
+        let records = [connected(1, 3), sent(2, v, 3, 3, "a"), answered(3, v, 3, 3, "a"), answered(5, v, 3, 3, "b"), sent(4, v, 3, 3, "b"), answered(6, v, 3, 3, "x"), sent(7, v, 3, 3, "c"), answered(8, v, 3, 3, "c"), answered(9, v, 3, 3, "y")];
+        let (r, q) = converted("early", &records);
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", Some("/c"))]);
+        assert_eq!((q[1]["start"].as_f64(), q[1]["end"].as_f64()), (Some(4.0), Some(5.0)));
+        assert_eq!((r["unanswered"].as_u64(), r["responses_unpaired"].as_u64()), (Some(0), Some(2)), "{r}");
     }
 
     #[test]

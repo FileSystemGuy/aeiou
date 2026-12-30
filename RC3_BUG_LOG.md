@@ -195,3 +195,14 @@ user has accepted it.
   exec.
 - **Evidence:** 24 requests each over HTTP, TLS, and memory buffers: later ones mispaired
   before, none after.
+
+## 19. A send the kernel refused was logged as a request, and each retry as another
+
+- **Where:** `capture-shim` `outgoing`; `requests.rs`.
+- **Found by:** A lead of the trace review, then a non-blocking client whose socket was full.
+- **Defect:** The head was logged before the call whatever its result, so a retried EAGAIN
+  shifted every later answer; a buffer the kernel answers EFAULT ended the application.
+- **Fix:** Logged after the call, the bytes taken only, with the time before it; an answer
+  logged first waits for its request.
+- **Evidence:** Each refused head was there four times, and the bad buffer a segfault, before; 5
+  requests and 5 answers, and EFAULT, after.

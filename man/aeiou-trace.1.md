@@ -525,7 +525,8 @@ command's environment alone (by strace's `-E`, or by the tool under eBPF), befor
 client sends and of each response it gets, where it can see them in plaintext, through a
 shared libssl (`SSL_write`, `SSL_read`, their `_ex` forms, and `SSL_free`, a connection's end) or libc's calls on a socket a
 `connect` made (`send`, `write`, `recv`, `read`, their vector and fortified forms). It only
-observes: every call passes on unchanged. It records into a log in the capture directory
+observes: every call passes on unchanged, and a request is recorded once the kernel has taken
+it, not at each refused try (since 2026-12-29). It records into a log in the capture directory
 (`requests.bin`, sized by `--requests-buffer`, its blocks reserved before the command starts, so
 a disk that fills never reaches the application through it) that each process maps once, so a
 request costs no system call the trace would show; what the trace shows of it is each
