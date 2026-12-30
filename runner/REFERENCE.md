@@ -3023,7 +3023,10 @@ checks under `--root` (a path under the root of a dataset or namespace given an 
 where that places it, as the run issues it; 2026-10-15, RC1 review): every path the trace
 reads without creating must exist, a regular file with at least the farthest read's end as
 its size (of a read that returned bytes: one that returned 0, past the end, says the file
-was no longer; 2026-10-15, RC1 review); every path in `creates` must not exist, which rank
+was no longer; 2026-10-15, RC1 review; nor one that ends within what the trace wrote there),
+under the name it had before the run: a rename takes a path, and what is below a directory,
+to its new name, a file the trace made there still its own and an input still looked for where
+it was (2026-12-29); every path in `creates` must not exist, which rank
 0 alone checks, after its clean, as it alone checks the output namespaces (another host's
 check would race that clean; 2026-10-14, RC1 review). `--clean-namespaces`
 (rank 0, with the namespaces) removes the `creates` set, last first, and nothing else: a

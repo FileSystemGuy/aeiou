@@ -770,6 +770,51 @@ fn a_read_that_returned_nothing_asks_nothing_of_the_files_size() {
     assert!(e.contains("99 bytes, the trace reads to 100"), "{e}");
 }
 
+/// RC3 (2026-12-29): a directory renamed takes what is below it: files the trace made in it are
+/// its own at their new names (a checkpoint written to a temporary directory and committed by its
+/// rename), files that were there before the run are inputs by the names they had, and a read of
+/// bytes the trace itself wrote past an input's end asks nothing of the input.
+#[test]
+fn a_renamed_directory_takes_its_files_with_it() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1,"creates":["c.tmp","c.tmp/a","c.tmp/in","c"]}
+{"lane":0,"op":"mkdir","path":"c.tmp"}
+{"lane":0,"op":"open","fd":0,"path":"c.tmp/a","flags":["WRONLY","CREAT"],"mode":420}
+{"lane":0,"op":"write","fd":0,"len":500,"ret":500}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"rename","path":"moved","to":"c.tmp/in"}
+{"lane":0,"op":"rename","path":"c.tmp","to":"c"}
+{"lane":0,"op":"open","fd":1,"path":"c/a","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":1,"len":4096,"ret":500}
+{"lane":0,"op":"close","fd":1}
+{"lane":0,"op":"open","fd":2,"path":"c/in","flags":["RDWR"]}
+{"lane":0,"op":"read","fd":2,"len":4096,"ret":100}
+{"lane":0,"op":"write","fd":2,"len":50,"ret":50}
+{"lane":0,"op":"read","fd":2,"offset":0,"len":4096,"ret":150}
+{"lane":0,"op":"close","fd":2}
+{"lane":0,"op":"rename","path":"old","to":"new"}
+{"lane":0,"op":"open","fd":3,"path":"new/sub/x","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":3,"len":4096,"ret":70}
+{"lane":0,"op":"close","fd":3}
+"#;
+    let d = tmpdir("dir-rename");
+    let p = abstract_with(&d, lines, Some(1));
+    let (loaded, model) = leaked(&p, 1);
+    let tf = loaded.traces.get("t.jsonl").unwrap();
+    assert_eq!(tf.inputs, ["moved", "old", "old/sub/x"]);
+    assert_eq!((tf.read_extent.len(), tf.read_extent["moved"], tf.read_extent["old/sub/x"]), (2, 100, 70));
+    let dry = dryrun::run(model, 1, None).unwrap();
+    for be in [BackendKind::Sync, BackendKind::Uring] {
+        let root = d.join(format!("root-{}", be.describe()));
+        std::fs::create_dir_all(root.join("old/sub")).unwrap();
+        std::fs::write(root.join("moved"), vec![b'm'; 100]).unwrap();
+        std::fs::write(root.join("old/sub/x"), vec![b'x'; 70]).unwrap();
+        aeiou::trace::check_root(tf, &root, true).unwrap();
+        let rep = run::run(model, opts(&root, be, false)).unwrap();
+        assert_eq!(rep.stats.fingerprint, dry.total.fingerprint);
+    }
+}
+
 /// The errno a trace (or an abstract's `expect`) names is matched by its number, whatever the
 /// errno: an `O_NOFOLLOW` open of a symlink fails `ELOOP` in the application and in the run
 /// alike (RC1 review: an errno outside a short list of names was "E?", so it matched no

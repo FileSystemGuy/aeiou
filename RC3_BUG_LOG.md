@@ -631,3 +631,12 @@ user has accepted it.
 - **Fix:** The ring goes with its process's descriptor, through fork, dup, and close.
 - **Evidence:** A new test fails before and passes after. Synthetic records; no real capture as
   root.
+
+## 66. A trace that renames a directory could not be replayed
+
+- **Where:** `trace.rs`, `Names`; REFERENCE §13.
+- **Found by:** Traces of common commit patterns executed.
+- **Defect:** A file written in a directory, the directory renamed, and the file opened under
+  its new name was taken as input data that must exist.
+- **Fix:** A rename moves the names under it.
+- **Evidence:** `ckpt/a: No such file` before, exit 0 after.

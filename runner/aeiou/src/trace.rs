@@ -23,7 +23,8 @@
 //! are in `dryrun.rs` (line order), `metrics.rs` (line order, a lane as a context), and
 //! `run.rs` (one thread per lane, an open table with the waits).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -207,6 +208,74 @@ pub struct OpenInfo {
     pub unordered: Option<(i64, i64)>,
 }
 
+/// Which paths the trace has made so far, and what the others were called before the run: a
+/// rename takes a path, and everything below it, to another name.
+#[derive(Default)]
+struct Names {
+    made: BTreeSet<String>,
+    /// Paths a rename brought an input to, and its name before the run.
+    from: BTreeMap<String, String>,
+}
+
+impl Names {
+    fn make(&mut self, p: &str) {
+        self.from.remove(p);
+        self.made.insert(p.to_string());
+    }
+
+    /// The input `p` is, by its name before the run; `None` for a path the trace made.
+    fn input(&self, p: &str) -> Option<String> {
+        if self.made.contains(p) {
+            return None;
+        }
+        let mut at = p;
+        loop {
+            if let Some(o) = self.from.get(at) {
+                return Some(format!("{o}{}", &p[at.len()..]));
+            }
+            // a directory the trace made holds an input only where a rename brought one below it
+            match at.rfind('/').filter(|_| !self.made.contains(at)) {
+                Some(i) => at = &at[..i],
+                None => return Some(p.to_string()),
+            }
+        }
+    }
+
+    /// `p` and the paths below it in `keys`.
+    fn tree<'k>(keys: impl Fn(Range<String>) -> Vec<&'k String>, p: &str) -> Vec<String> {
+        // `0` is the character after `/`
+        keys(format!("{p}/")..format!("{p}0")).into_iter().cloned().collect()
+    }
+
+    fn rename(&mut self, p: &str, to: &str) {
+        if p == to {
+            return;
+        }
+        let input = self.input(p);
+        // what the new name named is gone, and with a directory (an empty one) nothing below it
+        self.made.remove(to);
+        self.from.remove(to);
+        self.made.remove(p);
+        self.from.remove(p);
+        for k in Names::tree(|r| self.made.range(r).collect(), p) {
+            self.made.remove(&k);
+            self.made.insert(format!("{to}{}", &k[p.len()..]));
+        }
+        for k in Names::tree(|r| self.from.range(r).map(|(k, _)| k).collect(), p) {
+            let o = self.from.remove(&k).unwrap();
+            self.from.insert(format!("{to}{}", &k[p.len()..]), o);
+        }
+        match input {
+            Some(o) => {
+                self.from.insert(to.to_string(), o);
+            }
+            None => {
+                self.made.insert(to.to_string());
+            }
+        }
+    }
+}
+
 /// A loaded trace file.
 #[derive(Debug)]
 pub struct TraceFile {
@@ -219,10 +288,12 @@ pub struct TraceFile {
     /// Line indices per lane, in order.
     pub lanes: Vec<Vec<usize>>,
     pub opens: Vec<OpenInfo>,
-    /// Per path read without being created by the trace: the end of the farthest read, so
-    /// the file under `--root` must be at least that long.
+    /// Per path read without being created by the trace, by its name before the run: the end of
+    /// the farthest read past what the trace had written there, so the file under `--root` must
+    /// be at least that long.
     pub read_extent: HashMap<String, i64>,
-    /// Paths the trace names without creating them (opens, stats, unlinks): must exist.
+    /// Paths the trace names without creating them (opens, stats, unlinks), each by its name
+    /// before the run, whatever the trace renamed since: must exist.
     pub inputs: Vec<String>,
     /// The most descriptors live at once, walking the file in line order.
     pub peak_open: u64,
@@ -288,14 +359,19 @@ impl TraceFile {
         let mut opens: Vec<OpenInfo> = Vec::new();
         let mut lanes: Vec<Vec<usize>> = Vec::new();
         let mut pos: Vec<i64> = Vec::new();
-        let mut created: HashSet<String> = HashSet::new();
+        let mut names = Names::default();
+        // per open id, the input its file is, and per input the end of what the trace wrote
+        let mut of: Vec<Option<String>> = Vec::new();
+        let mut wrote: HashMap<String, i64> = HashMap::new();
         let mut inputs: Vec<String> = Vec::new();
         let mut seen_input: HashSet<String> = HashSet::new();
         let mut extent: HashMap<String, i64> = HashMap::new();
         let (mut live, mut peak, mut ops) = (0u64, 0u64, 0u64);
-        let input = |p: &str, created: &HashSet<String>, inputs: &mut Vec<String>, seen: &mut HashSet<String>| {
-            if !created.contains(p) && seen.insert(p.to_string()) {
-                inputs.push(p.to_string());
+        let mut input = |p: &str, names: &Names| {
+            if let Some(o) = names.input(p) {
+                if seen_input.insert(o.clone()) {
+                    inputs.push(o);
+                }
             }
         };
         for (i, line) in self.lines.iter_mut().enumerate() {
@@ -319,13 +395,15 @@ impl TraceFile {
                     let failed = matches!(ret, Ret::Err(_));
                     opens.push(OpenInfo { path: path.clone(), uses: 0, closes: 0, failed, direct: flags.contains(&OpenFlag::DIRECT), written: 0, unordered: None });
                     pos.push(0);
+                    of.push(None);
                     if !failed {
                         live += 1;
                         peak = peak.max(live);
                         if flags.contains(&OpenFlag::CREAT) {
-                            created.insert(path.clone());
+                            names.make(path);
                         } else {
-                            input(path, &created, &mut inputs, &mut seen_input);
+                            input(path, &names);
+                            of[*fd] = names.input(path);
                         }
                     }
                     continue;
@@ -342,22 +420,34 @@ impl TraceFile {
                         }
                         _ => info.uses += 1,
                     }
-                    let path = info.path.clone();
                     match op {
                         LineOp::Write { offset, ret, .. } if ret.count() >= 0 && !matches!(ret, Ret::Err(_)) => {
                             let off = offset.unwrap_or(pos[fd]);
                             if off != info.written && info.unordered.is_none() {
                                 info.unordered = Some((off, info.written));
                             }
-                            info.written = info.written.max(off.saturating_add(ret.count().max(0)));
+                            let end = off.saturating_add(ret.count().max(0));
+                            info.written = info.written.max(end);
+                            if let Some(o) = &of[fd] {
+                                let e = wrote.entry(o.clone()).or_insert(0);
+                                *e = (*e).max(end);
+                            }
+                        }
+                        // a file made longer holds zeros there, not the application's data
+                        LineOp::Ftruncate { len: end, ret: Ret::Int(_), .. } | LineOp::Fallocate { len: end, ret: Ret::Int(_), .. } => {
+                            if let Some(o) = &of[fd] {
+                                let from = if let LineOp::Fallocate { offset, .. } = op { *offset } else { 0 };
+                                let e = wrote.entry(o.clone()).or_insert(0);
+                                *e = (*e).max(end.saturating_add(from));
+                            }
                         }
                         LineOp::Read { offset, ret, .. } => {
                             let off = offset.unwrap_or(pos[fd]);
                             let end = off.checked_add(ret.count().max(0)).ok_or_else(|| past("read's end"))?;
                             // a read that returned nothing (at or past the end) says the file
                             // was no longer than its offset, not that it was at least that long
-                            if ret.count() > 0 && !created.contains(&path) {
-                                let e = extent.entry(path).or_insert(0);
+                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && wrote.get(*o).is_none_or(|w| end > *w)) {
+                                let e = extent.entry(o.clone()).or_insert(0);
                                 *e = (*e).max(end);
                             }
                         }
@@ -371,18 +461,22 @@ impl TraceFile {
                 match op {
                     LineOp::Stat { path, ret } | LineOp::Access { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Truncate { path, ret, .. } | LineOp::Rmdir { path, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
-                            input(path, &created, &mut inputs, &mut seen_input);
+                            input(path, &names);
+                            if let (LineOp::Truncate { len, .. }, Some(o)) = (op, names.input(path)) {
+                                let e = wrote.entry(o).or_insert(0);
+                                *e = (*e).max(*len);
+                            }
                         }
                     }
                     LineOp::Mkdir { path, ret, .. } => {
                         if !matches!(ret, Ret::Err(_)) {
-                            created.insert(path.clone());
+                            names.make(path);
                         }
                     }
                     LineOp::Rename { path, to, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
-                            input(path, &created, &mut inputs, &mut seen_input);
-                            created.insert(to.clone());
+                            input(path, &names);
+                            names.rename(path, to);
                         }
                     }
                     _ => {}
