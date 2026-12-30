@@ -2077,7 +2077,9 @@ def test_the_shipped_scout_case_runs_end_to_end(tmp_path):
         report, = pathlib.Path(results).glob("scout-*/report.json")
         assert json.loads(report.read_text())["result"], report.read_text()[:2000]
         kinds = dict(k.split("=") for k in re.search(r"by kind: (.*)", r.stdout)[1].split())
-        assert int(kinds["mkdir"]) == 1 and int(kinds["read"]) > 0 and int(kinds["unlink"]) > 0, kinds
+        # which tier holds a chunk follows the run, so ten seconds on a quick host may load none from G3
+        assert int(kinds["mkdir"]) == 1 and int(kinds["write"]) > 0 and int(kinds["unlink"]) > 0, kinds
+        assert int(kinds["open"]) == int(kinds["write"]) + int(kinds.get("read", 0)), kinds
         assert (root / "kv" / "0").is_dir()
         r = aeiou("datagen", "--root", str(root))                       # the reset, from the run's order log
         assert r.returncode == 0, r.stderr

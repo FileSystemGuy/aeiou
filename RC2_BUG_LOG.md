@@ -976,3 +976,14 @@ from the tag. A fix that moves a published number is not here until the user has
   eBPF fixes and 5 of 640 after them, the kernel's own count of skipped runs equal to the losses
   each time; none of 400 with the fix. The unit test of that order fails before and passes
   after.
+
+## 87. The test of the shipped Scout case failed on a quick, quiet host
+
+- **Where:** `builder/tests/test_trace.py`, `test_the_shipped_scout_case_runs_end_to_end`.
+- **Found by:** It failed once in this review's own run and in one of three repeats; the same
+  run then made five times with the binary of before this review and five with the new.
+- **Defect:** It wanted reads of G3 from a run of ten seconds, whose loads follow the run's
+  timing, by design.
+- **Fix:** It asks for writes, evictions, and one read or write for each file opened.
+- **Evidence:** No read in 3 of 5 runs of the old binary and in 3 of 5 of the new, so nothing
+  this review changed; a smaller G2 or G1 did not make them certain either.
