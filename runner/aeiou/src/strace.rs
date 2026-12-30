@@ -2976,7 +2976,9 @@ impl Tracer {
                     take.insert(k, Waiting { kind, inst, tid, path: p, file, size, off, nbytes, appended, member });
                 }
                 if let Some((_, old)) = self.aio_members.insert(tid, (ctx, take)) {
-                    self.assume_complete(old.into_values().collect())?;
+                    let mut old: Vec<(usize, Waiting)> = old.into_iter().collect();
+                    old.sort_by_key(|w| w.0);
+                    self.assume_complete(old.into_iter().map(|(_, w)| w).collect())?;
                 }
                 return Ok(());
             }
@@ -3675,6 +3677,26 @@ mod tests {
         assert!(notes.get("not_counted:aeiou_uring_sqe").is_none() && notes.get("not_counted:aeiou_uring_cqe").is_none(), "{notes}");
         // the ring's requests are in this trace: its setup is no longer a sign they are missing
         assert!(notes.get("not_counted:io_uring_setup").is_none(), "{notes}");
+    }
+
+    /// Requests whose records were lost are counted in the order of their call's array when the next
+    /// call shows them lost (RC4: in a hash map's, so one trace had two documents).
+    #[test]
+    fn lost_libaio_requests_are_counted_in_their_order() {
+        let iocb = |off: u32| format!("{{aio_data=0x0, aio_lio_opcode=IOCB_CMD_PREAD, aio_fildes=7</d/a>, aio_buf=0x1, aio_nbytes=4096, aio_offset={off}}}");
+        let call = |t: u32, offs: &[u32]| format!("1 1.{t:06} io_submit(0xc, {n}, [{}]) = {n} <0.000004>\n", offs.iter().map(|o| iocb(*o)).collect::<Vec<_>>().join(", "), n = offs.len());
+        let text = format!(
+            "0 1.000000 --- aeiou: trace format 1, records aeiou_aio_issue aeiou_aio_complete ---\n1 1.000001 openat(AT_FDCWD</d>, \"/d/a\", O_RDONLY) = 7</d/a> <0.000010>\n{}{}",
+            call(3, &[0, 4096, 8192, 12288, 65536, 69632, 73728]),
+            call(9, &[1 << 20])
+        );
+        let o = Opts { roots: vec!["/d".into()], ..Opts::default() };
+        let of = || metrics(text.as_bytes(), &o).unwrap().0;
+        let first = of();
+        assert_eq!(first["total"]["bytes_read"], 8 * 4096, "{}", first["total"]);
+        for _ in 0..20 {
+            assert_eq!(of(), first);
+        }
     }
 
     /// libaio's completions in an eBPF capture (DESIGN_REVIEW.md §3.98 "Phase 4 step 3"): a

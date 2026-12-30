@@ -1542,3 +1542,12 @@ number is not here until the user has accepted it.
 - **Fix:** It is given only where the abstract holds an op or a trace.
 - **Evidence:** a_workload_left_nothing_to_do_is_told, with such an abstract added, failed
   before and passes after.
+
+## 119. One trace with lost libaio records had two metrics documents
+
+- **Where:** strace.rs, the io_submit after one whose records were lost
+- **Found by:** The old and new binaries over 420 mutated traces: one differed from itself.
+- **Defect:** The requests the next io_submit shows to be lost were counted in a hash map's
+  order.
+- **Fix:** They are counted in the order of their call's array.
+- **Evidence:** lost_libaio_requests_are_counted_in_their_order failed before and passes after.
