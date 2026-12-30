@@ -2002,3 +2002,15 @@ A fix that moves a published number is not here until the user has accepted it.
   chunk.
 - **Evidence:** The new test failed (a read of 0 bytes at 192 KiB) and passes at eight buffers;
   the sweep of 144 is clean; the plans of all five cases are the ones recorded.
+
+## 172. safetensors-load ran a wrong tensor table as if it were whole.
+
+- **Where:** workloads/model-loading/safetensors-load/safetensors_load.py
+- **Found by:** Dry runs with a table wrong in one place each.
+- **Defect:** A tensor of a shard the model has not, or past a shard column cut short, was never
+  read, and a split misspelled was read whole, all with exit 0.
+- **Fix:** The rows are the longest column's, a tensor's shard must be one of the model's, and
+  an unknown split is an index outside its array: each refused at its row, with no contract
+  rule.
+- **Evidence:** The new test failed (exit 0) and passes for four wrong tables and a right one;
+  both cases' plans are the ones recorded.

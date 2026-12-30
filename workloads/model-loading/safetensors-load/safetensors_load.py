@@ -18,7 +18,9 @@ parameter file built by `aeiou-params safetensors` from its shards (schema/READM
 shape/parameters split this abstract motivated (DESIGN_REVIEW.md §3.19, §3.27), and the
 five-tensor stand-in the defaults held until then is the case five-tensors, not measured.
 """
-from aeiou import const, gpu_id, KiB, Workload
+from functools import reduce
+
+from aeiou import const, gpu_id, KiB, max_, when, Workload
 
 w = Workload("safetensors_load", posix="mmap",     # safetensors maps the shards and never calls read
              doc="Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G).")
@@ -42,6 +44,11 @@ model = w.dataset("model", pattern="model/model-{id:05}.safetensors", layout="wh
                   size=const(P.shard_bytes), seed=0x5eed_da7c)
 config = w.dataset("config", pattern="config/config-{id}.json", layout="whole", access="indexed", count=P.configs, size=const(P.config_bytes),
                    seed=0x5eed_da7d)   # beside the shards in the real layout; a dataset has its root to itself here (V13)
+
+# the table's rows, by its longest column: one column cut short is then refused as an index past its end, where its
+# tensors were left out (2026-12-30; until then the rows were `shard`'s, a tensor of a shard past the model's was never
+# read, and one of a split misspelled was read whole)
+tensors = reduce(max_, [column.len for column in (P.shard, P.off, P.bytes, P.split, P.rows, P.row_bytes)])
 
 with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the reserved one (contract 0.32, brief item 85)
     rank = gpu.let("rank", gpu_id % P.tp)
@@ -74,12 +81,14 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the 
             gpu.open(f, "RDONLY")                                             # the mapping the tensors are views of
             gpu.fstat(f)
             gpu.fadvise(f, "SEQUENTIAL", offset=0, len=f.size)                # the application closes f here: its mapping stays, ours needs the handle
-            with gpu.loop("t", P.shard.len) as t:
-                with gpu.when(P.shard[t] == sh):
-                    with gpu.when(P.split[t] == "column"):
+            with gpu.loop("t", tensors) as t:
+                with gpu.when((model.file(P.shard[t]).size >= 0) & (P.shard[t] == sh)):   # the size, of a shard the model has not, is refused
+                    split = P.split[t]
+                    known = (split == "column") | (split == "row") | (split == "full")
+                    with gpu.when(P.split[when(known, t, -1)] == "column"):   # another word is refused, as an index outside `split`
                         gpu.read(f, share(P.bytes[t]), offset=P.off[t] + P.bytes[t] * rank // P.tp)
                     with gpu.otherwise():
-                        with gpu.when(P.split[t] == "row"):
+                        with gpu.when(split == "row"):
                             with gpu.loop("r", P.rows[t]) as r:              # strided: one piece per row
                                 gpu.read(f, share(P.row_bytes[t]),
                                          offset=P.off[t] + r * P.row_bytes[t] + P.row_bytes[t] * rank // P.tp)

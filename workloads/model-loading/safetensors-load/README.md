@@ -26,6 +26,10 @@ Run at another `tp`, the ranks still read every byte between them, their shares 
 (2026-12-29; until then `bytes mod tp` were lost in silence). What an engine does with such a
 tensor is not traced: a share may start inside an element or a row.
 
+A table that would lose a tensor is refused at its row (2026-12-30), where it was loaded with no
+word: a `shard` the model has not, a column cut short (`rows` and `row_bytes` where a row-parallel
+tensor needs them), a `split` that is none of its three words.
+
 Generated: its category's README, [`model-loading`](../README.md), and every case side by side,
 [`CATALOG.md`](../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
 

@@ -352,23 +352,82 @@
                       "loop": {
                         "index": "t",
                         "to": {
-                          "len": "shard"
+                          "max": [
+                            {
+                              "max": [
+                                {
+                                  "max": [
+                                    {
+                                      "max": [
+                                        {
+                                          "max": [
+                                            {
+                                              "len": "shard"
+                                            },
+                                            {
+                                              "len": "off"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "len": "bytes"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "len": "split"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "len": "rows"
+                                }
+                              ]
+                            },
+                            {
+                              "len": "row_bytes"
+                            }
+                          ]
                         },
                         "body": [
                           {
                             "cond": {
                               "if": {
-                                "eq": [
+                                "and": [
                                   {
-                                    "elem": {
-                                      "array": "shard",
-                                      "index": {
-                                        "index": "t"
-                                      }
-                                    }
+                                    "ge": [
+                                      {
+                                        "size": {
+                                          "file": {
+                                            "dataset": "model",
+                                            "id": {
+                                              "elem": {
+                                                "array": "shard",
+                                                "index": {
+                                                  "index": "t"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      },
+                                      0
+                                    ]
                                   },
                                   {
-                                    "index": "sh"
+                                    "eq": [
+                                      {
+                                        "elem": {
+                                          "array": "shard",
+                                          "index": {
+                                            "index": "t"
+                                          }
+                                        }
+                                      },
+                                      {
+                                        "index": "sh"
+                                      }
+                                    ]
                                   }
                                 ]
                               },
@@ -381,7 +440,59 @@
                                           "elem": {
                                             "array": "split",
                                             "index": {
-                                              "index": "t"
+                                              "cond": {
+                                                "if": {
+                                                  "or": [
+                                                    {
+                                                      "or": [
+                                                        {
+                                                          "eq": [
+                                                            {
+                                                              "elem": {
+                                                                "array": "split",
+                                                                "index": {
+                                                                  "index": "t"
+                                                                }
+                                                              }
+                                                            },
+                                                            "column"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "eq": [
+                                                            {
+                                                              "elem": {
+                                                                "array": "split",
+                                                                "index": {
+                                                                  "index": "t"
+                                                                }
+                                                              }
+                                                            },
+                                                            "row"
+                                                          ]
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "eq": [
+                                                        {
+                                                          "elem": {
+                                                            "array": "split",
+                                                            "index": {
+                                                              "index": "t"
+                                                            }
+                                                          }
+                                                        },
+                                                        "full"
+                                                      ]
+                                                    }
+                                                  ]
+                                                },
+                                                "then": {
+                                                  "index": "t"
+                                                },
+                                                "else": -1
+                                              }
                                             }
                                           }
                                         },
@@ -690,11 +801,11 @@
   "provenance": {
     "generator": {
       "script": "safetensors_load.py",
-      "sha256": "483c9a3540e9749c278976f3f5bc45d01033724e56a7b9ffcdeff5556c875fbc",
-      "builder_version": "0.10.0",
-      "git": "9ff6ba03719b-dirty"
+      "sha256": "d2b1f1d2cedc31b4f7e303515a83801c8f98933d5c9b09b619eacfdb39b06692",
+      "builder_version": "0.10.1",
+      "git": "0a36918381b1-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "ecd23ecc9f67cbc02cc5d5eb543a4dcd9caa9669eebe569c1583051627e6c13d"
+    "ast_sha256": "30dfd93411810a104e2d843ca61b853d136dddca2eb959e7f1f117b862216b55"
   }
 }

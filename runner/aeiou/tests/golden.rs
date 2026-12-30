@@ -77,7 +77,8 @@ fn hashes_match_check_py() {
         // 2026-10-23: the model's shards and tensor table and the deployment's tp required (its unsettled case
         // five-tensors), DESIGN_REVIEW §3.78; 2026-12-29: the ranks read all of a tensor tp does not divide, no
         // fingerprint changed
-        ("safetensors_load", "ecd23ecc9f67cbc02cc5d5eb543a4dcd9caa9669eebe569c1583051627e6c13d"),
+        // 2026-12-30: a table that would lose a tensor refused at its row, no fingerprint here changed
+        ("safetensors_load", "30dfd93411810a104e2d843ca61b853d136dddca2eb959e7f1f117b862216b55"),
         // 2026-10-02: the `enumerate` phase, on by default (`walk` since 2026-10-13); 2026-10-22: the job's and the
         // GPU's values required (the use case unet3d-h100), the read sizes st_blksize, DESIGN_REVIEW §3.78; 2026-10-30:
         // the read loop under a buffer smaller than NumPy's chunk, from its trace (it divided by zero), the

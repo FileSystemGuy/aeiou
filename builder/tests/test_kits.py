@@ -2914,6 +2914,19 @@ def test_npy_per_sample_reads_an_archive_once_under_any_buffer(tmp_path):
             assert len(reads) == -(-size // buf), buf
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_safetensors_load_refuses_a_table_that_would_lose_a_tensor(tmp_path):
+    """A tensor of a shard the model has not was never read, nor one past a `shard` column cut short, and a split
+    misspelled was read whole: each ended as any other load, of other bytes."""
+    table = {"shards": 2, "shard_bytes": 4096, "hdr_len": [64, 64], "configs": 1, "config_bytes": 1, "tp": 2, "shard": [0, 0, 1], "off": [72, 172, 72],
+             "bytes": [100, 120, 7], "split": ["column", "row", "full"], "rows": [1, 4, 1], "row_bytes": [100, 30, 7]}
+    for over, want in (({}, None), ({"shard": [0, 0, 2]}, "file 2 outside dataset `model`"), ({"shard": [0, 0]}, "index 2 outside parameter array `shard` of 2"),
+                       ({"bytes": [100, 120]}, "index 2 outside parameter array `bytes` of 2"),
+                       ({"split": ["Column", "row", "full"]}, "outside parameter array `split`")):
+        r = _dry("model-loading/safetensors-load/safetensors_load.ast.json", tmp_path, {**table, **over})
+        assert (r.returncode, want is None or want in r.stderr) == (0 if want is None else 1, True), (over, r.returncode, r.stderr)
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)
