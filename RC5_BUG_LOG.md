@@ -1818,3 +1818,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The subshell that waits has its own trap: it ends the command and exits 143.
 - **Evidence:** Six tests (dash, bash; nvidia-smi, df, tar): 6 failed before (95 s), 6 pass
   after (3.4 s).
+
+## 156. a suite's run ended for hanging left its run across nodes out, refused as `refusing to empty KILL`.
+
+- **Where:** kit/b200.sh (signal)
+- **Found by:** Review: a stand-in run that hangs in `suite` with two HOSTS
+- **Defect:** The new end of a hung command writes the signal's name into `s`, which is
+  ph_suite's directory: the run across nodes was refused, `refusing to empty KILL`, and never
+  began.
+- **Fix:** A name of its own.
+- **Evidence:** The test failed before on that message, passes after with the other run's report
+  kept.

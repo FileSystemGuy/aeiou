@@ -1134,6 +1134,19 @@ def test_a_command_that_never_ends_is_ended_and_named(node, tool, when, phase, s
     assert not _left(tmp), _left(tmp)
 
 
+def test_a_run_ended_for_hanging_leaves_the_run_across_nodes_to_go_on(node):
+    """Ending it overwrote the suite's own variable: the next step was refused, `refusing to empty KILL`."""
+    tmp, env = node
+    (tmp / "shared").mkdir()
+    env.update(HOSTS="n1 n2", RESULTS_SHARED=str(tmp / "shared"), HANG_S="4")
+    tool = tmp / "aeiou" / "bin" / "aeiou"
+    tool.write_text(FAKE_AEIOU.replace("what=$1;", 'case "$1 $*" in "run "*"--replicas 1 "*) exec sleep 100 ;; esac; what=$1;'))
+    r = _sh(env, "suite")
+    log = (tmp / "out" / "suite" / "phase.log").read_text()
+    assert r.returncode == 1 and "suite: FAILED (124)" in r.stderr and "refusing" not in log, log
+    assert list((tmp / "out" / "suite").glob("aeiou-b200-run2-*/report.json")), log
+
+
 def test_a_directory_that_cannot_be_emptied_is_waited_for_once(node):
     """The removal ended for hanging was read as an ordinary failure, by the status of the command before it, and tried
     twice more, each for its two hours."""

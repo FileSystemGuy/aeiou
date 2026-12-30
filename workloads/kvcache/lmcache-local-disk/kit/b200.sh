@@ -191,8 +191,8 @@ tree() {
         while read -r p; do b=$(born "$p"); [ -z "$b" ] || echo "$p:$b"; done
 }
 signal() { # NAME PID:BEGAN...
-    s=$1; shift
-    for e in "$@"; do [ "$(born "${e%:*}")" != "${e#*:}" ] || kill "-$s" "${e%:*}" 2>/dev/null; done
+    sig=$1; shift                                    # `bound` calls this under any function: no name of theirs
+    for e in "$@"; do [ "$(born "${e%:*}")" != "${e#*:}" ] || kill "-$sig" "${e%:*}" 2>/dev/null; done
 }
 
 # PID and every process under it ended, each held first, so that none starts another past the list
