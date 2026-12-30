@@ -16,7 +16,7 @@
 //! describe the request (`KEEP`, by whole name), a redirect's `Location` redacted the same way:
 //! never `Authorization`, a session token, a customer's encryption key, a cookie, or user metadata.
 /// The most of a buffer looked at for a head.
-pub const LOOK: usize = 8192;
+pub const LOOK: usize = aeiou_interpose::pool::SIZE;
 /// The most of a head's text kept.
 pub const KEPT: usize = 2048;
 
@@ -86,8 +86,10 @@ pub fn after_informational(data: &[u8]) -> Option<usize> {
     data[..data.len().min(LOOK)].windows(4).position(|w| w == b"\r\n\r\n").map(|e| e + 4)
 }
 
+/// Where a head's kept text goes: at most `cap` bytes, into `buf`, or only counted.
 struct Out<'a> {
-    buf: &'a mut [u8],
+    buf: Option<&'a mut [u8]>,
+    cap: usize,
     len: usize,
     full: bool,
 }
@@ -95,12 +97,14 @@ struct Out<'a> {
 impl Out<'_> {
     fn put(&mut self, parts: &[&[u8]]) {
         let n: usize = parts.iter().map(|p| p.len()).sum();
-        if self.full || self.len + n > self.buf.len() {
+        if self.full || self.len + n > self.cap {
             self.full = true;
             return;
         }
         for p in parts {
-            self.buf[self.len..self.len + p.len()].copy_from_slice(p);
+            if let Some(b) = &mut self.buf {
+                b[self.len..self.len + p.len()].copy_from_slice(p);
+            }
             self.len += p.len();
         }
     }
@@ -130,12 +134,22 @@ fn request_line(line: &[u8], out: &mut Out) {
 /// `out`: its length, and whether the head was cut short (its end not within `LOOK` bytes or
 /// the buffer, or its text longer than `out`).
 pub fn filter_head(dir: u8, data: &[u8], out: &mut [u8]) -> (usize, bool) {
+    let cap = out.len();
+    filter(dir, data, Out { buf: Some(out), cap, len: 0, full: false })
+}
+
+/// What `filter_head` would say with `KEPT` bytes to write to, writing nothing: a head is
+/// measured, then written where it stays, and the application's stack holds no copy of it.
+pub fn measure_head(dir: u8, data: &[u8]) -> (usize, bool) {
+    filter(dir, data, Out { buf: None, cap: KEPT, len: 0, full: false })
+}
+
+fn filter(dir: u8, data: &[u8], mut o: Out) -> (usize, bool) {
     let data = &data[..data.len().min(LOOK)];
     let (head, ended) = match data.windows(4).position(|w| w == b"\r\n\r\n") {
         Some(e) => (&data[..e], true),
         None => (data, false),
     };
-    let mut o = Out { buf: out, len: 0, full: false };
     for (i, line) in head.split(|&c| c == b'\n').enumerate() {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if i == 0 {
@@ -161,6 +175,7 @@ mod hooks {
     use aeiou_interpose::capture::{self as rec, Stamp};
     use aeiou_interpose::log::Log;
     use aeiou_interpose::elf::{self, Object};
+    use aeiou_interpose::pool::Buffer;
     use aeiou_interpose::{next, Guard};
     use libc::{c_char, c_int, iovec, msghdr, size_t, sockaddr, socklen_t, ssize_t};
     use std::cell::Cell;
@@ -262,46 +277,53 @@ mod hooks {
         }
         let at = at.unwrap_or_else(stamp);
         while starts_head(dir, data) {
-            let mut out = [0u8; KEPT];
-            let (n, cut) = filter_head(dir, data, &mut out);
-            log.append(rec::HEAD, &[&at.bytes(), &rec::head(fd, via, dir, cut, conn), &out[..n]]);
+            let (n, cut) = measure_head(dir, data);
+            log.append_with(rec::HEAD, &[&at.bytes(), &rec::head(fd, via, dir, cut, conn)], n, |out| {
+                filter_head(dir, data, out);
+            });
             let Some(next) = after_informational(data) else { return };
             data = &data[next..];
         }
     }
 
-    /// The first `LOOK` bytes of the `total` a call sent or received spread over `iov`, when they begin a head.
-    fn gathered(dir: u8, iov: *const iovec, count: usize, total: usize, out: &mut [u8; LOOK]) -> Option<usize> {
-        if iov.is_null() {
-            return None;
-        }
-        let iov = unsafe { std::slice::from_raw_parts(iov, count) };
+    /// The first bytes, up to `out`'s length, of the `total` a call sent or received spread over `iov`.
+    fn gathered(iov: &[iovec], total: usize, out: &mut [u8]) -> usize {
         let mut n = 0;
         for v in iov {
-            let take = v.iov_len.min(LOOK - n).min(total - n);
-            if take == 0 {
-                if n == LOOK || n == total {
-                    break;
-                }
-                continue;
-            }
-            out[n..n + take].copy_from_slice(unsafe { std::slice::from_raw_parts(v.iov_base as *const u8, take) });
-            n += take;
-            // the first bytes decide: most of a socket's writes are bodies
-            if n >= 8 && !starts_head(dir, &out[..n]) {
-                return None;
+            let take = v.iov_len.min(out.len() - n).min(total - n);
+            if take > 0 {
+                out[n..n + take].copy_from_slice(unsafe { std::slice::from_raw_parts(v.iov_base as *const u8, take) });
+                n += take;
             }
         }
-        (n > 0).then_some(n)
+        n
     }
 
+    /// `see` of what a call sent or received spread over `iov`. The first bytes decide: most of
+    /// a socket's calls carry bodies, or no HTTP. A head is gathered in a buffer of the
+    /// library's own, the caller's stack being perhaps a signal handler's; with none free the
+    /// part of it in the first piece is looked at, and is cut where the head goes on.
     fn see_vec(dir: u8, fd: c_int, iov: *const iovec, count: usize, total: usize, at: Option<Stamp>) {
-        if log().is_none() {
+        if log().is_none() || iov.is_null() {
             return;
         }
-        let mut buf = [0u8; LOOK];
-        if let Some(n) = gathered(dir, iov, count, total, &mut buf) {
-            see(rec::VIA_SOCKET, dir, fd, fd as u64, &buf[..n], at);
+        let iov = unsafe { std::slice::from_raw_parts(iov, count) };
+        let mut first = [0u8; 8];
+        let n = gathered(iov, total, &mut first);
+        if !starts_head(dir, &first[..n]) {
+            return;
+        }
+        let one = |v: &iovec| bytes(v.iov_base, v.iov_len.min(total));
+        let whole = iov.iter().find(|v| v.iov_len > 0).map_or(&[][..], one);
+        if whole.len() >= total.min(LOOK) {
+            return see(rec::VIA_SOCKET, dir, fd, fd as u64, whole, at);
+        }
+        match Buffer::take() {
+            Some(mut b) => {
+                let n = gathered(iov, total, &mut b[..]);
+                see(rec::VIA_SOCKET, dir, fd, fd as u64, &b[..n], at)
+            }
+            None => see(rec::VIA_SOCKET, dir, fd, fd as u64, whole, at),
         }
     }
 
@@ -762,6 +784,7 @@ mod tests {
     fn kept(dir: u8, data: &[u8]) -> (String, bool) {
         let mut out = [0u8; KEPT];
         let (n, cut) = filter_head(dir, data, &mut out);
+        assert_eq!(measure_head(dir, data), (n, cut));
         (String::from_utf8(out[..n].to_vec()).unwrap(), cut)
     }
 

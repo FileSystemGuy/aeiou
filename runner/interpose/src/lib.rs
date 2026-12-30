@@ -10,6 +10,7 @@
 //!   `SSL_write`, an `open` of the hook's own) passes straight through.
 //! - `log`: an appending log in a file every process of the application maps, written with no
 //!   system call (a `write` would be in the application's trace), read after the run.
+//! - `pool`: buffers of the library's own, where the application's stack may be small.
 //! - `capture`: the capture library's records in that log, the one definition its writer and
 //!   `aeiou-trace capture`, its reader, share.
 //! - `secret`: what a capture never keeps of a URL, shared by the same two.
@@ -19,6 +20,7 @@ use std::ffi::{c_void, CStr};
 pub mod capture;
 pub mod elf;
 pub mod log;
+pub mod pool;
 pub mod secret;
 
 /// The next definition of `name` in the lookup order after this library's, null when there is

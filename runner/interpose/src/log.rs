@@ -115,7 +115,13 @@ impl Log {
     /// Append a record of `kind` whose payload is `parts` one after another; false when it did
     /// not fit (counted in the header).
     pub fn append(&self, kind: u16, parts: &[&[u8]]) -> bool {
-        let body: usize = parts.iter().map(|p| p.len()).sum();
+        self.append_with(kind, parts, 0, |_| ())
+    }
+
+    /// `append`, and after `parts` `more` bytes that `fill` writes where they stay: what is
+    /// recorded needs no buffer of its own on the application's stack. A byte `fill` leaves is 0.
+    pub fn append_with(&self, kind: u16, parts: &[&[u8]], more: usize, fill: impl FnOnce(&mut [u8])) -> bool {
+        let body: usize = parts.iter().map(|p| p.len()).sum::<usize>() + more;
         let len = (8 + body as u64 + 7) & !7;
         if len >= PENDING as u64 {
             self.u64_at(DROPPED_AT).fetch_add(1, Ordering::Relaxed);
@@ -138,6 +144,7 @@ impl Log {
                 std::ptr::copy_nonoverlapping(part.as_ptr(), q, part.len());
                 q = q.add(part.len());
             }
+            fill(std::slice::from_raw_parts_mut(q, more));
             head.store(len as u32, Ordering::Release);
         }
         true

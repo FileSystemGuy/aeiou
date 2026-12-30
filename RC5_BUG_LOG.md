@@ -1402,3 +1402,16 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Their descriptors are looked up by the opens the trace shows.
 - **Evidence:** a_call_left_out_is_noted_without_annotations_too failed before for that reason,
   passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 120. The capture library crashed an application that sends from a small stack
+
+- **Where:** runner/capture-shim/src/lib.rs, runner/interpose/src/pool.rs (new), log.rs
+  append_with
+- **Found by:** Review: a client whose signal handler sends on an 8 KiB sigaltstack
+- **Defect:** Sendmsg, writev, readv, and recvmsg gathered an iovec into 8 KiB of the caller's
+  stack, and other calls kept 2 KiB of head there.
+- **Fix:** A head is measured and written where it stays in the log; an iovec is gathered into
+  one of 64 static buffers taken with an atomic. No allocation.
+- **Evidence:** Red: a_handler_on_a_small_signal_stack_sends_and_receives with the unfixed
+  library ends by a signal. Green with the fix. objdump: the largest frame of a hook of ours is
+  344 bytes (see_vec had over 8 KiB, see 2200).

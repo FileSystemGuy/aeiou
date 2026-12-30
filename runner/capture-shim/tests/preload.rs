@@ -377,3 +377,20 @@ errno = 0; printf(\"%d %d\\n\", dup(-1), errno); printf(\"%d %d\\n\", fcntl(f, F
     let want: Vec<String> = (0..5).map(|k| format!("GET /k{k} HTTP/1.1")).collect();
     assert_eq!(alike("dup", body), want);
 }
+
+/// Every hooked call that carries bytes, made by a signal handler on a stack of 8 KiB
+/// (`SIGSTKSZ` on Linux for decades), a guard page under it: a request in two pieces, its answer
+/// read back in two, and a line that is no HTTP (a crash handler's to syslog).
+#[test]
+fn a_handler_on_a_small_signal_stack_sends_and_receives() {
+    let body = "#include <signal.h>\nstatic int how, s, bad;\n\
+static ssize_t in(int how, void *b, size_t n) { struct iovec v[2] = {{b, 20}, {(char *)b + 20, n - 20}}; struct msghdr m = {.msg_iov = v, .msg_iovlen = 2};\n\
+switch (how) { case 0: return read(s, b, n); case 1: return recv(s, b, n, 0); case 2: return recvfrom(s, b, n, 0, 0, 0); case 3: return readv(s, v, 2); default: return recvmsg(s, &m, 0); } }\n\
+static void handler(int sig) { char h[] = H(\"k0\"), b[64]; h[6] = '0' + how; if (go(how, s, h, sizeof h - 1) != sizeof h - 1 || in(how, b, sizeof b) != 38 || go(how, s, \"<11>app: a line\", 15) != 15) bad = 1; }\n\
+int main(void) { start(); char *g = mmap(0, 4 * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); mprotect(g + 4096, 8192, PROT_READ | PROT_WRITE); stack_t k = {.ss_sp = g + 4096, .ss_size = 8192};\n\
+struct sigaction sa = {.sa_handler = handler, .sa_flags = SA_ONSTACK}; if (sigaltstack(&k, 0) || sigaction(SIGUSR1, &sa, 0)) return 1;\n\
+for (how = 0; how < 5; how++) { int c; s = conn(&c); if (send(c, \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\", 38, 0) != 38) return 2; raise(SIGUSR1); close(s); close(c); }\n\
+printf(\"%d\\n\", bad); return bad; }";
+    let want: Vec<String> = (0..5).flat_map(|k| [format!("GET /k{k} HTTP/1.1"), "HTTP/1.1 200 OK".into()]).collect();
+    assert_eq!(alike("altstack", &format!("{GO}{body}")), want);
+}
