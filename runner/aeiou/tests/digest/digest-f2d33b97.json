@@ -112,7 +112,24 @@
    "rejected_answers": 1,
    "threads_without_clone": 1
   },
-  "open": [],
+  "open": [
+   {
+    "ask": "Is the number of bytes read from a file a property of the file (its size), or chosen per access?",
+    "at_scale": {
+     "epochs": 1,
+     "note": "the op multiset is the same in distribution; which file gets which bytes differs"
+    },
+    "candidates": [
+     "per-path",
+     "drawn"
+    ],
+    "divergence": 0.0,
+    "question": "size",
+    "rank": 1,
+    "settles": "more repeats of a path: 1 read the same bytes again, as sizes drawn per open from those seen do with probability 0.5",
+    "site": 0
+   }
+  ],
   "ops": 14,
   "projection": {
    "candidates": null,
@@ -247,7 +264,8 @@
     },
     "size": {
      "repeated_paths": 1,
-     "verdict": "per-path"
+     "settles": "more repeats of a path: 1 read the same bytes again, as sizes drawn per open from those seen do with probability 0.5",
+     "verdict": "undecided"
     },
     "sync": {
      "fsync_share": 0.6666666666666666,

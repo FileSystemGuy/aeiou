@@ -283,6 +283,18 @@ pub(crate) fn met_if_skewed(n: u64, of: f64) -> (f64, f64) {
     (of * (0.1 * hot + 0.9 * cold), of * (0.1 * hot * (1.0 - hot) + 0.9 * cold * (1.0 - cold)))
 }
 
+/// The chance that paths touched again, `again` touches of each in all, agree each with itself
+/// in a value drawn at every touch, the values as common as `seen` has them.
+pub(crate) fn p_agree(seen: &[u64], again: &[u64]) -> f64 {
+    let all = seen.iter().sum::<u64>() as f64;
+    let mut of = std::collections::HashMap::new();
+    let mut ln = 0.0;
+    for &c in again {
+        ln += *of.entry(c).or_insert_with(|| seen.iter().map(|&s| (s as f64 / all).powf(c as f64)).sum::<f64>().ln());
+    }
+    ln.exp()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +356,12 @@ mod tests {
             assert!((exact - near).abs() < 0.05, "{k}: {exact} {near}");
         }
         assert!(p_passes(&[96, 96], 100) < 1e-6 && p_passes(&[100_000; 2], 100_000) < 1e-300);
+    }
+
+    #[test]
+    fn repeats_that_agree() {
+        assert!((p_agree(&[8, 8], &[2]) - 0.5).abs() < 1e-12);
+        assert!((p_agree(&[8, 8], &[2, 3]) - 0.125).abs() < 1e-12);
+        assert!((p_agree(&[1; 16], &[2]) - 0.0625).abs() < 1e-12);
     }
 }

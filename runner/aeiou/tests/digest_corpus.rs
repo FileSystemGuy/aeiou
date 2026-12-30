@@ -35,6 +35,8 @@
 //! For a skew against the offsets there are, `uniform_share` alone (and the `settles` that says it) in
 //! `digest-0f7d539c`, `1b1bc8db`, `36423885`, `48787559`, `7b409e4f`, `7ca4e344`, `8fef82b3`, `9e209ca2`,
 //! `e7755973`, and `interview-5a9c32aa`.
+//! For a size agreeing by chance, one or two repeats now undecided: `digest-064f4475`, `783ead1b`,
+//! `d7c0e334` again, and `f2d33b97`.
 //! One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back

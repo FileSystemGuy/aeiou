@@ -1134,7 +1134,9 @@ as few or as many turns, and as common a step 5 % of the time or more, or past 4
 `other` where it makes them less than once in 10,000, and undecided between, so scans in turn
 and an order from both ends, half of whose pairs ascend, are no shuffle; *since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
 paths' natural order, with its `step`, the merged order shown beside it, and the set's
-`shares` among its lanes); `size` per open, `constant`, `per-path`, or `drawn`. `open`: every undecided verdict
+`shares` among its lanes); `size` per open, `constant`, `per-path` (a
+repeated path's bytes the same each time, where sizes drawn per open from those seen would
+agree so less than 5 % of the time, since 2026-12-30, RC5; else undecided), or `drawn`. `open`: every undecided verdict
 as a question in the application's terms, its candidates, what settles it, and the
 candidates' divergence at `--epochs` passes (the share of the set a draw never reads, e^-N,
 against zero for a pass), ranked. **Asking (built 2026-10-29, `DESIGN_REVIEW.md` §3.88):**

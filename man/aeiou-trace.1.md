@@ -329,7 +329,7 @@ fewer, for their passes to show; no repeat at all decides nothing unless the cor
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged
-the same way, each `undecided` with what settles it. The order is each lane's, over the
+the same way, each decided only where chance would show the like less than 5 % of the time, each `undecided` with what settles it. The order is each lane's, over the
 lane's own passes and the paths' natural order (a number in a name as the number, a hex key
 as text), so lanes that each scan their share are `sequential`, with the `step` a lane takes
 through the set (1 a scan; more where lanes split one scan); the lanes' interleaving, the

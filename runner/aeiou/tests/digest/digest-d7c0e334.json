@@ -78,6 +78,22 @@
     "site": 0
    },
    {
+    "ask": "Is the number of bytes read from a file a property of the file (its size), or chosen per access?",
+    "at_scale": {
+     "epochs": 1,
+     "note": "the op multiset is the same in distribution; which file gets which bytes differs"
+    },
+    "candidates": [
+     "per-path",
+     "drawn"
+    ],
+    "divergence": 0.0,
+    "question": "size",
+    "rank": 2,
+    "settles": "more repeats of a path: 2 read the same bytes again, as sizes drawn per open from those seen do with probability 0.25",
+    "site": 0
+   },
+   {
     "ask": "Within a pass, does the application take the files in their sorted order, or in a shuffled one?",
     "at_scale": {
      "epochs": 1,
@@ -89,7 +105,7 @@
     ],
     "divergence": 0.0,
     "question": "order",
-    "rank": 2,
+    "rank": 3,
     "settles": "at least 8 consecutive touches within one pass",
     "site": 0
    }
@@ -137,7 +153,8 @@
     },
     "size": {
      "repeated_paths": 2,
-     "verdict": "per-path"
+     "settles": "more repeats of a path: 2 read the same bytes again, as sizes drawn per open from those seen do with probability 0.25",
+     "verdict": "undecided"
     },
     "template": 0,
     "touches": 4

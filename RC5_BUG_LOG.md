@@ -1102,3 +1102,16 @@ A fix that moves a published number is not here until the user has accepted it.
   % before, 0 after; a hot tenth over 100,000 offsets uniform 100 % before, 0 after; at 400
   reads over up to 1,000 offsets an even spread is still decided. Nine golden digests and one
   interview updated.
+
+## 93. One file read twice with the same size decided that size is the file's
+
+- **Where:** runner/aeiou/src/digest.rs, size_of; odds.rs, p_agree
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract:
+  digests of simulated sizes drawn at every open.
+- **Defect:** One repeat that agreed made the size `per-path`: with two sizes drawn at every
+  open that is wrong 50 % of the time, with eight sizes 15 %.
+- **Fix:** Decided only where sizes drawn from those seen would agree at every repeat less than
+  5 % of the time.
+- **Evidence:** The unit test failed before and passes after. Wrong per-path over 400 traces,
+  for 2 sizes and 1, 2, 4 repeats: 50, 20, 6 % before, 0 after; for 8 sizes 15 % before, at most
+  1.5 % after. Four golden digests updated.

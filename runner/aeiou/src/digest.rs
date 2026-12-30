@@ -38,7 +38,7 @@ use serde_json::{json, Map, Value};
 use crate::export::{self, FileMetrics, Opener, TRACE_FORMAT};
 use crate::metrics::LogHist;
 use crate::objectlog;
-use crate::odds::{ln_fact, ln_touch_all, met_if_skewed, normal_below, p_passes, p_shuffled, rate_of, top_if_even, top_if_skewed, MANY_PATHS};
+use crate::odds::{ln_fact, ln_touch_all, met_if_skewed, normal_below, p_agree, p_passes, p_shuffled, rate_of, top_if_even, top_if_skewed, MANY_PATHS};
 use crate::strace;
 use crate::trace::Line;
 
@@ -1997,6 +1997,16 @@ fn size_of(touches: &[&Touch]) -> Value {
     let differing = repeated.iter().filter(|p| by_path[p].len() > 1).count();
     if differing > 0 {
         return json!({"verdict": "drawn", "paths_with_differing_bytes": differing, "repeated_paths": repeated.len()});
+    }
+    // the chance that a size drawn at every open, from sizes as common as the paths' own, agrees
+    // at each repeat (RC5: until then one repeat decided, of two sizes a coin's toss)
+    let mut sizes: HashMap<i64, u64> = HashMap::default();
+    for &b in by_path.values().flatten() {
+        *sizes.entry(b).or_insert(0) += 1;
+    }
+    let p = p_agree(&sizes.values().copied().collect::<Vec<_>>(), &repeated.iter().map(|p| seen[p]).collect::<Vec<_>>());
+    if p >= P_REFUTE {
+        return json!({"verdict": "undecided", "repeated_paths": repeated.len(), "settles": format!("more repeats of a path: {} read the same bytes again, as sizes drawn per open from those seen do with probability {}", repeated.len(), fmt_g(p, 2))});
     }
     json!({"verdict": "per-path", "repeated_paths": repeated.len()})
 }
@@ -4169,6 +4179,27 @@ mod tests {
             let v: Vec<usize> = (0..4000).map(|_| if r(2) == 0 { r(100) } else { r(1000) }).collect();
             assert_eq!(skew_of(&v)["verdict"], "skewed", "seed {seed}: {}", skew_of(&v));
         }
+    }
+
+    #[test]
+    fn a_size_is_a_paths_only_where_a_draw_would_not_agree() {
+        let size = |reads: &[(usize, u64)]| {
+            let mut calls = vec![];
+            for (i, n) in reads {
+                calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s/{i:04}.bin\", O_RDONLY) = 3</d/s/{i:04}.bin>")));
+                calls.push((100, format!("read(3</d/s/{i:04}.bin>, \"\"..., 1048576) = {n}")));
+                calls.push((100, format!("close(3</d/s/{i:04}.bin>) = 0")));
+            }
+            sites_of_calls(&calls)[0]["size"].clone()
+        };
+        let of = |i: usize| 1000 * (1 + i as u64 % 2);
+        let some = |again: usize| (0..16).chain(0..again).map(|i| (i, of(i))).collect::<Vec<_>>();
+        assert_eq!(size(&some(1))["verdict"], "undecided", "{}", size(&some(1)));
+        assert_eq!(size(&some(4))["verdict"], "undecided", "one time in 16: {}", size(&some(4)));
+        assert_eq!(size(&some(5))["verdict"], "per-path", "one time in 32: {}", size(&some(5)));
+        // sizes all their own: a second pass over a few files decides
+        let own: Vec<(usize, u64)> = (0..8).chain(0..2).map(|i| (i, 5000 + 7 * i as u64)).collect();
+        assert_eq!(size(&own)["verdict"], "per-path", "{}", size(&own));
     }
 
     /// The chance of touches this even, against its value counted out: 8 draws that touch 4
