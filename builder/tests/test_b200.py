@@ -577,7 +577,18 @@ sys.exit(os.waitstatus_to_exitcode(status) % 256)
 FAKE_LMCACHE = r'''#!PYTHON
 # a stand-in for `lmcache server`: a chunk's file under each adapter's base_path, as the real one leaves them
 import json, os, signal, sys
+import http.server, threading
 print("lmcache " + " ".join(sys.argv[1:]), flush=True)
+opt = lambda name, default: sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+class H(http.server.BaseHTTPRequestHandler):            # its metrics are here, and on no --prometheus-port (0.5.5)
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"# HELP x\nlmcache_mp_active_prefetch_jobs 0.0\n")
+try:
+    srv = http.server.ThreadingHTTPServer((opt("--http-host", "0.0.0.0"), int(opt("--http-port", "8080"))), H)
+except OSError as e:
+    print("ERROR: %s" % e, flush=True); sys.exit(1)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
 for i, a in enumerate(sys.argv):
     if a == "--l2-adapter":
         d = json.loads(sys.argv[i + 1])["base_path"]
@@ -1315,6 +1326,50 @@ def test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again(node):
         assert not (out / "DONE").exists() and (out / "run.jsonl").exists()
     r = _sh(env, "floor-1")
     assert "floor-1: done" in r.stderr and (out / "metrics.json").exists(), r.stderr
+
+
+def test_the_metrics_of_both_servers_are_sampled_and_one_with_none_fails_the_run(node, load, engine, tmp_path):
+    """LMCache serves its metrics on its HTTP server alone: the kit asked --prometheus-port, where nothing listened, and
+    left the refusal out of the file, so a day's runs would have come back without them and without a word."""
+    tmp, env = node
+    r = _sh(dict(env, LOAD_ARGS=env["LOAD_ARGS"].replace("--metrics-every 0", "--metrics-every 1")), "floor-1")
+    d = tmp / "out" / "floor-1"
+    assert "floor-1: done" in r.stderr, r.stderr + (d / "phase.log").read_text()
+    seen = (d / "run.jsonl.metrics").read_text()
+    assert "lmcache_mp_active_prefetch_jobs 0.0" in seen and "# error" not in seen, seen
+    counts = json.loads((d / "run.jsonl").read_text().splitlines()[-1])["metrics"]
+    assert len(counts) == 2 and all(n > 0 for n in counts.values()), counts
+    stop, got = threading.Event(), {}
+    stop.set()                                              # over before its first sample: the last one is still taken
+    out = tmp_path / "m"
+    load.sample_metrics([engine.url + "/metrics", "http://127.0.0.1:9/metrics"], 60, str(out), stop, time.monotonic(), got)
+    assert [n for n, _ in got.values()] == [1, 0] and "Connection refused" in got["http://127.0.0.1:9/metrics"][1]
+    assert re.search(r"# t=\S+ http://127.0.0.1:9/metrics\n# error URLError: .*refused", out.read_text())
+    bad = env["LOAD_ARGS"].replace("--metrics-every 0", "--metrics-every 1 --metrics-url http://127.0.0.1:9/metrics")
+    r = _sh(dict(env, LOAD_ARGS=bad), "floor-2")
+    assert "floor-2: FAILED" in r.stderr and "no sample of the metrics at http://127.0.0.1:9/metrics" in (tmp / "out" / "floor-2" / "phase.log").read_text()
+
+
+@pytest.mark.parametrize("name", ["PORT", "SPORT", "PROM"])
+def test_a_port_the_engine_needs_and_another_holds_is_said_by_the_check(node, name):
+    """LMCache's HTTP server ends at its start when its port is taken: each floor failed, after the hour of compute."""
+    import socket
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", int(env[name])))
+        s.listen(5)
+        r = _sh(dict(env, PROBE_S="1"), "check")
+        assert r.returncode == 1 and "already listens on port %s," % env[name] in r.stderr and name in r.stderr, r.stderr
+        if name != "PORT":
+            r = _sh(env, "floor-1")
+            log = (tmp / "out" / "floor-1" / "phase.log").read_text()
+            assert "floor-1: FAILED" in r.stderr and "already listens on port " + env[name] in log and "in the background" not in log.split("already")[1], log
+            for p in ("floor-1", "floor-g4-1"):             # what only a done phase needs stops nothing
+                (tmp / "out" / p).mkdir(exist_ok=True)
+                (tmp / "out" / p / "DONE").write_text("x")
+            assert _sh(env, "check").returncode == 0
+    assert _sh(env, "check").returncode == 0
 
 
 def test_an_engine_that_accepts_and_never_answers_fails_its_phase_within_ready_s(node):

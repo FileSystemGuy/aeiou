@@ -30,7 +30,7 @@
 #   RESULTS_SHARED   with HOSTS: a directory every host shares, not on G4_DIR's file system (aeiou run's check)
 #   VLLM_ARGS, SERVER_ARGS   more flags of `vllm serve` and of `lmcache server`
 #   COMPUTE_ARGS, LOAD_ARGS  more flags of `b200_load.py compute` and `run` (B200.md's short try)
-#   PORT, SPORT, PROM        vLLM's port, LMCache's, LMCache's metrics' (defaults 8000, 5555, 9400)
+#   PORT, SPORT, PROM        vLLM's port, LMCache's, and its HTTP server's, where its metrics are (defaults 8000, 5555, 9400)
 #   TRACE_GB  the room a floor run's trace needs on OUT, in GB (default 75: about 1.5 h of engine at 50 GB an hour)
 #   READY_S   seconds to wait for the engine to load (default 3600)
 set -u
@@ -142,7 +142,8 @@ stack() { # MODE DIR
         l2="--l2-adapter $(adapter "$G3" "$G3_GB")"
         [ "$mode" = g4 ] && l2="$l2 --l2-adapter $(adapter "$G4" "$G4_GB")"
         # shellcheck disable=SC2086
-        lmcache server --host localhost --port "$SPORT" --prometheus-port "$PROM" --chunk-size 256 \
+        # its metrics are on its HTTP server (0.5.5: nothing listens on --prometheus-port when this command starts it)
+        lmcache server --host localhost --port "$SPORT" --http-host 127.0.0.1 --http-port "$PROM" --chunk-size 256 \
             --l1-size-gb "$G2_GB" --eviction-policy LRU $l2 $SERVER_ARGS > "$d/server.log" 2>&1 &
         note "$d/server.pid" $!
         kv='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"$SPORT"'}}'
@@ -157,6 +158,15 @@ stack() { # MODE DIR
 
 # the engine asked what it serves, for PROBE_S seconds at most: one may take the connection and never answer
 ask() { curl -sf --noproxy 127.0.0.1 -m "${PROBE_S:-10}" "http://127.0.0.1:$PORT/v1/models"; }
+
+# of PORTs, those something here listens on already, at every address or this host's own (127.0.0.1, ::1)
+listening() { # PORT...
+    for p in "$@"; do
+        awk -v p=":$(printf '%04X' "$p")" '$4 == "0A" && substr($2, length($2) - 4) == p {
+            a = substr($2, 1, length($2) - 5); if (a ~ /^0+$/ || a ~ /0100007F$/ || a ~ /^0+01000000$/) on = 1} END {exit !on}' \
+            /proc/net/tcp /proc/net/tcp6 2>/dev/null && echo "$p"
+    done
+}
 
 # start the engine in DIR, under an eBPF capture of its whole process tree when TRACED is 1, and wait until it answers
 start() { # MODE DIR TRACED
@@ -178,6 +188,8 @@ start() { # MODE DIR TRACED
     ask > /dev/null 2>&1; if [ $? != 7 ]; then        # curl's 7: nothing listens there
         say "something already answers on port $PORT, not this phase's engine: end it (sh b200.sh stop, with its OUT) or set PORT"; return 1
     fi
+    busy=; [ "$mode" = vllm ] || busy=$(listening "$SPORT" "$PROM" | tr '\n' ' ')
+    [ -z "$busy" ] || { say "something already listens on port ${busy% }, LMCache's in this phase: end it or set SPORT or PROM"; return 1; }
     "$@" > "$d/stack.log" 2>&1 &
     note "$d/stack.pid" $!
     t0=$(date +%s)
@@ -652,6 +664,11 @@ check() {
     if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
         why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
     fi
+    engines=; [ -f "$OUT/compute/DONE" ] || engines=$PORT
+    for f in $(floors); do [ -f "$OUT/$f/DONE" ] || engines="$PORT $SPORT $PROM"; done
+    for p in $(listening $engines); do
+        fail "something already listens on port $p, which the engine needs: end it, or set PORT (vLLM), SPORT (LMCache), or PROM (LMCache's HTTP server)"
+    done
     mem=$(mem_gb)
     todo=0; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || todo=1; done     # G2 is the floor runs'
     if [ $todo = 0 ]; then :

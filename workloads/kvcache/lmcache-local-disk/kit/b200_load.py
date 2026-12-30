@@ -27,8 +27,8 @@ that share blocks send the same tokens and vLLM's prefix cache and LMCache see t
 with `max_tokens` the request's `out` and `ignore_eos`, streamed: the time to first token is from the request's send to
 the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request sent, after a
 header line, and a summary line last; a request still replying when the run ended has `unfinished` true and no `end`;
-with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is written every so many seconds beside
-OUT, `OUT.metrics`. The sessions are shared among `--procs` processes on one clock, each session whole in one (no
+with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is written every so many seconds, and at
+the end, beside OUT, `OUT.metrics`; the summary counts each one's samples (`metrics`), and one that never gave any fails the run. The sessions are shared among `--procs` processes on one clock, each session whole in one (no
 request waits for another session's): in one Python process the reading of the other requests' streams added 0.1 to 0.2
 s to a first token at p99 at the case's 170 streams (2026-12-29). Every session is drawn before the clock starts (the
 corpus's largest takes most of a minute, and its first request was late by it, in the process that times the others'
@@ -381,19 +381,26 @@ def run_parts(load, procs, begun):
     return counts
 
 
-def sample_metrics(urls, every, path, stop, t0):
-    """Every `every` seconds, each URL's text, its comment lines dropped, under a line naming the time (from `t0`, the
-    run's clock) and the URL."""
+def sample_metrics(urls, every, path, stop, t0, got=None):
+    """Every `every` seconds, and once more at the end, each URL's text, its comment lines dropped, under a line naming
+    the time (from `t0`, the run's clock) and the URL; one that gave none, a line `# error` and why. `got`, a dict, is
+    given each URL's samples and the last reason for none."""
+    got = {} if got is None else got
+    got.update({u: [0, None] for u in urls})
     with open(path, 'w') as f:
-        while not stop.wait(every):
+        over = False
+        while not over:
+            over = stop.wait(every)
             for u in urls:
                 try:
                     with urllib.request.urlopen(u, timeout=10) as r:
-                        text = r.read().decode(errors='replace')
-                except OSError as e:
-                    text = '# error %s\n' % e
+                        lines = [x for x in r.read().decode(errors='replace').splitlines() if x and not x.startswith('#')]
+                    err = None if lines else 'no metric in its answer'
+                except (OSError, http.client.HTTPException) as e:
+                    lines, err = [], '%s: %s' % (type(e).__name__, e)
                 f.write('# t=%.1f %s\n' % (time.monotonic() - t0, u))
-                f.writelines(line + '\n' for line in text.splitlines() if line and not line.startswith('#'))
+                f.writelines(line + '\n' for line in (lines or ['# error ' + err.replace('\n', ' ')]))
+                got[u] = [got[u][0] + (err is None), err or got[u][1]]
             f.flush()
 
 
@@ -410,7 +417,7 @@ def run(a):
     corpus = heldout.Corpus(a.trace) if a.trace else None
     with open(a.out, 'w') as out:
         load = Load(a, P, D, corpus, out)
-        stop = threading.Event()
+        stop, sampled, sampler = threading.Event(), {}, []
 
         def begun():
             t0 = time.monotonic()
@@ -419,7 +426,8 @@ def run(a):
                             started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
             if a.metrics_every:
                 urls = [a.url.rstrip('/') + '/metrics'] + list(a.metrics_url)
-                threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop, t0), daemon=True).start()
+                sampler.append(threading.Thread(target=sample_metrics, args=(urls, a.metrics_every, a.out + '.metrics', stop, t0, sampled), daemon=True))
+                sampler[0].start()
             return t0
         procs = min(max(1, a.procs), load.ARR, os.cpu_count() or 1)
         if procs == 1:
@@ -428,13 +436,20 @@ def run(a):
         else:
             counts = run_parts(load, procs, begun)
         stop.set()
+        for t in sampler:
+            t.join(60)
     rows = [json.loads(line) for line in open(a.out)][1:]
     lost = counts['judged_without_ttft']
     summ = dict(summary=counts, ttft=stats([r['ttft'] for r in rows if r['judged'] and r['ttft'] is not None], a.sla, a.alpha, lost))
+    if a.metrics_every:
+        summ['metrics'] = {u: n for u, (n, _) in sampled.items()}
     with open(a.out, 'a') as out:
         out.write(json.dumps(summ) + '\n')
     print(json.dumps(summ))
-    return 0 if not counts['errors'] and lost == 0 else 1     # a reply cut short past its first token is no failure
+    unseen = [(u, why) for u, (n, why) in sampled.items() if not n]
+    for u, why in unseen:
+        print('b200_load.py: no sample of the metrics at %s: %s' % (u, why), file=sys.stderr)
+    return 0 if not counts['errors'] and lost == 0 and not unseen else 1      # a reply the run's end cut short past its first token is no failure
 
 
 def rows_of(path):

@@ -247,3 +247,19 @@ A fix that moves a published number is not here until the user has accepted it.
   (year=2020/) could not be paired.
 - **Fix:** Cut where A has the left and B the right.
 - **Evidence:** Red: A has no template `year`. Green.
+
+## 22. The B200 kit never sampled LMCache's metrics, and said nothing
+
+- **Where:** kit/b200.sh (stack, start, check, listening), kit/b200_load.py (sample_metrics,
+  run), kit/B200.md
+- **Found by:** Review: the kit's own server command run with the installed LMCache 0.5.5
+- **Defect:** `lmcache server` serves its metrics on its HTTP server alone; the kit asked the
+  port of --prometheus-port, where nothing listens, and dropped the reason. Every floor would
+  have come back without them. The HTTP server also took port 8080 on every address.
+- **Fix:** PROM is now the HTTP server's port, on 127.0.0.1. A failed sample leaves its reason,
+  a last sample is taken at the end, the summary counts each server's samples, and a server
+  never sampled fails the run. The check refuses a port that something else listens on while a
+  phase that needs it is to come.
+- **Evidence:** Before: the new tests fail (no lmcache_mp_ line; the check passes on a taken
+  port). After: they pass, and the kit's floor against the installed `lmcache server` 0.5.5
+  takes 11 samples of it, and 12 of the stand-in vLLM.
