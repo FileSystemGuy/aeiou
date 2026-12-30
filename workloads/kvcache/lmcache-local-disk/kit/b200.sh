@@ -24,7 +24,8 @@
 #   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
 #   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
 #   SUITE     0 to leave the suite out (default 1): it runs the case whole, over an hour, whatever LOAD_ARGS says
-#   HOSTS     hosts for the suite's run across nodes with aeiou-launch (default none: this node alone); each needs
+#   HOSTS     hosts for the suite's run across nodes, as aeiou-launch takes them (n1 n2, or n[1-4]; default none: this
+#             node alone); each needs
 #             the release at the same AEIOU path and ssh from this node without a password
 #   RESULTS_SHARED   with HOSTS: a directory every host shares, not on G4_DIR's file system (aeiou run's check)
 #   VLLM_ARGS, SERVER_ARGS   more flags of `vllm serve` and of `lmcache server`
@@ -282,6 +283,9 @@ load() { # DIR COMMAND...
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
 
+# HOSTS as aeiou-launch expands them (`n[1-4]` is four nodes), one a line by rank: its ssh replaced by echo, nothing run
+nodes() { ( set -f; AEIOU_RSH=echo "$BIN/aeiou-launch" $HOSTS -- true ) | sort -t ' ' -k 1.2n | sed -n 's/^\[[0-9]* \([^]]*\)\] .*/\1/p'; }
+
 free_gb() { df -P -B1000000000 "$1" | awk 'NR==2{print $4}'; }        # GB of 10^9 free where DIR is
 
 # What a phase needs, in GB of 10^9. LMCache's max_capacity_gb is in 2^30 bytes and it evicts from 0.8 of it, checked
@@ -416,7 +420,8 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     if [ -n "$HOSTS" ] && [ -z "$RESULTS_SHARED" ]; then
         say "suite: HOSTS without RESULTS_SHARED: the run across nodes is left out"
     elif [ -n "$HOSTS" ]; then
-        n=$(echo $HOSTS | wc -w); s4=$S4; to=$RESULTS_SHARED/aeiou-b200-run$n-$HOST-$(date +%s)
+        on=$(nodes | tr '\n' ' '); n=$(echo $on | wc -w); s4=$S4; to=$RESULTS_SHARED/aeiou-b200-run$n-$HOST-$(date +%s)
+        [ "$n" -gt 0 ] || { say "suite: aeiou-launch takes no host from HOSTS ($HOSTS): the run across nodes is left out"; return $rc; }
         drop "$s"
         if one_fs "$RESULTS_SHARED" "$G4_DIR"; then
             say "suite: RESULTS_SHARED is on G4_DIR's file system, where aeiou run refuses to write its report: the run across nodes is left out"; return $rc
@@ -426,9 +431,9 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         fi
         fresh "$s4" || return 1
         # shellcheck disable=SC2086
-        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
+        x "$BIN/aeiou-launch" $on -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
         # shellcheck disable=SC2086
-        x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
+        x "$BIN/aeiou-launch" $on -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
             --root "$s4" --results "$to"; r2=$?
         [ $r2 = 3 ] && r2=0
         x cp -r "$to"-* "$d/"
@@ -489,6 +494,11 @@ checks() {
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
     for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
+    if [ -n "$HOSTS" ] && [ -x "$BIN/aeiou-launch" ]; then
+        on=$(nodes 2>/dev/null | tr '\n' ' ')
+        if [ -n "$on" ]; then say "check: HOSTS is $(echo $on | wc -w) nodes: ${on% }"
+        else fail "HOSTS ($HOSTS): $(nodes 2>&1 | head -1)"; fi
+    fi
     "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
     hf=${HF_HOME:-$HOME/.cache/huggingface}

@@ -823,3 +823,12 @@ user has accepted it.
 - **Fix:** All are drawn before the clock starts, and the summary gives the largest lateness.
 - **Evidence:** The first request late by a slowed draw's 4 s before, on time after. The engine
   waits some minutes for the draw.
+
+## 86. `b200.sh` counted `n[1-4]` in HOSTS as one node
+
+- **Where:** `kit/b200.sh`, `nodes`.
+- **Found by:** The plan printed for the forms `aeiou-launch` documents.
+- **Defect:** `--replicas 1` for four nodes: three would have stood idle under a result that
+  looks like four.
+- **Fix:** `aeiou-launch` itself expands the list.
+- **Evidence:** `--replicas 1` before, 4 after.

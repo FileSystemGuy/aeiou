@@ -617,6 +617,13 @@ echo "ln: failed to create hard link: Invalid cross-device link" >&2; exit 1
 '''
 
 
+FAKE_LAUNCH = r'''#!/bin/sh
+# aeiou-launch itself when its ssh is replaced, which starts nothing; else the command once, here, its hosts kept
+[ -z "${AEIOU_RSH:-}" ] || exec sh "LAUNCH" "$@"
+hosts=; while [ "$1" != -- ]; do hosts="$hosts $1"; shift; done; shift; echo "$hosts" >> "$(dirname "$0")/launched"; exec "$@"
+'''.replace("LAUNCH", str(ROOT / "runner" / "aeiou-launch"))
+
+
 def _free_port():
     import socket
     with socket.socket() as s:
@@ -635,7 +642,7 @@ def node(tmp_path):
                     (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
                     (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
                     (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (bin_ / "curl", FAKE_CURL), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
-                    (rel / "bin" / "aeiou-launch", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')):
+                    (rel / "bin" / "aeiou-launch", FAKE_LAUNCH)):
         f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
     (mods / "vllm.py").write_text('__version__ = "0.30.0"\n')
@@ -671,6 +678,24 @@ def test_the_plan_runs_every_phase_in_order_of_value_and_nothing_else(node):
     # a state is its seed's: each datagen is given the seed of the run after it, or that run is refused (2026-12-29)
     made = [line for line in r.stderr.splitlines() if "aeiou datagen " in line]
     assert len(made) == 2 and all("--seed 1 " in line for line in made), made
+
+
+def test_hosts_are_counted_as_aeiou_launch_expands_them(node):
+    """`n[1-4]` is four nodes to aeiou-launch: four replicas and four times the room, whatever files lie about."""
+    tmp, env = node
+    shared = tmp / "shared"
+    shared.mkdir()
+    env.update(HOSTS="n[1-3] r1", RESULTS_SHARED=str(shared), SEEDS="1", CORPUS="0")
+    (tmp / "n1").write_text("")
+    r = _sh(env, "plan", cwd=tmp)
+    ran = [line for line in r.stderr.splitlines() if "aeiou-launch" in line]
+    assert len(ran) == 2 and all("aeiou-launch n1 n2 n3 r1 -- " in x and "--replicas 4 " in x for x in ran), r.stderr
+    r = _sh(env, "check", cwd=tmp)
+    assert r.returncode == 0 and "HOSTS is 4 nodes: n1 n2 n3 r1" in r.stderr, r.stderr
+    r = _sh(dict(env, FAKE_FREE_G4="20000"), "suite", cwd=tmp)          # 25.6 TB needed
+    assert "25600 GB free the run across 4 nodes needs" in (tmp / "out" / "suite" / "phase.log").read_text(), r.stderr
+    r = _sh(dict(env, HOSTS="n[1-"), "check")
+    assert r.returncode == 1 and "HOSTS" in r.stderr and "unbalanced bracket" in r.stderr, r.stderr
 
 
 def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
