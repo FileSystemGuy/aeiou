@@ -1716,6 +1716,9 @@ impl<W: Write> Text<W> {
                 'p' | 's' => string(raw as u8, v, blobs),
                 'i' => (v as i64).to_string(),
                 'u' => v.to_string(),
+                // two the readers go by
+                'x' if c.name == "renameat2" => bits(v, &[(1, "RENAME_NOREPLACE"), (2, "RENAME_EXCHANGE"), (4, "RENAME_WHITEOUT")]),
+                'x' if c.name == "fcntl" && a[1] as i32 == libc::F_SETFL => open_flags(v),
                 'x' => ptr(v),
                 'o' => open_flags(v),
                 'm' => mode(v),
@@ -3093,6 +3096,26 @@ mod tests {
         let (t, _) = text(&r);
         let got: Vec<&str> = t.lines().filter(|l| l.contains("openat2(")).map(|l| l.rsplit_once(") = ").unwrap().1.split(" <").next().unwrap()).collect();
         assert_eq!(got, ["8</w/d/a>", "8</w/d/b/c>", "8</w/d>", "8</a>"], "{t}");
+    }
+
+    /// `renameat2`'s flags by their names, which the readers go by (RC5: an exchange, `0x2`, was
+    /// read as a rename, and a plain rename's `NULL` as a flag, which no export writes); and
+    /// `F_SETFL`'s, which are an open's.
+    #[test]
+    fn a_renameat2_and_an_f_setfl_print_their_flags_by_name() {
+        const FDCWD: u64 = AT_FDCWD as u64;
+        let mut r = exec(S);
+        for (i, f) in [0u64, 1, 2, 4].into_iter().enumerate() {
+            let t = S + 1000 * (i as u64 + 1);
+            r.push(enter(t, 10, 10, "renameat2", [FDCWD, 1, FDCWD, 1, f, 0], &[(1, STR, b"/w/d/a"), (3, STR, b"/w/d/b")]));
+            r.push(exit(t + 1, 10, 10, "renameat2", 0, &[]));
+        }
+        r.push(enter(S + 9000, 10, 10, "fcntl", [0, 4, libc::O_APPEND as u64, 0, 0, 0], &[]));
+        r.push(exit(S + 9001, 10, 10, "fcntl", 0, &[]));
+        let (t, _) = text(&r);
+        for want in [r#""/w/d/b", 0) = 0"#, "RENAME_NOREPLACE) = 0", "RENAME_EXCHANGE) = 0", "RENAME_WHITEOUT) = 0", "F_SETFL, O_RDONLY|O_APPEND) = 0"] {
+            assert!(t.contains(want), "missing {want}\n{t}");
+        }
     }
 
     /// A close and an open of one submission: the open is given the closed descriptor, and its

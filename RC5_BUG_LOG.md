@@ -1314,3 +1314,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Its `/`, and a `..` past it, are the directory it is opened from.
 - **Evidence:** an_openat2_in_a_root_of_its_own_is_of_a_file_there failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 112. eBPF: a renameat2's flags were printed as a number, so an exchange was read as a rename.
+
+- **Where:** ebpf_text.rs, args
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** Renameat2's flags were printed as 0x2 or NULL, so an exchange was read as a rename
+  and a plain renameat2 was not exported.
+- **Fix:** They are printed by strace's names, as F_SETFL's are now.
+- **Evidence:** a_renameat2_and_an_f_setfl_print_their_flags_by_name failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
