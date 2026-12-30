@@ -480,3 +480,13 @@ user has accepted it.
   of the first, after the namespaces had been emptied.
 - **Fix:** Refused by both checkers: an actor walks one timeline, once.
 - **Evidence:** `timeline stopped: lane 0 waits on its fork` before; refused after.
+
+## 49. A demand, or a compute's `ns`, under a condition that follows the run was accepted
+
+- **Where:** `schema/check.py`, `validate.rs`, `schema/README.md` (V37, V41).
+- **Found by:** Second reading of the planner and the state; left open by round 1.
+- **Defect:** In a timeline of run order the demand, the same for every system, could then
+  follow the storage.
+- **Fix:** Refused by both.
+- **Evidence:** 9 demands in the run and 2 in its dry run before; refused after, and every
+  committed abstract passes.

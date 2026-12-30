@@ -333,6 +333,21 @@ struct ActorState<'a> {
     span: Option<&'a str>,
     /// V30: a walk of the actor so far has passed a timeline.
     walked: bool,
+    /// V37, V41: what an enclosing condition, bound, or width reads that follows the run.
+    fed_by: Option<String>,
+}
+
+impl ActorState<'_> {
+    /// V37, V41: enter a statement whose condition, bounds, or width `exprs` are: when one follows
+    /// the run, so does how often what is in it is walked (`fed_by`). What to put back after it. As
+    /// check.py's `under_fed`.
+    fn under_fed<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Option<String> {
+        let outer = self.fed_by.clone();
+        if self.run_order && outer.is_none() {
+            self.fed_by = exprs.into_iter().find_map(|e| fed_read(e, &self.fed));
+        }
+        outer
+    }
 }
 
 impl<'a> Scope<'a> {
@@ -1770,10 +1785,12 @@ impl<'a> Checker<'a> {
                 let nonneg = from.as_ref().map_or(true, |e| self.at_least(e, 0, scope));
                 let varies = [from.as_ref(), Some(to), step.as_ref()].into_iter().flatten().any(|e| self.varies(e, scope));
                 let inner = scope.with_index(index, nonneg, varies.then(|| pp.clone()));
+                let fed = st.under_fed([from.as_ref(), Some(to), step.as_ref()].into_iter().flatten());
                 st.loop_next = true;
                 st.loops += 1;
                 self.body(body, &p(pp, &["body"]), &inner, st);
                 st.loops -= 1;
+                st.fed_by = fed;
             }
             Node::Parallel { index, width, from, step, join, body } => {
                 if !is_ident(index) {
@@ -1792,9 +1809,11 @@ impl<'a> Checker<'a> {
                 self.expr(width, &p(pp, &["width"]), scope, st, None);
                 self.int(width, &p(pp, &["width"]), scope);
                 let inner = scope.with_index(index, true, self.varies(width, scope).then(|| pp.clone())).forked();
+                let fed = st.under_fed([Some(width), from.as_ref(), step.as_ref()].into_iter().flatten());
                 let outer = st.fork_opens.replace(Vec::new());
                 self.body(body, &p(pp, &["body"]), &inner, st);
                 st.fork_opens = outer;
+                st.fed_by = fed;
             }
             Node::Loader { .. } | Node::Channel { .. } | Node::Put { .. } | Node::Take { .. } | Node::Barrier { .. } | Node::Trace { .. } if st.timeline.is_some() => {
                 self.err(pp, format!("a `{}` inside a timeline: its lanes are planned, never waiting on one another but by a joined `parallel` (V30)", node.kind()));
@@ -1873,6 +1892,9 @@ impl<'a> Checker<'a> {
                     if let Some(what) = fed_read(ns, &st.fed) {
                         self.err(&p(pp, &["ns"]), format!("reads {what}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; what follows the run is its `recompute` (V41)"));
                     }
+                    if let (Some(what), false) = (&st.fed_by, matches!(ns, Expr::Lit(Literal::Int(0)))) {
+                        self.err(pp, format!("under a condition, bound, or width that reads {what}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; one of `ns` 0 with a `recompute` may stand there (V41)"));
+                    }
                 }
                 if let Some(r) = recompute {
                     let rp = p(pp, &["recompute"]);
@@ -1886,6 +1908,7 @@ impl<'a> Checker<'a> {
             Node::Cond { test, then, otherwise } => {
                 self.expr(test, &p(pp, &["if"]), scope, st, None);
                 self.typed(test, &p(pp, &["if"]), scope, "a condition", NOT_CONDITION);
+                let fed = st.under_fed([test]);
                 let before = st.walked;
                 self.body(then, &p(pp, &["then"]), scope, st);
                 let after = std::mem::replace(&mut st.walked, before);
@@ -1893,6 +1916,7 @@ impl<'a> Checker<'a> {
                     self.body(b, &p(pp, &["else"]), scope, st);
                 }
                 st.walked |= after;
+                st.fed_by = fed;
             }
             Node::Phase { name, body } => {
                 self.expr(name, &p(pp, &["name"]), scope, st, None);
@@ -2399,6 +2423,9 @@ impl<'a> Checker<'a> {
             Node::Demand { values } => {
                 if st.timeline.is_none() {
                     self.err(pp, "demand: outside a timeline, where no order follows the run (V37)");
+                }
+                if let Some(what) = &st.fed_by {
+                    self.err(pp, format!("under a condition, bound, or width that reads {what}, which follows the run: a `demand` is the same for every system under test (V37)"));
                 }
                 if values.is_empty() {
                     self.err(pp, "demand: no values (V37)");

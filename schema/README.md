@@ -743,7 +743,9 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   V43, and under `@` in V30, V31, V33, and V41). `published`, `entry`, and `prev` are not looked into: an
   abstract whose lanes read one another's entries could state a demand that follows the
   run, and what catches it is the comparison the rule exists for, a run's demand against the
-  dry run's.
+  dry run's. Since 2026-12-29, in a timeline of `order: run`, a `demand` stands under no `cond`
+  whose test, no `loop` whose bounds or step, and no `parallel` whose width, `from`, or `step` reads
+  one of those: how often it is stated would follow the run.
 - **V38 One namespace** (added 2026-12-02, contract 0.33; `DESIGN_REVIEW.md` §3.100, the note
   "One namespace: a name is bound once in a document"; brief item 86). Every name an
   expression reads is bound by one statement in the whole document, across actors: a `let`'s
@@ -829,7 +831,9 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   §3.100, the note "Load points and the SLA, under debate", P3, P4, P7 (d) (3) to (5), and
   "Stage 3, built"; brief item 83 (i)). A `compute`'s `recompute` stands in a timeline alone;
   there its `ns` reads nothing that follows the run (a cache's fill, `now`, or a name V37's
-  list holds), since it moves the demand clock. `demand_now` stands in a timeline alone, never
+  list holds), since it moves the demand clock; and since 2026-12-29, in a timeline of `order:
+  run`, a `compute` stands under no condition, bound, or width V37 keeps a `demand` from, unless its
+  `ns` is the literal 0 (a `recompute` alone, which moves no demand clock). `demand_now` stands in a timeline alone, never
   in a `submit` or `on_evict` body, and is not positional (`@` and `prev` may not reach it). A
   timeline's `window`'s `history`, `warmup`, and `measured` read parameters and literals alone,
   are integers, and are not negative (the walk refuses a negative one).

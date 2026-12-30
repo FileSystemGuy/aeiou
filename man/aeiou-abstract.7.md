@@ -268,7 +268,8 @@ these, and the builder enforces most of them at construction:
 - **V37** A `demand` stands on a lane of a timeline, in no `submit`'s or `on_evict`'s body, with
   at least one value, each an integer; no value reads what follows the run (`used`,
   `entries`, `now`, what a `holds`, a `set`, or a store's `found` or `taken` bound, or a
-  `let` computed from one).
+  `let` computed from one), nor, in a timeline of `order: run`, does the test, bound, or width of
+  a `cond`, `loop`, or `parallel` around it.
 - **V33** A cache is declared once in its timeline, one with an `order` or a `full` other than
   `skip` having a `capacity`; a `holds`, `touch`, or `store` names a cache of its timeline
   and acts on a key range (contract 0.23), a `store` gives `size` exactly when the cache counts bytes, the binding of a `store` is named by no
@@ -311,7 +312,8 @@ these, and the builder enforces most of them at construction:
   its root agree on `state`.
 - **V41** The demand clock and the window (contract 0.37): a `compute`'s `recompute` and a
   `demand_now` stand in a timeline alone, `demand_now` in no `submit`'s or `on_evict`'s body
-  and never positional; there a `compute`'s `ns` reads nothing V37 lists; a `window`'s values
+  and never positional; there a `compute`'s `ns` reads nothing V37 lists, and under a condition,
+  bound, or width V37 refuses it is 0; a `window`'s values
   read parameters and literals alone.
 
 ## PARAMETER FILES

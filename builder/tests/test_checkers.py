@@ -91,6 +91,15 @@ CASES = {
                                  f"{A}/parallel/body/0/timeline: a timeline in a `loop`, a `parallel`, or a `loader`: an actor walks one timeline, once (V30)"),
     "two timelines in an actor": (body(cond({"eq": [1, 1]}, timeline(COMPUTE)), timeline(COMPUTE, name="tm")),
                                   "actors/a/body/1/timeline: a second timeline in one actor: an actor walks one timeline, once (V30)"),
+    # V37, V41 (RC3): a statement of the demand where how often it is walked follows the run
+    "a demand under now": (body(timeline(cond(NOW, DEMAND))), f"{T}/cond/then/0/demand: {FED}a `demand` is the same for every system under test (V37)"),
+    "a demand in an else under now": (body(timeline({"cond": {"if": NOW, "then": [], "else": [loop(DEMAND)]}})),
+                                      f"{T}/cond/else/0/loop/body/0/demand: {FED}a `demand` is the same for every system under test (V37)"),
+    "a demand in a loop to now": (body(timeline({"loop": {"index": "i", "to": {"now": {}}, "body": [DEMAND]}})),
+                                  f"{T}/loop/body/0/demand: {FED}a `demand` is the same for every system under test (V37)"),
+    "a compute in a parallel as wide as now": (body(timeline({"parallel": {"index": "i", "width": {"now": {}}, "body": [COMPUTE]}})),
+                                               f"{T}/parallel/body/0/compute: {FED}a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; "
+                                               "one of `ns` 0 with a `recompute` may stand there (V41)"),
     # datasets: V20, V21, V13, the framing (the first four the JSON schema refuses first in check.py)
     "compound without samples_per_file": (ds(layout="compound", access="stream"), "datasets/d: layout `compound` needs `samples_per_file` (V20)"),
     "whole with a chunk": (ds(chunk=4), "datasets/d/chunk: layout `whole` takes no `chunk` (V20)"),
@@ -196,8 +205,10 @@ def test_both_checkers_refuse_at_one_path_in_one_wording(name, tmp_path):
     body(loop({"let": {"name": "x", "value": {"at": {"ref": "x", "index": {"sub": [{"index": "i"}, {"draw": {"empirical": {"values": [1, 2], "weights": [1, 1]}}}]}}}}})),
     ds(size={"mixture": [{"weight": 1, "dist": {"zipf": {"s": 1.1}}}, {"weight": 1, "dist": {"const": 3}}]}),
     body({"cond": {"if": {"eq": [1, 1]}, "then": [timeline(COMPUTE)], "else": [timeline(COMPUTE, name="tm")]}}),
+    body(timeline(cond(NOW, DEMAND, COMPUTE), order="plan")),
+    lambda d: (d.update(ast="0.37"), body(timeline(cond(NOW, {"compute": {"ns": 0, "recompute": 5}}), cond({"eq": [1, 1]}, DEMAND, COMPUTE)))(d)),
 ], ids=["channels in a cond arm", "a read repeat of an expression", "at of a draw of at least 1", "a mixture with an arm of no known least",
-        "a timeline in each arm of a cond"])
+        "a timeline in each arm of a cond", "a demand under now in a timeline of the plan's order", "a recompute under now"])
 def test_both_checkers_accept(edit, tmp_path):
     doc = copy.deepcopy(BASE)
     edit(doc)

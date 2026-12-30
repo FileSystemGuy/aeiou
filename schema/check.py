@@ -1059,6 +1059,8 @@ class Check:
         self.timeline = None
         self.timeline_order = None
         self.fed = set()                # V37: the enclosing timeline's names that follow the run
+        # V37, V41: what an enclosing condition, bound, or width reads that follows the run
+        self.fed_by = None
         # V33: the enclosing timeline's caches, each with its unit and what it does when full
         self.caches = {}
         # V33: checking a cache's `order`, where `cached` may be read
@@ -1826,10 +1828,12 @@ class Check:
                 self.typed(a[k], p + [k], scope)
         nonneg = "from" not in a or self.at_least(a["from"], 0, scope)
         varies = any(self.varies(a[k], scope) for k in ("from", "to", "step") if k in a)
+        outer = self.under_fed(*(a[k] for k in ("from", "to", "step") if k in a))
         self.loop_next = True
         self.loops += 1
         self.body(a["body"], p + ["body"], scope.with_index(a["index"], nonneg, p if varies else None))
         self.loops -= 1
+        self.fed_by = outer
 
     def n_parallel(self, a, p, scope):
         if a.get("join") is False and self.timeline is None:
@@ -1841,7 +1845,9 @@ class Check:
         self.expr(a["width"], p + ["width"], scope)
         self.typed(a["width"], p + ["width"], scope)
         varies = self.varies(a["width"], scope)
+        outer = self.under_fed(*(a[k] for k in ("width", "from", "step") if k in a))
         self.fork_body(a["body"], p + ["body"], scope.with_index(a["index"], True, p if varies else None).forked())
+        self.fed_by = outer
 
     # V26: a channel is the actor's, shared by its sub-actors, so one declared in a sub-actor
     # would be declared by each of them, and which declaration replaced which depends on timing
@@ -1969,6 +1975,8 @@ class Check:
             what = fed_read(a["ns"], self.fed)
             if what:
                 self.err(p + ["ns"], f"reads {what}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; what follows the run is its `recompute` (V41)")
+            if self.fed_by and (type(a["ns"]) is not int or a["ns"] != 0):
+                self.err(p, f"under a condition, bound, or width that reads {self.fed_by}, which follows the run: a `compute`'s `ns` in a timeline is its demand part, the same for every system under test; one of `ns` 0 with a `recompute` may stand there (V41)")
         if "recompute" in a:
             if self.timeline is None:
                 self.err(p + ["recompute"], "recompute: outside a timeline, where no clock is the demand's (V41)")
@@ -1978,12 +1986,23 @@ class Check:
     def n_cond(self, a, p, scope):
         self.expr(a["if"], p + ["if"], scope)
         self.typed(a["if"], p + ["if"], scope, "a condition", self.NOT_CONDITION)
+        outer = self.under_fed(a["if"])
         before = self.walked
         self.body(a["then"], p + ["then"], scope)
         after, self.walked = self.walked, before
         if "else" in a:
             self.body(a["else"], p + ["else"], scope)
         self.walked |= after
+        self.fed_by = outer
+
+    def under_fed(self, *exprs):
+        """V37, V41: enter a statement whose condition, bounds, or width `exprs` are: when one
+        follows the run, so does how often what is in it is walked (`fed_by`). What to put back
+        after it. As the runner's `under_fed`."""
+        outer = self.fed_by
+        if self.timeline_order == "run" and outer is None:
+            self.fed_by = next((w for w in (fed_read(e, self.fed) for e in exprs) if w), None)
+        return outer
 
     def n_phase(self, a, p, scope):
         self.expr(a["name"], p + ["name"], scope)
@@ -2420,6 +2439,8 @@ class Check:
     def n_demand(self, a, p, scope):
         if self.timeline is None:
             self.err(p, "demand: outside a timeline, where no order follows the run (V37)")
+        if self.fed_by:
+            self.err(p, f"under a condition, bound, or width that reads {self.fed_by}, which follows the run: a `demand` is the same for every system under test (V37)")
         for k, e in sorted(a["values"].items()):
             self.expr(e, p + ["values", k], scope)
             self.typed(e, p + ["values", k], scope)
