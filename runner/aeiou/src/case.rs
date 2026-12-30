@@ -503,6 +503,21 @@ pub fn check_count_names(lock: &Lock, counts: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
+/// No constraint reads `result.lag.*` of an abstract whose lanes have no lag (`Ast::has_lag`):
+/// a run would have nothing to judge it by. Checked when the lock is read, as the names are.
+pub fn check_lag_names(lock: &Lock, ast: &Ast) -> Result<()> {
+    if ast.has_lag() {
+        return Ok(());
+    }
+    let why = if ast.has_timeline() { "every timeline is `order: \"run\"`, whose plan holds the run's waits (constrain a measured group's D or added latency)" } else { "it has no timeline" };
+    for c in &lock.constraints {
+        if let Some(n) = names_in(&c.expr).iter().find(|n| n.starts_with("result.lag.")) {
+            bail!("constraint `{}`: no `{n}` is measured of this abstract: {why}", c.text);
+        }
+    }
+    Ok(())
+}
+
 /// Every constraint's `param.NAME` (a case's own, over its parameters; brief item 85, E6) names a
 /// number the abstract declares and resolve knows: never the run's scale, which is `fact.replicas`
 /// and `fact.gpus`, nor a parameter the storage reports, known only at the gate. Checked when the
@@ -1050,6 +1065,21 @@ mod tests {
     }
 
     /// The constraints a run watches, certain to fail once a window closes above them: a span's
+    /// A `result.lag.*` constraint needs lanes that can lag: refused with the reason where every
+    /// timeline is of run order (2026-12-29, RC3: it read a constant 0 and passed), or none is.
+    #[test]
+    fn a_lag_constraint_is_refused_where_no_lag_is_measured() {
+        let c = Constraint { text: "result.lag.p99_s <= 1".into(), expr: json!({"le": [{"result": "lag.p99_s"}, 1]}), names: vec!["result.lag.p99_s".into()], doc: None, invalid: false };
+        let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, constraints: vec![c], doc: Value::Null };
+        let ast = |body: &str| crate::load_str(&format!(r#"{{"ast": "0.36", "name": "t", "actors": {{"gpu": {{"body": [{body}]}}}}}}"#)).unwrap().ast;
+        let tl = |order: &str| ast(&format!(r#"{{"timeline": {{"name": "tl", "order": "{order}", "body": [{{"compute": {{"ns": 1}}}}]}}}}"#));
+        check_lag_names(&lock, &tl("plan")).unwrap();
+        let e = check_lag_names(&lock, &tl("run")).unwrap_err().to_string();
+        assert!(e.contains("result.lag.p99_s") && e.contains("order: \"run\""), "{e}");
+        let e = check_lag_names(&lock, &ast("")).unwrap_err().to_string();
+        assert!(e.contains("it has no timeline"), "{e}");
+    }
+
     /// `window_p99_s` or `max_s` at most (or below) a number; any other form is judged after.
     #[test]
     fn window_and_max_constraints_are_watched() {

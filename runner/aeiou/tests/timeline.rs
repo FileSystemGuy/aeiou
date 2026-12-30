@@ -933,3 +933,46 @@ fn a_groups_d_is_its_ops_latency_and_its_lateness() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// A timeline of run order has no lag to bound: its plan holds the run's waits (2026-12-29, RC3).
+/// `--lag-ceiling` there, which could never be crossed, is refused from the command line and passed
+/// over from a lower layer, and the report says no lag was measured rather than give 0.
+#[test]
+fn a_timeline_of_run_order_reports_no_lag_and_takes_no_ceiling() {
+    let rf = |n: &str| json!({"ref": n});
+    let mut body = vec![];
+    for k in 0..4 {
+        body.push(json!({"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": k}}}}}));
+        body.extend([json!({"open": {"file": rf("f"), "flags": ["WRONLY", "CREAT"]}}), json!({"write": {"file": rf("f"), "len": 4096}}), json!({"close": {"file": rf("f")}})]);
+    }
+    let text = json!({"ast": "0.36", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [{"timeline": {"name": "tl", "order": "run", "body": body}}]}}}).to_string();
+    let dir = crate::common::tmpdir("timeline", "fedlag");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, crate::common::bound_once_text(&text)).unwrap();
+    let run = |tag: &str, posix: &str, extra: &[&str], env: Option<&str>| {
+        let root = dir.join(tag);
+        std::fs::create_dir_all(&root).unwrap();
+        let res = crate::common::results("timeline", tag);
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--no-drop-caches", "--results", res.prefix().to_str().unwrap()]).args(extra);
+        if let Some(v) = env {
+            c.env("AEIOU_LAG_CEILING", v);
+        }
+        let o = c.output().unwrap();
+        (o.status.code(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), res)
+    };
+    let (code, out, _) = run("flag", "sync", &["--lag-ceiling", "0.000001"], None);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.contains("--lag-ceiling") && out.contains("order: \"run\""), "{out}");
+    for posix in ["sync", "io_uring"] {
+        let (code, out, res) = run(posix, posix, &[], Some("0.000001"));
+        assert_eq!(code, Some(0), "{posix}: {out}");
+        assert!(out.contains("--lag-ceiling from env AEIOU_LAG_CEILING is not used: "), "{posix}: {out}");
+        assert!(out.contains("timeline lag: not measured for 1 lane(s) of `order: \"run\"`"), "{posix}: {out}");
+        assert!(!out.contains("timeline lag (final L"), "{posix}: {out}");
+        let lag = res.json()["result"]["timeline"]["lag"].clone();
+        assert_eq!(lag, json!({"lanes": 0, "p50_ns": null, "p99_ns": null, "max_ns": null, "run_order_lanes": 1}), "{posix}");
+    }
+}

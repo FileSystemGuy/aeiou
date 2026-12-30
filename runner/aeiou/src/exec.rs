@@ -206,6 +206,8 @@ pub struct Stats {
     /// The final L of each lane of the timeline's body that issued an op (a session's; worker
     /// and eviction lanes' L is reported, never carried, so not here).
     pub body_lag: Vec<i64>,
+    /// In a timeline of run order, those lanes, which have no L: their number, `body_lag` empty.
+    pub unlagged: u64,
     /// Each op's lateness, when `poll` handed it to the driver less its `ready`: the host's, not
     /// the system under test's (`DESIGN_REVIEW.md` §3.99 point 7; a run is invalid past a p99 of
     /// `LATENESS_P99_MAX_NS`). What the driver does before the op's latency starts, a write's
@@ -1170,7 +1172,8 @@ impl Exec {
             self.report_batch(b, true);
         }
         self.stats.lag = self.lanes.iter().map(|l| l.l).collect();
-        self.stats.body_lag = self.lanes.iter().filter(|l| !l.queue && l.issued).map(|l| l.l).collect();
+        let body: Vec<i64> = self.lanes.iter().filter(|l| !l.queue && l.issued).map(|l| l.l).collect();
+        (self.stats.unlagged, self.stats.body_lag) = if self.fed { (body.len() as u64, Vec::new()) } else { (0, body) };
         self.stats.clone()
     }
 

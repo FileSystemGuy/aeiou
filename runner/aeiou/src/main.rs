@@ -1917,9 +1917,11 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // item 72 (7)): a task a lane on the event loops, a thread a live lane under the blocking backends
     // a ceiling on lanes the abstract does not have: from a lower layer, passed over; from the
     // command line, refused, as the event-loop knobs are
-    pass_over(layers, "lag-ceiling", &mut a.lag_ceiling, loaded.ast.has_timeline(), "the abstract has no timeline");
-    if a.lag_ceiling.is_some() && !loaded.ast.has_timeline() {
-        aeiou::usage!("--lag-ceiling bounds a timeline's lanes' lag; the abstract has no timeline{}", layers.from(&["lag-ceiling"]));
+    // so too where every timeline is of run order, whose lanes have no lag (`Ast::has_lag`)
+    let no_lag = if loaded.ast.has_timeline() { "every timeline of the abstract is `order: \"run\"`, whose plan holds the run's waits, so its lanes have none" } else { "the abstract has no timeline" };
+    pass_over(layers, "lag-ceiling", &mut a.lag_ceiling, loaded.ast.has_lag(), no_lag);
+    if a.lag_ceiling.is_some() && !loaded.ast.has_lag() {
+        aeiou::usage!("--lag-ceiling bounds a timeline's lanes' lag; {no_lag}{}", layers.from(&["lag-ceiling"]));
     }
     pass_over_flag(layers, "series", &mut a.series, loaded.ast.has_timeline(), "the abstract has no timeline");
     if a.series && !loaded.ast.has_timeline() {
@@ -2117,6 +2119,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         known = resolve_facts_of(c, model)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
+        aeiou::case::check_lag_names(&c.lock, &loaded.ast)?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
         // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
@@ -3146,6 +3149,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         expect_id(&a.run.shape, &view)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
+        aeiou::case::check_lag_names(&c.lock, &loaded.ast)?;
         Some(view)
     } else {
         None

@@ -225,7 +225,9 @@ fn timeline(s: &Stats) -> Option<Value> {
         .collect();
     let mut l = s.lane_lag.clone();
     l.sort_unstable();
-    let lag = json!({"lanes": l.len(), "p50_ns": crate::exec::quantile(&l, 0.5), "p99_ns": crate::exec::quantile(&l, 0.99), "max_ns": l.last().copied().unwrap_or(0)});
+    // no lane with a lag: null, never a measured 0 (a timeline of run order has none)
+    let at = |q: f64| (!l.is_empty()).then(|| crate::exec::quantile(&l, q));
+    let lag = json!({"lanes": l.len(), "p50_ns": at(0.5), "p99_ns": at(0.99), "max_ns": l.last(), "run_order_lanes": s.unlagged_lanes});
     let e = crate::exec::summarize_evictions(&s.evictions);
     let evictions = json!({"batches": e.batches, "duration": {"p50_ns": e.p50, "p99_ns": e.p99, "max_ns": e.max},
         "overage": {"batches": e.late, "max_ns": e.late_max, "sum_ns": e.late_sum}});

@@ -208,7 +208,7 @@ fn run_many(tag: &str, files: i64, max_frame: usize, extra: &[&str]) -> Vec<(Opt
 /// without reading, and rank 0 waited for ever to write the rest of it).
 #[test]
 fn changes_of_names_past_a_frame_go_in_pieces() {
-    for (rank, (status, out)) in run_many("pieces", 8000, 8 << 20, &["--lag-ceiling", "1000"]).iter().enumerate() {
+    for (rank, (status, out)) in run_many("pieces", 8000, 8 << 20, &[]).iter().enumerate() {
         assert_eq!(*status, Some(0), "rank {rank}: {out}");
         assert!(out.contains(if rank == 0 { "answers judged 16000: 16000 legal" } else { "answers judged 8000: 8000 legal" }), "rank {rank}: {out}");
     }

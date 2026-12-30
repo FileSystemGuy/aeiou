@@ -264,6 +264,12 @@ impl Ast {
         self.actors.values().any(|a| body_has_run_order(&a.body))
     }
 
+    /// Whether a timeline's lanes can lag its plan: one of `order: "run"` never does, its plan
+    /// holding what the run did (`exec::Lane::lag`), so it has no lag to report, bound, or judge.
+    pub fn has_lag(&self) -> bool {
+        self.actors.values().any(|a| any_node(&a.body, &|n| matches!(n, Node::Timeline { order, .. } if *order != TlOrder::Run)))
+    }
+
     /// The names of the `span`s anywhere in the document (contract 0.20).
     pub fn span_names(&self) -> std::collections::BTreeSet<String> {
         self.names_of(&|n| match n {

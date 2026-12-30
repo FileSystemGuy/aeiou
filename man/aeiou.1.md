@@ -834,8 +834,9 @@ turns it off, and the last one on the line wins.
 
   A timeline lane's lag, in seconds, past which the run has certainly failed: for a tuning
   run, which stops there (see **--on-certain-failure**) and says when and how much.
-  For an abstract with no timeline, refused on the command line and passed over (with a
-  warning) from the environment or a config file. *Layered.*
+  For an abstract with no timeline, or whose every timeline is `order: "run"` (its plan holds
+  the run's waits, so no lane lags it; both KV cache abstracts are), refused on the command line
+  and passed over (with a warning) from the environment or a config file. *Layered.*
 - **--stale-window** *SECS*
 
   The gate after a run whose timeline follows the run (brief item 84's stage 3): every host
@@ -1188,7 +1189,8 @@ The names a lock's constraints read (contract 0.11), each defined here and in
   sum from time zero on, and its part where the lane's demand clock was in the judged window;
   _NAME_ must be a `count` of the abstract.
 - **result.lag.p50_s**, **.p99_s**, **.max_s** (after): the final lag L of a timeline's body
-  lanes that issued ops, in seconds.
+  lanes that issued ops, in seconds; refused for an abstract with no timeline or whose every
+  timeline is `order: "run"`, which has no lag.
 
 ## EXAMPLES
 

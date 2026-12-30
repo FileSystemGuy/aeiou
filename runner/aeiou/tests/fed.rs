@@ -369,8 +369,10 @@ fn the_kv_abstract_under_run_order() {
     eprintln!("{} ops fed in {:.1} s; planned {:?}; run {:?}; lateness max {} ns", ops.len(), t0.elapsed().as_secs_f64(), by_kind(&planned), by_kind(&ran), st.late_max_ns);
     // no lane carries a lag from one request to the next: its plan holds what the run did
     let d: Vec<i64> = st.spans["ttft"].iter().map(|x| x.1).collect();
-    eprintln!("ttft: {} of them, D sum {} ms, max {} ms; lag max {} ms", d.len(), d.iter().sum::<i64>() / 1_000_000, d.iter().max().unwrap() / 1_000_000, st.body_lag.iter().max().unwrap() / 1_000_000);
-    assert_eq!(st.body_lag.iter().max(), Some(&0));
+    eprintln!("ttft: {} of them, D sum {} ms, max {} ms", d.len(), d.iter().sum::<i64>() / 1_000_000, d.iter().max().unwrap() / 1_000_000);
+    assert_eq!(st.lag.iter().max(), Some(&0));
+    // so none is reported of its lanes, which are counted apart (2026-12-29, RC3)
+    assert!(st.body_lag.is_empty() && st.unlagged > 0, "{:?} {}", st.body_lag, st.unlagged);
     // the log holds the timeline's ops: all but the node's `mkdir` of its G3 directory, before it
     let outside = ops.iter().filter(|o| o.record.kind == aeiou::vm::OpKind::Mkdir).count();
     assert_eq!(outside, 1);

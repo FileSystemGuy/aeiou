@@ -77,3 +77,14 @@ user has accepted it.
   reason.
 - **Evidence:** `1 of 1 sampled pages are in this host's page cache` for a file of root's
   before; the true reason after.
+
+## 7. A run-ordered timeline printed a lag of 0 as measured, and took a `--lag-ceiling` it could not cross
+
+- **Where:** `ast.rs` `has_lag`, `exec.rs`, `main.rs`, `case.rs`, `report.rs`, `run.rs`.
+- **Found by:** Two reviewers, one with 30 ms added to every `stat` and a lag still of 0.
+- **Defect:** A timeline of run order has no planned time to lag, so both KV abstracts reported
+  `p50 0ns max 0ns`, and a ceiling or a constraint on it always passed.
+- **Fix:** The option is refused there (passed over with a warning from the environment or a
+  file), such a constraint is refused as the lock is read, and the report says the lag is not
+  measured (null).
+- **Evidence:** Exit 0 and `0ns` before; exit 2 with the reason, and `not measured`, after.

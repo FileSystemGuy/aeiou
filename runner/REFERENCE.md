@@ -387,7 +387,12 @@ each is a recorded decision and the golden tests pin them.
   the latest of their ends; a timed cache's tick is taken when the bound reaches it, not at
   the next lane's step. The executor adds no lag to a fed op (`Record::fed`): its plan already
   holds what the run did; nor to its lane's forks, submissions, joins, and measured groups
-  (2026-12-29, RC2: a group's wait for its bodies was added to what its lane did next). **The log** is one number an op of such a timeline, in planned
+  (2026-12-29, RC2: a group's wait for its bodies was added to what its lane did next). Such a
+  timeline has therefore no lag: the report says so (`timeline lag: not measured …`, JSON
+  `lag.run_order_lanes`, the numbers `null`), `--lag-ceiling` is refused where every timeline is
+  one, and so is a constraint on `result.lag.*` (2026-12-29, RC3: 0 was printed as if measured,
+  and the ceiling taken and never crossed); the storage's waits are in each measured group's D
+  and added latency. **The log** is one number an op of such a timeline, in planned
   order: the clock fed less the clock the op was planned at. A walk given it
   (`Vm::order_from_log`) feeds each op as it is planned and makes the walk of the run: the
   same ops at the same planned times, in the same order. The log's file (`order.rs`) is text,
@@ -704,7 +709,7 @@ each is a recorded decision and the golden tests pin them.
   the host could not issue the plan on time. Not for a run of an abstract whose timeline
   declares a `window` (contract 0.37, question 8 of the note): its case's lateness budget, a
   constraint with `invalid = true` over `late_pPP_s`, judges it in place of the fixed 10 ms. A **certain failure** is a would-be drop, a body
-  lane's L past `--lag-ceiling SECS`, or a case's constraint `result.group.MEASURE.window_p99_s` or
+  lane's L past `--lag-ceiling SECS` (never in a timeline of `order: "run"`, which has no L), or a case's constraint `result.group.MEASURE.window_p99_s` or
   `.max_s` `<=` (or `<`) a number already lost (`case::watches`): the executor keeps D by window
   of planned start while one is watched, and a window **closes** once the planner is past its end
   (or has ended) and every span planned in it has ended; one closing above the number decides
@@ -2709,7 +2714,7 @@ take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_n
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},
 timeline {window_s, groups {measure: {count, sum_ns, p50_ns, p90_ns, p99_ns, p99_c95_ns | null, max_ns, window_p99_ns,
           windows [{window, start_s, count, p99_ns}], late_sum_ns, late_share,
-          added {p50_ns, p90_ns, p99_ns, max_ns} | null}}, lag {lanes, p50_ns, p99_ns, max_ns},
+          added {p50_ns, p90_ns, p99_ns, max_ns} | null}}, lag {lanes, p50_ns | null, p99_ns | null, max_ns | null, run_order_lanes},
           staging {workers: {capacity_bytes, peak_bytes, drops, first_drop {at_ns, held_bytes} | null,
                              backlog_peak_writes, backlog_peak_bytes}},
           evictions {batches, duration {p50_ns, p99_ns, max_ns}, overage {batches, max_ns, sum_ns}},
@@ -3724,7 +3729,7 @@ defined once here; a change of a definition is a recorded decision:
 | `result.group.MEASURE.pPP_cCC_s` | after | contract 0.36 (P6 (b)): the upper bound of a CC % confidence interval for D's PPth percentile, PP and CC whole percents 1 to 99, distribution-free, the order statistic of rank r, the least with P(Binomial(n, PP/100) < r) ≥ CC/100; infinite when the count is too small (299 at p99 and 95 %) |
 | `result.group.MEASURE.late_pPP_s` | after | contract 0.37 (P7 (b)): the nearest-rank PPth percentile, PP a whole percent 1 to 99, of each instance's host lateness (its ops' latency's start less their `ready`, so the making of a write's bytes in it since 2026-12-29) summed over the ops of its own lane, in seconds; 0 outside a timeline. The lateness budget, a constraint with `invalid = true` (`late_p99_s <= f × the threshold`) |
 | `result.group.MEASURE.window_p99_s` | after | the largest, over the 5-minute windows of start (planned in a timeline, the run's clock outside one), of a window's nearest-rank p99 of D |
-| `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds |
+| `result.lag.p50_s`, `.p99_s`, `.max_s` | after | the final L of a timeline's body lanes that issued ops, nearest-rank median and 99th percentile, and largest, in seconds; refused when the lock is read for an abstract with no timeline or whose every timeline is `order: "run"`, which has no lag (§2) |
 
 A constraint is checked at the latest time of the names it reads, with integer arithmetic and
 comparison where both operands are integers (`div` and `mod` Euclidean; exact past 2^53, where

@@ -716,6 +716,9 @@ pub struct Stats {
     pub spans: BTreeMap<String, Vec<(i64, i64, i64, i64)>>,
     #[serde(default)]
     pub lane_lag: Vec<i64>,
+    /// The lanes of timelines of run order that issued ops: no lag is measured of them.
+    #[serde(default)]
+    pub unlagged_lanes: u64,
     /// A timeline's workers' staging, by workers name (contract 0.20, 0.21).
     #[serde(default)]
     pub staging: BTreeMap<String, StagingRec>,
@@ -852,6 +855,7 @@ impl Stats {
             self.spans.entry(k.to_string()).or_default().extend_from_slice(v);
         }
         self.lane_lag.extend_from_slice(&x.body_lag);
+        self.unlagged_lanes += x.unlagged;
         self.evictions.extend_from_slice(&x.evictions);
         self.lateness.merge(&x.lateness);
         if self.lag_ceiling.is_none() {
@@ -928,6 +932,7 @@ impl Stats {
             self.spans.entry(k.clone()).or_default().extend_from_slice(v);
         }
         self.lane_lag.extend_from_slice(&o.lane_lag);
+        self.unlagged_lanes += o.unlagged_lanes;
         self.evictions.extend_from_slice(&o.evictions);
         for (k, r) in &o.staging {
             self.staging.entry(k.clone()).or_default().merge(r);
@@ -3849,8 +3854,11 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
         let mut l = s.lane_lag.clone();
         l.sort_unstable();
         writeln!(out, "timeline lag (final L of {} lanes): p50 {}  p99 {}  max {}", l.len(), t(crate::exec::quantile(&l, 0.5)), t(crate::exec::quantile(&l, 0.99)), t(*l.last().unwrap()))?;
-    } else if s.lateness.count > 0 {
+    } else if s.lateness.count > 0 && s.unlagged_lanes == 0 {
         writeln!(out, "timeline lag (final L of 0 lanes): no session lane issued an op; worker and eviction lanes' lateness is their backlog and overage")?;
+    }
+    if s.unlagged_lanes > 0 {
+        writeln!(out, "timeline lag: not measured for {} lane(s) of `order: \"run\"`: their plan holds the run's waits, which are in each measured group's D and added latency", s.unlagged_lanes)?;
     }
     Ok(())
 }
