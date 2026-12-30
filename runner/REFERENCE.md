@@ -2816,7 +2816,8 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
 - **The bytes made for writes (2026-12-14, brief item 88's stage A4; `DESIGN_REVIEW.md` §3.100,
   "Stage A4, the generator").** `fill` is what aeiou spent making writes' buffers, the bytes
   (the positional payload generated, a declared content copied) and the CPU time, summed over
-  the instances: work the application does not do, whose data is already in memory. It is made
+  the instances: work the application does not do, whose data is already in memory; those of a trace's `submit`
+  group with them (2026-12-30, RC4: not under the thread backends). It is made
   before each write's clock starts on every backend, so no op's latency, `io_ns`, or phase time
   holds it; it stays in the instance's thread time, and so in the host's CPU and a phase's wall
   time. A content's whole words written as they are make nothing. ~~The object engine's part

@@ -4345,6 +4345,7 @@ impl Runner {
     /// A `submit` group: its members issued at once, one thread each (what the application's
     /// `io_submit` did), reaped before the lane goes on; settled in order afterwards.
     fn trace_group(&mut self, tf: &crate::trace::TraceFile, g0: usize, ops: &[crate::trace::LineOp], tables: &TraceTables, ctx: &OpCtx, pos: &mut HashMap<usize, i64>) -> Result<()> {
+        self.a.enter(ctx.phase);
         let table = &tables.opens;
         let built: Vec<crate::trace::Built> = ops.iter().map(|op| tf.build(op, |fd| pos.get(&fd).copied().unwrap_or(0))).collect();
         for b in &built {
@@ -4352,25 +4353,28 @@ impl Runner {
         }
         let sh = self.sh.clone();
         let (template, actor) = (self.a.template, self.a.actor);
-        let results: Vec<Result<(std::io::Result<i64>, u64)>> = std::thread::scope(|s| {
+        let results: Vec<Result<(std::io::Result<i64>, u64, Stats)>> = std::thread::scope(|s| {
             let handles: Vec<_> = built
                 .iter()
                 .enumerate()
                 .map(|(j, b)| {
                     let sh = sh.clone();
-                    s.spawn(move || -> Result<(std::io::Result<i64>, u64)> {
+                    s.spawn(move || -> Result<(std::io::Result<i64>, u64, Stats)> {
                         let mut be = sh.backend();
                         let mut a = ActorState::new(&sh, template, actor, false, None, 0);
                         let (mut rbuf, mut wbuf) = (Ring::new(ALIGN), Ring::new(ALIGN));
                         let o = &b.op;
-                        let Some(oid) = b.oid else { return Ok((Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0)) };
+                        let Some(oid) = b.oid else { return Ok((Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0, Stats::default())) };
                         tables.before(tf, g0 + j, o.path, &sh.aborted)?;
                         let fd = table.acquire(oid, o.path, &sh.aborted)?;
                         a.fds.own.insert(Arc::from(o.path), fd);
+                        a.enter(ctx.phase);
                         let (r, ns) = issue_timed(&mut *be, &sh, &mut a, &mut rbuf, &mut wbuf, o);
+                        a.leave_phase();
                         table.release(oid);
                         tables.after(tf, g0 + j);
-                        Ok((r, ns))
+                        // the bytes it made and its thread's time are the lane's (RC4)
+                        Ok((r, ns, std::mem::take(&mut a.st)))
                     })
                 })
                 .collect();
@@ -4379,7 +4383,10 @@ impl Runner {
         // a member that gave up waiting is not the cause of another's error, nor of the run's
         let mut cause = None;
         for (b, r) in built.iter().zip(results) {
-            if let Err(e) = r.and_then(|(r, ns)| self.a.settle_line(&b.op, ctx, r, ns)) {
+            if let Err(e) = r.and_then(|(r, ns, st)| {
+                self.a.st.merge(&st);
+                self.a.settle_line(&b.op, ctx, r, ns)
+            }) {
                 keep_cause(&mut cause, e);
             }
         }

@@ -1068,3 +1068,26 @@ fn a_trace_in_a_loop_holds_the_files_of_one_execution() {
     }
     assert!(peaks.iter().all(|(_, n)| *n <= 2), "open files at the peak: {peaks:?}");
 }
+
+/// RC4: the bytes made for the writes of a `submit` group are in the run's `fill` under every
+/// backend. A thread backend's members made them on a state of their own that was dropped.
+#[test]
+fn a_groups_writes_are_in_the_bytes_made() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1,"creates":["f"]}
+{"lane":0,"op":"open","fd":0,"path":"f","flags":["WRONLY","CREAT","TRUNC"],"mode":420}
+{"lane":0,"op":"submit","ops":[{"op":"write","fd":0,"offset":0,"len":65536,"ret":65536},{"op":"write","fd":0,"offset":65536,"len":65536,"ret":65536},{"op":"write","fd":0,"offset":131072,"len":65536,"ret":65536}]}
+{"lane":0,"op":"close","fd":0}
+"#;
+    let d = tmpdir("group-fill");
+    let p = abstract_with(&d, lines, Some(1));
+    let (_, model) = leaked(&p, 1);
+    let root = d.join("root");
+    for be in [BackendKind::Sync, BackendKind::PosixAio, BackendKind::Mmap, BackendKind::Uring, BackendKind::LibAio] {
+        std::fs::create_dir_all(&root).unwrap();
+        let _ = std::fs::remove_file(root.join("f"));
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        assert_eq!((rep.stats.fill_bytes, rep.stats.bytes_written), (196_608, 196_608), "{}", be.describe());
+        assert_eq!(rep.stats.fill_each.count, 3, "{}", be.describe());
+    }
+}

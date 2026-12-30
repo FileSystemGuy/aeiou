@@ -20,3 +20,14 @@ number is not here until the user has accepted it.
   place a thread issues one: an actor, a trace lane, a timeline lane, the ops around a timeline.
 - **Evidence:** a_phase_s_first_op_is_in_its_cpu, alone and in a parallel: failed before, passes
   after.
+
+## 2. The bytes made for a trace's grouped writes were in no count under the thread backends
+
+- **Where:** run.rs, Runner::trace_group
+- **Found by:** The same trace under four backends, fill compared with the bytes written.
+- **Defect:** Each member of a submit group makes its bytes on a thread with a state of its own,
+  whose statistics were dropped: fill 0 under sync and posix-aio, 8 MiB under io_uring and
+  libaio.
+- **Fix:** The member's statistics are merged into its lane's, its phase's CPU with them.
+- **Evidence:** a_groups_writes_are_in_the_bytes_made, five backends: failed before, passes
+  after.
