@@ -2873,7 +2873,8 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   replicas), and the α check: the floor at the SLA's percentile against `alpha` (the case's
   `case.toml`) × the threshold (its constraint `result.group.MEASURE.pPP_cCC_s <= T`); neither
   file is in the lock's hash, and the catalog's check holds it in CI, so the run copies it and
-  never recomputes it. The text report prints the same: each measured group's p90, its p99's
+  never recomputes it. The shape's floor is at the lock's values: a run with any other value has
+  none, null, and the text says which (`floor: none: …`; 2026-12-30, RC4: it was given the lock's). The text report prints the same: each measured group's p90, its p99's
   bound, what it added, and its lateness share; `recompute:`; `caches at W:` and `caches at the
   end:`; and `floor:` with the α check. Token counts of recompute and how often G2 had no room
   ~~need a counter statement in the contract and are deferred (the user, 2026-12-04)~~ are

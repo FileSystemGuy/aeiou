@@ -129,3 +129,11 @@ number is not here until the user has accepted it.
   is, and a state's too.
 - **Evidence:** results_dir::require_cold_samples_an_input_namespace: failed before, passes
   after.
+
+## 11. A run with other parameters than its lock's was given the lock's floor
+
+- **Where:** main.rs, not_the_locks; REFERENCE 12
+- **Found by:** A case run with --param.
+- **Defect:** shape.json's floor was matched by abstract and replicas alone.
+- **Fix:** A run of any other value has no floor, and says which parameter differs.
+- **Evidence:** cases::a_run_of_other_values_has_no_floor: failed before, passes after.

@@ -485,6 +485,14 @@ fn judge_case(c: &Case, when: aeiou::case::When, known: &std::collections::BTree
     bail!("lock {}: constraint(s) not met at {}, an invalid run, refused before any I/O: {}", c.lock.name, when.name(), failed.join("; "))
 }
 
+/// The parameters whose value in this run is not the lock's own: replaced on the command line, or
+/// left to the submission. One the storage reports is the same rule in both.
+fn not_the_locks(c: &Case, loaded: &aeiou::Loaded, cfg: &Config) -> Result<Vec<String>> {
+    let own = Config { sets: vec![c.run.param_set(&c.lock)], overrides: Vec::new(), ..cfg.clone() };
+    let (own, here) = (payload::param_values(&loaded.doc, &own)?, payload::param_values(&loaded.doc, cfg)?);
+    Ok(here.iter().filter(|(k, v)| own.get(*k).is_none_or(|w| aeiou::canon::canonical(v) != aeiou::canon::canonical(w))).map(|(k, _)| k.clone()).collect())
+}
+
 /// `--expect-workload-id`: refused before anything is done.
 fn expect_id(shape: &ShapeArgs, view: &CaseView) -> Result<()> {
     if let Some(want) = &shape.expect_workload_id {
@@ -2173,8 +2181,13 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         aeiou::case::check_result_names(&c.lock, &loaded.ast)?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, doc)?;
-        // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
-        if let Some(f) = aeiou::case::floor(&c.lock, &c.dir, &loaded.sha256, sc.replicas) {
+        // the floor on ideal storage the case was checked against, copied for the driver (P7 (h)):
+        // the shape's is at the lock's values, so a run of others has none (RC4)
+        let floor = aeiou::case::floor(&c.lock, &c.dir, &loaded.sha256, sc.replicas);
+        let other = if floor.is_some() { not_the_locks(c, loaded, cfg)? } else { Vec::new() };
+        if !other.is_empty() {
+            writeln!(out, "floor: none: shape.json's is at the lock's values, and this run's {} differs", other.join(", "))?;
+        } else if let Some(f) = floor {
             let ch = &f["alpha_check"];
             if let (Some(m), Some(fl)) = (ch["measure"].as_str(), ch["floor_s"].as_f64()) {
                 let fits = if ch["fits"] == true { "under" } else { "NOT under" };

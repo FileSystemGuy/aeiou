@@ -489,6 +489,34 @@ fn a_required_identity_option_is_not_frozen_at_its_default() {
     assert!(code == 2 && err.contains("locks rank_rotate at 0 (its rules freeze every identity option at its default)"), "{err}");
 }
 
+/// The floor is of the values the shape was made at: a run whose command line changes one is told
+/// that it has none (RC4: it was printed the committed values' floor as its own).
+#[test]
+fn a_run_of_other_values_has_no_floor() {
+    let t = tree(json!({"k": {"default": 2}}), json!({}));
+    let lock: Value = serde_json::from_str(&std::fs::read_to_string(&t.lock).unwrap()).unwrap();
+    let shape = json!({"runs": [{"ast_sha256": lock["runs"][0]["ast_sha256"], "replicas": 1, "seeds": [1], "groups": {"g": {"n": 5, "planned_ns": {"p99": 1.5e9}}}}]});
+    std::fs::write(t.lock.with_file_name("shape.json"), shape.to_string()).unwrap();
+    let r = t.root.display().to_string();
+    assert_eq!(t.aeiou("datagen", &["--root", &r]).0, 0);
+    let run = |tag: &str, more: &[&str]| {
+        let res = crate::common::results("cases", tag);
+        let p = res.prefix().display().to_string();
+        let mut a = vec!["--replicas", "1", "--root", &r, "--results", &p];
+        a.extend(more);
+        let (code, out, err) = t.aeiou("run", &a);
+        assert_eq!(code, 0, "{err}");
+        (out, res.json()["floor"].clone())
+    };
+    let (_, f) = run("floor", &[]);
+    assert_eq!(f["groups"]["g"]["n"], 5);
+    // the same value spelled out is the same run
+    assert_eq!(run("floor-same", &["--param", "k=2"]).1, f);
+    let (out, f) = run("floor-other", &["--param", "k=3", "--param", "b=4096"]);
+    assert_eq!(f, Value::Null);
+    assert!(out.contains("floor: none: shape.json's is at the lock's values, and this run's k differs"), "{out}");
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]
