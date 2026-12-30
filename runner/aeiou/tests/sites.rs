@@ -153,3 +153,56 @@ fn sites_is_contract_0_40s() {
     d["sites"] = json!("place");
     assert_eq!(refused(d.to_string()), ["t: sites: `place` is not one of path, binding"]);
 }
+
+/// A measured group's `key` and `close` are walked for their sites as its body is (RC2): two
+/// draws there are two, keyed by the group's name and their place, and a `prev` there keeps the
+/// values of the binding it reads. Neither was seen, so every such draw had one site and a
+/// `prev` failed the walk at the loop's second iteration. The rule V45 refusals are
+/// `refusals.json`'s.
+#[test]
+fn a_measured_groups_key_and_close_are_walked_for_their_sites() {
+    let group = |key: Value, close: Value| {
+        json!([{"timeline": {"name": "tl", "body": [{"loop": {"index": "i", "to": 3, "body": [
+            {"let": {"name": "a", "value": {"index": "i"}}},
+            {"group": {"name": "g", "measure": "m", "key": key, "close": close, "body": [stat_of("a")]}}]}}]}}])
+    };
+    let prev = json!({"prev": {"ref": "a", "init": 0}});
+    let doc39 = |body: Value| doc(None, body).replace("0.36", "0.39");
+    let walked = |body: Value| {
+        let mut p = Plan::new(model_of(doc39(body)), "gpu", 0, 1);
+        let mut n = 0;
+        while let Some(x) = p.next().unwrap_or_else(|e| panic!("{e:#}")) {
+            n += matches!(x, Planned::Op(_)) as usize;
+        }
+        n
+    };
+    assert_eq!(walked(group(prev.clone(), json!(true))), 3, "a `prev` in `key`");
+    assert_eq!(walked(group(json!(1), json!({"eq": [prev, 1]}))), 3, "a `prev` in `close`");
+
+    let ast = aeiou::ast::parse(&doc39(group(u(), json!({"eq": [u(), u()]})))).unwrap();
+    let mut sites = Vec::new();
+    fn find(nodes: &[aeiou::ast::Node], sites: &mut Vec<u64>) {
+        use aeiou::ast::{ExprNode, Node};
+        for n in nodes {
+            match n {
+                Node::Timeline { body, .. } | Node::Loop { body, .. } => find(body, sites),
+                Node::Span { key, close, .. } => {
+                    for e in key.iter().chain(close.iter()) {
+                        aeiou::ast::any_expr_node(e, &|n| {
+                            if let ExprNode::Draw(d) = n {
+                                SITES.with(|s| s.borrow_mut().push(d.site.get()));
+                            }
+                            false
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        SITES.with(|s| sites.append(&mut s.borrow_mut()));
+    }
+    thread_local!(static SITES: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) });
+    find(&ast.actors["gpu"].body, &mut sites);
+    let want: Vec<u64> = ["/group/g/key", "/group/g/close/eq/0", "/group/g/close/eq/1"].iter().map(|p| aeiou::rng::site_hash(p)).collect();
+    assert_eq!(sites, want);
+}

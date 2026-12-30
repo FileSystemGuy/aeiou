@@ -502,13 +502,24 @@ fn node(n: &Node, p: &mut Path) {
                 p.with(&[k, "else"], |p| body(b, p));
             }
         }
-        // under `binding` a group keys nothing: its draws are its bindings'
-        Node::Group { body: b, .. } if p.binding => p.with(&[k, "body"], |p| body(b, p)),
-        Node::Group { name, body: b, .. } => {
-            // its draws keyed by its name and their path within it, wherever it stands
-            let outer = std::mem::replace(&mut p.parts, vec!["group".into(), escape(name)]);
-            p.with(&["body"], |p| body(b, p));
-            p.parts = outer;
+        // a measured group's `key` and `close` (contract 0.39) are walked here: the splice makes
+        // the group a `Span` after this
+        Node::Group { name, key, close, body: b, .. } => {
+            // its draws keyed by its name and their path within it, wherever it stands; under
+            // `binding` a group keys nothing: its draws are its bindings'
+            let outer = (!p.binding).then(|| std::mem::replace(&mut p.parts, vec!["group".into(), escape(name)]));
+            let at: &[&str] = if outer.is_some() { &[] } else { &[k] };
+            p.with(at, |p| {
+                for (f, e) in [("key", key), ("close", close)] {
+                    if let Some(e) = e {
+                        p.with(&[f], |p| expr(e, p));
+                    }
+                }
+                p.with(&["body"], |p| body(b, p));
+            });
+            if let Some(outer) = outer {
+                p.parts = outer;
+            }
         }
         Node::Phase { name, body: b } => {
             p.with(&[k, "name"], |p| expr(name, p));

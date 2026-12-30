@@ -104,7 +104,7 @@ builder/.venv/bin/python schema/check.py path/to/x.ast.json   # one file
   reordering two independent statements changes the sites, which is intended: they are
   different abstracts. *Since contract 0.35* (brief item 87) a `group` is one statement in its
   parent whatever it holds, and a draw in it is keyed by the group's name and its path within
-  it (the pointer `/group/NAME/body/...`), wherever the group stands: a helper that writes
+  it (the pointer `/group/NAME/body/...`, and `/group/NAME/key/...` and `/close/...`), wherever the group stands: a helper that writes
   more or fewer statements, wrapped in one, moves no draw outside it. *Since contract 0.40*
   (brief item 91, rule V45) a document may say `sites: "binding"` (the builder writes it
   whenever an actor's body holds a draw, `pick`, or `fresh`): a draw in the value of a `let` or

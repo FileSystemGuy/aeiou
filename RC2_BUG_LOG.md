@@ -1022,3 +1022,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Its default is judged by the check and the value given again at the run; what is left
   is an error of the run.
 - **Evidence:** Both checkers accepted and the run panicked before; refused after.
+
+## 91. A draw or a `prev` in a measured group's `key` or `close` was never given its site
+
+- **Where:** `runner/aeiou/src/sites.rs`, the `group` arm.
+- **Found by:** Review of the walk that names the sites.
+- **Defect:** It walked the body alone, so the runner accepted a document rule V45 refuses.
+- **Fix:** It walks the key, the close, and the body.
+- **Evidence:** Accepted by the runner and refused by check.py before; refused by both after. No
+  committed abstract draws there.
