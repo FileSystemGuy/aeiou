@@ -2939,7 +2939,7 @@ impl Sink<'static, 'static> for Runner {
                 if retired {
                     self.retire_loader(name)?;
                 }
-                let mut handles = Vec::with_capacity(workers as usize);
+                let mut handles = Vec::new();
                 let mut refused = None;
                 self.inst.watch.started(workers);
                 let fork = self.inst.fork.fetch_add(1, Ordering::Relaxed);

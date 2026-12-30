@@ -219,3 +219,25 @@ fn a_models_projections_are_summed_once() {
     assert_eq!(all, [aeiou::project::project(&model.datasets[0], 1).unwrap()]);
     assert!(std::ptr::eq(all, aeiou::project::project_all(&model, 2).unwrap()));
 }
+
+/// A run's threads are counted before the gate; a width no host could start was listed for it, and
+/// a loader's workers reserved, before anything refused it.
+#[test]
+fn a_run_of_more_sub_actors_than_a_host_starts_is_refused_before_the_gate() {
+    let big = 1i64 << 40;
+    let loader = |workers: i64, prefetch: i64, batches: i64| json!([{"loader": {"name": "q", "index": "b", "workers": workers, "prefetch": prefetch, "batches": batches, "body": []}}]);
+    for (body, want) in [
+        (loader(big, 1, 1), "loader `q`: workers 1099511627776, past the 1048576 a run may start at once"),
+        (loader(big, 1, big), "loader `q`: workers 1099511627776, past the 1048576 a run may start at once"),
+        (loader(4, i64::MAX, 4), "loader `q`: workers 4 × prefetch 9223372036854775807 passes 2^63-1"),
+        (json!([{"parallel": {"index": "w", "width": big, "body": []}}]), "parallel `w`: width 1099511627776, past the 1048576 a run may start at once"),
+    ] {
+        let t = crate::common::tmpdir("bounds", "at-once");
+        let f = t.join("b.ast.json");
+        std::fs::write(&f, doc(body).to_string()).unwrap();
+        for posix in ["sync", "io_uring"] {
+            let o = aeiou(&["run", f.to_str().unwrap(), "--replicas", "1", "--root", t.to_str().unwrap(), "--no-drop-caches", "--posix", posix]);
+            assert!(!o.status.success() && text(&o).contains(want), "{posix}: wanted `{want}`, {}:\n{}", o.status, text(&o));
+        }
+    }
+}

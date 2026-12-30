@@ -1232,3 +1232,14 @@ number is not here until the user has accepted it.
   corrected.
 - **Evidence:** The interpreter of the next entry uses those definitions and gives the runner's
   fingerprints.
+
+## 98. a run listed the sub-actors of a wide `parallel` or `loader` before anything refused them.
+
+- **Where:** runner/aeiou/src/{limits,run}.rs, runner/REFERENCE.md
+- **Found by:** Looking for siblings of the count bug in aeiou run.
+- **Defect:** A loader of 10^12 workers aborted aeiou run (memory allocation of 48000000000000
+  bytes failed), and so did the count of threads before the gate for a wide loader or parallel.
+- **Fix:** The limits before the gate refuse a parallel or loader of more than 2^20 sub-actors
+  at once, and a workers x prefetch past 2^63-1, by name.
+- **Evidence:** bounds::a_run_of_more_sub_actors_than_a_host_starts_is_refused_before_the_gate,
+  four documents under two backends; the unfixed binary aborts on two of them.

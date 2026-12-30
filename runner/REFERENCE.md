@@ -72,6 +72,7 @@ aeiou/src/
   counters.rs  the host counters around a run: task and io-wq worker peaks sampled from `/proc`,
                `getrusage`, and the `mountstats` delta of the mount `--root` is on (§4)
   limits.rs    the limits before the gate: the estimate of open files and threads from a bounded walk,
+               a `parallel` or `loader` of more than 2^20 sub-actors at once refused by name (2026-12-30),
                the soft limits raised, the refusal that names the limit (§11)
   report.rs    `run --results`'s report: the run's identity, results, and verdict as JSON (§12)
   results.rs   the run's directory (`--results`) and the gate's check that it is shared and apart from the storage under test (§12)

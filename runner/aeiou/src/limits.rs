@@ -14,9 +14,10 @@
 //! Opens that come later than the budget, or that differ between instances, are not seen;
 //! the measured peak is in the report (`HostCounters::open_files_peak`).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::ast::MAX_MEMBERS;
 use crate::dryrun::human_bytes as hb;
 use crate::eval::Model;
 use crate::run::{gpu_range, RunOpts};
@@ -144,15 +145,24 @@ impl<'e> Walk<'e> {
                     let held = uploads.held;
                     let snap = vm.snapshot();
                     vm.accept_fork();
+                    let at_once = |what: String, n: i64| match n > MAX_MEMBERS {
+                        true => Err(anyhow!("{what} {n}, past the {MAX_MEMBERS} a run may start at once")),
+                        false => Ok(()),
+                    };
                     match kind {
-                        ForkKind::Parallel { width, .. } => {
+                        ForkKind::Parallel { index, width } => {
+                            at_once(format!("parallel `{index}`: width"), width)?;
                             let sum = self.subs(&snap, (0..width.max(0)).collect(), width.max(0) as u64)?;
                             peak.files = peak.files.max(own + beside.files + sum.files);
                             peak.parts = peak.parts.max(held + beside.parts + sum.parts);
                             // sub-actor 0 runs on the forking thread
                             peak.threads = peak.threads.max(sum.threads + beside.threads);
                         }
-                        ForkKind::Loader { workers, batches, .. } => {
+                        ForkKind::Loader { name, workers, prefetch, batches, .. } => {
+                            at_once(format!("loader `{name}`: workers"), workers)?;
+                            if workers.checked_mul(prefetch).is_none() {
+                                bail!("loader `{name}`: workers {workers} × prefetch {prefetch} passes 2^63-1");
+                            }
                             // the first batch of every worker stands for its later ones
                             let n = workers.min(batches).max(0);
                             let sum = self.subs(&snap, (0..n).collect(), n as u64)?;
