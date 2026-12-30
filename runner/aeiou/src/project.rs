@@ -58,7 +58,7 @@ pub fn project(meta: &DsMeta<'_>, threads: usize) -> Result<Projection> {
     };
     let inventory_bytes = meta.inventory().map(|(_, n, _)| n as u64).unwrap_or(0);
     let directories = match meta {
-        DsMeta::Files { ndirs, .. } => *ndirs,
+        DsMeta::Files { pattern, .. } => Model::dir_count(pattern, meta.files()),
         DsMeta::Array { .. } => 0,
     };
     Ok(Projection {

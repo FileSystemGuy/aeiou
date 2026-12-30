@@ -1427,6 +1427,35 @@ impl<'a> Model<'a> {
             _ => (DirScheme::Unsupported, 0),
         }
     }
+
+    /// The directories that hold `files` files of the pattern, however many `id` fields name one
+    /// (`dir_scheme` counts one field's alone, all that `dirs` reads). Over the ids where every
+    /// `div` field keeps its value the `mod` fields repeat at the least multiple of their divisors.
+    pub fn dir_count(pattern: &Pattern, files: i64) -> i64 {
+        use crate::pattern::FieldOp;
+        let ids = pattern.dir_id_fields();
+        if ids.len() < 2 {
+            return Model::dir_scheme(pattern, files).1;
+        }
+        if ids.iter().any(|f| f.op.is_none()) {
+            return files;
+        }
+        let of = |op: FieldOp| ids.iter().filter_map(move |f| f.op.filter(|(o, _)| *o == op).map(|(_, n)| n.max(1)));
+        let gcd = |mut a: i64, mut b: i64| {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        };
+        let period = of(FieldOp::Mod).fold(1i64, |l, n| (l / gcd(l, n)).saturating_mul(n));
+        let (mut at, mut dirs) = (0, 0);
+        while at < files {
+            let end = of(FieldOp::Div).map(|n| (at / n + 1).saturating_mul(n)).fold(files, i64::min);
+            dirs += (end - at).min(period);
+            at = end;
+        }
+        dirs
+    }
 }
 
 /// A dataset's or namespace's pattern with each parameter divisor bound to the parameter's
@@ -1637,6 +1666,27 @@ pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    /// RC3 review: `dry-run` and `run` said `directories 0` of a dataset whose directory names two
+    /// `id` fields. The count is of the distinct directories the names have, here by listing them.
+    #[test]
+    fn the_directories_of_several_id_fields_are_those_the_names_have() {
+        for pattern in ["d/{id div 100}/{id div 10}/{id}", "d/{id mod 7}/{id mod 6}/{id}", "d/{id div 9}/{id mod 4}/{id}", "d/{id div 6}/{id div 9}/{id mod 4}/{id}", "d/{id}/{id mod 3}/f", "d/{id mod 5}/{id}", "d/{id div 8}/{id}", "d/{id}", "{id}", "d/{id}/f"] {
+            let p = Pattern::parse(pattern).unwrap();
+            for files in [0, 1, 5, 42, 43, 130] {
+                let mut dirs = std::collections::BTreeSet::new();
+                for id in 0..files {
+                    let name = p.format(|f| (f == "id").then_some(FieldValue::Int(id))).unwrap();
+                    if let Some((d, _)) = name.rsplit_once('/') {
+                        dirs.insert(d.to_string());
+                    }
+                }
+                if files > 0 {
+                    assert_eq!(Model::dir_count(&p, files), dirs.len() as i64, "{pattern} of {files}");
+                }
+            }
+        }
+    }
     use crate::vm::{run_actor, Op, OpCtx, OpKind, Sink};
 
     thread_local! {

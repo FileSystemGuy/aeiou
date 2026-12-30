@@ -1062,3 +1062,11 @@ user has accepted it.
   `--expect-dataset-id` where nothing reads them.
 - **Fix:** Refused when typed; passed over with a warning otherwise.
 - **Evidence:** Taken before, refused after.
+
+## 112. A dataset whose directory names two id fields was said to have no directories
+
+- **Where:** `runner/aeiou/src/eval.rs`, `project.rs`.
+- **Found by:** Review of the Python tools, which had the same fault (bug 62).
+- **Defect:** `directories 0` for `d/{id div 100}/{id div 10}/{id}`.
+- **Fix:** Counted: those that hold files.
+- **Evidence:** 0 before, 100 after; ten patterns held against their names listed.
