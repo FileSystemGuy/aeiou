@@ -691,7 +691,7 @@ impl Exec {
 
     /// When to poll next for a lane waiting on its plan, `None` when none is.
     pub fn next_wake(&self) -> Option<i64> {
-        self.timers.iter().map(|Reverse((t, _))| *t).min()
+        self.timers.peek().map(|Reverse((t, _))| *t)
     }
 
     fn wake_at(&mut self, l: usize, t: i64) {

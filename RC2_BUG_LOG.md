@@ -1563,3 +1563,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It asks what `stat` asks.
 - **Evidence:** The entry's mask was 512 before and is `stat`'s 2047 after. Not measured on an
   NFS mount.
+
+## 150. The executor scanned every lane's timer to find the next
+
+- **Where:** `runner/aeiou/src/exec.rs`, `next_wake`.
+- **Found by:** Reading, beside the lanes' memory.
+- **Defect:** It looked through a whole heap at each completion for the least, which is its top.
+- **Fix:** It takes the top.
+- **Evidence:** The same result with less work; no test of its own.
