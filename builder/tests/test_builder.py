@@ -1003,7 +1003,7 @@ def test_literal_distribution_arguments_the_runner_cannot_draw_from_are_refused(
     w, P, ds = _wl()
     uniform(4095, 4096), normal(4096, 0), normal(4096, 1, min=4096, max=4096)
     empirical([1, 2], [0, 1]), mixture((0, none), (1, const(1)))
-    # the forms the builder also takes: a dict of value to weight, of weight to arm; a hot set's edges
+    # the forms the builder also takes: a dict of value to weight; a hot set's edges
     assert empirical({4096: 1, 8192: 3}).ast() == empirical([4096, 8192], [1, 3]).ast()
     assert [a["dist"] for a in mixture((0.5, const(1)), (0.5, const(2))).ast()["mixture"]] == [{"const": 1}, {"const": 2}]
     assert hotset(1, 0).ast() == {"hotset": {"fraction": 1.0, "weight": 0.0}}
@@ -3308,3 +3308,15 @@ def test_twice_compares_the_names_of_both_builds(tmp_path):
     r = _run_cli(["--twice", "-o", tmp_path, script])
     assert r.returncode == 1 and not list(tmp_path.glob("*.json")), r.stderr
     assert "not reproducible" in r.stderr and "['u_0'], the other ['u_0', 'u_1']" in r.stderr, r.stderr
+
+
+def test_the_packages_own_example_builds(tmp_path):
+    """Its docstring's example star-imported, which `aeiou-build` refuses (V38), and wrote its AST
+    itself under it."""
+    import textwrap
+    import aeiou
+    text = aeiou.__doc__.split("never runs a workload.\n", 1)[1]
+    script = tmp_path / "s.py"
+    script.write_text(textwrap.dedent(text))
+    r = _run_cli(["--hermetic", "-o", tmp_path, script])
+    assert r.returncode == 0 and (tmp_path / "file_per_sample.ast.json").exists(), r.stderr

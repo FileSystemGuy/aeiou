@@ -2,7 +2,7 @@
 GRAMMAR_OPTIONS.md Option D). It constructs the AST of schema/abstract-ast.schema.json; it
 never runs a workload.
 
-    from aeiou import *
+    from aeiou import KiB, MiB, Workload, lognormal, ms
     w = Workload("file_per_sample")
     P = w.params(batch=32, steps=500, step_time=105 * ms)
     train = w.dataset("train", pattern="train/{id div 1300:05}/img_{id:09}.jpg", layout="whole", access="map",
@@ -15,7 +15,8 @@ never runs a workload.
         with gpu.loop("step", P.steps) as step:
             gpu.take("batches"); gpu.compute(P.step_time)
             with gpu.every(500): gpu.barrier("global")
-    w.write()
+    if __name__ == "__main__":
+        w.write()
 """
 
 __version__ = "0.10.0"

@@ -1132,3 +1132,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The weights were the keys of a Python dict, which keeps one of two equal ones.
 - **Fix:** That form is refused; the arms are pairs.
 - **Evidence:** One arm of two in the abstract before; refused after.
+
+## 103. The builder package's own example was refused by `aeiou-build`
+
+- **Where:** `builder/aeiou/__init__.py`.
+- **Found by:** Running it.
+- **Defect:** It used a star import, which `aeiou-build` refuses, and wrote at import.
+- **Fix:** Named imports, and the write under `if __name__`.
+- **Evidence:** Refused before; a test builds it after.
