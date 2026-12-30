@@ -342,12 +342,12 @@ expression or `as_written` (§4, rule V4). **A `state` (contract 0.38, brief ite
 `DESIGN_REVIEW.md` §3.100, "Stage 5's points")** is made before the run by `aeiou datagen` and
 changed in place by the run: what it holds at time zero is what the abstract's ops planned
 before zero (a timeline window's history, V41) leave in it, as a run of the whole history on
-ideal storage would have, each file at its size, its content (the namespace seed's alone, as a
+ideal storage would have (of several instances, their histories merged by planned time), each file at its size, its content (the namespace seed's alone, as a
 run writes it), and its mtime and atime (the fill's start plus its planned times). Its root
 holds `.aeiou-state.json`, the manifest of the plan it was made for, and, from a run's gate
 until datagen resets it, `.aeiou-state.dirty`, naming the run's directory; a run is refused a
-state of another plan, a dirty one, or one whose root holds entries and no manifest, and an
-empty root is a state only when the plan's is empty (no history). `runner/REFERENCE.md` §5.
+state of another plan, a dirty one, one whose datagen did not finish, or one whose root holds
+entries and no manifest, and an empty root is a state only when the plan's is empty (no history). `runner/REFERENCE.md` §5.
 
 **Actors:** `{count, body, doc}`; `count` defaults to `--replicas`, the reserved `replicas`
 (~~the reserved `gpus`, which no expression reads: `{param: gpus}` is an unknown parameter~~

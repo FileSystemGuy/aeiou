@@ -1581,7 +1581,7 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   a directory that run made removed once its files are (2026-12-29; never one where a file is
   believed to be, which is refused), with a warning that a path only that run named stays, read by nothing, and makes a later run's
   gate after it find an answer no order explains (an invalid run, never a wrong one). No tree
-  walk, ever (§3.94 item 2). *The manifest* `.aeiou-state.json` at each root (`aeiou_state: 1`):
+  walk, ever (§3.94 item 2). *The manifest* `.aeiou-state.json` at each root (`aeiou_state: 2`; ~~1~~ until 2026-12-29):
   `status`, `plan` (the abstract's hash and name, the resolved parameters, the seed, the
   replicas, the content's compression), `fill` (`id`, drawn once a datagen; `start` and `end`,
   Unix seconds), `ranks`, `rank_rotate`, `hosts` (each rank's hostname and `/etc/machine-id`),
