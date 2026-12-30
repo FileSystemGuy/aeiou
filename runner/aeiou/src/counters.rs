@@ -290,9 +290,15 @@ fn rusage() -> Rusage {
     }
 }
 
+/// A file of `/proc` as text. A process's name and a mount point are bytes, not always UTF-8,
+/// and `read_to_string` refuses the whole file for one such byte (RC5): what is not is `\u{fffd}`.
+pub fn proc_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    std::fs::read(path).map(|b| String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
 /// The process's task count, from `/proc/self/status`.
 fn task_count() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let s = proc_text("/proc/self/status").ok()?;
     s.lines()
         .find_map(|l| l.strip_prefix("Threads:"))
         .and_then(|v| v.trim().parse().ok())
@@ -462,12 +468,12 @@ impl MountSnapshot {
     /// canonical path (the last such entry, as a later mount over the same point is on top).
     pub fn for_path(path: &Path) -> Option<MountSnapshot> {
         let canon = std::fs::canonicalize(path).ok()?;
-        let text = std::fs::read_to_string("/proc/self/mountstats").ok()?;
+        let text = proc_text("/proc/self/mountstats").ok()?;
         let mut m = Self::find(&text, &canon)?;
         if m.opts.is_none() {
             // only NFS prints `opts:` in mountstats; the others' are in /proc/self/mounts
             // (the last entry for the mount point is the one on top)
-            let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+            let mounts = proc_text("/proc/self/mounts").unwrap_or_default();
             m.opts = mounts.lines().rev().find_map(|l| {
                 let f: Vec<&str> = l.split(' ').collect();
                 (f.len() >= 4 && unescape(f[1]) == m.mount_point).then(|| f[3].to_string())

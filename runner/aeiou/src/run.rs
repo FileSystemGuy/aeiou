@@ -416,7 +416,7 @@ pub fn memory_line(b: &serde_json::Value) -> Option<String> {
 
 /// The smallest `memory.max` from this process's cgroup v2 up to the root, if any is set.
 fn cgroup_memory_max() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let text = crate::counters::proc_text("/proc/self/cgroup").ok()?;
     let rel = text.lines().find_map(|l| l.strip_prefix("0::"))?;
     let mut dir = std::path::PathBuf::from("/sys/fs/cgroup").join(rel.trim_start_matches('/'));
     let mut best: Option<u64> = None;

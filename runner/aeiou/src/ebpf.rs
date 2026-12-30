@@ -358,7 +358,7 @@ pub struct Layouts {
 /// carries its own, a container's, musl's, or none, the converter names from its mappings), and
 /// `librt.so.1` beside it, where glibc before 2.34 kept AIO.
 pub fn paio_layout() -> std::result::Result<Value, String> {
-    let maps = std::fs::read_to_string("/proc/self/maps").map_err(|e| format!("/proc/self/maps: {e}"))?;
+    let maps = crate::counters::proc_text("/proc/self/maps").map_err(|e| format!("/proc/self/maps: {e}"))?;
     let Some(libc) = maps.lines().filter_map(|l| l.split_whitespace().nth(5)).find(|p| p.rsplit('/').next().is_some_and(|n| n.starts_with("libc.so"))) else {
         return paio_layout_of(&[]);
     };

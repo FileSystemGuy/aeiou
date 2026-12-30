@@ -171,7 +171,7 @@ fn told(owner: u32, euid: u32, fowner: bool, writable: bool) -> bool {
 
 /// `CAP_FOWNER` in this process's effective set.
 fn fowner() -> bool {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let status = crate::counters::proc_text("/proc/self/status").unwrap_or_default();
     status.lines().find_map(|l| l.strip_prefix("CapEff:")).and_then(|v| u64::from_str_radix(v.trim(), 16).ok()).is_some_and(|c| c >> 3 & 1 == 1)
 }
 

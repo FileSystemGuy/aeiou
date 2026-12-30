@@ -295,7 +295,7 @@ pub fn mount_of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
 }
 
 fn mounts_now() -> Vec<Mount> {
-    mountinfo(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+    mountinfo(&crate::counters::proc_text("/proc/self/mountinfo").unwrap_or_default())
 }
 
 /// The options two nodes' mounts of one root are compared by: a client's own address
@@ -1126,7 +1126,7 @@ fn left_to(strace: i32) -> Vec<i32> {
     let Ok(dir) = std::fs::read_dir("/proc") else { return out };
     for e in dir.flatten() {
         let Some(p) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-        let Ok(status) = std::fs::read_to_string(e.path().join("status")) else { continue };
+        let Ok(status) = crate::counters::proc_text(e.path().join("status")) else { continue };
         let of = |k: &str| status.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.trim().parse::<i32>().ok());
         if of("TracerPid:") == Some(strace) && of("PPid:") != Some(strace) {
             out.push(p);
@@ -1141,7 +1141,7 @@ fn children_of(pid: i32) -> Vec<i32> {
     let Ok(dir) = std::fs::read_dir("/proc") else { return out };
     for e in dir.flatten() {
         let Some(p) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-        let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
+        let Ok(stat) = crate::counters::proc_text(e.path().join("stat")) else { continue };
         // pid (comm) state ppid ...: comm may hold spaces and parentheses, so after the last ')'
         let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { continue };
         let mut rest = rest.split_whitespace();
@@ -1241,7 +1241,7 @@ fn original_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     // a secure-exec process is not dumpable, so its /proc/self/environ is root's to read: the
     // strings themselves, where the kernel put them (fields 50 and 51 of /proc/self/stat),
     // which glibc's removals leave in place (it moves only the pointers to them)
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let stat = crate::counters::proc_text("/proc/self/stat").unwrap_or_default();
     let f: Vec<&str> = stat.rsplit_once(')').map_or("", |(_, r)| r).split_whitespace().collect();
     let (Some(a), Some(b)) = (f.get(47).and_then(|x| x.parse::<usize>().ok()), f.get(48).and_then(|x| x.parse::<usize>().ok())) else { return std::env::vars_os().collect() };
     if b <= a {
@@ -1345,7 +1345,7 @@ impl Drop for Claim {
 /// When a process started, in the clock ticks after boot `/proc` counts (`None`: it is gone),
 /// which with its pid names it.
 fn started_at(pid: u64) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::counters::proc_text(format!("/proc/{pid}/stat")).ok()?;
     stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
 }
 
@@ -2558,5 +2558,25 @@ mod tests {
             let of = |v: &[&str]| std::iter::once("x").chain(v.iter().copied()).map(String::from).collect::<Vec<_>>();
             assert_eq!(scrub_argv(&of(&argv)).0, of(&want));
         }
+    }
+
+    /// A process's name is bytes, any but a NUL: one that is not UTF-8 was no process at all to
+    /// `/proc`'s readers here (RC5), so a signal never reached the command, and what a command
+    /// left running was not seen.
+    #[test]
+    fn a_process_whose_name_is_not_utf8_is_seen() {
+        use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+        let d = std::env::temp_dir().join(format!("aeiou-comm-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let bin = d.join(std::ffi::OsStr::from_bytes(b"s\xffp"));
+        std::os::unix::fs::symlink("/bin/sleep", &bin).unwrap();
+        let mut c = std::process::Command::new(&bin).arg0("sleep").arg("60").spawn().unwrap();
+        let (started, children) = (started_at(c.id() as u64), children_of(std::process::id() as i32));
+        let named = std::fs::read(format!("/proc/{}/comm", c.id())).unwrap();
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert_eq!(named, b"s\xffp\n");
+        assert!(started.is_some() && children.contains(&(c.id() as i32)), "{started:?} {children:?}");
     }
 }

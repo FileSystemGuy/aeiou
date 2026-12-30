@@ -1270,3 +1270,13 @@ A fix that moves a published number is not here until the user has accepted it.
   man page lists them.
 - **Evidence:** a_secret_under_a_short_name_is_redacted failed before for that reason, passes
   after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 108. one process whose name is not UTF-8 hid every process from the checks.
+
+- **Where:** counters.rs proc_text, and its callers in capture, cold, ebpf, limits, results, run
+- **Found by:** Review F5: a process renamed to bytes that are not UTF-8
+- **Defect:** One /proc file holding a process name that is not UTF-8 failed to be read as text,
+  and the error was taken for nothing there: the checks saw no process at all.
+- **Fix:** These reads replace what is not UTF-8.
+- **Evidence:** a_process_whose_name_is_not_utf8_is_seen failed before for that reason, passes
+  after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

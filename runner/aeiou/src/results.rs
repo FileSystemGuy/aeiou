@@ -203,7 +203,7 @@ impl Below {
 /// file system mounted below one: once each. A directory not made yet is where it would be made.
 /// Links below a name's own directory are not followed: that would be a walk of the corpus.
 pub fn below(base: &Path, used: &[(String, PathBuf)]) -> Vec<Below> {
-    below_in(&mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()), base, used)
+    below_in(&mounts(&crate::counters::proc_text("/proc/self/mountinfo").unwrap_or_default()), base, used)
 }
 
 fn below_in(ms: &[Mount], base: &Path, used: &[(String, PathBuf)]) -> Vec<Below> {
@@ -254,7 +254,7 @@ pub fn judge(link: &std::io::Result<()>, dev_results: u64, dev_root: u64) -> Apa
 /// the results' or not known refuses the run; the same mount source is a warning. Returns the
 /// verdict recorded in the report and the ready file.
 pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &str, rank: i64) -> Result<Value> {
-    let mi = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mi = crate::counters::proc_text("/proc/self/mountinfo").unwrap_or_default();
     let ms = mounts(&mi);
     let real_results = std::fs::canonicalize(results).with_context(|| format!("--results: {}", results.display()))?;
     let dev_results = std::fs::metadata(&real_results)?.dev();
