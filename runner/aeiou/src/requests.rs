@@ -33,7 +33,7 @@ pub const FILE: &str = "requests.jsonl";
 pub const DEFAULT_BUFFER: u64 = 256 << 20;
 
 /// What a capture under the library still cannot see of object requests.
-pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start)";
+pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect";
 
 /// The calls of the library's own that the trace shows, outside every `--root`.
 pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";
@@ -200,11 +200,15 @@ impl Answer {
 }
 
 impl Connections {
-    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut Waiting {
-        let i = *self.now.entry(pid).or_default().entry((via, conn)).or_insert_with(|| {
+    fn at(&mut self, pid: u32, via: u8, conn: u64) -> usize {
+        *self.now.entry(pid).or_default().entry((via, conn)).or_insert_with(|| {
             self.waiting.push(Waiting::default());
             self.waiting.len() - 1
-        });
+        })
+    }
+
+    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut Waiting {
+        let i = self.at(pid, via, conn);
         &mut self.waiting[i]
     }
 
@@ -213,6 +217,13 @@ impl Connections {
         if let Some(m) = self.now.get_mut(&pid) {
             m.remove(&(via, conn));
         }
+    }
+
+    /// `new` is `fd`'s connection too: a request sent on one may be answered on the other.
+    fn duplicated(&mut self, pid: u32, fd: i32, new: i32) {
+        self.connected(pid, new);
+        let i = self.at(pid, rec::VIA_SOCKET, fd as u64);
+        self.now.entry(pid).or_default().insert((rec::VIA_SOCKET, new as u64), i);
     }
 
     /// `fd` was connected: another socket than any before it, and what SSL was on it is over.
@@ -255,6 +266,10 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     }
     let mut procs: BTreeMap<u32, Proc> = BTreeMap::new();
     let mut peers: HashMap<(u32, i32), String> = HashMap::new();
+    // a socket inherited over a fork was connected by the parent
+    fn peer_on<'a>(procs: &BTreeMap<u32, Proc>, peers: &'a HashMap<(u32, i32), String>, pid: u32, fd: i32) -> Option<&'a String> {
+        peers.get(&(pid, fd)).or_else(|| procs.get(&pid).and_then(|p| peers.get(&(p.ppid, fd))))
+    }
     let mut conns = Connections::default();
     let mut reqs: Vec<Value> = Vec::new();
     let (mut unpaired, mut cut) = (0u64, 0u64);
@@ -270,6 +285,13 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                 }
             }
             Record::Ended { at, conn } => conns.ended(at.pid, rec::VIA_SSL, conn),
+            Record::Duplicated { at, fd, new } => {
+                conns.duplicated(at.pid, fd, new);
+                match peer_on(&procs, &peers, at.pid, fd).cloned() {
+                    Some(p) => peers.insert((at.pid, new), p),
+                    None => peers.remove(&(at.pid, new)),
+                };
+            }
             Record::Connect { at, fd, family, port, addr, .. } => {
                 conns.connected(at.pid, fd);
                 if let Some(peer) = peer_of(family, port, &addr) {
@@ -293,9 +315,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                 let (first, headers) = split_head(&text);
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
-                    // a socket inherited over a fork was connected by the parent
-                    let ppid = procs.get(&at.pid).map(|p| p.ppid);
-                    let peer = peers.get(&(at.pid, fd)).or_else(|| ppid.and_then(|pp| peers.get(&(pp, fd))));
+                    let peer = peer_on(&procs, &peers, at.pid, fd);
                     reqs.push(json!({
                         "start": seconds(at.time_ns),
                         "end": null,
@@ -657,6 +677,18 @@ mod tests {
         // another descriptor's connect ends nothing
         let (_, q) = converted("other", &[connected(1, 3), sent(2, sock, 3, 3, "a"), connected(3, 4), answered(4, sock, 3, 3, "a")]);
         assert_eq!(pairs(&q), [("/a", Some("/a"))]);
+    }
+
+    #[test]
+    fn a_duplicate_s_requests_are_its_socket_s() {
+        let v = rec::VIA_SOCKET;
+        let dup = |s: u64, fd: i32, new: i32| (rec::DUPLICATED, s, [fd.to_ne_bytes(), new.to_ne_bytes()].concat());
+        // sent on one, answered on the other; the first's number another connection's after it
+        let records = [connected(1, 3), dup(2, 3, 9), sent(3, v, 9, 9, "a"), answered(4, v, 3, 3, "a"), sent(5, v, 9, 9, "b"), connected(6, 3), sent(7, v, 3, 3, "c"), answered(8, v, 9, 9, "b"), answered(9, v, 3, 3, "c")];
+        let (r, q) = converted("dup", &records);
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", Some("/c"))]);
+        assert!(q.iter().all(|q| q["peer"] == "127.127.127.127:80"), "{q:?}");
+        assert_eq!(r["responses_unpaired"], 0, "{r}");
     }
 
     #[test]

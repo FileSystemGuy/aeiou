@@ -9522,7 +9522,9 @@ Choices made in the building, each the simpler of two:
   refused by a full socket or a connection still being made was logged at each try, a request
   each, and a buffer the kernel answers with `EFAULT` ended the application. So another
   thread's read of an answer can be logged before its request; the converter holds an answer
-  that finds none waiting for the request sent before it.)*
+  that finds none waiting for the request sent before it. And a duplicate of a socket is the
+  socket's connection too: `dup`, `dup2`, `dup3`, and `fcntl` are hooked, and one of a
+  connected socket recorded.)*
 - *The readers.* A capture directory is read as its `trace.txt` when every `--root` is a
   directory (absolute, beginning with `.`, or existing) and as its `requests.jsonl` when
   every one names a bucket; both kinds at once is a usage error. The record's `command.cwd`

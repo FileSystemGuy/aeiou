@@ -206,3 +206,12 @@ user has accepted it.
   logged first waits for its request.
 - **Evidence:** Each refused head was there four times, and the bad buffer a segfault, before; 5
   requests and 5 answers, and EFAULT, after.
+
+## 20. A request on a duplicate of a connected socket was not in the capture
+
+- **Where:** `capture-shim`, `dup`, `dup2`, `dup3`, `fcntl`; `requests.rs`; `aeiou-trace(1)`.
+- **Found by:** Small programs under the library.
+- **Defect:** Only the descriptor `connect` was given was known, and nothing said so.
+- **Fix:** The duplicates are followed; a socket connected before an exec or received from
+  another process is documented as not seen.
+- **Evidence:** No head of five before, all after. aarch64 is not tested.

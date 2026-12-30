@@ -354,3 +354,15 @@ fn a_send_of_a_bad_buffer_is_refused_and_not_a_crash() {
 for (int how = 0; how < 5; how++) { ssize_t r = go(how, s, bad, 100); printf(\"%zd %d\\n\", r, errno); if (r != -1 || errno != EFAULT) return 1; } return 0; }";
     assert_eq!(alike("bad", &format!("{GO}{body}")), Vec::<String>::new());
 }
+
+/// A request on each kind of duplicate of a connected socket, the last of them with the socket
+/// closed, is seen; a file put over a socket's number is no socket.
+#[test]
+fn a_duplicate_of_a_socket_is_one_and_what_replaces_a_socket_is_not() {
+    let body = "int main(void) { start(); int c, s = conn(&c), d[5]; d[0] = dup(s); d[1] = dup2(s, 100); d[2] = dup3(s, 101, O_CLOEXEC); d[3] = fcntl(s, F_DUPFD, 200); d[4] = fcntl(s, F_DUPFD_CLOEXEC, 300);\n\
+printf(\"%d %d %d %d\\n\", d[1], d[2], d[3], d[4]); close(s); char h[99]; for (int i = 0; i < 5; i++) { int n = sprintf(h, H(\"k%d\"), i); if (write(d[i], h, n) != n) return 1; }\n\
+int f = memfd_create(\"f\", 0); dup2(f, d[1]); if (write(d[1], H(\"file\"), 9) != 9) return 2;\n\
+errno = 0; printf(\"%d %d\\n\", dup(-1), errno); printf(\"%d %d\\n\", fcntl(f, F_SETFD, FD_CLOEXEC), fcntl(f, F_GETFD)); return 0; }";
+    let want: Vec<String> = (0..5).map(|k| format!("GET /k{k} HTTP/1.1")).collect();
+    assert_eq!(alike("dup", body), want);
+}

@@ -9,7 +9,7 @@
 //! Nothing it does is a system call the application's trace would show, but for its start in
 //! each process: the log (`AEIOU_CAPTURE_LOG`, made by the capture) opened, mapped, and closed.
 //! Records go into the mapped log (`aeiou_interpose::log`); a descriptor is known for a socket
-//! by the `connect` that made it one (never an `fstat`) until this process closes it (`getpid`,
+//! by the `connect` that made it one (never an `fstat`), or a duplicate of one, until this process closes it (`getpid`,
 //! at a socket's `close` alone), the thread id is asked once per thread
 //! (`gettid`; both outside every traced class), the time read through the vDSO. A head's text keeps
 //! the request line, with what signs a presigned URL redacted, and only the headers that
@@ -178,7 +178,7 @@ mod hooks {
         static CALLED: Cell<usize> = const { Cell::new(0) };
     }
 
-    /// The descriptors a `connect` made sockets of, one bit each, up to `MAX_FD`.
+    /// The descriptors a `connect` made sockets of, and their duplicates, one bit each, up to `MAX_FD`.
     const MAX_FD: usize = 1 << 20;
     static SOCKETS: [AtomicU64; MAX_FD / 64] = [const { AtomicU64::new(0) }; MAX_FD / 64];
 
@@ -336,7 +336,7 @@ mod hooks {
             }
         };
     }
-    hooked!(connect close write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
+    hooked!(connect close dup dup2 dup3 fcntl fcntl64 write send sendto writev sendmsg read __read_chk recv __recv_chk recvfrom __recvfrom_chk readv recvmsg);
 
     fn find(at: &AtomicPtr<c_void>, name: &str, own: *const c_void) -> *mut c_void {
         let p = CStr::from_bytes_with_nul(name.as_bytes()).map_or(std::ptr::null_mut(), |n| next(n, own));
@@ -439,6 +439,58 @@ mod hooks {
             mark(fd, false);
         }
         real!(close, fn(c_int) -> c_int).unwrap()(fd)
+    }
+
+    /// After a call that made `new` a duplicate of `fd` (or failed, `new` negative): as much a
+    /// socket as `fd` is, whatever the number was before.
+    fn duplicated(fd: c_int, new: c_int) -> c_int {
+        // a vfork child's are its own, as its closes are
+        if new >= 0 && new != fd && (is_socket(fd) || is_socket(new)) && unsafe { libc::getpid() } as u32 == PID.load(Ordering::Relaxed) {
+            mark(new, is_socket(fd));
+            if let (true, Some(log), Some(_g)) = (is_socket(fd), log(), Guard::enter()) {
+                let e = errno();
+                log.append(rec::DUPLICATED, &[&stamp().bytes(), &fd.to_ne_bytes(), &new.to_ne_bytes()]);
+                set_errno(e);
+            }
+        }
+        new
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn dup(fd: c_int) -> c_int {
+        duplicated(fd, real!(dup, fn(c_int) -> c_int).unwrap()(fd))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn dup2(fd: c_int, new: c_int) -> c_int {
+        duplicated(fd, real!(dup2, fn(c_int, c_int) -> c_int).unwrap()(fd, new))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn dup3(fd: c_int, new: c_int, flags: c_int) -> c_int {
+        duplicated(fd, real!(dup3, fn(c_int, c_int, c_int) -> c_int).unwrap()(fd, new, flags))
+    }
+
+    /// `r`, what `fcntl`'s `cmd` on `fd` returned: a descriptor from the two that duplicate.
+    fn controlled(fd: c_int, cmd: c_int, r: c_int) -> c_int {
+        if [libc::F_DUPFD, libc::F_DUPFD_CLOEXEC].contains(&cmd) {
+            duplicated(fd, r);
+        }
+        r
+    }
+
+    // variadic in C, its one argument more passed where a third fixed one is on x86-64 and
+    // aarch64 Linux: a whole register, whatever the caller put there
+    #[no_mangle]
+    pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, arg: *mut c_void) -> c_int {
+        controlled(fd, cmd, real!(fcntl, fn(c_int, c_int, *mut c_void) -> c_int).unwrap()(fd, cmd, arg))
+    }
+
+    /// `fcntl` as a program built for large files calls it (glibc 2.28 and later).
+    #[no_mangle]
+    pub unsafe extern "C" fn fcntl64(fd: c_int, cmd: c_int, arg: *mut c_void) -> c_int {
+        let f = real!(fcntl64, fn(c_int, c_int, *mut c_void) -> c_int).or_else(|| real!(fcntl, fn(c_int, c_int, *mut c_void) -> c_int));
+        controlled(fd, cmd, f.unwrap()(fd, cmd, arg))
     }
 
     #[no_mangle]
