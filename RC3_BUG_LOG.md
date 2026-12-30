@@ -1028,3 +1028,12 @@ user has accepted it.
   workload id alone.
 - **Fix:** Refused, or passed over from the environment or a file. No committed lock has it.
 - **Evidence:** Exit 0 before, 2 after.
+
+## 108. A fingerprint that differed by the storage's `st_blksize` failed with no word of it
+
+- **Where:** `main.rs`, `reported_differs`.
+- **Found by:** `aeiou(1)`'s own example on ext4.
+- **Defect:** `does not match the expected`, and no more, where one option of the dry run makes
+  them equal.
+- **Fix:** The message names the number and the option.
+- **Evidence:** Tested on one host; the several-host path is the same code.

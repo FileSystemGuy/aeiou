@@ -1098,3 +1098,30 @@ fn a_locks_constraint_over_a_name_the_abstract_cannot_give_is_refused_at_resolve
     let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
     assert_eq!(code, 0, "{err}");
 }
+
+/// RC3 review: a run whose storage reports another `st_blksize` than a dry run's fallback failed
+/// at its end over the fingerprint, with no word of it. The message names the parameter and the
+/// dry run's option, whose fingerprint is the run's.
+#[test]
+fn a_fingerprint_that_differs_by_what_the_storage_reported_says_so() {
+    let dir = tmpdir("fp-blksize");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, doc(json!({"b": {"default": {"from": "st_blksize", "of": "d", "fallback": 512}}}))).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    let (code, _, err) = aeiou(&["datagen", a, "--root", r]);
+    assert_eq!(code, 0, "{err}");
+    let print = |out: &str| line(out, "fingerprint").split_whitespace().nth(1).unwrap().to_string();
+    let (_, dry, _) = aeiou(&["dry-run", a, "--replicas", "1"]);
+    let run = |fp: &str, more: &[&str]| aeiou(&[&["run", a, "--replicas", "1", "--root", r, "--no-drop-caches", "--expect-fingerprint", fp], more].concat());
+    let (code, _, err) = run(&print(&dry), &[]);
+    let st = std::os::unix::fs::MetadataExt::blksize(&std::fs::metadata(root.join("d/f0000")).unwrap());
+    let told = format!("this run's storage reported `b` = {st}, the st_blksize of `d`, where a dry run takes 512; for this run's fingerprint: aeiou dry-run --st-blksize d={st}");
+    assert!(code == 1 && err.contains(&told), "{err}");
+    let (_, dry, _) = aeiou(&["dry-run", a, "--replicas", "1", "--st-blksize", &format!("d={st}")]);
+    let (code, _, err) = run(&print(&dry), &[]);
+    assert_eq!(code, 0, "{err}");
+    // one that has nothing to do with it does not blame it
+    let (code, _, err) = run(&"0".repeat(16), &["--param", "b=1024"]);
+    assert!(code == 1 && err.contains("does not match the expected") && !err.contains("storage reported"), "{err}");
+}

@@ -1074,7 +1074,8 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   every host before the model is built, so a host whose storage reports another number has
   another identity and the coordinator refuses it.
   `N` where `D` is in an object store; `aeiou dry-run --st-blksize [D=]BYTES` stands in for
-  the storage, and without it the dry run takes `N`. The header prints a `storage-reported:`
+  the storage, and without it the dry run takes `N`. A run whose fingerprint is not the one
+  expected names each number that is not its `N`, and the option (2026-12-29). The header prints a `storage-reported:`
   line with each number and where it came from, and the report holds them under
   `storage_reported` (§12) beside the parameters in effect. A value given in a parameter file
   or with `--param` replaces it, as any default.

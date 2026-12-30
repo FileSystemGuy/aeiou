@@ -766,7 +766,9 @@ turns it off, and the last one on the line wins.
 - **--expect-fingerprint** *HEX*
 
   Fail unless the run's fingerprint is this (hex, from `aeiou dry-run`). On several hosts
-  it is applied to the merged fingerprint.
+  it is applied to the merged fingerprint. Where a parameter is the storage's to report
+  (`storage-reported:` in the output), give the dry run the storage's number with **--st-blksize**;
+  a mismatch that the number may explain names it.
 - **--expect-demand** *HEX*
 
   Fail unless the demand the run's timelines state is this (hex, the `demand` line of
@@ -1230,10 +1232,13 @@ aeiou dry-run --case chat-64-slots --case-run lmcache_shared_fs --replicas 1 \
 ```
 
 Generate a small corpus, then run against it under the abstract's own backend, holding the
-run to the dry run's fingerprint (`/mnt/results` must exist, on storage other than the one under test):
+run to the dry run's fingerprint (`/mnt/results` must exist, on storage other than the one under test).
+The case reads `st_blksize` from the storage, which a dry run is told:
 
 ```
 aeiou datagen --case jpeg-50m --root /mnt/sut --param samples=4000
+aeiou dry-run --case jpeg-50m --replicas 8 --seed 1 --param samples=4000 --param steps=50 \
+    --st-blksize $(stat -c %o /mnt/sut)
 aeiou run --case jpeg-50m --root /mnt/sut --replicas 8 --seed 1 \
     --param samples=4000 --param steps=50 --expect-fingerprint 3f1c... --results /mnt/results/jpeg-50m
 ```

@@ -2728,7 +2728,7 @@ fn run_connected(
         }
         if let Some(fp) = opts.expect_fingerprint {
             if report.stats.fingerprint != fp {
-                bail!("fingerprint {:016x} does not match the expected {:016x}", report.stats.fingerprint, fp);
+                bail!("fingerprint {:016x} does not match the expected {:016x}{}", report.stats.fingerprint, fp, reported_differs(&loaded.ast, cfg, model.params));
             }
             writeln!(out, "fingerprint matches")?;
         }
@@ -2799,7 +2799,7 @@ fn run_connected(
                 writeln!(out, "the run stopped at a certain failure: its fingerprint is not judged")?;
             } else if let Some(exp) = opts.expect_fingerprint {
                 if fp != exp {
-                    bail!("fingerprint {fp:016x} does not match the expected {exp:016x}");
+                    bail!("fingerprint {fp:016x} does not match the expected {exp:016x}{}", reported_differs(&loaded.ast, cfg, model.params));
                 }
                 writeln!(out, "fingerprint matches")?;
             }
@@ -2962,6 +2962,28 @@ fn storage_line<'a>(ast: &aeiou::ast::Ast, cfg: &Config, by: impl Fn(&str) -> &'
         })
         .collect();
     (!parts.is_empty()).then(|| format!("storage-reported: {}", parts.join("  ")))
+}
+
+/// For a fingerprint that is not the one expected: the storage-reported parameters whose number
+/// here is not the fallback a dry run takes, and how a dry run is told it (RC3 review: the run
+/// failed at its end over `st_blksize` with no word of it); nothing when there is none.
+fn reported_differs(ast: &aeiou::ast::Ast, cfg: &Config, params: &Params) -> String {
+    use aeiou::ast::{Literal, PValue};
+    let mut said = Vec::new();
+    let mut told = std::collections::BTreeSet::new();
+    for (name, p) in &ast.params {
+        let Some(src) = &p.source else { continue };
+        let Some(n) = cfg.st_blksize.get(&src.of).filter(|n| **n != src.fallback) else { continue };
+        // one a file or --param gave a number of its own is not the storage's
+        if matches!(params.values.get(name), Some(PValue::Scalar(Literal::Int(v))) if v == n) {
+            said.push(format!("`{name}` = {n}, the st_blksize of `{}`, where a dry run takes {}", src.of, src.fallback));
+            told.insert(format!("--st-blksize {}={n}", src.of));
+        }
+    }
+    if said.is_empty() {
+        return String::new();
+    }
+    format!(" (this run's storage reported {}; for this run's fingerprint: aeiou dry-run {})", said.join(", and "), told.into_iter().collect::<Vec<_>>().join(" "))
 }
 
 /// `--st-blksize N` for every dataset or namespace a storage-reported parameter names,
