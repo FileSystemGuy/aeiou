@@ -252,3 +252,15 @@ number is not here until the user has accepted it.
 - **Evidence:** Before: a manifest of 40000 files over 39300; the test failed with `the resume
   ended and never said it was writing`. After: both are refused
   (`a_corpus_being_resumed_is_not_taken_up_again`).
+
+## 22. Two datagens begun together in one empty root both wrote it
+
+- **Where:** `runner/aeiou/src/datagen.rs`, `claim_root`
+- **Found by:** Pairs of datagens of two seeds started at once.
+- **Defect:** Both found the root empty before either had written its manifest, and the end was
+  a `complete` manifest over files of both seeds.
+- **Fix:** The first manifest is made with `O_EXCL`, so one of the two is refused. An object
+  store is not guarded, and the reference says so.
+- **Evidence:** Before: 1 of 12 pairs both succeeded, and with both held at `aeiou-header` the
+  test failed with `[(true, ""), (true, "")]`. After: 0 of 12, and the test passes
+  (`of_two_datagens_begun_together_one_is_refused`).

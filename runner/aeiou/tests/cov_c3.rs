@@ -490,6 +490,51 @@ fn rank_0s_headers_reach_every_rank_and_a_resume_must_make_the_same() {
     assert_eq!((after.state.as_str(), after.id()), ("complete", m.id()));
 }
 
+/// Two datagens that both found the root empty: one writes the corpus and the other is refused, and
+/// the corpus is the first's alone (RC4 review: both wrote, and the manifest said `complete` over
+/// files of two seeds). Both are held between the look and the first manifest by their
+/// `aeiou-header`, a script that waits.
+#[cfg(feature = "formats")]
+#[test]
+fn of_two_datagens_begun_together_one_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = crate::common::tmpdir("cov_c3", "together");
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let aeiou = bin.join("aeiou");
+    if std::fs::hard_link(env!("CARGO_BIN_EXE_aeiou"), &aeiou).is_err() {
+        std::fs::copy(env!("CARGO_BIN_EXE_aeiou"), &aeiou).unwrap();
+    }
+    let (tool, go) = (bin.join("aeiou-header"), d.join("go"));
+    std::fs::write(&tool, format!("#!/bin/sh\n: > {0}/here.$$\nwhile [ ! -e {0}/go ]; do sleep 0.01; done\nhead -c 2048 /dev/zero\n", d.display())).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let root = d.join("root");
+    let kids: Vec<_> = [11, 12]
+        .map(|seed| {
+            let ast = d.join(format!("{seed}.ast.json"));
+            std::fs::write(&ast, format!(r#"{{"ast": "0.36", "name": "h5", "params": {{}},
+  "datasets": {{"d": {{"layout": "compound", "pattern": "h/{{id:04}}.h5", "count": 40, "samples_per_file": 4,
+     "size": {{"const": 300}}, "seed": {seed}, "access": "stream", "format": {{"class": "hdf5", "reader": "h5py", "version": "test", "framing": {{"file_header": 2048, "writer": {{"dataset": "records", "shape": [300], "dtype": "u1"}}}}}}}}}},
+  "actors": {{"gpu": {{"body": []}}}}}}"#)).unwrap();
+            std::process::Command::new(&aeiou).arg("datagen").arg(&ast).arg("--root").arg(&root).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+        })
+        .into_iter()
+        .collect();
+    let waiting = || std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("here.")).count();
+    let t = std::time::Instant::now();
+    while waiting() < 2 {
+        assert!(t.elapsed() < Duration::from_secs(60), "{} at aeiou-header", waiting());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::write(&go, "").unwrap();
+    let ends: Vec<(bool, String)> = kids.into_iter().map(|k| k.wait_with_output().unwrap()).map(|o| (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())).collect();
+    let m = aeiou::payload::Manifest::read(&root.join("h")).unwrap();
+    let (won, lost) = if ends[0].0 { (0, 1) } else { (1, 0) };
+    assert!(ends[won].0 && !ends[lost].0, "{ends:?}");
+    assert!(ends[lost].1.contains("another datagen has just begun writing") , "{ends:?}");
+    assert_eq!((m.state.as_str(), m.dataset["seed"].as_i64()), ("complete", Some(11 + won as i64)));
+}
+
 /// A resume says in the manifest, before it writes, that a datagen is writing: a second `--resume` or
 /// a `--settle` beside it is refused though the first datagen had stopped (RC4 review: for the first
 /// progress window the manifest said `stopped`, and a settle left `complete` over missing files).

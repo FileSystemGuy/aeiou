@@ -1441,6 +1441,21 @@ fn take_back(plans: &[Plan<'_, '_>], original: Option<&Manifest>) {
     }
 }
 
+/// An empty root taken for this datagen: its manifest made with `O_EXCL`, empty until
+/// `write_manifest` replaces it, so of two datagens that found the root empty one is refused. An
+/// object store has no such call every one of them answers, and is not guarded.
+fn claim_root(p: &Plan<'_, '_>) -> Result<()> {
+    if p.object.is_some() {
+        return Ok(());
+    }
+    let path = p.root.join(payload::MANIFEST_NAME);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!("dataset `{}`: another datagen has just begun writing {}", p.name, p.root.display()),
+        Err(e) => Err(e).with_context(|| format!("dataset `{}`: writing its manifest: {}", p.name, path.display())),
+    }
+}
+
 /// Refuse to go on when the manifest at the root is no longer the one this datagen was given:
 /// another took the corpus up while this one planned.
 fn still_as_read(p: &Plan<'_, '_>, was: &Manifest) -> Result<()> {
@@ -2043,7 +2058,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut manifests = Vec::new();
     // what is put back when the start gate does not open
     let original = opts.begun().or(resume);
-    for p in &plans {
+    for (at, p) in plans.iter().enumerate() {
         let claimed = p.queue.as_ref().and_then(|q| p.claimed(&q.lock().unwrap()));
         let mark = p.book.lock().unwrap().mark;
         let m = match resume {
@@ -2068,7 +2083,13 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 let mut m = base.manifest(loaded, cfg, &spec, p, ranks, started)?;
                 m.progress = progress_json(p, &p.work, (0, 0), claimed, mark, opts, false);
                 if rank == 0 {
-                    write_manifest(p, &m)?;
+                    // of two datagens that both found the root empty, one goes on (RC4)
+                    let claimed = claim_root(p);
+                    let mine = if claimed.is_ok() { at + 1 } else { at };
+                    if let Err(e) = claimed.and_then(|_| write_manifest(p, &m)) {
+                        take_back(&plans[..mine], None);
+                        return Err(e);
+                    }
                 }
                 m
             }
