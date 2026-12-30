@@ -497,13 +497,16 @@ class Parquet(FormatClass):
     are fixed-width. The reader is `pyarrow.parquet.ParquetFile` (pre_buffer on, the
     default): two `fstat`s, a 64 KiB speculative footer read at EOF − 64 KiB (and the rest of
     the footer if larger), then `posix_fadvise(WILLNEED)` plus one `pread` per coalesced range:
-    adjacent row groups merge into pieces of at most 32 MiB (`iter_batches`), and a column
-    projection reads one range per run of adjacent projected chunks per group (traced
-    2026-09-30, pyarrow 25.0.1 on NFS). `stream` only: a row costs its row group."""
+    adjacent row groups merge into pieces of at most 32 MiB (`iter_batches`), and the projected
+    chunks of a column projection merge likewise across what they leave out where that is at
+    most 8 KiB, in a row group and from one to the next (traced 2026-09-30 and 2026-12-30,
+    pyarrow 25.0.1). `stream` only: a row costs its row group."""
     name = "parquet"
     reader = "pyarrow.parquet.ParquetFile"
     modes = frozenset({"stream"})
     FOOTER_READ = 64 * KiB
+    # `pyarrow.CacheOptions()`'s, checked by `probe`: ranges this near are read as one, up to this
+    HOLE_LIMIT = 8 * KiB
     RANGE_LIMIT = 32 * MiB
 
     def __init__(self, rows_per_group=64, columns=(("image", "binary"), ("label", "int64")), band_sample_bytes=None):
@@ -518,6 +521,7 @@ class Parquet(FormatClass):
             if t != "binary" and t not in FIXED_WIDTH:
                 raise BuildError(f"parquet: column {n}: type {t} (binary or one of {sorted(FIXED_WIDTH)})")
         self._probe = None
+        self._mean = None
 
     def version(self):
         return f"pyarrow {_lib('pyarrow').__version__}"
@@ -555,6 +559,10 @@ class Parquet(FormatClass):
                     raise BuildError(f"parquet: {self.version()} writes a {cc.total_compressed_size - data}-byte page header for "
                                      f"{rows} rows of {length} bytes, the class predicts {parquet_page_header(data, rows)}: "
                                      f"the formula needs updating for this pyarrow")
+            o = pa.CacheOptions()
+            if (o.hole_size_limit, o.range_size_limit) != (self.HOLE_LIMIT, self.RANGE_LIMIT):
+                raise BuildError(f"parquet: {self.version()} merges ranges {o.hole_size_limit} bytes apart up to {o.range_size_limit}, the class "
+                                 f"{self.HOLE_LIMIT} up to {self.RANGE_LIMIT}: its reads need updating for this pyarrow")
             self._probe = True
         return True
 
@@ -565,6 +573,7 @@ class Parquet(FormatClass):
     def column_specs(self, mean_bytes: float) -> list:
         """The framing's columns, with page headers for the band the expected chunk sizes fall in."""
         self.probe()
+        self._mean = mean_bytes
         specs = []
         for _, t in self.columns:
             if t == "binary":
@@ -601,52 +610,79 @@ class Parquet(FormatClass):
         with cur.when(footer_total > self.FOOTER_READ):
             cur.read(f, footer_total - self.FOOTER_READ, offset=f.size - footer_total)
 
-    def _column_runs(self, columns):
+    def _segments(self, columns):
+        """The ranges of one row group that pyarrow reads apart, as `(first, last)` columns, and
+        whether its last goes on into the next group's first. Two projected chunks are one range
+        when what lies between them is at most `HOLE_LIMIT` and the two are at most `RANGE_LIMIT`
+        end to end, by a whole group's chunks: the fixed-width ones' bytes, and the sample
+        column's at the mean sample size (`band_sample_bytes` where that is given)."""
         names = [n for n, _ in self.columns]
         if not columns or len(set(columns)) != len(columns) or not set(columns) <= set(names):
             raise BuildError(f"parquet: projection {columns!r} over columns {names}")
+        if self._mean is None:
+            raise BuildError("parquet: read_all before the dataset is declared with this format, whose mean sample size its ranges are by")
+        size = [c["header"] + self.rows * c["fixed"] + (self.rows * self._mean if c["weight"] else 0) for c in self.column_specs(self._mean)]
         idx = sorted(names.index(c) for c in columns)
-        runs, start = [], idx[0]
-        for a, b in zip(idx, idx[1:] + [None]):
-            if b != a + 1:
-                runs.append((start, a))
+
+        def apart(a, b):
+            hole = sum(size[a + 1:b]) if a < b else sum(size[a + 1:]) + sum(size[:b])
+            return hole > self.HOLE_LIMIT or size[a] + hole + size[b] > self.RANGE_LIMIT
+        segs, start = [], idx[0]
+        for a, b in zip(idx, idx[1:]):
+            if apart(a, b):
+                segs.append((start, a))
                 start = b
-        return runs
+        return segs + [(start, idx[-1])], not apart(idx[-1], idx[0])
 
     def read_all(self, cur, f: Handle, columns=None, prefix: str = ""):
         """`iter_batches()` over the whole shard: WILLNEED on every range first, then the
-        reads. Full projection coalesces adjacent row groups into pieces of at most 32 MiB
-        (pieces are sized from the first row group's length); a projection reads each run of
-        adjacent projected column chunks of every group. The names it binds begin with
+        reads. The ranges are pyarrow's: neighbouring chunks of the columns read, in a row group
+        and from one to the next, are one where at most 8 KiB lies between them, up to 32 MiB.
+        Row groups that so merge whole are cut in pieces sized from the first row group's length;
+        which chunks merge is worked out when the abstract is built, from a whole group's chunks
+        at the mean sample size, so a hole of the sample column drawn on both sides of 8 KiB, and
+        a short last group's smaller hole, are read as the mean's. The names it binds begin with
         `prefix`, the WILLNEED pass's with `will_` after it: a name is bound once in an
         abstract (V38, contract 0.33), so a second call takes another prefix."""
-        from .dists import ceil_div, max_, min_
-        passes = (("fadvise", prefix + "will_"), ("read", prefix))
-        if columns is None or set(columns) == {n for n, _ in self.columns}:
-            k = max_(1, self.RANGE_LIMIT // f.unit(0).size)
-            pieces = ceil_div(f.units, k)
-            for op, tag in passes:
-                with cur.loop(tag + "piece", pieces) as p:
+        from .dists import ceil_div, max_, min_, when
+        segs, joined = self._segments([n for n, _ in self.columns] if columns is None else list(columns))
+        whole = segs == [(0, len(self.columns) - 1)]
+        for op, tag in (("fadvise", prefix + "will_"), ("read", prefix)):
+            def span(first, end):
+                if op == "fadvise":
+                    cur.fadvise(f, "WILLNEED", offset=first.offset, len=end - first.offset)
+                else:
+                    cur.read(f, end - first.offset, offset=first.offset)
+
+            if joined and len(segs) == 1:
+                k = max_(1, self.RANGE_LIMIT // f.unit(0).size)
+                with cur.loop(tag + "piece", ceil_div(f.units, k)) as p:
                     first = cur.let(tag + "u0", f.unit(p * k))
                     last = cur.let(tag + "u1", f.unit(min_(p * k + k, f.units) - 1))
-                    length = last.offset + last.size - first.offset
-                    if op == "fadvise":
-                        cur.fadvise(f, "WILLNEED", offset=first.offset, len=length)
-                    else:
-                        cur.read(f, length, offset=first.offset)
-            return
-        runs = self._column_runs(columns)
-        for op, tag in passes:
+                    if not whole:
+                        (a, b), = segs
+                        first = cur.let(f"{tag}c{a}", first.column(a))
+                        last = cur.let(f"{tag}e{b}", last.column(b))
+                    span(first, last.offset + last.size)
+                continue
+            if joined:
+                # the first group's first range, which no group before it runs into
+                a, b = segs[0]
+                u = cur.let(tag + "u0", f.unit(0))
+                first = cur.let(f"{tag}h{a}", u.column(a))
+                last = first if a == b else cur.let(f"{tag}h{b}", u.column(b))
+                span(first, last.offset + last.size)
             with cur.loop(tag + "rg", f.units) as g:
                 u = cur.let(tag + "u", f.unit(g))
-                for c0, c1 in runs:
-                    first = cur.let(f"{tag}c{c0}", u.column(c0))
-                    last = first if c1 == c0 else cur.let(f"{tag}c{c1}", u.column(c1))
-                    length = last.offset + last.size - first.offset
-                    if op == "fadvise":
-                        cur.fadvise(f, "WILLNEED", offset=first.offset, len=length)
-                    else:
-                        cur.read(f, length, offset=first.offset)
+                for a, b in segs[1:] if joined else segs:
+                    first = cur.let(f"{tag}c{a}", u.column(a))
+                    last = first if a == b else cur.let(f"{tag}c{b}", u.column(b))
+                    end = last.offset + last.size
+                    if joined and b == segs[-1][1]:
+                        v = cur.let(tag + "v", f.unit(min_(g + 1, f.units - 1)))
+                        past = cur.let(tag + "ve", v.column(segs[0][1]))
+                        end = when(g + 1 < f.units, past.offset + past.size, end)
+                    span(first, end)
 
     def close(self, cur, f: Handle):
         cur.close(f)

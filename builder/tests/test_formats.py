@@ -471,51 +471,86 @@ def test_the_stream_writers_in_this_process_write_the_rust_writers_bytes(name, t
         assert (tmp_path / "rs" / f).read_bytes() == (tmp_path / "py" / f).read_bytes(), f
 
 
+class _Reads:
+    """A file that keeps the offset and length of every read of it."""
+    closed = False
+
+    def __init__(self, path):
+        self.f, self.got = open(path, "rb"), []
+
+    def read(self, n=-1):
+        at = self.f.tell()
+        b = self.f.read(n)
+        self.got.append((at, len(b)))
+        return b
+
+    def seek(self, *a):
+        return self.f.seek(*a)
+
+    def tell(self):
+        return self.f.tell()
+
+    def readable(self):
+        return True
+
+    def writable(self):
+        return False
+
+    def close(self):
+        self.closed = True
+        self.f.close()
+
+
+NARROW, WIDE = 2000, 20000   # a sample's bytes: a group's chunk of 16 is some 32 KB, or 320 KB
+
+
 @needs_runner
-@pytest.mark.parametrize("columns", [["b", "image"], ["a", "label"], ["label", "a", "b"]])
-def test_a_parquet_projection_reads_its_column_chunks_and_no_more(columns, tmp_path, results):
-    """`read_all(columns=…)`, the projected `iter_batches`: per row group, one WILLNEED and one
-    read per run of adjacent projected chunks, after the 64 KiB footer read; the bytes the
-    run reads are the chunks' as pyarrow's footer places them in the files `aeiou datagen`
-    wrote."""
+@pytest.mark.parametrize("columns,rows,sample,ranges", [
+    (["image"], 16, NARROW, 1),              # the labels between are 150 bytes: one range over the groups
+    (["label"], 16, NARROW, 4),              # an image chunk between
+    (["label"], 4, 500, 1),                  # one of 2 KB, less than the hole pyarrow reads across
+    (["b", "image"], 16, NARROW, 1),         # b runs into the next group's image
+    (["label", "b"], 16, NARROW, 4),         # over `a`, and not over the image
+    (["b", "label"], 1200, 8, 4),            # `a` between them is 4.8 KB, the image 14 KB
+    (["image", "a"], 1200, 100, 5),          # the labels between are 9.6 KB; over `b`, 4.8 KB, into the next group's image
+    (["b"], 16, NARROW, 4),
+    (["image", "label", "a", "b"], 16, NARROW, 1),
+    (["image", "label", "b"], 1000, WIDE * 2, 4),   # an image chunk past 32 MiB is read alone
+])
+def test_a_parquet_projection_reads_what_pyarrow_reads(columns, rows, sample, ranges, tmp_path):
+    """`read_all(columns=…)` against `iter_batches(columns=…)` itself, over the file `aeiou
+    datagen` wrote: the same ranges, each advised and then read. Until 2026-12-30 (RC5) every
+    run of adjacent projected chunks was a range of its own in every group, where pyarrow reads
+    across a hole of up to 8 KiB."""
+    import pyarrow as pa
     import pyarrow.parquet as pq
-    cols = (("image", "binary"), ("label", "int64"), ("a", "int32"), ("b", "float32"))
-    fmt = formats.parquet(rows_per_group=8, columns=cols)
+    groups = 2 if sample > WIDE else 4
+    fmt = formats.parquet(rows_per_group=rows, columns=(("image", "binary"), ("label", "int64"), ("a", "int32"), ("b", "float32")))
     w = Workload("proj")
-    d = w.dataset("d", pattern="d/{id:03}.parquet", layout="compound", access="stream", count=64, samples_per_file=32,
-                  size=lognormal(median=2000, sigma=0.45), seed=5, format=fmt)
-    with w.actor("gpu") as g:
-        with g.loop("i", 2):
-            s = g.let("s", d.consume())
-            fmt.open_reads(g, s)
-            fmt.read_all(g, s, columns=columns)
-            fmt.close(g, s)
+    d = w.dataset("d", pattern="d/{id}.parquet", layout="compound", access="stream", count=groups * rows, samples_per_file=groups * rows,
+                  size=const(sample), seed=5, format=fmt)
+    with w.actor("one", count=1) as g:
+        f = g.let("f", d.file(0))
+        fmt.open_reads(g, f)
+        fmt.read_all(g, f, columns=columns)
+        fmt.close(g, f)
     ast_file = w.write(tmp_path, provenance=False)
     dg = subprocess.run([RUNNER, "datagen", ast_file, "--root", tmp_path / "r"], capture_output=True, text=True)
     if "no container writers" in dg.stderr:
         pytest.skip(f"{RUNNER} is not built with the cargo feature `formats`")
     assert dg.returncode == 0, dg.stdout + dg.stderr
-    run = subprocess.run([RUNNER, "run", ast_file, "--root", tmp_path / "r", "--replicas", "1", "--time-scale", "0",
-                          "--results", results.prefix], capture_output=True, text=True)
-    assert run.returncode == 0, run.stdout + run.stderr
-    res = results.report()["result"]
-    names = [n for n, _ in cols]
-    idx = sorted(names.index(c) for c in columns)
-    runs = [r for r in fmt._column_runs(columns)]
-    assert [c for a, b in runs for c in range(a, b + 1)] == idx
-    want, groups = 0, 0
-    for f in sorted((tmp_path / "r" / "d").glob("*.parquet")):
-        md = pq.ParquetFile(f).metadata
-        want += min(64 * KiB, f.stat().st_size)
-        for r in range(md.num_row_groups):
-            rg = md.row_group(r)
-            for a, b in runs:
-                first, last = rg.column(a), rg.column(b)
-                want += last.data_page_offset + last.total_compressed_size - first.data_page_offset
-        groups += md.num_row_groups
-    assert groups == 8   # whole row groups (a short last one is brief item 31)
-    assert res["bytes_read"] == want
-    assert res["by_kind"] == {"open": 2, "fstat": 4, "read": 2 + groups * len(runs), "fadvise": groups * len(runs), "close": 2}
+    dry = subprocess.run([RUNNER, "dry-run", ast_file, "--replicas", "1", "--emit-trace", tmp_path / "plan"], capture_output=True, text=True)
+    assert dry.returncode == 0, dry.stderr
+    plan = [json.loads(line) for line in (tmp_path / "plan").read_text().splitlines()]
+    advised, read = ([(o.get("offset", 0), o["len"]) for o in plan if o.get("op") == op] for op in ("fadvise", "read"))
+    file = _Reads(tmp_path / "r" / "d" / "0.parquet")
+    reader = pq.ParquetFile(pa.PythonFile(file, mode="r"), pre_buffer=True)
+    footer = len(file.got)
+    for _ in reader.iter_batches(columns=columns):
+        pass
+    assert read[:footer] == file.got[:footer]
+    assert sorted(read[footer:]) == sorted(advised) == sorted(file.got[footer:])
+    assert len(advised) == ranges
 
 
 @needs_runner
@@ -666,7 +701,7 @@ def test_a_writer_that_drifts_from_its_framing_is_refused(monkeypatch):
 def test_a_parquet_projection_names_columns_of_the_class(columns, why):
     fmt = formats.parquet(columns=(("image", "binary"), ("label", "int64"), ("a", "int32")))
     with pytest.raises(BuildError, match=re.escape(f"parquet: {why} columns ['image', 'label', 'a']")):
-        fmt._column_runs(columns)
+        fmt._segments(columns)
 
 
 def _unfinish(root, ranges, delete=(), shorten=()):

@@ -996,3 +996,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** The next conversation was taken past the end of the list
 - **Fix:** It says how many the dataset has and what to ask less of
 - **Evidence:** The test failed before (IndexError), passes after; 130 kit tests passed
+
+## 86. A Parquet projection planned reads pyarrow does not make
+
+- **Where:** builder/aeiou/formats.py, Parquet.read_all
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract: an
+  abstract of parquet().read_all(columns=...) compared with the reads pyarrow makes of the file.
+- **Defect:** Pyarrow reads ranges at most 8 KiB apart as one, within a row group and from one
+  group to the next. The builder planned one range for each run of adjacent columns in every
+  group: 10 or 20 reads where pyarrow makes 1.
+- **Fix:** The ranges are worked out by pyarrow's rule from the framing, at the mean sample
+  size, and pyarrow's two limits are checked against the installed library.
+- **Evidence:** Ten projections held to the reads pyarrow itself makes: 7 failed before, all
+  pass after; 17 further shapes compared by hand, all the same reads. test_formats.py passes.
+  The one committed user reads every column, and its AST is unchanged.
