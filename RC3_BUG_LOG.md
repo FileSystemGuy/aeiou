@@ -975,3 +975,11 @@ user has accepted it.
 - **Defect:** A traceback in place of the refusal.
 - **Fix:** Passed by there; the handle's own refusal stands.
 - **Evidence:** KeyError before, the refusal after.
+
+## 102. The runner said an `answered` body had no answering op when a group in it held one
+
+- **Where:** `validate.rs`.
+- **Found by:** The same.
+- **Defect:** It looked in the body's first level only; a false line beside true ones.
+- **Fix:** It looks in every body.
+- **Evidence:** One case, false before, gone after.

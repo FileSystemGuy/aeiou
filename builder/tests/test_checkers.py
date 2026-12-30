@@ -195,6 +195,11 @@ CASES = {
                           f"{A}/open/flags: open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache"),
     "until_eof of an object of an unknown namespace": (body({"let": {"name": "f", "value": obj("zz")}}, {"read": {"file": {"ref": "f"}, "len": 4, "repeat": "until_eof"}}),
                                                        f"{A}/let/value: unknown namespace `zz`"),
+    # the refusal of a statement an `answered` body may not hold, and no word that it answers nothing (RC3)
+    "a measured group in an answered": (body({"timeline": {"name": "tl", "order": "run", "workers": [{"name": "w", "lanes": 1, "staging": 0}], "body": [{"group": {"name": "g", "measure": "g", "body": [
+        {"answered": {"index": "q", "count": 2, "workers": "w", "bind": "got", "body": [
+            {"group": {"name": "h", "measure": "h", "body": [{"stat": {"file": obj("o"), "expect": ["ENOENT"]}}]}}]}}]}}]}}),
+                                        f"{A}/timeline/body/0/group/body/0/answered/body/0: a `group` in an `answered` body, which only issues its ops on a worker lane (V39)"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),

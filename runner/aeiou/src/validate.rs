@@ -707,7 +707,10 @@ pub fn expects(nodes: &[Node]) -> BTreeSet<&str> {
             out.extend(e.iter().map(String::as_str));
         }
         match n {
-            Node::Loop { body, .. } | Node::Phase { body, .. } => out.extend(expects(body)),
+            // a `parallel`, a measured group, or another kind an answering body may not hold is
+            // refused for itself, never as a body with no answering op (RC3)
+            Node::Loop { body, .. } | Node::Phase { body, .. } | Node::Parallel { body, .. } | Node::Loader { body, .. } | Node::Submit { body, .. }
+            | Node::Answered { body, .. } | Node::Span { body, .. } | Node::Timeline { body, .. } => out.extend(expects(body)),
             Node::Cond { then, otherwise, .. } => {
                 out.extend(expects(then));
                 if let Some(b) = otherwise {
