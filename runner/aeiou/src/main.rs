@@ -1485,7 +1485,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     *server = match &coordinator {
         Some(addr) if early && rank == 0 => {
             let s = Server::start_held(addr, ranks)?;
-            writeln!(stdout(), "coordinator listening on {}", s.addr)?;
+            writeln!(stdout(), "{}", s.listening())?;
             Some(s)
         }
         _ => None,
@@ -1619,7 +1619,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
         *server = match &coordinator {
             Some(addr) if ranks > 1 && rank == 0 => {
                 let s = Server::start(addr, ranks)?;
-                writeln!(out, "coordinator listening on {}", s.addr)?;
+                writeln!(out, "{}", s.listening())?;
                 out.flush()?;
                 Some(s)
             }
@@ -2438,7 +2438,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 None => serde_json::Value::Null,
             };
             s.welcome(given);
-            writeln!(out, "coordinator listening on {}", s.addr)?;
+            writeln!(out, "{}", s.listening())?;
             out.flush()?;
             Some(s)
         }

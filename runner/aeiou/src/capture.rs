@@ -1498,6 +1498,10 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     if o.ranks > 1 {
         let addr = o.coordinator.as_deref().expect("checked");
         let server = if o.rank == 0 { Some(Server::start(addr, o.ranks)?) } else { None };
+        // a port open to every network is said
+        if let Some(s) = server.iter().find(|s| s.addr.ip().is_unspecified()) {
+            say(&s.listening());
+        }
         let identity = json!({(crate::coord::VERSION): env!("CARGO_PKG_VERSION"), "capture_id": o.capture_id, "check": o.check_only});
         for c in checks.iter_mut() {
             c.node = Some(format!("rank {} ({host})", o.rank));

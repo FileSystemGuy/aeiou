@@ -1,0 +1,25 @@
+# Release-candidate 5 review: bug log
+
+Append-only. One entry per bug, written only once its fix is verified (a test that fails
+without the fix and passes with it, or the command output before and after), and committed and
+pushed together with that fix.
+The fourth round of the big polishing step, started at 057669cb (v0.10.1, 2026-12-30), after
+rounds 1 to 3 (`RC2_BUG_LOG.md`, `RC3_BUG_LOG.md`, `RC4_BUG_LOG.md`); `aeiou-datagen`, the
+deprecated Python writer, is out of scope except where other code depends on it. Each entry:
+where, how it was found, what was wrong, the fix, and the evidence, so the work can be replayed.
+A fix that moves a published number is not here until the user has accepted it.
+
+## 1. A rank 0 whose own name is loopback to itself listened where no other host is
+
+- **Where:** runner/aeiou/src/coord.rs (listen, listen_everywhere, Server::listening), main.rs,
+  capture.rs; builder/aeiou/coord.py (_listen)
+- **Found by:** Review: a run on this machine, whose /etc/hosts has Debian's 127.0.1.1 line,
+  rank 1 connecting by the machine's other address
+- **Defect:** Rank 0 bound the first address its own name gave, 127.0.1.1, and every other host
+  was refused for 120 s.
+- **Fix:** A name that is a loopback address on rank 0's host is listened on at every address,
+  IPv4's and IPv6's, and the line printed says so; an address, or localhost, is taken as given;
+  a port in use is still refused. The pages say what is open and that the protocol has no
+  authentication. The Python coordinator too.
+- **Evidence:** Before: listening on 127.0.1.1, both ranks exit 1 at 120 s. After: both exit 0
+  in 1.7 s, rank 1 through 172.19.32.200. New unit tests in coord.rs and test_coord.py pass.

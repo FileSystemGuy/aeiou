@@ -1914,7 +1914,13 @@ building it is `DESIGN_REVIEW.md` §3.25.
 
 - **Topology and wire.** Rank 0 runs the coordinator in-process (`coord::Server`) and
   connects to it like every other host (`coord::Tcp`). Blocking `std::net`, one reader
-  thread per socket, frames of a big-endian `u32` length and a JSON body. Hosts may take up
+  thread per socket, frames of a big-endian `u32` length and a JSON body. Rank 0 listens on the
+  address given, but on every address of its host, IPv4's and IPv6's, where the name given is a
+  loopback address there (2026-12-30, RC5: Debian's installer and cloud-init write
+  `127.0.1.1 NAME` for the host's own name, and no other host could connect); its line says which.
+  The protocol has no authentication, so that port is then open to whoever reaches the host while
+  the run lasts, who could fail the run, not read or write a file; an address in place of the name
+  (`--coordinator 10.0.0.1:7311`) or `localhost` is listened on alone. Hosts may take up
   to 120 s to connect, each trying every address the coordinator's name gives in turn
   (2026-12-29, RC3: only the first, which may be the AAAA record of a rank 0 bound to its A); a peer silent for 30 s is dead and the run aborts on every host. Each
   side sends a heartbeat on a connection once it has sent nothing on it for 5 s, whatever it

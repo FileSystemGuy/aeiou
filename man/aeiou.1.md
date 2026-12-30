@@ -541,7 +541,10 @@ turns it off, and the last one on the line wins.
 - **--coordinator** *HOST:PORT*
 
   With `--ranks` above 1, required: the coordinator's address. Rank 0 listens on it
-  (in-process); every rank connects to it. *Layered.*
+  (in-process); every rank connects to it. Where a name given
+  is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
+  address of its host, so that the others find it, and says so: the port has no authentication, and is
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. *Layered.*
 
 **Resume**
 
@@ -762,7 +765,10 @@ turns it off, and the last one on the line wins.
 - **--coordinator** *HOST:PORT*
 
   With `--ranks` above 1: the coordinator's address. Rank 0 listens on it, in-process;
-  every rank connects to it. *Layered.*
+  every rank connects to it. Where a name given
+  is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
+  address of its host, so that the others find it, and says so: the port has no authentication, and is
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. *Layered.*
 - **--rank-rotate** *K*
 
   Run the GPU range of rank `(rank + K) mod ranks`, so each host reads what another wrote.

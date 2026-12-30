@@ -15,6 +15,7 @@ rank 0 sends. A host silent for `DEAD_AFTER` is gone, and a failure anywhere sto
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
@@ -154,6 +155,24 @@ def _split(addr: str) -> tuple:
     return host.strip("[]") or "0.0.0.0", int(port)
 
 
+def _listen(addr: str) -> socket.socket:
+    """The socket rank 0 listens on for `addr`: every address when a name is a loopback address on
+    this host alone (Debian's `127.0.1.1 NAME`), as `coord.rs`'s `listen` (RC5)."""
+    host, port = _split(addr)
+    low = host.rstrip(".").lower()
+    try:
+        ipaddress.ip_address(low)
+        itself = True
+    except ValueError:
+        itself = low.endswith(".localhost") or low in ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback")
+    if not itself:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if any(ipaddress.ip_address(a[4][0].split("%")[0]).is_loopback for a in found):
+            both = socket.has_dualstack_ipv6()
+            return socket.create_server(("", port), family=socket.AF_INET6 if both else socket.AF_INET, dualstack_ipv6=both)
+    return socket.create_server((host, port), reuse_port=False)
+
+
 # ---------------------------------------------------------------- the client
 
 class Client:
@@ -283,7 +302,7 @@ class Server:
         self.finished = False
         self.closed = 0
         try:
-            self.listener = socket.create_server(_split(addr), reuse_port=False)
+            self.listener = _listen(addr)
         except OSError as e:
             raise BuildError(f"coordinator: binding {addr}: {e}") from None
         self.addr = "%s:%d" % self.listener.getsockname()[:2]

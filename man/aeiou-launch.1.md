@@ -21,7 +21,9 @@ the `aeiou run`, `aeiou datagen`, `aeiou-datagen`, or `aeiou-trace capture` comm
 host named, rank 0 first, appending `--ranks`, `--rank`, and `--coordinator` to each: the *i*-th host is rank
 *i*, and `HOST0:PORT` is the coordinator address rank 0 listens on and every rank connects
 to, so the first host must be reachable from the others under that name. A host may be written
-`user@host`, as **ssh**(1) takes it; the login is no part of the coordinator's address. Each host's output
+`user@host`, as **ssh**(1) takes it; the login is no part of the coordinator's address. The first host's name may
+be a loopback address on that host itself (`127.0.1.1` in Debian's `/etc/hosts`): rank 0 then listens on every
+address of the host, with no authentication, for as long as the command lasts (**aeiou**(1), `--coordinator`). Each host's output
 is prefixed with its rank and host, a line at a time as it arrives, every line whole even when
 the output is a file or a pipe. The exit status is non-zero if any rank's is.
 

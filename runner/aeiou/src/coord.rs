@@ -1007,6 +1007,52 @@ fn resolve(addr: &str) -> Result<Vec<SocketAddr>> {
     Ok(all)
 }
 
+/// Whether the host of `addr` (HOST:PORT) is one that means this machine alone: an address, which
+/// is listened on as given, or `localhost`.
+fn means_itself(addr: &str) -> bool {
+    let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h).trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
+    host.parse::<std::net::IpAddr>().is_ok() || host.ends_with(".localhost") || matches!(host.as_str(), "localhost" | "localhost.localdomain" | "ip6-localhost" | "ip6-loopback")
+}
+
+/// The socket rank 0 listens on for `addr`, `at` as this host resolves it, and whether it is every
+/// address of the host. A host's own name is often a loopback address to itself alone (Debian's
+/// installer and cloud-init write `127.0.1.1 NAME` in /etc/hosts), where no other host would find
+/// rank 0 (RC5: they tried for `CONNECT_WINDOW`); an address or `localhost` is taken as it is said.
+fn listen(addr: &str, at: &[SocketAddr]) -> Result<(TcpListener, bool)> {
+    match at.iter().find(|a| a.ip().is_loopback()) {
+        Some(a) if !means_itself(addr) => Ok((listen_everywhere(a.port())?, true)),
+        _ => Ok((TcpListener::bind(at)?, false)),
+    }
+}
+
+/// Listen at `port` on every address, IPv4's and IPv6's, or IPv4's where there is no IPv6. A port
+/// in use is an error, never a reason to try the other.
+fn listen_everywhere(port: u16) -> std::io::Result<TcpListener> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let check = |r: libc::c_int| if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(r) };
+    let both = || -> std::io::Result<TcpListener> {
+        // SAFETY: plain socket calls; the descriptor is owned from the start
+        unsafe {
+            let s = OwnedFd::from_raw_fd(check(libc::socket(libc::AF_INET6, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0))?);
+            // IPv4 too whatever net.ipv6.bindv6only says, and the address again after a run just ended
+            for (level, name, v) in [(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0), (libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)] {
+                let v: libc::c_int = v;
+                check(libc::setsockopt(s.as_raw_fd(), level, name, &v as *const _ as *const libc::c_void, size_of::<libc::c_int>() as libc::socklen_t))?;
+            }
+            let mut a: libc::sockaddr_in6 = std::mem::zeroed();
+            a.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            a.sin6_port = port.to_be();
+            check(libc::bind(s.as_raw_fd(), &a as *const _ as *const libc::sockaddr, size_of::<libc::sockaddr_in6>() as libc::socklen_t))?;
+            check(libc::listen(s.as_raw_fd(), 1024))?;
+            Ok(TcpListener::from(s))
+        }
+    };
+    match both() {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EAFNOSUPPORT | libc::EADDRNOTAVAIL)) => TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)),
+        r => r,
+    }
+}
+
 /// A connection to the first of `addrs` that takes one, each tried in turn until `window` is up:
 /// a name with both AAAA and A records may give first the one the coordinator is not on (RC3).
 fn dial(addrs: &[SocketAddr], window: Duration) -> Result<(TcpStream, SocketAddr)> {
@@ -1141,6 +1187,8 @@ impl ServerState {
 pub struct Server {
     st: Arc<ServerState>,
     pub addr: SocketAddr,
+    /// The name given, when it is this host's loopback here and every address is listened on.
+    wide: Option<String>,
     /// When the connect window ends.
     until: Instant,
 }
@@ -1156,7 +1204,7 @@ impl Server {
     /// `stop` refuses them all): rank 0 listens before it reads what only it reads, so a
     /// failure there reaches every host.
     pub fn start_held(addr: &str, ranks: i64) -> Result<Server> {
-        let listener = TcpListener::bind(addr).with_context(|| format!("coordinator: binding {addr}"))?;
+        let (listener, wide) = listen(addr, &resolve(addr)?).with_context(|| format!("coordinator: binding {addr}"))?;
         let bound = listener.local_addr()?;
         listener.set_nonblocking(true)?;
         let st = Arc::new(ServerState { ranks, m: Mutex::new(SState::default()), cv: Condvar::new() });
@@ -1167,7 +1215,15 @@ impl Server {
                 .spawn(move || counted(|| accept_loop(st, listener, ranks)))
                 .map_err(|e| crate::run::refused_thread("the coordinator", e))?;
         }
-        Ok(Server { st, addr: bound, until: Instant::now() + CONNECT_WINDOW })
+        Ok(Server { st, addr: bound, wide: wide.then(|| addr.rsplit_once(':').map_or(addr, |(h, _)| h).to_string()), until: Instant::now() + CONNECT_WINDOW })
+    }
+
+    /// Where rank 0 listens, as it is printed.
+    pub fn listening(&self) -> String {
+        match &self.wide {
+            None => format!("coordinator listening on {}", self.addr),
+            Some(name) => format!("coordinator listening on every address of this host, port {}: `{name}` is a loopback address here, which no other host reaches", self.addr.port()),
+        }
     }
 
     /// Give every rank `v` with `Welcome`, releasing those waiting for it.
@@ -1521,6 +1577,8 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
         }
         match listener.accept() {
             Ok((stream, peer)) => {
+                // an IPv4 host as itself on a socket of both families
+                let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
                 let of = st.clone();
                 let started = std::thread::Builder::new().name(format!("coord-{peer}")).spawn(move || counted(|| serve(of, stream, peer)));
                 if let Err(e) = started {
@@ -1877,5 +1935,41 @@ mod tests {
         drop(l);
         let e = format!("{:#}", dial(&[refused, there], window).unwrap_err());
         assert!(e.contains(&refused.to_string()) && e.contains(&there.to_string()) && e.contains("gave up after 600ms"), "{e}");
+    }
+
+    /// A host whose own name is a loopback address to itself (Debian's `127.0.1.1 NAME`) is reached
+    /// by its other addresses, IPv4's and IPv6's; an address or `localhost` is listened on as given,
+    /// and a port another run holds is refused either way (RC5).
+    #[test]
+    fn a_name_that_is_loopback_here_is_listened_on_everywhere() {
+        let at = |a: &str, p: u16| vec![SocketAddr::new(a.parse().unwrap(), p)];
+        let (l, wide) = listen("node1:0", &at("127.0.1.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(wide && l.local_addr().unwrap().ip().is_unspecified(), "{l:?}");
+        // 127.0.0.9 stands for the address the other hosts have of it
+        for a in ["127.0.0.9", "127.0.1.1"] {
+            TcpStream::connect((a, port)).unwrap_or_else(|e| panic!("{a}: {e}"));
+        }
+        if TcpListener::bind("[::1]:0").is_ok() {
+            TcpStream::connect(("::1", port)).unwrap();
+        }
+        // the port is this run's, to a second one of either kind
+        for (name, a) in [("node1", "127.0.1.1"), ("127.0.0.1", "127.0.0.1")] {
+            let e = listen(&format!("{name}:{port}"), &at(a, port)).err().expect("in use");
+            assert_eq!(e.downcast_ref::<std::io::Error>().map(|e| e.kind()), Some(std::io::ErrorKind::AddrInUse), "{e:#}");
+        }
+        // and one that holds the loopback address alone keeps a wide one off
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = held.local_addr().unwrap().port();
+        assert!(listen(&format!("node1:{p}"), &at("127.0.1.1", p)).is_err());
+        for (name, a) in [("localhost:0", "127.0.0.1"), ("127.0.1.1:0", "127.0.1.1"), ("LOCALHOST.:0", "127.0.0.1")] {
+            let (l, wide) = listen(name, &at(a, 0)).unwrap();
+            assert!(!wide && l.local_addr().unwrap().ip() == at(a, 0)[0].ip(), "{name}: {l:?}");
+        }
+        let wide = Server { st: Server::start("127.0.0.1:0", 1).unwrap().st.clone(), addr: "0.0.0.0:7311".parse().unwrap(), wide: Some("node1".into()), until: Instant::now() };
+        assert_eq!(wide.listening(), "coordinator listening on every address of this host, port 7311: `node1` is a loopback address here, which no other host reaches");
+        assert!(means_itself("[::1]:7311") && !means_itself("node1.localdomain:7311"));
+        let s = Server::start("127.0.0.1:0", 2).unwrap();
+        assert_eq!(s.listening(), format!("coordinator listening on {}", s.addr));
     }
 }

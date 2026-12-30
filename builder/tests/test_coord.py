@@ -398,3 +398,18 @@ def test_host_facts_without_proc_or_cgroups(monkeypatch):
     monkeypatch.setattr(pathlib.Path, "read_text", lambda self, *a, **k: limits[str(self)])   # the walk reads these three alone
     f = coord.host_facts()
     assert f["memory"] is None and f["cgroup_memory_max"] == 4096
+
+
+def test_a_name_that_is_loopback_here_is_listened_on_everywhere(monkeypatch):
+    """Where /etc/hosts gives a host's own name as 127.0.1.1 (Debian), the other hosts, who know it
+    by another address, reach rank 0; an address and `localhost` are listened on as given (RC5)."""
+    real = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda h, *a, **k: real("127.0.1.1" if h == "node1" else h, *a, **k))
+    with coord._listen("node1:0") as s:
+        port = s.getsockname()[1]
+        socket.create_connection(("127.0.0.9", port), 5).close()  # stands for its other address
+        with pytest.raises(OSError):
+            coord._listen(f"node1:{port}")
+    for name in ("127.0.0.1", "localhost"):
+        with coord._listen(f"{name}:0") as s:
+            assert s.getsockname()[0] == "127.0.0.1"
