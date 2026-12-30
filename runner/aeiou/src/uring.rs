@@ -242,9 +242,58 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
 
 // ---------------------------------------------------------------- buffers
 
+/// A buffer a `Pool` hands out.
+pub(crate) trait Buffer: Sized {
+    /// One of `size` bytes, a multiple of `ALIGN`, faulted in.
+    fn take(size: usize) -> std::io::Result<Self>;
+    fn size(&self) -> usize;
+    fn give_back(self);
+}
+
+/// Page-aligned memory the kernel reads into and writes from. Dropped with an op in flight it is
+/// left as it is, for the kernel may still write there.
 pub(crate) struct Chunk {
     pub(crate) ptr: *mut u8,
     size: usize,
+}
+
+impl Buffer for Chunk {
+    fn take(size: usize) -> std::io::Result<Self> {
+        let layout = std::alloc::Layout::from_size_align(size, ALIGN).map_err(|_| crate::run::alloc_failed(size))?;
+        // SAFETY: `size` is a multiple of `ALIGN` above 0 (`Pool::get`)
+        let ptr = unsafe { std::alloc::alloc(layout) };
+        if ptr.is_null() {
+            return Err(crate::run::alloc_failed(size));
+        }
+        crate::run::prefault(ptr, size);
+        Ok(Chunk { ptr, size })
+    }
+
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    fn give_back(self) {
+        // SAFETY: allocated in `take` with this layout, and in no op's hands
+        unsafe { std::alloc::dealloc(self.ptr, std::alloc::Layout::from_size_align(self.size, ALIGN).unwrap()) };
+    }
+}
+
+/// What the object engine reads into: owned by the op while it is in flight, whose future may
+/// outlive the loop.
+impl Buffer for Vec<u8> {
+    fn take(size: usize) -> std::io::Result<Self> {
+        let mut v = Vec::new();
+        v.try_reserve_exact(size).map_err(|_| crate::run::alloc_failed(size))?;
+        v.resize(size, 0);
+        Ok(v)
+    }
+
+    fn size(&self) -> usize {
+        self.len()
+    }
+
+    fn give_back(self) {}
 }
 
 /// Aligned buffers, one per op in flight. A freed chunk goes behind the others of its size and
@@ -253,63 +302,57 @@ pub(crate) struct Chunk {
 /// smallest free chunk that holds it, and where none does, free chunks are given back until the
 /// pool is under its target again: it holds the target and the ops in flight, whatever their
 /// sizes (2026-12-29, RC2: a chunk served its own size alone and was never given back).
-pub(crate) struct Pool {
+pub(crate) struct Pool<B: Buffer = Chunk> {
     /// By size, each size's in the order they were freed; no size without a chunk.
-    free: BTreeMap<usize, VecDeque<*mut u8>>,
+    free: BTreeMap<usize, VecDeque<B>>,
     total: usize,
     target: usize,
 }
 
-impl Pool {
+impl<B: Buffer> Pool<B> {
     pub(crate) fn new(target: usize) -> Self {
         Pool { free: BTreeMap::new(), total: 0, target }
     }
 
-    pub(crate) fn get(&mut self, len: usize) -> std::io::Result<Chunk> {
+    pub(crate) fn get(&mut self, len: usize) -> std::io::Result<B> {
         let size = (len.max(1) + ALIGN - 1) / ALIGN * ALIGN;
         if self.total >= self.target {
             if let Some((&size, q)) = self.free.range_mut(size..).next() {
-                let ptr = q.pop_front().expect("no size without a chunk");
+                let c = q.pop_front().expect("no size without a chunk");
                 if q.is_empty() {
                     self.free.remove(&size);
                 }
-                return Ok(Chunk { ptr, size });
+                return Ok(c);
             }
             while self.total >= self.target {
                 let Some(mut e) = self.free.first_entry() else { break };
-                let size = *e.key();
-                let ptr = e.get_mut().pop_front().expect("no size without a chunk");
+                let c = e.get_mut().pop_front().expect("no size without a chunk");
                 if e.get().is_empty() {
                     e.remove();
                 }
-                self.release(ptr, size);
+                self.lost(c.size());
+                c.give_back();
             }
         }
-        let layout = std::alloc::Layout::from_size_align(size, ALIGN).map_err(|_| crate::run::alloc_failed(size))?;
-        let ptr = unsafe { std::alloc::alloc(layout) };
-        if ptr.is_null() {
-            return Err(crate::run::alloc_failed(size));
-        }
-        crate::run::prefault(ptr, size);
+        let c = B::take(size)?;
         self.total += size;
-        Ok(Chunk { ptr, size })
+        Ok(c)
     }
 
-    pub(crate) fn put(&mut self, c: Chunk) {
-        self.free.entry(c.size).or_default().push_back(c.ptr);
+    pub(crate) fn put(&mut self, c: B) {
+        self.free.entry(c.size()).or_default().push_back(c);
     }
 
-    fn release(&mut self, ptr: *mut u8, size: usize) {
+    /// `size` bytes this pool handed out are gone, and do not come back by `put`.
+    fn lost(&mut self, size: usize) {
         self.total -= size;
-        // SAFETY: a chunk of this pool, allocated with this layout, and in no op's hands
-        unsafe { std::alloc::dealloc(ptr, std::alloc::Layout::from_size_align(size, ALIGN).unwrap()) };
     }
 }
 
-impl Drop for Pool {
+impl<B: Buffer> Drop for Pool<B> {
     fn drop(&mut self) {
-        while let Some((size, q)) = self.free.pop_first() {
-            q.into_iter().for_each(|ptr| self.release(ptr, size));
+        while let Some((_, q)) = self.free.pop_first() {
+            q.into_iter().for_each(B::give_back);
         }
     }
 }
@@ -997,7 +1040,8 @@ enum Completion {
 /// loop's eventfd, which the loop keeps a read posted on (as for a barrier's release) while
 /// any is in flight. The loop then settles each answer on its own thread, so the actor's
 /// state is never touched by a worker. A read's buffer is owned by the op while it is in
-/// flight, from a FIFO of buffers that grows to `--buffer-mib` as the engine's pool does.
+/// flight, from a pool of the engine's kind (`Pool`; 2026-12-30, RC5: a FIFO, whose small buffers
+/// each grew in turn to the largest read, and none was given back).
 /// A loop that ends with ops in flight (the run failed) cancels them and waits, a bounded
 /// while, for the aborts of the uploads they held (`Drop`): the process would otherwise exit
 /// first and leave their parts on the store.
@@ -1007,9 +1051,7 @@ struct Objects {
     in_flight: usize,
     /// The ops in flight, by task.
     spawned: Vec<(usize, crate::object::Spawned)>,
-    free: VecDeque<Vec<u8>>,
-    total: usize,
-    target: usize,
+    pool: Pool<Vec<u8>>,
 }
 
 impl Drop for Objects {
@@ -1026,33 +1068,29 @@ impl Drop for Objects {
 
 impl Objects {
     fn new(efd: Arc<OwnedFd>, target: usize) -> Self {
-        Objects { done: Arc::new(Mutex::new(Vec::new())), efd, in_flight: 0, spawned: Vec::new(), free: VecDeque::new(), total: 0, target }
-    }
-
-    fn buffer(&mut self, len: usize) -> Vec<u8> {
-        if self.total >= self.target {
-            if let Some(mut v) = self.free.pop_front() {
-                if v.len() < len {
-                    v.resize(len, 0);
-                }
-                return v;
-            }
-        }
-        self.total += len;
-        let mut v = vec![0u8; len];
-        crate::run::prefault(v.as_mut_ptr(), len);
-        v
+        Objects { done: Arc::new(Mutex::new(Vec::new())), efd, in_flight: 0, spawned: Vec::new(), pool: Pool::new(target) }
     }
 
     fn issue(&mut self, sh: &Shared, t: &mut TaskIo, op: &Op, store: &Arc<crate::object::Store>, rest: String) -> Issued {
         use crate::object::{Sink, Step};
         // the buffer is the runner's, taken before the op's clock starts
-        let sink = (op.kind == OpKind::Read).then(|| Sink::Owned(self.buffer(op.issue_len() as usize), op.issue_len() as usize));
+        let (mut sink, mut held) = (None, 0);
+        if op.kind == OpKind::Read {
+            let len = op.issue_len() as usize;
+            match self.pool.get(len) {
+                Ok(v) => (held, sink) = (v.len(), Some(Sink::Owned(v, len))),
+                Err(e) => return Issued::Done(Err(e), 0),
+            }
+        }
         // and a write's bytes made, as on POSIX (`run::issue_timed`)
         let made = (op.kind == OpKind::Write).then(|| crate::object::make(&mut t.a, op));
         t.started = Instant::now();
         match crate::object::start(store, rest, sh, &mut t.a, op, sink, made) {
-            Step::Done(r) => Issued::Done(r, t.started.elapsed().as_nanos() as u64),
+            // a read answered without a request took its buffer with it
+            Step::Done(r) => {
+                self.pool.lost(held);
+                Issued::Done(r, t.started.elapsed().as_nanos() as u64)
+            }
             Step::Send(f) => {
                 let (done, efd, id) = (self.done.clone(), self.efd.clone(), t.id);
                 let spawned = crate::object::spawn(
@@ -1066,7 +1104,10 @@ impl Objects {
                 );
                 let spawned = match spawned {
                     Ok(s) => s,
-                    Err(e) => return Issued::Done(Err(e), t.started.elapsed().as_nanos() as u64),
+                    Err(e) => {
+                        self.pool.lost(held);
+                        return Issued::Done(Err(e), t.started.elapsed().as_nanos() as u64);
+                    }
                 };
                 self.spawned.push((id, spawned));
                 self.in_flight += 1;
@@ -1086,7 +1127,7 @@ impl Objects {
     fn settle(&mut self, t: &mut TaskIo, op: &Op, answer: crate::object::Answer) -> std::io::Result<i64> {
         let (r, buf) = crate::object::settle(&mut t.a, op, answer);
         if let Some(v) = buf {
-            self.free.push_back(v);
+            self.pool.put(v);
         }
         r
     }
@@ -2917,7 +2958,7 @@ mod tests {
     fn a_pool_of_many_sizes_stays_at_its_target() {
         let (target, base) = (1usize << 20, 256usize << 10);
         for up in [true, false] {
-            let mut p = Pool::new(target);
+            let mut p: Pool = Pool::new(target);
             for j in 0..400usize {
                 let len = base + 4096 * if up { j } else { 399 - j };
                 let c = p.get(len).unwrap();
@@ -2927,7 +2968,7 @@ mod tests {
             }
         }
         // ops in flight are never freed under them, and what they hold is given back after
-        let mut p = Pool::new(target);
+        let mut p: Pool = Pool::new(target);
         let held: Vec<_> = (0..8).map(|j| p.get(base + 4096 * j).unwrap()).collect();
         assert!(p.total >= 8 * base);
         held.into_iter().for_each(|c| p.put(c));
@@ -2935,7 +2976,7 @@ mod tests {
         assert!(p.total <= target + c.size, "{} bytes held", p.total);
         p.put(c);
         // one size: every chunk of the target used in turn before one is used again
-        let mut p = Pool::new(target);
+        let mut p: Pool = Pool::new(target);
         let mut seen: Vec<*mut u8> = Vec::new();
         for _ in 0..8 {
             let c = p.get(base).unwrap();

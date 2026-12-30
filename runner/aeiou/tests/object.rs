@@ -1090,6 +1090,29 @@ fn a_store_throttling_is_retried_and_every_retry_reported() {
     assert!(curl(&m, "/bench/throttled/f0", &["-I"]).status.success());
 }
 
+/// Many small reads and then large ones hold `--buffer-mib` and the op in flight under `--s3 async`
+/// (RC5: a large read took the longest-free small buffer and grew it, so in time every small one
+/// was large: 256 of 4 MiB here, for one read in flight).
+#[test]
+fn small_reads_before_large_ones_leave_the_async_buffers_at_their_target() {
+    let m = minio("small_reads_before_large_ones_leave_the_async_buffers_at_their_target");
+    let dir = tmpdir("buffers");
+    let ast = dir.join("sizes.ast.json");
+    let f = serde_json::json!({"ref": "f"});
+    let reads = |index: &str, n: i64, len: i64| serde_json::json!({"loop": {"index": index, "to": n, "body": [{"read": {"file": f, "offset": 0, "len": len}}]}});
+    let doc = serde_json::json!({"ast": "0.36", "name": "sizes",
+        "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1, "protocol": "s3"}},
+        "actors": {"gpu": {"body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
+            {"open": {"file": f, "flags": ["WRONLY", "CREAT", "TRUNC"]}}, {"write": {"file": f, "len": 4 << 20}}, {"close": {"file": f}},
+            {"open": {"file": f, "flags": ["RDONLY"]}}, reads("i", 300, 4096), reads("j", 100, 4 << 20), {"close": {"file": f}}]}}});
+    std::fs::write(&ast, doc.to_string()).unwrap();
+    let res = crate::common::results("object", "buffers");
+    ok(&aeiou(Some(&m), &["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", "o=s3://bench/buffers", "--s3", "async", "--buffer-mib", "1", "--results", res.prefix().to_str().unwrap()]));
+    let rss = res.json()["result"]["counters"]["maxrss_bytes"].as_u64().unwrap();
+    assert!(rss < 250 << 20, "{} MiB resident for one read of 4 MiB in flight", rss >> 20);
+}
+
 /// The objects below `prefix/`: each key past the prefix, with its size and ETag (an MD5 of
 /// the bytes of an object sent in one PUT), the manifest left out.
 fn objects(m: &Minio, prefix: &str) -> std::collections::BTreeMap<String, (u64, String)> {

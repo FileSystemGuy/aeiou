@@ -3913,8 +3913,10 @@ keeps a read posted (the engine's own: a ring read, an AIO poll) while any objec
 flight, as it does for a barrier's release; the loop settles the queued answers on its own
 thread. Under a loop the workers build and sign the requests too, so `--object-threads`
 bounds the CPU the object ops get, as it would an asynchronous application's. A read's
-buffer is owned by its op while in flight: plain memory from a FIFO that grows to
-`--buffer-mib` as the ring's pool does (no alignment: no `O_DIRECT` on a socket). A write
+buffer is owned by its op while in flight: plain memory (no alignment: no `O_DIRECT` on a
+socket) from a pool of the ring's kind (§8: `--buffer-mib` a loop and the reads in flight;
+2026-12-30, RC5: a FIFO whose every small buffer grew in turn to the largest read, 1.2 GiB for
+300 reads of 4 MiB, one in flight, after 2,100 of 4 KiB). A write
 that fills no part, `open`, and the local ops complete inline on the loop. An upload is
 lent to the future while a part goes out, so a second op on it meanwhile (two actors writing
 one object at once, which V18's order from 0 could only meet by timing) is `EBUSY`, under

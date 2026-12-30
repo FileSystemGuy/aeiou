@@ -5389,7 +5389,7 @@ mod tests {
         assert_eq!(resident(r.ptr, 1 << 20), 256, "a first ring");
         r.ensure(32 << 20).unwrap();
         assert_eq!(resident(r.ptr, 32 << 20), 8192, "a grown ring");
-        let mut p = crate::uring::Pool::new(0);
+        let mut p: crate::uring::Pool = crate::uring::Pool::new(0);
         let c = p.get(16 << 20).unwrap();
         assert_eq!(resident(c.ptr, 16 << 20), 4096, "a pool chunk");
         p.put(c);

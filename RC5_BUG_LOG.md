@@ -536,3 +536,13 @@ A fix that moves a published number is not here until the user has accepted it.
   nothing made before it says so.
 - **Evidence:** trace::require_cold_samples_the_files_a_trace_reads failed before (exit 0) and
   passes.
+
+## 47. --s3 async loops held far more than --buffer-mib of read buffers
+
+- **Where:** runner/aeiou/src/uring.rs, run.rs; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC2 137)
+- **Defect:** A large read took the longest-free small buffer and grew it, uncounted, so in time
+  every buffer was as large as the largest read.
+- **Fix:** The POSIX loops' pool, which picks by size and keeps to its target, serves both.
+- **Evidence:** object::small_reads_before_large_ones_leave_the_async_buffers_at_their_target:
+  426 MiB resident before, under its bound of 250 MiB after, on MinIO.
