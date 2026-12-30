@@ -764,8 +764,9 @@ struct RunCmd {
     /// Fail if an input namespace was finished more than this many seconds ago.
     #[arg(long, allow_negative_numbers = true, value_name = "SECS", help_heading = "Checks")]
     max_gap: Option<f64>,
-    /// Fail if this host would read input objects it wrote itself, or if dataset pages are
-    /// in its page cache at the start (mincore over 256 sampled files per dataset).
+    /// Fail if this host would read input objects it wrote itself, or if pages of a dataset, an
+    /// input namespace, or a state are in its page cache at the start (mincore over 256
+    /// sampled files of each).
     #[arg(long = "[no-]require-cold", alias = "require-cold", overrides_with_all = ["require_cold", "no_require_cold"], help_heading = "Checks")]
     require_cold: bool,
     #[arg(long = "no-require-cold", hide = true, overrides_with_all = ["no_require_cold", "require_cold"])]

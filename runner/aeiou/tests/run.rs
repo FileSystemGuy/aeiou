@@ -727,7 +727,7 @@ fn residency_check_sees_the_page_cache_and_require_cold_refuses() {
     let fstype = aeiou::counters::MountSnapshot::for_path(&root).map(|m| m.fstype).unwrap_or_default();
     let r = cold::residency(model, &root).unwrap();
     assert_eq!(r.len(), 1);
-    assert_eq!((r[0].dataset.as_str(), r[0].files, r[0].of), ("train", 256, 300));
+    assert_eq!((r[0].dataset.as_str(), r[0].files, r[0].of), ("train", 256, Some(300)));
     assert!(r[0].pages > 256, "{r:?}");
     if fstype != "tmpfs" {
         // Datagen writes with `O_DIRECT`, so the client's cache stays cold, except that where

@@ -117,6 +117,37 @@ fn a_file_system_below_the_root_is_said_and_refused_the_results() {
     assert_eq!((&row["name"], &row["path"]), (&json!("namespace `kv`"), &json!(at.to_str().unwrap())), "{rep}");
 }
 
+/// `--require-cold` samples what a run reads and did not make: an input namespace whose files are
+/// in this host's page cache is refused whoever wrote them (RC4 review: only a manifest naming this
+/// host was, and the cold line said the flag given would have sampled).
+#[test]
+fn require_cold_samples_an_input_namespace() {
+    let dir = crate::common::tmpdir("results", "cold");
+    let ast = plain(&dir);
+    let root = dir.join("root");
+    let (code, _, err) = out(aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--root"]).arg(&root));
+    assert_eq!(code, Some(0), "{err}");
+    // written, says its manifest, by another host
+    let m = root.join("kv/.aeiou-namespace.json");
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&m).unwrap()).unwrap();
+    doc["ranks"][0]["host"] = json!("another");
+    std::fs::write(&m, doc.to_string()).unwrap();
+    let mut rd: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&ast).unwrap()).unwrap();
+    rd["namespaces"]["kv"]["input"] = json!(true);
+    rd["actors"]["gpu"]["body"] = json!([{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 1}}}}},
+        {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]);
+    let rast = dir.join("r.ast.json");
+    std::fs::write(&rast, rd.to_string()).unwrap();
+    assert_eq!(std::fs::read(root.join("kv/1")).unwrap().len(), 4096);
+    let run = |more: &[&str]| out(aeiou().arg("run").arg(&rast).args(["--replicas", "1", "--root"]).arg(&root).args(more));
+    let (code, text, err) = run(&["--require-cold"]);
+    assert_eq!(code, Some(1), "{text}\n{err}");
+    assert!(err.contains("namespace `kv`: 1 of 1 sampled pages (1 files) are in this host's page cache at the start (--require-cold)"), "{err}");
+    let (code, text, err) = run(&[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(text.contains("caches not dropped, residency not sampled (--require-cold or --drop-caches samples it)"), "{text}");
+}
+
 /// Two hosts: rank 0 makes the directory and gives it with its token; both hosts' verdicts are
 /// in rank 0's report. A host given --results when rank 0 was not, or not when rank 0 was, is
 /// refused: every host gives it or none does.

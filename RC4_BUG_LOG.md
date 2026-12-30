@@ -119,3 +119,13 @@ number is not here until the user has accepted it.
   directory are not followed.
 - **Evidence:** results_dir::a_file_system_below_the_root_is_said_and_refused_the_results:
   failed before, passes after.
+
+## 10. --require-cold did not look at input namespaces or states, and said it would have
+
+- **Where:** cold.rs, namespace_residency; --help, man, REFERENCE
+- **Found by:** An input namespace wholly in the page cache under --require-cold.
+- **Defect:** An input namespace was judged by the host names in its manifest alone.
+- **Fix:** The first 256 files its directories list are asked of mincore, as a dataset's sample
+  is, and a state's too.
+- **Evidence:** results_dir::require_cold_samples_an_input_namespace: failed before, passes
+  after.

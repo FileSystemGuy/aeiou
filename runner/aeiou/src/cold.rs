@@ -7,6 +7,9 @@
 //!   and returns its delegation). Root only; a failed write refuses the run. Recorded with
 //!   its duration and `Cached`, `dentry-state`, `inode-nr` before and after. Once, before
 //!   the gate; never inside a run.
+//! - What a run reads and did not make, an input namespace's files and a state's, is sampled the
+//!   same way, but its names are the plan's and no formula gives them: the first files a listing of
+//!   its directory gives, one read of a directory at a time (RC4).
 //! - The residency check, only with `--drop-caches` or `--require-cold` (it is the proof of
 //!   the one and the gate of the other; a plain run does not pay its opens, and on NFS the
 //!   report's server-read bytes already tell a warm run): [`SAMPLE_FILES`] files of every dataset,
@@ -83,19 +86,28 @@ pub struct DropRecord {
     pub after: CacheSizes,
 }
 
-/// One dataset's residency sample.
+/// One dataset's residency sample, or an input or state namespace's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Residency {
     pub dataset: String,
-    /// Files (or chunk objects) examined, of `of` in the dataset.
+    /// `dataset` is a namespace's name.
+    #[serde(default)]
+    pub namespace: bool,
+    /// Files (or chunk objects) examined, of `of` in the dataset; a namespace's are not counted.
     pub files: u64,
-    pub of: u64,
+    pub of: Option<u64>,
     /// Pages examined and, of those, in the page cache.
     pub pages: u64,
     pub resident: u64,
     /// Files picked whose residency the kernel does not tell this user (`told`), not in `files`.
     #[serde(default)]
     pub untold: u64,
+}
+
+impl Residency {
+    fn what(&self) -> String {
+        format!("{} `{}`", if self.namespace { "namespace" } else { "dataset" }, self.dataset)
+    }
 }
 
 /// One host's cold start: `Report::cold` holds one per host.
@@ -205,7 +217,7 @@ pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized
     for meta in &model.datasets {
         let files = meta.files().max(0);
         let n = files.min(SAMPLE_FILES);
-        let mut r = Residency { dataset: meta.name().to_string(), files: 0, of: files as u64, pages: 0, resident: 0, untold: 0 };
+        let mut r = Residency { dataset: meta.name().to_string(), of: Some(files as u64), ..Default::default() };
         for k in 0..n {
             // evenly spaced ids: a formula of (k, files), the same on every host
             let file = (k as i128 * files as i128 / n as i128) as i64;
@@ -228,6 +240,52 @@ pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized
         }
         out.push(r);
     }
+    out.extend(namespace_residency(model, root)?);
+    Ok(out)
+}
+
+/// The sample of every namespace the run reads and did not make (`input`, or a `state`), by root:
+/// up to `SAMPLE_FILES` files with bytes, as its directories list them.
+fn namespace_residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized)) -> Result<Vec<Residency>> {
+    let mut by_root: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+    for (name, n) in &model.ast.namespaces {
+        if n.input == Some(true) || n.state == Some(true) {
+            by_root.entry(crate::payload::namespace_root(model.ast, name)?).or_default().push(name);
+        }
+    }
+    let mut out = Vec::new();
+    for (rel, names) in by_root {
+        if root.object(&rel).is_some() {
+            continue;
+        }
+        let mut r = Residency { dataset: names.join(", "), namespace: true, ..Default::default() };
+        let mut dirs = vec![root.at(&rel)];
+        while let Some(d) = dirs.pop() {
+            // one that is gone or not to be read is the check of the input's to say
+            let Ok(list) = std::fs::read_dir(&d) else { continue };
+            for e in list {
+                if (r.files + r.untold) as i64 >= SAMPLE_FILES {
+                    dirs.clear();
+                    break;
+                }
+                let e = e.with_context(|| format!("residency check: listing {}", d.display()))?;
+                if e.file_name().as_encoded_bytes().starts_with(b".aeiou") {
+                    continue;
+                }
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => dirs.push(e.path()),
+                    Ok(t) if t.is_file() => {
+                        match file_residency(&e.path()).with_context(|| r.what())? {
+                            Some((pages, resident)) => (r.files, r.pages, r.resident) = (r.files + 1, r.pages + pages, r.resident + resident),
+                            None => r.untold += 1,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.push(r);
+    }
     Ok(out)
 }
 
@@ -239,8 +297,8 @@ pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
     if opts.require_cold {
         if let Some(r) = residency.iter().find(|r| r.resident > 0) {
             bail!(
-                "dataset `{}`: {} of {} sampled pages ({} files) are in this host's page cache at the start (--require-cold){}",
-                r.dataset,
+                "{}: {} of {} sampled pages ({} files) are in this host's page cache at the start (--require-cold){}",
+                r.what(),
                 r.resident,
                 r.pages,
                 r.files,
@@ -249,8 +307,8 @@ pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
         }
         if let Some(r) = residency.iter().find(|r| r.untold > 0) {
             bail!(
-                "dataset `{}`: the kernel does not tell this user whether pages of {} of its {} sampled files are in the page cache (`mincore` answers a file's owner, who may write it, or CAP_FOWNER), so --require-cold cannot be judged: run as the files' owner or as root, or without it, starting cold by --drop-caches or a remount",
-                r.dataset,
+                "{}: the kernel does not tell this user whether pages of {} of its {} sampled files are in the page cache (`mincore` answers a file's owner, who may write it, or CAP_FOWNER), so --require-cold cannot be judged: run as the files' owner or as root, or without it, starting cold by --drop-caches or a remount",
+                r.what(),
                 r.untold,
                 r.untold + r.files
             );
@@ -276,26 +334,27 @@ pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()
             d.before.inodes,
             d.after.inodes
         )?,
-        None => writeln!(out, "cold start {}: caches not dropped{}", c.host, if c.residency.is_empty() { ", dataset residency not sampled (--require-cold or --drop-caches samples it)" } else { "" })?,
+        None => writeln!(out, "cold start {}: caches not dropped{}", c.host, if c.residency.is_empty() { ", residency not sampled (--require-cold or --drop-caches samples it)" } else { "" })?,
     }
     for r in &c.residency {
         writeln!(
             out,
-            "cold start {}: dataset {}: {} of {} files sampled, {} of {} pages resident ({:.1} %)",
+            "cold start {}: {} {}: {}{} files sampled, {} of {} pages resident ({:.1} %)",
             c.host,
+            if r.namespace { "namespace" } else { "dataset" },
             r.dataset,
             r.files,
-            r.of,
+            r.of.map(|n| format!(" of {n}")).unwrap_or_default(),
             r.resident,
             r.pages,
             if r.pages > 0 { 100.0 * r.resident as f64 / r.pages as f64 } else { 0.0 }
         )?;
         if r.untold > 0 {
-            writeln!(out, "cold start {}: dataset {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, r.dataset, r.untold)?;
+            writeln!(out, "cold start {}: {} {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, if r.namespace { "namespace" } else { "dataset" }, r.dataset, r.untold)?;
         }
     }
     if c.residency.iter().any(|r| r.resident > 0) {
-        writeln!(out, "WARNING: dataset pages were in {}'s page cache after the drop; reads of them are not reads of the storage (--require-cold refuses)", c.host)?;
+        writeln!(out, "WARNING: pages of what the run reads were in {}'s page cache after the drop; reads of them are not reads of the storage (--require-cold refuses)", c.host)?;
     }
     Ok(())
 }
@@ -344,7 +403,7 @@ mod tests {
     fn mincore_is_believed_of_the_callers_own_files_and_those_it_may_write() {
         assert!(told(1000, 1000, false, false) && told(0, 1000, true, false) && told(0, 1000, false, true));
         assert!(!told(0, 1000, false, false) && !told(1000, 0, false, false));
-        let r = Residency { dataset: "d".into(), of: 9, untold: 4, ..Default::default() };
+        let r = Residency { dataset: "d".into(), of: Some(9), untold: 4, ..Default::default() };
         let mut out = Vec::new();
         write(&mut out, &ColdStart { host: "h".into(), dropped: None, residency: vec![r] }).unwrap();
         let s = String::from_utf8(out).unwrap();
@@ -410,7 +469,7 @@ mod tests {
             std::fs::write(root.join(format!("d/{f}/{f}")), vec![1u8; 4096 * (f as usize + 1)]).unwrap();
         }
         let r = residency(&model, &root).unwrap();
-        assert_eq!(r, vec![Residency { dataset: "d".into(), files: 3, of: 3, pages: 6, resident: 6, untold: 0 }]);
+        assert_eq!(r, vec![Residency { dataset: "d".into(), files: 3, of: Some(3), pages: 6, resident: 6, ..Default::default() }]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -420,7 +479,7 @@ mod tests {
         let c = ColdStart {
             host: "h".into(),
             dropped: Some(DropRecord { sync_ns: 1_500_000_000, drop_ns: 250_000_000, before: sizes(9), after: sizes(2) }),
-            residency: vec![Residency { dataset: "d".into(), files: 2, of: 5, pages: 8, resident: 2, untold: 0 }, Residency { dataset: "e".into(), ..Default::default() }],
+            residency: vec![Residency { dataset: "d".into(), files: 2, of: Some(5), pages: 8, resident: 2, ..Default::default() }, Residency { dataset: "e".into(), of: Some(0), ..Default::default() }],
         };
         let mut out = Vec::new();
         write(&mut out, &c).unwrap();
@@ -430,10 +489,10 @@ mod tests {
         assert!(lines[0].contains("dentries 10 -> 10  inodes 20 -> 20"), "{s}");
         assert_eq!(lines[1], "cold start h: dataset d: 2 of 5 files sampled, 2 of 8 pages resident (25.0 %)");
         assert_eq!(lines[2], "cold start h: dataset e: 0 of 0 files sampled, 0 of 0 pages resident (0.0 %)");
-        assert!(lines[3].starts_with("WARNING: dataset pages were in h's page cache after the drop"), "{s}");
+        assert!(lines[3].starts_with("WARNING: pages of what the run reads were in h's page cache after the drop"), "{s}");
         // neither flag: one line, and it says how to sample
         let mut out = Vec::new();
         write(&mut out, &ColdStart { host: "h".into(), ..Default::default() }).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "cold start h: caches not dropped, dataset residency not sampled (--require-cold or --drop-caches samples it)\n");
+        assert_eq!(String::from_utf8(out).unwrap(), "cold start h: caches not dropped, residency not sampled (--require-cold or --drop-caches samples it)\n");
     }
 }
