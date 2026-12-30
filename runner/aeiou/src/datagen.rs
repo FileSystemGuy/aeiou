@@ -2022,7 +2022,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 provenance: Value::Null,
                 progress: Value::Null,
             };
-            if let Some(m) = there.ok().filter(|m| m.state == payload::STATE_COMPLETE && m.id() == mine.id()) {
+            if let Some(m) = there.ok().filter(|m| m.state == payload::STATE_COMPLETE && payload::same(&m.normative(), &mine.normative())) {
                 let at = object.as_ref().map_or_else(|| root.display().to_string(), |(store, rest)| store.show(rest));
                 writeln!(log, "dataset {name}: already there at {at}, id {}: kept", m.id())?;
                 kept.push(name);

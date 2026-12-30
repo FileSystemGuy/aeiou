@@ -1296,6 +1296,14 @@ fn a_state_is_reset_beside_a_dataset() {
         run(true);
     }
     assert_eq!((std::fs::read_to_string(&ds).unwrap(), ds.metadata().unwrap().modified().unwrap()), (made, at));
+    // one whose manifest an earlier aeiou wrote, the size as it was given, is of the same data (RC5)
+    let was = std::fs::read_to_string(&ds).unwrap();
+    let old = was.replace("8192", "8192.0");
+    assert_ne!(old, was);
+    std::fs::write(&ds, old).unwrap();
+    let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(out.contains("dataset d: already there at "), "{out}");
+    run(false);
     // other bytes there: refused, the state not touched
     let o = aeiou(&[&["datagen"], &args[..], &["--compress", "2"]].concat());
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("is not empty"), "{o:?}");

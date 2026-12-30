@@ -1734,3 +1734,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The rest is added as each instance ends.
 - **Evidence:** dryrun::tests::short_instances_are_in_the_progress: `0 of 3000 ops` without the
   fix; passes.
+
+## 149. Datagen refused to reset a state beside a dataset an earlier aeiou made
+
+- **Where:** runner/aeiou/src/datagen.rs
+- **Found by:** Siblings of RC2 65 and RC4 117
+- **Defect:** A dataset already whole beside a state is kept, and was known by its id, so one
+  whose manifest writes an equal number the other way (100 and 100.0) was `not empty`, though a
+  run takes it since round 4.
+- **Fix:** Its definition is compared by value, as a run's is.
+- **Evidence:** state::a_state_is_reset_beside_a_dataset, its new part: `is not empty: it holds
+  this dataset, complete` without the fix; passes.
