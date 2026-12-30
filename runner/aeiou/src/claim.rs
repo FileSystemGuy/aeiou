@@ -250,7 +250,7 @@ fn owner_of(raw: &[u8]) -> Value {
 
 /// Why a root whose claim `name` is `raw` is not to be touched, and what to do; nothing where it
 /// may be taken: the claim is nobody's, or its owner is known to be dead.
-fn refusal(at: &At, name: &str, raw: &[u8]) -> Option<String> {
+fn refusal(at: &At, name: &str, raw: &[u8]) -> Option<(Life, String)> {
     let o = owner_of(raw);
     let life = life(&o);
     if life == Life::Dead {
@@ -258,15 +258,15 @@ fn refusal(at: &At, name: &str, raw: &[u8]) -> Option<String> {
     }
     let ago = (crate::datagen::now_f64() - o["at"].as_f64().unwrap_or(0.0)).max(0.0);
     let who = format!("`{}` on {}, pid {}, begun {ago:.0} s ago", o["what"].as_str().unwrap_or("aeiou"), o["host"].as_str().unwrap_or("?"), o["pid"]);
-    Some(match life {
+    Some((life, match life {
         Life::Live => format!("in use by {who}: let it end, or stop it, and run this again"),
         _ => format!("in use by {who}, and this host cannot see whether that still runs: let it end, or stop it; if it is dead, `{}` gives up its claim, and run this again", at.give_up(name)),
-    })
+    }))
 }
 
 /// Why the root at `at` is another's to change now, by its claim `name`: `None` where nobody's is there.
 pub fn in_use(at: &At, name: &str) -> Result<Option<String>> {
-    Ok(at.read(name)?.and_then(|s| refusal(at, name, &s.raw)))
+    Ok(at.read(name)?.and_then(|s| refusal(at, name, &s.raw)).map(|(_, why)| why))
 }
 
 /// What a claim given up leaves.
@@ -290,8 +290,8 @@ pub struct Claim {
 }
 
 /// Claim the root `at` for `owner`, the file `name` holding `more` beside it. A claim that is there
-/// is taken over when it is nobody's or its owner is dead, or when `over` says so of its owner;
-/// else the refusal says whose it is.
+/// is taken over when it is nobody's or its owner is dead, or when `over` says so of an owner this host
+/// cannot see; else the refusal says whose it is.
 pub fn take(at: At, name: &'static str, owner: Value, more: Value, over: &dyn Fn(&Value) -> bool) -> Result<Claim> {
     let mut doc = json!({"aeiou_claim": 1, "owner": owner});
     for (k, v) in more.as_object().into_iter().flatten() {
@@ -309,8 +309,10 @@ pub fn take(at: At, name: &'static str, owner: Value, more: Value, over: &dyn Fn
         if seen.raw == body {
             return Ok(claim(None));
         }
-        if let Some(no) = refusal(&at, name, &seen.raw).filter(|_| !over(&owner_of(&seen.raw))) {
-            bail!("{no}");
+        if let Some((life, no)) = refusal(&at, name, &seen.raw) {
+            if life == Life::Live || !over(&owner_of(&seen.raw)) {
+                bail!("{no}");
+            }
         }
         if at.replace(name, &seen, &body)? {
             return Ok(claim(Some(seen.raw)));
@@ -345,8 +347,7 @@ impl Claim {
     /// Give up a mark whose root has its manifest. Where it cannot be removed (a store that takes no
     /// `DELETE`) it is made to say so: beside the manifest it is no sign of a run that died.
     pub fn finish(mut self) {
-        self.leave = Leave::Nothing;
-        if self.end().is_err() {
+        if std::mem::take(&mut self.held) && self.mine().unwrap_or(false) && self.at.remove(self.name).is_err() {
             let _ = self.at.put(self.name, (json!({"aeiou_claim": 1, "complete": true}).to_string() + "\n").as_bytes());
         }
     }
@@ -363,7 +364,8 @@ impl Claim {
                 v.as_object_mut().map(|m| m.remove("owner"));
                 self.at.put(self.name, (serde_json::to_string_pretty(&v)? + "\n").as_bytes())
             }
-            _ => self.at.remove(self.name),
+            // (a store that takes no `DELETE`: made nobody's)
+            _ => self.at.remove(self.name).or_else(|_| self.at.put(self.name, b"")),
         }
     }
 }

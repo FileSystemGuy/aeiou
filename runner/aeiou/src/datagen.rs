@@ -64,6 +64,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::claim::{self, At, Claim, CLAIM};
 use crate::coord::{Coordinator, Server, Tcp};
 use crate::eval::{Config, DirScheme, DsMeta, Model, Params};
 use crate::payload::{self, Filler, Manifest, PayloadSpec, BLOCK};
@@ -1545,19 +1546,33 @@ fn take_back(plans: &[Plan<'_, '_>], original: Option<&Manifest>) {
     }
 }
 
-/// An empty root taken for this datagen: its manifest made with `O_EXCL`, empty until
-/// `write_manifest` replaces it, so of two datagens that found the root empty one is refused. An
-/// object store has no such call every one of them answers, and is not guarded.
-fn claim_root(p: &Plan<'_, '_>) -> Result<()> {
-    if p.object.is_some() {
-        return Ok(());
+/// Rank 0's claim of a dataset's root for the whole datagen (`claim.rs`), taken before its manifest is
+/// touched: of two datagens begun together one is refused. A corpus's own datagen, on a host this one
+/// cannot see, is known to be dead by the live check its manifest has passed (`check_not_live`), had
+/// it come to write that manifest; `was` is the one read.
+fn claim_root(p: &Plan<'_, '_>, token: &str, was: Option<&Manifest>) -> Result<Claim> {
+    let at = match &p.object {
+        Some((store, rest)) => At::Key(store.clone(), rest.trim_matches('/').to_string()),
+        None => At::Dir(p.root.clone()),
+    };
+    let over = |o: &Value| was.is_some_and(|m| m.progress["updated"].as_f64().zip(o["at"].as_f64()).is_some_and(|(noted, begun)| begun <= noted) && check_not_live(m, "").is_ok());
+    let shown = at.show_root();
+    let c = claim::take(at.clone(), CLAIM, claim::owner(token, "aeiou datagen"), json!({}), &over).with_context(|| format!("dataset `{}`: {shown}", p.name))?;
+    // (one that began and ended since this one found the root empty)
+    if was.is_none() && at.has(payload::MANIFEST_NAME)? {
+        bail!("dataset `{}`: another datagen has just written {shown}", p.name);
     }
-    let path = p.root.join(payload::MANIFEST_NAME);
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!("dataset `{}`: another datagen has just begun writing {}", p.name, p.root.display()),
-        Err(e) => Err(e).with_context(|| format!("dataset `{}`: writing its manifest: {}", p.name, path.display())),
+    Ok(c)
+}
+
+/// That every root is still this datagen's.
+fn still_claimed(claims: &[Claim]) -> Result<()> {
+    for c in claims {
+        if !c.mine()? {
+            bail!("{}: its claim {CLAIM} was taken over while this datagen was at work, and its manifest is the other's to write now: let that one end", c.at().show_root());
+        }
     }
+    Ok(())
 }
 
 /// Refuse to go on when the manifest at the root is no longer the one this datagen was given:
@@ -1632,6 +1647,8 @@ struct Ticker<'p, 'm, 'a> {
     plans: &'p [Plan<'m, 'a>],
     state: &'a crate::state::Watch,
     manifests: &'p [Manifest],
+    /// Rank 0's.
+    claims: &'p [Claim],
     opts: &'p DatagenOpts,
     hosts: Option<&'p Hosts<'p>>,
     t0: Instant,
@@ -1658,6 +1675,7 @@ impl Ticker<'_, '_, '_> {
             }
         }
         docs.insert(rank, mine);
+        still_claimed(self.claims)?;
         let ranks = self.opts.ranks.max(1);
         // the ids left (the rate's unit), and the files done and in all (the line's)
         let (mut done, mut total, mut left, mut bytes) = (0i64, 0i64, 0i64, 0u64);
@@ -1996,7 +2014,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if let (Some((store, rest)), true) = (&object, resume.is_some() && opts.resize.is_none()) {
             present = store.keys_below(rest)?.into_iter().collect();
         } else if let (Some((store, rest)), true) = (&object, resume.is_none()) {
-            let busy = if rank == 0 { store.non_empty(rest)? } else { store.non_empty_except(rest, payload::MANIFEST_NAME)? };
+            // but for rank 0's claim and manifest, or a dead datagen's claim
+            let busy = store.non_empty_except(rest, if rank == 0 { CLAIM } else { ".aeiou-" })?;
             if busy {
                 let shown = store.show(rest);
                 unfinished_corpus(name, &shown, Manifest::read_object(store, rest).ok(), &payload::resolved_dataset(&loaded.doc, name, cfg)?)?;
@@ -2008,7 +2027,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
                 r => r.and_then(|d| d.collect::<std::io::Result<Vec<_>>>()),
             };
-            let entries = entries.with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?;
+            let mut entries = entries.with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?;
+            // a claim is no entry: whose it is, is asked when this datagen takes its own
+            entries.retain(|e| !e.file_name().to_string_lossy().starts_with(CLAIM));
             // what a datagen killed as it wrote its manifest left: removed below, once it is too
             // old to be another's in hand
             let ages: Vec<_> = entries.iter().filter_map(|e| Some((e.path(), payload::temporary_age(&e.path())?))).collect();
@@ -2206,6 +2227,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let mut manifests = Vec::new();
     // what is put back when the start gate does not open
     let original = opts.begun().or(resume);
+    let (mut claims, token): (Vec<Claim>, String) = (Vec::new(), format!("{:016x}", claim::random()));
     for (at, p) in plans.iter().enumerate() {
         if rank == 0 && p.object.is_none() {
             payload::remove_killed_manifests(&p.root);
@@ -2223,6 +2245,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     }
                 }
                 if rank == 0 {
+                    claims.push(claim_root(p, &token, original)?);
                     // one that changed meanwhile is another datagen's now, and left to it
                     let same = original.map_or(Ok(()), |was| still_as_read(p, was));
                     // a write that failed may have replaced it all the same (the directory's sync)
@@ -2239,7 +2262,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 m.progress = progress_json(p, &p.work, (0, 0), claimed, mark, opts, false);
                 if rank == 0 {
                     // of two datagens that both found the root empty, one goes on (RC4)
-                    let claimed = claim_root(p);
+                    let claimed = claim_root(p, &token, None).map(|c| claims.push(c));
                     let mine = if claimed.is_ok() { at + 1 } else { at };
                     if let Err(e) = claimed.and_then(|_| write_manifest(p, &m)) {
                         take_back(&plans[..mine], None);
@@ -2286,7 +2309,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         crate::run::catch_stop_signals();
     }
     let remote = hosts.filter(|_| rank != 0).map(|h| h.tcp);
-    let ticker = Ticker { plans: &plans, state: &watch, manifests: &manifests, opts, hosts, t0: Instant::now() };
+    let ticker = Ticker { plans: &plans, state: &watch, manifests: &manifests, claims: &claims, opts, hosts, t0: Instant::now() };
     let log_m: Mutex<&mut (dyn Write + Send)> = Mutex::new(log);
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let over = AtomicBool::new(false);
@@ -2607,7 +2630,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 manifest_error = Some(format!("{e:#}"));
                 break;
             }
-            if let Err(e) = write_manifest(p, &manifest) {
+            if let Err(e) = still_claimed(&claims).and_then(|_| write_manifest(p, &manifest)) {
                 manifest_error = Some(format!("{e:#}"));
                 break;
             }
@@ -2637,7 +2660,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     }
     // a manifest or an inventory that could not be written: the corpus is whole but for it, and no
     // datagen is writing it, so a resume need not wait to finish it
-    if let Some((counts, p)) = whole.get(done).zip(plans.get(done)) {
+    if let Some((counts, p)) = whole.get(done).zip(plans.get(done)).filter(|_| still_claimed(&claims).is_ok()) {
         let claimed = p.queue.as_ref().and_then(|q| p.claimed(&q.lock().unwrap()));
         let mut m = manifests[done].clone();
         m.progress = progress_json(p, &[], *counts, claimed, p.book.lock().unwrap().mark, opts, true);

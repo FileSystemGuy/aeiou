@@ -1621,6 +1621,38 @@ fn a_prefix_in_use_is_refused() {
     }
 }
 
+/// Of datagens begun together at one empty prefix one writes it and the others are refused, as in a
+/// directory (RC5 review: all succeeded, and which corpus was there was not known).
+#[test]
+fn of_datagens_begun_together_at_a_prefix_one_writes() {
+    let m = minio("of_datagens_begun_together_at_a_prefix_one_writes");
+    let dir = tmpdir("together");
+    let ast = |seed: u64| {
+        let p = dir.join(format!("d{seed}.ast.json"));
+        std::fs::write(&p, format!(r#"{{"ast": "0.36", "name": "t", "datasets": {{"d": {{"protocol": "s3", "layout": "whole", "access": "map", "pattern": "d/f_{{id}}", "count": 60, "size": {{"const": 3000}}, "seed": {seed}}}}}, "actors": {{"gpu": {{"body": []}}}}}}"#)).unwrap();
+        p
+    };
+    let asts = [ast(1), ast(2), ast(3)];
+    for round in 0..3 {
+        let kids: Vec<_> = asts
+            .iter()
+            .map(|a| {
+                let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+                c.args(["datagen", a.to_str().unwrap(), "--writers", "1", "--root", dir.to_str().unwrap(), "--endpoint", &format!("d=s3://bench/r{round}")]);
+                c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &m.url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+                c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+            })
+            .collect();
+        let ends: Vec<Output> = kids.into_iter().map(|k| k.wait_with_output().unwrap()).collect();
+        assert_eq!(ends.iter().filter(|o| o.status.success()).count(), 1, "{ends:?}");
+        for o in ends.iter().filter(|o| !o.status.success()) {
+            let e = String::from_utf8_lossy(&o.stderr);
+            assert!(["in use by `aeiou datagen` on ", "another datagen has just written ", " is not empty", "did not finish"].iter().any(|w| e.contains(w)), "{e}");
+        }
+        assert!(!curl(&m, &format!("/bench/r{round}/d/.aeiou-claim"), &["-I"]).status.success());
+    }
+}
+
 /// What `object_store` sends again past the head of an answer is counted too: a `GET` whose
 /// body breaks off, resumed from there, and a `CopyObject` answered 200 with an error in its
 /// body. Both were inside their ops' latency under `object retries 0` (RC3 review).

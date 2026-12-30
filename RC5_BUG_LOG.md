@@ -1687,3 +1687,16 @@ A fix that moves a published number is not here until the user has accepted it.
   objects.
 - **Evidence:** Test the_lag_ceiling_stops_a_run_that_then_did_not_pass, extended, fails on
   0.10.1's binary, passes now.
+
+## 145. a datagen killed at its start left an empty manifest that no command could go on from.
+
+- **Where:** runner/aeiou/src/datagen.rs claim_root, still_claimed
+- **Found by:** Reviewer lifecycle, L8: claim.py, SIGKILL at each system call; s3ns.py
+- **Defect:** RC4's claim of an empty root was an empty .aeiou-dataset.json; a datagen killed
+  there left a root no command could go on from. Datagens at one S3 prefix were not guarded: all
+  succeeded.
+- **Fix:** Datasets are claimed by claim.rs too, on S3 as in directories, for the whole datagen;
+  another host's claim is taken over where the live check says its datagen is dead.
+- **Evidence:** Tests a_datagen_killed_at_its_start_is_no_obstacle and
+  object::of_datagens_begun_together_at_a_prefix_one_writes fail on 0.10.1's binary, pass now.
+  s3ns.py: 8 of 8 rounds wrong before, none after.

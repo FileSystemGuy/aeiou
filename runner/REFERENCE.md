@@ -1660,10 +1660,14 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   2026-12-30 (RC4) a resume rewrites the manifest before the gate, as a grow, shrink, or settle
   does (put back when the gate does not open), so `stopped` is gone and `updated` is now from its
   start and not from its first window's end; and each of them reads the manifest again just before
-  it does, and is refused when it is not the one it planned from. *Two datagens in one empty root:*
-  the first manifest is made with `O_EXCL`, so of two that both found the root empty one is refused
-  (the same day). An object store is not guarded: two begun together at one prefix may both write
-  it, and which corpus is there is then not known; begin one.
+  it does, and is refused when it is not the one it planned from. *Two datagens at one
+  root:* rank 0 holds each dataset's root from before its manifest is touched to its end, by the claim
+  `.aeiou-claim` ("Claims" below; an object store too, by a conditional `PUT`), so of two one is
+  refused, whatever each is doing there (2026-12-30, RC5: the claim was an empty first manifest made
+  with `O_EXCL`, which a datagen killed at that point left behind and no command went on from, and
+  an object store was not guarded). A claim of a host this one cannot see is taken over where the
+  live check says that its datagen is dead; one that died before its first manifest needs the command
+  the refusal gives. A datagen whose claim was taken over by hand while it lived fails at its next window.
   *Failures.* A writer that panics, or a thread the host's limit of tasks does not let start
   (`ulimit -u`, a cgroup's `pids.max`), fails the datagen on every host as any error does
   (2026-12-30, RC4: it waited for ever for its own watch).
@@ -1899,7 +1903,7 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   (another host may check it after rank 0 marked it for this very run); every host marks its own
   roots. `datagen` has no `--rank-rotate`: its state is made at rotation 0, so a run of a root not
   shared at another rotation is refused (a stated limit).
-- **Claims (2026-12-30, RC5; `claim.rs`).** A datagen holds each state root it works on, from before
+- **Claims (2026-12-30, RC5; `claim.rs`).** A datagen holds each dataset and state root it works on, from before
   it looks at it to its end, by a file `.aeiou-claim` there, which says whose it is: the command, the
   host, the boot, the pid and that process's start, and when. (Before, of two datagens begun together
   at one root both succeeded, and the manifest said `complete` over files the other had removed.) It

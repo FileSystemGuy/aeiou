@@ -546,8 +546,60 @@ fn of_two_datagens_begun_together_one_is_refused() {
     let m = aeiou::payload::Manifest::read(&root.join("h")).unwrap();
     let (won, lost) = if ends[0].0 { (0, 1) } else { (1, 0) };
     assert!(ends[won].0 && !ends[lost].0, "{ends:?}");
-    assert!(ends[lost].1.contains("another datagen has just begun writing") , "{ends:?}");
+    assert!(ends[lost].1.contains("in use by `aeiou datagen` on ") || ends[lost].1.contains("another datagen has just written "), "{ends:?}");
     assert_eq!((m.state.as_str(), m.dataset["seed"].as_i64()), ("complete", Some(11 + won as i64)));
+}
+
+/// A datagen killed before it had a manifest leaves its claim and nothing else, and the same command
+/// goes on (RC5 review: it left an empty manifest, which datagen, `--resume`, and `--settle` all
+/// refused). One on a host this one cannot see is told by the manifest it wrote, once that has not
+/// moved for two windows; without one, the refusal gives the command that gives its claim up.
+#[test]
+fn a_datagen_killed_at_its_start_is_no_obstacle() {
+    let d = crate::common::tmpdir("cov_c3", "killedearly");
+    let ast = d.join("w.ast.json");
+    std::fs::write(&ast, doc(&[whole("d", 20)])).unwrap();
+    let root = d.join("root");
+    let at = root.join("d");
+    let aeiou = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("datagen").args(args).env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let fresh = [ast.to_str().unwrap(), "--root", root.to_str().unwrap()];
+    let claim = at.join(aeiou::claim::CLAIM);
+    let put = |o: &serde_json::Value| std::fs::write(&claim, serde_json::json!({"owner": o}).to_string()).unwrap();
+    let mut kid = std::process::Command::new("true").spawn().unwrap();
+    let mut o = aeiou::claim::owner("x", "aeiou datagen");
+    o["pid"] = serde_json::json!(kid.id());
+    kid.wait().unwrap();
+    std::fs::create_dir_all(&at).unwrap();
+    put(&o);
+    std::fs::write(at.join(".aeiou-claim.tmp.0123456789abcdef"), "").unwrap();
+    // another host's, with no manifest yet
+    let mut far = o.clone();
+    (far["host"], far["boot_id"], far["machine_id"]) = ("far".into(), "b".into(), "m".into());
+    put(&far);
+    let (ok, e) = aeiou(&fresh);
+    assert!(!ok && e.contains("on far, pid ") && e.contains(&format!("truncate -s 0 '{}'", claim.display())), "{e}");
+    assert!(!at.join(aeiou::payload::MANIFEST_NAME).exists());
+    put(&o);
+    let (ok, e) = aeiou(&fresh);
+    assert!(ok, "{e}");
+    assert!(!claim.exists());
+    // another host's that wrote its manifest, and has not for long; and one begun since
+    let mut m = aeiou::payload::Manifest::read(&at).unwrap();
+    m.state = "writing".into();
+    m.progress = serde_json::json!({"unfinished": [[10, 20]], "files_written": 10, "bytes_written": 1000, "updated": 1000.0, "progress_secs": 30.0, "claimed": 20, "claimed_to": 20});
+    m.write(&at).unwrap();
+    far["at"] = 1001.0.into();
+    put(&far);
+    let (ok, e) = aeiou(&["--resume", at.to_str().unwrap()]);
+    assert!(!ok && e.contains("on far, pid "), "{e}");
+    far["at"] = 999.0.into();
+    put(&far);
+    let (ok, e) = aeiou(&["--resume", at.to_str().unwrap()]);
+    assert!(ok && !claim.exists(), "{e}");
+    assert_eq!(aeiou::payload::Manifest::read(&at).unwrap().state, "complete");
 }
 
 /// A resume says in the manifest, before it writes, that a datagen is writing: a second `--resume` or
