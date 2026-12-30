@@ -1248,3 +1248,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** The words kept the default from before contract 0.32.
 - **Fix:** The words say `replicas`.
 - **Evidence:** Words only; no test. The code already did so.
+
+## 106. check.py passed a `repeat` word the runner refuses.
+
+- **Where:** schema/check.py; cases in runner/aeiou/tests/refusals.json
+- **Found by:** Review F13: documents changed at random, judged by both checkers
+- **Defect:** A `repeat` that is a string other than the known word passed the Python checker
+  and was refused by the runner.
+- **Fix:** check.py refuses it; three shared refusal cases hold both to it.
+- **Evidence:** The shared-refusals test failed before; test_builder.py and test_checkers.py 280
+  passed after; every committed abstract still passes; the runner refuses all three (area run
+  636 passed, 0 failed; capture_ebpf 24 passed).

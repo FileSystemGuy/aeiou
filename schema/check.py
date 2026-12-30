@@ -2560,7 +2560,8 @@ class Check:
                 self.expr(a[key], p + [key], scope)
                 self.typed(a[key], p + [key], scope)
         rep = a.get("repeat")
-        if rep not in (None, "until_eof", "until_end"):
+        # the one word each takes: a read to the file's end, a readdir to the listing's (RC5: any op's, before)
+        if rep is not None and (kind, rep) not in (("read", "until_eof"), ("readdir", "until_end")):
             self.expr(rep, p + ["repeat"], scope)
             self.typed(rep, p + ["repeat"], scope)
         if kind == "write":
