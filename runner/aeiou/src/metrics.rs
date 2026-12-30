@@ -907,6 +907,9 @@ struct Stream<'m, 'a> {
     runs: HashMap<(u64, usize), Run>,
     /// The file each path this context has open is (`record`).
     files: HashMap<u64, u64>,
+    /// A timeline's lanes, each a context too, by executor lane: its open runs and files, which
+    /// start as the actor's where the timeline begins. One with neither is dropped.
+    lanes: HashMap<crate::vm::Exec, (HashMap<(u64, usize), Run>, HashMap<u64, u64>)>,
     chain: u64,
     /// The context's lane in an emitted trace (`DryRun::new_lane`), unique within its instance.
     lane: usize,
@@ -914,7 +917,7 @@ struct Stream<'m, 'a> {
 
 impl<'m, 'a: 'm> Stream<'m, 'a> {
     fn new(vm: Vm<'m, 'a>, role: Role, lane: usize) -> Self {
-        Stream { vm, role, par: Vec::new(), par_n: 0, par_at: 0, bg: Vec::new(), at: 0, own_done: false, done: false, runs: HashMap::new(), files: HashMap::new(), chain: 0, lane }
+        Stream { vm, role, par: Vec::new(), par_n: 0, par_at: 0, bg: Vec::new(), at: 0, own_done: false, done: false, runs: HashMap::new(), files: HashMap::new(), lanes: HashMap::new(), chain: 0, lane }
     }
 
     fn end_chain(&mut self, m: &mut Metrics) {
@@ -925,7 +928,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
     }
 
     fn end_runs(&mut self, m: &mut Metrics) {
-        for ((_, k), r) in self.runs.drain() {
+        for ((_, k), r) in self.runs.drain().chain(self.lanes.drain().flat_map(|(_, (runs, _))| runs)) {
             m.run_done(k, &r);
         }
     }
@@ -1098,7 +1101,16 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                     };
                     sink.plan = at.map(|a| a.plan);
                     sink.op(&op, &ctx)?;
-                    Self::record(&mut self.runs, &mut self.files, m, &op)?;
+                    match at {
+                        Some(a) => {
+                            let (runs, files) = self.lanes.entry(a.exec).or_insert_with(|| (HashMap::new(), self.files.clone()));
+                            Self::record(runs, files, m, &op)?;
+                            if runs.is_empty() && files.is_empty() {
+                                self.lanes.remove(&a.exec);
+                            }
+                        }
+                        None => Self::record(&mut self.runs, &mut self.files, m, &op)?,
+                    }
                     self.end_chain(m);
                     return Ok(true);
                 }

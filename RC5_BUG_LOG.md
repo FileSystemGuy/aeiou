@@ -144,3 +144,14 @@ A fix that moves a published number is not here until the user has accepted it.
   expected order wrong, since corrected); test_builder, test_checkers, test_man 299 passed.
   Every committed AST still passes. One refusals.json case (V39) given an offset so that it
   holds one error.
+
+## 12. the dry run's metrics cut and joined runs across a timeline's lanes
+
+- **Where:** runner/aeiou/src/metrics.rs (Stream)
+- **Found by:** Review, this area: the dry run's metrics against those of its own emitted trace
+- **Defect:** A timeline's lanes shared one table of runs and open files, by path, so two lanes
+  each reading a file in order were 8 runs of one op.
+- **Fix:** Each executor lane is a context of its own, starting with the actor's.
+- **Evidence:** Red: [[1, 8]] for [[4, 2]]. Green, and equal to the emitted trace; 90 random
+  timelines agree. Committed shapes: every one but agentx-scout-b200 re-measured with the fixed
+  runner, see the last section.

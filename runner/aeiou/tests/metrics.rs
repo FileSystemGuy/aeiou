@@ -366,3 +366,37 @@ fn a_truncate_ends_the_block_the_data_ended_inside() {
     assert_eq!(r["first_touch"], json!({"read": 0, "write": 3}), "{r}");
     assert_eq!(r["write_after_write"]["n"], json!(0), "{r}");
 }
+
+/// The dry run's metrics, as `--metrics-json` gives them, of `actors` over the namespace `o/{v}`.
+fn of(actors: serde_json::Value, block: Option<u64>) -> serde_json::Value {
+    let text = serde_json::json!({"ast": "0.36", "name": "t", "namespaces": {"o": {"pattern": "o/{v}", "fields": {"v": "int"}, "size": 65536, "seed": 3}}, "actors": actors}).to_string();
+    let loaded = aeiou::load_str(&crate::common::bound_once_text(&text)).expect("valid abstract");
+    let cfg = Config { seed: 1, replicas: 1, overrides: vec![], sets: Default::default(), st_blksize: Default::default(), hosts: 1 };
+    let params = Params::new(&loaded.ast, &cfg).unwrap();
+    let model = build_model(&loaded.ast, &cfg, &params).unwrap();
+    let r = dryrun::run_with(&model, 1, None, Some(Opts { block })).unwrap();
+    serde_json::to_value(metrics::to_json(&r.total)).unwrap()
+}
+
+fn obj(v: i64) -> serde_json::Value {
+    serde_json::json!({"object": {"namespace": "o", "fields": {"v": v}}})
+}
+
+/// The lanes of a timeline are contexts of their own, each with its runs and open files, as the
+/// lanes of the trace the dry run emits are (2026-12-30, RC5: all shared one table, so two lanes
+/// reading one file in turn broke each other's runs, eight of one op where there are two of four,
+/// and a lane's close ended the others' runs).
+#[test]
+fn a_timelines_lanes_have_runs_of_their_own() {
+    use serde_json::json;
+    let at = json!({"mul": [{"add": [{"mul": [{"index": "w"}, 4]}, {"index": "i"}]}, 4096]});
+    let par = json!({"parallel": {"index": "w", "width": 2, "body": [
+        {"open": {"file": obj(1), "flags": ["RDWR", "CREAT"]}},
+        {"loop": {"index": "i", "to": 4, "body": [{"read": {"file": obj(1), "offset": at, "len": 4096}}, {"compute": {"ns": 1_000_000}}]}},
+        {"close": {"file": obj(1)}}]}});
+    for body in [json!([par]), json!([{"timeline": {"name": "tl", "body": [par]}}])] {
+        let m = of(json!({"a": {"body": body}}), None);
+        assert_eq!(m["run_length"]["read"]["ops"]["buckets"], json!([[4, 2]]), "{m}");
+        assert_eq!(m["run_length"]["read"]["multi_op_bytes"], json!(32768), "{m}");
+    }
+}
