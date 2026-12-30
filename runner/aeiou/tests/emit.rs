@@ -196,3 +196,31 @@ fn a_timelines_ops_are_emitted_at_their_planned_times() {
     let ndry = aeiou(&["dry-run", s(&nast), "--replicas", "1"]);
     assert!(ndry.contains("open=2") && ndry.contains("close=2"), "{ndry}");
 }
+
+/// An append goes to the end of the file wherever the open's position is, which a line without an
+/// offset cannot say: it is written with the offset the walk put it at, as `export` writes a real
+/// trace's, and so is every read and write of that open after it.
+#[test]
+fn an_append_is_emitted_where_the_walk_put_it() {
+    let d = crate::common::tmpdir("emit", "append");
+    let ast = d.join("append.ast.json");
+    let f = r#"{"object": {"namespace": "o", "fields": {"v": 1}}}"#;
+    std::fs::write(
+        &ast,
+        format!(
+            r#"{{"ast": "0.36", "name": "append", "doc": "a file made, then appended to", "params": {{}}, "datasets": {{}},
+                "namespaces": {{"o": {{"pattern": "o/{{v}}", "fields": {{"v": "int"}}, "size": "as_written", "seed": 3}}}},
+                "actors": {{"app": {{"count": 1, "body": [
+                  {{"open": {{"file": {f}, "flags": ["WRONLY", "CREAT"]}}}}, {{"write": {{"file": {f}, "len": 1000}}}}, {{"close": {{"file": {f}}}}},
+                  {{"open": {{"file": {f}, "flags": ["RDWR", "APPEND"]}}}}, {{"write": {{"file": {f}, "len": 700, "repeat": 2}}}}, {{"close": {{"file": {f}}}}}]}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let (m, t) = (d.join("m.json"), d.join("t.jsonl"));
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--metrics-json", s(&m), "--emit-trace", s(&t)]);
+    let again: Value = serde_json::from_str(&trace_tool(&["metrics", s(&t)])).unwrap();
+    assert_eq!(comparable(&again["total"]), comparable(&read(&m)["total"]));
+    let offsets: Vec<Option<i64>> = std::fs::read_to_string(&t).unwrap().lines().filter(|l| l.contains(r#""op":"write""#))
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["offset"].as_i64()).collect();
+    assert_eq!(offsets, [None, Some(1000), Some(1700)]);
+}

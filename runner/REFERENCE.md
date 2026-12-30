@@ -3332,7 +3332,10 @@ from `Vm::next_at`), so a `compute` is a gap a digest reads as think time and th
 `trace` node as the executor would issue it; the header's `clock` then says so. A file can hold
 both clocks when an abstract has a timeline in one actor and not in another. An open is numbered as it is written; an op
 on a path names the latest open of it on its own lane, else in its instance. A read or write
-that names its offset is written with it, one that does not without, and an `lseek` with the
+that names its offset is written with it, one that does not without (but on an open with
+`APPEND` every one with the offset the walk put it at, as `export` writes a real trace's: a line
+without one is read at the open's position, and an append goes to the file's end; 2026-12-30,
+RC5: the file's digest counted appends from byte 0), and an `lseek` with the
 position it sets as its `ret` (the VM's `Op.bytes` of an `lseek`, not hashed, since this),
 so the file's positions are the VM's. Every op is written as succeeding. The header is the
 file's with `source: dry-run` and the dry run's `abstract`, `sha256`, `seed`, `gpus`,

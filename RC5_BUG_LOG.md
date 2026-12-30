@@ -216,3 +216,15 @@ A fix that moves a published number is not here until the user has accepted it.
   tests/bound_ranks.json, 889 ranks by exact arithmetic.
 - **Evidence:** Red: n = 5 gives 4, not 3. Green in both. The 108 floor ranks of the committed
   shapes, Scout's among them: 0 move.
+
+## 19. an emitted trace put an append at the open's position, byte 0, not the file's end
+
+- **Where:** runner/aeiou/src/emit.rs
+- **Found by:** Review, second pass: random abstracts with datasets, loaders, appends, direct
+  I/O and timelines against their emitted traces
+- **Defect:** `dry-run --emit-trace` wrote an append without its offset; a reader of the file
+  takes such a line at the open's position, so the digest counted appends from byte 0.
+- **Fix:** Every read and write of an open with APPEND is written with the offset the walk put
+  it at, as export does.
+- **Evidence:** Red: distinct bytes 1400 for 2400; 15 of 60 random abstracts differed. Green;
+  150 of 150 agree. No committed abstract appends.

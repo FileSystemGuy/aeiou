@@ -80,8 +80,9 @@ pub struct Summary {
 struct Emitter {
     /// `(instance, lane in it)` → the file's lane.
     lanes: HashMap<(usize, usize), usize>,
-    /// `(instance, path)` → the opens on it not yet closed, `(lane in the instance, id)`.
-    held: HashMap<(usize, String), Vec<(usize, usize)>>,
+    /// `(instance, path)` → the opens on it not yet closed, `(lane in the instance, id, whether it
+    /// appends)`.
+    held: HashMap<(usize, String), Vec<(usize, usize, bool)>>,
     created: std::collections::HashSet<String>,
     s: Summary,
 }
@@ -93,15 +94,15 @@ impl Emitter {
     }
 
     /// The open an op on `path` names: its own lane's latest, else its instance's latest; a close
-    /// lets it go.
-    fn open_of(&mut self, inst: usize, w: &Walked) -> Result<usize> {
+    /// lets it go. With it, whether it appends.
+    fn open_of(&mut self, inst: usize, w: &Walked) -> Result<(usize, bool)> {
         let held = self.held.get_mut(&(inst, w.path.clone())).filter(|h| !h.is_empty()).ok_or_else(|| anyhow!("{} of `{}` with no open of it", w.kind.name(), w.path))?;
-        let at = held.iter().rposition(|(l, _)| *l == w.lane).unwrap_or(held.len() - 1);
-        let id = held[at].1;
+        let at = held.iter().rposition(|(l, ..)| *l == w.lane).unwrap_or(held.len() - 1);
+        let (_, id, append) = held[at];
         if w.kind == OpKind::Close {
             held.remove(at);
         }
-        Ok(id)
+        Ok((id, append))
     }
 
     fn created(&mut self, path: &str) {
@@ -118,10 +119,10 @@ impl Emitter {
         put("op", json!(w.kind.name()));
         match w.kind {
             OpKind::Open => {
+                let flags: Vec<&str> = FLAGS.iter().enumerate().filter(|(i, _)| w.aux & (1 << i) != 0).map(|(_, f)| *f).collect();
                 let id = self.s.opens;
                 self.s.opens += 1;
-                self.held.entry((inst, w.path.clone())).or_default().push((w.lane, id));
-                let flags: Vec<&str> = FLAGS.iter().enumerate().filter(|(i, _)| w.aux & (1 << i) != 0).map(|(_, f)| *f).collect();
+                self.held.entry((inst, w.path.clone())).or_default().push((w.lane, id, flags.contains(&"APPEND")));
                 if flags.contains(&"CREAT") {
                     self.created(&w.path);
                 }
@@ -151,10 +152,13 @@ impl Emitter {
                 put("to", json!(w.path2.clone().unwrap_or_default()));
             }
             _ => {
-                put("fd", json!(self.open_of(inst, w)?));
+                let (id, append) = self.open_of(inst, w)?;
+                put("fd", json!(id));
                 match w.kind {
                     OpKind::Read | OpKind::Write => {
-                        if w.positioned {
+                        // an append goes to the file's end, not the open's position, which the
+                        // reader of a line without an offset takes it for (as `export` writes one)
+                        if w.positioned || append {
                             put("offset", json!(w.offset));
                         }
                         put("len", json!(w.len));
