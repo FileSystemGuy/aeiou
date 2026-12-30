@@ -1221,3 +1221,12 @@ A fix that moves a published number is not here until the user has accepted it.
   exit 0 after. 40,000 drawn small documents against an interpreter of their files: no read
   planned wrong without a word. 618 tests of the area pass. 44 dry runs of the cases with an
   as_written namespace: no fingerprint moved, no warning
+
+## 103. aeiou-launch ended by a closed terminal left every rank running.
+
+- **Where:** runner/aeiou-launch, its traps
+- **Found by:** Review F1: signals sent to a launch over a stand-in ssh
+- **Defect:** SIGHUP and SIGQUIT were not trapped, so the launcher died and its ranks, local and
+  remote, ran on.
+- **Fix:** HUP and QUIT end the ranks as TERM does, through ssh too.
+- **Evidence:** New tests: 2 failed and 2 passed before, test_launch.py 19 passed after.

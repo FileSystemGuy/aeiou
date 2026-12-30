@@ -168,6 +168,17 @@ def test_usage_errors_are_the_frame(tmp_path):
     assert frame("--bogus", "a", "--", "aeiou", "run", "x") == "aeiou-launch: unexpected argument '--bogus' found"
 
 
+def ssh_shim(tmp_path):
+    """`sshd_shim` with the client ssh is beside it: a process in the launcher's group that passes the
+    remote command's status back and dies of the signals it was not started ignoring."""
+    p = tmp_path / "ssh"
+    p.write_text(f"#!{sys.executable}\n"
+                 "import subprocess, sys\n"
+                 f"sys.exit(subprocess.run([{str(sshd_shim(tmp_path))!r}, *sys.argv[1:]]).returncode)\n")
+    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    return p
+
+
 def sshd_shim(tmp_path):
     """ssh's stand-in: the remote command in a session of its own, out of the launcher's process
     group, with SIGINT and SIGTERM at their defaults as sshd leaves them, and stdin passed on."""
@@ -177,15 +188,18 @@ def sshd_shim(tmp_path):
                  "os.setsid()\n"
                  "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
                  "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+                 "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
                  "os.execvp('sh', ['sh', '-c', sys.argv[2]])\n")
     p.chmod(p.stat().st_mode | stat.S_IXUSR)
     return p
 
 
-@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
-def test_ctrl_c_stops_every_rank(tmp_path, sig, code):
+@pytest.mark.parametrize("sig,code,sent", [(signal.SIGINT, 130, "INT"), (signal.SIGTERM, 143, "TERM"),
+                                           (signal.SIGHUP, 129, "TERM"), (signal.SIGQUIT, 131, "TERM")])
+def test_ctrl_c_stops_every_rank(tmp_path, sig, code, sent):
     # Ctrl-C reaches the launcher's process group and nothing else: a command run over ssh
-    # without a tty gets no signal, so the launcher forwards it, waits, cleans up, and exits
+    # without a tty gets no signal, so the launcher forwards it, waits, cleans up, and exits; a
+    # terminal that closes (HUP) and ^\\ (QUIT) reach the ranks as TERM (RC5: they went on running)
     rank = tmp_path / "rank"
     rank.write_text("#!/bin/sh\n"
                     "trap 'echo stopped by INT; exit 130' INT\n"
@@ -197,7 +211,7 @@ def test_ctrl_c_stops_every_rank(tmp_path, sig, code):
     tmpdir = tmp_path / "tmpdir"
     tmpdir.mkdir()
     out = tmp_path / "out"
-    env = {**os.environ, "AEIOU_RSH": str(sshd_shim(tmp_path)), "TMPDIR": str(tmpdir)}
+    env = {**os.environ, "AEIOU_RSH": str(ssh_shim(tmp_path)), "TMPDIR": str(tmpdir)}
     with open(out, "w") as f:
         p = subprocess.Popen([str(LAUNCH), "a", "b", "--", str(rank)], stdout=f, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         try:
@@ -214,8 +228,8 @@ def test_ctrl_c_stops_every_rank(tmp_path, sig, code):
     text = out.read_text()
     assert f"aeiou-launch: {name}: stopping every rank" in text
     for r, h in ((0, "a"), (1, "b")):
-        assert f"[{r} {h}] stopped by {name[3:]}" in text, text
-        assert f"aeiou-launch: rank {r} ({h}) exited with status {code}" in text
+        assert f"[{r} {h}] stopped by {sent}" in text, text
+        assert f"aeiou-launch: rank {r} ({h}) exited with status {130 if sent == 'INT' else 143}" in text
     assert "finished" not in text
     assert list(tmpdir.iterdir()) == []
 

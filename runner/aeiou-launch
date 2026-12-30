@@ -15,7 +15,7 @@
 # exit status is non-zero if any rank's is (3 when the only one is a run that did not pass,
 # rank 0's verdict on a lock's constraint). Ctrl-C (SIGINT) or SIGTERM here is sent to every
 # rank's command over its ssh session's stdin (below); then the ranks are waited for and the
-# exit status is 130 or 143. AEIOU_RSH replaces `ssh` (it is called as
+# exit status is 130 or 143. A terminal that closes (SIGHUP) or SIGQUIT is sent as TERM, 129 or 131. AEIOU_RSH replaces `ssh` (it is called as
 # `$AEIOU_RSH HOST COMMAND`, and must pass its stdin to COMMAND).
 #
 # Usage errors are printed in the suite's frame (runner/REFERENCE.md §15): the command, what is
@@ -51,7 +51,8 @@ Options:
   -h, --help  Print help
 
 Each host's output is prefixed with its rank; the exit status is non-zero if any rank's is (3: the run did not pass). Ctrl-C (SIGINT) or
-SIGTERM is sent to every rank, which are then waited for; the exit status is 130 or 143. AEIOU_RSH replaces
+SIGTERM is sent to every rank, which are then waited for; the exit status is 130 or 143 (SIGHUP, a terminal
+closed, and SIGQUIT are sent as SIGTERM: 129, 131). AEIOU_RSH replaces
 \`ssh\` (it is called as \$AEIOU_RSH HOST COMMAND and must pass its stdin to COMMAND, which is how the signal
 travels).
 EOT
@@ -201,11 +202,12 @@ rsh=${AEIOU_RSH:-ssh}
 tmp=$(mktemp -d) || exit 1
 # A rank's ssh reads its stdin from a FIFO held open by a holder, which writes INT on SIGUSR1
 # and TERM on SIGUSR2, a line each time (a second Ctrl-C is a second SIGINT for the command,
-# which then exits at once; to a rank already gone, quietly: nobody reads its FIFO), ends on SIGHUP (an EOF for the watcher), and ends by itself once
-# this script is gone. The holder, ssh, and the prefixing loop ignore SIGTERM (and, as
-# background jobs, SIGINT), so a signal sent to the whole process group reaches the ranks
-# through this script alone.
-holder="trap '' PIPE TERM; trap 'echo INT 2>/dev/null' USR1; trap 'echo TERM 2>/dev/null' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' HUP
+# which then exits at once; to a rank already gone, quietly: nobody reads its FIFO), ends on SIGALRM (an EOF for the watcher), and ends by itself once
+# this script is gone. The holder, ssh, and the prefixing loop ignore SIGTERM and SIGHUP (and, as
+# background jobs, SIGINT and SIGQUIT), so a signal sent to the whole process group, a closed
+# terminal's among them, reaches the ranks through this script alone (OpenSSH's client leaves a
+# signal it was started ignoring ignored).
+holder="trap '' PIPE TERM HUP; trap 'echo INT 2>/dev/null' USR1; trap 'echo TERM 2>/dev/null' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' ALRM
 p=; while kill -0 $$ 2>/dev/null; do kill -0 \"\$p\" 2>/dev/null || { sleep 60 >/dev/null & p=\$!; }; wait \$p; done; kill -s KILL \$p 2>/dev/null"
 stopping=
 holders=
@@ -219,6 +221,9 @@ stop() {
 }
 trap 'stop INT' INT
 trap 'stop TERM' TERM
+# a terminal closed, a login dropped, or ^\: the ranks go on without this script, so it ends them first
+trap 'stop HUP' HUP
+trap 'stop QUIT' QUIT
 rank=0
 pids=
 for h in "$@"; do
@@ -230,11 +235,11 @@ for h in "$@"; do
     # printf is one write): a block-buffered filter splices the ranks' lines into each other
     # in a file or a pipe
     (
-        trap '' TERM
+        trap '' TERM HUP
         $rsh "$h" "$cmd --ranks $ranks --rank $rank --coordinator $host0:$port$tail" < "$tmp/in$rank" 2>&1
         echo $? > "$tmp/$rank"
     ) | {
-        trap '' TERM
+        trap '' TERM HUP
         while IFS= read -r line || [ -n "$line" ]; do
             printf '[%s %s] %s\n' "$rank" "$h" "$line"
         done
@@ -254,7 +259,7 @@ for p in $pids; do
     done
 done
 for hp in $holders; do
-    kill -s HUP "$hp" 2>/dev/null
+    kill -s ALRM "$hp" 2>/dev/null
 done
 status=0
 passed=yes
@@ -283,5 +288,7 @@ rm -rf "$tmp"
 case $stopping in
 INT) exit 130 ;;
 TERM) exit 143 ;;
+HUP) exit 129 ;;
+QUIT) exit 131 ;;
 esac
 exit $status

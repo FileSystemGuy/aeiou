@@ -77,7 +77,9 @@ each host, prints `aeiou-launch: SIGINT: stopping every rank`, waits for every r
 each rank that exited non-zero or was not started, and exits 130; what each command does on `SIGINT` is its own
 (**aeiou**(1): a `datagen` stops every host and leaves its manifests `stopped`). A second
 Ctrl-C sends a second `SIGINT`, which makes an `aeiou` exit at once. `SIGTERM` is forwarded
-the same way, and the exit status is then 143. A rank not yet started when the signal came
+the same way, and the exit status is then 143. A closed terminal or a dropped login (`SIGHUP`)
+and `SIGQUIT` reach the ranks as `SIGTERM`, and the exit status is 129 or 131; under **nohup**(1)
+a closed terminal stops nothing. A rank not yet started when the signal came
 is not started.
 
 A command run over ssh without a terminal gets no signal when the session ends, so the
@@ -114,9 +116,9 @@ wanted. If **aeiou-launch** itself is killed (`SIGKILL`), the commands are not s
 
   The run of a use case's lock completed and did not pass a constraint known after it:
   rank 0 exited 3 and no rank failed otherwise (**aeiou**(1), EXIT STATUS).
-- **130**, **143**
+- **130**, **143**, **129**, **131**
 
-  Stopped by `SIGINT` (Ctrl-C) or `SIGTERM`, forwarded to every rank (SIGNALS).
+  Stopped by `SIGINT` (Ctrl-C), `SIGTERM`, `SIGHUP`, or `SIGQUIT`, every rank stopped first (SIGNALS).
 
 ## EXAMPLES
 
