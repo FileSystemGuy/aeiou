@@ -406,6 +406,14 @@ echo "/dev/fake 99999 1 ${FAKE_FREE_GB:-20000} 1% /"
 '''
 
 
+FAKE_LN = r'''#!/bin/sh
+# ln between two file systems (OUT and the tiers, which a test keeps on one), unless $FAKE_ONE_FS names a part of the target
+last=; for a in "$@"; do last=$a; done
+case "$last" in *"${FAKE_ONE_FS:-no such path}"*) exec /usr/bin/ln "$@" ;; esac
+echo "ln: failed to create hard link: Invalid cross-device link" >&2; exit 1
+'''
+
+
 def _free_port():
     import socket
     with socket.socket() as s:
@@ -423,7 +431,7 @@ def node(tmp_path):
     for f, text in ((bin_ / "vllm", FAKE_VLLM), (bin_ / "lmcache", FAKE_LMCACHE),
                     (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
                     (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
-                    (bin_ / "df", FAKE_DF), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
+                    (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
                     (rel / "bin" / "aeiou-launch", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')):
         f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
@@ -750,6 +758,24 @@ def test_a_pack_that_fails_says_so_and_a_file_that_grows_does_not_fail_it(node):
     r = _sh(dict(env, FAKE_TAR="2"), "pack")
     assert r.returncode == 1 and "packing the results failed" in r.stderr and "packing the traces failed" in r.stderr, r.stderr
     assert not list((tmp / "out" / "pack").glob("*.part*")) and next((tmp / "out" / "pack").glob("SHA256SUMS-*")).read_text() == sums
+
+
+def test_results_on_the_storage_under_test_are_said_before_anything_runs(node):
+    """`aeiou run` refuses to write its report on the file system it measures: the suite, skipped with the reason, and
+    not failed at its gate hours later; the check says so at once."""
+    tmp, env = node
+    r = _sh(dict(env, FAKE_ONE_FS="/g3/"), "check")
+    assert r.returncode == 0 and "OUT is on G3_DIR's file system" in r.stderr, r.stderr
+    assert not list((tmp / "g3").glob("aeiou-b200-probe*")) and not list((tmp / "out").glob(".probe*"))
+    r = _sh(dict(env, FAKE_ONE_FS="/g3/"), "suite")
+    assert "suite: skipped" in r.stderr and "G3_DIR's file system" in (tmp / "out" / "suite" / "SKIPPED").read_text()
+    shared = tmp / "shared"
+    shared.mkdir()
+    r = _sh(dict(env, FAKE_ONE_FS="/g4/", HOSTS="n1 n2", RESULTS_SHARED=str(shared)), "suite")
+    log = (tmp / "out" / "suite" / "phase.log").read_text()
+    assert "suite: done" in r.stderr and "RESULTS_SHARED is on G4_DIR's file system" in log and "aeiou-launch" not in log
+    r = _sh(dict(env, HOSTS="n1 n2", RESULTS_SHARED=str(tmp / "none")), "check")
+    assert r.returncode == 1 and "RESULTS_SHARED is not a directory" in r.stderr
 
 
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):

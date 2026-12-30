@@ -1237,3 +1237,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** `aeiou-launch` was killed outright.
 - **Fix:** It is told to end, and given the time to end the others.
 - **Evidence:** The other hosts' part ran on before; ends after, on stand-ins.
+
+## 115. With OUT on G3's file system the B200 suite failed at its gate, after hours, and nothing said so before
+
+- **Where:** `kit/b200.sh`, `check`.
+- **Found by:** Walking the kit.
+- **Defect:** `aeiou run` refuses a results directory on the storage under test, and the check
+  did not look.
+- **Fix:** The check does.
+- **Evidence:** `check` passed before; refused, with the reason, after.

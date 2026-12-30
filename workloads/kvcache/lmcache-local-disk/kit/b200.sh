@@ -283,6 +283,14 @@ room() { # DIR GB OWN...
     fi
     echo "$have"
 }
+# whether RESULTS is on DIR's file system, where `aeiou run` refuses to write its report: a hard link, as it tries
+one_fs() { # RESULTS DIR
+    [ "$DRY" != 1 ] || return 1
+    probe=.probe$$; : > "$1/$probe" || return 1
+    ln "$1/$probe" "$2/aeiou-b200-probe$$" 2>/dev/null; same=$?
+    rm -f "$1/$probe" "$2/aeiou-b200-probe$$"
+    return $same
+}
 # why phase NAME has not the room it needs, or nothing
 lacks() { # NAME
     [ "$DRY" = 1 ] && return 0
@@ -290,7 +298,8 @@ lacks() { # NAME
         floor-*) n=$(tier_gb "$G3_GB"); f=$(room "$G3_DIR" "$n" "$G3" "$S3")
             [ "$f" -ge "$n" ] || echo "G3_DIR has $f GB free, $1 needs $n (or set G3_GB to at most $((f * 100 / 90)))" ;;
         suite) f=$(room "$G3_DIR" "$SUITE_GB" "$G3" "$S3")
-            [ "$f" -ge "$SUITE_GB" ] || echo "G3_DIR has $f GB free, the suite needs $SUITE_GB GB, the case's G3 filled" ;;
+            [ "$f" -ge "$SUITE_GB" ] || echo "G3_DIR has $f GB free, the suite needs $SUITE_GB GB, the case's G3 filled"
+            one_fs "$OUT" "$G3_DIR" && echo "OUT is on G3_DIR's file system, the storage under test, where aeiou run refuses to write its report" ;;
     esac
     case "$1" in floor-g4-*) n=$(tier_gb "$G4_GB"); f=$(room "$G4_DIR" "$n" "$G4" "$S4")
         [ "$f" -ge "$n" ] || echo "G4_DIR has $f GB free, $1 needs $n (or set G4_GB to at most $((f * 100 / 90)))" ;; esac
@@ -331,7 +340,7 @@ phase() { # NAME HOURS FUNC ARGS...
     fi
     aside "$d" || return 1
     clear_tiers || return 1
-    n=0; while why=$(lacks "$name"); [ -n "$why" ] && [ $n -lt "${ROOM_S:-600}" ]; do
+    n=0; while why=$(lacks "$name"); case "$why" in *"GB free"*) [ $n -lt "${ROOM_S:-600}" ] ;; *) false ;; esac; do
         [ $n -gt 0 ] || say "$name: waiting up to ${ROOM_S:-600} s for room, a file system may free it late: $why"
         sleep "${POLL_S:-10}"; n=$((n + ${POLL_S:-10}))
     done
@@ -393,6 +402,9 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     elif [ -n "$HOSTS" ]; then
         n=$(echo $HOSTS | wc -w); s4=$S4; to=$RESULTS_SHARED/aeiou-b200-run$n-$HOST-$(date +%s)
         drop "$s"
+        if one_fs "$RESULTS_SHARED" "$G4_DIR"; then
+            say "suite: RESULTS_SHARED is on G4_DIR's file system, where aeiou run refuses to write its report: the run across nodes is left out"; return $rc
+        fi
         if [ "$DRY" != 1 ] && [ "$(room "$G4_DIR" $((n * SUITE_GB)) "$G4" "$s4")" -lt $((n * SUITE_GB)) ]; then
             say "suite: G4_DIR has not the $((n * SUITE_GB)) GB free the run across $n nodes needs: it is left out"; return $rc
         fi
@@ -457,6 +469,7 @@ checks() {
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
+    [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
     for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
@@ -490,7 +503,7 @@ check() {
     grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"
     [ "$(free_gb "$OUT")" -ge "$(traces_need)" ] ||
         say "check: warning: OUT has $(free_gb "$OUT") GB free, the traces still to come need about $(traces_need): the floor runs past it will be skipped"
-    why=$(lacks suite); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
+    why=$(lacks suite | tr '\n' ' '); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
     mkdir -p "$G3"
     x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
     date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/check/DONE"
